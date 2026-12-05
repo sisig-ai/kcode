@@ -47,3 +47,6 @@ node_modules/
 
 # KCode fork scratch notes
 .fork-notes/
+
+# KCode CLI release archives
+release-cli/
