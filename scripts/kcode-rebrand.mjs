@@ -14,8 +14,9 @@
  *
  * Deliberately NOT rebranded (documented fork exceptions):
  *   - LICENSE (upstream copyright notice must be preserved)
- *   - third-party-licenses.config.json and any UPSTREAM.md (vendored
- *     third-party provenance, incl. the real upstream ghostty branch name)
+ *   - third-party-licenses.config.json's vendored ghostty branch URL and any
+ *     UPSTREAM.md (vendored third-party provenance; the branch really is
+ *     named t3code). The config's file PATHS still rename with their modules.
  *   - the upstream model-manifest fetch URL in ModelManifest.ts (public,
  *     sends nothing, keeps model catalogs fresh between code updates)
  *   - .repos/** (vendored third-party repositories)
@@ -33,7 +34,10 @@ const NEVER_TOUCH = [
   /^\.repos\//,
   /^\.fork-notes\//,
   /^LICENSE$/,
-  /^third-party-licenses\.config\.json$/,
+  // Fork meta-docs intentionally reference upstream by name.
+  /^README\.md$/,
+  /^\.agents\/skills\/update-from-upstream\//,
+  /^docs\/kcode\//,
   /pnpm-lock\.yaml$/,
   /^scripts\/kcode-rebrand\.mjs$/,
   /^\.git\//,
@@ -108,6 +112,13 @@ const RULES = [
   [/T3code/g, "KCode"],
   [/urn%3At3%3A/g, "urn%3Akcode%3A"],
   [/urn:t3:/g, "urn:kcode:"],
+  // 6a. Product-name phrases. These must run before the identifier-infix
+  //     rules below: an escaped `\t` directly before `T3` makes the final
+  //     `([a-z0-9_])T3\b` rule see `tT3` as one word and would otherwise
+  //     mangle `T3 Code` into `KCode Code`.
+  [/T3 CODE/g, "KCODE"],
+  [/T3 Code/g, "KCode"],
+  [/T3-Code/g, "KCode"],
 
   // 7. `t3code` / `t3tools` catch-alls (distinctive tokens; safe unanchored
   //    once base64-ish material is protected).
@@ -137,10 +148,7 @@ const RULES = [
   [/t3Code/g, "KCode"],
   [/\bt3(?=[A-Za-z])/g, "kcode"],
 
-  // 11. Product-name prose.
-  [/T3 CODE/g, "KCODE"],
-  [/T3 Code/g, "KCode"],
-  [/T3-Code/g, "KCode"],
+  // 11. Product-name prose (bare `T3`; the phrase forms moved to 6a).
   [/\bT3\b/g, "KCode"],
 
   // 12. Bare lowercase `t3` (CLI name, `t3.json`, `"t3"`, `t3-` prefixed

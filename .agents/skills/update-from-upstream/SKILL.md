@@ -114,3 +114,6 @@ komurin-2025 daemon if it tracks a built version — see `docs/kcode/build-and-d
 - If upstream renames something this fork also renamed (path or identifier),
   keep the kcode name.
 - The `upstream` remote is fetch-only (push disabled by design).
+- Rebuild the iOS app with the recipe in `docs/kcode/build-and-deploy.md`
+  (prebuild, `node scripts/kcode-fix-ios-pbxproj.mjs`, `pod install`,
+  xcodebuild with `ARCHS=arm64` for the simulator).

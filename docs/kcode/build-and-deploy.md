@@ -60,12 +60,19 @@ On the host:
 ```sh
 mkdir -p ~/.kcode/runtime/versions/<version>
 tar -xzf /tmp/kcode-<version>-linux-x64.tar.gz -C ~/.kcode/runtime/versions/<version> --strip-components=1
+echo <version> > ~/.kcode/runtime/versions/<version>/.install-complete   # marks the pinned runtime valid
 mkdir -p ~/.local/bin
 ln -sf ~/.kcode/runtime/versions/<version>/kcode ~/.local/bin/kcode
+# node-pty ships no linux prebuilds; build its native module on the host once:
+cd ~/.kcode/runtime/versions/<version>/node_modules/node-pty && npm exec --yes node-gyp rebuild
 sudo loginctl enable-linger "$USER"
 kcode service install          # writes the systemd user unit kcode.service
 systemctl --user status kcode.service
 ```
+
+The `.install-complete` sentinel matters: without it `kcode service install`
+reconciles the runtime and tries to re-download the release archive (which
+this fork does not publish).
 
 `kcode service install` creates `~/.config/systemd/user/kcode.service`
 (`kcode __service-launcher` -> `kcode serve --host 127.0.0.1`, port 3773).
@@ -93,3 +100,31 @@ Pre-existing environment failures (unchanged from upstream baseline):
 `scripts/build-desktop-artifact.test.ts` Windows payload probe; the
 `apps/web/src/terminal/ghostty/*` WASM-loading tests; server suite has a
 48-failure baseline recorded in `.fork-notes/` at fork time.
+
+## iOS app (simulator build, personal use)
+
+Prerequisites: Xcode, CocoaPods (`brew install cocoapods`). From the repo root:
+
+```sh
+cd apps/mobile
+EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform ios --no-install
+cd ios && pod install && cd ../..
+node scripts/kcode-fix-ios-pbxproj.mjs      # xcodebuild rejects the prebuild project otherwise
+cd apps/mobile/ios
+xcodebuild -workspace KCode.xcworkspace -scheme KCode -configuration Release \
+  -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+  -derivedDataPath /tmp/kcode-ios-dd CODE_SIGNING_ALLOWED=NO build
+xcrun simctl boot "iPhone 18 Pro" && open -a Simulator
+xcrun simctl install "iPhone 18 Pro" /tmp/kcode-ios-dd/Build/Products/Release-iphonesimulator/KCode.app
+xcrun simctl launch "iPhone 18 Pro" com.kcode.kcode
+```
+
+Notes:
+
+- `ARCHS=arm64` is required for simulator builds: the vendored GhosttyKit
+  xcframework has no x86_64 simulator slice, and with both archs selected
+  CocoaPods finds no matching slice and the terminal module fails to build.
+- For a device build, set your own team in Xcode and sign with your personal
+  Apple ID (upstream's `appleTeamId` in `app.config.ts` cannot be used).
+- The pbxproj fixup is needed after every `expo prebuild` (upstream template
+  bug with xcodebuild's strict validation).

@@ -93,9 +93,9 @@ PNG_OUTPUTS = (
     Output("assets/prod/black-macos-1024.png", 1024, "macos", "prod"),
     Output("assets/prod/black-ios-1024.png", 1024, "full", "prod"),
     Output("assets/prod/black-universal-1024.png", 1024, "full", "prod"),
-    Output("assets/prod/t3-black-web-favicon-16x16.png", 16, "rounded", "prod"),
-    Output("assets/prod/t3-black-web-favicon-32x32.png", 32, "rounded", "prod"),
-    Output("assets/prod/t3-black-web-apple-touch-180.png", 180, "full", "prod"),
+    Output("assets/prod/kcode-black-web-favicon-16x16.png", 16, "rounded", "prod"),
+    Output("assets/prod/kcode-black-web-favicon-32x32.png", 32, "rounded", "prod"),
+    Output("assets/prod/kcode-black-web-apple-touch-180.png", 180, "full", "prod"),
     Output("assets/dev/blueprint-macos-1024.png", 1024, "macos", "dev"),
     Output("assets/dev/blueprint-ios-1024.png", 1024, "full", "dev"),
     Output("assets/dev/blueprint-universal-1024.png", 1024, "full", "dev"),
@@ -111,8 +111,8 @@ PNG_OUTPUTS = (
 )
 
 ICO_OUTPUTS = (
-    ("assets/prod/t3-black-web-favicon.ico", "prod"),
-    ("assets/prod/t3-black-windows.ico", "prod"),
+    ("assets/prod/kcode-black-web-favicon.ico", "prod"),
+    ("assets/prod/kcode-black-windows.ico", "prod"),
     ("assets/dev/blueprint-web-favicon.ico", "dev"),
     ("assets/dev/blueprint-windows.ico", "dev"),
     ("assets/nightly/nightly-web-favicon.ico", "nightly"),

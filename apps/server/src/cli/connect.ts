@@ -692,8 +692,8 @@ export const connectCommand = Command.make("connect", {
           const platform = yield* HostProcessPlatform;
           yield* Console.log(
             platform === "darwin"
-              ? "\n✓ Background service ready\n\nKCode Code is set to run while you are logged in to this Mac. The server establishes the KCode Connect link on startup."
-              : "\n✓ Background service ready\n\nKCode Code is set to keep running after you log out. The server establishes the KCode Connect link on startup.",
+              ? "\n✓ Background service ready\n\nKCode is set to run while you are logged in to this Mac. The server establishes the KCode Connect link on startup."
+              : "\n✓ Background service ready\n\nKCode is set to keep running after you log out. The server establishes the KCode Connect link on startup.",
           );
           return;
         }

@@ -81,9 +81,9 @@ it("encodes the Android Live Update and its alert like a relay push", () => {
   assert.strictEqual(data.activity_title, "3 active agents · 2 need attention");
   assert.strictEqual(
     data.activity_line_0,
-    "Approval\tPut the command center in your pocket\tKCode Code",
+    "Approval\tPut the command center in your pocket\tKCode",
   );
-  assert.strictEqual(data.activity_line_3, "Done\tMake remote coding feel local\tKCode Code");
+  assert.strictEqual(data.activity_line_3, "Done\tMake remote coding feel local\tKCode");
   assert.strictEqual(data.alert_title, "Put the command center in your pocket");
   assert.strictEqual(data.alert_body, "Approval: KCode");
   assert.strictEqual(data.alert_path, "/threads/moonbase-terminal/pocket-command-center");
