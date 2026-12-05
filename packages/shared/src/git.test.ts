@@ -1,4 +1,4 @@
-import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts";
+import type { VcsStatusRemoteResult, VcsStatusResult } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -13,23 +13,21 @@ import {
 
 describe("normalizeGitRemoteUrl", () => {
   it("canonicalizes equivalent GitHub remotes across protocol variants", () => {
-    expect(normalizeGitRemoteUrl("git@github.com:T3Tools/T3Code.git")).toBe(
-      "github.com/t3tools/t3code",
+    expect(normalizeGitRemoteUrl("git@github.com:KCode/KCode.git")).toBe("github.com/kcode/kcode");
+    expect(normalizeGitRemoteUrl("https://github.com/KCode/KCode.git")).toBe(
+      "github.com/kcode/kcode",
     );
-    expect(normalizeGitRemoteUrl("https://github.com/T3Tools/T3Code.git")).toBe(
-      "github.com/t3tools/t3code",
-    );
-    expect(normalizeGitRemoteUrl("ssh://git@github.com/T3Tools/T3Code")).toBe(
-      "github.com/t3tools/t3code",
+    expect(normalizeGitRemoteUrl("ssh://git@github.com/KCode/KCode")).toBe(
+      "github.com/kcode/kcode",
     );
   });
 
   it("preserves nested group paths for providers like GitLab", () => {
-    expect(normalizeGitRemoteUrl("git@gitlab.com:T3Tools/platform/T3Code.git")).toBe(
-      "gitlab.com/t3tools/platform/t3code",
+    expect(normalizeGitRemoteUrl("git@gitlab.com:KCode/platform/KCode.git")).toBe(
+      "gitlab.com/kcode/platform/kcode",
     );
-    expect(normalizeGitRemoteUrl("https://gitlab.com/T3Tools/platform/T3Code.git")).toBe(
-      "gitlab.com/t3tools/platform/t3code",
+    expect(normalizeGitRemoteUrl("https://gitlab.com/KCode/platform/KCode.git")).toBe(
+      "gitlab.com/kcode/platform/kcode",
     );
   });
 
@@ -52,34 +50,34 @@ describe("normalizeGitRemoteUrl", () => {
   });
 
   it("gives an Azure DevOps repository the same key over SSH as over HTTPS", () => {
-    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v3/T3Tools/Platform/T3Code")).toBe(
-      "dev.azure.com/t3tools/platform/_git/t3code",
+    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v3/KCode/Platform/KCode")).toBe(
+      "dev.azure.com/kcode/platform/_git/kcode",
     );
-    expect(normalizeGitRemoteUrl("ssh://git@ssh.dev.azure.com:22/v3/T3Tools/Platform/T3Code")).toBe(
-      "dev.azure.com/t3tools/platform/_git/t3code",
+    expect(normalizeGitRemoteUrl("ssh://git@ssh.dev.azure.com:22/v3/KCode/Platform/KCode")).toBe(
+      "dev.azure.com/kcode/platform/_git/kcode",
     );
-    expect(
-      normalizeGitRemoteUrl("https://T3Tools@dev.azure.com/T3Tools/Platform/_git/T3Code"),
-    ).toBe("dev.azure.com/t3tools/platform/_git/t3code");
+    expect(normalizeGitRemoteUrl("https://KCode@dev.azure.com/KCode/Platform/_git/KCode")).toBe(
+      "dev.azure.com/kcode/platform/_git/kcode",
+    );
   });
 
   it("puts the organization back in the host on the name dev.azure.com replaced", () => {
-    expect(
-      normalizeGitRemoteUrl("T3Tools@vs-ssh.visualstudio.com:v3/T3Tools/Platform/T3Code"),
-    ).toBe("t3tools.visualstudio.com/platform/_git/t3code");
-    expect(normalizeGitRemoteUrl("https://T3Tools.visualstudio.com/Platform/_git/T3Code")).toBe(
-      "t3tools.visualstudio.com/platform/_git/t3code",
+    expect(normalizeGitRemoteUrl("KCode@vs-ssh.visualstudio.com:v3/KCode/Platform/KCode")).toBe(
+      "kcode.visualstudio.com/platform/_git/kcode",
+    );
+    expect(normalizeGitRemoteUrl("https://KCode.visualstudio.com/Platform/_git/KCode")).toBe(
+      "kcode.visualstudio.com/platform/_git/kcode",
     );
   });
 
   it("leaves an Azure SSH host it cannot read as the path it was given", () => {
     // Not `v3`, and not four segments: rewriting either would invent a repository that the web
     // spelling has no name for, so the remote stands as it arrived.
-    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v4/T3Tools/Platform/T3Code")).toBe(
-      "ssh.dev.azure.com/v4/t3tools/platform/t3code",
+    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v4/KCode/Platform/KCode")).toBe(
+      "ssh.dev.azure.com/v4/kcode/platform/kcode",
     );
-    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v3/T3Tools/T3Code")).toBe(
-      "ssh.dev.azure.com/v3/t3tools/t3code",
+    expect(normalizeGitRemoteUrl("git@ssh.dev.azure.com:v3/KCode/KCode")).toBe(
+      "ssh.dev.azure.com/v3/kcode/kcode",
     );
   });
 });
@@ -92,12 +90,12 @@ describe("parseOriginUrlFromGitConfig", () => {
       '[remote "upstream"]',
       "\turl = https://github.com/other/repo.git",
       '[remote "origin"]',
-      "\turl = git@github.com:pingdotgg/t3code.git",
+      "\turl = git@github.com:kcode/kcode.git",
       "\tfetch = +refs/heads/*:refs/remotes/origin/*",
       '[branch "main"]',
       "\tremote = origin",
     ].join("\n");
-    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:pingdotgg/t3code.git");
+    expect(parseOriginUrlFromGitConfig(config)).toBe("git@github.com:kcode/kcode.git");
   });
 
   it("strips inline comments and quotes from the url value", () => {
@@ -152,15 +150,15 @@ describe("parseOriginUrlFromGitConfig", () => {
 
 describe("parseGitHubRepositoryNameWithOwnerFromRemoteUrl", () => {
   it("extracts the owner and repository from common GitHub remote shapes", () => {
+    expect(parseGitHubRepositoryNameWithOwnerFromRemoteUrl("git@github.com:KCode/KCode.git")).toBe(
+      "KCode/KCode",
+    );
     expect(
-      parseGitHubRepositoryNameWithOwnerFromRemoteUrl("git@github.com:T3Tools/T3Code.git"),
-    ).toBe("T3Tools/T3Code");
+      parseGitHubRepositoryNameWithOwnerFromRemoteUrl("https://github.com/KCode/KCode.git"),
+    ).toBe("KCode/KCode");
     expect(
-      parseGitHubRepositoryNameWithOwnerFromRemoteUrl("https://github.com/T3Tools/T3Code.git"),
-    ).toBe("T3Tools/T3Code");
-    expect(
-      parseGitHubRepositoryNameWithOwnerFromRemoteUrl("ssh://github.com/T3Tools/T3Code.git"),
-    ).toBe("T3Tools/T3Code");
+      parseGitHubRepositoryNameWithOwnerFromRemoteUrl("ssh://github.com/KCode/KCode.git"),
+    ).toBe("KCode/KCode");
   });
 });
 

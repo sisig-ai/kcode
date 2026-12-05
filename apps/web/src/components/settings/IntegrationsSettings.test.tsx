@@ -2,7 +2,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_UNIFIED_SETTINGS,
   type DeviceServiceState,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   createMemoryHistory,
   createRootRoute,

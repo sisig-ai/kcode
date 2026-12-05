@@ -49,19 +49,19 @@ export class DesktopBackendConfiguration extends Context.Service<
     // backend that actually resolved to Windows.
     readonly resolvePrimaryLabel: Effect.Effect<string>;
   }
->()("@t3tools/desktop/backend/DesktopBackendConfiguration") {}
+>()("@kcode/desktop/backend/DesktopBackendConfiguration") {}
 
 const DESKTOP_BACKEND_ENV_NAMES = [
-  "T3CODE_PORT",
-  "T3CODE_MODE",
-  "T3CODE_NO_BROWSER",
-  "T3CODE_HOST",
-  "T3CODE_DESKTOP_WS_URL",
-  "T3CODE_DESKTOP_LAN_ACCESS",
-  "T3CODE_DESKTOP_LAN_HOST",
-  "T3CODE_DESKTOP_HTTPS_ENDPOINTS",
-  "T3CODE_TAILSCALE_SERVE",
-  "T3CODE_TAILSCALE_SERVE_PORT",
+  "KCODE_PORT",
+  "KCODE_MODE",
+  "KCODE_NO_BROWSER",
+  "KCODE_HOST",
+  "KCODE_DESKTOP_WS_URL",
+  "KCODE_DESKTOP_LAN_ACCESS",
+  "KCODE_DESKTOP_LAN_HOST",
+  "KCODE_DESKTOP_HTTPS_ENDPOINTS",
+  "KCODE_TAILSCALE_SERVE",
+  "KCODE_TAILSCALE_SERVE_PORT",
 ] as const;
 
 // Env vars that the WSL backend needs but Windows process.env won't forward
@@ -111,7 +111,7 @@ const mergeWslEnv = (
 };
 
 function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
+  return platform === "win32" ? "kcode-resource-monitor.exe" : "kcode-resource-monitor";
 }
 
 const resolveResourceMonitorPath = Effect.fn(
@@ -149,7 +149,7 @@ const resolveResourceMonitorPath = Effect.fn(
 });
 
 // What the launch runs inside the distro. The staged runtime is the release's
-// self-contained `t3` executable (Node inside); the mounted server tree is a
+// self-contained `kcode` executable (Node inside); the mounted server tree is a
 // script that needs the distro's own Node.
 type WslPreflightRuntime =
   | {
@@ -326,7 +326,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
           _tag: "Ready",
           runningDistro,
           windowsEntryPath: environment.backendEntryPath,
-          runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/t3` },
+          runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/kcode` },
           resolvedPath: stagedProbe.resolvedPath,
           runtimeId: input.runtimeArchive.runtimeId,
         } as const;
@@ -424,7 +424,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       mode: "desktop" as const,
       noBrowser: true,
       port: backendExposure.port,
-      t3Home: environment.baseDir,
+      kcodeHome: environment.baseDir,
       host: backendExposure.bindHost,
       desktopBootstrapToken: input.bootstrapToken,
       tailscaleServeEnabled: backendExposure.tailscaleServeEnabled,
@@ -455,7 +455,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ...backendChildEnvPatch(),
         ELECTRON_RUN_AS_NODE: "1",
       },
-      // Primary wants process.env (PATH, dev-runner's T3CODE_HOME, etc.).
+      // Primary wants process.env (PATH, dev-runner's KCODE_HOME, etc.).
       extendEnv: true,
       bootstrap,
       bootstrapDelivery: "fd3",
@@ -500,7 +500,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       mode: "desktop" as const,
       noBrowser: true,
       port: input.port,
-      // Omit t3Home so the Linux backend uses its own home dir instead of
+      // Omit kcodeHome so the Linux backend uses its own home dir instead of
       // the Windows-side baseDir (which would be a /mnt/c path and share
       // the SQLite file with the primary).
       host: wslBindHost,
@@ -596,17 +596,17 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       }
     }
 
-    // Build an explicit copy of process.env minus T3CODE_HOME (dev-runner
+    // Build an explicit copy of process.env minus KCODE_HOME (dev-runner
     // exports the Windows-side base dir for the primary; if it leaks into
-    // the WSL backend the Linux side ends up sharing C:\Users\...\.t3 via
+    // the WSL backend the Linux side ends up sharing C:\Users\...\.kcode via
     // /mnt/c, which means both backends read/write the same database and
     // their env-ids collide).
-    const parentEnvWithoutT3Home: Record<string, string | undefined> = {};
+    const parentEnvWithoutKCodeHome: Record<string, string | undefined> = {};
     for (const [key, value] of Object.entries(process.env)) {
-      if (key === "T3CODE_HOME") continue;
-      parentEnvWithoutT3Home[key] = value;
+      if (key === "KCODE_HOME") continue;
+      parentEnvWithoutKCodeHome[key] = value;
     }
-    const wslEnv = mergeWslEnv(parentEnvWithoutT3Home.WSLENV, forwardedEnvNames);
+    const wslEnv = mergeWslEnv(parentEnvWithoutKCodeHome.WSLENV, forwardedEnvNames);
 
     const baseConfig = {
       executablePath: "wsl.exe",
@@ -614,12 +614,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
         preflight._tag === "Ready" ? preflight.windowsEntryPath : environment.backendEntryPath,
       cwd: environment.backendCwd,
       env: {
-        ...parentEnvWithoutT3Home,
+        ...parentEnvWithoutKCodeHome,
         ...backendChildEnvPatch(),
         ...forwardedEnv,
         ...(wslEnv !== undefined ? { WSLENV: wslEnv } : {}),
       },
-      // env is already a complete process.env minus T3CODE_HOME; pass it
+      // env is already a complete process.env minus KCODE_HOME; pass it
       // verbatim instead of letting the spawner re-merge process.env on top.
       extendEnv: false,
       bootstrap,

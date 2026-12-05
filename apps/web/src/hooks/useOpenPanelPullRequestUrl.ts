@@ -1,5 +1,5 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@t3tools/contracts";
+import { scopeProjectRef } from "@kcode/client-runtime/environment";
+import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@kcode/contracts";
 import { useMemo } from "react";
 
 import {

@@ -1,8 +1,8 @@
 # Observability
 
-> For maintainers. Using T3 Code? See [docs/user](../user/).
+> For maintainers. Using KCode? See [docs/user](../user/).
 
-T3 Code observes itself entirely on the local machine:
+KCode observes itself entirely on the local machine:
 
 - pretty logs go to stdout for humans
 - completed spans go to a local NDJSON trace file
@@ -11,7 +11,7 @@ T3 Code observes itself entirely on the local machine:
 Nothing is sent to an external collector or analytics service. The local trace file is the persisted
 source of truth for normal local launches. Those launches do not write a separate server log file,
 but SSH-managed launches also persist the remote process's stdout/stderr at
-`~/.t3/ssh-launch/<state>/server.log`.
+`~/.kcode/ssh-launch/<state>/server.log`.
 
 ## Where To Find Things
 
@@ -22,7 +22,7 @@ Logs are human-facing:
 - destination: stdout
 - format: `Logger.consolePretty()`
 - normal local persistence: none
-- SSH-managed launch persistence: `~/.t3/ssh-launch/<state>/server.log`
+- SSH-managed launch persistence: `~/.kcode/ssh-launch/<state>/server.log`
 
 If you want a log message to show up in the trace file, emit it inside an active span with `Effect.log...`. `Logger.tracerLogger` will attach it as a span event.
 
@@ -30,10 +30,10 @@ If you want a log message to show up in the trace file, emit it inside an active
 
 Completed spans are written as NDJSON records to `serverTracePath`. The default depends on how the
 server starts: production and explicitly configured homes use
-`<home>/userdata/logs/server.trace.ndjson` (so `~/.t3/userdata/...` by default, or
+`<home>/userdata/logs/server.trace.ndjson` (so `~/.kcode/userdata/...` by default, or
 `/custom/path/userdata/...` with `--home-dir /custom/path`), a linked worktree dev run uses
-`<worktree>/.t3/userdata/logs/server.trace.ndjson`, and an implicit dev run outside a linked
-worktree uses `~/.t3/dev/logs/server.trace.ndjson`.
+`<worktree>/.kcode/userdata/logs/server.trace.ndjson`, and an implicit dev run outside a linked
+worktree uses `~/.kcode/dev/logs/server.trace.ndjson`.
 
 The Settings → Diagnostics → Trace Diagnostics panel reads that file, so you can inspect recent
 spans without leaving the app.
@@ -76,7 +76,7 @@ Provider event NDJSON files still exist for provider runtime streams. Those are 
 There are no extra env vars to set. Just run the app normally and inspect `server.trace.ndjson`.
 
 ```bash
-npx t3
+npx kcode
 ```
 
 ```bash
@@ -101,19 +101,19 @@ Resolve the path for the launch mode once. Production and explicitly configured 
 state under the base directory's `userdata` folder:
 
 ```bash
-TRACE_FILE="${T3CODE_HOME:-$HOME/.t3}/userdata/logs/server.trace.ndjson"
+TRACE_FILE="${KCODE_HOME:-$HOME/.kcode}/userdata/logs/server.trace.ndjson"
 ```
 
 A dev server started from a linked worktree defaults to that worktree's local home:
 
 ```bash
-TRACE_FILE="$WORKTREE/.t3/userdata/logs/server.trace.ndjson"
+TRACE_FILE="$WORKTREE/.kcode/userdata/logs/server.trace.ndjson"
 ```
 
 Only an implicit dev run outside a linked worktree uses the shared dev directory:
 
 ```bash
-TRACE_FILE="$HOME/.t3/dev/logs/server.trace.ndjson"
+TRACE_FILE="$HOME/.kcode/dev/logs/server.trace.ndjson"
 ```
 
 Tail the selected file:
@@ -344,12 +344,12 @@ window and menu handling, backend supervision, and updates.
 
 Local trace file:
 
-- `T3CODE_TRACE_FILE`: override trace file path
-- `T3CODE_TRACE_MAX_BYTES`: per-file rotation size, default `10485760`
-- `T3CODE_TRACE_MAX_FILES`: rotated file count, default `10`
-- `T3CODE_TRACE_BATCH_WINDOW_MS`: flush window, default `200`
-- `T3CODE_TRACE_MIN_LEVEL`: minimum trace level, default `Info`
-- `T3CODE_TRACE_TIMING_ENABLED`: enable timing metadata, default `true`
+- `KCODE_TRACE_FILE`: override trace file path
+- `KCODE_TRACE_MAX_BYTES`: per-file rotation size, default `10485760`
+- `KCODE_TRACE_MAX_FILES`: rotated file count, default `10`
+- `KCODE_TRACE_BATCH_WINDOW_MS`: flush window, default `200`
+- `KCODE_TRACE_MIN_LEVEL`: minimum trace level, default `Info`
+- `KCODE_TRACE_TIMING_ENABLED`: enable timing metadata, default `true`
 
 ### What Is Instrumented Today
 

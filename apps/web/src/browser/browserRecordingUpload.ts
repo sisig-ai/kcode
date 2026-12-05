@@ -5,12 +5,12 @@ import {
   PreviewAutomationRecordingDeadlineExpiredError,
   type DesktopPreviewRecordingArtifact,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+} from "@kcode/contracts";
+import { resolveAssetUrl } from "@kcode/client-runtime/state/assets";
 import {
   deletePendingAttachmentUpload,
   runAttachmentUploadCycle,
-} from "@t3tools/client-runtime/state/attachments";
+} from "@kcode/client-runtime/state/attachments";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { attachmentEnvironment } from "~/state/attachments";

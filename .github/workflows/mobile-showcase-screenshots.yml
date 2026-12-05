@@ -24,11 +24,11 @@ on:
       theme:
         description: Palette to capture (all multiplies the run by six)
         required: true
-        default: t3-code
+        default: kcode
         type: choice
         options:
-          - t3-code
-          - t3-chat
+          - kcode
+          - kcode-chat
           - grove
           - ocean
           - ember
@@ -65,9 +65,9 @@ jobs:
           cache: true
           run-install: |
             args:
-              - --filter=@t3tools/mobile...
-              - --filter=@t3tools/scripts...
-              - --filter=t3...
+              - --filter=@kcode/mobile...
+              - --filter=@kcode/scripts...
+              - --filter=kcode...
 
       - name: Expose pnpm
         run: |
@@ -110,7 +110,7 @@ jobs:
     # one native build is shared between them.
     timeout-minutes: ${{ inputs.theme == 'all' && 300 || 60 }}
     env:
-      T3_SHOWCASE_ANDROID_ABI: x86_64
+      KCODE_SHOWCASE_ANDROID_ABI: x86_64
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -127,9 +127,9 @@ jobs:
           cache: true
           run-install: |
             args:
-              - --filter=@t3tools/mobile...
-              - --filter=@t3tools/scripts...
-              - --filter=t3...
+              - --filter=@kcode/mobile...
+              - --filter=@kcode/scripts...
+              - --filter=kcode...
 
       - name: Expose pnpm
         run: |

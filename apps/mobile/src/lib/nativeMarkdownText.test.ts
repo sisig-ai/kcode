@@ -10,7 +10,7 @@ import {
   nativeMarkdownWithPreservedSoftBreaks,
   nativeMarkdownContextCopyRanges,
   contextChipPresentation,
-} from "@t3tools/mobile-markdown-text/markdown";
+} from "@kcode/mobile-markdown-text/markdown";
 
 describe("nativeMarkdownTextRuns", () => {
   it("distinguishes video and pull-request context from generic file and review chips", () => {
@@ -38,7 +38,7 @@ describe("nativeMarkdownTextRuns", () => {
   });
 
   it("maps rendered selection offsets back to canonical references without losing repeated chips", () => {
-    const href = "t3-context://v1/image/screenshot";
+    const href = "kcode-context://v1/image/screenshot";
     expect(
       nativeMarkdownContextCopyRanges([
         { run: { text: "😀 " }, text: "😀 ", inlineImageLength: 0 },
@@ -47,8 +47,8 @@ describe("nativeMarkdownTextRuns", () => {
         { run: { href, text: "Checkout" }, text: "\uFFFC\u00A0Checkout", inlineImageLength: 0 },
       ]),
     ).toEqual([
-      { start: 3, end: 12, text: "![Checkout](t3-context://v1/image/screenshot)" },
-      { start: 18, end: 28, text: "![Checkout](t3-context://v1/image/screenshot)" },
+      { start: 3, end: 12, text: "![Checkout](kcode-context://v1/image/screenshot)" },
+      { start: 18, end: 28, text: "![Checkout](kcode-context://v1/image/screenshot)" },
     ]);
   });
   it("restores canonical skill and context text from Android's single-image chips", () => {
@@ -58,14 +58,14 @@ describe("nativeMarkdownTextRuns", () => {
         { run: { text: "Playwright", skillName: "playwright" }, text: "", inlineImageLength: 1 },
         { run: { text: " on " }, text: " on ", inlineImageLength: 0 },
         {
-          run: { text: "Screenshot", href: "t3-context://v1/image/screenshot" },
+          run: { text: "Screenshot", href: "kcode-context://v1/image/screenshot" },
           text: "",
           inlineImageLength: 1,
         },
       ]),
     ).toEqual([
       { start: 4, end: 5, text: "$playwright" },
-      { start: 9, end: 10, text: "![Screenshot](t3-context://v1/image/screenshot)" },
+      { start: 9, end: 10, text: "![Screenshot](kcode-context://v1/image/screenshot)" },
     ]);
   });
   it("links a path-shaped code span without changing the same path in prose", () => {
@@ -266,9 +266,7 @@ describe("nativeMarkdownDocumentRuns", () => {
       children: [
         {
           type: "paragraph",
-          children: [
-            { type: "text", content: "Inspect @src/Checkout.tsx. Use @t3tools/contracts." },
-          ],
+          children: [{ type: "text", content: "Inspect @src/Checkout.tsx. Use @kcode/contracts." }],
         },
       ],
     });
@@ -281,7 +279,7 @@ describe("nativeMarkdownDocumentRuns", () => {
         fileIcon: "react",
         sourceText: "@src/Checkout.tsx",
       },
-      { text: ". Use @t3tools/contracts.", role: "body" },
+      { text: ". Use @kcode/contracts.", role: "body" },
     ]);
   });
 
@@ -580,7 +578,7 @@ describe("nativeMarkdownDocumentRuns", () => {
   });
 
   it("keeps adjacent context links with the same href in separate runs", () => {
-    const href = "t3-context://v1/terminal/ctx-1";
+    const href = "kcode-context://v1/terminal/ctx-1";
     const link = (content: string): MarkdownNode => ({
       type: "link",
       href,
@@ -1093,14 +1091,14 @@ describe("nativeMarkdownDocumentChunks", () => {
 
 describe("composerChipSizeSuffix", () => {
   it("labels attachment records with a human size, matching web's chip", async () => {
-    const { composerChipSizeSuffix } = await import("@t3tools/mobile-markdown-text/markdown");
+    const { composerChipSizeSuffix } = await import("@kcode/mobile-markdown-text/markdown");
     expect(composerChipSizeSuffix({ kind: "file", sizeBytes: 1024 })).toBe("1 KB");
     expect(composerChipSizeSuffix({ kind: "file", sizeBytes: 3_700_000 })).toBe("3.5 MB");
     expect(composerChipSizeSuffix({ kind: "image", sizeBytes: 2048 })).toBe("2 KB");
   });
 
   it("adds nothing for records that carry no bytes", async () => {
-    const { composerChipSizeSuffix } = await import("@t3tools/mobile-markdown-text/markdown");
+    const { composerChipSizeSuffix } = await import("@kcode/mobile-markdown-text/markdown");
     // Terminal/review/PR chips have no size to show.
     expect(composerChipSizeSuffix({ kind: "terminal" })).toBe("");
     expect(composerChipSizeSuffix({ kind: "file" })).toBe("");
@@ -1110,7 +1108,7 @@ describe("composerChipSizeSuffix", () => {
 
 describe("contextChipPresentation image detection", () => {
   it("treats a picture attached through the file picker as an image", async () => {
-    const { contextChipPresentation } = await import("@t3tools/mobile-markdown-text/markdown");
+    const { contextChipPresentation } = await import("@kcode/mobile-markdown-text/markdown");
     // The document picker types every pick as `file`, so the name has to carry the intent.
     expect(
       contextChipPresentation("file", { kind: "file", name: "IMG_4997.PNG", mimeType: "" }),
@@ -1125,7 +1123,7 @@ describe("contextChipPresentation image detection", () => {
   });
 
   it("leaves genuine documents and videos alone", async () => {
-    const { contextChipPresentation } = await import("@t3tools/mobile-markdown-text/markdown");
+    const { contextChipPresentation } = await import("@kcode/mobile-markdown-text/markdown");
     expect(
       contextChipPresentation("file", { kind: "file", name: "notes.txt", mimeType: "text/plain" }),
     ).toEqual({ accent: "#0090cd", symbol: "doc" });
@@ -1137,7 +1135,7 @@ describe("contextChipPresentation image detection", () => {
 
 describe("pull request chip status", () => {
   const chip = async (state: string, isDraft = false) => {
-    const { contextChipPresentation } = await import("@t3tools/mobile-markdown-text/markdown");
+    const { contextChipPresentation } = await import("@kcode/mobile-markdown-text/markdown");
     return contextChipPresentation("review-comment", {
       kind: "review-comment",
       sectionId: "pull-request:10978",
@@ -1164,7 +1162,7 @@ describe("pull request chip status", () => {
   });
 
   it("falls back to the generic pull request chip when the state is unknown", async () => {
-    const { contextChipPresentation } = await import("@t3tools/mobile-markdown-text/markdown");
+    const { contextChipPresentation } = await import("@kcode/mobile-markdown-text/markdown");
     // An older server may send no metadata at all; the chip still has to render.
     expect(
       contextChipPresentation("review-comment", {

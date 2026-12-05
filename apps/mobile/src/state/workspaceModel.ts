@@ -1,7 +1,7 @@
-import { type EnvironmentShellSummary } from "@t3tools/client-runtime/state/shell";
-import { type NetworkStatus } from "@t3tools/client-runtime/connection";
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import { type EnvironmentShellSummary } from "@kcode/client-runtime/state/shell";
+import { type NetworkStatus } from "@kcode/client-runtime/connection";
+import { type EnvironmentConnectionPhase } from "@kcode/client-runtime/connection";
+import type { EnvironmentId, ServerConfig } from "@kcode/contracts";
 
 import type { EnvironmentPresentation } from "./environments";
 

@@ -1,7 +1,7 @@
-import { Connection } from "@t3tools/client-runtime/connection";
-import { shellSnapshotLoaderLayer } from "@t3tools/client-runtime/state/shell";
-import { threadSnapshotLoaderLayer } from "@t3tools/client-runtime/state/threads";
-import { pullRequestDiffLoaderLayer } from "@t3tools/client-runtime/state/pull-requests";
+import { Connection } from "@kcode/client-runtime/connection";
+import { shellSnapshotLoaderLayer } from "@kcode/client-runtime/state/shell";
+import { threadSnapshotLoaderLayer } from "@kcode/client-runtime/state/threads";
+import { pullRequestDiffLoaderLayer } from "@kcode/client-runtime/state/pull-requests";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/unstable/reactivity";
 

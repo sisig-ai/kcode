@@ -7,10 +7,10 @@ import {
   type ServerLifecycleWelcomePayload,
   type ServerProvider,
   type ServerSettings,
-} from "@t3tools/contracts";
-import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
-import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
-import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
+} from "@kcode/contracts";
+import { createServerEnvironmentAtoms } from "@kcode/client-runtime/state/server";
+import { createEnvironmentServerConfigsAtom } from "@kcode/client-runtime/state/shell";
+import { mergeWithDefaultKeybindings } from "@kcode/shared/keybindings";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/unstable/reactivity";
 

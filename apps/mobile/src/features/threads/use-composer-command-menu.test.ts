@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@kcode/contracts";
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
 vi.mock("../../state/queries", () => ({
@@ -68,7 +68,7 @@ describe("mobile slash commands", () => {
     ).toEqual([]);
   });
 
-  it("still applies the T3 plan command for supported providers", () => {
+  it("still applies the KCode plan command for supported providers", () => {
     const items = buildComposerSlashCommandItems({
       query: "plan",
       atMessageStart: true,
@@ -80,7 +80,7 @@ describe("mobile slash commands", () => {
       },
     });
     const item = items[0];
-    if (!item) throw new Error("Expected the T3 plan command");
+    if (!item) throw new Error("Expected the KCode plan command");
     expect(
       resolveComposerCommandSelection({
         draftMessage: "/plan",

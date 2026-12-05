@@ -10,28 +10,31 @@
 
   <g stroke="#DDF7FF" stroke-linecap="round" stroke-linejoin="round">
     <g opacity="0.9" stroke-width="0.44">
-      <path d="M15.5309 31V25.6M64.3309 31V25.6M68.1653 31V25.6M107.365 31V25.6"/>
-      <path d="M16.9 27.2H62.96" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M69.54 27.2H105.99" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M33.4509 97.3V103M46.4109 97.3V103M65.3653 97.3V103M109.925 97.3V103"/>
-      <path d="M34.82 101.1H45.04" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M66.74 101.1H108.55" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M10.2 37H6.1M10.2 47.6H6.1M10.2 93H6.1"/>
-      <path d="M7.9 38.4V46.2" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
-      <path d="M7.9 49V91.6" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <!-- Stem width and arm span, measured along the cap line. -->
+      <path d="M35.19 20V14.6M56.63 20V14.6M92.81 20V14.6"/>
+      <path d="M36.56 17.3H55.26" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M58 17.3H91.44" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <!-- Baseline measurements. -->
+      <path d="M35.19 108V113.4M56.63 108V113.4M92.81 108V113.4"/>
+      <path d="M36.56 110.7H55.26" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M58 110.7H91.44" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <!-- Cap height and arm thickness, measured on the left. -->
+      <path d="M28 25.14H22.6M28 45.24H22.6M28 102.86H22.6"/>
+      <path d="M25.3 26.5V43.88" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
+      <path d="M25.3 46.6V101.5" marker-start="url(#arrowStart)" marker-end="url(#arrowEnd)"/>
     </g>
 
     <g opacity="0.58" stroke-width="0.34">
-      <path d="M12.5 35.1H66.8M39.9309 94.8V44.5M64.3309 34.2V49.9M68.1653 34.2V49.9" stroke-dasharray="1.6 1.6"/>
-      <path d="M65.3653 65.2H109.925M87.2 32.7V98.2" stroke-dasharray="1.2 2"/>
-      <circle cx="87.2" cy="65.2" r="20.8"/>
-      <circle cx="87.2" cy="65.2" r="1.1"/>
+      <path d="M28.6 25.14H96.5M35.19 112V19M56.63 112V19M92.81 112V19" stroke-dasharray="1.6 1.6"/>
+      <path d="M28.6 64H96.5M64 19V112" stroke-dasharray="1.2 2"/>
+      <circle cx="64" cy="64" r="28"/>
+      <circle cx="64" cy="64" r="1.1"/>
     </g>
 
     <g opacity="0.76" stroke-width="0.4">
-      <path d="M24 20V24M22 22H26M101 17V21M99 19H103M114 106V110M112 108H116"/>
-      <path d="M54 107L57 110M57 107L54 110M16 74L19 77M19 74L16 77"/>
-      <path d="M74 22H82M78 18V26" stroke-dasharray="0.7 1.1"/>
+      <path d="M24 14V18M22 16H26M103 17V21M101 19H105M115 106V110M113 108H117"/>
+      <path d="M55 107L58 110M58 107L55 110M16 74L19 77M19 74L16 77"/>
+      <path d="M72 22H80M76 18V26" stroke-dasharray="0.7 1.1"/>
     </g>
   </g>
 </svg>

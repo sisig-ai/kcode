@@ -1,7 +1,7 @@
 import {
-  SelectableMarkdownText as T3SelectableMarkdownText,
+  SelectableMarkdownText as KCodeSelectableMarkdownText,
   type SelectableMarkdownTextProps,
-} from "@t3tools/mobile-markdown-text/renderer";
+} from "@kcode/mobile-markdown-text/renderer";
 import { useMemo } from "react";
 
 import { highlightCodeSnippet } from "../features/review/shikiReviewHighlighter";
@@ -14,7 +14,7 @@ export type {
   MarkdownImageRequest,
   NativeMarkdownTextStyle,
   SelectableMarkdownSkill,
-} from "@t3tools/mobile-markdown-text/types";
+} from "@kcode/mobile-markdown-text/types";
 
 // The renderer falls back to React Native Text outside iOS, so Android can use
 // the same Markdown chunking while retaining native text selection.
@@ -31,7 +31,7 @@ export function SelectableMarkdownText(props: MobileSelectableMarkdownTextProps)
     [props.textStyle, selectionColor, selectionHandleColor],
   );
   return (
-    <T3SelectableMarkdownText
+    <KCodeSelectableMarkdownText
       {...props}
       textStyle={textStyle}
       highlightCode={highlightCodeSnippet}

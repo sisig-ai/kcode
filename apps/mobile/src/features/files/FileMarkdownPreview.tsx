@@ -1,6 +1,6 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
-import { getBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
+import type { EnvironmentId, ThreadId } from "@kcode/contracts";
+import { resolveMediaSource } from "@kcode/client-runtime/media-source";
+import { getBrowseDirectoryPath } from "@kcode/client-runtime/state/projects";
 import { useCallback, useMemo, useState } from "react";
 import {
   Markdown,
@@ -64,7 +64,7 @@ function useMarkdownPreviewStyles(renderImage?: MarkdownImageRenderer): Markdown
     const renderers: CustomRenderers = {
       link: ({ href, children }) => (
         <NativeText
-          className="font-t3-medium"
+          className="font-kcode-medium"
           onPress={() => {
             if (href) {
               void tryOpenExternalUrl(href, "markdown-link");

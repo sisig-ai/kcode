@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kcode/contracts";
 
 import type {
   SidebarProjectGroupMember,

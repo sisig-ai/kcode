@@ -1,0 +1,12 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["KCodeNativeControlsModule", "KCodeKeyboardCommandsModule"]
+  },
+  "android": {
+    "modules": [
+      "expo.modules.kcodenativecontrols.KCodeNativeControlsModule",
+      "expo.modules.kcodenativecontrols.KCodeKeyboardCommandsModule"
+    ]
+  }
+}

@@ -65,19 +65,17 @@ describe("PublishClientConfig", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-relay-client-config-" });
       const target = path.join(dir, "client.env");
       yield* fs.writeFileString(target, "KEEP=yes\n");
       const configured = Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
-        ),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({ KCODE_RELAY_CLIENT_CONFIG_ENV: target })),
       );
 
       yield* stack.deploy(PublishClientConfig(clientConfig())).pipe(configured);
       const first = yield* fs.readFileString(target);
       expect(first).toContain("KEEP=yes\n");
-      expect(first).toContain("T3CODE_RELAY_URL=https://relay.example.com\n");
+      expect(first).toContain("KCODE_RELAY_URL=https://relay.example.com\n");
 
       // Same input: the action is skipped, so a change made by hand survives.
       yield* fs.writeFileString(target, `${first}MANUAL=1\n`);
@@ -90,14 +88,14 @@ describe("PublishClientConfig", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-relay-client-config-" });
       const target = path.join(dir, "client.env");
       const exit = yield* stack
         .deploy(PublishClientConfig({ ...clientConfig(), url: undefined }))
         .pipe(
           Effect.provide(
             ConfigProvider.layer(
-              ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
+              ConfigProvider.fromUnknown({ KCODE_RELAY_CLIENT_CONFIG_ENV: target }),
             ),
           ),
           Effect.exit,
@@ -112,7 +110,7 @@ describe("PublishClientConfig", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-client-config-" });
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-relay-client-config-" });
       const target = path.join(dir, "client.env");
       const exit = yield* stack
         .deploy(
@@ -124,7 +122,7 @@ describe("PublishClientConfig", () => {
         .pipe(
           Effect.provide(
             ConfigProvider.layer(
-              ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
+              ConfigProvider.fromUnknown({ KCODE_RELAY_CLIENT_CONFIG_ENV: target }),
             ),
           ),
           Effect.exit,

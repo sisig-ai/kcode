@@ -10,7 +10,7 @@ import {
   type ServerProvider,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { deepMerge } from "./Struct.ts";
 import { createModelSelection } from "./model.ts";
 import {

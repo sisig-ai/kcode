@@ -4,8 +4,8 @@ import {
   type DiscoveredLocalServer,
   type EnvironmentId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { isLoopbackHost } from "@t3tools/shared/preview";
+} from "@kcode/contracts";
+import { isLoopbackHost } from "@kcode/shared/preview";
 import { useMemo } from "react";
 
 import { previewEnvironment } from "./state/preview";

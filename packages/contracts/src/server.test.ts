@@ -182,11 +182,11 @@ describe("server config forward compatibility", () => {
 describe("ServerObservability", () => {
   it("decodes the local-only observability fields", () => {
     const parsed = decodeServerObservability({
-      logsDirectoryPath: "/tmp/t3/logs",
+      logsDirectoryPath: "/tmp/kcode/logs",
       localTracingEnabled: true,
     });
 
-    expect(parsed.logsDirectoryPath).toBe("/tmp/t3/logs");
+    expect(parsed.logsDirectoryPath).toBe("/tmp/kcode/logs");
     expect(parsed.localTracingEnabled).toBe(true);
   });
 });

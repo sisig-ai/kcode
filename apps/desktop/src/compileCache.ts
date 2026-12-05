@@ -17,11 +17,11 @@ import * as NodePath from "node:path";
 try {
   if (!process.env.APPIMAGE) {
     const cacheRoot =
-      // oxlint-disable-next-line t3code/no-global-process-runtime -- Loads before any Effect runtime.
+      // oxlint-disable-next-line kcode/no-global-process-runtime -- Loads before any Effect runtime.
       process.platform === "linux"
         ? process.env.XDG_CACHE_HOME || NodePath.join(NodeOS.homedir(), ".cache")
         : NodeOS.tmpdir();
-    NodeModule.enableCompileCache(NodePath.join(cacheRoot, "t3code", "compile-cache"));
+    NodeModule.enableCompileCache(NodePath.join(cacheRoot, "kcode", "compile-cache"));
   }
 } catch {
   // The cache is only a speedup. Never let it stop the app from starting.

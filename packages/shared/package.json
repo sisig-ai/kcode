@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/shared",
+  "name": "@kcode/shared",
   "private": true,
   "type": "module",
   "exports": {
@@ -127,9 +127,9 @@
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"
     },
-    "./t3ProjectFile": {
-      "types": "./src/t3ProjectFile.ts",
-      "import": "./src/t3ProjectFile.ts"
+    "./kcodeProjectFile": {
+      "types": "./src/kcodeProjectFile.ts",
+      "import": "./src/kcodeProjectFile.ts"
     },
     "./orchestrationTiming": {
       "types": "./src/orchestrationTiming.ts",
@@ -345,9 +345,9 @@
     "test": "vp test run"
   },
   "dependencies": {
+    "@kcode/contracts": "workspace:*",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t3tools/contracts": "workspace:*",
     "effect": "catalog:",
     "jose": "catalog:",
     "yaml": "catalog:"

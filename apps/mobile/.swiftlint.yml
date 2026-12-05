@@ -1,14 +1,14 @@
 included:
-  - ios/T3Code
-  - modules/t3-composer-editor/ios
-  - modules/t3-native-controls/ios
-  - modules/t3-terminal/ios
-  - modules/t3-review-diff/ios
+  - ios/KCode
+  - modules/kcode-composer-editor/ios
+  - modules/kcode-native-controls/ios
+  - modules/kcode-terminal/ios
+  - modules/kcode-review-diff/ios
 
 excluded:
   - ios/Pods
   - ios/build
-  - modules/t3-terminal/Vendor
+  - modules/kcode-terminal/Vendor
 
 reporter: xcode
 

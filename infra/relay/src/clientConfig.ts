@@ -24,7 +24,7 @@ export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavail
 
 export const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string }) =>
   ({
-    T3CODE_RELAY_URL: config.url,
+    KCODE_RELAY_URL: config.url,
   }) as const;
 
 export class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSingleLineError>()(
@@ -90,14 +90,14 @@ const closesQuote = (value: string, quote: string): boolean =>
  * web, desktop, and mobile dev servers build against the stage just deployed.
  * An Action rather than post-deploy scripting: it takes the stack outputs as
  * input, so it runs only when one of them changed and is skipped on a no-op
- * deploy. Set `T3CODE_RELAY_CLIENT_CONFIG_ENV` to write elsewhere (CI does).
+ * deploy. Set `KCODE_RELAY_CLIENT_CONFIG_ENV` to write elsewhere (CI does).
  */
 export const PublishClientConfig = Alchemy.Action(
   "PublishClientConfig",
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const override = yield* Config.String("T3CODE_RELAY_CLIENT_CONFIG_ENV").pipe(Config.option);
+    const override = yield* Config.String("KCODE_RELAY_CLIENT_CONFIG_ENV").pipe(Config.option);
     const repoRootEnv = path.fromFileUrl(new URL("../../../.env", import.meta.url));
     const target = Option.isSome(override) ? override.value : yield* repoRootEnv;
     return Effect.fn(function* (input: RelayClientConfig) {

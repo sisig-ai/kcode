@@ -14,14 +14,14 @@ describe("schemaYaml helpers", () => {
     const decodeConfig = Schema.decodeUnknownSync(fromYaml(ProjectConfig));
 
     expect(
-      decodeConfig(`name: t3code
+      decodeConfig(`name: kcode
 enabled: true
 tags:
   - codex
   - effect
 `),
     ).toEqual({
-      name: "t3code",
+      name: "kcode",
       enabled: true,
       tags: ["codex", "effect"],
     });
@@ -32,11 +32,11 @@ tags:
 
     expect(
       encodeConfig({
-        name: "t3code",
+        name: "kcode",
         enabled: true,
         tags: ["codex"],
       }),
-    ).toBe(`name: t3code
+    ).toBe(`name: kcode
 enabled: true
 tags:
   - codex

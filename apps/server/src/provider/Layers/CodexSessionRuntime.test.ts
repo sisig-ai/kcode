@@ -4,7 +4,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe } from "vite-plus/test";
-import { DEFAULT_MODEL, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_MODEL, ThreadId } from "@kcode/contracts";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import * as CodexRpc from "effect-codex-app-server/rpc";
 import * as EffectCodexSchema from "effect-codex-app-server/schema";
@@ -309,7 +309,9 @@ describe("buildTurnStartParams", () => {
     NodeAssert.equal(settings?.model, DEFAULT_MODEL);
     NodeAssert.equal(settings?.reasoning_effort, "medium");
     NodeAssert.ok(
-      params.additionalContext?.t3_code_runtime?.value.includes(`as ${DEFAULT_MODEL} with medium`),
+      params.additionalContext?.kcode_code_runtime?.value.includes(
+        `as ${DEFAULT_MODEL} with medium`,
+      ),
     );
   });
 
@@ -325,7 +327,7 @@ describe("buildTurnStartParams", () => {
       });
 
       NodeAssert.match(
-        params.additionalContext?.t3_code_runtime?.value ?? "",
+        params.additionalContext?.kcode_code_runtime?.value ?? "",
         /as GPT-5\.3-Codex \(model slug: gpt-5\.3-codex\) with high reasoning effort/,
       );
     }),
@@ -585,7 +587,7 @@ describe("Codex MCP elicitation approvals", () => {
 });
 
 describe("buildCodexDeveloperInstructions", () => {
-  it("keeps T3 context out of the mode prompt, which the model catalog can replace", () => {
+  it("keeps KCode context out of the mode prompt, which the model catalog can replace", () => {
     for (const mode of ["default", "plan"] as const) {
       const instructions = buildCodexDeveloperInstructions(mode);
       NodeAssert.match(instructions, /^<collaboration_mode>[\s\S]*<\/collaboration_mode>$/);
@@ -597,12 +599,12 @@ describe("buildCodexDeveloperInstructions", () => {
 describe("buildCodexAdditionalContext", () => {
   const runtime = { model: "gpt-5.3-codex", reasoningEffort: "high" };
   const runtimeValue = (context: ReturnType<typeof buildCodexAdditionalContext>) =>
-    context.t3_code_runtime?.value ?? "";
+    context.kcode_code_runtime?.value ?? "";
 
   it("describes the harness, model, effort, and Markdown media support", () => {
     const context = buildCodexAdditionalContext(runtime);
 
-    NodeAssert.equal(context.t3_code_runtime?.kind, "application");
+    NodeAssert.equal(context.kcode_code_runtime?.kind, "application");
     NodeAssert.match(
       runtimeValue(context),
       /<runtime_info>.*Codex harness, as gpt-5\.3-codex with high reasoning effort.*embed images and videos.*Markdown.*<\/runtime_info>/,
@@ -636,12 +638,12 @@ describe("buildCodexAdditionalContext", () => {
   });
 });
 
-describe("T3 tool instructions", () => {
+describe("KCode tool instructions", () => {
   const runtime = { model: "gpt-5.3-codex", reasoningEffort: "high" };
 
   it("prefers the product-native preview tools when they are attached", () => {
-    const tools = buildCodexAdditionalContext(runtime, true).t3_code_tools?.value ?? "";
-    NodeAssert.match(tools, /t3-code/);
+    const tools = buildCodexAdditionalContext(runtime, true).kcode_code_tools?.value ?? "";
+    NodeAssert.match(tools, /kcode/);
     NodeAssert.match(tools, /preview_status/);
     NodeAssert.match(tools, /preview_open/);
     NodeAssert.match(tools, /Do not switch to global browser skills/);
@@ -650,8 +652,8 @@ describe("T3 tool instructions", () => {
 
   it("describes device tools only when the credential grants them", () => {
     const tools =
-      buildCodexAdditionalContext(runtime, { browser: false, device: true }).t3_code_tools?.value ??
-      "";
+      buildCodexAdditionalContext(runtime, { browser: false, device: true }).kcode_code_tools
+        ?.value ?? "";
     NodeAssert.match(tools, /device_open/);
     NodeAssert.doesNotMatch(tools, /preview_open/);
   });
@@ -660,7 +662,7 @@ describe("T3 tool instructions", () => {
     // Steering away from other browser automation must go with the tools;
     // keeping it would leave the model talked out of its only option.
     const context = buildCodexAdditionalContext(runtime, false);
-    NodeAssert.deepStrictEqual(Object.keys(context), ["t3_code_runtime"]);
+    NodeAssert.deepStrictEqual(Object.keys(context), ["kcode_code_runtime"]);
   });
 });
 
@@ -669,7 +671,7 @@ describe("hasConfiguredMcpServer", () => {
     NodeAssert.equal(hasConfiguredMcpServer(undefined), false);
     NodeAssert.equal(hasConfiguredMcpServer(["--model", "gpt-5.4"]), false);
     NodeAssert.equal(
-      hasConfiguredMcpServer(["-c", 'mcp_servers.t3-code.url="http://127.0.0.1/mcp"']),
+      hasConfiguredMcpServer(["-c", 'mcp_servers.kcode.url="http://127.0.0.1/mcp"']),
       true,
     );
   });
@@ -826,7 +828,7 @@ describe("codexSessionAppServerArgs", () => {
   it("keeps launch args when explicit app-server args are provided", () => {
     NodeAssert.deepStrictEqual(
       codexSessionAppServerArgs(
-        ["-c", "mcp_servers.t3-code.url=http://127.0.0.1/mcp"],
+        ["-c", "mcp_servers.kcode.url=http://127.0.0.1/mcp"],
         "--strict-config --enable foo",
       ),
       [
@@ -835,7 +837,7 @@ describe("codexSessionAppServerArgs", () => {
         "--enable",
         "foo",
         "-c",
-        "mcp_servers.t3-code.url=http://127.0.0.1/mcp",
+        "mcp_servers.kcode.url=http://127.0.0.1/mcp",
       ],
     );
   });

@@ -7,8 +7,8 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-} from "@t3tools/contracts";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+} from "@kcode/contracts";
+import { assistantCitationsToPlainText } from "@kcode/shared/assistantCitations";
 
 import type { UploadedMobileAttachment } from "./attachmentUpload";
 

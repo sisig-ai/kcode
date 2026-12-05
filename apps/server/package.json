@@ -1,14 +1,14 @@
 {
-  "name": "t3",
+  "name": "kcode",
   "version": "0.0.42",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/kcode/kcode",
     "directory": "apps/server"
   },
   "bin": {
-    "t3": "./dist/bin.mjs"
+    "kcode": "./dist/bin.mjs"
   },
   "files": [
     "dist"
@@ -39,11 +39,11 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
-    "@t3tools/ssh": "workspace:*",
-    "@t3tools/tailscale": "workspace:*",
-    "@t3tools/web": "workspace:*",
+    "@kcode/contracts": "workspace:*",
+    "@kcode/shared": "workspace:*",
+    "@kcode/ssh": "workspace:*",
+    "@kcode/tailscale": "workspace:*",
+    "@kcode/web": "workspace:*",
     "@types/node": "catalog:",
     "@types/yauzl": "^3.4.0",
     "effect-acp": "workspace:*",

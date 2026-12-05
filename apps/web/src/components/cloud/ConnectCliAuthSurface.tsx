@@ -1,5 +1,5 @@
 import { useAuth, useClerk } from "@clerk/react";
-import { readConnectAuthorizeRequest } from "@t3tools/shared/connectAuth";
+import { readConnectAuthorizeRequest } from "@kcode/shared/connectAuth";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -35,7 +35,7 @@ const invalidLinkMessage = {
   eyebrow: "Authorization request",
   title: "This connect link is incomplete",
   description:
-    "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL.",
+    "The link is missing its authorization request. Re-run `kcode connect` in your terminal and open the freshly printed URL.",
 } as const;
 
 /**
@@ -97,8 +97,8 @@ export function ConnectCliAuthorizeSurface() {
         title="Connecting your terminal"
         description={
           isSignedIn
-            ? "Redirecting to authorize T3 Connect for your CLI…"
-            : "Sign in to continue authorizing T3 Connect for your CLI."
+            ? "Redirecting to authorize KCode Connect for your CLI…"
+            : "Sign in to continue authorizing KCode Connect for your CLI."
         }
       />
       {isLoaded && !isSignedIn ? (

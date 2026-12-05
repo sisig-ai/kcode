@@ -5,7 +5,7 @@ import type {
   PullRequestRef,
   PullRequestReviewThread,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   ArrowDownUpIcon,
   ChevronDownIcon,

@@ -4,7 +4,7 @@ import {
   ProjectId,
   CommandId,
   SourceControlDiscoveryResult,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -52,9 +52,7 @@ describe("add project shared logic", () => {
     expect(normalizePastedCloneUrl("imputnet/helium")).toBe(
       "https://github.com/imputnet/helium.git",
     );
-    expect(normalizePastedCloneUrl("  pingdotgg/t3code  ")).toBe(
-      "https://github.com/pingdotgg/t3code.git",
-    );
+    expect(normalizePastedCloneUrl("  kcode/kcode  ")).toBe("https://github.com/kcode/kcode.git");
   });
 
   it("keeps explicit clone URLs and local paths unchanged", () => {

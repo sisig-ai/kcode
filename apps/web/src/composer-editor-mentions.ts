@@ -1,10 +1,10 @@
-import type { AssistantCitation } from "@t3tools/contracts";
-import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import type { AssistantCitation } from "@kcode/contracts";
+import { collectAssistantCitations } from "@kcode/shared/assistantCitations";
+import { collectComposerContextReferences } from "@kcode/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   type ComposerInlineToken,
-} from "@t3tools/shared/composerInlineTokens";
+} from "@kcode/shared/composerInlineTokens";
 
 export type ComposerPromptSegment =
   | {

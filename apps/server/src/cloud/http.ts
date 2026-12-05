@@ -12,7 +12,7 @@ import {
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   RelayCloudEnvironmentHealthProofPayload,
   RelayCloudEnvironmentHealthRequest,
@@ -34,7 +34,7 @@ import {
   RelayManagedEndpointRecoveryResponse,
   type RelayManagedEndpointRuntimeConfig,
   RelayOkResponse,
-} from "@t3tools/contracts/relay";
+} from "@kcode/contracts/relay";
 import {
   normalizeRelayIssuer,
   RELAY_HEALTH_REQUEST_TYP,
@@ -45,8 +45,8 @@ import {
   RELAY_MINT_RESPONSE_TYP,
   signRelayJwt,
   verifyRelayJwt,
-} from "@t3tools/shared/relayJwt";
-import { isSecureRelayUrl } from "@t3tools/shared/relayUrl";
+} from "@kcode/shared/relayJwt";
+import { isSecureRelayUrl } from "@kcode/shared/relayUrl";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Crypto from "effect/Crypto";
@@ -132,7 +132,7 @@ const requireRelayUrl = relayUrlConfig.pipe(
   Effect.mapError(
     () =>
       new EnvironmentHttpInternalServerError({
-        message: "T3CODE_RELAY_URL must be configured as a secure absolute HTTPS origin.",
+        message: "KCODE_RELAY_URL must be configured as a secure absolute HTTPS origin.",
       }),
   ),
 );
@@ -437,7 +437,7 @@ const makeCloudLinkProof = Effect.fn("environment.cloud.makeLinkProof")(function
   const nowSeconds = Math.floor(now.epochMilliseconds / 1_000);
   const descriptor = yield* dependencies.environment.getDescriptor;
   const payload = {
-    iss: `t3-env:${descriptor.environmentId}`,
+    iss: `kcode-env:${descriptor.environmentId}`,
     aud: normalizeRelayIssuer(request.relayIssuer),
     sub: descriptor.environmentId,
     jti: yield* Crypto.Crypto.pipe(Effect.flatMap((crypto) => crypto.randomUUIDv4)),
@@ -788,7 +788,7 @@ const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesi
           onNone: () =>
             Effect.fail(
               new EnvironmentHttpUnauthorizedError({
-                message: "Run `t3 connect link` to authorize this environment.",
+                message: "Run `kcode connect link` to authorize this environment.",
               }),
             ),
           onSome: Effect.succeed,
@@ -856,7 +856,7 @@ const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesi
   },
   Effect.catchIf(
     ServerSecretStore.isSecretStoreError,
-    failEnvironmentCloudInternalError("Could not persist desired T3 Connect link state."),
+    failEnvironmentCloudInternalError("Could not persist desired KCode Connect link state."),
   ),
   Effect.catchTags({
     CloudCliCredentialRemovalError: failCloudCliTokenManagerError,
@@ -911,7 +911,7 @@ const makeManagedTunnelRecoveryProof = Effect.fn(
   const now = yield* DateTime.now;
   const issuedAt = Math.floor(now.epochMilliseconds / 1_000);
   const claims = {
-    iss: `t3-env:${input.environmentId}`,
+    iss: `kcode-env:${input.environmentId}`,
     aud: normalizeRelayIssuer(
       Option.isSome(configuredIssuer) ? bytesToString(configuredIssuer.value) : input.relayUrl,
     ),
@@ -1086,7 +1086,7 @@ export const recoverManagedCloudTunnel = Effect.fn("environment.cloud.recoverMan
     });
     if (recovered.endpointRuntime.providerKind !== "cloudflare_tunnel") {
       return yield* new EnvironmentHttpInternalServerError({
-        message: "T3 Connect returned an unsupported managed tunnel configuration.",
+        message: "KCode Connect returned an unsupported managed tunnel configuration.",
       });
     }
 
@@ -1140,7 +1140,7 @@ export const pendingServiceUpdateExists = Effect.gen(function* () {
 });
 
 // A pending update alone is not proof a replacement server is coming: an
-// explicit launcher stop (`t3 service uninstall`, `systemctl stop`,
+// explicit launcher stop (`kcode service uninstall`, `systemctl stop`,
 // `launchctl bootout`) during
 // the pending window also tears this server down. The launcher marks that case
 // just before it signals the child, so pending + no marker is the handoff.
@@ -1220,7 +1220,7 @@ export const releaseManagedTunnelOnShutdown = Effect.fn(
     return false;
   }
   // The link belongs to the relay it was installed against, so target the
-  // persisted URL: T3CODE_RELAY_URL may have changed since the link was made.
+  // persisted URL: KCODE_RELAY_URL may have changed since the link was made.
   const relayUrl = yield* dependencies.secrets.get(RELAY_URL_SECRET);
   if (Option.isNone(relayUrl)) {
     return false;
@@ -1383,7 +1383,7 @@ const cloudEnvironmentHealthHandler = Effect.fn("environment.cloud.health")(
       token: request.proof,
       typ: RELAY_HEALTH_REQUEST_TYP,
       issuer: normalizeRelayIssuer(relayIssuer),
-      audience: `t3-env:${environmentId}`,
+      audience: `kcode-env:${environmentId}`,
       nowEpochSeconds: nowSeconds,
     }).pipe(Effect.flatMap(decodeCloudHealthProof), Effect.option);
     if (
@@ -1416,7 +1416,7 @@ const cloudEnvironmentHealthHandler = Effect.fn("environment.cloud.health")(
     const descriptor = yield* dependencies.environment.getDescriptor;
     const responseExpiresAt = DateTime.add(now, { minutes: 5 });
     const responsePayload = {
-      iss: `t3-env:${environmentId}`,
+      iss: `kcode-env:${environmentId}`,
       aud: normalizeRelayIssuer(relayIssuer),
       sub: environmentId,
       jti: yield* Crypto.Crypto.pipe(Effect.flatMap((crypto) => crypto.randomUUIDv4)),
@@ -1501,7 +1501,7 @@ const cloudMintCredentialHandler = Effect.fn("environment.cloud.mintCredential")
       token: request.proof,
       typ: RELAY_MINT_REQUEST_TYP,
       issuer: normalizeRelayIssuer(relayIssuer),
-      audience: `t3-env:${environmentId}`,
+      audience: `kcode-env:${environmentId}`,
       nowEpochSeconds: nowSeconds,
     }).pipe(Effect.flatMap(decodeCloudMintProof), Effect.option);
     if (
@@ -1536,11 +1536,11 @@ const cloudMintCredentialHandler = Effect.fn("environment.cloud.mintCredential")
       scopes: AuthStandardClientScopes,
       subject: "cloud-connect",
       ttl: Duration.minutes(2),
-      label: "T3 Connect connect",
+      label: "KCode Connect connect",
       proofKeyThumbprint: proof.clientProofKeyThumbprint,
     });
     const responsePayload = {
-      iss: `t3-env:${environmentId}`,
+      iss: `kcode-env:${environmentId}`,
       aud: normalizeRelayIssuer(relayIssuer),
       sub: environmentId,
       jti: yield* Crypto.Crypto.pipe(Effect.flatMap((crypto) => crypto.randomUUIDv4)),
@@ -1598,7 +1598,7 @@ export const connectHttpApiLayer = HttpApiBuilder.group(
       .handle("preferences", ({ payload }) => cloudPreferencesHandler(dependencies, payload))
       .handle("health", ({ payload }) => cloudEnvironmentHealthHandler(dependencies, payload))
       .handle("mintCredential", ({ payload }) => cloudMintCredentialHandler(dependencies, payload))
-      .handle("t3MintCredential", ({ payload }) =>
+      .handle("kcodeMintCredential", ({ payload }) =>
         cloudMintCredentialHandler(dependencies, payload),
       );
   }),

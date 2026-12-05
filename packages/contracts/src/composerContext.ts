@@ -10,8 +10,8 @@ import {
 /**
  * Inline context records: the typed payload behind every composer chip.
  * A message's `text` carries position through canonical reference links
- * (`[label](t3-context://v1/<kind>/<contextId>)`, see
- * `@t3tools/shared/composerContextReferences`); these records carry the payload,
+ * (`[label](kcode-context://v1/<kind>/<contextId>)`, see
+ * `@kcode/shared/composerContextReferences`); these records carry the payload,
  * keyed by `contextId`. Bytes never live here: image and file records bind to a
  * `ChatAttachment` by id.
  */
