@@ -1,133 +1,49 @@
 # KCode
 
-KCode is an "agent harness control surface". It enables control of the agents on your machine with a best-in-class mobile app ([iOS](https://apps.apple.com/us/app/kcode-remote-claude-more/id6787819824), [Android](https://play.google.com/store/apps/details?id=com.kcode.kcode)), [web app](https://app.kcode.local) and [Electron-based desktop app](https://kcode.local).
+KCode is a private, zero-telemetry fork of [T3 Code](https://github.com/pingdotgg/t3code)
+for personal use. It ships the same coding-agent platform — local server, web client,
+and macOS desktop app — under the KCode name, with every piece of telemetry removed.
 
-Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, and Google Antigravity. If they're set up on your computer, KCode can control them.
+## What's different from upstream
 
-## "Wait, what are you selling me?"
+- **Zero telemetry.** No analytics, no OTLP/tracing export, no telemetry identity,
+  no crash reporting. Nothing leaves the machine except the traffic you initiate
+  (providers, git, package installs, and a public model-manifest fetch).
+  See `docs/kcode/telemetry-removal.md` for the full inventory.
+- **KCode branding.** Binary `kcode`, packages `@kcode/*`, state in `~/.kcode`,
+  project config `kcode.json`, env prefix `KCODE_*`.
+- **Own visuals.** Brand rasters regenerate from `scripts/generate-kcode-icons.py`.
+- **Updates from upstream via git**, not an update server:
+  the `/update-from-upstream` skill merges `upstream` (fetch-only), re-applies the
+  rebrand (`scripts/kcode-rebrand.mjs`) and the telemetry policy, and verifies.
 
-Nothing. We built KCode because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+## Development
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork and build the editor that you want.
-
-## Installation
-
-> [!WARNING]
-> KCode currently supports Codex, Claude, Cursor, Grok Build, OpenCode, and Antigravity. Install and authenticate at least one provider before use:
->
-> - Codex: install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`
-> - Claude: install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`
-> - Cursor: install [Cursor CLI](https://cursor.com/cli) and run `agent login`
-> - Grok Build: install [Grok Build CLI](https://x.ai/cli) and run `grok login`
-> - OpenCode: install [OpenCode](https://opencode.ai) and run `opencode auth login`
-> - Antigravity: enable it in Settings, then use **Install Antigravity** and **Sign in with Google**. No CLI is required.
-
-### Command line
-
-```bash
-curl -fsSL https://kcode.local/install.sh | sh
-```
-
-On Windows, in PowerShell:
-
-```powershell
-irm https://kcode.local/install.ps1 | iex
-```
-
-Then run `kcode` to start the server and open the local web app. `kcode service install` keeps it running in the background, `kcode update` moves to a newer release, and `kcode --help` has the full reference.
-
-To try it once without installing, run `npx kcode@latest` instead.
-
-### Desktop app
-
-Install the latest version of the desktop app from [GitHub Releases](https://github.com/kcode/kcode/releases), or from your favorite package registry:
-
-#### Windows (`winget`)
-
-```bash
-winget install KCode.KCode
-```
-
-#### macOS (Homebrew)
-
-```bash
-brew install --cask kcode
-```
-
-#### Debian, Ubuntu (`.deb`)
-
-Download the `.deb` from [GitHub Releases](https://github.com/kcode/kcode/releases), then:
-
-```bash
-sudo apt install ./KCode-*.deb
-```
-
-#### Arch Linux (AUR)
-
-Stable:
-
-```bash
-yay -S kcode-bin
-```
-
-Nightly:
-
-```bash
-yay -S kcode-nightly-bin
-```
-
-The AUR packaging is maintained in this repository under [`packaging/aur`](./packaging/aur).
-
-## Some notes
-
-We are very very early in this project. Expect bugs.
-
-We are (mostly) not accepting contributions yet. Small fixes may be considered. Big features will not be.
-
-## Documentation
-
-Full docs live in [docs/](./docs). There's no docs site yet.
-
-- [Install and first run](./docs/user/install.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Keyboard shortcuts](./docs/user/keybindings.md)
-- [Project settings](./docs/user/project-settings.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Keeping app and server in sync](./docs/user/updating.md)
-- [Source control integrations](./docs/user/source-control.md)
-- Multiple accounts: [Codex](./docs/user/providers-codex.md) · [Claude](./docs/user/providers-claude.md)
-- [Run KCode as a background service](./docs/user/background-service.md)
-
-Building from source? Start at [docs/internals/overview.md](./docs/internals/overview.md).
-
-## If you REALLY want to contribute still.... read this first
-
-### Install `vp`
-
-KCode uses Vite+ so you'll need to install the global `vp` command-line tool.
-
-#### macOS / Linux
-
-```bash
-curl -fsSL https://vite.plus | bash
-```
-
-#### Windows
-
-```bash
-irm https://vite.plus/ps1 | iex
-```
-
-Checkout their getting started guide for more information: https://viteplus.dev/guide/
-
-### Install dependencies
-
-```bash
+```sh
 vp i
+vp run dev          # server + web
+vp run dev:desktop  # electron client
+vp test             # test suites
+vp run -r typecheck
 ```
 
-Read [CONTRIBUTING.md](./CONTRIBUTING.md) before reporting a bug or opening a PR.
+`vp` is [vite-plus](https://github.com/voidzero-dev/vite-plus). Node 24+. Rust
+toolchain required for `native/resource-monitor` (desktop builds compile it).
 
-Have a feature request? Start an [Ideas discussion](https://github.com/kcode/kcode/discussions/categories/ideas).
+## Building
 
-Need support? Join the [Discord](https://discord.gg/jn4EGJjrvv).
+```sh
+vp run dist:desktop:dmg:arm64   # -> release/KCode-<version>-arm64.dmg (unsigned)
+node apps/server/scripts/cli.ts build-exe --target <target>   # self-contained CLI/server archive
+```
+
+## State isolation
+
+KCode keeps its state under `~/.kcode` (`KCODE_HOME` to override) and never touches
+`~/.t3`, so it runs side by side with an existing T3 Code install. The desktop app's
+data lives in `~/Library/Application Support/kcode`.
+
+## License
+
+Upstream MIT license retained — see [LICENSE](LICENSE). KCode changes are
+Copyright (c) 2026 Kix Panganiban.

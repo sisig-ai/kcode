@@ -1,0 +1,81 @@
+# KCode telemetry removal inventory
+
+KCode is T3 Code with **zero telemetry**: no code path collects or transmits
+usage, diagnostic, or identifying data to any external service. This inventory
+records what was removed at fork time so future upstream merges can re-check it
+(step 3 of the `/update-from-upstream` skill).
+
+## Removed at fork time (commit "remove all telemetry")
+
+### Server analytics (PostHog)
+
+- `apps/server/src/telemetry/AnalyticsService.ts` + test — deleted. Was a
+  PostHog client with a hardcoded project key (`T3CODE_POSTHOG_*`), buffering
+  events and flushing to `https://us.i.posthog.com`.
+- `apps/server/src/telemetry/Identify.ts` + test — deleted. Derived a stable
+  telemetry identity by reading `~/.codex/auth.json` / `~/.claude.json`.
+- All `AnalyticsService.record` call sites stripped: `ws.ts`
+  (client.connected / thread.started / turn.requested), `ProviderService.ts`
+  (12 `provider.*` events + flush + the turn-analytics state machine +
+  `acquireUseRelease` wrap), `serverRuntimeStartup.ts` (server.boot.heartbeat).
+
+### OTLP / OpenTelemetry export
+
+- `apps/server/src/observability/Layers/Observability.ts` — OTLP export layer
+  replaced with a local-only layer (console logger + local NDJSON tracer
+  remain; see the fork's replacement file).
+- `apps/server/src/serverLogger.ts` — OTLP branch removed.
+- `packages/shared/src/otelEnvironment.ts` (+ test) — deleted; `T3CODE_OTLP_*`
+  and `OTEL_*` handling gone.
+- `packages/shared/src/observability.ts` — OTLP-export parts removed; local
+  tracer primitives kept.
+- `settings.observability` removed from `packages/contracts` and the shared
+  settings parser and `server.getConfig` fields.
+- Desktop: `apps/desktop/src/app/DesktopObservability.ts` stripped to local-only
+  logging (the file stays: 14+ modules import its local logger factory); OTLP
+  env allowlists and WSL forwarding entries removed.
+- Web: `apps/web/src/observability/` deleted (browser trace pipe), plus the
+  `/api/observability/v1/traces` proxy in `apps/server/src/http.ts`.
+- Mobile: `apps/mobile/src/features/observability/` deleted; hardcoded
+  `https://api.axiom.co/v1/traces` removed from `app.config.ts`.
+
+### Cloud relay tracing (Axiom)
+
+- `packages/shared/src/relayTracing.ts`, `apps/server/src/cloud/relayTracing.ts`,
+  `apps/server/src/cloud/traceRelayRequest.ts` — deleted; every
+  `withRelayClientTracing` wrapper (pass-through) unwrapped across server, CLI,
+  web, mobile, and `packages/client-runtime`.
+- Build-time Axiom token injection removed from `apps/server/vite.config.ts`
+  and `apps/web/vite.config.ts`; `__KCODE_BUILD_*OTLP*` constants gone.
+- `infra/relay/src/observability.ts` — Axiom datasets/tokens/trace export
+  removed (relay keeps local logs only).
+- `.github/workflows/deploy-relay.yml` (and release workflows) — Axiom token
+  scraping steps removed.
+- Docs: `docs/user/telemetry.md`, `docs/internals/product-analytics.md`,
+  `docs/operations/relay-observability.md` deleted;
+  `docs/operations/observability.md` rewritten as local-only.
+
+## Deliberately kept (local-only, nothing leaves the machine)
+
+- `apps/server/src/resourceTelemetry/**` and the Rust
+  `native/resource-monitor` — local process CPU/RAM monitoring shown in the
+  app's own Diagnostics UI.
+- `apps/desktop/src/telemetry/DesktopTelemetryPublisher*` — the desktop↔server
+  IPC channel for those local resource snapshots.
+- Local NDJSON tracer, `TraceDiagnostics`, in-process `Metrics` /
+  `RpcInstrumentation`, `ProcessDiagnostics` — local logs/metrics only.
+- Desktop/CLI update checks — fetch version manifests only, report no usage
+  data. (In this fork there is no update server; the flows fail gracefully and
+  updates come from git via the `/update-from-upstream` skill.)
+- `apps/server/src/provider/ModelManifest.ts` fetches the public upstream
+  model-manifest JSON (sends nothing, no identifier); it keeps the fork's model
+  catalogs fresh between code merges.
+
+## Re-check after every upstream merge
+
+```sh
+rg -il "posthog|axiom|otlp|otel_|telemetry" apps packages infra scripts docs .github -g '!kcode-rebrand.mjs'
+```
+
+Anything new that exports data off-device is removed per this document before
+the merge is committed.
