@@ -33,11 +33,6 @@ import type * as Effect from "effect/Effect";
 
 import type { ProjectionRepositoryError } from "../../persistence/Errors.ts";
 
-export interface ProjectionSnapshotCounts {
-  readonly projectCount: number;
-  readonly threadCount: number;
-}
-
 export interface ProjectionSnapshotSequence {
   readonly snapshotSequence: number;
 }
@@ -160,11 +155,6 @@ export interface ProjectionSnapshotQueryShape {
     ProjectionSnapshotSequence,
     ProjectionRepositoryError
   >;
-
-  /**
-   * Read aggregate projection counts without hydrating the full read model.
-   */
-  readonly getCounts: () => Effect.Effect<ProjectionSnapshotCounts, ProjectionRepositoryError>;
 
   /**
    * Measure a persisted event range without decoding its payload bodies.

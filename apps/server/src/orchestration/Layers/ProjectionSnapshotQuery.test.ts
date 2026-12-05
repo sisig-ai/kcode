@@ -1325,12 +1325,6 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           )
       `;
 
-        const counts = yield* snapshotQuery.getCounts();
-        assert.deepEqual(counts, {
-          projectCount: 2,
-          threadCount: 3,
-        });
-
         const project = yield* snapshotQuery.getActiveProjectByWorkspaceRoot("/tmp/workspace");
         assert.equal(project._tag, "Some");
         if (project._tag === "Some") {

@@ -1,6 +1,5 @@
 import * as NodeOS from "node:os";
 
-import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
@@ -20,18 +19,6 @@ import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
-
-export class DesktopBackendObservabilitySettingsReadError extends Schema.TaggedError<DesktopBackendObservabilitySettingsReadError>()(
-  "DesktopBackendObservabilitySettingsReadError",
-  {
-    settingsPath: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Failed to read persisted backend observability settings at ${this.settingsPath}.`;
-  }
-}
 
 export class DesktopBackendConfiguration extends Context.Service<
   DesktopBackendConfiguration,
@@ -64,18 +51,6 @@ export class DesktopBackendConfiguration extends Context.Service<
   }
 >()("@t3tools/desktop/backend/DesktopBackendConfiguration") {}
 
-interface BackendObservabilitySettings {
-  readonly otlpTracesUrl: Option.Option<string>;
-  readonly otlpMetricsUrl: Option.Option<string>;
-  readonly otlpLogsUrl: Option.Option<string>;
-}
-
-const emptyBackendObservabilitySettings: BackendObservabilitySettings = {
-  otlpTracesUrl: Option.none(),
-  otlpMetricsUrl: Option.none(),
-  otlpLogsUrl: Option.none(),
-};
-
 const DESKTOP_BACKEND_ENV_NAMES = [
   "T3CODE_PORT",
   "T3CODE_MODE",
@@ -92,33 +67,7 @@ const DESKTOP_BACKEND_ENV_NAMES = [
 // Env vars that the WSL backend needs but Windows process.env won't forward
 // across the wsl.exe boundary without WSLENV. The dev-server URL travels as
 // the `--dev-url` CLI flag instead.
-const WSL_FORWARDED_ENV_NAMES = [
-  "OPENAI_API_KEY",
-  "ANTHROPIC_API_KEY",
-  // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
-  "T3CODE_OTEL_SDK_DISABLED",
-  "OTEL_SDK_DISABLED",
-  "T3CODE_OTLP_HEADERS",
-  "T3CODE_OTLP_PROTOCOL",
-  // Forwarded without a WSLENV flag, so the values arrive untranslated. The
-  // server prefers an OTEL endpoint over the bootstrap envelope, so the T3 URLs
-  // travel as variables to keep winning inside the distro as they do on Windows.
-  "T3CODE_OTLP_TRACES_URL",
-  "T3CODE_OTLP_METRICS_URL",
-  "T3CODE_OTLP_LOGS_URL",
-  "OTEL_EXPORTER_OTLP_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_HEADERS",
-  "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
-  "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
-  "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-  "OTEL_EXPORTER_OTLP_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
-] as const;
+const WSL_FORWARDED_ENV_NAMES = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"] as const;
 
 const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -161,19 +110,6 @@ const mergeWslEnv = (
   return parts.length > 0 ? parts.join(":") : undefined;
 };
 
-const logBackendObservabilitySettingsReadFailure = (
-  settingsPath: string,
-  cause: PlatformError.PlatformError,
-) => {
-  const error = new DesktopBackendObservabilitySettingsReadError({ settingsPath, cause });
-  return Effect.logWarning(error).pipe(
-    Effect.annotateLogs({
-      component: "desktop-backend-configuration",
-      error,
-    }),
-  );
-};
-
 function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
@@ -211,52 +147,6 @@ const resolveResourceMonitorPath = Effect.fn(
 
   return Option.none<string>();
 });
-
-const readPersistedBackendObservabilitySettings = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const raw = yield* fileSystem.readFileString(environment.serverSettingsPath).pipe(
-    Effect.asSome,
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        cause.reason._tag === "NotFound"
-          ? Effect.succeedNone
-          : logBackendObservabilitySettingsReadFailure(environment.serverSettingsPath, cause).pipe(
-              Effect.as(Option.none()),
-            ),
-    }),
-  );
-  if (Option.isNone(raw)) {
-    return emptyBackendObservabilitySettings;
-  }
-
-  const parsed = parsePersistedServerObservabilitySettings(raw.value);
-  return {
-    otlpTracesUrl: Option.fromNullishOr(parsed.otlpTracesUrl),
-    otlpMetricsUrl: Option.fromNullishOr(parsed.otlpMetricsUrl),
-    otlpLogsUrl: Option.fromNullishOr(parsed.otlpLogsUrl),
-  };
-});
-
-// The bootstrap carries the OTLP endpoints to every backend, including a WSL
-// child that lacks the variables. The T3 URLs also travel as variables in
-// WSL_FORWARDED_ENV_NAMES so they outrank a forwarded OTEL endpoint. Env beats
-// the persisted settings file, matching the precedence resolveServerConfig and
-// DesktopObservability apply.
-const readBackendObservabilitySettings = Effect.gen(function* () {
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const persisted = yield* readPersistedBackendObservabilitySettings;
-  return {
-    otlpTracesUrl: Option.orElse(environment.otlpTracesUrl, () => persisted.otlpTracesUrl),
-    otlpMetricsUrl: Option.orElse(environment.otlpMetricsUrl, () => persisted.otlpMetricsUrl),
-    otlpLogsUrl: Option.orElse(environment.otlpLogsUrl, () => persisted.otlpLogsUrl),
-  } satisfies BackendObservabilitySettings;
-});
-
-interface SharedBootstrapInput {
-  readonly bootstrapToken: string;
-  readonly observabilitySettings: BackendObservabilitySettings;
-}
 
 // What the launch runs inside the distro. The staged runtime is the release's
 // self-contained `t3` executable (Node inside); the mounted server tree is a
@@ -517,27 +407,11 @@ const isLocalHostIpv4 = (ip: string): boolean => {
   return false;
 };
 
-const buildObservabilityFragment = (observabilitySettings: BackendObservabilitySettings) => ({
-  ...Option.match(observabilitySettings.otlpTracesUrl, {
-    onNone: () => ({}),
-    onSome: (otlpTracesUrl) => ({ otlpTracesUrl }),
-  }),
-  ...Option.match(observabilitySettings.otlpMetricsUrl, {
-    onNone: () => ({}),
-    onSome: (otlpMetricsUrl) => ({ otlpMetricsUrl }),
-  }),
-  ...Option.match(observabilitySettings.otlpLogsUrl, {
-    onNone: () => ({}),
-    onSome: (otlpLogsUrl) => ({ otlpLogsUrl }),
-  }),
-});
-
 const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolvePrimary")(
-  function* (
-    input: SharedBootstrapInput & {
-      readonly resourceMonitorPath: Option.Option<string>;
-    },
-  ): Effect.fn.Return<
+  function* (input: {
+    readonly bootstrapToken: string;
+    readonly resourceMonitorPath: Option.Option<string>;
+  }): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
     never,
     DesktopEnvironment.DesktopEnvironment | DesktopServerExposure.DesktopServerExposure
@@ -561,7 +435,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),
       }),
-      ...buildObservabilityFragment(input.observabilitySettings),
     };
 
     return {
@@ -593,228 +466,228 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   },
 );
 
-const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl")(function* (
-  input: SharedBootstrapInput & {
+const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl")(
+  function* (input: {
+    readonly bootstrapToken: string;
     readonly port: number;
     readonly distro: string | null;
-  },
-): Effect.fn.Return<
-  DesktopBackendManager.DesktopBackendStartConfig,
-  never,
-  | DesktopEnvironment.DesktopEnvironment
-  | DesktopWslEnvironment.DesktopWslEnvironment
-  | DesktopWslServerTree.DesktopWslServerTree
-  | FileSystem.FileSystem
-> {
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const fileSystem = yield* FileSystem.FileSystem;
+  }): Effect.fn.Return<
+    DesktopBackendManager.DesktopBackendStartConfig,
+    never,
+    | DesktopEnvironment.DesktopEnvironment
+    | DesktopWslEnvironment.DesktopWslEnvironment
+    | DesktopWslServerTree.DesktopWslServerTree
+    | FileSystem.FileSystem
+  > {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
+    const fileSystem = yield* FileSystem.FileSystem;
 
-  // Bind to 0.0.0.0 inside WSL so the backend is reachable both via
-  // WSL2's automatic localhost forwarding (wslhost: Windows 127.0.0.1
-  // -> WSL 127.0.0.1) AND via the distro's eth0 IP directly from
-  // Windows. wslhost forwarding is unreliable on some Windows hosts:
-  // the desktop's readiness probe and the renderer's saved-env-style
-  // fetch both saw "Failed to fetch" when the backend only bound to
-  // 127.0.0.1 inside WSL. Binding to 0.0.0.0 plus advertising the
-  // WSL IP as the renderer-visible URL avoids that dependency.
-  // Security-wise this is acceptable for the local-only WSL backend:
-  // the network it exposes on is the WSL-vEthernet network, not the
-  // LAN; the primary owns LAN exposure when the user opts in.
-  const wslBindHost = "0.0.0.0";
+    // Bind to 0.0.0.0 inside WSL so the backend is reachable both via
+    // WSL2's automatic localhost forwarding (wslhost: Windows 127.0.0.1
+    // -> WSL 127.0.0.1) AND via the distro's eth0 IP directly from
+    // Windows. wslhost forwarding is unreliable on some Windows hosts:
+    // the desktop's readiness probe and the renderer's saved-env-style
+    // fetch both saw "Failed to fetch" when the backend only bound to
+    // 127.0.0.1 inside WSL. Binding to 0.0.0.0 plus advertising the
+    // WSL IP as the renderer-visible URL avoids that dependency.
+    // Security-wise this is acceptable for the local-only WSL backend:
+    // the network it exposes on is the WSL-vEthernet network, not the
+    // LAN; the primary owns LAN exposure when the user opts in.
+    const wslBindHost = "0.0.0.0";
 
-  const bootstrap = {
-    mode: "desktop" as const,
-    noBrowser: true,
-    port: input.port,
-    // Omit t3Home so the Linux backend uses its own home dir instead of
-    // the Windows-side baseDir (which would be a /mnt/c path and share
-    // the SQLite file with the primary).
-    host: wslBindHost,
-    desktopBootstrapToken: input.bootstrapToken,
-    // PortSchema rejects 0, so when tailscale serve is disabled we still
-    // need a valid number in this slot. The backend reads tailscaleServePort
-    // only when tailscaleServeEnabled is true, so the actual value here is
-    // inert.
-    tailscaleServeEnabled: false,
-    tailscaleServePort: 443,
-    // The packaged sidecar is a Windows executable and cannot run inside the
-    // Linux WSL backend. Keep the field absent instead of passing an unusable
-    // `/mnt/.../*.exe` path; WSL resource telemetry is reported unavailable.
-    // See docs/architecture/resource-telemetry.md.
-    ...buildObservabilityFragment(input.observabilitySettings),
-  };
+    const bootstrap = {
+      mode: "desktop" as const,
+      noBrowser: true,
+      port: input.port,
+      // Omit t3Home so the Linux backend uses its own home dir instead of
+      // the Windows-side baseDir (which would be a /mnt/c path and share
+      // the SQLite file with the primary).
+      host: wslBindHost,
+      desktopBootstrapToken: input.bootstrapToken,
+      // PortSchema rejects 0, so when tailscale serve is disabled we still
+      // need a valid number in this slot. The backend reads tailscaleServePort
+      // only when tailscaleServeEnabled is true, so the actual value here is
+      // inert.
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+      // The packaged sidecar is a Windows executable and cannot run inside the
+      // Linux WSL backend. Keep the field absent instead of passing an unusable
+      // `/mnt/.../*.exe` path; WSL resource telemetry is reported unavailable.
+      // See docs/internals/resource-telemetry.md.
+    };
 
-  // The archive is the primary packaged WSL path: it installs directly into
-  // the distro's ext4 filesystem. The server.asar extraction service is only
-  // consulted lazily if the archive is unavailable or cannot be staged.
-  const archivePath = environment.path.join(environment.resourcesPath, WSL_RUNTIME_ARCHIVE_NAME);
-  const archiveHashPath = environment.path.join(
-    environment.resourcesPath,
-    WSL_RUNTIME_ARCHIVE_HASH_NAME,
-  );
-
-  const hasArchive = environment.isPackaged
-    ? yield* fileSystem.exists(archivePath).pipe(Effect.orElseSucceed(() => false))
-    : false;
-  const archiveHash = hasArchive
-    ? yield* fileSystem.readFileString(archiveHashPath).pipe(
-        Effect.map(parseWslRuntimeArchiveHash),
-        Effect.orElseSucceed(() => null),
-      )
-    : null;
-  if (hasArchive && archiveHash === null) {
-    yield* Effect.logWarning(
-      "Ignoring the WSL runtime archive because its SHA-256 identity is missing or invalid; launching from the mounted server tree instead.",
-      { hashPath: archiveHashPath },
+    // The archive is the primary packaged WSL path: it installs directly into
+    // the distro's ext4 filesystem. The server.asar extraction service is only
+    // consulted lazily if the archive is unavailable or cannot be staged.
+    const archivePath = environment.path.join(environment.resourcesPath, WSL_RUNTIME_ARCHIVE_NAME);
+    const archiveHashPath = environment.path.join(
+      environment.resourcesPath,
+      WSL_RUNTIME_ARCHIVE_HASH_NAME,
     );
-  }
 
-  const preflight = yield* runWslPreflight({
-    distro: input.distro,
-    runtimeArchive:
-      archiveHash === null
-        ? null
-        : {
-            windowsPath: archivePath,
-            // The verified archive bytes are the cache identity. Release builds
-            // embed the release version and pnpm install metadata, so the
-            // archive changes on every update even when application logic does
-            // not. Later launches of that update still reuse this directory.
-            runtimeId: `sha256-${archiveHash}`,
-            sha256: archiveHash,
-          },
-    // Packaged builds run the self-contained Linux runtime and, on fallback,
-    // whatever Linux node-pty the mounted tree carries, so the WSL backend never
-    // needs a compiler, node-gyp, or network on first launch. Compiling from
-    // source is a dev-only convenience: a checkout has no Linux binary, and
-    // developers have the toolchain. In packaged builds we instead surface a
-    // clear diagnostic if the binary can't load (unsupported arch/distro),
-    // rather than silently dropping into a fragile runtime build.
-    allowBuild: !environment.isPackaged,
-  });
-
-  // Every operation after preflight uses the same concrete distro. In
-  // default-tracking mode this closes the race where the system default
-  // changes between probing and spawning the backend.
-  const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
-  const distroForConfig = runningDistro ?? input.distro;
-
-  // Resolve the selected distro's IPv4 address. In mirrored mode the distro
-  // reports a host interface, so use loopback instead; a failed probe also
-  // falls back to loopback and preserves the previous behavior.
-  const distroIp = yield* wslEnvironment.getDistroIp(distroForConfig);
-  const usesSharedNetworkStack = Option.match(distroIp, {
-    onNone: () => false,
-    onSome: (ip) => isLocalHostIpv4(ip),
-  });
-  const rendererHost = usesSharedNetworkStack
-    ? "127.0.0.1"
-    : Option.getOrElse(distroIp, () => "127.0.0.1");
-  const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
-
-  const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
-  const forwardedEnv: Record<string, string> = {};
-  const forwardedEnvNames: string[] = [];
-  for (const name of WSL_FORWARDED_ENV_NAMES) {
-    const value = process.env[name];
-    if (value !== undefined && value.length > 0) {
-      forwardedEnv[name] = value;
-      forwardedEnvNames.push(name);
+    const hasArchive = environment.isPackaged
+      ? yield* fileSystem.exists(archivePath).pipe(Effect.orElseSucceed(() => false))
+      : false;
+    const archiveHash = hasArchive
+      ? yield* fileSystem.readFileString(archiveHashPath).pipe(
+          Effect.map(parseWslRuntimeArchiveHash),
+          Effect.orElseSucceed(() => null),
+        )
+      : null;
+    if (hasArchive && archiveHash === null) {
+      yield* Effect.logWarning(
+        "Ignoring the WSL runtime archive because its SHA-256 identity is missing or invalid; launching from the mounted server tree instead.",
+        { hashPath: archiveHashPath },
+      );
     }
-  }
 
-  // Build an explicit copy of process.env minus T3CODE_HOME (dev-runner
-  // exports the Windows-side base dir for the primary; if it leaks into
-  // the WSL backend the Linux side ends up sharing C:\Users\...\.t3 via
-  // /mnt/c, which means both backends read/write the same database and
-  // their env-ids collide).
-  const parentEnvWithoutT3Home: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (key === "T3CODE_HOME") continue;
-    parentEnvWithoutT3Home[key] = value;
-  }
-  const wslEnv = mergeWslEnv(parentEnvWithoutT3Home.WSLENV, forwardedEnvNames);
+    const preflight = yield* runWslPreflight({
+      distro: input.distro,
+      runtimeArchive:
+        archiveHash === null
+          ? null
+          : {
+              windowsPath: archivePath,
+              // The verified archive bytes are the cache identity. Release builds
+              // embed the release version and pnpm install metadata, so the
+              // archive changes on every update even when application logic does
+              // not. Later launches of that update still reuse this directory.
+              runtimeId: `sha256-${archiveHash}`,
+              sha256: archiveHash,
+            },
+      // Packaged builds run the self-contained Linux runtime and, on fallback,
+      // whatever Linux node-pty the mounted tree carries, so the WSL backend never
+      // needs a compiler, node-gyp, or network on first launch. Compiling from
+      // source is a dev-only convenience: a checkout has no Linux binary, and
+      // developers have the toolchain. In packaged builds we instead surface a
+      // clear diagnostic if the binary can't load (unsupported arch/distro),
+      // rather than silently dropping into a fragile runtime build.
+      allowBuild: !environment.isPackaged,
+    });
 
-  const baseConfig = {
-    executablePath: "wsl.exe",
-    entryPath:
-      preflight._tag === "Ready" ? preflight.windowsEntryPath : environment.backendEntryPath,
-    cwd: environment.backendCwd,
-    env: {
-      ...parentEnvWithoutT3Home,
-      ...backendChildEnvPatch(),
-      ...forwardedEnv,
-      ...(wslEnv !== undefined ? { WSLENV: wslEnv } : {}),
-    },
-    // env is already a complete process.env minus T3CODE_HOME; pass it
-    // verbatim instead of letting the spawner re-merge process.env on top.
-    extendEnv: false,
-    bootstrap,
-    bootstrapDelivery: "stdin" as const,
-    httpBaseUrl,
-    captureOutput: true,
-    ...(runningDistro !== null ? { runningDistro } : {}),
-  };
+    // Every operation after preflight uses the same concrete distro. In
+    // default-tracking mode this closes the race where the system default
+    // changes between probing and spawning the backend.
+    const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
+    const distroForConfig = runningDistro ?? input.distro;
 
-  // Forward the dev-server URL as an explicit CLI flag so the WSL backend's
-  // config resolution lands in dev/ instead of userdata/. The packaged build
-  // leaves devServerUrl as None.
-  const devUrlArgs = Option.match(environment.devServerUrl, {
-    onNone: () => [] as ReadonlyArray<string>,
-    onSome: (url) => ["--dev-url", url.href],
-  });
+    // Resolve the selected distro's IPv4 address. In mirrored mode the distro
+    // reports a host interface, so use loopback instead; a failed probe also
+    // falls back to loopback and preserves the previous behavior.
+    const distroIp = yield* wslEnvironment.getDistroIp(distroForConfig);
+    const usesSharedNetworkStack = Option.match(distroIp, {
+      onNone: () => false,
+      onSome: (ip) => isLocalHostIpv4(ip),
+    });
+    const rendererHost = usesSharedNetworkStack
+      ? "127.0.0.1"
+      : Option.getOrElse(distroIp, () => "127.0.0.1");
+    const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
 
-  if (preflight._tag === "Failed") {
-    const retryLimit =
-      preflight.retryLimit ?? (preflight.fatal ? undefined : WSL_TRANSIENT_PREFLIGHT_RETRY_LIMIT);
+    const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
+    const forwardedEnv: Record<string, string> = {};
+    const forwardedEnvNames: string[] = [];
+    for (const name of WSL_FORWARDED_ENV_NAMES) {
+      const value = process.env[name];
+      if (value !== undefined && value.length > 0) {
+        forwardedEnv[name] = value;
+        forwardedEnvNames.push(name);
+      }
+    }
+
+    // Build an explicit copy of process.env minus T3CODE_HOME (dev-runner
+    // exports the Windows-side base dir for the primary; if it leaks into
+    // the WSL backend the Linux side ends up sharing C:\Users\...\.t3 via
+    // /mnt/c, which means both backends read/write the same database and
+    // their env-ids collide).
+    const parentEnvWithoutT3Home: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (key === "T3CODE_HOME") continue;
+      parentEnvWithoutT3Home[key] = value;
+    }
+    const wslEnv = mergeWslEnv(parentEnvWithoutT3Home.WSLENV, forwardedEnvNames);
+
+    const baseConfig = {
+      executablePath: "wsl.exe",
+      entryPath:
+        preflight._tag === "Ready" ? preflight.windowsEntryPath : environment.backendEntryPath,
+      cwd: environment.backendCwd,
+      env: {
+        ...parentEnvWithoutT3Home,
+        ...backendChildEnvPatch(),
+        ...forwardedEnv,
+        ...(wslEnv !== undefined ? { WSLENV: wslEnv } : {}),
+      },
+      // env is already a complete process.env minus T3CODE_HOME; pass it
+      // verbatim instead of letting the spawner re-merge process.env on top.
+      extendEnv: false,
+      bootstrap,
+      bootstrapDelivery: "stdin" as const,
+      httpBaseUrl,
+      captureOutput: true,
+      ...(runningDistro !== null ? { runningDistro } : {}),
+    };
+
+    // Forward the dev-server URL as an explicit CLI flag so the WSL backend's
+    // config resolution lands in dev/ instead of userdata/. The packaged build
+    // leaves devServerUrl as None.
+    const devUrlArgs = Option.match(environment.devServerUrl, {
+      onNone: () => [] as ReadonlyArray<string>,
+      onSome: (url) => ["--dev-url", url.href],
+    });
+
+    if (preflight._tag === "Failed") {
+      const retryLimit =
+        preflight.retryLimit ?? (preflight.fatal ? undefined : WSL_TRANSIENT_PREFLIGHT_RETRY_LIMIT);
+      return {
+        ...baseConfig,
+        args: [...distroArgs, "--", "node", "--version"],
+        preflightFailure: Option.some({
+          reason: preflight.reason,
+          fatal: preflight.fatal,
+          ...(retryLimit === undefined ? {} : { retryLimit }),
+        }),
+      } satisfies DesktopBackendManager.DesktopBackendStartConfig;
+    }
+
+    // The WSL server spawns commands its providers reference by name — `npm`/`npx`
+    // for provider updates, and the installed CLIs themselves (e.g. `codex`). Those
+    // live on the user's login-shell PATH, which `wsl.exe --exec` does NOT put on
+    // the process PATH, so `npm install -g ...` fails with NotFound. Pass the
+    // user PATH entries captured by the preflight. Every dynamic value is a
+    // separate argv entry under `wsl.exe --exec`; no shell command is involved,
+    // so Windows cannot mangle nested quotes and stdin remains reserved for the
+    // bootstrap envelope. A node-script runtime additionally leads with the
+    // probed Node's bin dir so the server cannot pick up a different node than
+    // the one node-pty was probed with.
+    const runtime = preflight.runtime;
+    const launchPath =
+      runtime.kind === "executable"
+        ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
+        : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
+    const command =
+      runtime.kind === "executable"
+        ? [runtime.entryPath]
+        : [runtime.nodePath, runtime.linuxEntryPath];
+
     return {
       ...baseConfig,
-      args: [...distroArgs, "--", "node", "--version"],
-      preflightFailure: Option.some({
-        reason: preflight.reason,
-        fatal: preflight.fatal,
-        ...(retryLimit === undefined ? {} : { retryLimit }),
-      }),
+      args: [
+        ...distroArgs,
+        "--exec",
+        "env",
+        `PATH=${launchPath}`,
+        ...command,
+        "--bootstrap-fd",
+        "0",
+        ...devUrlArgs,
+      ],
+      preflightFailure: Option.none(),
+      ...(preflight.runtimeId === undefined ? {} : { wslRuntimeId: preflight.runtimeId }),
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
-  }
-
-  // The WSL server spawns commands its providers reference by name — `npm`/`npx`
-  // for provider updates, and the installed CLIs themselves (e.g. `codex`). Those
-  // live on the user's login-shell PATH, which `wsl.exe --exec` does NOT put on
-  // the process PATH, so `npm install -g ...` fails with NotFound. Pass the
-  // user PATH entries captured by the preflight. Every dynamic value is a
-  // separate argv entry under `wsl.exe --exec`; no shell command is involved,
-  // so Windows cannot mangle nested quotes and stdin remains reserved for the
-  // bootstrap envelope. A node-script runtime additionally leads with the
-  // probed Node's bin dir so the server cannot pick up a different node than
-  // the one node-pty was probed with.
-  const runtime = preflight.runtime;
-  const launchPath =
-    runtime.kind === "executable"
-      ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
-      : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
-  const command =
-    runtime.kind === "executable"
-      ? [runtime.entryPath]
-      : [runtime.nodePath, runtime.linuxEntryPath];
-
-  return {
-    ...baseConfig,
-    args: [
-      ...distroArgs,
-      "--exec",
-      "env",
-      `PATH=${launchPath}`,
-      ...command,
-      "--bootstrap-fd",
-      "0",
-      ...devUrlArgs,
-    ],
-    preflightFailure: Option.none(),
-    ...(preflight.runtimeId === undefined ? {} : { wslRuntimeId: preflight.runtimeId }),
-  } satisfies DesktopBackendManager.DesktopBackendStartConfig;
-});
+  },
+);
 
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.gen(function* () {
@@ -848,16 +721,10 @@ export const make = Effect.gen(function* () {
 
   // Both resolvers share the same bootstrap token: the renderer holds a
   // single token and uses it against whichever backend it's currently
-  // talking to. Observability settings get re-read each resolve so a
-  // hot-swap of the server-settings file is picked up on the next
-  // restart cycle without having to bounce the desktop process.
+  // talking to.
   const sharedInputs = Effect.gen(function* () {
     const bootstrapToken = yield* getOrCreateBootstrapToken;
-    const observabilitySettings = yield* readBackendObservabilitySettings.pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
-    return { bootstrapToken, observabilitySettings } satisfies SharedBootstrapInput;
+    return { bootstrapToken };
   });
 
   const buildWslPrimaryConfig = Effect.gen(function* () {

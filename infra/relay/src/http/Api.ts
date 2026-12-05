@@ -225,19 +225,7 @@ export const traceRelayHttpRequest = <E, R>(
   // HttpMiddleware finalizes its span on the dispatcher; do not close a request-scoped exporter first.
   HttpMiddleware.tracer(
     appendRelayTraceContextResponseHeader.pipe(Effect.andThen(relayRequestDeadline(httpEffect))),
-  ).pipe(Effect.ensuring(Effect.yieldNow));
-
-export const traceRelayHttpRequestWith = <E, R, LayerError, LayerRequirements>(
-  httpEffect: Effect.Effect<
-    HttpServerResponse.HttpServerResponse,
-    E,
-    HttpServerRequest.HttpServerRequest | R
-  >,
-  tracerLayer: Layer.Layer<never, LayerError, LayerRequirements>,
-) =>
-  traceRelayHttpRequest(httpEffect).pipe(
-    Effect.provide(Layer.merge(tracerLayer, httpHeaderRedactionLayer)),
-  );
+  ).pipe(Effect.ensuring(Effect.yieldNow), Effect.provide(httpHeaderRedactionLayer));
 
 export const withoutCapturedParentSpan = <A, E, R>(
   effect: Effect.Effect<A, E, R>,

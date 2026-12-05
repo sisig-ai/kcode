@@ -74,7 +74,6 @@ import {
   ProjectionSnapshotQuery,
   type ProjectionEventReplayStats,
   type ProjectionFullThreadDiffContext,
-  type ProjectionSnapshotCounts,
   type ProjectionThreadCheckpointContext,
   type ProjectionThreadDetailQuery,
   type ProjectionSnapshotQueryShape,
@@ -173,10 +172,6 @@ const ProjectionLatestTurnDbRowSchema = Schema.Struct({
   sourceProposedPlanId: Schema.NullOr(OrchestrationProposedPlanId),
 });
 const ProjectionStateDbRowSchema = ProjectionState;
-const ProjectionCountsRowSchema = Schema.Struct({
-  projectCount: Schema.Number,
-  threadCount: Schema.Number,
-});
 const EventReplayStatsInput = Schema.Struct({
   fromSequenceExclusive: NonNegativeInt,
   toSequenceInclusive: NonNegativeInt,
@@ -1027,17 +1022,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           last_applied_sequence AS "lastAppliedSequence",
           updated_at AS "updatedAt"
         FROM projection_state
-      `,
-  });
-
-  const readProjectionCounts = SqlSchema.findOne({
-    Request: Schema.Void,
-    Result: ProjectionCountsRowSchema,
-    execute: () =>
-      sql`
-        SELECT
-          (SELECT COUNT(*) FROM projection_projects) AS "projectCount",
-          (SELECT COUNT(*) FROM projection_threads) AS "threadCount"
       `,
   });
 
@@ -2960,20 +2944,6 @@ pending_approval_requests AS (
       })),
     );
 
-  const getCounts: ProjectionSnapshotQueryShape["getCounts"] = () =>
-    readProjectionCounts(undefined).pipe(
-      Effect.mapError(
-        toPersistenceSqlOrDecodeError(
-          "ProjectionSnapshotQuery.getCounts:query",
-          "ProjectionSnapshotQuery.getCounts:decodeRow",
-        ),
-      ),
-      Effect.map((row): ProjectionSnapshotCounts => ({
-        projectCount: row.projectCount,
-        threadCount: row.threadCount,
-      })),
-    );
-
   const getEventReplayStats: ProjectionSnapshotQueryShape["getEventReplayStats"] = (input) =>
     readEventReplayStats(input).pipe(
       Effect.mapError(
@@ -3782,7 +3752,6 @@ pending_approval_requests AS (
     getDeletedWorktreeThreads,
     searchThreads,
     getSnapshotSequence,
-    getCounts,
     getEventReplayStats,
     getActiveProjectByWorkspaceRoot,
     getProjectShellById,

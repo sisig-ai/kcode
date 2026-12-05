@@ -2,15 +2,16 @@
 
 > For maintainers. Using T3 Code? See [docs/user](../user/).
 
-T3 Code has one server-side observability model:
+T3 Code observes itself entirely on the local machine:
 
 - pretty logs go to stdout for humans
 - completed spans go to a local NDJSON trace file
-- traces, metrics, and logs can also be exported over OTLP to a real backend like Grafana LGTM
+- metrics exist in-process only
 
-The local trace file is the persisted source of truth for normal local launches. Those launches do not
-write a separate server log file, but SSH-managed launches also persist the remote process's
-stdout/stderr at `~/.t3/ssh-launch/<state>/server.log`.
+Nothing is sent to an external collector or analytics service. The local trace file is the persisted
+source of truth for normal local launches. Those launches do not write a separate server log file,
+but SSH-managed launches also persist the remote process's stdout/stderr at
+`~/.t3/ssh-launch/<state>/server.log`.
 
 ## Where To Find Things
 
@@ -22,15 +23,8 @@ Logs are human-facing:
 - format: `Logger.consolePretty()`
 - normal local persistence: none
 - SSH-managed launch persistence: `~/.t3/ssh-launch/<state>/server.log`
-- remote export: OTLP only, when configured
 
 If you want a log message to show up in the trace file, emit it inside an active span with `Effect.log...`. `Logger.tracerLogger` will attach it as a span event.
-
-Configuring a logs endpoint takes over that job. The server then exports log records, which cover
-every message instead of only the ones inside an active span and carry the trace and span ids so
-they still line up with the trace. `Logger.tracerLogger` is dropped in that mode, so the same
-message is not exported twice and the trace file stops carrying log messages. stdout output and
-SSH-managed launch persistence stay unchanged either way.
 
 ### Traces
 
@@ -41,19 +35,20 @@ server starts: production and explicitly configured homes use
 `<worktree>/.t3/userdata/logs/server.trace.ndjson`, and an implicit dev run outside a linked
 worktree uses `~/.t3/dev/logs/server.trace.ndjson`.
 
-Important fields common to both record types:
+The Settings → Diagnostics → Trace Diagnostics panel reads that file, so you can inspect recent
+spans without leaving the app.
 
-- `type`: `effect-span` or `otlp-span`
+Important fields common to records:
+
+- `type`: `effect-span`
 - `name`: span name
 - `traceId`, `spanId`, `parentSpanId`: correlation
 - `durationMs`: elapsed time
 - `attributes`: structured context
 - `events`: embedded logs and custom events
+- `exit`: `Success`, `Failure`, or `Interrupted`
 
-`effect-span` records also contain `exit` with `Success`, `Failure`, or `Interrupted`. `otlp-span`
-records instead carry OTLP resource, scope, and optional status fields.
-
-The `TraceRecord`, `EffectTraceRecord`, and `OtlpTraceRecord` schemas live in
+The `TraceRecord` and `EffectTraceRecord` schemas live in
 `packages/shared/src/observability.ts`.
 
 DPoP proof failures include the safe `environment.dpop.failure_code` span
@@ -64,32 +59,21 @@ request.
 
 ### Metrics
 
-Metrics are not written to a local file.
+Metrics are not written to a local file and are not exported.
 
 - local persistence: none
-- remote export: OTLP only, when configured
 - current definitions: `apps/server/src/observability/Metrics.ts`
 
-If OTLP is not configured, metrics still exist in-process, but you will not have a local artifact to inspect.
+They exist in-process so tests and local debugging can read them. There is no
+collector to query.
 
 ### Related Artifacts
 
 Provider event NDJSON files still exist for provider runtime streams. Those are separate from the main server trace file.
 
-## Run The Server In Instrumented Mode
+## Run The Server
 
-There are two useful modes:
-
-- local-only: stdout + local `server.trace.ndjson`
-- full local observability: stdout + local trace file + OTLP export to Grafana/Tempo/Prometheus
-
-The local trace file is always on. OTLP export is opt-in.
-
-### Option 1: Local Traces Only
-
-You do not need any extra env vars. Just run the app normally and inspect `server.trace.ndjson`.
-
-Examples:
+There are no extra env vars to set. Just run the app normally and inspect `server.trace.ndjson`.
 
 ```bash
 npx t3
@@ -103,93 +87,11 @@ node --run dev
 node --run dev:desktop
 ```
 
-### Option 2: Run With A Local LGTM Stack
+The desktop main process writes its own trace file at
+`<state>/logs/desktop.trace.ndjson` and rotating logs alongside it. That covers work the backend
+cannot see: app startup, window and menu handling, backend supervision, and updates.
 
-#### 1. Start Grafana LGTM
-
-```bash
-docker run --name lgtm \
-  -p 3000:3000 \
-  -p 4317:4317 \
-  -p 4318:4318 \
-  --rm -ti \
-  grafana/otel-lgtm
-```
-
-Then open `http://localhost:3000`.
-
-Default Grafana login:
-
-- username: `admin`
-- password: `admin`
-
-#### 2. Export OTLP env vars
-
-```bash
-export T3CODE_OTLP_TRACES_URL=http://localhost:4318/v1/traces
-export T3CODE_OTLP_METRICS_URL=http://localhost:4318/v1/metrics
-export T3CODE_OTLP_LOGS_URL=http://localhost:4318/v1/logs
-export T3CODE_OTLP_SERVICE_NAME=t3-local
-```
-
-Optional:
-
-```bash
-export T3CODE_TRACE_MIN_LEVEL=Info
-export T3CODE_TRACE_TIMING_ENABLED=true
-```
-
-#### 3. Launch the app from that same shell
-
-CLI:
-
-```bash
-npx t3
-```
-
-Monorepo web/server dev:
-
-```bash
-node --run dev
-```
-
-Monorepo desktop dev:
-
-```bash
-node --run dev:desktop
-```
-
-Packaged desktop app:
-
-Launch the actual app executable from the same shell so the desktop app and embedded backend inherit `T3CODE_OTLP_*`.
-
-macOS app bundle example:
-
-```bash
-T3CODE_OTLP_TRACES_URL=http://localhost:4318/v1/traces \
-T3CODE_OTLP_METRICS_URL=http://localhost:4318/v1/metrics \
-T3CODE_OTLP_LOGS_URL=http://localhost:4318/v1/logs \
-T3CODE_OTLP_SERVICE_NAME=t3-desktop \
-"/Applications/T3 Code.app/Contents/MacOS/T3 Code"
-```
-
-Direct binary example:
-
-```bash
-T3CODE_OTLP_TRACES_URL=http://localhost:4318/v1/traces \
-T3CODE_OTLP_METRICS_URL=http://localhost:4318/v1/metrics \
-T3CODE_OTLP_LOGS_URL=http://localhost:4318/v1/logs \
-T3CODE_OTLP_SERVICE_NAME=t3-desktop \
-./path/to/your/desktop-app-binary
-```
-
-Do not rely on launching from Finder, Spotlight, the dock, or the Start menu after setting shell env vars. Those launches usually will not pick them up.
-
-#### 4. Fully restart after changing env
-
-The backend reads observability config at process start. If you change OTLP env vars, stop the app completely and start it again.
-
-## How To Use Traces And Metrics To Debug The Server
+## How To Use Traces To Debug The Server
 
 ### Start With The Local Trace File
 
@@ -296,79 +198,6 @@ jq -c 'select(.attributes["git.operation"] != null) | {
 }' "$TRACE_FILE"
 ```
 
-### Use Tempo When You Need A Real Trace Viewer
-
-Tempo is better than raw NDJSON when you want to:
-
-- search across many traces
-- inspect parent/child relationships visually
-- compare many slow traces
-- drill into one failing request without hand-joining by `traceId`
-
-Recommended flow in Grafana:
-
-1. Open `Explore`.
-2. Pick the `Tempo` data source.
-3. Set the time range to something recent like `Last 15 minutes`.
-4. Start broad. Do not begin with a very narrow query.
-5. Look for spans from your configured service name, then narrow by span name or attributes.
-
-Good first searches:
-
-- service name such as `t3-local`, `t3-dev`, or `t3-desktop`
-- span names like `sendTurn` or a Git operation such as `GitVcsDriver.statusDetails.status`
-- Git spans whose `git.operation` attribute identifies the operation
-- orchestration spans with attributes like `orchestration.command_type`
-
-Once you know traces are arriving, narrower TraceQL queries for names such as `sendTurn` or Git
-operation names become useful.
-
-### Use Metrics To See Systemic Problems
-
-Traces are best for one request. Metrics are best for trends.
-
-Good metric families to watch:
-
-- `t3_rpc_request_duration`
-- `t3_orchestration_command_duration`
-- `t3_orchestration_command_ack_duration`
-- `t3_provider_turn_duration`
-- `t3_git_command_duration`
-
-Counters tell you volume and failure rate:
-
-- `t3_rpc_requests_total`
-- `t3_orchestration_commands_total`
-- `t3_provider_turns_total`
-- `t3_git_commands_total`
-
-Use metrics when the question is:
-
-- "is this always slow?"
-- "did this get worse after a change?"
-- "which command type is failing most often?"
-
-Use traces when the question is:
-
-- "what happened in this specific request?"
-- "which child span caused this one slow interaction?"
-- "what logs were emitted inside the failing flow?"
-
-### What The New Ack Metric Means
-
-`t3_orchestration_command_ack_duration` measures:
-
-- start: command dispatch enters the orchestration engine
-- end: the first committed domain event for that command is published by the server
-
-That is a server-side acknowledgment metric. It does not measure:
-
-- websocket transit to the browser
-- client receipt
-- React render time
-
-If you need those later, add client-side instrumentation or a dedicated server fanout metric.
-
 ## Common Workflows
 
 ### "Why did this request fail?"
@@ -377,36 +206,23 @@ If you need those later, add client-side instrumentation or a dedicated server f
 2. Find `effect-span` records where `exit._tag != "Success"`.
 3. Group by `traceId`.
 4. Inspect sibling spans and span events.
-5. If needed, move to Tempo for the full trace tree.
 
 ### "Why is the UI feeling slow?"
 
-1. Search for slow top-level spans in the trace file or Tempo.
+1. Search for slow top-level spans in the trace file.
 2. Check child spans for sqlite, git, provider, or terminal work.
-3. Look at the matching duration metrics to see whether the slowness is systemic.
 
 ### "Did this command take too long to acknowledge?"
 
-1. Check `t3_orchestration_command_ack_duration` by `commandType`.
-2. If it is high, inspect the corresponding orchestration trace.
-3. Look at child spans for projection, sqlite, provider, or git work.
+1. Find the orchestration command span and compare data, not a metrics dashboard; the
+   acknowledgement window runs from command dispatch to the first committed domain event.
+2. Look at child spans for projection, sqlite, provider, or git work.
 
 ### "Are git hooks causing latency?"
 
 1. Filter `git.operation` spans.
 2. Inspect `git.hook.started` and `git.hook.finished` events.
 3. Compare hook timing to the enclosing git span duration.
-
-### "Why do I have spans locally but nothing in Grafana?"
-
-Usually one of these is true:
-
-- `T3CODE_OTLP_TRACES_URL` was not set
-- the app was launched from a different environment than the one where you exported the vars
-- the app was not fully restarted after changing env
-- Grafana is looking at the wrong time range or service name
-
-If the local NDJSON file is updating, local tracing is working. The problem is almost always OTLP export configuration or process startup.
 
 ## How To Think About Adding Tracing To Future Code
 
@@ -517,18 +333,12 @@ It provides:
 - pretty stdout logger
 - `Logger.tracerLogger`
 - local NDJSON tracer
-- optional OTLP trace exporter
-- optional OTLP metrics exporter
-- optional OTLP log exporter
+- in-process metrics
 - Effect trace-level and timing refs
 
 The desktop main process is a second producer, assembled in
-`apps/desktop/src/app/DesktopObservability.ts`. It reads the same `T3CODE_OTLP_*` names and the same
-Settings entries as the backend it supervises, and covers work the backend cannot see: app startup,
-window and menu handling, backend supervision, and updates. It reports as service `desktop`
-regardless of `T3CODE_OTLP_SERVICE_NAME`, so a collector shows it alongside the backend rather than
-mixed into it. It exports traces and logs only; the main process records no metrics, so the metrics
-endpoint applies to the backend alone.
+`apps/desktop/src/app/DesktopObservability.ts`. It covers work the backend cannot see: app startup,
+window and menu handling, backend supervision, and updates.
 
 ### Env Vars
 
@@ -540,45 +350,6 @@ Local trace file:
 - `T3CODE_TRACE_BATCH_WINDOW_MS`: flush window, default `200`
 - `T3CODE_TRACE_MIN_LEVEL`: minimum trace level, default `Info`
 - `T3CODE_TRACE_TIMING_ENABLED`: enable timing metadata, default `true`
-
-OTLP export:
-
-- `T3CODE_OTLP_TRACES_URL`: OTLP trace endpoint
-- `T3CODE_OTLP_METRICS_URL`: OTLP metric endpoint
-- `T3CODE_OTLP_LOGS_URL`: OTLP log endpoint
-- `T3CODE_OTLP_EXPORT_INTERVAL_MS`: export interval, default `10000`
-- `T3CODE_OTLP_SERVICE_NAME`: service name, default `t3-server`
-- `T3CODE_OTLP_HEADERS`: extra headers for all three exporters, same format as
-  `OTEL_EXPORTER_OTLP_HEADERS`: comma-separated `key=value` pairs with percent-encoded values.
-- `T3CODE_OTLP_PROTOCOL`: `http/json` (default) or `http/protobuf`
-
-The server and the desktop app also read the standard
-`OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT` and generic `OTEL_EXPORTER_OTLP_ENDPOINT` (with
-`/v1/traces`, `/v1/metrics`, or `/v1/logs` appended), for a collector expecting those instead. A
-non-blank `T3CODE_OTLP_*_URL` wins over either, and a per-signal endpoint wins over the generic one
-for its signal. A blank value counts as unset. A signal with an OTEL endpoint takes its headers from
-`OTEL_EXPORTER_OTLP_HEADERS` and its protocol from `OTEL_EXPORTER_OTLP_PROTOCOL` (default
-`http/protobuf`, read case-insensitively), and a per-signal
-`OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_HEADERS` or `_PROTOCOL` wins over the generic one for its
-signal. `T3CODE_OTLP_HEADERS` and `T3CODE_OTLP_PROTOCOL` never apply to it. An endpoint that is not
-an `http` or `https` URL, a protocol other than `http/protobuf` or `http/json` such as `grpc`, or
-headers that are not `key=value` pairs with percent-encoded values turn that signal's export off
-with a startup warning, rather than sending it to the Settings endpoint.
-
-If the OTLP URLs are unset, local tracing still works, metrics stay in-process only, and logs stay
-on stdout only.
-
-### The Kill Switch
-
-`T3CODE_OTEL_SDK_DISABLED` and `OTEL_SDK_DISABLED` turn off every OTLP export in both the server and
-the desktop main process, overriding any endpoint from the environment or Settings. Local trace
-files and stdout logs are unaffected.
-
-`T3CODE_OTEL_SDK_DISABLED` wins when set, so `T3CODE_OTEL_SDK_DISABLED=false` re-enables export on a
-machine that sets `OTEL_SDK_DISABLED` for everything else. It accepts the usual boolean spellings
-(`true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0`, `y`/`n`). `OTEL_SDK_DISABLED` follows the
-OpenTelemetry specification and only `true` disables export, so `OTEL_SDK_DISABLED=1` does not.
-Values are case-insensitive and trimmed. An unrecognized value is ignored with a startup warning.
 
 ### What Is Instrumented Today
 

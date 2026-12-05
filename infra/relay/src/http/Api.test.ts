@@ -52,7 +52,7 @@ import {
   relayDpopFailureReason,
   revokeEnvironmentLinkRecord,
   serverApi,
-  traceRelayHttpRequestWith,
+  traceRelayHttpRequest,
   unlinkEnvironmentRecord,
   verifyRelayClientBearerToken,
   verifyEnvironmentTunnelRecoveryProof,
@@ -1122,7 +1122,8 @@ describe("relay request tracing", () => {
           }),
         );
 
-        yield* traceRelayHttpRequestWith(endpoint, Layer.succeed(Tracer.Tracer, tracer)).pipe(
+        yield* traceRelayHttpRequest(endpoint).pipe(
+          Effect.provide(Layer.succeed(Tracer.Tracer, tracer)),
           Effect.provideService(HttpServerRequest.HttpServerRequest, request),
         );
 
@@ -1151,10 +1152,11 @@ describe("relay request tracing", () => {
         new Request("https://relay.test/v1/mobile/devices", { method: "POST" }),
       );
 
-      const fiber = yield* traceRelayHttpRequestWith(
-        Effect.never,
-        Layer.succeed(Tracer.Tracer, tracer),
-      ).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request), Effect.forkChild);
+      const fiber = yield* traceRelayHttpRequest(Effect.never).pipe(
+        Effect.provide(Layer.succeed(Tracer.Tracer, tracer)),
+        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+        Effect.forkChild,
+      );
       yield* TestClock.adjust(Duration.millis(RELAY_REQUEST_DEADLINE_MS));
       const response = yield* Fiber.join(fiber);
 

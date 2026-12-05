@@ -180,17 +180,14 @@ describe("server config forward compatibility", () => {
 });
 
 describe("ServerObservability", () => {
-  it("reads a server from before the log signal as exporting no logs", () => {
+  it("decodes the local-only observability fields", () => {
     const parsed = decodeServerObservability({
       logsDirectoryPath: "/tmp/t3/logs",
       localTracingEnabled: true,
-      otlpTracesUrl: "https://collector.example.com/v1/traces",
-      otlpTracesEnabled: true,
-      otlpMetricsEnabled: false,
     });
 
-    expect(parsed.otlpLogsEnabled).toBe(false);
-    expect(parsed.otlpLogsUrl).toBeUndefined();
+    expect(parsed.logsDirectoryPath).toBe("/tmp/t3/logs");
+    expect(parsed.localTracingEnabled).toBe(true);
   });
 });
 

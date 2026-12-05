@@ -35,7 +35,6 @@ import {
   type RelayManagedEndpointRuntimeConfig,
   RelayOkResponse,
 } from "@t3tools/contracts/relay";
-import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   normalizeRelayIssuer,
   RELAY_HEALTH_REQUEST_TYP,
@@ -97,7 +96,6 @@ import {
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import { getOrCreateEnvironmentKeyPairFromSecretStore } from "./environmentKeys.ts";
-import { traceRelayRequest } from "./traceRelayRequest.ts";
 import { filterRelayResponse, relayRequestError, shouldRetryCloudLink } from "./relayResponse.ts";
 
 const CLOUD_MINT_NONCE_PREFIX = "cloud-mint-nonce-";
@@ -773,7 +771,6 @@ const relayClientRequest = <A>(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(input.schema)),
     Effect.timeout(input.timeout ?? "10 seconds"),
     Effect.mapError(relayRequestError),
-    withRelayClientTracing,
   );
 
 const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesiredLinkWith")(
@@ -1238,7 +1235,6 @@ export const releaseManagedTunnelOnShutdown = Effect.fn(
     dependencies.httpClient.execute,
     Effect.flatMap(filterRelayResponse),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
-    withRelayClientTracing,
   );
   // ok:false means the relay skipped deletion because a concurrent provision
   // owns the recorded tunnel now — leave the stored config alone.
@@ -1603,7 +1599,7 @@ export const connectHttpApiLayer = HttpApiBuilder.group(
       .handle("health", ({ payload }) => cloudEnvironmentHealthHandler(dependencies, payload))
       .handle("mintCredential", ({ payload }) => cloudMintCredentialHandler(dependencies, payload))
       .handle("t3MintCredential", ({ payload }) =>
-        traceRelayRequest(cloudMintCredentialHandler(dependencies, payload)),
+        cloudMintCredentialHandler(dependencies, payload),
       );
   }),
 );
