@@ -8,9 +8,7 @@ import {
 import { resolveWorktreeKCodeHome } from "@kcode/shared/devHome";
 import * as HostProcess from "@kcode/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@kcode/shared/hostClassification";
-import { DEFAULT_SIGNAL_EXPORT } from "@kcode/shared/observability";
 import { buildPairingAppLink } from "@kcode/shared/remote";
-import * as OtelEnvironment from "@kcode/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
@@ -351,13 +349,6 @@ const makePairServerConfig = Effect.fn(function* (input: {
     traceBatchWindowMs: 1_000,
     traceMaxBytes: 10 * 1024 * 1024,
     traceMaxFiles: 10,
-    otlpTracesUrl: undefined,
-    otlpMetricsUrl: undefined,
-    otlpLogsUrl: undefined,
-    otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
-    otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
-    otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
-    otelEnvironment: OtelEnvironment.none,
     mode: "web",
     port: state.port,
     host: state.host,

@@ -26,12 +26,12 @@ const buildVersion =
   process.env.APP_VERSION?.trim() ||
   resolveTaggedSourceVersion(NodePath.join(import.meta.dirname, "../.."), packageJson.version);
 const cliBuildChannel = /^[^-+]+-(?:nightly|preview)\./.test(buildVersion) ? "nightly" : "latest";
-// Official release workflows set the telemetry channel; local builds and forks use "dev".
-const TELEMETRY_CHANNELS = ["stable", "nightly", "preview", "dev"];
-const telemetryChannel = process.env.KCODE_TELEMETRY_CHANNEL?.trim() || "dev";
-if (!TELEMETRY_CHANNELS.includes(telemetryChannel)) {
+// Official release workflows set the build profile; local builds and forks use "dev".
+const BUILD_PROFILES = ["stable", "nightly", "preview", "dev"];
+const buildProfile = process.env.KCODE_BUILD_PROFILE?.trim() || "dev";
+if (!BUILD_PROFILES.includes(buildProfile)) {
   throw new Error(
-    `KCODE_TELEMETRY_CHANNEL must be one of ${TELEMETRY_CHANNELS.join(", ")}, got "${telemetryChannel}".`,
+    `KCODE_BUILD_PROFILE must be one of ${BUILD_PROFILES.join(", ")}, got "${buildProfile}".`,
   );
 }
 
@@ -152,22 +152,13 @@ export default mergeConfig(
       },
       define: {
         __KCODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
-        __KCODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
+        __KCODE_BUILD_PROFILE__: JSON.stringify(buildProfile),
         __KCODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.KCODE_RELAY_URL?.trim() ?? ""),
         __KCODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
           repoEnv.KCODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
         ),
         __KCODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: JSON.stringify(
           repoEnv.KCODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() ?? "",
-        ),
-        __KCODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: JSON.stringify(
-          repoEnv.KCODE_RELAY_CLIENT_OTLP_TRACES_URL?.trim() ?? "",
-        ),
-        __KCODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: JSON.stringify(
-          repoEnv.KCODE_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() ?? "",
-        ),
-        __KCODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: JSON.stringify(
-          repoEnv.KCODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
         ),
       },
     },

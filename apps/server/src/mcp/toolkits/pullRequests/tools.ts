@@ -141,7 +141,7 @@ export class PullRequestGuideFailedError extends Schema.TaggedError<PullRequestG
   }
 }
 
-/** The codes analytics reports for a host's refusal, by the reason the forge layer gave. */
+/** The failure codes recorded for a host's refusal, by the reason the forge layer gave. */
 const FORGE_FAILURE_CODES = {
   "missing-tool": "PullRequestForgeToolMissing",
   unauthenticated: "PullRequestForgeUnauthenticated",

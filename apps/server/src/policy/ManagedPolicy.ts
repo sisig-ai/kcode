@@ -25,7 +25,7 @@ import {
   readManagedPolicyFile,
 } from "@kcode/shared/managedPolicyFile";
 
-import { telemetryChannel } from "../config.ts";
+import { buildProfile } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
@@ -180,7 +180,7 @@ const make = Effect.gen(function* () {
   // Source builds may read a policy from elsewhere so it can be tried without root. Release
   // builds never do: any override a user can set is a way around the policy.
   const devPath =
-    telemetryChannel === "dev"
+    buildProfile === "dev"
       ? yield* Config.option(Config.String("KCODE_DEV_MANAGED_POLICY_PATH")).pipe(
           Effect.orElseSucceed(() => Option.none<string>()),
         )

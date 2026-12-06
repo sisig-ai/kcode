@@ -65,7 +65,7 @@ No. KCode focuses on frontier coding agents.
 
 No. Code and prompts go directly from your machine to your chosen provider. With KCode Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); KCode's relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
-KCode sends basic product usage events (provider, model, token totals—no prompts or file contents). Disable with `KCODE_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1`. See [Product usage data](./telemetry.md).
+KCode collects no telemetry: no usage events, diagnostics, or identifiers leave your machine. See [Diagnostics](./diagnostics.md) for the local crash logs you can copy yourself.
 
 ## Worktrees are eating my disk. How do I clean them up?
 

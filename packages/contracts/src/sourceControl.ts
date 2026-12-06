@@ -166,7 +166,7 @@ export const SourceControlDiscoveryResult = Schema.Struct({
 });
 export type SourceControlDiscoveryResult = typeof SourceControlDiscoveryResult.Type;
 
-/** Why a host refused or could not serve a call, where the provider can tell. Reported in analytics. */
+/** Why a host refused or could not serve a call, where the provider can tell. Reported in agent feedback. */
 export const SourceControlFailureReason = Schema.Literals([
   "missing-tool",
   "unauthenticated",

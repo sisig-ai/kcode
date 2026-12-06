@@ -129,8 +129,6 @@ const makeServerConfig = (
     observability: {
       logsDirectoryPath: "/workspace/.kcode/logs",
       localTracingEnabled: false,
-      otlpTracesEnabled: false,
-      otlpMetricsEnabled: false,
     },
     settings,
     threadSnapshotPagination: true,

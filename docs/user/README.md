@@ -115,7 +115,7 @@ KCode is an open-source control plane for coding agents. It gives the coding age
 - [Usage and limits](./usage.md) — Token/cost tracking, custom model pricing, pooled subscription quotas, CLIProxyAPI hubs, and HTTP quota sources.
 - [Maintenance, power, and diagnostics](./diagnostics.md) — Background activity profiles, keep awake, Diagnostics UI, and `kcode trace`.
 - [CLI reference (`kcode`)](./cli.md) — Complete overview of `kcode` subcommands.
-- [Product usage data and diagnostics](./telemetry.md) — Telemetry opt-outs, agent feedback, mobile diagnostics, and OTLP export.
+- [Diagnostics](./diagnostics.md) — Local crash logs, resource monitoring, and trace files.
 - [Triage an issue](./triage.md) — Letting an agent investigate a KCode bug and draft an issue.
 - [Managed policy](./managed-policy.md) — Machine-wide enterprise configuration via JSON, macOS profiles, and Windows GPO/registry.
 - [Open source licenses](./open-source-licenses.md) — Viewing third-party license notices in the app.

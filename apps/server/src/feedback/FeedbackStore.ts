@@ -22,10 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
-import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
-import * as Analytics from "../telemetry/AnalyticsService.ts";
-import { type ProviderDimensions, providerDimensions } from "../telemetry/ProviderDimensions.ts";
 import {
   FeedbackLimitError,
   FeedbackNotRequestedError,
@@ -59,7 +56,6 @@ export interface UnpromptedReport {
   readonly runId: RunId | null;
   /** The closed code of the subject tool's latest failed call in this thread, when it has one. */
   readonly errorCode: string | undefined;
-  readonly dimensions: Partial<ProviderDimensions>;
 }
 
 export class FeedbackStore extends Context.Service<
@@ -104,8 +100,6 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const threads = yield* Threads.ThreadManagementService;
   const settings = yield* Settings.ServerSettingsService;
-  const analytics = yield* Analytics.AnalyticsService;
-  const providers = yield* Providers.ProviderRegistry;
   // Serializes the limit checks with their writes. Held only after any settings wait, so an answer
   // stalled on the settings lock never holds up a card or an unprompted report.
   const lock = yield* Semaphore.make(1);
@@ -221,36 +215,14 @@ const make = Effect.gen(function* () {
       );
   });
 
-  /** Sends a stored report as the `agent.feedback` event; false when telemetry refuses it. */
+  /** Reports stay on this machine: the stored copy is never sent anywhere. */
   const deliver = Effect.fn("FeedbackStore.deliver")(function* (
     report: Omit<FeedbackReport, "sent">,
-    dimensions: Partial<ProviderDimensions>,
-    errorCode?: string,
   ) {
-    const { kind, subject, expected, actual, workaround, trace, userRequested, source } = report;
-    // A report links to no install. One that left without the user seeing it carries only its
-    // categories and the failed call's code; the agent's text stays in the local copy.
-    const sent = yield* analytics.record(
-      "agent.feedback",
-      {
-        kind,
-        subject,
-        ...(userRequested ? { expected, actual, workaround } : {}),
-        ...(errorCode === undefined ? {} : { errorCode }),
-        trace,
-        userRequested,
-        source,
-        ...dimensions,
-      },
-      { anonymous: true },
+    yield* sql`UPDATE agent_feedback SET sent = 0 WHERE id = ${report.id}`.pipe(
+      Effect.mapError(storageError),
     );
-    if (!sent) {
-      // A failed clear leaves the report reading as sent, on purpose: uncertain reads as sent.
-      yield* sql`UPDATE agent_feedback SET sent = 0 WHERE id = ${report.id}`.pipe(
-        Effect.mapError(storageError),
-      );
-    }
-    return sent;
+    return false;
   });
 
   const store = Effect.fn("FeedbackStore.store")(function* ({
@@ -260,7 +232,6 @@ const make = Effect.gen(function* () {
     threadId,
     runId,
     errorCode,
-    dimensions,
   }: UnpromptedReport) {
     const report = {
       ...preview,
@@ -271,7 +242,7 @@ const make = Effect.gen(function* () {
       createdAt: DateTime.formatIso(yield* DateTime.now),
     };
     const send = yield* insert(report, runId, errorCode ?? null);
-    return { ...report, sent: send && (yield* deliver(report, dimensions, errorCode)) };
+    return { ...report, sent: send && (yield* deliver(report)) };
   });
 
   const showCard = Effect.fn("FeedbackStore.showCard")(function* (card: FeedbackCard) {
@@ -327,13 +298,6 @@ const make = Effect.gen(function* () {
     // Settles the card with the trace it sent. Without one, it keeps only the outline.
     const settle = (status: AgentFeedbackRequestStatus, trace = item.preview.trace) =>
       record({ ...card, preview: { ...item.preview, trace } }, status);
-    const { runs } = yield* threads
-      .getThreadRecords(input.threadId, ["runs"], { runIds: [card.runId] })
-      .pipe(
-        Effect.mapError((cause) => new AgentFeedbackRequestError({ reason: "load_failed", cause })),
-      );
-    const run = runs.find((candidate) => candidate.id === card.runId);
-    const providerList = yield* providers.getProviders;
 
     // One answer at a time, from the claim through settling the card, so no other answer can
     // settle it differently in between.
@@ -375,10 +339,7 @@ const make = Effect.gen(function* () {
             yield* settle("cancelled");
             return yield* fail("feedback_off");
           }
-          const sent = yield* deliver(
-            report,
-            run === undefined ? {} : providerDimensions(providerList, run.modelSelection),
-          );
+          const sent = yield* deliver(report);
           // Telemetry off keeps the report on this machine, so the card says not sent.
           yield* sent ? settle("sent", trace) : settle("cancelled");
         }),

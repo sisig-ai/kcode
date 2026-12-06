@@ -19913,7 +19913,6 @@
   "a93110dedc086b1c": ["Rechazado · HTTP ", ["status"]],
   "1471c1a627424816": "Tiempo de espera agotado",
   "ae8232a856c7a755": "Exportación de OpenTelemetry",
-  "56658a30ce5e5c0a": "Elige un entorno para configurar sus exportaciones de telemetría.",
   "94c6908fba9b107a": "Guardado. Reinicia el servidor para aplicarlo.",
   "9025be40db4cc87f": [
     "Esta conexión no tiene permiso para cambiar los ajustes de ",
@@ -19923,7 +19922,6 @@
   "cf24fc99165c6b36": "Introduce un endpoint HTTP o HTTPS, o déjalo vacío para desactivar la exportación.",
   "87fb0a5eaba4f3c3": ["En ejecución: ", ["url"]],
   "e5de18ea241cee1e": "En ejecución: desactivado",
-  "6d0831556a517821": "Envía trazas, métricas y registros a un receptor OTLP HTTP. Reinicia el servidor para aplicarlo. Las variables de entorno anulan estos ajustes.",
   "f7c3ae7a79ede728": "Probar",
   "32714b603fb8d007": [
     "En ejecución: ",
@@ -20845,7 +20843,6 @@
   "52cc0414cbdbfbcf": "bienvenida configuración primer inicio primeros pasos agentes importar proyectos",
   "c3bdc69d53bbc007": "Política de privacidad",
   "0c46d104588a93ed": "telemetría analítica datos de uso seguimiento legal desactivar",
-  "4a235d1b7925d25e": "OTel OTLP telemetría exportar endpoints registros trazas métricas Grafana",
   "ed563ada609c0b4a": "registros trazas procesos historial de recursos fallos spans cpu memoria",
   "6d39b0ef101b8992": "informe error problema kcode equipo enviar comentarios agentes herramientas automático cuando lo pida",
   "5201b8c26ff58c79": "atajos de teclado teclas rápidas comandos combinaciones json",

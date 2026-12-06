@@ -442,34 +442,6 @@ jobs:
       # and strip the credential-refresh progress prefix before parsing JSON.
       # Redacted values are persisted as
       # {"__redacted__": "<value>"}; the token is masked before it is written.
-      - name: Read production relay tracing config
-        shell: bash
-        working-directory: infra/relay
-        run: |
-          set -euo pipefail
-          output="$(npx alchemy state read KCodeRelay/prod/output --backend cloudflare --log-level error --no-input | sed -n '/^{/,$p')"
-          field() {
-            jq -er --arg key "$1" '.[$key] | if type == "object" then .__redacted__ else . end | select(. != null and . != "")' <<<"$output" \
-              || { echo "Relay stack output is missing $1" >&2; exit 1; }
-          }
-          url="$(field clientTracingUrl)"
-          dataset="$(field clientTracingDataset)"
-          token="$(field clientTracingToken)"
-          echo "::add-mask::$token"
-          {
-            echo "KCODE_RELAY_CLIENT_OTLP_TRACES_URL=$url"
-            echo "KCODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$dataset"
-            echo "KCODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=$token"
-          } > "$RUNNER_TEMP/relay-client-tracing.env"
-
-      - name: Upload relay client tracing config
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: relay-client-tracing-config
-          path: ${{ runner.temp }}/relay-client-tracing.env
-          if-no-files-found: error
-          retention-days: 1
-
       - id: public_config
         name: Resolve production relay public config
         shell: bash
@@ -557,20 +529,6 @@ jobs:
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
-      - name: Download relay client tracing config
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: relay-client-tracing-config
-          path: ${{ runner.temp }}/relay-client-tracing
-
-      - name: Load relay client tracing config
-        shell: bash
-        run: |
-          config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
-          tracing_token="$(sed -n 's/^KCODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
-          echo "::add-mask::$tracing_token"
-          cat "$config_path" >> "$GITHUB_ENV"
-
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ needs.preflight.outputs.version }}"
 
@@ -595,10 +553,10 @@ jobs:
       # skips the Linux browser secret helper, which this artifact does not
       # carry; each Linux package job compiles its own per arch.
       # The release channel is already stable, nightly, or preview. Builds in
-      # other repositories report "dev" telemetry.
+      # other repositories report the "dev" build profile.
       - name: Build JS bundle
         env:
-          KCODE_TELEMETRY_CHANNEL: ${{ github.repository == 'kcode/kcode' && needs.preflight.outputs.release_channel || 'dev' }}
+          KCODE_BUILD_PROFILE: ${{ github.repository == 'kcode/kcode' && needs.preflight.outputs.release_channel || 'dev' }}
         run: vp run ${{ steps.bundle_build.outputs.script }}
 
       # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
@@ -1220,20 +1178,6 @@ jobs:
         with:
           install-args: --filter=@kcode/scripts... --filter=@kcode/web...
 
-      - name: Download relay client tracing config
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: relay-client-tracing-config
-          path: ${{ runner.temp }}/relay-client-tracing
-
-      - name: Load relay client tracing config
-        shell: bash
-        run: |
-          config_path="$RUNNER_TEMP/relay-client-tracing/relay-client-tracing.env"
-          tracing_token="$(sed -n 's/^KCODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=//p' "$config_path")"
-          echo "::add-mask::$tracing_token"
-          cat "$config_path" >> "$GITHUB_ENV"
-
       - name: Align package versions to release version
         run: node scripts/update-release-package-versions.ts "${{ needs.preflight.outputs.version }}"
 
@@ -1277,9 +1221,6 @@ jobs:
               --build-env "KCODE_CLERK_JWT_TEMPLATE=${KCODE_CLERK_JWT_TEMPLATE:-}" \
               --build-env "KCODE_CLERK_CLI_OAUTH_CLIENT_ID=${KCODE_CLERK_CLI_OAUTH_CLIENT_ID:-}" \
               --build-env "KCODE_RELAY_URL=${KCODE_RELAY_URL:-}" \
-              --build-env "KCODE_RELAY_CLIENT_OTLP_TRACES_URL=${KCODE_RELAY_CLIENT_OTLP_TRACES_URL:-}" \
-              --build-env "KCODE_RELAY_CLIENT_OTLP_TRACES_DATASET=${KCODE_RELAY_CLIENT_OTLP_TRACES_DATASET:-}" \
-              --build-env "KCODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=${KCODE_RELAY_CLIENT_OTLP_TRACES_TOKEN:-}" \
               --build-env "VITE_HOSTED_APP_URL=$router_url" \
               --build-env "VITE_HOSTED_APP_CHANNEL=$channel_name"
           )"

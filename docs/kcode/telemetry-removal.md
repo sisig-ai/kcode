@@ -71,6 +71,36 @@ records what was removed at fork time so future upstream merges can re-check it
   model-manifest JSON (sends nothing, no identifier); it keeps the fork's model
   catalogs fresh between code merges.
 
+## Re-applied at the v0.1.14 merge
+
+Upstream 0.1.14 reintroduced telemetry and added new surfaces. Removed again:
+
+- `apps/server/src/telemetry/**` (`AnalyticsService`, `Identify`,
+  `ProviderUsageAnalytics`, `ProviderDimensions`, `FeatureUsage`,
+  `DelegatedTaskAnalytics`) plus every call site (ws, startup heartbeat,
+  provider turns, MCP tools, feedback, guest shares, ChatGPT auth).
+- OTLP everywhere: `apps/server/src/observability/{OtlpEndpointCheck,
+  OtlpExportFailures,BrowserTraceCollector}.ts`, the `/api/observability/v1/traces`
+  proxy, `server.observability` OTLP fields and the `checkOtlpEndpoint` RPC,
+  `packages/shared/{otelEnvironment,observability}.ts` OTLP exports,
+  `KCODE_OTLP_*` / `OTEL_*` env plumbing on server, CLI, desktop and mobile,
+  the desktop Telemetry Export settings UI, and browser tracing.
+- Agent feedback delivery: reports are stored locally only (`FeedbackStore.deliver`
+  never leaves the machine); no `agent.feedback` analytics event.
+- Cloud relay tracing (`packages/shared/relayTracing.ts`,
+  `apps/server/src/cloud/{relayTracing,traceRelayRequest}.ts`), the desktop
+  relay-tracing IPC bridge, the web/mobile client tracers, and the relay's
+  Axiom stack (`infra/relay/src/observability.ts`, `monitoring.ts`,
+  `mobileTelemetry/**`).
+- Mobile crash reporting (`expo-observe`) and connection traces.
+- Build-cache telemetry (`infra/task-cache/src/{telemetry,telemetryAuth,
+  observability}.ts` and its client reporters). The cache protocol itself stays.
+- `packages/shared/telemetryId.ts` hashing for analytics is gone; the FCM
+  push-dedupe hash moved to `packages/shared/userHash.ts` (`hashUserId`).
+- Docs: `docs/user/telemetry.md`, `docs/internals/08_product-analytics.md`,
+  `docs/operations/05_relay-observability.md`; `docs/operations/04_observability.md`
+  rewritten local-only, marketing privacy copy updated.
+
 ## Re-check after every upstream merge
 
 ```sh

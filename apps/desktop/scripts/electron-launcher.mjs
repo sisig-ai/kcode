@@ -112,10 +112,6 @@ function makeDevelopmentEnvironmentScript(environment) {
     ["KCODE_PORT", environment.KCODE_PORT],
     ["KCODE_HOME", environment.KCODE_HOME],
     ["KCODE_COMMIT_HASH", environment.KCODE_COMMIT_HASH],
-    ["KCODE_OTLP_TRACES_URL", environment.KCODE_OTLP_TRACES_URL],
-    ["KCODE_OTLP_EXPORT_INTERVAL_MS", environment.KCODE_OTLP_EXPORT_INTERVAL_MS],
-    ["KCODE_OTLP_HEADERS", environment.KCODE_OTLP_HEADERS],
-    ["KCODE_OTLP_PROTOCOL", environment.KCODE_OTLP_PROTOCOL],
     ["KCODE_DESKTOP_APP_USER_MODEL_ID", APP_BUNDLE_ID],
   ].filter((entry) => typeof entry[1] === "string" && entry[1].trim().length > 0);
   return [

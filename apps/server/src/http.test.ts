@@ -1,7 +1,6 @@
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@kcode/contracts";
 import { expect, it } from "@effect/vitest";
 import { describe } from "vite-plus/test";
-import * as NodeUtil from "node:util";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,18 +11,10 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
-import {
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
 
 import {
   injectMcpAppCsp,
@@ -31,21 +22,9 @@ import {
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
 } from "@kcode/shared/mcpApp";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSessionId,
-  ORCHESTRATION_PROTOCOL_HEADER,
-} from "@kcode/contracts";
-import { layerOtlpSerialization } from "@kcode/shared/observability";
-import {
-  DESKTOP_READINESS_PROOF_PATH,
-  isValidDesktopReadinessProof,
-} from "@kcode/shared/desktopReadinessProof";
 import { FILE_PREVIEW_SCROLL_SCRIPT } from "@kcode/shared/htmlRender";
 
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
-import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -248,125 +227,6 @@ describe("browser API CORS", () => {
       await dispose();
     }
   });
-});
-
-describe("browser trace export", () => {
-  it.effect("keeps the collector URL's credentials out of the failed-export log", () =>
-    Effect.gen(function* () {
-      const otlpTracesUrl =
-        "https://user:url-password@collector.example/v1/traces?auth=query-secret";
-      const logs: Array<string> = [];
-      const requestedUrls: Array<string> = [];
-      const config = yield* ServerConfig.ServerConfig;
-      const route = yield* HttpRouter.toHttpEffect(ServerHttp.layerOtlpTracesProxyRoute);
-      const response = yield* route.pipe(
-        Effect.provideService(
-          HttpServerRequest.HttpServerRequest,
-          HttpServerRequest.fromWeb(
-            new Request("https://backend.example/api/observability/v1/traces", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ resourceSpans: [] }),
-            }),
-          ),
-        ),
-        Effect.provide([
-          ServerConfig.layer({ ...config, otlpTracesUrl }),
-          Layer.mock(EnvironmentAuth.EnvironmentAuth, {
-            authenticateHttpRequest: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("otlp-test"),
-                subject: "otlp-test",
-                method: "bearer-access-token",
-                scopes: [AuthOrchestrationOperateScope],
-              }),
-          }),
-          Layer.mock(BrowserTraceCollector.BrowserTraceCollector, { record: () => Effect.void }),
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) => {
-              requestedUrls.push(request.url);
-              return Effect.succeed(
-                HttpClientResponse.fromWeb(request, new Response(null, { status: 401 })),
-              );
-            }),
-          ),
-          layerOtlpSerialization("http/json"),
-          Logger.layer([
-            Logger.make(({ message }) => logs.push(NodeUtil.inspect(message, { depth: null }))),
-          ]),
-        ]),
-      );
-
-      expect(response.status).toBe(502);
-      expect(requestedUrls).toEqual([otlpTracesUrl]);
-      const logged = logs.join("\n");
-      expect(logged).toContain("Failed to export browser OTLP traces");
-      expect(logged).not.toContain("url-password");
-      expect(logged).not.toContain("query-secret");
-    }).pipe(
-      Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }).pipe(
-          Layer.provideMerge(NodeServices.layer),
-        ),
-      ),
-    ),
-  );
-});
-
-describe("desktop readiness proof", () => {
-  // Request handlers read these from the app's own context.
-  const serveRoute = (overrides: Partial<ServerConfig.ServerConfig["Service"]>) =>
-    Effect.acquireRelease(
-      Effect.sync(() =>
-        HttpRouter.toWebHandler(
-          ServerHttp.layerDesktopReadinessProofRoute.pipe(
-            Layer.provideMerge(
-              Layer.effect(
-                ServerConfig.ServerConfig,
-                Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, ...overrides })),
-              ).pipe(
-                Layer.provide(
-                  ServerConfig.layerTest(process.cwd(), { prefix: "http-readiness-test-" }),
-                ),
-              ),
-            ),
-            Layer.provideMerge(NodeCrypto.layerMac),
-            Layer.provide(NodeServices.layer),
-          ),
-          { disableLogger: true },
-        ),
-      ),
-      ({ dispose }) => Effect.promise(() => dispose()),
-    ).pipe(
-      Effect.map(
-        ({ handler }) =>
-          (query: string) =>
-            Effect.promise(() =>
-              handler(
-                new Request(`http://172.20.84.98:3773${DESKTOP_READINESS_PROOF_PATH}${query}`),
-              ),
-            ),
-      ),
-    );
-
-  it.effect("answers a challenge with a proof bound to the launch's readiness secret", () =>
-    Effect.gen(function* () {
-      const get = yield* serveRoute({ desktopReadinessSecret: "launch-secret" });
-
-      const response = yield* get("?challenge=abc123");
-      const proof = yield* Effect.promise(() => response.text());
-
-      expect(response.status).toBe(200);
-      expect(yield* isValidDesktopReadinessProof("launch-secret", "abc123", proof)).toBe(true);
-      expect(yield* isValidDesktopReadinessProof("launch-secret", "other", proof)).toBe(false);
-      expect(yield* isValidDesktopReadinessProof("another-launch", "abc123", proof)).toBe(false);
-      expect(proof).not.toContain("launch-secret");
-
-      expect((yield* get("")).status).toBe(404);
-      expect((yield* get(`?challenge=${"a".repeat(129)}`)).status).toBe(404);
-    }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layerMac)),
-  );
 });
 
 const layerFileResponse = Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer);

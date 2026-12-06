@@ -1,6 +1,6 @@
 import type { RelayAgentActivityAggregateState } from "@kcode/contracts/relay";
 import { compareSemverVersions, parseSemver } from "@kcode/shared/semver";
-import { hashTelemetryId } from "@kcode/shared/telemetryId";
+import { hashUserId } from "@kcode/shared/userHash";
 import {
   activityPhasePriority,
   TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
@@ -18,7 +18,7 @@ export function androidRecipientData(userId: string, deviceId: string, appVersio
     compareSemverVersions(appVersion, "2.4.0") >= 0;
   return {
     device_id: deviceId,
-    user_hash: hashTelemetryId(`${userId}:${deviceId}`),
+    user_hash: hashUserId(`${userId}:${deviceId}`),
     ...(readsHash ? {} : { user_id: userId }),
   };
 }

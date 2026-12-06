@@ -1,5 +1,5 @@
 // The MCP result of a failed tool call keeps the failure's message and drops its code. So the
-// code travels beside the result: the handler leaves it in the call's cell for analytics, and the
+// code travels beside the result: the handler leaves it in the call's cell for agent feedback, and the
 // latest one per thread and tool stays in memory for a feedback report to name.
 import { OrchestratorMcpFailure, type ThreadId } from "@kcode/contracts";
 import * as Context from "effect/Context";
@@ -35,7 +35,7 @@ export const declaredFailureCode = (error: unknown) => {
 };
 
 /** How long after a tool failed a feedback report about that tool is taken to mean that failure. */
-export const TOOL_FAILURE_REPORT_WINDOW_MS = 10 * 60_000;
+const TOOL_FAILURE_REPORT_WINDOW_MS = 10 * 60_000;
 const MAX_THREADS = 256;
 
 const makeToolFailures = () => {
