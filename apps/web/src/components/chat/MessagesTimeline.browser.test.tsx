@@ -1261,7 +1261,7 @@ describe("MessagesTimeline agent messages", () => {
     setup();
     await using screen = await renderTimeline([
       message(
-        "Report from thread Worker: Finished.\n\nAll tests pass.",
+        "Report from thread [Worker](kcode-thread://v2/environment-local/thread-sender): Finished.\n\nAll tests pass.",
         { createdBy: "agent", creationSource: "server", senderThreadId: SENDER_THREAD_ID },
         "message-report",
       ),
@@ -1272,6 +1272,7 @@ describe("MessagesTimeline agent messages", () => {
     ).not.toBeNull();
     const header = screen.button(/^Agent/);
     expect(header.textContent).toContain("Report from thread Worker: Finished.");
+    expect(header.textContent).not.toContain("kcode-thread://");
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("All tests pass.");
     expect(screen.text()).not.toContain("Sent by KCode");

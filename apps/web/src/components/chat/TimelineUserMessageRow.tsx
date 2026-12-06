@@ -22,6 +22,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@kcode/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@kcode/shared/composerInlineTokens";
+import { replaceThreadLinks } from "@kcode/shared/threadLinks";
 import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
@@ -669,10 +670,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
-        plainText
-          .split(/\r?\n/)
-          .find((line) => line.trim().length > 0)
-          ?.trim() ?? "",
+        replaceThreadLinks(
+          plainText
+            .split(/\r?\n/)
+            .find((line) => line.trim().length > 0)
+            ?.trim() ?? "",
+          (_link, label) => label,
+        ),
       ).trim()
     : "";
   const mediaCopyRecords = mediaOnly
