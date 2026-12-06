@@ -12,6 +12,7 @@ import {
   MAESTRO_DOCK_STORAGE_VERSION,
   type MaestroDockAction,
   type MaestroDockState,
+  type MaestroPillPosition,
   resolveMaestroDockState,
 } from "./components/maestro/maestro.logic";
 import { resolveStorage } from "./lib/storage";
@@ -22,12 +23,18 @@ export interface MaestroStore {
   readonly activeEnvironmentId: EnvironmentId | null;
   /** The last open chat per environment, remembered across reloads. */
   readonly threadRefByEnvironment: Readonly<Record<string, ScopedThreadRef>>;
+  /** Top-left of the dragged pill, or null for the default top-right placement. */
+  readonly pillPosition: MaestroPillPosition | null;
+  /** Whether the panel is living in its own window. A per-tab fact, not persisted. */
+  readonly poppedOut: boolean;
 
   readonly applyDockAction: (action: MaestroDockAction) => void;
   readonly setDockState: (state: MaestroDockState) => void;
   readonly setActiveEnvironmentId: (environmentId: EnvironmentId | null) => void;
   readonly setThreadRef: (ref: ScopedThreadRef) => void;
   readonly clearThreadRef: (environmentId: EnvironmentId) => void;
+  readonly setPillPosition: (position: MaestroPillPosition | null) => void;
+  readonly setPoppedOut: (poppedOut: boolean) => void;
 }
 
 export const useMaestroStore = create<MaestroStore>()(
@@ -40,6 +47,8 @@ export const useMaestroStore = create<MaestroStore>()(
       dockState: "collapsed",
       activeEnvironmentId: null,
       threadRefByEnvironment: {},
+      pillPosition: null,
+      poppedOut: false,
       applyDockAction: (action) =>
         set((state) => ({ dockState: resolveMaestroDockState(state.dockState, action) })),
       setDockState: (dockState) => set({ dockState }),
@@ -58,6 +67,8 @@ export const useMaestroStore = create<MaestroStore>()(
           delete next[environmentId];
           return { threadRefByEnvironment: next };
         }),
+      setPillPosition: (pillPosition) => set({ pillPosition }),
+      setPoppedOut: (poppedOut) => set({ poppedOut }),
     }),
     {
       name: MAESTRO_DOCK_STORAGE_KEY,
@@ -69,6 +80,7 @@ export const useMaestroStore = create<MaestroStore>()(
         dockState: state.dockState,
         activeEnvironmentId: state.activeEnvironmentId,
         threadRefByEnvironment: state.threadRefByEnvironment,
+        pillPosition: state.pillPosition,
       }),
       migrate: (persistedState, version) => {
         const persisted = (persistedState ?? {}) as Partial<MaestroStore>;

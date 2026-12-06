@@ -130,3 +130,35 @@ describe("maestro dock store", () => {
     expect(useMaestroStore.getState().dockState).toBe("expanded");
   });
 });
+
+describe("maestro dock extras", () => {
+  it("persists the dragged pill position and brings it back on reload", async () => {
+    const localStorage = stubBrowserStorage();
+    const first = await import("./maestroStore");
+    const position = { x: 120, y: 240 };
+
+    first.useMaestroStore.getState().setPillPosition(position);
+
+    const persisted = JSON.parse(localStorage.getItem(MAESTRO_DOCK_STORAGE_KEY) ?? "{}");
+    expect(persisted.state.pillPosition).toEqual(position);
+
+    vi.resetModules();
+    const second = await import("./maestroStore");
+    expect(second.useMaestroStore.getState().pillPosition).toEqual(position);
+  });
+
+  it("keeps the popped-out flag out of storage", async () => {
+    const localStorage = stubBrowserStorage();
+    const first = await import("./maestroStore");
+
+    first.useMaestroStore.getState().setPoppedOut(true);
+    expect(first.useMaestroStore.getState().poppedOut).toBe(true);
+
+    const persisted = JSON.parse(localStorage.getItem(MAESTRO_DOCK_STORAGE_KEY) ?? "{}");
+    expect(persisted.state).not.toHaveProperty("poppedOut");
+
+    vi.resetModules();
+    const second = await import("./maestroStore");
+    expect(second.useMaestroStore.getState().poppedOut).toBe(false);
+  });
+});

@@ -34,7 +34,7 @@ import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth } from "~/hooks/useResizableWidth";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { cn, newMessageId, newThreadId } from "~/lib/utils";
 import { useMaestroStore } from "~/maestroStore";
 import { useEffect, useRef, useState } from "react";
 import ChatView from "../ChatView";
@@ -43,14 +43,17 @@ import { MaestroEmptyState } from "./MaestroEmptyState";
 import { MaestroHeader } from "./MaestroHeader";
 import { MaestroSpawnDialog } from "./MaestroSpawnDialog";
 import { MaestroThreadFinder } from "./MaestroThreadFinder";
+import { postMaestroWindowMessage } from "./maestroWindow";
 import { useMaestroProviderCatalog } from "./useMaestroProviderCatalog";
 import {
   MAESTRO_PANEL_DEFAULT_WIDTH,
+  MAESTRO_PANEL_MAX_HEIGHT,
   MAESTRO_PANEL_MIN_WIDTH,
   MAESTRO_PANEL_WIDTH_STORAGE_KEY,
   adoptMaestroEnsure,
   maestroChatIsAvailable,
   resolveMaestroEnsureDecision,
+  resolveMaestroPanelFrame,
   resolveMaestroPanelMaximumWidth,
   resolveNewMaestroChatModel,
   selectNextMaestroConversation,
@@ -58,15 +61,21 @@ import {
   type MaestroChatEntry,
   type MaestroEnsureFailure,
   type MaestroEnsureRequest,
+  type MaestroPillPosition,
 } from "./maestro.logic";
 
 export interface MaestroPanelProps {
   readonly environmentId: EnvironmentId;
   readonly environments: ReadonlyArray<{ environmentId: EnvironmentId; label: string }>;
   readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly pillPosition?: MaestroPillPosition | null;
+  readonly presentation?: "floating" | "window";
   readonly onEnvironmentChange: (environmentId: EnvironmentId) => void;
-  readonly onCollapse: () => void;
-  readonly onHide: () => void;
+  readonly onCollapse?: () => void;
+  readonly onHide?: () => void;
+  readonly onPopOut?: () => void;
+  readonly onResetPillPosition?: () => void;
 }
 
 function reportMaestroFailure(title: string) {
@@ -81,10 +90,16 @@ export function MaestroPanel({
   environmentId,
   environments,
   viewportWidth,
+  viewportHeight,
+  pillPosition = null,
+  presentation = "floating",
   onEnvironmentChange,
   onCollapse,
   onHide,
+  onPopOut,
+  onResetPillPosition,
 }: MaestroPanelProps) {
+  const [maximized, setMaximized] = useState(false);
   const threadRef: ScopedThreadRef | null = useMaestroStore(
     (state) => state.threadRefByEnvironment[environmentId] ?? null,
   );
@@ -141,6 +156,19 @@ export function MaestroPanel({
     maxWidth: resolveMaestroPanelMaximumWidth(viewportWidth),
     edge: "left",
   });
+  const frame =
+    presentation === "window"
+      ? null
+      : resolveMaestroPanelFrame({
+          maximized,
+          viewport: { width: viewportWidth, height: viewportHeight },
+          pillPosition,
+          width,
+        });
+  const dockMaestroWindow = () => {
+    postMaestroWindowMessage({ type: "dock" });
+    window.close();
+  };
 
   // One ensure per environment per panel mount: the answer is a durable thread,
   // so re-asking on every render would be noise, and re-asking after a history
@@ -374,69 +402,108 @@ export function MaestroPanel({
   })();
 
   return (
-    <div
-      className="pointer-events-auto fixed top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[var(--workspace-controls-right)] z-(--z-maestro) flex flex-col overflow-hidden rounded-xl border border-border/60 bg-background shadow-xl dark:border-white/8"
-      style={{
-        width,
-        maxWidth: "calc(100vw - 2rem)",
-        height: "min(720px, calc(100dvh - var(--workspace-topbar-height) - 1rem))",
-      }}
-      data-maestro-panel=""
-    >
-      {/* A left-edge drag handle: the panel grows away from the viewport edge. */}
+    <>
+      {maximized && presentation === "floating" ? (
+        <div
+          aria-hidden
+          data-maestro-backdrop=""
+          className="fixed inset-0 z-(--z-maestro) bg-black/40"
+          onClick={() => setMaximized(false)}
+        />
+      ) : null}
       <div
-        aria-hidden
-        role="separator"
-        aria-orientation="vertical"
-        className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize bg-transparent hover:bg-primary/30"
-        data-maestro-resize-handle=""
-        {...widthHandlers}
-      />
-      <MaestroHeader
-        environmentId={environmentId}
-        environments={environments}
-        threadRef={threadRef}
-        threadTitle={thread?.title ?? null}
-        threadModelSelection={threadModelSelection}
-        conversations={conversations}
-        archivedConversations={archivedConversations}
-        onEnvironmentChange={onEnvironmentChange}
-        onSelectConversation={(selectedThreadId) => {
-          setThreadRef({ environmentId, threadId: selectedThreadId });
-        }}
-        onNewConversation={() => {
-          void startNewConversation();
-        }}
-        onArchiveConversation={(threadId) => {
-          void archiveConversation(threadId);
-        }}
-        onUnarchiveConversation={(threadId) => {
-          void unarchiveConversation(threadId);
-        }}
-        onToggleFinder={() => setFinderOpen((current) => !current)}
-        onOpenSpawn={() => setSpawnOpen(true)}
-        onCollapse={onCollapse}
-        onHide={onHide}
-      />
-      {conversation}
+        className={cn(
+          "flex flex-col overflow-hidden",
+          presentation === "window"
+            ? "h-dvh w-full bg-background"
+            : "pointer-events-auto fixed z-(--z-maestro) rounded-xl border border-border/60 bg-background shadow-xl dark:border-white/8",
+          presentation === "floating" && frame === null
+            ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[var(--workspace-controls-right)]"
+            : null,
+        )}
+        style={
+          frame !== null
+            ? {
+                left: frame.left,
+                top: frame.top,
+                width: frame.width,
+                height: frame.height,
+              }
+            : presentation === "window"
+              ? undefined
+              : {
+                  width,
+                  maxWidth: "calc(100vw - 2rem)",
+                  height: `min(${MAESTRO_PANEL_MAX_HEIGHT}px, calc(100dvh - var(--workspace-topbar-height) - 1rem))`,
+                }
+        }
+        data-maestro-panel=""
+      >
+        {presentation === "floating" && !maximized ? (
+          /* A left-edge drag handle: the panel grows away from the viewport edge. */
+          <div
+            aria-hidden
+            role="separator"
+            aria-orientation="vertical"
+            className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-col-resize bg-transparent hover:bg-primary/30"
+            data-maestro-resize-handle=""
+            {...widthHandlers}
+          />
+        ) : null}
+        <MaestroHeader
+          environmentId={environmentId}
+          environments={environments}
+          threadRef={threadRef}
+          threadTitle={thread?.title ?? null}
+          threadModelSelection={threadModelSelection}
+          conversations={conversations}
+          archivedConversations={archivedConversations}
+          onEnvironmentChange={onEnvironmentChange}
+          onSelectConversation={(selectedThreadId) => {
+            setThreadRef({ environmentId, threadId: selectedThreadId });
+          }}
+          onNewConversation={() => {
+            void startNewConversation();
+          }}
+          onArchiveConversation={(threadId) => {
+            void archiveConversation(threadId);
+          }}
+          onUnarchiveConversation={(threadId) => {
+            void unarchiveConversation(threadId);
+          }}
+          onToggleFinder={() => setFinderOpen((current) => !current)}
+          onOpenSpawn={() => setSpawnOpen(true)}
+          onCollapse={presentation === "window" ? undefined : onCollapse}
+          onHide={presentation === "window" ? undefined : onHide}
+          maximized={maximized}
+          onMaximize={
+            presentation === "window" ? undefined : () => setMaximized((current) => !current)
+          }
+          onPopOut={presentation === "window" ? undefined : onPopOut}
+          onDock={presentation === "window" ? dockMaestroWindow : undefined}
+          pillPosition={presentation === "window" ? null : pillPosition}
+          onResetPillPosition={presentation === "window" ? undefined : onResetPillPosition}
+        />
+        {conversation}
 
-      <MaestroSpawnDialog
-        open={spawnOpen}
-        environmentId={environmentId}
-        onOpenChange={setSpawnOpen}
-        onCompose={(message) => {
-          void sendToMaestro(message);
-        }}
-      />
-      <MaestroThreadFinder
-        open={finderOpen}
-        environmentId={environmentId}
-        excludeThreadRef={threadRef}
-        onOpenChange={setFinderOpen}
-        onCompose={(message) => {
-          void sendToMaestro(message);
-        }}
-      />
-    </div>
+        <MaestroSpawnDialog
+          open={spawnOpen}
+          environmentId={environmentId}
+          onOpenChange={setSpawnOpen}
+          onCompose={(message) => {
+            void sendToMaestro(message);
+          }}
+        />
+        <MaestroThreadFinder
+          open={finderOpen}
+          environmentId={environmentId}
+          excludeThreadRef={threadRef}
+          onOpenChange={setFinderOpen}
+          onCompose={(message) => {
+            void sendToMaestro(message);
+          }}
+        />
+      </div>
+    </>
   );
 }

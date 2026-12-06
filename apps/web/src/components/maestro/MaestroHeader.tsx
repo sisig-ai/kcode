@@ -14,8 +14,13 @@ import {
   CheckIcon,
   ChevronDownIcon,
   EllipsisIcon,
+  ExternalLinkIcon,
   EyeOffIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  PanelRightCloseIcon,
   PlusIcon,
+  RotateCcwIcon,
   SearchIcon,
   SquarePenIcon,
 } from "lucide-react";
@@ -47,6 +52,7 @@ import {
   resolveMaestroChatTitle,
   sortMaestroChatsNewestFirst,
   type MaestroChatEntry,
+  type MaestroPillPosition,
 } from "./maestro.logic";
 import { useMaestroProviderCatalog } from "./useMaestroProviderCatalog";
 
@@ -65,8 +71,14 @@ export interface MaestroHeaderProps {
   readonly onUnarchiveConversation: (threadId: ThreadId) => void;
   readonly onToggleFinder: () => void;
   readonly onOpenSpawn: () => void;
-  readonly onCollapse: () => void;
-  readonly onHide: () => void;
+  readonly onCollapse?: (() => void) | undefined;
+  readonly onHide?: (() => void) | undefined;
+  readonly maximized?: boolean;
+  readonly onMaximize?: (() => void) | undefined;
+  readonly onPopOut?: (() => void) | undefined;
+  readonly onDock?: (() => void) | undefined;
+  readonly pillPosition?: MaestroPillPosition | null;
+  readonly onResetPillPosition?: (() => void) | undefined;
 }
 
 const HEADER_ICON_BUTTON = "size-7";
@@ -304,6 +316,12 @@ export const MaestroHeader = memo(function MaestroHeader({
   onOpenSpawn,
   onCollapse,
   onHide,
+  maximized = false,
+  onMaximize,
+  onPopOut,
+  onDock,
+  pillPosition = null,
+  onResetPillPosition,
 }: MaestroHeaderProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -319,6 +337,8 @@ export const MaestroHeader = memo(function MaestroHeader({
   const archivedChats = sortMaestroChatsNewestFirst(archivedConversations);
   const hasChats = groups.recent.length > 0 || groups.inactive.length > 0;
   const showPreferences = threadRef !== null || environments.length > 1;
+  const showResetPillPosition = onResetPillPosition !== undefined && pillPosition !== null;
+  const showDockSection = onHide !== undefined || showResetPillPosition;
 
   const selectChat = (threadId: ThreadId) => {
     onSelectConversation(threadId);
@@ -480,34 +500,108 @@ export const MaestroHeader = memo(function MaestroHeader({
                 onEnvironmentChange={onEnvironmentChange}
               />
             ) : null}
-            {showPreferences ? <MenuSeparator /> : null}
-            <MenuItem onClick={onHide}>
-              <EyeOffIcon aria-hidden />
-              <MenuItemLabel>
-                <T>Hide Maestro</T>
-              </MenuItemLabel>
-            </MenuItem>
+            {showPreferences && showDockSection ? <MenuSeparator /> : null}
+            {onHide ? (
+              <MenuItem onClick={onHide}>
+                <EyeOffIcon aria-hidden />
+                <MenuItemLabel>
+                  <T>Hide Maestro</T>
+                </MenuItemLabel>
+              </MenuItem>
+            ) : null}
+            {showResetPillPosition ? (
+              <MenuItem onClick={onResetPillPosition}>
+                <RotateCcwIcon aria-hidden />
+                <MenuItemLabel>
+                  <T>Reset Maestro button position</T>
+                </MenuItemLabel>
+              </MenuItem>
+            ) : null}
           </MenuPopup>
         </Menu>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost-muted"
-                className={HEADER_ICON_BUTTON}
-                aria-label={gt`Collapse Maestro`}
-                onClick={onCollapse}
-              />
-            }
-          >
-            <ChevronDownIcon />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom">
-            <T>Collapse</T>
-          </TooltipPopup>
-        </Tooltip>
+        {onPopOut ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  className={HEADER_ICON_BUTTON}
+                  aria-label={gt`Pop out Maestro`}
+                  onClick={onPopOut}
+                />
+              }
+            >
+              <ExternalLinkIcon />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>Pop out</T>
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+        {onMaximize ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  className={HEADER_ICON_BUTTON}
+                  aria-label={maximized ? gt`Shrink Maestro` : gt`Expand Maestro`}
+                  aria-pressed={maximized}
+                  onClick={onMaximize}
+                />
+              }
+            >
+              {maximized ? <Minimize2Icon /> : <Maximize2Icon />}
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">{maximized ? <T>Shrink</T> : <T>Expand</T>}</TooltipPopup>
+          </Tooltip>
+        ) : null}
+        {onCollapse ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  className={HEADER_ICON_BUTTON}
+                  aria-label={gt`Collapse Maestro`}
+                  onClick={onCollapse}
+                />
+              }
+            >
+              <ChevronDownIcon />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>Collapse</T>
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+        {onDock ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  className={HEADER_ICON_BUTTON}
+                  aria-label={gt`Dock Maestro back`}
+                  onClick={onDock}
+                />
+              }
+            >
+              <PanelRightCloseIcon />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>Dock back</T>
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
       </div>
     </div>
   );

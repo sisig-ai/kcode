@@ -443,6 +443,30 @@ describe("DesktopWindow", () => {
     );
   });
 
+  it("accepts only the same-origin Maestro popup URL", () => {
+    for (const applicationUrl of ["kcode://app/", "kcode-dev://app/"]) {
+      for (const url of [
+        `${applicationUrl}maestro`,
+        `${applicationUrl}maestro/`,
+        `${applicationUrl}maestro?x=1`,
+        `${applicationUrl}maestro#chat`,
+      ]) {
+        assert.isTrue(DesktopWindow.isMaestroWindowOpenUrl({ applicationUrl, url }), url);
+      }
+      for (const url of [
+        `${applicationUrl}maestro-evil`,
+        `${applicationUrl}maestro/thread/1`,
+        `${applicationUrl}settings`,
+        `${applicationUrl}`,
+        "https://example.com/maestro",
+        "kcode://other/maestro",
+        "garbage",
+      ]) {
+        assert.isFalse(DesktopWindow.isMaestroWindowOpenUrl({ applicationUrl, url }), url);
+      }
+    }
+  });
+
   it.effect(
     "opens and reopens the window without backend readiness when local execution is disabled",
     () =>
@@ -945,6 +969,89 @@ describe("DesktopWindow", () => {
           return callback.mock.lastCall?.[0];
         });
         assert.deepEqual(answers, [false, true]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("allows the same-origin Maestro popup and hardens the window it creates", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const openedExternalUrls: unknown[] = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        openedExternalUrls,
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const openHandler = vi.mocked(fakeWindow.window.webContents.setWindowOpenHandler).mock
+          .lastCall?.[0];
+        if (!openHandler) {
+          return yield* Effect.die("window open handler was not registered");
+        }
+        const response = openHandler({
+          url: "kcode-dev://app/maestro",
+        } as Electron.HandlerDetails);
+        assert.equal(response.action, "allow");
+        if (response.action !== "allow") {
+          return yield* Effect.die("expected the Maestro popup to be allowed");
+        }
+        const options = response.overrideBrowserWindowOptions;
+        assert.equal(options?.width, 480);
+        assert.equal(options?.height, 760);
+        assert.equal(options?.minWidth, 360);
+        assert.equal(options?.minHeight, 480);
+        assert.isTrue(options?.autoHideMenuBar);
+        assert.equal(
+          options?.webPreferences?.preload,
+          "/repo/apps/desktop/dist-electron/preload.cjs",
+        );
+        assert.isTrue(options?.webPreferences?.contextIsolation);
+        assert.isFalse(options?.webPreferences?.nodeIntegration);
+        assert.isTrue(options?.webPreferences?.sandbox);
+        assert.isUndefined(options?.webPreferences?.webviewTag);
+        assert.deepEqual(
+          openHandler({ url: "https://example.com/docs" } as Electron.HandlerDetails),
+          { action: "deny" },
+        );
+
+        const popup = makeFakeBrowserWindow();
+        fakeWindow.webContentsListeners.get("did-create-window")?.(popup.window);
+        const popupOpenHandler = vi.mocked(popup.window.webContents.setWindowOpenHandler).mock
+          .lastCall?.[0];
+        if (!popupOpenHandler) {
+          return yield* Effect.die("popup open handler was not registered");
+        }
+        assert.deepEqual(
+          popupOpenHandler({ url: "kcode-dev://app/maestro" } as Electron.HandlerDetails),
+          { action: "deny" },
+        );
+        assert.deepEqual(
+          popupOpenHandler({ url: "https://example.com/other" } as Electron.HandlerDetails),
+          { action: "deny" },
+        );
+
+        let prevented = false;
+        popup.webContentsListeners.get("will-navigate")?.(
+          {
+            preventDefault: () => {
+              prevented = true;
+            },
+          },
+          "https://example.com/docs",
+        );
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.isTrue(prevented);
+        assert.deepEqual(openedExternalUrls, [
+          "https://example.com/docs",
+          "https://example.com/other",
+          "https://example.com/docs",
+        ]);
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -1,9 +1,8 @@
-import { MAESTRO_PROJECT_ID, type EnvironmentId } from "@kcode/contracts";
+import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT } from "gt-react";
-import { useEffect, useSyncExternalStore } from "react";
+import { T, msg, useGT } from "gt-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import {
   useQuietThreadShells,
   useThreadShell,
@@ -12,13 +11,24 @@ import {
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { m } from "~/i18n/messages";
 import { useMaestroStore } from "~/maestroStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { toastManager } from "../ui/toast";
 import { MaestroMonogram } from "./MaestroMonogram";
 import { MaestroPanel } from "./MaestroPanel";
-import { shouldShowMaestroRunningBadge, summarizeMaestroThreads } from "./maestro.logic";
+import {
+  clampMaestroPillPosition,
+  exceedsMaestroDragThreshold,
+  shouldShowMaestroRunningBadge,
+  summarizeMaestroThreads,
+  type MaestroPillPosition,
+  type MaestroViewport,
+} from "./maestro.logic";
+import { openMaestroWindow, subscribeMaestroWindowMessages } from "./maestroWindow";
+import { useMaestroEnvironment } from "./useMaestroEnvironment";
 
-function subscribeToViewportWidth(onChange: () => void): () => void {
+function subscribeToViewportResize(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
   return () => window.removeEventListener("resize", onChange);
 }
@@ -27,33 +37,129 @@ function readViewportWidth(): number {
   return window.innerWidth;
 }
 
+function readViewportHeight(): number {
+  return window.innerHeight;
+}
+
+interface MaestroPillDrag {
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly originX: number;
+  readonly originY: number;
+  moved: boolean;
+  position: MaestroPillPosition | null;
+}
+
 /**
  * The collapsed dock: a glass pill carrying Maestro's mark and a running dot.
- * It sits where the expanded panel sits, so toggling never moves the target.
+ * It sits where the expanded panel sits, so toggling never moves the target —
+ * unless you drag it, and then it stays where you left it.
  */
 function MaestroPill({
   running,
   waitingOnYou,
   shortcutLabel,
-  onExpand,
+  position,
+  viewport,
+  ownWindow = false,
+  onMove,
+  onActivate,
 }: {
   readonly running: boolean;
   readonly waitingOnYou: number;
   readonly shortcutLabel: string | null;
-  readonly onExpand: () => void;
+  readonly position: MaestroPillPosition | null;
+  readonly viewport: MaestroViewport;
+  readonly ownWindow?: boolean;
+  readonly onMove: (position: MaestroPillPosition) => void;
+  readonly onActivate: () => void;
 }) {
   const gt = useGT();
-  const ariaLabel =
-    running && waitingOnYou > 0
+  const [dragPosition, setDragPosition] = useState<MaestroPillPosition | null>(null);
+  const dragRef = useRef<MaestroPillDrag | null>(null);
+  const suppressClickRef = useRef(false);
+  const renderedPosition = dragPosition ?? position;
+  const ariaLabel = ownWindow
+    ? gt`Maestro is open in its own window`
+    : running && waitingOnYou > 0
       ? gt`Open Maestro (working, ${{ count: waitingOnYou }} waiting)`
       : running
         ? gt`Open Maestro (working)`
         : waitingOnYou > 0
           ? gt`Open Maestro (${{ count: waitingOnYou }} waiting)`
           : gt`Open Maestro`;
+
+  const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    suppressClickRef.current = false;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      moved: false,
+      position: null,
+    };
+  };
+
+  const onPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    if (!drag.moved) {
+      if (
+        !exceedsMaestroDragThreshold(
+          { x: drag.startX, y: drag.startY },
+          { x: event.clientX, y: event.clientY },
+        )
+      ) {
+        return;
+      }
+      drag.moved = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const next = clampMaestroPillPosition(
+      {
+        x: drag.originX + event.clientX - drag.startX,
+        y: drag.originY + event.clientY - drag.startY,
+      },
+      viewport,
+    );
+    drag.position = next;
+    setDragPosition(next);
+  };
+
+  const onPointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (!drag.moved) return;
+    suppressClickRef.current = true;
+    if (drag.position !== null) onMove(drag.position);
+    setDragPosition(null);
+  };
+
+  const onPointerCancel = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    setDragPosition(null);
+  };
+
   return (
     <div
-      className="pointer-events-auto fixed top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[var(--workspace-controls-right)] z-(--z-maestro)"
+      className={
+        renderedPosition === null
+          ? "pointer-events-auto fixed top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[var(--workspace-controls-right)] z-(--z-maestro)"
+          : "pointer-events-auto fixed z-(--z-maestro)"
+      }
+      style={
+        renderedPosition === null
+          ? undefined
+          : { left: renderedPosition.x, top: renderedPosition.y }
+      }
       data-maestro-pill=""
     >
       <Tooltip>
@@ -61,9 +167,19 @@ function MaestroPill({
           render={
             <button
               type="button"
-              onClick={onExpand}
+              onClick={() => {
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false;
+                  return;
+                }
+                onActivate();
+              }}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerCancel}
               aria-label={ariaLabel}
-              className="surface-glass relative flex size-9 cursor-pointer items-center justify-center rounded-full border border-border/60 shadow-sm transition-colors hover:border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="surface-glass relative flex size-9 cursor-grab touch-none items-center justify-center rounded-full border border-border/60 shadow-sm transition-colors hover:border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
             />
           }
         >
@@ -86,10 +202,16 @@ function MaestroPill({
           ) : null}
         </TooltipTrigger>
         <TooltipPopup side="bottom">
-          <span className="flex items-center gap-1.5">
-            <span>{running ? <T>Maestro is working</T> : <T>Open Maestro</T>}</span>
-            {shortcutLabel ? <span className="text-muted-foreground">{shortcutLabel}</span> : null}
-          </span>
+          {ownWindow ? (
+            <T>Maestro is open in its own window</T>
+          ) : (
+            <span className="flex items-center gap-1.5">
+              <span>{running ? <T>Maestro is working</T> : <T>Open Maestro</T>}</span>
+              {shortcutLabel ? (
+                <span className="text-muted-foreground">{shortcutLabel}</span>
+              ) : null}
+            </span>
+          )}
         </TooltipPopup>
       </Tooltip>
     </div>
@@ -104,26 +226,16 @@ function MaestroPill({
 export function MaestroDock() {
   const dockState = useMaestroStore((state) => state.dockState);
   const applyDockAction = useMaestroStore((state) => state.applyDockAction);
-  const storedEnvironmentId = useMaestroStore((state) => state.activeEnvironmentId);
-  const setActiveEnvironmentId = useMaestroStore((state) => state.setActiveEnvironmentId);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { environments } = useEnvironments();
+  const pillPosition = useMaestroStore((state) => state.pillPosition);
+  const setPillPosition = useMaestroStore((state) => state.setPillPosition);
+  const poppedOut = useMaestroStore((state) => state.poppedOut);
+  const setPoppedOut = useMaestroStore((state) => state.setPoppedOut);
+  const { environmentId, environmentOptions, setActiveEnvironmentId } = useMaestroEnvironment();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
+  const viewportWidth = useSyncExternalStore(subscribeToViewportResize, readViewportWidth);
+  const viewportHeight = useSyncExternalStore(subscribeToViewportResize, readViewportHeight);
   const allThreads = useQuietThreadShells();
   const { waitingOnYou } = summarizeMaestroThreads(allThreads);
-
-  const environmentOptions = environments.map((environment) => ({
-    environmentId: environment.environmentId,
-    label: environment.label,
-  }));
-
-  const storedIsLive =
-    storedEnvironmentId !== null &&
-    environmentOptions.some((option) => option.environmentId === storedEnvironmentId);
-  const environmentId: EnvironmentId | null = storedIsLive
-    ? storedEnvironmentId
-    : (primaryEnvironmentId ?? environmentOptions[0]?.environmentId ?? null);
 
   const projectRefs =
     environmentId === null ? [] : [{ environmentId, projectId: MAESTRO_PROJECT_ID }];
@@ -143,6 +255,11 @@ export function MaestroDock() {
   });
 
   const shortcutLabel = shortcutLabelForCommand(keybindings, "maestro.toggle");
+  const viewport = { width: viewportWidth, height: viewportHeight };
+  // Stored, not rewritten: a shrunken window only hides the pill's old spot,
+  // and growing it back brings the pill home without a reset.
+  const clampedPillPosition =
+    pillPosition === null ? null : clampMaestroPillPosition(pillPosition, viewport);
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- keeps the dock toggle command registered while the dock is mounted
   useEffect(
@@ -161,7 +278,52 @@ export function MaestroDock() {
     [applyDockAction],
   );
 
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- mirrors the Maestro window's open, closed and dock messages into this window's dock
+  useEffect(
+    () =>
+      subscribeMaestroWindowMessages((message) => {
+        if (message.type === "opened") {
+          setPoppedOut(true);
+          return;
+        }
+        // The window writes the chat it picked to the same persisted store, so
+        // reading it back is how the dock picks up where the window left off.
+        void Promise.resolve(useMaestroStore.persist.rehydrate()).then(() => setPoppedOut(false));
+        if (message.type === "dock") applyDockAction("expand");
+      }),
+    [applyDockAction, setPoppedOut],
+  );
+
+  const popOut = () => {
+    if (openMaestroWindow()) {
+      setPoppedOut(true);
+      return;
+    }
+    toastManager.add({
+      type: "warning",
+      title: m(msg("Your browser blocked the Maestro window.")),
+      description: m(msg("Allow pop-ups for this site, then try again.")),
+    });
+  };
+
   if (environmentId === null) return null;
+
+  if (poppedOut) {
+    return (
+      <MaestroPill
+        running={running}
+        waitingOnYou={waitingOnYou}
+        shortcutLabel={shortcutLabel}
+        position={clampedPillPosition}
+        viewport={viewport}
+        ownWindow
+        onMove={setPillPosition}
+        onActivate={() => {
+          openMaestroWindow();
+        }}
+      />
+    );
+  }
 
   if (dockState === "hidden") return null;
 
@@ -171,7 +333,10 @@ export function MaestroDock() {
         running={running}
         waitingOnYou={waitingOnYou}
         shortcutLabel={shortcutLabel}
-        onExpand={() => applyDockAction("expand")}
+        position={clampedPillPosition}
+        viewport={viewport}
+        onMove={setPillPosition}
+        onActivate={() => applyDockAction("expand")}
       />
     );
   }
@@ -181,11 +346,15 @@ export function MaestroDock() {
       environmentId={environmentId}
       environments={environmentOptions}
       viewportWidth={viewportWidth}
+      viewportHeight={viewportHeight}
+      pillPosition={clampedPillPosition}
       onEnvironmentChange={(nextEnvironmentId) => {
         setActiveEnvironmentId(nextEnvironmentId);
       }}
       onCollapse={() => applyDockAction("collapse")}
       onHide={() => applyDockAction("hide")}
+      onPopOut={popOut}
+      onResetPillPosition={() => setPillPosition(null)}
     />
   );
 }

@@ -153,12 +153,16 @@ function windowTitleThreadStatus(
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
-  const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
+  const readPageOwnsTitle = () =>
+    router.state.matches.some(
+      (match) => match.routeId === "/guest" || match.routeId === "/maestro",
+    );
   let openThreadRef = readOpenThreadRef(router);
-  let onGuestPage = readOnGuestPage();
+  let pageOwnsTitle = readPageOwnsTitle();
   const write = () => {
-    // GuestPage titles the tab after the shared thread.
-    if (onGuestPage) return;
+    // GuestPage titles the tab after the shared thread, and the Maestro window names itself.
+    // Read the router here, not the cached copy: a page's own title effect can land first.
+    if (readPageOwnsTitle()) return;
     const thread =
       openThreadRef === null
         ? null
@@ -206,15 +210,15 @@ function startDocumentTitle(router: AppRouter): void {
   // The draft store changes on every keystroke; only a new open thread matters here.
   const updateOpenThread = () => {
     const next = readOpenThreadRef(router);
-    const nextOnGuestPage = readOnGuestPage();
+    const nextPageOwnsTitle = readPageOwnsTitle();
     if (
-      nextOnGuestPage === onGuestPage &&
+      nextPageOwnsTitle === pageOwnsTitle &&
       (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
     ) {
       return;
     }
     openThreadRef = next;
-    onGuestPage = nextOnGuestPage;
+    pageOwnsTitle = nextPageOwnsTitle;
     watchOpenThread();
     write();
   };

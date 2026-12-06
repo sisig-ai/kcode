@@ -10,15 +10,21 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   MAESTRO_CHAT_INACTIVE_AFTER_MS,
+  MAESTRO_DRAG_THRESHOLD,
   MAESTRO_PANEL_DEFAULT_WIDTH,
   MAESTRO_PANEL_MAX_WIDTH,
   MAESTRO_PANEL_MIN_WIDTH,
+  MAESTRO_PILL_SIZE,
+  MAESTRO_TOP_INSET,
+  MAESTRO_VIEWPORT_MARGIN,
   adoptMaestroEnsure,
   buildMaestroStatusSentence,
   buildMaestroSuggestions,
   buildMaestroThreadFinderRows,
+  clampMaestroPillPosition,
   composeMaestroSpawnMessage,
   composeMaestroSteerMessage,
+  exceedsMaestroDragThreshold,
   groupMaestroChats,
   maestroChatIsAvailable,
   maestroGreeting,
@@ -27,6 +33,7 @@ import {
   resolveMaestroChatTitle,
   resolveMaestroDockState,
   resolveMaestroEnsureDecision,
+  resolveMaestroPanelFrame,
   resolveMaestroPanelMaximumWidth,
   resolveNewMaestroChatModel,
   selectNextMaestroConversation,
@@ -476,5 +483,142 @@ describe("maestro ensure request", () => {
     const retried = adoptMaestroEnsure(otherEnvironment, "env-2:1", start);
     expect(retried.key).toBe("env-2:1");
     expect(start).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("maestro pill geometry", () => {
+  it("keeps a dragged pill fully inside the viewport", () => {
+    const viewport = { width: 800, height: 600 };
+    const bounds = {
+      x: viewport.width - MAESTRO_VIEWPORT_MARGIN - MAESTRO_PILL_SIZE,
+      y: viewport.height - MAESTRO_VIEWPORT_MARGIN - MAESTRO_PILL_SIZE,
+    };
+
+    expect(clampMaestroPillPosition({ x: -40, y: -40 }, viewport)).toEqual({
+      x: MAESTRO_VIEWPORT_MARGIN,
+      y: MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN,
+    });
+    expect(clampMaestroPillPosition({ x: 900, y: 700 }, viewport)).toEqual(bounds);
+    expect(clampMaestroPillPosition({ x: 200, y: 300 }, viewport)).toEqual({ x: 200, y: 300 });
+  });
+
+  it("keeps the pill below the workspace top bar", () => {
+    const viewport = { width: 800, height: 600 };
+    expect(clampMaestroPillPosition({ x: 200, y: 8 }, viewport)).toEqual({
+      x: 200,
+      y: MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN,
+    });
+  });
+
+  it("stays below the top inset when the viewport cannot fit the pill", () => {
+    expect(clampMaestroPillPosition({ x: 0, y: 0 }, { width: 40, height: 40 })).toEqual({
+      x: MAESTRO_VIEWPORT_MARGIN,
+      y: MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN,
+    });
+  });
+
+  it("treats a press as a drag only past the threshold", () => {
+    const start = { x: 100, y: 100 };
+    expect(exceedsMaestroDragThreshold(start, { x: 102, y: 102 })).toBe(false);
+    expect(exceedsMaestroDragThreshold(start, { x: 100 + MAESTRO_DRAG_THRESHOLD, y: 100 })).toBe(
+      false,
+    );
+    expect(
+      exceedsMaestroDragThreshold(start, { x: 100 + MAESTRO_DRAG_THRESHOLD + 1, y: 100 }),
+    ).toBe(true);
+    expect(exceedsMaestroDragThreshold(start, { x: 103, y: 103 })).toBe(true);
+  });
+});
+
+describe("maestro panel frame", () => {
+  const viewport = { width: 1000, height: 1400 };
+
+  it("maximizes to 80% of the width by 80% of the height, centered", () => {
+    expect(
+      resolveMaestroPanelFrame({
+        maximized: true,
+        viewport,
+        pillPosition: null,
+        width: MAESTRO_PANEL_DEFAULT_WIDTH,
+      }),
+    ).toEqual({ left: 100, top: 140, width: 800, height: 1120 });
+  });
+
+  it("keeps the maximized frame exact at 1280x800", () => {
+    expect(
+      resolveMaestroPanelFrame({
+        maximized: true,
+        viewport: { width: 1280, height: 800 },
+        pillPosition: null,
+        width: MAESTRO_PANEL_DEFAULT_WIDTH,
+      }),
+    ).toEqual({ left: 128, top: 80, width: 1024, height: 640 });
+  });
+
+  it("keeps a maximized frame below the top bar and inside a short viewport", () => {
+    const frame = resolveMaestroPanelFrame({
+      maximized: true,
+      viewport: { width: 1000, height: 400 },
+      pillPosition: null,
+      width: MAESTRO_PANEL_DEFAULT_WIDTH,
+    });
+
+    expect(frame).toEqual({ left: 100, top: 60, width: 800, height: 320 });
+    expect(frame!.top).toBeGreaterThanOrEqual(MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN);
+    expect(frame!.top + frame!.height).toBeLessThanOrEqual(400 - MAESTRO_VIEWPORT_MARGIN);
+  });
+
+  it("keeps the default CSS placement when the pill was never moved", () => {
+    expect(
+      resolveMaestroPanelFrame({
+        maximized: false,
+        viewport,
+        pillPosition: null,
+        width: MAESTRO_PANEL_DEFAULT_WIDTH,
+      }),
+    ).toBeNull();
+  });
+
+  it("anchors the panel to the pill in each quadrant", () => {
+    const frameFor = (x: number, y: number) =>
+      resolveMaestroPanelFrame({
+        maximized: false,
+        viewport,
+        pillPosition: { x, y },
+        width: 400,
+      });
+
+    expect(frameFor(100, 100)).toEqual({ left: 100, top: 100, width: 400, height: 720 });
+    expect(frameFor(800, 100)).toEqual({ left: 436, top: 100, width: 400, height: 720 });
+    expect(frameFor(100, 1300)).toEqual({ left: 100, top: 616, width: 400, height: 720 });
+    expect(frameFor(800, 1300)).toEqual({ left: 436, top: 616, width: 400, height: 720 });
+  });
+
+  it("clamps the anchored panel inside a viewport that cannot fit it, below the top bar", () => {
+    const frame = resolveMaestroPanelFrame({
+      maximized: false,
+      viewport: { width: 600, height: 500 },
+      pillPosition: { x: 300, y: 300 },
+      width: 900,
+    });
+
+    expect(frame).toEqual({
+      left: MAESTRO_VIEWPORT_MARGIN,
+      top: MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN,
+      width: 600 - 2 * MAESTRO_VIEWPORT_MARGIN,
+      height: 500 - MAESTRO_TOP_INSET - 2 * MAESTRO_VIEWPORT_MARGIN,
+    });
+  });
+
+  it("never places the compact panel above the top bar", () => {
+    const frame = resolveMaestroPanelFrame({
+      maximized: false,
+      viewport,
+      pillPosition: { x: 100, y: 8 },
+      width: 400,
+    });
+
+    expect(frame?.top).toBe(MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN);
+    expect(frame!.top).toBeGreaterThanOrEqual(MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN);
   });
 });

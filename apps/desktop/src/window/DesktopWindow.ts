@@ -303,6 +303,22 @@ export function isSameOriginRendererNavigation(input: {
   }
 }
 
+export function isMaestroWindowOpenUrl(input: {
+  readonly applicationUrl: string;
+  readonly url: string;
+}): boolean {
+  if (
+    !isSameOriginRendererNavigation({
+      applicationUrl: input.applicationUrl,
+      navigationUrl: input.url,
+    })
+  ) {
+    return false;
+  }
+  const { pathname } = new URL(input.url);
+  return pathname === "/maestro" || pathname === "/maestro/";
+}
+
 function isRetryableDevelopmentRendererLoadFailure(input: {
   readonly applicationUrl: string;
   readonly errorCode: number;
@@ -793,11 +809,60 @@ export const make = Effect.gen(function* () {
 
     // Popups from every frame in this window arrive here without a caller, so only web links
     // pass. The app opens editors and other applications over IPC.
-    window.webContents.setWindowOpenHandler(({ url }) => {
+    const denyWindowOpen = (url: string): Electron.WindowOpenHandlerResponse => {
       if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }
       return { action: "deny" };
+    };
+    const guardRendererNavigation = (contents: Electron.WebContents): void => {
+      contents.on("will-navigate", (event, url) => {
+        if (
+          isSameOriginRendererNavigation({
+            applicationUrl,
+            navigationUrl: url,
+          })
+        ) {
+          return;
+        }
+
+        event.preventDefault();
+        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+      });
+    };
+    // Maestro requests a same-origin window with the fixed "kcode-maestro" frame name, so
+    // Chromium reuses that window instead of opening one per request.
+    window.webContents.setWindowOpenHandler(({ url }) => {
+      if (!isMaestroWindowOpenUrl({ applicationUrl, url })) {
+        return denyWindowOpen(url);
+      }
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 480,
+          height: 760,
+          minWidth: 360,
+          minHeight: 480,
+          autoHideMenuBar: true,
+          backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+          ...iconOption,
+          title: environment.displayName,
+          ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          webPreferences: {
+            preload: environment.preloadPath,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      };
+    });
+    window.webContents.on("did-create-window", (popupWindow) => {
+      // The Maestro window may open web links but must never spawn windows of its own.
+      popupWindow.webContents.setWindowOpenHandler(({ url }) => denyWindowOpen(url));
+      guardRendererNavigation(popupWindow.webContents);
     });
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
     // when nothing answers. External links are opened through ElectronShell only.
@@ -814,21 +879,7 @@ export const make = Effect.gen(function* () {
       );
       if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
     }
-    window.webContents.on("will-navigate", (event, url) => {
-      if (
-        isSameOriginRendererNavigation({
-          applicationUrl,
-          navigationUrl: url,
-        })
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
-        void runPromise(electronShell.openExternal(url));
-      }
-    });
+    guardRendererNavigation(window.webContents);
 
     const quitShortcutHandler = makeQuitShortcutHandler({
       platform: environment.platform,

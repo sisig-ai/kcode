@@ -32,8 +32,120 @@ export const MAESTRO_PANEL_WIDTH_STORAGE_KEY = "kcode:maestro:width";
 export const MAESTRO_PANEL_DEFAULT_WIDTH = 400;
 export const MAESTRO_PANEL_MIN_WIDTH = 320;
 export const MAESTRO_PANEL_MAX_WIDTH = 560;
+export const MAESTRO_PANEL_MAX_HEIGHT = 720;
 /** Main content that keeps its own room even with the panel docked. */
 const MAESTRO_PANEL_MIN_VIEWPORT_CONTENT = 360;
+
+export const MAESTRO_PILL_SIZE = 36;
+export const MAESTRO_VIEWPORT_MARGIN = 8;
+export const MAESTRO_DRAG_THRESHOLD = 4;
+/** Mirrors `--workspace-topbar-height` in apps/web/src/index.css. */
+export const MAESTRO_TOP_INSET = 52;
+
+export interface MaestroPillPosition {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface MaestroViewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface MaestroPanelFrame {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+function clampToViewport(
+  value: number,
+  extent: number,
+  viewportExtent: number,
+  minimum = MAESTRO_VIEWPORT_MARGIN,
+): number {
+  return Math.max(minimum, Math.min(value, viewportExtent - MAESTRO_VIEWPORT_MARGIN - extent));
+}
+
+/** Keeps the pill below the workspace top bar and on screen, without moving a position that fits. */
+export function clampMaestroPillPosition(
+  position: MaestroPillPosition,
+  viewport: MaestroViewport,
+): MaestroPillPosition {
+  return {
+    x: clampToViewport(position.x, MAESTRO_PILL_SIZE, viewport.width),
+    y: clampToViewport(
+      position.y,
+      MAESTRO_PILL_SIZE,
+      viewport.height,
+      MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN,
+    ),
+  };
+}
+
+/** A press that moves more than the threshold is a drag, not a click. */
+export function exceedsMaestroDragThreshold(
+  start: MaestroPillPosition,
+  current: MaestroPillPosition,
+): boolean {
+  return Math.hypot(current.x - start.x, current.y - start.y) > MAESTRO_DRAG_THRESHOLD;
+}
+
+/**
+ * The panel's frame when it is not using the default top-right CSS position.
+ * Maximized is 80% of the width by 80% of the height of the viewport. A moved
+ * pill anchors the compact panel to whichever half of the viewport the pill's
+ * center sits in. Both stay below the workspace top bar.
+ */
+export function resolveMaestroPanelFrame(input: {
+  readonly maximized: boolean;
+  readonly viewport: MaestroViewport;
+  readonly pillPosition: MaestroPillPosition | null;
+  readonly width: number;
+}): MaestroPanelFrame | null {
+  const { viewport } = input;
+  const minimumTop = MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN;
+  if (input.maximized) {
+    const width = Math.round(viewport.width * 0.8);
+    const height = Math.max(
+      0,
+      Math.min(
+        Math.round(viewport.height * 0.8),
+        viewport.height - MAESTRO_TOP_INSET - 2 * MAESTRO_VIEWPORT_MARGIN,
+      ),
+    );
+    return {
+      left: Math.round((viewport.width - width) / 2),
+      top: Math.max(Math.round((viewport.height - height) / 2), minimumTop),
+      width,
+      height,
+    };
+  }
+  if (input.pillPosition === null) return null;
+
+  const pill = clampMaestroPillPosition(input.pillPosition, viewport);
+  const width = Math.min(input.width, viewport.width - 2 * MAESTRO_VIEWPORT_MARGIN);
+  const height = Math.max(
+    0,
+    Math.min(
+      MAESTRO_PANEL_MAX_HEIGHT,
+      viewport.height - MAESTRO_TOP_INSET - 2 * MAESTRO_VIEWPORT_MARGIN,
+    ),
+  );
+  const pillCenterX = pill.x + MAESTRO_PILL_SIZE / 2;
+  const pillCenterY = pill.y + MAESTRO_PILL_SIZE / 2;
+  const anchoredLeft =
+    pillCenterX > viewport.width / 2 ? pill.x + MAESTRO_PILL_SIZE - width : pill.x;
+  const anchoredTop =
+    pillCenterY > viewport.height / 2 ? pill.y + MAESTRO_PILL_SIZE - height : pill.y;
+  return {
+    left: clampToViewport(anchoredLeft, width, viewport.width),
+    top: clampToViewport(anchoredTop, height, viewport.height, minimumTop),
+    width,
+    height,
+  };
+}
 
 export type MaestroDockAction = "toggle" | "expand" | "collapse" | "hide";
 
