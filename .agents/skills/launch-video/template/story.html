@@ -129,8 +129,10 @@
         top: 22px;
         font-size: 19.5px;
       }
-      .brandt b {
-        font-weight: 650;
+      .brandt .brandmark {
+        height: 0.72em;
+        width: auto;
+        vertical-align: baseline;
       }
       .search {
         position: absolute;
@@ -1488,7 +1490,15 @@
                 <rect width="18" height="18" x="3" y="3" rx="2" />
                 <path d="M9 3v18" />
               </svg>
-              <div class="brandt"><b>KCode</b> Code</div>
+              <div class="brandt">
+                <svg class="brandmark" viewBox="24 32 80 64" aria-label="KCode">
+                  <path
+                    fill="currentColor"
+                    d="M24 32H32V40H24ZM56 32H64V40H56ZM24 40H32V48H24ZM48 40H56V48H48ZM24 48H32V56H24ZM40 48H48V56H40ZM24 56H32V64H24ZM32 56H40V64H32ZM24 64H32V72H24ZM32 64H40V72H32ZM24 72H32V80H24ZM40 72H48V80H40ZM24 80H32V88H24ZM48 80H56V88H48ZM24 88H32V96H24ZM56 88H64V96H56ZM72 32H104V96H72Z"
+                  />
+                </svg>
+                Code
+              </div>
               <svg
                 class="i tb-icons"
                 style="left: 266px; font-size: 19px; top: 26px"

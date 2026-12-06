@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
+    <img src="./assets/prod/kcode-black-web-icon-192x192.png" width="80" height="80" alt="KCode logo" />
   </a>
 </p>
 
@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
+    <img src="./.github/readme/hero.webp" width="100%" alt="The KCode app with a finished Claude Code thread, its diff, and the thread list" />
   </a>
 </p>
 

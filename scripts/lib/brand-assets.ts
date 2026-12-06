@@ -14,6 +14,7 @@ export const BRAND_ASSET_PATHS = {
   productionWebAppleTouchIconPng: "assets/prod/kcode-black-web-apple-touch-180.png",
   productionWebIcon192Png: "assets/prod/kcode-black-web-icon-192x192.png",
   productionWebIcon512Png: "assets/prod/kcode-black-web-icon-512x512.png",
+  productionWebMaskableIcon512Png: "assets/prod/kcode-black-web-icon-maskable-512x512.png",
 
   nightlyIconComposerProject: "assets/nightly/app-icon.icon",
   nightlyIosIconPng: "assets/nightly/nightly-ios-1024.png",
@@ -26,6 +27,7 @@ export const BRAND_ASSET_PATHS = {
   nightlyWebAppleTouchIconPng: "assets/nightly/nightly-web-apple-touch-180.png",
   nightlyWebIcon192Png: "assets/nightly/nightly-web-icon-192x192.png",
   nightlyWebIcon512Png: "assets/nightly/nightly-web-icon-512x512.png",
+  nightlyWebMaskableIcon512Png: "assets/nightly/nightly-web-icon-maskable-512x512.png",
 
   developmentDesktopIconPng: "assets/dev/blueprint-macos-1024.png",
   developmentWindowsIconIco: "assets/dev/blueprint-windows.ico",
@@ -35,6 +37,7 @@ export const BRAND_ASSET_PATHS = {
   developmentWebAppleTouchIconPng: "assets/dev/blueprint-web-apple-touch-180.png",
   developmentWebIcon192Png: "assets/dev/blueprint-web-icon-192x192.png",
   developmentWebIcon512Png: "assets/dev/blueprint-web-icon-512x512.png",
+  developmentWebMaskableIcon512Png: "assets/dev/blueprint-web-icon-maskable-512x512.png",
 } as const;
 
 export type WebAssetBrand = "development" | "nightly" | "production";
@@ -59,6 +62,7 @@ const WEB_ICON_TARGET_FILENAMES = {
   appleTouchIconPng: "apple-touch-icon.png",
   icon192Png: "icon-192x192.png",
   icon512Png: "icon-512x512.png",
+  maskableIcon512Png: "icon-maskable-512x512.png",
 } as const;
 
 const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
@@ -69,6 +73,7 @@ const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
     appleTouchIconPng: BRAND_ASSET_PATHS.developmentWebAppleTouchIconPng,
     icon192Png: BRAND_ASSET_PATHS.developmentWebIcon192Png,
     icon512Png: BRAND_ASSET_PATHS.developmentWebIcon512Png,
+    maskableIcon512Png: BRAND_ASSET_PATHS.developmentWebMaskableIcon512Png,
   },
   nightly: {
     faviconIco: BRAND_ASSET_PATHS.nightlyWebFaviconIco,
@@ -77,6 +82,7 @@ const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
     appleTouchIconPng: BRAND_ASSET_PATHS.nightlyWebAppleTouchIconPng,
     icon192Png: BRAND_ASSET_PATHS.nightlyWebIcon192Png,
     icon512Png: BRAND_ASSET_PATHS.nightlyWebIcon512Png,
+    maskableIcon512Png: BRAND_ASSET_PATHS.nightlyWebMaskableIcon512Png,
   },
   production: {
     faviconIco: BRAND_ASSET_PATHS.productionWebFaviconIco,
@@ -85,6 +91,7 @@ const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
     appleTouchIconPng: BRAND_ASSET_PATHS.productionWebAppleTouchIconPng,
     icon192Png: BRAND_ASSET_PATHS.productionWebIcon192Png,
     icon512Png: BRAND_ASSET_PATHS.productionWebIcon512Png,
+    maskableIcon512Png: BRAND_ASSET_PATHS.productionWebMaskableIcon512Png,
   },
 } as const satisfies Record<WebAssetBrand, Record<keyof typeof WEB_ICON_TARGET_FILENAMES, string>>;
 
@@ -117,6 +124,10 @@ export function resolveWebIconOverrides(
     {
       sourceRelativePath: sourcePaths.icon512Png,
       targetRelativePath: `${targetDirectory}/${WEB_ICON_TARGET_FILENAMES.icon512Png}`,
+    },
+    {
+      sourceRelativePath: sourcePaths.maskableIcon512Png,
+      targetRelativePath: `${targetDirectory}/${WEB_ICON_TARGET_FILENAMES.maskableIcon512Png}`,
     },
   ];
 }

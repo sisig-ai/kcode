@@ -177,7 +177,14 @@ function rebrandText(text) {
   // "t3tools/desktop/app/Foo" are exactly what the rebrand must rewrite,
   // and random blobs rarely contain the case-sensitive tokens rules match.
   const blobs = [];
-  let out = text.replace(/[A-Za-z0-9+=]{40,}/g, (m) => {
+  // Data-URI payloads contain "/", so the slash-free rule below leaves short
+  // segments exposed; one stray `T3` -> `KCode` corrupts an embedded image.
+  const dataUris = [];
+  let out = text.replace(/(data:[\w/+.-]+;base64,)[A-Za-z0-9+/=]+/g, (m, prefix) => {
+    dataUris.push(m.slice(prefix.length));
+    return `${prefix}\u0005${dataUris.length - 1}\u0006`;
+  });
+  out = out.replace(/[A-Za-z0-9+=]{40,}/g, (m) => {
     // Long identifiers that upstream named with a T3 prefix must still be
     // rewritten; only opaque blob material is protected.
     if (/^T3/i.test(m)) return m;
@@ -197,6 +204,7 @@ function rebrandText(text) {
     out = out.replaceAll(`\u0003${i}\u0004`, keep[i]);
   }
   out = out.replace(/\u0001(\d+)\u0002/g, (_, i) => blobs[Number(i)]);
+  out = out.replace(/\u0005(\d+)\u0006/g, (_, i) => dataUris[Number(i)]);
   // Surface anything suspicious: a protected blob that still mentions a
   // t3-ish token is either a real identifier that needs renaming or a blob
   // we may want to inspect by hand.

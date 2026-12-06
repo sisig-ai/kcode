@@ -12,11 +12,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import sharp from "sharp";
 
 import { BRAND_ASSET_PATHS, DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/brand-assets.ts";
 import { encodePngIco, readPngDimensions, WINDOWS_ICON_SIZES } from "./lib/icon-export.ts";
 
 const DESIGN_GENERATION = 26;
+const MASKABLE_SIZE = 512;
+const MASKABLE_SOURCE_SIZE = 544;
 const ICON_COMPOSER_EXECUTABLE_PARTS = [
   "Contents",
   "Applications",
@@ -50,6 +53,7 @@ interface VariantOutputs {
   readonly appleTouch: string;
   readonly webIcon192: string;
   readonly webIcon512: string;
+  readonly webMaskableIcon512: string;
   readonly favicon16: string;
   readonly favicon32: string;
   readonly faviconIco: string;
@@ -59,6 +63,8 @@ interface VariantOutputs {
 interface IconVariant {
   readonly label: string;
   readonly source: string;
+  // Fills the corners Icon Composer leaves transparent; matches the Android adaptive background.
+  readonly maskableBackground: string;
   readonly outputs: VariantOutputs;
 }
 
@@ -185,11 +191,12 @@ export class IconExportEncodingError extends Schema.TaggedError<IconExportEncodi
   "IconExportEncodingError",
   {
     variant: Schema.String,
+    rendition: Schema.Literals(["ico", "maskable"]),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
-    return `Failed to encode ICO renditions for the ${this.variant} icon.`;
+    return `Failed to encode the ${this.rendition} rendition for the ${this.variant} icon.`;
   }
 }
 
@@ -208,6 +215,7 @@ const ICON_VARIANTS = [
   {
     label: "development",
     source: BRAND_ASSET_PATHS.developmentIconComposerProject,
+    maskableBackground: "#347FF8",
     outputs: {
       ios: BRAND_ASSET_PATHS.developmentIosIconPng,
       macos: BRAND_ASSET_PATHS.developmentDesktopIconPng,
@@ -215,6 +223,7 @@ const ICON_VARIANTS = [
       appleTouch: BRAND_ASSET_PATHS.developmentWebAppleTouchIconPng,
       webIcon192: BRAND_ASSET_PATHS.developmentWebIcon192Png,
       webIcon512: BRAND_ASSET_PATHS.developmentWebIcon512Png,
+      webMaskableIcon512: BRAND_ASSET_PATHS.developmentWebMaskableIcon512Png,
       favicon16: BRAND_ASSET_PATHS.developmentWebFavicon16Png,
       favicon32: BRAND_ASSET_PATHS.developmentWebFavicon32Png,
       faviconIco: BRAND_ASSET_PATHS.developmentWebFaviconIco,
@@ -224,6 +233,7 @@ const ICON_VARIANTS = [
   {
     label: "preview",
     source: BRAND_ASSET_PATHS.nightlyIconComposerProject,
+    maskableBackground: "#111533",
     outputs: {
       ios: BRAND_ASSET_PATHS.nightlyIosIconPng,
       macos: BRAND_ASSET_PATHS.nightlyMacIconPng,
@@ -231,6 +241,7 @@ const ICON_VARIANTS = [
       appleTouch: BRAND_ASSET_PATHS.nightlyWebAppleTouchIconPng,
       webIcon192: BRAND_ASSET_PATHS.nightlyWebIcon192Png,
       webIcon512: BRAND_ASSET_PATHS.nightlyWebIcon512Png,
+      webMaskableIcon512: BRAND_ASSET_PATHS.nightlyWebMaskableIcon512Png,
       favicon16: BRAND_ASSET_PATHS.nightlyWebFavicon16Png,
       favicon32: BRAND_ASSET_PATHS.nightlyWebFavicon32Png,
       faviconIco: BRAND_ASSET_PATHS.nightlyWebFaviconIco,
@@ -240,6 +251,7 @@ const ICON_VARIANTS = [
   {
     label: "production",
     source: BRAND_ASSET_PATHS.productionIconComposerProject,
+    maskableBackground: "#05070D",
     outputs: {
       ios: BRAND_ASSET_PATHS.productionIosIconPng,
       macos: BRAND_ASSET_PATHS.productionMacIconPng,
@@ -247,6 +259,7 @@ const ICON_VARIANTS = [
       appleTouch: BRAND_ASSET_PATHS.productionWebAppleTouchIconPng,
       webIcon192: BRAND_ASSET_PATHS.productionWebIcon192Png,
       webIcon512: BRAND_ASSET_PATHS.productionWebIcon512Png,
+      webMaskableIcon512: BRAND_ASSET_PATHS.productionWebMaskableIcon512Png,
       favicon16: BRAND_ASSET_PATHS.productionWebFavicon16Png,
       favicon32: BRAND_ASSET_PATHS.productionWebFavicon32Png,
       faviconIco: BRAND_ASSET_PATHS.productionWebFaviconIco,
@@ -593,7 +606,26 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
   );
   const ico = yield* Effect.try({
     try: () => encodePngIco(icoRenditions),
-    catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
+    catch: (cause) =>
+      new IconExportEncodingError({ variant: variant.label, rendition: "ico", cause }),
+  });
+  // Oversize, then crop away Icon Composer's rounded corners and glass rim for a full-bleed tile.
+  const maskableSource = yield* render("iOS", MASKABLE_SOURCE_SIZE);
+  const maskableInset = (MASKABLE_SOURCE_SIZE - MASKABLE_SIZE) / 2;
+  const maskable = yield* Effect.tryPromise({
+    try: () =>
+      sharp(maskableSource)
+        .extract({
+          left: maskableInset,
+          top: maskableInset,
+          width: MASKABLE_SIZE,
+          height: MASKABLE_SIZE,
+        })
+        .flatten({ background: variant.maskableBackground })
+        .png()
+        .toBuffer(),
+    catch: (cause) =>
+      new IconExportEncodingError({ variant: variant.label, rendition: "maskable", cause }),
   });
 
   return new Map<string, Buffer>([
@@ -602,6 +634,7 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
     [variant.outputs.appleTouch, yield* render("iOS", 180)],
     [variant.outputs.webIcon192, yield* render("iOS", 192)],
     [variant.outputs.webIcon512, yield* render("iOS", 512)],
+    [variant.outputs.webMaskableIcon512, maskable],
     [variant.outputs.favicon16, yield* render("iOS", 16)],
     [variant.outputs.favicon32, yield* render("iOS", 32)],
     [variant.outputs.faviconIco, ico],
