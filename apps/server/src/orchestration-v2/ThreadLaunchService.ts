@@ -10,6 +10,7 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2LinkedSender,
   type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThreadNativeMetadata,
@@ -95,6 +96,8 @@ export interface ThreadLaunchInitialMessage {
   readonly messageId?: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
+  /** The thread in a linked environment that sent this message, when none here did. */
+  readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: import("@kcode/contracts").OrchestrationMessageContext | undefined;
@@ -1597,6 +1600,9 @@ const make = Effect.gen(function* () {
                 ...(input.initialMessage.senderThreadId === undefined
                   ? {}
                   : { senderThreadId: input.initialMessage.senderThreadId }),
+                ...(input.initialMessage.linkedSender === undefined
+                  ? {}
+                  : { linkedSender: input.initialMessage.linkedSender }),
                 attachments: input.initialMessage.attachments,
                 ...(input.initialMessage.context ? { context: input.initialMessage.context } : {}),
                 ...(input.initialMessage.outputSchema === undefined

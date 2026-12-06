@@ -26,6 +26,7 @@ import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
+import { RemoteCoordinatorOutbox } from "../maestro/RemoteCoordinatorOutbox.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
@@ -115,6 +116,7 @@ const toolHandlerServices = Layer.mergeAll(
   HandoffTestkit.layerUnused,
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(MaestroThreadReports)({}),
+  Layer.mock(RemoteCoordinatorOutbox)({}),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
   Layer.mock(SuiteService.SuiteService)({}),
   Layer.mock(SuiteMirror.SuiteMirror)({

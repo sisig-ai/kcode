@@ -42,6 +42,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as MaestroService from "./MaestroService.ts";
 import * as MaestroThreadReports from "./MaestroThreadReports.ts";
+import * as RemoteCoordinatorOutbox from "./RemoteCoordinatorOutbox.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
@@ -66,6 +67,7 @@ const makeLayer = () => {
     layerDatabase,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    RemoteCoordinatorOutbox.layer.pipe(Layer.provide(layerDatabase)),
     IdAllocator.layer,
     Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
       getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
@@ -150,6 +152,7 @@ const harness = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const reports = yield* MaestroThreadReports.MaestroThreadReports;
   const suiteAgents = yield* TestSuiteAgents;
+  const outbox = yield* RemoteCoordinatorOutbox.RemoteCoordinatorOutbox;
   const now = yield* DateTime.now;
   let sequence = 0;
   const next = (prefix: string) => `${prefix}:${(sequence += 1)}`;
@@ -217,6 +220,48 @@ const harness = Effect.gen(function* () {
     return (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
       (run) => run.userMessageId === messageId,
     )!;
+  });
+
+  /** Starts a turn a coordinator on a linked environment sent. */
+  const startLinkedTurn = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    sender: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly agentRole?: "maestro";
+    },
+  ) {
+    const messageId = MessageId.make(next("message"));
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(next("send")),
+      threadId,
+      messageId,
+      text: "Do the work",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "mcp",
+      linkedSender: sender,
+    });
+    return (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === messageId,
+    )!;
+  });
+
+  /** Leaves the run waiting for background work, which reports nothing by itself. */
+  const markWaiting = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const event = {
+      id: EventId.make(next("event")),
+      type: "run.updated",
+      threadId: run.threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "waiting", startedAt: now, completedAt: null },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* eventSink.write({ events: [event] });
+    yield* reports.handle(event);
   });
 
   /** Starts a turn the server wakes, as a finished background task does. */
@@ -483,10 +528,13 @@ const harness = Effect.gen(function* () {
     orchestrator,
     projections,
     reports,
+    outbox,
     createThread,
     createSuiteAgent,
     archive,
     startTurn,
+    startLinkedTurn,
+    markWaiting,
     startWakeTurn,
     openDelivery,
     hold,
@@ -645,11 +693,11 @@ it.effect("lets the thread agent message Maestro only while the turn is Maestro'
     const t = yield* harness;
     yield* t.createThread(worker);
     const userRun = yield* t.startTurn(worker);
-    assert.isFalse(yield* t.reports.send(worker, "Half done"));
+    assert.equal((yield* t.reports.send(worker, "Half done")).status, "not_owned");
     yield* t.endTurn(userRun);
 
     yield* t.startTurn(worker, maestroChat);
-    assert.isTrue(yield* t.reports.send(worker, "Half done"));
+    assert.equal((yield* t.reports.send(worker, "Half done")).status, "sent");
     const sent = yield* t.reportsIn(maestroChat);
     assert.equal(sent.length, 1);
     assert.include(sent[0]!.text, "Message from thread [Fix the login bug]");
@@ -890,7 +938,7 @@ it.effect("drops the report when the owning Suite agent chat was archived", () =
     assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
     assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
     assert.equal((yield* t.suiteRows(worker)).length, 0);
-    assert.isFalse(yield* t.reports.send(worker, "Half done"));
+    assert.equal((yield* t.reports.send(worker, "Half done")).status, "not_owned");
   }).pipe(Effect.provide(makeLayer())),
 );
 
@@ -917,10 +965,10 @@ it.effect("sends a Suite agent's own message to it only while it owns the turn",
     const t = yield* harness;
     yield* t.createSuiteAgent(suiteChat, suiteTitle);
     yield* t.createThread(worker);
-    assert.isFalse(yield* t.reports.send(worker, "Half done"));
+    assert.equal((yield* t.reports.send(worker, "Half done")).status, "not_owned");
     yield* t.startTurn(worker, suiteChat);
 
-    assert.isTrue(yield* t.reports.send(worker, "Half done"));
+    assert.equal((yield* t.reports.send(worker, "Half done")).status, "sent");
     const sent = yield* t.reportsIn(suiteChat);
     assert.equal(sent.length, 1);
     assert.include(sent[0]!.text, "Message from thread [Fix the login bug]");
@@ -935,7 +983,10 @@ it.effect("lets a Suite agent message Maestro even when Maestro did not start it
     yield* t.createSuiteAgent(suiteChat, suiteTitle);
     const run = yield* t.startTurn(suiteChat);
 
-    assert.isTrue(yield* t.reports.sendToMaestro(suiteChat, "The Suite is one decision short."));
+    assert.equal(
+      (yield* t.reports.sendToMaestro(suiteChat, "The Suite is one decision short.")).status,
+      "sent",
+    );
     const sent = yield* t.reportsFrom(maestroChat, suiteChat);
     assert.equal(sent.length, 1);
     assert.include(sent[0]!.text, "Message from thread [Ship the release]");
@@ -945,7 +996,86 @@ it.effect("lets a Suite agent message Maestro even when Maestro did not start it
     // An ordinary thread whose turn nobody owns cannot reach Maestro that way.
     yield* t.createThread(worker);
     yield* t.startTurn(worker);
-    assert.isFalse(yield* t.reports.sendToMaestro(worker, "Half done"));
+    assert.equal((yield* t.reports.sendToMaestro(worker, "Half done")).status, "not_owned");
     yield* t.endTurn(run);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+const environmentA = EnvironmentId.make("env-a");
+const maestroOnA = ThreadId.make("thread:maestro-a");
+const linkedMaestroSender = {
+  environmentId: environmentA,
+  threadId: maestroOnA,
+  title: "Maestro",
+  agentRole: "maestro",
+} as const;
+
+it.effect("queues a linked Maestro's finished report here instead of delivering it", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createThread(worker);
+    const run = yield* t.startLinkedTurn(worker, linkedMaestroSender);
+    yield* t.markWaiting(run);
+    assert.deepEqual((yield* t.outbox.waitAfter(environmentA, 0, 0)).reports, []);
+
+    yield* t.answer(run, "The login bug is fixed.");
+    yield* t.endTurn(run);
+
+    const page = yield* t.outbox.waitAfter(environmentA, 0, 0);
+    assert.equal(page.reports.length, 1);
+    const [row] = page.reports;
+    assert.equal(row!.kind, "report");
+    assert.equal(row!.coordinatorThreadId, maestroOnA);
+    assert.equal(row!.coordinatorRole, "maestro");
+    assert.equal(row!.threadId, worker);
+    assert.include(row!.text, "kcode-thread://v2/environment/thread:worker");
+    assert.include(row!.text, "The login bug is fixed.");
+    assert.equal(page.cursor, row!.id);
+    // The local Maestro chat hears nothing, and the thread still shows the Messaged Maestro row.
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+    assert.equal((yield* t.messagingRows(worker)).length, 1);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("queues a linked Maestro's blocked report once, even when the request replays", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createThread(worker);
+    const run = yield* t.startLinkedTurn(worker, linkedMaestroSender);
+    const pending = yield* t.request(run, "user_input");
+
+    const first = yield* t.outbox.waitAfter(environmentA, 0, 0);
+    assert.equal(first.reports.length, 1);
+    assert.equal(first.reports[0]!.kind, "report");
+    assert.include(first.reports[0]!.text, "asked a question");
+    assert.include(first.reports[0]!.text, "Which database do I use?");
+
+    yield* t.reports.handle(pending);
+    assert.equal((yield* t.outbox.waitAfter(environmentA, 0, 0)).reports.length, 1);
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("refuses a message to a linked Maestro that is not polling, then queues it", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createThread(worker);
+    yield* t.startLinkedTurn(worker, linkedMaestroSender);
+
+    assert.deepEqual(yield* t.reports.send(worker, "Half done"), {
+      status: "unreachable",
+      environmentId: environmentA,
+    });
+    // A wait marks the environment as polling, so its reports may be collected again.
+    yield* t.outbox.waitAfter(environmentA, 0, 0);
+    assert.equal((yield* t.reports.send(worker, "Half done")).status, "sent");
+
+    const page = yield* t.outbox.waitAfter(environmentA, 0, 0);
+    assert.equal(page.reports.length, 1);
+    assert.equal(page.reports[0]!.kind, "message");
+    assert.equal(page.reports[0]!.coordinatorThreadId, maestroOnA);
+    assert.include(page.reports[0]!.text, "Message from thread [Fix the login bug]");
+    assert.include(page.reports[0]!.text, "Half done");
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
   }).pipe(Effect.provide(makeLayer())),
 );

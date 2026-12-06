@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  MAESTRO_PROJECT_ID,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type SourceControlCloneRepositoryInput,
@@ -333,12 +334,17 @@ const makeLaptop = Effect.gen(function* () {
                   // Work another environment's link started on this laptop.
                   linkOrigin: { sessionId: "session:desk", label: "KCode · Desk" },
                 }
-              : liveThreadShell(
-                  threadId,
-                  threadId === ThreadId.make("thread:laptop-plan")
-                    ? { runtimeMode: "full-access", interactionMode: "plan" }
-                    : { runtimeMode: "full-access" },
-                ),
+              : threadId === ThreadId.make("thread:laptop-maestro")
+                ? {
+                    ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+                    projectId: MAESTRO_PROJECT_ID,
+                  }
+                : liveThreadShell(
+                    threadId,
+                    threadId === ThreadId.make("thread:laptop-plan")
+                      ? { runtimeMode: "full-access", interactionMode: "plan" }
+                      : { runtimeMode: "full-access" },
+                  ),
           ),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
@@ -462,7 +468,6 @@ it.effect("an agent here works on a linked environment's threads within its own 
         threadId: "thread:laptop-full",
         title: "thread:laptop-full",
       });
-
       // A plan-mode agent here may not steer that thread there: the box
       // refuses it, because the call carries the agent's own modes.
       const planned = yield* a.call("thread:laptop-plan", "kcode_thread_send", {
@@ -490,6 +495,21 @@ it.effect("an agent here works on a linked environment's threads within its own 
         `thread.stop ${boxThread}`,
         `delegated-tasks.stop ${boxThread}`,
       ]);
+
+      // Maestro's own thread says so, so the box queues its reports for this laptop's Maestro.
+      const fromMaestro = yield* a.call("thread:laptop-maestro", "kcode_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Carry on there.",
+        clientRequestId: "send-2",
+      });
+      expect(fromMaestro.isError).toBe(false);
+      expect((yield* Ref.get(seen)).sends[1]?.linkedSender).toEqual({
+        environmentId: laptop.environmentId,
+        threadId: "thread:laptop-maestro",
+        title: "thread:laptop-maestro",
+        agentRole: "maestro",
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

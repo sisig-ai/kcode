@@ -12,6 +12,7 @@ import {
   type ModelSelection,
   type ProjectScript,
   type RuntimeMode,
+  type OrchestrationV2LinkedSender,
   type OrchestrationV2ThreadShell,
   ThreadId,
   MAESTRO_PROJECT_ID,
@@ -52,6 +53,8 @@ import { ProjectToolkit } from "./tools.ts";
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly linked?: boolean;
+  /** The linked environment's thread this client calls for, from its sender headers. */
+  readonly senderThread?: OrchestrationV2LinkedSender;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
@@ -160,6 +163,7 @@ const clientLaunchHarness = (input: {
               label: "Claude Code",
               access: input.runtimeModeCeiling,
               ...(input.linked ? { linked: true } : {}),
+              ...(input.senderThread === undefined ? {} : { senderThread: input.senderThread }),
               hostedAppUrl: input.hostedAppUrl,
             }
           : undefined,
@@ -436,6 +440,43 @@ it.effect(
         message: "Example Corp limits threads to Supervised.",
       });
     }),
+);
+
+it.effect("a linked environment's launch carries its sender and role", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      linked: true,
+      senderThread: {
+        environmentId: EnvironmentId.make("environment-a"),
+        threadId: ThreadId.make("thread:maestro-a"),
+        title: "Maestro",
+        agentRole: "maestro",
+      },
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("kcode_thread_launch", { projectId, title: "Fix", message: "Fix the bug" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(result.at(-1)?.result).toMatchObject({ projectId });
+    expect(launched[0]?.initialMessage).toMatchObject({
+      text: "Fix the bug",
+      linkedSender: {
+        environmentId: "environment-a",
+        threadId: "thread:maestro-a",
+        title: "Maestro",
+        agentRole: "maestro",
+      },
+    });
+    expect(launched[0]?.initialMessage?.senderThreadId).toBeUndefined();
+  }),
 );
 
 it.effect("a launch steps an inherited mode down to the provider's, and refuses one it lacks", () =>

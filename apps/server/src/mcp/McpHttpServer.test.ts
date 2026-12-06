@@ -64,6 +64,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
+import { RemoteCoordinatorOutbox } from "../maestro/RemoteCoordinatorOutbox.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -88,6 +89,11 @@ const suiteId = SuiteId.make("suite:mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
 const alternateTabId = PreviewTabId.make("tab-mcp-alternate");
 const decodeJsonText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+const decodeToolStructuredContent = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ result: Schema.Struct({ structuredContent: Schema.Unknown }) }),
+  ),
+);
 const invocation = {
   environmentId,
   requestNamespace: "provider-session-mcp-test",
@@ -1674,6 +1680,7 @@ it.effect(
                         : Option.none(),
                   ),
               }),
+              Layer.mock(RemoteCoordinatorOutbox)({}),
             ),
           ),
         );
@@ -2353,6 +2360,110 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("reads a linked environment's role from KCode-Sender-Role", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const clientToken = "role-payload.role-signature";
+      const clientScope: McpInvocationContext.McpInvocationScope = {
+        environmentId,
+        requestNamespace: "client:linked-role",
+        thread: undefined,
+        client: {
+          sessionId: "linked-role",
+          label: "KCode · laptop",
+          access: "auto",
+          linked: true,
+        },
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const SenderToolkit = Toolkit.make(
+        Tool.make("sender", {
+          description: "Reports the linked sender this request carried.",
+          success: Schema.Struct({ sender: Schema.Unknown }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        }),
+      );
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          SenderToolkit,
+          McpToolAccess.toLayer(SenderToolkit, {
+            sender: McpToolAccess.reads(() =>
+              Effect.map(McpInvocationContext.McpInvocationContext, (scope) => ({
+                sender: scope.client?.senderThread ?? null,
+              })),
+            ),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: () => Effect.undefined,
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: (request) =>
+              Effect.succeed(
+                request.headers.authorization === `Bearer ${clientToken}` ? clientScope : undefined,
+              ),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const httpClient = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${clientToken}`,
+      };
+      const initialize = yield* httpClient.post("/mcp", {
+        headers,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+          "application/json",
+        ),
+      });
+      const response = yield* httpClient.post("/mcp", {
+        headers: {
+          ...headers,
+          "mcp-session-id": initialize.headers["mcp-session-id"]!,
+          "mcp-protocol-version": "2025-06-18",
+          "kcode-sender-thread": [
+            environmentId,
+            encodeURIComponent("thread:maestro-a"),
+            encodeURIComponent("Maestro"),
+          ].join("/"),
+          "kcode-sender-role": "maestro",
+        },
+        body: HttpBody.text(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "sender", arguments: {} },
+          }),
+          "application/json",
+        ),
+      });
+      const text = yield* response.text;
+      const body = yield* decodeToolStructuredContent(text);
+      expect(body.result.structuredContent).toEqual({
+        sender: {
+          environmentId,
+          threadId: "thread:maestro-a",
+          title: "Maestro",
+          agentRole: "maestro",
+        },
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

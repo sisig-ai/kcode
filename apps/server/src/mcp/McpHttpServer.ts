@@ -20,6 +20,7 @@ import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
+  AgentRole,
   AuthSessionId,
   DeviceToolError,
   MAESTRO_PROJECT_ID,
@@ -278,6 +279,7 @@ const withModeLimit = (
 };
 
 const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
+const decodeSenderRole = Schema.decodeUnknownOption(AgentRole);
 
 /** Records the thread a linked environment calls for; a malformed header only loses the name. */
 const withSenderThread = (
@@ -300,9 +302,18 @@ const withSenderThread = (
   } catch {
     return invocation;
   }
-  return Option.isNone(decoded)
-    ? invocation
-    : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
+  if (Option.isNone(decoded)) return invocation;
+  const roleHeader = request.headers[McpInvocationContext.SENDER_ROLE_HEADER];
+  const role = roleHeader === undefined ? Option.none() : decodeSenderRole(roleHeader.trim());
+  return {
+    ...invocation,
+    client: {
+      ...invocation.client,
+      senderThread: Option.isSome(role)
+        ? { ...decoded.value, agentRole: role.value }
+        : decoded.value,
+    },
+  };
 };
 
 // The Linked environments beta is off here: links wait until it is on again.

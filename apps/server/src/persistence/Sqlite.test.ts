@@ -107,7 +107,10 @@ const layerKCodeHome = ServerConfig.layerTest(process.cwd(), { prefix: "kcode-sq
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
   it.effect("does not migrate a KCode home a running server owns", () =>
     Effect.gen(function* () {
-      const recorded = Math.max(...migrationManifest.map(([id]) => id)) - 1;
+      const recorded = migrationManifest
+        .map(([id]) => id)
+        .sort((a, b) => a - b)
+        .at(-2)!;
       yield* migrateTo(recorded);
       yield* ownKCodeHome();
 

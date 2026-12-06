@@ -621,6 +621,34 @@ it.effect("retains automation and sender attribution while a message waits in th
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("keeps a linked sender on a launched thread's first message", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const linkedSender = {
+      environmentId: EnvironmentId.make("environment:linked"),
+      threadId: ThreadId.make("thread:maestro-a"),
+      title: "Maestro",
+      agentRole: "maestro" as const,
+    };
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "command:linked:launch", thread: "thread:linked" }),
+      initialMessage: {
+        messageId: MessageId.make("message:linked:launch"),
+        text: "Fix the bug",
+        attachments: [],
+        linkedSender,
+      },
+    });
+
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    const message = projection.messages.find((item) => item.id === "message:linked:launch");
+    assert.deepStrictEqual(message?.linkedSender, linkedSender);
+    assert.equal(message?.senderThreadId, undefined);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("a run asked for a result stores what its agent submits once it fits the schema", () => {
   const harness = makeHarness({ runSetup: () => Effect.never });
   const outputSchema = {

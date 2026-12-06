@@ -11,6 +11,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MaestroThreadReports from "./maestro/MaestroThreadReports.ts";
+import * as RemoteCoordinatorOutbox from "./maestro/RemoteCoordinatorOutbox.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -754,6 +755,8 @@ const layerMaestroThreadReports = MaestroThreadReports.layer.pipe(
   Layer.provide(
     Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
   ),
+  // Exported so the wait tool reads the same outbox the reports are queued in.
+  Layer.provideMerge(RemoteCoordinatorOutbox.layer),
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(

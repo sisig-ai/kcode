@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  MAESTRO_PROJECT_ID,
   OrchestratorMcpFailure,
   type OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpThreadInterruptInput,
@@ -195,6 +196,7 @@ const make = Effect.gen(function* () {
             environmentId: scope.environmentId,
             threadId: caller.id,
             title: caller.title,
+            ...(caller.projectId === MAESTRO_PROJECT_ID ? { agentRole: "maestro" as const } : {}),
           };
     return yield* peers.call({
       environmentId,

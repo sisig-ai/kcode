@@ -81,6 +81,12 @@ export const LINK_EXPIRES_AT_HEADER = "kcode-link-expires-at";
  */
 export const SENDER_THREAD_HEADER = "kcode-sender-thread";
 
+/**
+ * `KCode-Sender-Role: <role>` with the sender thread header: the role of the thread there, when
+ * KCode gives it one beyond an ordinary agent. Read only from a linked client.
+ */
+export const SENDER_ROLE_HEADER = "kcode-sender-role";
+
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;

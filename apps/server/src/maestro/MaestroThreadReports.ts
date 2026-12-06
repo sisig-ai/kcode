@@ -3,7 +3,9 @@
  * created the thread or sent the message that started the turn. A coordinator chat never reports.
  */
 import {
+  type AgentRole,
   CommandId,
+  type EnvironmentId,
   MAESTRO_PROJECT_ID,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -41,6 +43,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as MaestroService from "./MaestroService.ts";
 import { latestConversationOf } from "./MaestroService.ts";
+import { RemoteCoordinatorOutbox } from "./RemoteCoordinatorOutbox.ts";
 
 const REPORT_BODY_MAX_CHARS = 4_000;
 
@@ -53,6 +56,22 @@ interface CoordinatorOwner {
   readonly suiteTitle: string | null;
 }
 
+/** The coordinator chat that owns a turn, here or on the linked environment that started it. */
+type Owner =
+  | CoordinatorOwner
+  | {
+      readonly kind: "remote";
+      readonly environmentId: EnvironmentId;
+      readonly coordinatorThreadId: ThreadId;
+      readonly role: AgentRole;
+    };
+
+/** What a thread agent's message did: delivered, not its to send, or its Maestro is away. */
+export type MaestroSendOutcome =
+  | { readonly status: "sent" }
+  | { readonly status: "not_owned" }
+  | { readonly status: "unreachable"; readonly environmentId: EnvironmentId };
+
 export class MaestroThreadReports extends Context.Service<
   MaestroThreadReports,
   {
@@ -62,13 +81,16 @@ export class MaestroThreadReports extends Context.Service<
     readonly ownerKindOf: (threadId: ThreadId) => Effect.Effect<CoordinatorKind | null>;
     /** Whether the thread's current turn is Maestro's. */
     readonly reportsToMaestro: (threadId: ThreadId) => Effect.Effect<boolean>;
-    /** Sends the thread agent's own message to whoever owns its turn; false when nobody does. */
-    readonly send: (threadId: ThreadId, message: string) => Effect.Effect<boolean>;
+    /** Sends the thread agent's own message to whoever owns its turn; `not_owned` when nobody does. */
+    readonly send: (threadId: ThreadId, message: string) => Effect.Effect<MaestroSendOutcome>;
     /**
      * Sends a thread agent's message to Maestro: the owner when Maestro owns the turn, otherwise
      * the latest active Maestro chat for a Suite agent, which can always reach Maestro.
      */
-    readonly sendToMaestro: (threadId: ThreadId, message: string) => Effect.Effect<boolean>;
+    readonly sendToMaestro: (
+      threadId: ThreadId,
+      message: string,
+    ) => Effect.Effect<MaestroSendOutcome>;
   }
 >()("kcode/maestro/MaestroThreadReports") {}
 
@@ -92,6 +114,7 @@ const make = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
   const suites = yield* SuiteService.SuiteService;
   const maestro = yield* MaestroService.MaestroService;
+  const outbox = yield* RemoteCoordinatorOutbox;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
     .getEnvironmentId;
 
@@ -99,15 +122,27 @@ const make = Effect.gen(function* () {
     const message = (yield* projections.getMessagesById(run.threadId, [run.userMessageId])).get(
       run.userMessageId,
     );
-    if (message === undefined) return { message, sender: null };
+    if (message === undefined) return { message, owner: null };
+    const linked = message.linkedSender;
+    if (linked !== undefined && linked.agentRole !== undefined) {
+      return {
+        message,
+        owner: {
+          kind: "remote",
+          environmentId: linked.environmentId,
+          coordinatorThreadId: linked.threadId,
+          role: linked.agentRole,
+        } satisfies Owner,
+      };
+    }
     const sender =
       message.senderThreadId === undefined
         ? null
         : yield* projections.getThreadShell(message.senderThreadId);
-    return {
-      message,
-      sender: sender !== null && isCoordinatorProjectId(sender.projectId) ? sender : null,
-    };
+    if (sender === null || !isCoordinatorProjectId(sender.projectId)) {
+      return { message, owner: null };
+    }
+    return { message, owner: yield* ownerFromShell(sender) };
   });
 
   // A restart or a usage-limit resume continues the same turn as a new run.
@@ -182,7 +217,7 @@ const make = Effect.gen(function* () {
     if (started.message !== undefined && idleCompactionOf(started.message) !== undefined) {
       return null;
     }
-    if (started.sender !== null) return yield* ownerFromShell(started.sender);
+    if (started.owner !== null) return started.owner;
     if (thread.createdBy !== "agent") return null;
     const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"]);
     const first = runs.reduce<OrchestrationV2Run | undefined>(
@@ -190,8 +225,7 @@ const make = Effect.gen(function* () {
         earliest === undefined || candidate.ordinal < earliest.ordinal ? candidate : earliest,
       undefined,
     );
-    const sender = first === undefined ? null : (yield* coordinatorSenderOf(first)).sender;
-    return sender === null ? null : yield* ownerFromShell(sender);
+    return first === undefined ? null : (yield* coordinatorSenderOf(first)).owner;
   });
 
   /** The coordinator chat that owns this run's turn, by the two ownership rules. */
@@ -202,9 +236,10 @@ const make = Effect.gen(function* () {
     if (thread.projectId === MAESTRO_PROJECT_ID) return null;
     const owner = yield* ownerStartOf(thread, run);
     // A Suite agent chat reports only to Maestro, which is how Maestro hears back from it.
-    return owner !== null && thread.projectId === SUITES_PROJECT_ID && owner.kind !== "maestro"
-      ? null
-      : owner;
+    const maestroOwned =
+      owner !== null &&
+      (owner.kind === "remote" ? owner.role === "maestro" : owner.kind === "maestro");
+    return owner !== null && thread.projectId === SUITES_PROJECT_ID && !maestroOwned ? null : owner;
   });
 
   /**
@@ -266,9 +301,10 @@ const make = Effect.gen(function* () {
     runId: RunId,
     signal: string,
     message: string,
-    owner: CoordinatorOwner,
+    owner: Owner,
   ) {
-    const prefix = owner.kind === "maestro" ? "maestro" : "suite";
+    const kind = owner.kind === "remote" ? owner.role : owner.kind;
+    const prefix = kind === "maestro" ? "maestro" : "suite";
     const now = yield* DateTime.now;
     yield* eventSink.write({
       events: [
@@ -295,7 +331,7 @@ const make = Effect.gen(function* () {
             completedAt: now,
             updatedAt: now,
             type: "dynamic_tool",
-            toolName: `kcode.${owner.kind === "maestro" ? KCODE_MAESTRO_SEND_TOOL : KCODE_SUITE_SEND_TOOL}`,
+            toolName: `kcode.${kind === "maestro" ? KCODE_MAESTRO_SEND_TOOL : KCODE_SUITE_SEND_TOOL}`,
             input:
               owner.kind === "suite" && owner.suiteTitle !== null
                 ? { message, suite: owner.suiteTitle }
@@ -316,14 +352,6 @@ const make = Effect.gen(function* () {
   }) {
     const owner = yield* ownerOf(input.thread, input.run);
     if (owner === null) return;
-    const target = yield* targetOf(owner);
-    if (target === null) {
-      yield* Effect.logWarning("no active coordinator chat to report to", {
-        threadId: input.thread.id,
-        ownerKind: owner.kind,
-      });
-      return;
-    }
     const message = [
       input.status,
       ...(input.body === null || input.body.trim() === ""
@@ -332,13 +360,31 @@ const make = Effect.gen(function* () {
       ...(input.next === undefined ? [] : [input.next]),
     ].join("\n\n");
     const link = formatThreadLink({ environmentId, threadId: input.thread.id }, input.thread.title);
-    yield* deliver({
-      thread: input.thread,
-      target,
-      key: `${input.thread.id}:${input.run.id}:${input.signal}`,
-      text: `Report from thread ${link}: ${message}`,
-      kind: owner.kind,
-    });
+    const key = `${input.thread.id}:${input.run.id}:${input.signal}`;
+    const text = `Report from thread ${link}: ${message}`;
+    if (owner.kind === "remote") {
+      yield* outbox.enqueue({
+        originEnvironmentId: owner.environmentId,
+        coordinatorThreadId: owner.coordinatorThreadId,
+        coordinatorRole: owner.role,
+        threadId: input.thread.id,
+        threadTitle: input.thread.title,
+        kind: "report",
+        text,
+        dedupeKey: key,
+      });
+      yield* recordReport(input.thread.id, input.run.id, input.signal, message, owner);
+      return;
+    }
+    const target = yield* targetOf(owner);
+    if (target === null) {
+      yield* Effect.logWarning("no active coordinator chat to report to", {
+        threadId: input.thread.id,
+        ownerKind: owner.kind,
+      });
+      return;
+    }
+    yield* deliver({ thread: input.thread, target, key, text, kind: owner.kind });
     yield* recordReport(input.thread.id, input.run.id, input.signal, message, owner);
   });
 
@@ -468,7 +514,7 @@ const make = Effect.gen(function* () {
       const thread = yield* projections.getThreadShell(threadId);
       const run = thread === null ? undefined : yield* currentRunOf(threadId);
       const owner = thread === null || run === undefined ? null : yield* ownerOf(thread, run);
-      return owner === null ? null : owner.kind;
+      return owner === null ? null : owner.kind === "remote" ? owner.role : owner.kind;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -484,21 +530,44 @@ const make = Effect.gen(function* () {
       const thread = yield* projections.getThreadShell(threadId);
       const run = thread === null ? undefined : yield* currentRunOf(threadId);
       const owner = thread === null || run === undefined ? null : yield* ownerOf(thread, run);
-      const target = owner === null ? null : yield* targetOf(owner);
-      if (thread === null || owner === null || target === null) return false;
+      if (thread === null || owner === null) {
+        return { status: "not_owned" } satisfies MaestroSendOutcome;
+      }
       const link = formatThreadLink({ environmentId, threadId }, thread.title);
+      const text = `Message from thread ${link}: ${message}`;
+      if (owner.kind === "remote") {
+        if (!(yield* outbox.consumerAlive(owner.environmentId))) {
+          return {
+            status: "unreachable",
+            environmentId: owner.environmentId,
+          } satisfies MaestroSendOutcome;
+        }
+        yield* outbox.enqueue({
+          originEnvironmentId: owner.environmentId,
+          coordinatorThreadId: owner.coordinatorThreadId,
+          coordinatorRole: owner.role,
+          threadId,
+          threadTitle: thread.title,
+          kind: "message",
+          text,
+          dedupeKey: `${threadId}:message:${yield* randomUuidV4}`,
+        });
+        return { status: "sent" } satisfies MaestroSendOutcome;
+      }
+      const target = yield* targetOf(owner);
+      if (target === null) return { status: "not_owned" } satisfies MaestroSendOutcome;
       yield* deliver({
         thread,
         target,
         key: `${threadId}:message:${yield* randomUuidV4}`,
-        text: `Message from thread ${link}: ${message}`,
+        text,
         kind: owner.kind,
       });
-      return true;
+      return { status: "sent" } satisfies MaestroSendOutcome;
     },
     Effect.catchCause((cause) =>
       Effect.logWarning("sending a thread's message to its coordinator failed", { cause }).pipe(
-        Effect.as(false),
+        Effect.as({ status: "not_owned" } as MaestroSendOutcome),
       ),
     ),
   );
@@ -509,26 +578,46 @@ const make = Effect.gen(function* () {
   )(
     function* (threadId, message) {
       const thread = yield* projections.getThreadShell(threadId);
-      if (thread === null) return false;
+      if (thread === null) return { status: "not_owned" } satisfies MaestroSendOutcome;
       const run = yield* currentRunOf(threadId);
       const owner = run === undefined ? null : yield* ownerOf(thread, run);
+      const link = formatThreadLink({ environmentId, threadId }, thread.title);
+      const text = `Message from thread ${link}: ${message}`;
+      if (owner !== null && owner.kind === "remote") {
+        if (!(yield* outbox.consumerAlive(owner.environmentId))) {
+          return {
+            status: "unreachable",
+            environmentId: owner.environmentId,
+          } satisfies MaestroSendOutcome;
+        }
+        yield* outbox.enqueue({
+          originEnvironmentId: owner.environmentId,
+          coordinatorThreadId: owner.coordinatorThreadId,
+          coordinatorRole: owner.role,
+          threadId,
+          threadTitle: thread.title,
+          kind: "message",
+          text,
+          dedupeKey: `${threadId}:message:${yield* randomUuidV4}`,
+        });
+        return { status: "sent" } satisfies MaestroSendOutcome;
+      }
       const owned = owner !== null && owner.kind === "maestro" ? yield* targetOf(owner) : null;
       const target =
         owned ?? (thread.projectId === SUITES_PROJECT_ID ? yield* latestMaestroChat : null);
-      if (target === null) return false;
-      const link = formatThreadLink({ environmentId, threadId }, thread.title);
+      if (target === null) return { status: "not_owned" } satisfies MaestroSendOutcome;
       yield* deliver({
         thread,
         target,
         key: `${threadId}:message:${yield* randomUuidV4}`,
-        text: `Message from thread ${link}: ${message}`,
+        text,
         kind: "maestro",
       });
-      return true;
+      return { status: "sent" } satisfies MaestroSendOutcome;
     },
     Effect.catchCause((cause) =>
       Effect.logWarning("sending a thread's message to Maestro failed", { cause }).pipe(
-        Effect.as(false),
+        Effect.as({ status: "not_owned" } as MaestroSendOutcome),
       ),
     ),
   );
