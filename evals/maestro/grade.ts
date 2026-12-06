@@ -105,9 +105,12 @@ const NATIVE_TOOLS = new Set([
   "write",
 ]);
 
-/** MCP tools arrive as `mcp__<server>__<tool>`; keep the tool's own name. */
+/** MCP tools arrive as `mcp__<server>__<tool>`, or as `<server>.<tool>` for Codex direct calls. */
 export function baseToolName(raw: string): string {
-  const trimmed = raw.trim();
+  const trimmed = raw
+    .trim()
+    // Codex prefixes a direct MCP tool call with the server it registered: kcode.suite_memory_read.
+    .replace(/^kcode(?:-direct)?\./i, "");
   const separator = trimmed.lastIndexOf("__");
   return (separator >= 0 ? trimmed.slice(separator + 2) : trimmed).toLowerCase();
 }

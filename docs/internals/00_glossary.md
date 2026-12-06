@@ -40,3 +40,11 @@ Shared vocabulary across KCode. Architecture and lifecycle constraints belong in
 | Runtime mode      | The thread's permission policy. See [permission modes](../user/permission-modes.md).                         |
 | Interaction mode  | How the agent approaches the task, such as planning. Separate from permission policy.                        |
 | Checkpoint        | A saved workspace state used for diffs and restore, stored as a hidden Git ref.                              |
+
+## Suites
+
+| Term        | Meaning                                                                                                               |
+| ----------- | --------------------------------------------------------------------------------------------------------------------- |
+| Suite       | A goal plus one coordinator chat, its member threads, per-Suite memory, and shared Artifacts. Suites never nest.      |
+| Suite agent | The coordinator chat of one Suite: an ordinary thread in the reserved `suites` project.                               |
+| Artifact    | A named markdown document a Suite and its members share, saved with a revision so a stale write is refused, not lost. |

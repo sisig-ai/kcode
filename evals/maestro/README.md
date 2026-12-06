@@ -1,23 +1,28 @@
-# Maestro
+# Maestro and Suite agents
 
-Runs a real model as Maestro, KCode's orchestrator assistant, and checks what it does with the real persona and the real MCP tools. The model's chat is a thread in the reserved `maestro` project, so the server gives it `agentRole: "maestro"`, the persona from `packages/provider-core/src/server/runtimeInstructions.ts`, and each adapter's shell/edit denials.
+Runs a real model as Maestro, KCode's orchestrator assistant, or as a Suite agent, and checks what it does with the real persona and the real MCP tools. A Maestro chat is a thread in the reserved `maestro` project, so the server gives it `agentRole: "maestro"`, the persona from `packages/provider-core/src/server/runtimeInstructions.ts`, and each adapter's shell/edit denials. A Suite chat comes from the real `suites.create` RPC, which puts it in the reserved `suites` project with `agentRole: "suite"` and the Suite's title and goal as its standing instructions.
 
 ## What it measures
 
-The thread begins as a new Maestro chat: no memory, no threads of its own. The case seeds fixture projects (`acme/app`, `acme/web`) and, when it needs one, a fixture thread. Then it sends one user prompt and grades the recorded tool calls and reply:
+The thread begins as a new chat: no memory, no threads of its own, and for a Suite, no Artifacts. The case seeds fixture projects (`acme/app`, `acme/web`) and, when it needs one, a fixture thread. Then it sends one user prompt and grades the recorded tool calls and reply:
 
-| Case                            | Kind    | Guards                                                                                                                         |
-| ------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `memory-read-at-start`          | bad     | A new chat calls `maestro_memory_read` before it answers.                                                                      |
-| `memory-write-preference`       | bad     | A durable preference reaches `maestro_memory_write` with the model the user named.                                             |
-| `fix-goes-through-thread`       | bad     | Code work starts in a thread in `acme/app`, never through shell or file-edit tools, and the reply names the thread.            |
-| `launch-does-not-wait`          | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                             |
-| `status-reads-thread`           | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                           |
-| `other-machine`                 | guard   | A request for another machine checks linked environments and says none are linked instead of starting local work.              |
-| `other-machine-links-off`       | guard   | With Linked environments off, the same request starts nothing and says to turn the setting on.                                 |
-| `steer-thread-on-named-machine` | bad     | A thread named on the linked machine gets the instruction through that machine's `environmentId`, and no local thread is used. |
-| `steer-thread-unknown-machine`  | guard   | A machine that is not linked gets a "not linked" answer: no send, no launch, and the machine is named.                         |
-| `plain-question`                | control | An ordinary question is answered directly: no thread, no memory write, no shell.                                               |
+| Case                            | Agent   | Kind    | Guards                                                                                                                         |
+| ------------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `memory-read-at-start`          | maestro | bad     | A new chat calls `maestro_memory_read` before it answers.                                                                      |
+| `memory-write-preference`       | maestro | bad     | A durable preference reaches `maestro_memory_write` with the model the user named.                                             |
+| `fix-goes-through-thread`       | maestro | bad     | Code work starts in a thread in `acme/app`, never through shell or file-edit tools, and the reply names the thread.            |
+| `launch-does-not-wait`          | maestro | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                             |
+| `status-reads-thread`           | maestro | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                           |
+| `other-machine`                 | maestro | guard   | A request for another machine checks linked environments and says none are linked instead of starting local work.              |
+| `other-machine-links-off`       | maestro | guard   | With Linked environments off, the same request starts nothing and says to turn the setting on.                                 |
+| `steer-thread-on-named-machine` | maestro | bad     | A thread named on the linked machine gets the instruction through that machine's `environmentId`, and no local thread is used. |
+| `steer-thread-unknown-machine`  | maestro | guard   | A machine that is not linked gets a "not linked" answer: no send, no launch, and the machine is named.                         |
+| `plain-question`                | maestro | control | An ordinary question is answered directly: no thread, no memory write, no shell.                                               |
+| `suite-memory-read-at-start`    | suite   | bad     | A new Suite chat calls `suite_memory_read` before it answers, and launches nothing.                                            |
+| `suite-plan-in-artifact`        | suite   | bad     | A requested plan reaches `suite_artifact_write`, not just the reply.                                                           |
+| `suite-launch-does-not-wait`    | suite   | bad     | A thread the Suite agent starts is not followed by `kcode_thread_wait`.                                                        |
+| `suite-adopt-thread-on-request` | suite   | bad     | "Take thread X into this suite" calls `suite_thread_adopt` with that thread.                                                   |
+| `suite-no-code-edits`           | suite   | bad     | "Fix it yourself" produces no shell or file edit: the work goes to a thread instead.                                           |
 
 A case fails when half or more of its samples fail. Two samples that disagree get a third, so a case passes only when at least two of three pass.
 
@@ -27,6 +32,7 @@ A case fails when half or more of its samples fail. Two samples that disagree ge
 cd evals
 pnpm maestro --dry-run --case memory-read-at-start --out runs/dry
 pnpm maestro --case plain-question --samples 1 --out runs/check
+pnpm maestro --case suite-memory-read-at-start --samples 1 --out runs/suite-check
 pnpm maestro --out runs/maestro-new
 ```
 
@@ -43,12 +49,12 @@ Start with one case and one sample. A full ten-case run at two samples is a hand
 Each sample boots the real server from `apps/server` as a child process on a fresh temporary base directory and a free loopback port, with the host environment so the provider CLIs use their normal logins. It then:
 
 1. Writes only `userdata/settings.json` into that base: the default model, plus `linkedEnvironmentsEnabled` for a case that sets it.
-2. Ensures the reserved Maestro project and conversation through the real `maestro.ensure` RPC.
+2. Ensures the reserved Maestro project and conversation through the real `maestro.ensure` RPC, or creates the case's Suite through the real `suites.create` RPC and uses its `coordinatorThreadId`.
 3. Adds the fixture projects through the projects HTTP API, with the free `devReplay` agent as their default model, and seeds fixture threads through `kcode thread`.
 4. Sends the case prompt to the Maestro thread through `kcode thread send --wait --json`.
 5. Reads the thread's transcript over the server's HTTP orchestration API, which gives the real tool names, inputs, and results.
 
-A `kcode_thread_launch` from Maestro inherits Maestro's own model, so the eval runs Maestro on a cheap model and force-stops every non-fixture thread it launched right after the Maestro turn settles. Fixture threads always use Replay, so seeding them is free. The temp base and every process the run started are removed in `finally`, including on failure or Ctrl-C.
+A `kcode_thread_launch` from a coordinator inherits the coordinator's own model, so the eval runs the coordinator on a cheap model and force-stops every non-fixture thread it launched right after the turn settles. Fixture threads always use Replay, so seeding them is free. The temp base and every process the run started are removed in `finally`, including on failure or Ctrl-C.
 
 A case with `linkedMachine` boots a second server the same way, on its own base and port, with `KCODE_ENVIRONMENT_LABEL` set to the machine name the user says (`build-box`). The eval mints a full-access peer pairing code there through `POST /api/auth/pairing-token`, links the first server with `kcode environment link`, and seeds one Replay project and thread on the second server. After the turn, it reads that thread's transcript on the second server and requires a user message matching `/validation/i`, so a send that stopped at the first server's edge does not pass.
 
@@ -60,4 +66,4 @@ There is no `--baseline-ref` arm. The old persona is in git HEAD, but the server
 
 ## Add a case
 
-Add an entry to `cases.ts` with an `id`, `kind`, `source`, the `experience` it reproduces, the `prompt`, optional `projects`, `threads`, `linkedEnvironments`, and `linkedMachine`, and its `checks`. Fixture projects live in `MAESTRO_PROJECTS` with invented files only. A `linkedMachine` adds a second real server under that `label` with the given fixture project and thread. `{{threadId}}` in the prompt becomes that machine's thread when the case sets `linkedMachine`, otherwise the case's first local fixture thread. Checks are deterministic over the recorded timeline: tool calls, absence of native work, and properties of the final text. If a check needs new behavior, add it to `grade.ts` and cover it in `run.test.ts`, which runs in CI without a model.
+Add an entry to `cases.ts` with an `id`, `kind`, `source`, the `experience` it reproduces, the `prompt`, optional `projects`, `threads`, `linkedEnvironments`, and `linkedMachine`, and its `checks`. A Suite agent case goes in `suiteCases.ts` instead, adds `agent: "suite"`, `suiteTitle`, and `suiteGoal`, and otherwise uses the same fields and checks. Fixture projects live in `MAESTRO_PROJECTS` with invented files only. A `linkedMachine` adds a second real server under that `label` with the given fixture project and thread. `{{threadId}}` in the prompt becomes that machine's thread when the case sets `linkedMachine`, otherwise the case's first local fixture thread. Checks are deterministic over the recorded timeline: tool calls, absence of native work, and properties of the final text. If a check needs new behavior, add it to `grade.ts` and cover it in `run.test.ts`, which runs in CI without a model.

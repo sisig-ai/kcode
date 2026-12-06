@@ -1,6 +1,7 @@
 /**
- * Runs one real Maestro turn against an isolated KCode server, on the provider logins already on
- * this machine. The server is the real stack from `apps/server`; nothing here reimplements it.
+ * Runs one real Maestro or Suite agent turn against an isolated KCode server, on the provider logins
+ * already on this machine. The server is the real stack from `apps/server`; nothing here
+ * reimplements it.
  */
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Child processes and ports use Node's clocks.
 import * as NodeChildProcess from "node:child_process";
@@ -56,7 +57,7 @@ export interface TurnResult {
 
 export interface TurnRecording {
   readonly items: ReadonlyArray<RecordedActivityItem>;
-  /** Threads Maestro launched, stopped before the sample returns. */
+  /** Threads the coordinator launched, stopped before the sample returns. */
   readonly extraThreadIds: ReadonlyArray<string>;
 }
 
@@ -344,16 +345,21 @@ export async function linkEnvironment(input: {
   }
 }
 
-interface MaestroRpc {
+interface CoordinatorRpc {
   readonly ensure: (input: {
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<{ readonly threadId: string; readonly projectId: string }>;
+  readonly createSuite: (input: {
+    readonly title: string;
+    readonly goal: string;
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<{ readonly id: string; readonly coordinatorThreadId: string }>;
   readonly forceStop: (input: { readonly threadId: ThreadId }) => Effect.Effect<unknown>;
 }
 
-async function withMaestroRpc<T>(
+async function withCoordinatorRpc<T>(
   input: { readonly port: number; readonly token: string },
-  run: (client: MaestroRpc) => Effect.Effect<T>,
+  run: (client: CoordinatorRpc) => Effect.Effect<T>,
 ): Promise<T> {
   const ticket = await issueWebSocketTicket(input.port, input.token);
   return Effect.runPromise(
@@ -370,8 +376,9 @@ async function withMaestroRpc<T>(
         ),
       );
       const real = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
-      const client: MaestroRpc = {
+      const client: CoordinatorRpc = {
         ensure: (payload) => real["maestro.ensure"](payload).pipe(Effect.orDie),
+        createSuite: (payload) => real["suites.create"](payload).pipe(Effect.orDie),
         // Stopping is best effort: a thread that already finished may refuse, and the server's
         // shutdown tears down anything still running.
         forceStop: (payload) =>
@@ -389,7 +396,21 @@ export async function ensureMaestro(input: {
   readonly token: string;
   readonly model: ModelSelection;
 }): Promise<{ readonly threadId: string; readonly projectId: string }> {
-  return withMaestroRpc(input, (client) => client.ensure({ modelSelection: input.model }));
+  return withCoordinatorRpc(input, (client) => client.ensure({ modelSelection: input.model }));
+}
+
+/** Creates a Suite through the real RPC, so the chat it returns is a real Suite agent. */
+export async function ensureSuite(input: {
+  readonly port: number;
+  readonly token: string;
+  readonly model: ModelSelection;
+  readonly title: string;
+  readonly goal: string;
+}): Promise<{ readonly suiteId: string; readonly threadId: string }> {
+  const suite = await withCoordinatorRpc(input, (client) =>
+    client.createSuite({ title: input.title, goal: input.goal, modelSelection: input.model }),
+  );
+  return { suiteId: suite.id, threadId: suite.coordinatorThreadId };
 }
 
 const workspaceSlug = (title: string) => title.replaceAll(/[^a-zA-Z0-9._-]/gu, "-");
@@ -505,7 +526,7 @@ export async function seedThread(input: {
   return launched.threadId;
 }
 
-export async function sendMaestroTurn(input: {
+export async function sendTurn(input: {
   readonly base: string;
   readonly threadId: string;
   readonly prompt: string;
@@ -609,7 +630,7 @@ export async function readUserMessages(input: {
 }
 
 /**
- * Reads the turn's transcript over the server's HTTP API, then stops any thread Maestro launched
+ * Reads the turn's transcript over the server's HTTP API, then stops any thread it launched
  * so a paid child cannot keep working after the case settles.
  */
 export async function readTurnRecording(input: {
@@ -624,7 +645,7 @@ export async function readTurnRecording(input: {
     (threadId) => !known.has(threadId),
   );
   if (extraThreadIds.length > 0) {
-    await withMaestroRpc(input, (client) =>
+    await withCoordinatorRpc(input, (client) =>
       Effect.forEach(
         extraThreadIds,
         (threadId) => client.forceStop({ threadId: ThreadId.make(threadId) }),

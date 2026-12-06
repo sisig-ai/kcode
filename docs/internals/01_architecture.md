@@ -64,6 +64,31 @@ provider cannot roll back its conversation, reject the revert before touching th
 Thread settlement is server-owned. Clients render persisted settlement state rather than deriving it
 from local clocks or PR caches.
 
+## Suites
+
+A Suite is a goal plus one coordinator chat (the Suite agent), its member threads, per-Suite memory,
+and shared markdown Artifacts; Maestro has the same shape without a goal. The
+[suite service](../../apps/server/src/suite/SuiteService.ts) keeps Suite state in its own SQLite
+tables instead of the orchestration event log: Suites need no replay, the log pipeline is the most
+delicate part of the server, and clients want one small snapshot stream rather than a second event
+consumer.
+
+Every Suite agent chat lives in the one reserved project `suites`, so the role comes from the project
+id exactly as Maestro's does. `isCoordinatorProjectId` is the test for coordinator behaviour; rules
+that mean Maestro specifically stay Maestro-only.
+
+Artifact and memory tools resolve the Suite from the calling thread on the server, never from input;
+`EnabledWhen` only decides which tools a client is told about, never authority.
+
+A thread's report owner is derived from the sender of the message that started the current turn and
+never stored, so a steer changes the owner with no bookkeeping. A Suite agent reports only to
+Maestro.
+
+A link is one-way, so a member on a linked machine cannot call the Suite's server. It writes a mirror
+that the Suite's server syncs ([SuiteMirror.ts](../../apps/server/src/suite/SuiteMirror.ts),
+[SuiteRemoteSync.ts](../../apps/server/src/suite/SuiteRemoteSync.ts)); a mirror edit reaches the
+Suite at the next sync, and simultaneous edits can leave a conflict copy.
+
 ## Desktop process isolation
 
 Native modules never load on the Electron main process startup path. Native capabilities that can

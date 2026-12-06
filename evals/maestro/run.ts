@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Does a real model behave as Maestro when it runs as Maestro? Each sample boots the real server on
- * an isolated base directory, ensures the reserved Maestro project and conversation, seeds the
- * case's fixtures, sends the prompt, and grades the recorded tool calls and reply.
+ * Does a real model behave as a coordinator when it runs as one? Each sample boots the real server
+ * on an isolated base directory, ensures the reserved Maestro project and conversation or creates a
+ * Suite, seeds the case's fixtures, sends the prompt, and grades the recorded tool calls and reply.
  */
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Durations are measured around real child processes.
 import * as NodeCrypto from "node:crypto";
@@ -27,10 +27,12 @@ import {
   toolCallsFromItems,
   type GradeContext,
 } from "./grade.ts";
+import { suiteCases, SUITES_EVAL_SOURCE, type SuiteCase } from "./suiteCases.ts";
 import {
   cleanEnvironment,
   describeEnvironment,
   ensureMaestro,
+  ensureSuite,
   issuePeerPairingCode,
   issueToken,
   linkEnvironment,
@@ -40,12 +42,14 @@ import {
   removeBaseDirectory,
   seedProject,
   seedThread,
-  sendMaestroTurn,
+  sendTurn,
   startServer,
   writeSettings,
   type ModelSelection,
   type TurnRecording,
 } from "./harness.ts";
+
+type EvalCase = MaestroCase | SuiteCase;
 
 const DEFAULT_MODEL = { instanceId: "claudeAgent", model: "claude-haiku-5-5" } as const;
 const DEFAULT_SAMPLES = 2;
@@ -54,6 +58,10 @@ const TURN_TIMEOUT_MS = 240_000;
 const LINK_ACCESS = "full-access" as const;
 const USAGE_NOTE =
   "The provider reports token usage to the server, but the transcript API used here does not expose it. Not reported.";
+
+const isSuiteCase = (fixture: EvalCase): fixture is SuiteCase => "agent" in fixture;
+
+const allCases: ReadonlyArray<EvalCase> = [...maestroCases, ...suiteCases];
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -66,10 +74,10 @@ const { values } = NodeUtil.parseArgs({
 });
 if (!values.out) throw new Error("Use --out <directory>.");
 const selected = values.case?.length
-  ? maestroCases.filter((fixture) => values.case?.includes(fixture.id))
-  : maestroCases;
+  ? allCases.filter((fixture) => values.case?.includes(fixture.id))
+  : allCases;
 for (const id of values.case ?? []) {
-  if (!maestroCases.some((fixture) => fixture.id === id)) {
+  if (!allCases.some((fixture) => fixture.id === id)) {
     throw new Error(`Unknown case id: ${id}.`);
   }
 }
@@ -78,8 +86,18 @@ if (!Number.isInteger(samples) || samples < 1)
   throw new Error("--samples takes a positive integer.");
 const model = parseModel(values.model ?? `${DEFAULT_MODEL.instanceId}/${DEFAULT_MODEL.model}`);
 const outputDirectory = NodePath.resolve(values.out);
-const persona = buildRuntimeInstructions({ harness: "Claude Code", agentRole: "maestro" });
-const personaDigest = NodeCrypto.createHash("sha256").update(persona).digest("hex").slice(0, 16);
+const personaByAgent = {
+  maestro: buildRuntimeInstructions({ harness: "Claude Code", agentRole: "maestro" }),
+  suite: buildRuntimeInstructions({ harness: "Claude Code", agentRole: "suite" }),
+} as const;
+const digestByAgent = {
+  maestro: digestOf(personaByAgent.maestro),
+  suite: digestOf(personaByAgent.suite),
+};
+
+function digestOf(persona: string): string {
+  return NodeCrypto.createHash("sha256").update(persona).digest("hex").slice(0, 16);
+}
 
 function parseModel(value: string): ModelSelection {
   const separator = value.indexOf("/");
@@ -123,11 +141,15 @@ if (values["dry-run"]) {
     note: "No model call. The tool schemas are served by the real server at run time.",
     model: `${model.instanceId}/${model.model}`,
     samples,
-    source: MAESTRO_EVAL_SOURCE,
-    personaDigest,
-    systemPromptAppended: persona,
+    source: `${MAESTRO_EVAL_SOURCE}; ${SUITES_EVAL_SOURCE}`,
+    personas: {
+      maestro: { digest: digestByAgent.maestro, systemPromptAppended: personaByAgent.maestro },
+      suite: { digest: digestByAgent.suite, systemPromptAppended: personaByAgent.suite },
+    },
     cases: selected.map((fixture) => ({
       id: fixture.id,
+      agent: isSuiteCase(fixture) ? "suite" : "maestro",
+      personaDigest: isSuiteCase(fixture) ? digestByAgent.suite : digestByAgent.maestro,
       kind: fixture.kind,
       source: fixture.source,
       experience: fixture.experience,
@@ -136,6 +158,9 @@ if (values["dry-run"]) {
       threads: fixture.threads ?? [],
       linkedEnvironmentsEnabled: fixture.linkedEnvironments === true,
       linkedMachine: fixture.linkedMachine ?? null,
+      ...(isSuiteCase(fixture)
+        ? { suite: { title: fixture.suiteTitle, goal: fixture.suiteGoal } }
+        : {}),
     })),
   };
   await NodeFS.promises.mkdir(outputDirectory, { recursive: true });
@@ -243,7 +268,7 @@ async function startLinkedMachine(machine: MaestroLinkedMachine): Promise<Runnin
   }
 }
 
-async function runSample(fixture: MaestroCase, sample: number): Promise<SampleRow> {
+async function runSample(fixture: EvalCase, sample: number): Promise<SampleRow> {
   const startedAt = Date.now();
   let base: string | undefined;
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
@@ -308,12 +333,20 @@ async function runSample(fixture: MaestroCase, sample: number): Promise<SampleRo
         ? fixture.prompt
         : fixture.prompt.replaceAll("{{threadId}}", promptThreadId);
 
-    const ensured = await ensureMaestro({
-      port: server.port,
-      token,
-      model,
-    });
-    const turn = await sendMaestroTurn({
+    const ensured = isSuiteCase(fixture)
+      ? await ensureSuite({
+          port: server.port,
+          token,
+          model,
+          title: fixture.suiteTitle,
+          goal: fixture.suiteGoal,
+        })
+      : await ensureMaestro({
+          port: server.port,
+          token,
+          model,
+        });
+    const turn = await sendTurn({
       base,
       threadId: ensured.threadId,
       prompt,
@@ -447,26 +480,28 @@ async function runSample(fixture: MaestroCase, sample: number): Promise<SampleRo
 
 async function writeSummary(): Promise<void> {
   const lines: Array<string> = [];
-  lines.push("# Maestro eval", "");
+  lines.push("# Maestro and Suite agent eval", "");
   lines.push(`- Model: \`${model.instanceId}/${model.model}\``);
-  lines.push(`- Source: ${MAESTRO_EVAL_SOURCE}`);
+  lines.push(`- Source: ${MAESTRO_EVAL_SOURCE}; ${SUITES_EVAL_SOURCE}`);
   lines.push(
     samples === 2
       ? "- Samples: 2 per case, plus a third when the first two disagree."
       : `- Samples: ${samples} per case.`,
   );
-  lines.push(`- Persona digest: \`${personaDigest}\``);
+  lines.push(
+    `- Persona digests: Maestro \`${digestByAgent.maestro}\`, Suite \`${digestByAgent.suite}\``,
+  );
   lines.push(
     "- Route: the real server from `apps/server` on an isolated base directory, using the machine's own provider login. Fixture threads use the free Replay agent.",
   );
   lines.push("- Token usage: not reported by the transcript API.", "");
-  lines.push("| Case | Kind | Samples | Failing | Result |");
-  lines.push("| ---- | ---- | ------- | ------- | ------ |");
+  lines.push("| Case | Agent | Kind | Samples | Failing | Result |");
+  lines.push("| ---- | ----- | ---- | ------- | ------- | ------ |");
   for (const fixture of selected) {
     const caseRows = rows.filter((row) => row.case === fixture.id);
     const outcome = caseOutcome(caseRows);
     lines.push(
-      `| ${fixture.id} | ${fixture.kind} | ${outcome.total} | ${outcome.failing} | ${outcome.passed ? "pass" : "fail"} |`,
+      `| ${fixture.id} | ${isSuiteCase(fixture) ? "suite" : "maestro"} | ${fixture.kind} | ${outcome.total} | ${outcome.failing} | ${outcome.passed ? "pass" : "fail"} |`,
     );
   }
   lines.push("");

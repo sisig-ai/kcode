@@ -60,6 +60,8 @@ it("keeps a tool's own name from an MCP-prefixed title", () => {
     "kcode_thread_launch",
   );
   expect(baseToolName("Bash")).toBe("bash");
+  expect(baseToolName("kcode.maestro_memory_read")).toBe("maestro_memory_read");
+  expect(baseToolName("kcode-direct.delegate_task")).toBe("delegate_task");
 });
 
 it("reads a tool call out of a dynamic tool item", () => {
