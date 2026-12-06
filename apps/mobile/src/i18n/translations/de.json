@@ -9647,17 +9647,17 @@
       }
     ]
   ],
-  "18b653ce619754d2": [
+  "934668f9a4b20117": [
     [
       "status",
       "select",
       {
-        "completed": "Projekt-Thread gestartet",
-        "declined": "Starten eines Projekt-Threads abgelehnt",
-        "failed": "Projekt-Thread konnte nicht gestartet werden",
-        "inProgress": "Projekt-Thread wird gestartet",
-        "other": "Projekt-Thread wird gestartet",
-        "stopped": "Starten eines Projekt-Threads abgebrochen"
+        "completed": "Launched thread",
+        "declined": "Declined to launch thread",
+        "failed": "Failed to launch thread",
+        "inProgress": "Launching thread",
+        "other": "Launching thread",
+        "stopped": "Stopped launching thread"
       }
     ]
   ],
@@ -9960,7 +9960,7 @@
   "257edec5a125ff6e": "Anbieterfehler",
   "dd4c9171aa1932db": "Kontext übergeben",
   "93518930036bf744": "Thread geforkt",
-  "680804065f42e3a9": "Thread erstellt",
+  "9a8993669356aabd": "Launched thread",
   "804788512db53b4b": [["target"], " verknüpfen"],
   "3731506899160dae": "Tool-Aufruf",
   "91fd96002f12aebc": "Plan aktualisiert",
@@ -10146,7 +10146,7 @@
   "97c5edf5963a188d": "MCP-Server auflisten",
   "eb9a5eca00ab1289": "MCP-Server einrichten",
   "8c543c73a3b7c3f5": "MCP-Server entfernen",
-  "5d0073f8f89c6872": "Projekt-Thread starten",
+  "1f6e75766a2e9158": "Launch thread",
   "4409a4deca3eda41": "Projekte auflisten",
   "f9e808763f69d497": "Projekt lesen",
   "ad8c5f05f0abd6e4": "Projekt registrieren",

@@ -5312,17 +5312,17 @@
       }
     ]
   ],
-  "18b653ce619754d2": [
+  "934668f9a4b20117": [
     [
       "status",
       "select",
       {
-        "completed": "Iniciou uma thread de projeto",
-        "declined": "Recusou-se a iniciar uma thread de projeto",
-        "failed": "Falha ao iniciar uma thread de projeto",
-        "inProgress": "Iniciando uma thread de projeto",
-        "other": "Iniciando uma thread de projeto",
-        "stopped": "Parou de iniciar uma thread de projeto"
+        "completed": "Launched thread",
+        "declined": "Declined to launch thread",
+        "failed": "Failed to launch thread",
+        "inProgress": "Launching thread",
+        "other": "Launching thread",
+        "stopped": "Stopped launching thread"
       }
     ]
   ],
@@ -5628,7 +5628,7 @@
   "257edec5a125ff6e": "Erro do provedor",
   "dd4c9171aa1932db": "Contexto transferido",
   "93518930036bf744": "Thread ramificada",
-  "680804065f42e3a9": "Thread criada",
+  "9a8993669356aabd": "Launched thread",
   "4f09b3921e42091a": "Feedback for the KCode team",
   "fd895c390f33d87d": "Mover esta conversa",
   "804788512db53b4b": ["Vincular ", ["target"]],
@@ -5829,7 +5829,7 @@
   "97c5edf5963a188d": "Listar servidores MCP",
   "eb9a5eca00ab1289": "Configurar um servidor MCP",
   "8c543c73a3b7c3f5": "Remover um servidor MCP",
-  "5d0073f8f89c6872": "Iniciar uma thread de projeto",
+  "1f6e75766a2e9158": "Launch thread",
   "4409a4deca3eda41": "Listar os projetos",
   "f9e808763f69d497": "Ler um projeto",
   "ad8c5f05f0abd6e4": "Registrar um projeto",
@@ -6143,7 +6143,6 @@
   "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
   "e30ed48a0b98a0ca": ["Tentando novamente em ", ["delay"], "ms."],
   "6a566abbb26c0730": ["Tentando novamente em ", ["delay"], "s."],
-  "47f95f4de9ad6ad4": "Thread criada",
   "087a8b438583ce99": "Pensando",
   "506b8c7398c3eba8": "Comando",
   "3e46100a6e6ab6cf": "Alteração de arquivo",
@@ -11219,14 +11218,14 @@
   "173bb3a942561a0e": "Nova sessão",
   "e068ab7312d3a55a": "Transferência de contexto pendente",
   "50f167ba2a9765f4": "Transferência de contexto",
-  "37c5c772522019f5": [
-    "Thread criada · ",
+  "4054ff4058294691": [
+    "Launched thread · ",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "0832a03c4dc5eac4": "Thread criada",
+  "fef2fab5879b3598": "Launched thread",
   "34a2e814d1437969": "Microfone bloqueado",
   "fd863349018b1913": "Rascunho indisponível",
   "d5bb0dc2473a1317": "Já está gravando",

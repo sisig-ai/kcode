@@ -721,7 +721,7 @@ function itemSummary(
     case "fork":
       return resolve(msg("Thread forked"));
     case "thread_created":
-      return resolve(msg("Thread created"));
+      return resolve(msg("Launched thread"));
     case "secret_request":
       return item.label;
     case "feedback_request":

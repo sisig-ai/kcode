@@ -469,10 +469,7 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
-  kcode_thread_launch: tool(
-    ["Launch", "Launching", "Launched", "a project thread"],
-    "thread-create",
-  ),
+  kcode_thread_launch: tool(["Launch", "Launching", "Launched", "thread"], "thread-create"),
   kcode_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
     "thread-create",

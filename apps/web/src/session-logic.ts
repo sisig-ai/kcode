@@ -421,7 +421,7 @@ function projectedWorkEntry(
     case "thread_created":
       return {
         ...common,
-        label: resolve(msg("Created thread")),
+        label: resolve(msg("Launched thread")),
       };
     case "compaction":
       return {

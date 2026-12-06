@@ -139,7 +139,7 @@ export function V2LifecycleRow(props: {
             <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {item.title ?? gt`Created thread`}
+            {item.title ?? gt`Launched thread`}
           </span>
           <Button
             size="xs"
@@ -161,10 +161,10 @@ export function V2LifecycleRow(props: {
         label={
           item.title ? (
             <T>
-              Created thread · <Var>{item.title}</Var>
+              Launched thread · <Var>{item.title}</Var>
             </T>
           ) : (
-            <T>Created thread</T>
+            <T>Launched thread</T>
           )
         }
         trailing={

@@ -155,7 +155,9 @@ describe("resolveWorkEntryToolPresentation", () => {
     ["mcp__kcode__kcode_maestro_send", "inProgress", "Messaging Maestro"],
     // The row the server writes when it reports a thread to Maestro itself.
     ["kcode.kcode_maestro_send", "completed", "Messaged Maestro"],
-  ] as const)("labels %s (%s) as a message: %s", (label, toolLifecycleStatus, displayName) => {
+    ["mcp__kcode__kcode_thread_launch", "inProgress", "Launching thread"],
+    ["mcp__kcode__kcode_thread_launch", "completed", "Launched thread"],
+  ] as const)("labels %s (%s): %s", (label, toolLifecycleStatus, displayName) => {
     expect(resolveWorkEntryToolPresentation({ label, toolLifecycleStatus })?.displayName).toBe(
       displayName,
     );

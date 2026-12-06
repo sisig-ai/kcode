@@ -114,7 +114,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["List MCP servers", msg("List MCP servers")],
   ["Set up an MCP server", msg("Set up an MCP server")],
   ["Remove an MCP server", msg("Remove an MCP server")],
-  ["Launch a project thread", msg("Launch a project thread")],
+  ["Launch thread", msg("Launch thread")],
   ["List projects", msg("List projects")],
   ["Read a project", msg("Read a project")],
   ["Register a project", msg("Register a project")],

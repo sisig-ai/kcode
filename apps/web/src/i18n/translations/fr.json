@@ -5335,17 +5335,17 @@
       }
     ]
   ],
-  "18b653ce619754d2": [
+  "934668f9a4b20117": [
     [
       "status",
       "select",
       {
-        "completed": "Fil de projet lancé",
-        "declined": "Refus de lancer un fil de projet",
-        "failed": "Impossible de lancer un fil de projet",
-        "inProgress": "Lancement d’un fil de projet",
-        "other": "Lancement d’un fil de projet",
-        "stopped": "Arrêt du lancement d’un fil de projet"
+        "completed": "Launched thread",
+        "declined": "Declined to launch thread",
+        "failed": "Failed to launch thread",
+        "inProgress": "Launching thread",
+        "other": "Launching thread",
+        "stopped": "Stopped launching thread"
       }
     ]
   ],
@@ -5651,7 +5651,7 @@
   "257edec5a125ff6e": "Erreur du fournisseur",
   "dd4c9171aa1932db": "Contexte transféré",
   "93518930036bf744": "Fil dupliqué",
-  "680804065f42e3a9": "Fil créé",
+  "9a8993669356aabd": "Launched thread",
   "4f09b3921e42091a": "Feedback for the KCode team",
   "fd895c390f33d87d": "Déplacer ce fil",
   "804788512db53b4b": ["Associer ", ["target"]],
@@ -5852,7 +5852,7 @@
   "97c5edf5963a188d": "Lister les serveurs MCP",
   "eb9a5eca00ab1289": "Configurer un serveur MCP",
   "8c543c73a3b7c3f5": "Retirer un serveur MCP",
-  "5d0073f8f89c6872": "Lancer un fil de projet",
+  "1f6e75766a2e9158": "Launch thread",
   "4409a4deca3eda41": "Lister les projets",
   "f9e808763f69d497": "Lire un projet",
   "ad8c5f05f0abd6e4": "Enregistrer un projet",
@@ -6170,7 +6170,6 @@
   "aa136a6a72e0aa8b": ["Nouvelles tentatives auprès du fournisseur arrêtées (", ["progress"], ")"],
   "e30ed48a0b98a0ca": ["Nouvelle tentative dans ", ["delay"], " ms."],
   "6a566abbb26c0730": ["Nouvelle tentative dans ", ["delay"], " s."],
-  "47f95f4de9ad6ad4": "Fil créé",
   "087a8b438583ce99": "Réflexion",
   "506b8c7398c3eba8": "Commande",
   "3e46100a6e6ab6cf": "Modification de fichier",
@@ -11256,14 +11255,14 @@
   "173bb3a942561a0e": "Nouvelle session",
   "e068ab7312d3a55a": "Transfert de contexte en attente",
   "50f167ba2a9765f4": "Transfert de contexte",
-  "37c5c772522019f5": [
-    "Fil créé · ",
+  "4054ff4058294691": [
+    "Launched thread · ",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "0832a03c4dc5eac4": "Fil créé",
+  "fef2fab5879b3598": "Launched thread",
   "34a2e814d1437969": "Micro bloqué",
   "fd863349018b1913": "Brouillon indisponible",
   "d5bb0dc2473a1317": "Enregistrement déjà en cours",

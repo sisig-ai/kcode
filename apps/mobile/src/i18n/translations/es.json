@@ -9621,17 +9621,17 @@
       }
     ]
   ],
-  "18b653ce619754d2": [
+  "934668f9a4b20117": [
     [
       "status",
       "select",
       {
-        "completed": "Abrió un hilo de proyecto",
-        "declined": "Se rechazó abrir un hilo de proyecto",
-        "failed": "No se pudo abrir un hilo de proyecto",
-        "inProgress": "Abriendo un hilo de proyecto",
-        "other": "Abriendo un hilo de proyecto",
-        "stopped": "Se dejó de abrir un hilo de proyecto"
+        "completed": "Launched thread",
+        "declined": "Declined to launch thread",
+        "failed": "Failed to launch thread",
+        "inProgress": "Launching thread",
+        "other": "Launching thread",
+        "stopped": "Stopped launching thread"
       }
     ]
   ],
@@ -9934,7 +9934,7 @@
   "257edec5a125ff6e": "Error del proveedor",
   "dd4c9171aa1932db": "Contexto traspasado",
   "93518930036bf744": "Hilo bifurcado",
-  "680804065f42e3a9": "Hilo creado",
+  "9a8993669356aabd": "Launched thread",
   "804788512db53b4b": ["Vincular ", ["target"]],
   "3731506899160dae": "Llamada a herramienta",
   "91fd96002f12aebc": "Plan actualizado",
@@ -10120,7 +10120,7 @@
   "97c5edf5963a188d": "Listar servidores MCP",
   "eb9a5eca00ab1289": "Configurar un servidor MCP",
   "8c543c73a3b7c3f5": "Quitar un servidor MCP",
-  "5d0073f8f89c6872": "Abrir un hilo de proyecto",
+  "1f6e75766a2e9158": "Launch thread",
   "4409a4deca3eda41": "Listar proyectos",
   "f9e808763f69d497": "Leer un proyecto",
   "ad8c5f05f0abd6e4": "Registrar un proyecto",

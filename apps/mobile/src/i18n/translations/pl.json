@@ -10362,17 +10362,17 @@
       }
     ]
   ],
-  "18b653ce619754d2": [
+  "934668f9a4b20117": [
     [
       "status",
       "select",
       {
-        "completed": "Uruchomiono wątek projektu",
-        "declined": "Odmówiono uruchomienia wątku projektu",
-        "failed": "Nie udało się uruchomić wątku projektu",
-        "inProgress": "Uruchamianie wątku projektu",
-        "other": "Uruchamianie wątku projektu",
-        "stopped": "Zatrzymano uruchamianie wątku projektu"
+        "completed": "Launched thread",
+        "declined": "Declined to launch thread",
+        "failed": "Failed to launch thread",
+        "inProgress": "Launching thread",
+        "other": "Launching thread",
+        "stopped": "Stopped launching thread"
       }
     ]
   ],
@@ -10691,7 +10691,7 @@
   "257edec5a125ff6e": "Błąd dostawcy",
   "dd4c9171aa1932db": "Kontekst przekazany",
   "93518930036bf744": "Wątek sforkowany",
-  "680804065f42e3a9": "Utworzono wątek",
+  "9a8993669356aabd": "Launched thread",
   "804788512db53b4b": ["Podłącz ", ["target"]],
   "3731506899160dae": "Wywołanie narzędzia",
   "91fd96002f12aebc": "Plan zaktualizowany",
@@ -10877,7 +10877,7 @@
   "97c5edf5963a188d": "Wyświetl serwery MCP",
   "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
   "8c543c73a3b7c3f5": "Usuń serwer MCP",
-  "5d0073f8f89c6872": "Uruchom wątek projektu",
+  "1f6e75766a2e9158": "Launch thread",
   "4409a4deca3eda41": "Wyświetl listę projektów",
   "f9e808763f69d497": "Przeczytaj projekt",
   "ad8c5f05f0abd6e4": "Zarejestruj projekt",

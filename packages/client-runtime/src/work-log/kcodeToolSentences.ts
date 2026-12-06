@@ -1791,18 +1791,18 @@ const KCODE_TOOL_SENTENCES: ReadonlyMap<string, KCodeToolSentence> = new Map<
     },
   ],
   [
-    "Launch\nLaunching\nLaunched\na project thread",
+    "Launch\nLaunching\nLaunched\nthread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Launching a project thread",
-            completed: "Launched a project thread",
-            failed: "Failed to launch a project thread",
-            declined: "Declined to launch a project thread",
-            stopped: "Stopped launching a project thread",
-            other: "Launching a project thread",
+            inProgress: "Launching thread",
+            completed: "Launched thread",
+            failed: "Failed to launch thread",
+            declined: "Declined to launch thread",
+            stopped: "Stopped launching thread",
+            other: "Launching thread",
           },
         )}`,
     },
