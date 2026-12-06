@@ -5,12 +5,16 @@ import {
   EventId,
   MAESTRO_PROJECT_ID,
   MessageId,
+  NodeId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -18,6 +22,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
+import { backgroundWorkHoldsCompletion } from "@kcode/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -66,6 +71,30 @@ const makeLayer = () => {
 const maestroChat = ThreadId.make("thread:maestro-chat");
 const worker = ThreadId.make("thread:worker");
 
+type WakeMessage =
+  | {
+      readonly delegatedCompletion: NonNullable<
+        OrchestrationV2ConversationMessage["delegatedCompletion"]
+      >;
+    }
+  | { readonly notification: NonNullable<OrchestrationV2ConversationMessage["notification"]> };
+
+const delegatedCompletionWake = (parentRunId: RunId): WakeMessage => ({
+  delegatedCompletion: {
+    parentRunId,
+    generation: 1,
+    taskIds: [NodeId.make("node:delegated-task")],
+  },
+});
+
+const notificationWake = (): WakeMessage => ({
+  notification: {
+    source: { kind: "background_task" },
+    outcome: "completed",
+    summary: "Background task finished",
+  },
+});
+
 const harness = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -113,6 +142,119 @@ const harness = Effect.gen(function* () {
       (run) => run.userMessageId === messageId,
     )!;
   });
+
+  /** Starts a turn the server wakes, as a finished background task does. */
+  const startWakeTurn = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    wake: WakeMessage,
+    messageId: MessageId = MessageId.make(next("message")),
+  ) {
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(next("send")),
+      threadId,
+      messageId,
+      text: "The background task finished.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+      ...wake,
+    });
+    return (yield* projections.getThreadRecords(threadId, ["runs"])).runs.find(
+      (run) => run.userMessageId === messageId,
+    )!;
+  });
+
+  /** Records an open delegated completion delivery, which a delegated wake must match. */
+  const openDelivery = Effect.fnUntraced(function* (run: OrchestrationV2Run, messageId: MessageId) {
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(next("event")),
+          type: "run.updated",
+          threadId: run.threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            ...run,
+            status: "completed",
+            startedAt: run.startedAt ?? now,
+            completedAt: now,
+            delegatedCompletion: {
+              disposition: "open",
+              nextGeneration: 2,
+              delivery: {
+                generation: 1,
+                messageId,
+                taskIds: [NodeId.make("node:delegated-task")],
+              },
+            },
+          },
+        },
+      ],
+    });
+  });
+
+  /** Seeds active background work, as a running subagent or delegated child does. */
+  const hold = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const payload = {
+      id: TurnItemId.make(next("item")),
+      threadId: run.threadId,
+      runId: run.id,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "subagent",
+      subagentId: NodeId.make(next("subagent")),
+      origin: "provider_native",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: instanceId,
+      childThreadId: null,
+      prompt: "Review the change",
+      result: null,
+    } satisfies Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(next("event")),
+          type: "turn-item.updated",
+          threadId: run.threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload,
+        },
+      ],
+    });
+    return payload;
+  });
+
+  const release = Effect.fnUntraced(function* (
+    item: Extract<OrchestrationV2TurnItem, { type: "subagent" }>,
+  ) {
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(next("event")),
+          type: "turn-item.updated",
+          threadId: item.threadId,
+          ...(item.runId === null ? {} : { runId: item.runId }),
+          occurredAt: now,
+          payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
+        },
+      ],
+    });
+  });
+
+  const shell = (threadId: ThreadId) => projections.getThreadShell(threadId);
 
   const answer = (run: OrchestrationV2Run, text: string) =>
     eventSink.write({
@@ -265,6 +407,11 @@ const harness = Effect.gen(function* () {
     reports,
     createThread,
     startTurn,
+    startWakeTurn,
+    openDelivery,
+    hold,
+    release,
+    shell,
     answer,
     endTurn,
     request,
@@ -426,4 +573,134 @@ it.effect("lets the thread agent message Maestro only while the turn is Maestro'
     assert.include(sent[0]!.text, "Message from thread [Fix the login bug]");
     assert.include(sent[0]!.text, "Half done");
   }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("holds the finished report while background work keeps the thread alive", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createThread(worker);
+    const run = yield* t.startTurn(worker, maestroChat);
+    yield* t.hold(run);
+    yield* t.answer(run, "Started the review.");
+    yield* t.endTurn(run);
+
+    const pending = (yield* t.shell(worker))!.pendingBackgroundTasks ?? [];
+    assert.isTrue(backgroundWorkHoldsCompletion(pending));
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+    assert.equal((yield* t.messagingRows(worker)).length, 0);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([{ wake: "delegatedCompletion" }, { wake: "notification" }] as const)(
+  "reports once when a $wake wake finishes a thread Maestro only messaged",
+  ({ wake }) =>
+    Effect.gen(function* () {
+      const t = yield* harness;
+      yield* t.createThread(worker);
+      const first = yield* t.startTurn(worker, maestroChat);
+      const held = yield* t.hold(first);
+      yield* t.endTurn(first);
+      assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+
+      yield* t.release(held);
+      const messageId = MessageId.make("message:wake:delegated");
+      if (wake === "delegatedCompletion") yield* t.openDelivery(first, messageId);
+      const continuation = yield* t.startWakeTurn(
+        worker,
+        wake === "delegatedCompletion" ? delegatedCompletionWake(first.id) : notificationWake(),
+        messageId,
+      );
+      assert.isTrue(yield* t.reports.reportsToMaestro(worker));
+      yield* t.answer(continuation, "The review found nothing.");
+      yield* t.endTurn(continuation);
+
+      assert.deepEqual((yield* t.shell(worker))!.pendingBackgroundTasks, []);
+      const sent = yield* t.reportsIn(maestroChat);
+      assert.equal(sent.length, 1);
+      assert.include(sent[0]!.text, "finished.");
+      assert.include(sent[0]!.text, "The review found nothing.");
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("reports one finished turn across several waiting cycles", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createThread(worker);
+    const first = yield* t.startTurn(worker, maestroChat);
+    const firstHold = yield* t.hold(first);
+    yield* t.endTurn(first);
+    const firstMessageId = MessageId.make("message:wake:first");
+    yield* t.openDelivery(first, firstMessageId);
+
+    const second = yield* t.startWakeTurn(
+      worker,
+      delegatedCompletionWake(first.id),
+      firstMessageId,
+    );
+    const secondHold = yield* t.hold(second);
+    yield* t.endTurn(second);
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+
+    yield* t.release(firstHold);
+    yield* t.release(secondHold);
+    const secondMessageId = MessageId.make("message:wake:second");
+    yield* t.openDelivery(second, secondMessageId);
+    const third = yield* t.startWakeTurn(
+      worker,
+      delegatedCompletionWake(second.id),
+      secondMessageId,
+    );
+    yield* t.answer(third, "Everything is shipped.");
+    yield* t.endTurn(third);
+
+    const sent = yield* t.reportsIn(maestroChat);
+    assert.equal(sent.length, 1);
+    assert.include(sent[0]!.text, "finished.");
+    assert.include(sent[0]!.text, "Everything is shipped.");
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([
+  { status: "failed", text: "blocked. The run failed" },
+  { status: "interrupted", text: "blocked. The run was interrupted" },
+] as const)(
+  "reports a $status wake turn as blocked while background work is pending",
+  ({ status, text }) =>
+    Effect.gen(function* () {
+      const t = yield* harness;
+      yield* t.createThread(worker);
+      const first = yield* t.startTurn(worker, maestroChat);
+      yield* t.hold(first);
+      yield* t.endTurn(first);
+      const continuation = yield* t.startWakeTurn(worker, notificationWake());
+      yield* t.endTurn(continuation, status);
+
+      const sent = yield* t.reportsIn(maestroChat);
+      assert.equal(sent.length, 1);
+      assert.include(sent[0]!.text, text);
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([
+  { kind: "user_input", text: "asked a question", detail: "Which database do I use?" },
+  { kind: "command", text: "waits for an approval", detail: "Run rm -rf build" },
+] as const)(
+  "reports a pending $kind request on a wake turn while background work is pending",
+  ({ kind, text, detail }) =>
+    Effect.gen(function* () {
+      const t = yield* harness;
+      yield* t.createThread(worker);
+      const first = yield* t.startTurn(worker, maestroChat);
+      yield* t.hold(first);
+      yield* t.endTurn(first);
+      const continuation = yield* t.startWakeTurn(worker, notificationWake());
+      const pending = yield* t.request(continuation, kind);
+      yield* t.reports.handle(pending);
+
+      const sent = yield* t.reportsIn(maestroChat);
+      assert.equal(sent.length, 1);
+      assert.include(sent[0]!.text, text);
+      assert.include(sent[0]!.text, detail);
+      assert.include(sent[0]!.text, `requestId ${pending.payload.id}`);
+    }).pipe(Effect.provide(makeLayer())),
 );

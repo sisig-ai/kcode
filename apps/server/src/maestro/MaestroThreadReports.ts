@@ -18,6 +18,7 @@ import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
 import * as KeyedLock from "@kcode/shared/KeyedLock";
 import { KCODE_MAESTRO_SEND_TOOL } from "@kcode/shared/kcodeMcpToolPresentation";
+import { backgroundWorkHoldsCompletion } from "@kcode/shared/orchestrationV2PendingBackgroundWork";
 import { formatThreadLink } from "@kcode/shared/threadLinks";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -98,13 +99,48 @@ const make = Effect.gen(function* () {
     return current;
   });
 
+  const previousRunOf = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const { runs } = yield* projections.getThreadRecords(run.threadId, ["runs"]);
+    return runs
+      .filter(
+        (candidate) =>
+          candidate.status !== "queued" &&
+          candidate.status !== "rolled_back" &&
+          candidate.ordinal < run.ordinal,
+      )
+      .reduce<OrchestrationV2Run | undefined>(
+        (latest, candidate) =>
+          latest === undefined || candidate.ordinal > latest.ordinal ? candidate : latest,
+        undefined,
+      );
+  });
+
+  // A wake turn starts from a message the server sent, so it belongs to the turn it continues.
+  const ownershipStartOf = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    let current = yield* turnStartOf(run);
+    for (let hops = 0; hops < 20; hops += 1) {
+      const started = yield* maestroSenderOf(current);
+      if (
+        started.message === undefined ||
+        (started.message.delegatedCompletion === undefined &&
+          started.message.notification === undefined)
+      ) {
+        return started;
+      }
+      const previous = yield* previousRunOf(current);
+      if (previous === undefined) return started;
+      current = yield* turnStartOf(previous);
+    }
+    return yield* maestroSenderOf(current);
+  });
+
   /** The Maestro chat that owns this run's turn, by the two ownership rules. */
   const ownerOf = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
     run: OrchestrationV2Run,
   ) {
     if (thread.projectId === MAESTRO_PROJECT_ID) return null;
-    const started = yield* maestroSenderOf(yield* turnStartOf(run));
+    const started = yield* ownershipStartOf(run);
     if (started.message !== undefined && idleCompactionOf(started.message) !== undefined) {
       return null;
     }
@@ -257,6 +293,12 @@ const make = Effect.gen(function* () {
     if (yield* engine.restartContinuationPending(run)) return;
     const thread = yield* projections.getThreadShell(run.threadId);
     if (thread === null || thread.projectId === MAESTRO_PROJECT_ID) return;
+    if (
+      status === "completed" &&
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+    ) {
+      return;
+    }
     const answer = yield* lastAssistantText(run);
     yield* report({
       thread,
