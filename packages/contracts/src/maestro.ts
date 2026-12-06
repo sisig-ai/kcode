@@ -25,8 +25,12 @@ export const MAESTRO_RUNTIME_MODE = "full-access" as const;
 export const MAESTRO_AGENT_ROLE = "maestro" as const;
 
 /** `agentRole` shared by runtime policy and adapters. */
-export const AgentRole = Schema.Literals(["maestro"]);
+export const AgentRole = Schema.Literals(["maestro", "suite"]);
 export type AgentRole = typeof AgentRole.Type;
+
+/** A chat-only thread that coordinates other threads: Maestro, or one Suite agent. */
+export const isCoordinatorRole = (role: AgentRole | null | undefined): boolean =>
+  role === MAESTRO_AGENT_ROLE || role === "suite";
 
 export const MaestroEnsureInput = Schema.Struct({
   /** Only used when the server has to create a conversation. */

@@ -566,6 +566,12 @@ export function applyServerSettingsPatch(
     ...(patch.maestroLaunchModelSelection !== undefined
       ? { maestroLaunchModelSelection: patch.maestroLaunchModelSelection }
       : {}),
+    ...(patch.suiteModelSelection !== undefined
+      ? { suiteModelSelection: patch.suiteModelSelection }
+      : {}),
+    ...(patch.suiteLaunchModelSelection !== undefined
+      ? { suiteLaunchModelSelection: patch.suiteLaunchModelSelection }
+      : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),

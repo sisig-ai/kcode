@@ -50,6 +50,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Read a KCode thread", msg("Read a KCode thread")],
   ["Message a KCode thread", msg("Message a KCode thread")],
   ["Message Maestro", msg("Message Maestro")],
+  ["Message the Suite agent", msg("Message the Suite agent")],
   ["Wait for a KCode thread", msg("Wait for a KCode thread")],
   ["Stop a workflow", msg("Stop a workflow")],
   ["Update background waits", msg("Update background waits")],

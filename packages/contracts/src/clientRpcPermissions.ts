@@ -60,6 +60,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   // Forgetting a fact changes what Maestro remembers, as running it does.
   [WS_METHODS.maestroForgetMemory]: AuthOrchestrationOperateScope,
+  // A Suite is a running coordinator and its record, so changing it is running it.
+  [WS_METHODS.suitesCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesRemoveThread]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesWriteArtifact]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesDeleteArtifact]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesForgetMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,

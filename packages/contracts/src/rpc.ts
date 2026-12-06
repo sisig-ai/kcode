@@ -32,6 +32,23 @@ import {
   MaestroMemoryListResult,
 } from "./maestro.ts";
 import {
+  Suite,
+  SuiteArtifact,
+  SuiteCreateInput,
+  SuiteDeleteArtifactInput,
+  SuiteDeleteArtifactResult,
+  SuiteError,
+  SuiteForgetMemoryInput,
+  SuiteForgetMemoryResult,
+  SuiteListMemoriesInput,
+  SuiteListMemoriesResult,
+  SuiteReadArtifactInput,
+  SuiteRemoveThreadInput,
+  SuiteUpdateInput,
+  SuiteWriteArtifactInput,
+  SuitesSnapshot,
+} from "./suite.ts";
+import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -565,6 +582,15 @@ export const WS_METHODS = {
   maestroEnsure: "maestro.ensure",
   maestroListMemories: "maestro.listMemories",
   maestroForgetMemory: "maestro.forgetMemory",
+  suitesSubscribe: "suites.subscribe",
+  suitesCreate: "suites.create",
+  suitesUpdate: "suites.update",
+  suitesRemoveThread: "suites.removeThread",
+  suitesReadArtifact: "suites.readArtifact",
+  suitesWriteArtifact: "suites.writeArtifact",
+  suitesDeleteArtifact: "suites.deleteArtifact",
+  suitesListMemories: "suites.listMemories",
+  suitesForgetMemory: "suites.forgetMemory",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -1810,6 +1836,61 @@ const WsMaestroForgetMemoryRpc = Rpc.make(WS_METHODS.maestroForgetMemory, {
   error: Schema.Union([MaestroMemoryError, EnvironmentAuthorizationError]),
 });
 
+const WsSuitesSubscribeRpc = Rpc.make(WS_METHODS.suitesSubscribe, {
+  payload: Schema.Struct({}),
+  success: SuitesSnapshot,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsSuitesCreateRpc = Rpc.make(WS_METHODS.suitesCreate, {
+  payload: SuiteCreateInput,
+  success: Suite,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesUpdateRpc = Rpc.make(WS_METHODS.suitesUpdate, {
+  payload: SuiteUpdateInput,
+  success: Suite,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesRemoveThreadRpc = Rpc.make(WS_METHODS.suitesRemoveThread, {
+  payload: SuiteRemoveThreadInput,
+  success: Suite,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesReadArtifactRpc = Rpc.make(WS_METHODS.suitesReadArtifact, {
+  payload: SuiteReadArtifactInput,
+  success: SuiteArtifact,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWriteArtifactRpc = Rpc.make(WS_METHODS.suitesWriteArtifact, {
+  payload: SuiteWriteArtifactInput,
+  success: SuiteArtifact,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesDeleteArtifactRpc = Rpc.make(WS_METHODS.suitesDeleteArtifact, {
+  payload: SuiteDeleteArtifactInput,
+  success: SuiteDeleteArtifactResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesListMemoriesRpc = Rpc.make(WS_METHODS.suitesListMemories, {
+  payload: SuiteListMemoriesInput,
+  success: SuiteListMemoriesResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesForgetMemoryRpc = Rpc.make(WS_METHODS.suitesForgetMemory, {
+  payload: SuiteForgetMemoryInput,
+  success: SuiteForgetMemoryResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2708,6 +2789,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsMaestroEnsureRpc,
   WsMaestroListMemoriesRpc,
   WsMaestroForgetMemoryRpc,
+  WsSuitesSubscribeRpc,
+  WsSuitesCreateRpc,
+  WsSuitesUpdateRpc,
+  WsSuitesRemoveThreadRpc,
+  WsSuitesReadArtifactRpc,
+  WsSuitesWriteArtifactRpc,
+  WsSuitesDeleteArtifactRpc,
+  WsSuitesListMemoriesRpc,
+  WsSuitesForgetMemoryRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,

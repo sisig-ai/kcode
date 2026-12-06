@@ -134,6 +134,9 @@ const PULL_REQUEST_SEARCH = tool(
 /** The agent's tool, and the row the server writes when it reports a thread to Maestro itself. */
 export const KCODE_MAESTRO_SEND_TOOL = "kcode_maestro_send";
 
+/** The agent's tool, and the row the server writes when it reports a thread to its Suite. */
+export const KCODE_SUITE_SEND_TOOL = "kcode_suite_send";
+
 const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
@@ -251,6 +254,10 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
   kcode_thread_read: tool(["Read", "Reading", "Read", "a KCode thread"], "thread-read"),
   kcode_thread_send: tool(["Message", "Messaging", "Messaged", "a KCode thread"], "thread-send"),
   [KCODE_MAESTRO_SEND_TOOL]: tool(["Message", "Messaging", "Messaged", "Maestro"], "thread-send"),
+  [KCODE_SUITE_SEND_TOOL]: tool(
+    ["Message", "Messaging", "Messaged", "the Suite agent"],
+    "thread-send",
+  ),
   kcode_thread_wait: tool(["Wait", "Waiting", "Waited", "for a KCode thread"], "thread-wait"),
   kcode_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
@@ -591,6 +598,10 @@ export function resolveKCodeMcpToolDefinition(
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
   if (name === "kcode_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
+  if (name === KCODE_SUITE_SEND_TOOL) {
+    const suite = fields?.suite;
+    if (typeof suite === "string" && suite.trim() !== "") return suiteSendTo(suite.trim());
+  }
   const action = fields?.action;
   const actionTool = typeof action === "string" ? ACTION_TOOLS[name]?.(action) : undefined;
   return actionTool !== undefined && Object.hasOwn(KCODE_MCP_TOOLS, actionTool)
@@ -617,6 +628,18 @@ export function resolveKCodeMcpSummaryAction(
   const summarize = ACTION_SUMMARIES[resolveKCodeMcpToolName(toolName!) ?? ""];
   const fields = asSummaryInput(input);
   return (fields && summarize?.(fields)) ?? definition.summaryAction;
+}
+
+/** A Suite report row names the Suite it went to; a title is data, so it is only cached. */
+const suiteSendDefinitions = new Map<string, KCodeMcpToolDefinition>();
+
+function suiteSendTo(title: string): KCodeMcpToolDefinition {
+  const cached = suiteSendDefinitions.get(title);
+  if (cached !== undefined) return cached;
+  if (suiteSendDefinitions.size >= TOOL_NAME_CACHE_LIMIT) suiteSendDefinitions.clear();
+  const definition = tool(["Message", "Messaging", "Messaged", title], "thread-send");
+  suiteSendDefinitions.set(title, definition);
+  return definition;
 }
 
 export function resolveKCodeMcpToolPresentation(
