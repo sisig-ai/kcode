@@ -56,10 +56,6 @@ const BINARY_EXT =
 
 const excluded = (p) => NEVER_TOUCH.some((re) => re.test(p));
 
-// ---------------------------------------------------------------------------
-// Text replacements, applied in order. Order is load-bearing.
-// ---------------------------------------------------------------------------
-
 // Literal strings that must survive the rebrand untouched.
 const PROTECT = [
   "https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json",
@@ -210,10 +206,6 @@ function rebrandText(text) {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// File list
-// ---------------------------------------------------------------------------
-
 const lsFiles = NodeChildProcess.execFileSync("git", ["ls-files", "-z"], {
   cwd: repoRoot,
   maxBuffer: 1 << 28,
@@ -249,10 +241,6 @@ for (const file of lsFiles) {
   textFiles.push(file);
 }
 
-// ---------------------------------------------------------------------------
-// Text pass
-// ---------------------------------------------------------------------------
-
 let changedFiles = 0;
 for (const file of textFiles) {
   const full = NodePath.join(repoRoot, file);
@@ -263,10 +251,6 @@ for (const file of textFiles) {
     changedFiles++;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Path renames (git mv), applying the same rules to the path
-// ---------------------------------------------------------------------------
 
 const renames = [];
 for (const file of renameCandidates) {

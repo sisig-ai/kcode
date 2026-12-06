@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -22,20 +23,12 @@ const FAB_EDGE_INSET = 12;
 /** Sits below the native (iOS) / app (Android) header so it never covers a header button. */
 const HEADER_CLEARANCE = Platform.OS === "ios" ? IOS_NAV_BAR_HEIGHT : APP_BAR_HEIGHT;
 
-/**
- * Always-present Maestro entry point.
- *
- * Mounted in App.tsx beside the other app-level hosts, so it floats above the
- * navigator on the main workspace screens (Home, threads) and disappears while
- * the Maestro sheet itself is presented.
- *
- * maestro: this is the mobile analogue of the web `MaestroDock` pill; both open
- * the same durable Maestro thread.
- */
+/** Always-present Maestro entry point, hidden while the Maestro sheet is open. */
 export function MaestroHost(props: {
   readonly requestedEnvironmentId: EnvironmentId | null;
   readonly onOpen: (environmentId: EnvironmentId) => void;
 }) {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const { environments } = useWorkspaceState();
   const sheetVisible = useAtomValue(maestroSheetVisibleAtom);
@@ -65,10 +58,10 @@ export function MaestroHost(props: {
         accessibilityRole="button"
         accessibilityLabel={
           badge.kind === "blocked"
-            ? `Open Maestro (${badge.blockedCount} awaiting you)`
+            ? gt`Open Maestro (${{ blockedCount: badge.blockedCount }} awaiting you)`
             : badge.kind === "running"
-              ? `Open Maestro (${badge.activeCount} running)`
-              : "Open Maestro"
+              ? gt`Open Maestro (${{ activeCount: badge.activeCount }} running)`
+              : gt`Open Maestro`
         }
         hitSlop={8}
         onPress={() => {

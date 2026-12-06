@@ -6,8 +6,9 @@ import {
   type ScopedThreadRef,
 } from "@kcode/contracts";
 import { scopedThreadKey } from "@kcode/client-runtime/environment";
-import { T } from "gt-react";
+import { T, msg } from "gt-react";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { m } from "~/i18n/messages";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { threadEnvironment } from "~/state/threads";
 import { useThreadShell, useThreadShellsForProjectRefs } from "~/state/entities";
@@ -15,8 +16,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth } from "~/hooks/useResizableWidth";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { useMaestroStore } from "~/maestroStore";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-
+import { useEffect, useRef, useState } from "react";
 import ChatView from "../ChatView";
 import { toastManager } from "../ui/toast";
 import { MaestroEmptyState } from "./MaestroEmptyState";
@@ -45,12 +45,8 @@ function reportMaestroFailure(title: string) {
 }
 
 /**
- * The expanded Maestro panel.
- *
- * It is chrome plus a real ChatView: the panel resolves the environment's
- * Maestro conversation with `ensureMaestro`, keeps it subscribed, and renders
- * the ordinary chat surface in `presentation="panel"` so nothing about
- * streaming, approvals, attachments or queued messages is reinvented here.
+ * The expanded Maestro panel: chrome plus the ordinary ChatView, subscribed to
+ * the environment's durable Maestro conversation.
  */
 export function MaestroPanel({
   environmentId,
@@ -91,6 +87,7 @@ export function MaestroPanel({
   // so re-asking on every render would be noise, and re-asking after a history
   // pick would yank the conversation back to the newest one.
   const ensureKey = `${environmentId}:${ensureAttempt}`;
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- keeps the durable Maestro thread in step with the mounted panel
   useEffect(() => {
     if (threadRef !== null) return;
     if (ensuredForEnvironmentRef.current === ensureKey) return;
@@ -113,24 +110,17 @@ export function MaestroPanel({
     };
   }, [ensureKey, ensureMaestro, environmentId, setThreadRef, threadRef]);
 
-  const projectRefs = useMemo(
-    () => [{ environmentId, projectId: MAESTRO_PROJECT_ID }],
-    [environmentId],
-  );
+  const projectRefs = [{ environmentId, projectId: MAESTRO_PROJECT_ID }];
   const conversationShells = useThreadShellsForProjectRefs(projectRefs);
-  const conversations = useMemo<ReadonlyArray<MaestroConversationEntry>>(
-    () =>
-      [...conversationShells]
-        .filter((shell) => shell.archivedAt === null)
-        .sort((left, right) => (left.updatedAt < right.updatedAt ? 1 : -1))
-        .map((shell) => ({
-          threadId: shell.id,
-          title: shell.title,
-          updatedAt: shell.updatedAt,
-          running: shell.latestRun?.status === "running",
-        })),
-    [conversationShells],
-  );
+  const conversations: ReadonlyArray<MaestroConversationEntry> = [...conversationShells]
+    .filter((shell) => shell.archivedAt === null)
+    .sort((left, right) => (left.updatedAt < right.updatedAt ? 1 : -1))
+    .map((shell) => ({
+      threadId: shell.id,
+      title: shell.title,
+      updatedAt: shell.updatedAt,
+      running: shell.latestRun?.status === "running",
+    }));
 
   const thread = useThreadShell(threadRef);
   const running =
@@ -138,40 +128,37 @@ export function MaestroPanel({
   const hasMessages = (thread?.itemCount ?? 0) > 0;
   const threadModelSelection = thread?.modelSelection ?? null;
 
-  const sendToMaestro = useCallback(
-    async (text: string) => {
-      if (threadRef === null) return;
-      const trimmed = text.trim();
-      if (trimmed.length === 0) return;
-      const result = await startTurn({
-        environmentId: threadRef.environmentId,
-        input: {
-          threadId: threadRef.threadId,
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: trimmed,
-            attachments: [],
-          },
-          runtimeMode: thread?.runtimeMode ?? MAESTRO_RUNTIME_MODE,
-          interactionMode: "default",
-          createdAt: new Date().toISOString(),
+  const sendToMaestro = async (text: string) => {
+    if (threadRef === null) return;
+    const trimmed = text.trim();
+    if (trimmed.length === 0) return;
+    const result = await startTurn({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: trimmed,
+          attachments: [],
         },
-      });
-      if (result._tag === "Failure") {
-        reportMaestroFailure("Maestro could not start that turn");
-      }
-    },
-    [startTurn, thread?.runtimeMode, threadRef],
-  );
+        runtimeMode: thread?.runtimeMode ?? MAESTRO_RUNTIME_MODE,
+        interactionMode: "default",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    if (result._tag === "Failure") {
+      reportMaestroFailure(m(msg("Maestro could not start that turn")));
+    }
+  };
 
-  const startNewConversation = useCallback(async () => {
+  const startNewConversation = async () => {
     const base = threadModelSelection ?? defaultSelection;
     if (base === null) {
       toastManager.add({
         type: "warning",
-        title: "No provider available",
-        description: "Connect a provider before starting a Maestro conversation.",
+        title: m(msg("No provider available")),
+        description: m(msg("Connect a provider before starting a Maestro conversation.")),
       });
       return;
     }
@@ -191,19 +178,21 @@ export function MaestroPanel({
       },
     });
     if (result._tag === "Failure") {
-      reportMaestroFailure("Could not start a new Maestro conversation");
+      reportMaestroFailure(m(msg("Could not start a new Maestro conversation")));
       return;
     }
     setThreadRef({ environmentId, threadId });
-  }, [createThread, defaultSelection, environmentId, setThreadRef, threadModelSelection]);
+  };
 
   const conversation = (() => {
     if (ensureFailed) {
       return (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-          <p className="text-sm text-foreground">Maestro could not start</p>
+          <p className="text-sm text-foreground">
+            <T>Maestro could not start</T>
+          </p>
           <p className="text-muted-foreground text-xs">
-            The environment did not answer. Retry once it reconnects.
+            <T>The environment did not answer. Retry once it reconnects.</T>
           </p>
           <button
             type="button"

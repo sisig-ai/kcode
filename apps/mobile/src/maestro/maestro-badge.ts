@@ -32,12 +32,8 @@ const isBlockedShell = (thread: EnvironmentThreadShell): boolean =>
   thread.hasPendingApprovals || thread.hasPendingUserInput;
 
 /**
- * Maestro orchestrates other threads, so its badge reports the whole
- * environment's activity rather than only its own conversation.
- *
- * v1 has no parent/child thread link, so "children" means "any thread running
- * or blocked on this device's environments". TODO(maestro): narrow to spawned
- * children once the server records that relation.
+ * Maestro's badge reports the whole environment's activity. v1 has no parent
+ * link, so "children" means any thread running or blocked on this device.
  */
 export function deriveMaestroBadge(input: MaestroBadgeInput): MaestroBadge {
   const seen = new Set<string>();

@@ -1,17 +1,8 @@
 import type { ColorValue } from "react-native";
+import { useGT } from "gt-react-native";
 import Svg, { Path, Rect } from "react-native-svg";
 
-/**
- * Maestro monogram: the KCode K carrying a conductor's baton slash.
- *
- * Brand-exact colors on purpose — this is an identity mark, not theme surface,
- * so it must read the same in light, dark, and every custom theme. The badge
- * body is near-black and the baton is KCode lime (#A3E635); the K itself is
- * near-white so the slash stays legible at FAB size.
- *
- * maestro: keep in sync with the web mark when the shared asset lands
- * (spec's scripts/generate-maestro-icon.py + apps/web/src/assets/maestro-monogram.svg).
- */
+/** Maestro monogram: the KCode K with a conductor's baton, in brand-exact colors. */
 export const MAESTRO_BADGE_COLOR = "#0A0A0A";
 export const MAESTRO_MONOGRAM_COLOR = "#FAFAFA";
 export const MAESTRO_BATON_COLOR = "#A3E635";
@@ -23,10 +14,11 @@ export function MaestroMonogram(props: {
   readonly batonColor?: ColorValue;
   readonly badgeColor?: ColorValue;
 }) {
+  const gt = useGT();
   const size = props.size;
   return (
     <Svg
-      accessibilityLabel="Maestro"
+      accessibilityLabel={gt`Maestro`}
       width={size}
       height={size}
       viewBox="0 0 44 44"

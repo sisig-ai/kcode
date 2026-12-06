@@ -18,15 +18,7 @@ export interface MaestroConversation {
 
 const EMPTY_CONVERSATIONS: Record<string, MaestroConversation> = {};
 
-/**
- * Per-environment anchor for the open Maestro conversation. In-memory only:
- * `ensureMaestro` is idempotent, so a cold start recovers the latest
- * conversation from the environment itself. Persisting this would risk pinning
- * a conversation the user archived on another client.
- *
- * TODO(maestro): move to the preferences store once Maestro panel state
- * (detent, last conversation) is worth syncing separately from the server.
- */
+/** Per-environment anchor; in-memory only because `ensureMaestro` is idempotent. */
 export const maestroConversationsAtom = Atom.make(EMPTY_CONVERSATIONS).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:maestro:conversations"),

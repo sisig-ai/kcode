@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@kcode/contracts";
+import { T, useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,15 +37,12 @@ function firstParam(value: string | string[] | undefined): string | null {
 }
 
 /**
- * Maestro's mobile panel: a form sheet over the workspace that presents the
- * Maestro conversation with the ordinary thread feed + composer.
- *
- * The conversation is a normal thread in the reserved Maestro project; this
- * route only anchors which environment's Maestro the user opened and keeps the
- * `orchestration.ensureMaestro` result for "new conversation" switches.
+ * Maestro's mobile panel: a sheet over the workspace that presents the Maestro
+ * conversation with the ordinary thread feed and composer.
  */
 export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) {
   const navigation = useNavigation();
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const { environments } = useWorkspaceState();
   const conversations = useAtomValue(maestroConversationsAtom);
@@ -71,9 +69,7 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
     }, []),
   );
 
-  // Open the environment's Maestro conversation: reuse the anchor while its
-  // thread is still in the shell index, otherwise re-run ensureMaestro (the
-  // conversation was archived/deleted elsewhere, or this is the first open).
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- opens the durable Maestro thread while the sheet is mounted
   useEffect(() => {
     if (environmentId === null) return;
     if (conversation !== null && conversationShell !== null) return;
@@ -88,7 +84,9 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
         setPending(false);
         if (result === null) {
           ensuredEnvironmentRef.current = null;
-          setError("Maestro isn't available on this environment. Update the machine's KCode app.");
+          setError(
+            gt`Maestro isn't available on this environment. Update the machine's KCode app.`,
+          );
           return;
         }
         setMaestroConversation(result);
@@ -97,13 +95,13 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
         if (cancelled) return;
         ensuredEnvironmentRef.current = null;
         setPending(false);
-        setError(cause instanceof Error ? cause.message : "Could not open Maestro.");
+        setError(cause instanceof Error ? cause.message : gt`Could not open Maestro.`);
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [conversation, conversationShell, ensureMaestro, environmentId]);
+  }, [conversation, conversationShell, ensureMaestro, environmentId, gt]);
 
   const environmentLabel = useMemo(
     () =>
@@ -120,8 +118,8 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
     const modelSelection = resolveMaestroModelSelection({ serverConfig, current: null });
     if (modelSelection === null) {
       Alert.alert(
-        "No model available",
-        "Set up a provider on this environment, then start a new conversation.",
+        gt`No model available`,
+        gt`Set up a provider on this environment, then start a new conversation.`,
       );
       return;
     }
@@ -131,21 +129,24 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
       modelSelection,
     }).then((result) => {
       if (result === null) {
-        Alert.alert("Could not start a conversation", "Try again once the environment is online.");
+        Alert.alert(
+          gt`Could not start a conversation`,
+          gt`Try again once the environment is online.`,
+        );
         return;
       }
       setMaestroConversation(result);
     });
-  }, [conversation, environmentId, serverConfig, startConversation]);
+  }, [conversation, environmentId, gt, serverConfig, startConversation]);
 
   const body = (() => {
     if (environmentId === null) {
       return (
         <View className="flex-1 justify-center px-6">
           <EmptyState
-            title="No environment connected"
-            detail="Connect a machine to talk to its Maestro."
-            actionLabel="Manage environments"
+            title={gt`No environment connected`}
+            detail={gt`Connect a machine to talk to its Maestro.`}
+            actionLabel={gt`Manage environments`}
             onAction={() => openSettings(navigation, "SettingsEnvironments")}
           />
         </View>
@@ -155,9 +156,9 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
       return (
         <View className="flex-1 justify-center px-6">
           <EmptyState
-            title="Maestro unavailable"
+            title={gt`Maestro unavailable`}
             detail={error}
-            actionLabel="Close"
+            actionLabel={gt`Close`}
             onAction={() => navigation.goBack()}
           />
         </View>
@@ -168,7 +169,7 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
         <View className="flex-1 items-center justify-center gap-3">
           <ActivityIndicator />
           <Text className="text-sm text-foreground-muted">
-            {pending ? "Waking Maestro…" : "Opening Maestro…"}
+            {pending ? <T>Waking Maestro…</T> : <T>Opening Maestro…</T>}
           </Text>
         </View>
       );
@@ -193,14 +194,16 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
       <View className="flex-row items-center gap-3 px-4 pb-3">
         <MaestroMonogram size={30} />
         <View className="min-w-0 flex-1">
-          <Text className="font-kcode-bold text-base text-foreground">Maestro</Text>
+          <Text className="font-kcode-bold text-base text-foreground">
+            <T>Maestro</T>
+          </Text>
           <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
-            {[environmentLabel, modelLabel].filter(Boolean).join(" · ") || "Your orchestrator"}
+            {[environmentLabel, modelLabel].filter(Boolean).join(" · ") || <T>Your orchestrator</T>}
           </Text>
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="New Maestro conversation"
+          accessibilityLabel={gt`New Maestro conversation`}
           accessibilityState={{ disabled: conversation === null }}
           disabled={conversation === null}
           hitSlop={8}
@@ -216,7 +219,7 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Close Maestro"
+          accessibilityLabel={gt`Close Maestro`}
           hitSlop={8}
           className="h-9 w-9 items-center justify-center rounded-full active:opacity-60"
           onPress={() => navigation.goBack()}

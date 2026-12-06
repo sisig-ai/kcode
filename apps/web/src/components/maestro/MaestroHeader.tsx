@@ -5,7 +5,8 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@kcode/contracts";
-import { memo, useCallback, useMemo } from "react";
+import { useGT, T } from "gt-react";
+import { memo } from "react";
 import { ChevronDownIcon, ClockIcon, PlusIcon, SearchIcon, SquarePenIcon } from "lucide-react";
 
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -79,7 +80,7 @@ const MaestroModelPicker = memo(function MaestroModelPicker({
     ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
     : null;
 
-  const selection = useMemo<ModelSelection | null>(() => {
+  const selection: ModelSelection | null = (() => {
     const candidate = draftSelection ?? threadModelSelection ?? defaultSelection;
     if (!candidate) return null;
     const resolvedModel =
@@ -90,26 +91,17 @@ const MaestroModelPicker = memo(function MaestroModelPicker({
         candidate.model,
       ) ?? candidate.model;
     return createModelSelection(candidate.instanceId, resolvedModel, candidate.options);
-  }, [draftSelection, defaultSelection, providers, settings, threadModelSelection]);
+  })();
 
   const activeEntry = entries.find((entry) => entry.instanceId === selection?.instanceId) ?? null;
 
-  const onInstanceModelChange = useCallback(
-    (instanceId: ProviderInstanceId, model: string) => {
-      const resolvedModel =
-        resolveAppModelSelectionForInstance(instanceId, settings, providers, model) ?? model;
-      const next = createModelSelection(instanceId, resolvedModel);
-      setComposerDraftModelSelection(threadRef, next, { explicit: true });
-      setStickyComposerModelSelection(next);
-    },
-    [
-      providers,
-      setComposerDraftModelSelection,
-      setStickyComposerModelSelection,
-      settings,
-      threadRef,
-    ],
-  );
+  const onInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
+    const resolvedModel =
+      resolveAppModelSelectionForInstance(instanceId, settings, providers, model) ?? model;
+    const next = createModelSelection(instanceId, resolvedModel);
+    setComposerDraftModelSelection(threadRef, next, { explicit: true });
+    setStickyComposerModelSelection(next);
+  };
 
   if (!selection || !activeEntry) return null;
 
@@ -145,13 +137,14 @@ export const MaestroHeader = memo(function MaestroHeader({
   onCollapse,
   onHide,
 }: MaestroHeaderProps) {
+  const gt = useGT();
   const environmentLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
-    "Environment";
+    gt`Environment`;
   const title = threadTitle === null ? "Maestro" : maestroThreadLabel(threadTitle);
   // A brand-new conversation is titled "Maestro" too; one line is enough until
   // the title says something, or while there is work to report.
-  const subtitle = title === "Maestro" ? (running ? "working" : null) : title;
+  const subtitle = title === "Maestro" ? (running ? gt`working` : null) : title;
 
   return (
     <div
@@ -164,20 +157,20 @@ export const MaestroHeader = memo(function MaestroHeader({
           render={
             <button
               type="button"
-              aria-label={`Maestro conversations: ${title}`}
+              aria-label={gt`Maestro conversations: ${{ title }}`}
               aria-haspopup="menu"
-              className="group/title flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              className="group/title flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
         >
           <span className="min-w-0">
             <span className="block truncate font-medium text-foreground text-sm leading-tight">
-              Maestro
+              <T>Maestro</T>
             </span>
             {subtitle === null ? null : (
               <span className="block truncate text-2xs text-muted-foreground/80 leading-tight">
                 {subtitle}
-                {title !== "Maestro" && running ? " · working" : ""}
+                {title !== "Maestro" && running ? gt` · working` : ""}
               </span>
             )}
           </span>
@@ -188,10 +181,14 @@ export const MaestroHeader = memo(function MaestroHeader({
         </MenuTrigger>
         <MenuPopup align="start" className="min-w-64">
           <MenuGroup>
-            <MenuGroupLabel>Conversations</MenuGroupLabel>
+            <MenuGroupLabel>
+              <T>Conversations</T>
+            </MenuGroupLabel>
             {conversations.length === 0 ? (
               <MenuItem disabled>
-                <MenuItemLabel>No conversations yet</MenuItemLabel>
+                <MenuItemLabel>
+                  <T>No conversations yet</T>
+                </MenuItemLabel>
               </MenuItem>
             ) : (
               conversations.map((conversation) => (
@@ -207,7 +204,7 @@ export const MaestroHeader = memo(function MaestroHeader({
                     {maestroThreadLabel(conversation.title)}
                   </MenuItemLabel>
                   {conversation.running ? (
-                    <span aria-label="Running" className="size-1.5 rounded-full bg-primary" />
+                    <span aria-label={gt`Running`} className="size-1.5 rounded-full bg-primary" />
                   ) : null}
                 </MenuItem>
               ))
@@ -215,15 +212,21 @@ export const MaestroHeader = memo(function MaestroHeader({
           </MenuGroup>
           <MenuItem onClick={onNewConversation}>
             <SquarePenIcon className="size-3.5" aria-hidden />
-            <MenuItemLabel>New conversation</MenuItemLabel>
+            <MenuItemLabel>
+              <T>New conversation</T>
+            </MenuItemLabel>
           </MenuItem>
           <MenuItem onClick={onCollapse}>
             <ChevronDownIcon className="size-3.5" aria-hidden />
-            <MenuItemLabel>Collapse panel</MenuItemLabel>
+            <MenuItemLabel>
+              <T>Collapse panel</T>
+            </MenuItemLabel>
           </MenuItem>
           <MenuItem onClick={onHide}>
             <ChevronDownIcon className="size-3.5 rotate-90" aria-hidden />
-            <MenuItemLabel>Hide Maestro</MenuItemLabel>
+            <MenuItemLabel>
+              <T>Hide Maestro</T>
+            </MenuItemLabel>
           </MenuItem>
         </MenuPopup>
       </Menu>
@@ -238,7 +241,7 @@ export const MaestroHeader = memo(function MaestroHeader({
           <SelectTrigger
             size="xs"
             variant="ghost"
-            aria-label={`Maestro environment: ${environmentLabel}`}
+            aria-label={gt`Maestro environment: ${{ environmentLabel }}`}
             className="max-w-24 shrink-0"
           >
             <SelectValue>{environmentLabel}</SelectValue>
@@ -266,7 +269,7 @@ export const MaestroHeader = memo(function MaestroHeader({
                 size="icon-sm"
                 variant={finderOpen ? "secondary" : "ghost-muted"}
                 className={HEADER_ICON_BUTTON}
-                aria-label="Find or steer a thread"
+                aria-label={gt`Find or steer a thread`}
                 aria-pressed={finderOpen}
                 onClick={onToggleFinder}
               />
@@ -274,7 +277,9 @@ export const MaestroHeader = memo(function MaestroHeader({
           >
             <SearchIcon />
           </TooltipTrigger>
-          <TooltipPopup side="bottom">Find or steer a thread</TooltipPopup>
+          <TooltipPopup side="bottom">
+            <T>Find or steer a thread</T>
+          </TooltipPopup>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
@@ -284,14 +289,16 @@ export const MaestroHeader = memo(function MaestroHeader({
                 size="icon-sm"
                 variant="ghost-muted"
                 className={HEADER_ICON_BUTTON}
-                aria-label="Spawn a thread"
+                aria-label={gt`Spawn a thread`}
                 onClick={onOpenSpawn}
               />
             }
           >
             <PlusIcon />
           </TooltipTrigger>
-          <TooltipPopup side="bottom">Spawn a thread</TooltipPopup>
+          <TooltipPopup side="bottom">
+            <T>Spawn a thread</T>
+          </TooltipPopup>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
@@ -301,14 +308,16 @@ export const MaestroHeader = memo(function MaestroHeader({
                 size="icon-sm"
                 variant="ghost-muted"
                 className={HEADER_ICON_BUTTON}
-                aria-label="Collapse Maestro"
+                aria-label={gt`Collapse Maestro`}
                 onClick={onCollapse}
               />
             }
           >
             <ChevronDownIcon />
           </TooltipTrigger>
-          <TooltipPopup side="bottom">Collapse</TooltipPopup>
+          <TooltipPopup side="bottom">
+            <T>Collapse</T>
+          </TooltipPopup>
         </Tooltip>
       </div>
     </div>

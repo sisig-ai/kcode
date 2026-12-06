@@ -1,16 +1,8 @@
 #!/usr/bin/env node
 /**
- * Fix the Expo prebuild Xcode project for strict pbxproj validation.
- *
- * `expo prebuild` emits a single PBXFileReference named "Info.plist"
- * (path "Info.plist") and lists it as a child of several groups — notably
- * both `expo-sharing-extension` and the widget target group. Xcode's editor
- * tolerates that, but `xcodebuild` (27) rejects the project ("member of
- * more than one group"). This script gives each additional group its own
- * Info.plist reference.
- *
- * Run from the repository root after every `expo prebuild --platform ios`:
- *
+ * Give each prebuild group its own Info.plist reference: xcodebuild rejects a
+ * PBXFileReference listed under several groups. Run from the repository root
+ * after every `expo prebuild --platform ios`:
  *     node scripts/kcode-fix-ios-pbxproj.mjs [<project-name>]
  */
 import * as NodeFS from "node:fs";
@@ -52,7 +44,6 @@ if (owners.length < 2) {
   process.exit(0);
 }
 
-let out = pbx;
 let fixed = 0;
 for (const owner of owners.slice(1)) {
   const newId =

@@ -1,6 +1,7 @@
 import { MAESTRO_PROJECT_ID, type EnvironmentId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useGT } from "gt-react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useThreadShell, useThreadShellsForProjectRefs } from "~/state/entities";
@@ -35,6 +36,7 @@ function MaestroPill({
   readonly shortcutLabel: string | null;
   readonly onExpand: () => void;
 }) {
+  const gt = useGT();
   return (
     <div
       className="pointer-events-auto fixed top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[var(--workspace-controls-right)] z-(--z-maestro)"
@@ -46,8 +48,8 @@ function MaestroPill({
             <button
               type="button"
               onClick={onExpand}
-              aria-label={running ? "Open Maestro (working)" : "Open Maestro"}
-              className="surface-glass relative flex size-9 cursor-pointer items-center justify-center rounded-full border border-border/60 shadow-sm transition-colors hover:border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label={running ? gt`Open Maestro (working)` : gt`Open Maestro`}
+              className="surface-glass relative flex size-9 cursor-pointer items-center justify-center rounded-full border border-border/60 shadow-sm transition-colors hover:border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
         >
@@ -61,7 +63,7 @@ function MaestroPill({
           ) : null}
         </TooltipTrigger>
         <TooltipPopup side="bottom">
-          {shortcutLabel ? `Maestro (${shortcutLabel})` : "Maestro"}
+          {shortcutLabel ? gt`Maestro (${{ shortcutLabel }})` : gt`Maestro`}
         </TooltipPopup>
       </Tooltip>
     </div>
@@ -83,28 +85,20 @@ export function MaestroDock() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
 
-  const environmentOptions = useMemo(
-    () =>
-      environments.map((environment) => ({
-        environmentId: environment.environmentId,
-        label: environment.label,
-      })),
-    [environments],
-  );
+  const environmentOptions = environments.map((environment) => ({
+    environmentId: environment.environmentId,
+    label: environment.label,
+  }));
 
-  const environmentId = useMemo<EnvironmentId | null>(() => {
-    const storedIsLive =
-      storedEnvironmentId !== null &&
-      environmentOptions.some((option) => option.environmentId === storedEnvironmentId);
-    if (storedIsLive) return storedEnvironmentId;
-    if (primaryEnvironmentId !== null) return primaryEnvironmentId;
-    return environmentOptions[0]?.environmentId ?? null;
-  }, [environmentOptions, primaryEnvironmentId, storedEnvironmentId]);
+  const storedIsLive =
+    storedEnvironmentId !== null &&
+    environmentOptions.some((option) => option.environmentId === storedEnvironmentId);
+  const environmentId: EnvironmentId | null = storedIsLive
+    ? storedEnvironmentId
+    : (primaryEnvironmentId ?? environmentOptions[0]?.environmentId ?? null);
 
-  const projectRefs = useMemo(
-    () => (environmentId === null ? [] : [{ environmentId, projectId: MAESTRO_PROJECT_ID }]),
-    [environmentId],
-  );
+  const projectRefs =
+    environmentId === null ? [] : [{ environmentId, projectId: MAESTRO_PROJECT_ID }];
   const maestroShells = useThreadShellsForProjectRefs(projectRefs);
   const runningThreadCount = maestroShells.filter(
     (shell) => shell.latestRun?.status === "running",

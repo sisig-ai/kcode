@@ -1,10 +1,6 @@
 /**
- * Maestro dock state.
- *
- * Only geometry and the per-window selection persist; the Maestro thread
- * itself is durable server state (a normal thread in the reserved Maestro
- * project), so it is never stored here as truth — the panel re-asks the
- * server with `ensureMaestro` and caches the answer for the session.
+ * Maestro dock state: geometry and the per-window selection persist; the thread
+ * itself is durable server state, so the panel re-asks `ensureMaestro`.
  */
 import type { EnvironmentId, ScopedThreadRef } from "@kcode/contracts";
 import { create } from "zustand";

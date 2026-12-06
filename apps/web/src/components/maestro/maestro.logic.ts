@@ -1,11 +1,6 @@
 /**
- * Maestro panel logic — everything the dock, finder, spawn dialog and empty
- * state decide that is worth testing without a DOM.
- *
- * Maestro is KCode's always-present orchestrator: an ordinary thread in the
- * reserved Maestro project that plans, spawns and steers other threads. The
- * panel is therefore only chrome around a normal chat surface, and all of its
- * rules (dock state machine, width clamp, agent-facing prompt text) live here.
+ * Maestro panel logic: dock state, width clamp, finder rows and agent prompts,
+ * all testable without a DOM.
  */
 import type {
   EnvironmentId,
@@ -13,6 +8,7 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@kcode/contracts";
+import { msg, type Msg } from "gt-react";
 
 /** Three-state dock persisted per window. */
 const MAESTRO_DOCK_STATES = ["hidden", "collapsed", "expanded"] as const;
@@ -88,10 +84,13 @@ export function shouldShowMaestroRunningBadge(input: {
 }
 
 /** Suggestion chips on the empty conversation. Clicking one fills the composer. */
-export const MAESTRO_SUGGESTIONS: ReadonlyArray<{ readonly id: string; readonly text: string }> = [
-  { id: "plan-refactor", text: "Plan a refactor across threads" },
-  { id: "fix-test", text: "Spawn a thread to fix the failing test" },
-  { id: "status", text: "What are my threads doing?" },
+export const MAESTRO_SUGGESTIONS: ReadonlyArray<{
+  readonly id: string;
+  readonly text: string | Msg;
+}> = [
+  { id: "plan-refactor", text: msg("Plan a refactor across threads") },
+  { id: "fix-test", text: msg("Spawn a thread to fix the failing test") },
+  { id: "status", text: msg("What are my threads doing?") },
 ];
 
 /**
@@ -132,6 +131,7 @@ export function composeMaestroSteerMessage(input: {
 }): string {
   const title = input.title?.trim();
   const target = title && title.length > 0 ? `${input.threadId} ("${title}")` : `${input.threadId}`;
+  // oxlint-disable-next-line kcode/no-untranslated-copy -- agent prompt stays English by design
   return `Steer thread ${target}: ${input.message.trim()}`;
 }
 
@@ -223,5 +223,6 @@ export function buildMaestroThreadFinderRows(input: {
 /** Label helpers shared by the header, finder and spawn dialog. */
 export function maestroThreadLabel(title: string): string {
   const trimmed = title.trim();
+  // oxlint-disable-next-line kcode/no-untranslated-copy -- brand name stays English
   return trimmed.length > 0 ? trimmed : "Maestro";
 }

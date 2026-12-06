@@ -6,8 +6,8 @@ import type {
 } from "@kcode/contracts";
 import { MAESTRO_PROJECT_ID, MAESTRO_RUNTIME_MODE } from "@kcode/contracts";
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
-import { useMessages } from "gt-react";
-import { useMemo, useState } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { useState } from "react";
 
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
@@ -117,6 +117,7 @@ export function MaestroSpawnFields({
   readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
 }) {
   const messages = useMessages();
+  const gt = useGT();
   const selectedProject = projects.find((project) => project.id === state.projectId) ?? projects[0];
   const modelSelection = decodeModelValue(state.model);
   const modelLabel = modelSelection
@@ -129,11 +130,11 @@ export function MaestroSpawnFields({
     <>
       <div className="space-y-1.5">
         <label className="text-muted-foreground text-xs" htmlFor="maestro-spawn-project">
-          Project
+          <T>Project</T>
         </label>
         {projects.length === 0 ? (
           <p className="text-muted-foreground text-sm">
-            No projects on this machine yet. Add one, then spawn into it.
+            <T>No projects on this machine yet. Add one, then spawn into it.</T>
           </p>
         ) : (
           <Select
@@ -143,7 +144,7 @@ export function MaestroSpawnFields({
             }}
           >
             <SelectTrigger id="maestro-spawn-project" size="sm" className="w-full">
-              <SelectValue>{selectedProject?.title ?? "Select a project"}</SelectValue>
+              <SelectValue>{selectedProject?.title ?? <T>Select a project</T>}</SelectValue>
             </SelectTrigger>
             <SelectPopup alignItemWithTrigger={false}>
               {projects.map((project) => (
@@ -157,7 +158,7 @@ export function MaestroSpawnFields({
       </div>
       <div className="space-y-1.5">
         <label className="text-muted-foreground text-xs" htmlFor="maestro-spawn-model">
-          Model
+          <T>Model</T>
         </label>
         <Select
           value={state.model}
@@ -166,10 +167,12 @@ export function MaestroSpawnFields({
           }}
         >
           <SelectTrigger id="maestro-spawn-model" size="sm" className="w-full">
-            <SelectValue>{modelLabel ?? "Maestro decides"}</SelectValue>
+            <SelectValue>{modelLabel ?? <T>Maestro decides</T>}</SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
-            <SelectItem value={MAESTRO_SPAWN_AUTO_MODEL}>Maestro decides</SelectItem>
+            <SelectItem value={MAESTRO_SPAWN_AUTO_MODEL}>
+              <T>Maestro decides</T>
+            </SelectItem>
             {entries.map((entry) => (
               <SelectGroup key={entry.instanceId}>
                 <SelectGroupLabel>{entry.displayName}</SelectGroupLabel>
@@ -188,7 +191,7 @@ export function MaestroSpawnFields({
       </div>
       <div className="space-y-1.5">
         <label className="text-muted-foreground text-xs" htmlFor="maestro-spawn-mode">
-          Runtime mode
+          <T>Runtime mode</T>
         </label>
         <Select
           value={state.runtimeMode}
@@ -212,14 +215,14 @@ export function MaestroSpawnFields({
       </div>
       <div className="space-y-1.5">
         <label className="text-muted-foreground text-xs" htmlFor="maestro-spawn-prompt">
-          What should it build?
+          <T>What should it build?</T>
         </label>
         <Textarea
           id="maestro-spawn-prompt"
           value={state.prompt}
           onChange={(event) => onChange({ ...state, prompt: event.currentTarget.value })}
           rows={4}
-          placeholder="Fix the failing test in the sidebar suite"
+          placeholder={gt`Fix the failing test in the sidebar suite`}
         />
       </div>
     </>
@@ -243,12 +246,8 @@ export function MaestroSpawnDialog({
   readonly onCompose: (message: string) => void;
 }) {
   const projects = useProjects();
-  const environmentProjects = useMemo(
-    () =>
-      projects.filter(
-        (project) => project.environmentId === environmentId && project.id !== MAESTRO_PROJECT_ID,
-      ),
-    [environmentId, projects],
+  const environmentProjects = projects.filter(
+    (project) => project.environmentId === environmentId && project.id !== MAESTRO_PROJECT_ID,
   );
   const { entries, modelOptionsByInstance } = useMaestroProviderCatalog(environmentId);
   const [state, setState] = useState<MaestroSpawnFormState>(() =>
@@ -266,7 +265,9 @@ export function MaestroSpawnDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Spawn a thread</DialogTitle>
+          <DialogTitle>
+            <T>Spawn a thread</T>
+          </DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <MaestroSpawnFields
@@ -279,7 +280,7 @@ export function MaestroSpawnDialog({
         </DialogPanel>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button
             disabled={message === null}
@@ -290,7 +291,7 @@ export function MaestroSpawnDialog({
               onOpenChange(false);
             }}
           >
-            Ask Maestro to spawn
+            <T>Ask Maestro to spawn</T>
           </Button>
         </DialogFooter>
       </DialogPopup>

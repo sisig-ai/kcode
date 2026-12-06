@@ -14,30 +14,28 @@ import {
   type ProviderInstanceEntry,
 } from "~/providerInstances";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
-import { useMemo } from "react";
 
 /**
- * Provider catalog for one environment, in the shape the Maestro header and
- * spawn dialog need: pickable instances, per-instance model options, and the
- * environment's default selection. Mirrors the settings-scoped pickers rather
- * than the composer's own resolution, because the panel has no draft thread of
- * its own to seed from.
+ * Provider catalog for one environment: pickable instances, model options and
+ * the default selection, mirroring the settings-scoped pickers.
  */
 export function useMaestroProviderCatalog(environmentId: EnvironmentId) {
   const environment = useEnvironment(environmentId);
   const settings = useEnvironmentSettings(environmentId);
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
 
-  const entries = useMemo<ReadonlyArray<ProviderInstanceEntry>>(
-    () => providerInstanceEntriesFor(providers, settings, null),
-    [providers, settings],
+  const entries: ReadonlyArray<ProviderInstanceEntry> = providerInstanceEntriesFor(
+    providers,
+    settings,
+    null,
   );
-  const modelOptionsByInstance = useMemo<
-    ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>
-  >(() => getCustomModelOptionsByInstance(settings, providers), [providers, settings]);
-  const defaultSelection = useMemo<ModelSelection | null>(
-    () => resolveDefaultProviderModelSelection(providers, settings.defaultModelSelection),
-    [providers, settings],
+  const modelOptionsByInstance: ReadonlyMap<
+    ProviderInstanceId,
+    ReadonlyArray<ModelEsque>
+  > = getCustomModelOptionsByInstance(settings, providers);
+  const defaultSelection: ModelSelection | null = resolveDefaultProviderModelSelection(
+    providers,
+    settings.defaultModelSelection,
   );
 
   return {
