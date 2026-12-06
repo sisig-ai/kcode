@@ -9,9 +9,10 @@ vi.mock("electron", () => ({}));
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 
-it.effect("answers only the main window's top frame", () =>
+it.effect("answers only the main window's top frame and the window it opened", () =>
   Effect.gen(function* () {
     const mainFrame = {};
+    const popupFrame = {};
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
@@ -46,6 +47,18 @@ it.effect("answers only the main window's top frame", () =>
       app: { sender: { id: 1 }, senderFrame: mainFrame },
       appSubframe: { sender: { id: 1 }, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
+      maestroWindow: {
+        sender: { id: 3, mainFrame: popupFrame, opener: mainFrame },
+        senderFrame: popupFrame,
+      },
+      maestroSubframe: {
+        sender: { id: 3, mainFrame: popupFrame, opener: mainFrame },
+        senderFrame: {},
+      },
+      strangerWindow: {
+        sender: { id: 4, mainFrame: popupFrame, opener: {} },
+        senderFrame: popupFrame,
+      },
     };
     const results: Record<string, unknown> = {};
     for (const [name, sender] of Object.entries(senders)) {
@@ -62,6 +75,9 @@ it.effect("answers only the main window's top frame", () =>
       app: ["secret", "secret"],
       appSubframe: ["rejected", undefined],
       previewGuest: ["rejected", undefined],
+      maestroWindow: ["secret", "secret"],
+      maestroSubframe: ["rejected", undefined],
+      strangerWindow: ["rejected", undefined],
     });
   }),
 );

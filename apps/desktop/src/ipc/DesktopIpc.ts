@@ -8,7 +8,7 @@ import * as Scope from "effect/Scope";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 
 export interface DesktopIpcInvokeEvent {
-  readonly sender: { readonly id: number };
+  readonly sender: { readonly id: number; readonly mainFrame?: unknown; readonly opener?: unknown };
   readonly senderFrame?: unknown;
 }
 
@@ -185,13 +185,18 @@ export const layer = (ipcMain: DesktopIpcMain) =>
     Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       return make(ipcMain, (event) =>
-        Effect.map(
-          electronWindow.main,
-          (main) =>
-            Option.isSome(main) &&
-            main.value.webContents.id === event.sender.id &&
-            main.value.webContents.mainFrame === event.senderFrame,
-        ),
+        Effect.map(electronWindow.main, (main) => {
+          if (Option.isNone(main)) return false;
+          const mainContents = main.value.webContents;
+          if (mainContents.id === event.sender.id) {
+            return mainContents.mainFrame === event.senderFrame;
+          }
+          // The main window may only open the Maestro pop-out, so its top frame is trusted too.
+          return (
+            event.sender.mainFrame === event.senderFrame &&
+            event.sender.opener === mainContents.mainFrame
+          );
+        }),
       );
     }),
   );
