@@ -6,6 +6,7 @@ import type {
 } from "@kcode/contracts";
 import { MAESTRO_PROJECT_ID, MAESTRO_RUNTIME_MODE } from "@kcode/contracts";
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
+import { useMessages } from "gt-react";
 import { useMemo, useState } from "react";
 
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
@@ -115,6 +116,7 @@ export function MaestroSpawnFields({
   readonly entries: ReadonlyArray<ProviderInstanceEntry>;
   readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
 }) {
+  const messages = useMessages();
   const selectedProject = projects.find((project) => project.id === state.projectId) ?? projects[0];
   const modelSelection = decodeModelValue(state.model);
   const modelLabel = modelSelection
@@ -197,12 +199,12 @@ export function MaestroSpawnFields({
           }}
         >
           <SelectTrigger id="maestro-spawn-mode" size="sm" className="w-full">
-            <SelectValue>{runtimeModeConfig[state.runtimeMode].label}</SelectValue>
+            <SelectValue>{messages(runtimeModeConfig[state.runtimeMode].label)}</SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
             {runtimeModeOptions.map((mode) => (
               <SelectItem key={mode} value={mode}>
-                {runtimeModeConfig[mode].label}
+                {messages(runtimeModeConfig[mode].label)}
               </SelectItem>
             ))}
           </SelectPopup>

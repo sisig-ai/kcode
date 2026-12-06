@@ -11,6 +11,14 @@ import {
 } from "./MaestroSpawnDialog";
 import type { ProviderInstanceEntry } from "~/providerInstances";
 
+vi.mock("gt-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("gt-react")>();
+  return {
+    ...actual,
+    useMessages: () => actual.mFallback,
+  };
+});
+
 const env = "env-local" as EnvironmentId;
 
 const projects: ReadonlyArray<EnvironmentProject> = [

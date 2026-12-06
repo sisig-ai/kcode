@@ -7,10 +7,15 @@
  * panel is therefore only chrome around a normal chat surface, and all of its
  * rules (dock state machine, width clamp, agent-facing prompt text) live here.
  */
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@kcode/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2RunStatus,
+  ScopedThreadRef,
+  ThreadId,
+} from "@kcode/contracts";
 
 /** Three-state dock persisted per window. */
-export const MAESTRO_DOCK_STATES = ["hidden", "collapsed", "expanded"] as const;
+const MAESTRO_DOCK_STATES = ["hidden", "collapsed", "expanded"] as const;
 export type MaestroDockState = (typeof MAESTRO_DOCK_STATES)[number];
 
 export const MAESTRO_DOCK_STORAGE_KEY = "kcode:maestro:state";
@@ -21,7 +26,7 @@ export const MAESTRO_PANEL_DEFAULT_WIDTH = 400;
 export const MAESTRO_PANEL_MIN_WIDTH = 320;
 export const MAESTRO_PANEL_MAX_WIDTH = 560;
 /** Main content that keeps its own room even with the panel docked. */
-export const MAESTRO_PANEL_MIN_VIEWPORT_CONTENT = 360;
+const MAESTRO_PANEL_MIN_VIEWPORT_CONTENT = 360;
 
 export type MaestroDockAction = "toggle" | "expand" | "collapse" | "hide";
 
@@ -76,7 +81,7 @@ export function resolveInitialMaestroPanelWidth(
  * thread in the Maestro project is still running.
  */
 export function shouldShowMaestroRunningBadge(input: {
-  readonly maestroTurnState: "running" | "interrupted" | "completed" | "error" | null;
+  readonly maestroTurnState: OrchestrationV2RunStatus | "idle" | null;
   readonly projectRunningThreadCount: number;
 }): boolean {
   return input.maestroTurnState === "running" || input.projectRunningThreadCount > 0;

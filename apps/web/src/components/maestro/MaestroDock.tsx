@@ -5,7 +5,8 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useThreadShell, useThreadShellsForProjectRefs } from "~/state/entities";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { shortcutLabelForCommand } from "~/keybindings";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { useMaestroStore } from "~/maestroStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MaestroMonogram } from "./MaestroMonogram";
@@ -106,7 +107,7 @@ export function MaestroDock() {
   );
   const maestroShells = useThreadShellsForProjectRefs(projectRefs);
   const runningThreadCount = maestroShells.filter(
-    (shell) => shell.latestTurn?.state === "running",
+    (shell) => shell.latestRun?.status === "running",
   ).length;
   // The cached conversation's own shell is enough for the badge — no detail
   // stream is opened while the pill is all that is on screen.
@@ -115,31 +116,28 @@ export function MaestroDock() {
   );
   const cachedThreadShell = useThreadShell(cachedThreadRef);
   const running = shouldShowMaestroRunningBadge({
-    maestroTurnState: cachedThreadShell?.latestTurn?.state ?? null,
+    maestroTurnState: cachedThreadShell?.latestRun?.status ?? null,
     projectRunningThreadCount: runningThreadCount,
   });
 
   const shortcutLabel = shortcutLabelForCommand(keybindings, "maestro.toggle");
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (
-        event.target instanceof HTMLElement &&
-        event.target.closest("[data-keybinding-capture]")
-      ) {
-        return;
-      }
-      if (resolveShortcutCommand(event, keybindings) !== "maestro.toggle") return;
-      event.preventDefault();
-      event.stopPropagation();
-      applyDockAction("toggle");
-    };
-
-    // Capture so a focused composer cannot swallow the chord first.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [applyDockAction, keybindings]);
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- keeps the dock toggle command registered while the dock is mounted
+  useEffect(
+    () =>
+      // Capture so a focused composer cannot swallow the chord first.
+      registerCommands(
+        {
+          "maestro.toggle": (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            applyDockAction("toggle");
+          },
+        },
+        { capture: true },
+      ),
+    [applyDockAction],
+  );
 
   if (environmentId === null) return null;
 

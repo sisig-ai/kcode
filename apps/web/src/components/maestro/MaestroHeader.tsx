@@ -115,6 +115,7 @@ const MaestroModelPicker = memo(function MaestroModelPicker({
 
   return (
     <ProviderModelPicker
+      environmentId={threadRef.environmentId}
       activeInstanceId={selection.instanceId}
       model={selection.model}
       lockedProvider={null}

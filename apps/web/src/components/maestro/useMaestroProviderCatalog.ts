@@ -5,14 +5,12 @@ import type {
   ServerProvider,
 } from "@kcode/contracts";
 import { type ModelEsque } from "~/components/chat/providerIconUtils";
-import { useEnvironment } from "~/state/environments";
+import { useEnvironment, useEnvironmentProviders } from "~/state/environments";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
 import {
-  applyProviderInstanceSettings,
-  deriveProviderInstanceEntries,
+  providerInstanceEntriesFor,
   resolveDefaultProviderModelSelection,
-  sortProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "~/providerInstances";
 import { getCustomModelOptionsByInstance } from "~/modelSelection";
@@ -28,13 +26,10 @@ import { useMemo } from "react";
 export function useMaestroProviderCatalog(environmentId: EnvironmentId) {
   const environment = useEnvironment(environmentId);
   const settings = useEnvironmentSettings(environmentId);
-  const providers = environment?.serverConfig?.providers ?? EMPTY_SERVER_PROVIDERS;
+  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
 
   const entries = useMemo<ReadonlyArray<ProviderInstanceEntry>>(
-    () =>
-      sortProviderInstanceEntries(
-        applyProviderInstanceSettings(deriveProviderInstanceEntries(providers), settings),
-      ),
+    () => providerInstanceEntriesFor(providers, settings, null),
     [providers, settings],
   );
   const modelOptionsByInstance = useMemo<

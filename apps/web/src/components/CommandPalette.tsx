@@ -80,6 +80,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
+  BotIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -105,6 +106,7 @@ import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { toggleMaestroDock } from "../maestroStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -1807,6 +1809,18 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeAppearanceItem);
 
   actionItems.push(themeEditorItem);
+
+  actionItems.push({
+    kind: "action",
+    value: "action:maestro-toggle",
+    searchTerms: ["maestro", "orchestrator", "agent", "puck", "panel", "spawn"],
+    title: gt`Toggle Maestro`,
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "maestro.toggle",
+    run: async () => {
+      toggleMaestroDock();
+    },
+  });
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

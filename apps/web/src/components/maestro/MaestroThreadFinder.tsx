@@ -153,7 +153,7 @@ export function MaestroThreadFinder({
     () =>
       new Set(
         shells
-          .filter((shell) => shell.latestTurn?.state === "running")
+          .filter((shell) => shell.latestRun?.status === "running")
           .map((shell) =>
             scopedThreadKey({ environmentId: shell.environmentId, threadId: shell.id }),
           ),

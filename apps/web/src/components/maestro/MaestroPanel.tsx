@@ -6,10 +6,11 @@ import {
   type ScopedThreadRef,
 } from "@kcode/contracts";
 import { scopedThreadKey } from "@kcode/client-runtime/environment";
+import { T } from "gt-react";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { threadEnvironment } from "~/state/threads";
-import { useThread, useThreadShellsForProjectRefs } from "~/state/entities";
+import { useThreadShell, useThreadShellsForProjectRefs } from "~/state/entities";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth } from "~/hooks/useResizableWidth";
 import { newMessageId, newThreadId } from "~/lib/utils";
@@ -126,15 +127,15 @@ export function MaestroPanel({
           threadId: shell.id,
           title: shell.title,
           updatedAt: shell.updatedAt,
-          running: shell.latestTurn?.state === "running",
+          running: shell.latestRun?.status === "running",
         })),
     [conversationShells],
   );
 
-  const thread = useThread(threadRef);
+  const thread = useThreadShell(threadRef);
   const running =
-    thread?.latestTurn?.state === "running" || conversations.some((entry) => entry.running);
-  const hasMessages = (thread?.messages.length ?? 0) > 0;
+    thread?.latestRun?.status === "running" || conversations.some((entry) => entry.running);
+  const hasMessages = (thread?.itemCount ?? 0) > 0;
   const threadModelSelection = thread?.modelSelection ?? null;
 
   const sendToMaestro = useCallback(
@@ -212,7 +213,7 @@ export function MaestroPanel({
               setEnsureAttempt((attempt) => attempt + 1);
             }}
           >
-            Retry
+            <T>Retry</T>
           </button>
         </div>
       );
@@ -220,7 +221,9 @@ export function MaestroPanel({
     if (threadRef === null) {
       return (
         <div className="flex flex-1 items-center justify-center p-6">
-          <p className="text-muted-foreground text-xs">Starting Maestro…</p>
+          <p className="text-muted-foreground text-xs">
+            <T>Starting Maestro…</T>
+          </p>
         </div>
       );
     }

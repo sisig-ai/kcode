@@ -103,6 +103,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(kcode-mo
   --appearance-contrast-target: black;
   --app-scrollbar-thumb: rgb(217 217 217);
   --app-scrollbar-thumb-hover: rgb(191 191 191);
+  /* Maestro's brand pair: a near-black badge and the conductor's-baton lime. */
+  --maestro-badge: #0b0d0a;
+  --maestro-accent: #a3e635;
   /*
    * Compact UI geometry. Keep these values semantic so sidebar, palette,
    * tooltip, and toolbar controls cannot quietly drift apart.
@@ -124,6 +127,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(kcode-mo
      previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up), including the
      thread details card when it opens as a popover and the composer suggestion menu. */
   --z-sheet: 46;
+  /* Maestro dock, above the right-panel controls. */
+  --z-maestro: 47;
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
@@ -263,6 +268,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(kcode-mo
   --color-info: var(--info);
   --color-guest: var(--guest);
   --color-guest-foreground: var(--guest-foreground);
+  --color-maestro-badge: var(--maestro-badge);
+  --color-maestro-accent: var(--maestro-accent);
   --color-guest-surface: var(--guest-surface);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-ring: var(--contrast-ring);
