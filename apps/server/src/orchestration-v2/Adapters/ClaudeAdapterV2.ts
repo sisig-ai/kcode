@@ -106,6 +106,7 @@ import {
   TrimmedNonEmptyString,
   defaultInstanceIdForDriver,
   isCompactionCommandMessage,
+  isCoordinatorRole,
   parseGoalCommand,
   type MessageId,
   mcpServerVariableRecord,
@@ -809,8 +810,8 @@ export type ClaudeAgentSdkQueryTools = ClaudeAgentSdkQueryToolList | ClaudeAgent
 
 export const CLAUDE_READ_ONLY_ALLOWED_TOOLS = ["Read", "Glob", "Grep"] as const;
 
-/** Maestro is chat-only; these are its provider's own tools, not KCode's MCP tools. */
-const CLAUDE_MAESTRO_DISALLOWED_TOOLS = [
+/** A coordinator is chat-only; these are its provider's own tools, not KCode's MCP tools. */
+const CLAUDE_COORDINATOR_DISALLOWED_TOOLS = [
   "Agent",
   "Bash",
   "BashOutput",
@@ -2711,9 +2712,9 @@ export function makeClaudeQueryOptions(input: {
   readonly cwd: string | null;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
-  /** Maestro threads get the orchestrator persona and chat-only tool list. */
+  /** Coordinator threads get their persona and chat-only tool list. */
   readonly agentRole?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["agentRole"];
-  /** The user's standing instructions, appended to the Maestro persona. */
+  /** The coordinator's standing text, appended to its persona. */
   readonly maestroInstructions?: string | undefined;
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
@@ -4100,8 +4101,9 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
     readOnlyTools !== undefined && readOnlyPolicyAllowsGlobalReads(runtimePolicy)
       ? readOnlyTools
       : undefined;
-  const disallowedTools =
-    runtimePolicy.agentRole === "maestro" ? CLAUDE_MAESTRO_DISALLOWED_TOOLS : undefined;
+  const disallowedTools = isCoordinatorRole(runtimePolicy.agentRole)
+    ? CLAUDE_COORDINATOR_DISALLOWED_TOOLS
+    : undefined;
   // acceptEdits approves edits before the callback; the callback must ask for everything else.
   // Auto sends back what its review leaves open, and every tool where Claude cannot run in Auto.
   const installPermissionCallback =

@@ -9,6 +9,7 @@ import { KCODE_ORCHESTRATION_INSTRUCTIONS } from "@kcode/provider-core/server/or
 import {
   MAESTRO_SYSTEM_PROMPT,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
+  SUITE_SYSTEM_PROMPT,
 } from "@kcode/provider-core/server/runtimeInstructions";
 
 import {
@@ -146,6 +147,32 @@ describe("Pi orchestration prompt section", () => {
       { ui: { notify: assert.fail } },
     );
     assert.notInclude(appendedRegular!.systemPrompt, instructions);
+  });
+
+  it("uses the Suite persona instead of the pull-request block", async () => {
+    const bridge = await loadMcpBridge({ agentRole: "suite" });
+    const hook = bridge.handlers.get("before_agent_start")!;
+    const appended = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+    assert.equal(
+      appended!.systemPrompt,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${SUITE_SYSTEM_PROMPT}`,
+    );
+    assert.notInclude(appended!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
+    assert.notInclude(appended!.systemPrompt, MAESTRO_SYSTEM_PROMPT);
+
+    const instructions = "<suite>\nGoal: ship the beta.\n</suite>";
+    const withInstructions = await loadMcpBridge({
+      agentRole: "suite",
+      maestroInstructions: instructions,
+    });
+    const appendedWithInstructions = await withInstructions.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.equal(
+      appendedWithInstructions!.systemPrompt,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${SUITE_SYSTEM_PROMPT}\n\n${instructions}`,
+    );
   });
 
   it("sets the guidance section on Pi builds with prompt sections", async () => {
@@ -520,6 +547,27 @@ describe("Pi tool discovery permissions", () => {
     assert.isUndefined(
       await hook({ toolName: "mcp__kcode__orchestrator_capabilities", input: {} }, ctx),
     );
+  });
+
+  it("blocks shell and file-mutating tools for a Suite agent even in full access", async () => {
+    const bridge = await loadMcpBridge({ runtimeMode: "full-access", agentRole: "suite" });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { ui: { confirm: (title: string) => Promise<boolean> } },
+    ) => Promise<{ block: true; reason: string } | undefined>;
+    const ctx = {
+      ui: {
+        confirm: async () => {
+          throw new Error("A Suite agent's tool calls must not ask for approval.");
+        },
+      },
+    };
+    for (const toolName of ["bash", "powershell", "edit", "write", "subagent"]) {
+      const result = await hook({ toolName, input: {} }, ctx);
+      assert.equal(result?.block, true);
+      assert.include(result!.reason, "A Suite agent has no shell");
+    }
+    assert.isUndefined(await hook({ toolName: "read", input: {} }, ctx));
   });
 
   it("auto-accepts only built-in edits with a verified workspace destination", async () => {

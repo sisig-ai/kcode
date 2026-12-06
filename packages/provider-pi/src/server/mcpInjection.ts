@@ -1,4 +1,4 @@
-import { trimUnescapedCliArgEdges, type AgentRole } from "@kcode/contracts";
+import { isCoordinatorRole, trimUnescapedCliArgEdges, type AgentRole } from "@kcode/contracts";
 import { tokenizeCliArgs } from "@kcode/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -266,7 +266,7 @@ export function buildPiRpcLaunch(input: {
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   readonly agentRole?: AgentRole | undefined;
-  /** The user's standing instructions for Maestro, already wrapped by the adapter. */
+  /** The coordinator's standing text, already wrapped by the adapter. */
   readonly maestroInstructions?: string | undefined;
 }): {
   readonly args: ReadonlyArray<string>;
@@ -320,7 +320,7 @@ export function buildPiRpcLaunch(input: {
         ? { [KCODE_PI_AGENT_ROLE_ENV]: input.agentRole }
         : {}),
       ...(hasKCodeExtension &&
-      input.agentRole === "maestro" &&
+      isCoordinatorRole(input.agentRole) &&
       input.maestroInstructions !== undefined &&
       input.maestroInstructions.length > 0
         ? { [KCODE_PI_MAESTRO_INSTRUCTIONS_ENV]: input.maestroInstructions }

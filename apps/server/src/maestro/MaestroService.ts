@@ -58,6 +58,48 @@ export class MaestroService extends Context.Service<MaestroService, MaestroServi
 
 const isMaestroServiceError = Schema.is(MaestroServiceError);
 
+/**
+ * Coordinator model chain: the caller's own setting first, then the general default, then the
+ * first ready provider's first model. Shared by Maestro and Suite agents.
+ */
+export const makeResolveModelSelection = (services: {
+  readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+  readonly providerRegistry: ProviderRegistry.ProviderRegistry["Service"];
+}) =>
+  Effect.fn("resolveCoordinatorModelSelection")(function* (
+    preferred: ModelSelection | null,
+    unavailableMessage: string,
+  ): Effect.fn.Return<ModelSelection, MaestroServiceError> {
+    const settings = yield* services.serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new MaestroServiceError({
+            message: "Failed to read server settings for the coordinator model.",
+            cause,
+          }),
+      ),
+    );
+    if (preferred !== null) {
+      return preferred;
+    }
+    if (settings.defaultModelSelection !== null) {
+      return settings.defaultModelSelection;
+    }
+    const providers = yield* services.providerRegistry.getProviders;
+    for (const provider of providers) {
+      if (!provider.enabled || !provider.installed || provider.status !== "ready") continue;
+      const model = provider.models[0];
+      if (model === undefined) continue;
+      return {
+        instanceId: provider.instanceId,
+        model: model.slug,
+      } satisfies ModelSelection;
+    }
+    return yield* new MaestroServiceError({
+      message: unavailableMessage,
+    });
+  });
+
 /** Latest conversation in the Maestro project by `updatedAt`, then `createdAt`. */
 export const latestConversationOf = (
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
@@ -105,6 +147,8 @@ export const layer = Layer.effect(
       ),
     );
 
+    const resolveModelSelection = makeResolveModelSelection({ serverSettings, providerRegistry });
+
     const latestThread = Effect.gen(function* () {
       const snapshot = yield* threads
         .getShellSnapshot({ location: "active", projectId: MAESTRO_PROJECT_ID })
@@ -131,25 +175,10 @@ export const layer = Layer.effect(
               }),
           ),
         );
-        if (settings.maestroModelSelection !== null) {
-          return settings.maestroModelSelection;
-        }
-        if (settings.defaultModelSelection !== null) {
-          return settings.defaultModelSelection;
-        }
-        const providers = yield* providerRegistry.getProviders;
-        for (const provider of providers) {
-          if (!provider.enabled || !provider.installed || provider.status !== "ready") continue;
-          const model = provider.models[0];
-          if (model === undefined) continue;
-          return {
-            instanceId: provider.instanceId,
-            model: model.slug,
-          } satisfies ModelSelection;
-        }
-        return yield* new MaestroServiceError({
-          message: "No provider is ready to run Maestro.",
-        });
+        return yield* resolveModelSelection(
+          settings.maestroModelSelection,
+          "No provider is ready to run Maestro.",
+        );
       },
     );
 

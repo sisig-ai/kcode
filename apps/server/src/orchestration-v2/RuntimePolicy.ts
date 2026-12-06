@@ -1,4 +1,5 @@
 import {
+  isCoordinatorProjectId,
   isRuntimeModeAbove,
   MAESTRO_AGENT_ROLE,
   MAESTRO_PROJECT_ID,
@@ -9,6 +10,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   RuntimeMode,
+  SUITE_AGENT_ROLE,
+  SUITES_PROJECT_ID,
   ThreadId,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
@@ -20,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -97,8 +101,8 @@ const refuseAboveCeiling = (
   managedPolicy: ServerSettings.ServerSettingsService["Service"]["managedPolicy"],
   thread: OrchestrationV2AppThread,
 ) => {
-  // Maestro has no mode choice and must run full access; adapters keep it chat-only.
-  if (thread.projectId === MAESTRO_PROJECT_ID) return Effect.void;
+  // Coordinator chats have no mode choice and must run full access; adapters keep them chat-only.
+  if (isCoordinatorProjectId(thread.projectId)) return Effect.void;
   const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
   return managedPolicy !== undefined &&
     maxRuntimeMode !== undefined &&
@@ -154,6 +158,40 @@ export const layerFromProjectStore: Layer.Layer<
       // Unreadable settings only cost the user's instructions, never the Maestro thread.
       Effect.orElseSucceed(() => ""),
     );
+    /**
+     * A Suite agent's standing text is its own Suite's title and goal. It comes from an optional
+     * lookup, not a layer dependency: SuiteService needs ThreadManagementService, which needs the
+     * orchestrator, which needs this layer.
+     */
+    const resolveSuiteInstructions = (threadId: ThreadId) =>
+      Effect.serviceOption(SuiteService.SuiteService).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(""),
+            onSome: (suites) =>
+              suites.suiteOfCoordinator(threadId).pipe(
+                Effect.map(
+                  Option.match({
+                    onNone: () => "",
+                    onSome: (suite) =>
+                      [
+                        "<suite>",
+                        `Title: ${suite.title}`,
+                        `Goal: ${
+                          suite.goal.trim() === ""
+                            ? "No goal written yet. Ask the user for it, then save it with suite_memory_write."
+                            : suite.goal
+                        }`,
+                        "</suite>",
+                      ].join("\n"),
+                  }),
+                ),
+              ),
+          }),
+        ),
+        // A Suite row that cannot be read only costs this text, never the turn.
+        Effect.orElseSucceed(() => ""),
+      );
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -201,22 +239,28 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        // Maestro's persona also carries the user's standing instructions.
+        // A coordinator chat's persona also carries the text it orchestrates with.
         const maestroInstructions =
-          input.thread.projectId === MAESTRO_PROJECT_ID ? yield* resolveMaestroInstructions : "";
+          input.thread.projectId === MAESTRO_PROJECT_ID
+            ? yield* resolveMaestroInstructions
+            : input.thread.projectId === SUITES_PROJECT_ID
+              ? yield* resolveSuiteInstructions(input.thread.id)
+              : "";
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode:
-            input.thread.projectId === MAESTRO_PROJECT_ID
-              ? MAESTRO_RUNTIME_MODE
-              : providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode: isCoordinatorProjectId(input.thread.projectId)
+            ? MAESTRO_RUNTIME_MODE
+            : providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-          // Maestro orchestrates only; adapters restrict tools and add the persona from this flag.
-          ...(input.thread.projectId === MAESTRO_PROJECT_ID
+          // A coordinator orchestrates only; adapters restrict tools and add the persona from this flag.
+          ...(isCoordinatorProjectId(input.thread.projectId)
             ? {
-                agentRole: MAESTRO_AGENT_ROLE,
+                agentRole:
+                  input.thread.projectId === SUITES_PROJECT_ID
+                    ? SUITE_AGENT_ROLE
+                    : MAESTRO_AGENT_ROLE,
                 ...(maestroInstructions === "" ? {} : { maestroInstructions }),
               }
             : {}),

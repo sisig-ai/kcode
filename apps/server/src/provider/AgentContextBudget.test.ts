@@ -23,6 +23,8 @@ import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as SuiteMirror from "../suite/SuiteMirror.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -114,6 +116,10 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(MaestroThreadReports)({}),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
+  Layer.mock(SuiteService.SuiteService)({}),
+  Layer.mock(SuiteMirror.SuiteMirror)({
+    suiteOfThread: () => Effect.succeedNone,
+  }),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
@@ -184,8 +190,11 @@ it.effect("agent context matches the committed budget", () =>
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
                 enabledWhen !== McpInvocationContext.linkedCallersOnly &&
-                // Only Maestro's own chats list these.
-                enabledWhen !== McpInvocationContext.visibleToMaestroOnly
+                // Only Maestro's own chats and Suite threads list these.
+                enabledWhen !== McpInvocationContext.visibleToMaestroOnly &&
+                enabledWhen !== McpInvocationContext.visibleToSuiteAgentOnly &&
+                enabledWhen !== McpInvocationContext.visibleToSuiteThreadsOnly &&
+                enabledWhen !== McpInvocationContext.visibleToSuiteOwnedOnly
               );
             })
             .map(({ tool }) => ({

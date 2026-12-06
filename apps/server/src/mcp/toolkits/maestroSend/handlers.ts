@@ -12,7 +12,8 @@ export const layer = McpToolAccess.toLayer(MaestroSendToolkit, {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const reports = yield* MaestroThreadReports;
       const sent =
-        scope.thread !== undefined && (yield* reports.send(scope.thread.threadId, input.message));
+        scope.thread !== undefined &&
+        (yield* reports.sendToMaestro(scope.thread.threadId, input.message));
       if (!sent) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",

@@ -16,6 +16,7 @@ import {
   ProviderSessionId,
   RunId,
   RuntimeRequestId,
+  SUITES_PROJECT_ID,
   ThreadId,
   TurnItemId,
 } from "@kcode/contracts";
@@ -23,9 +24,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import { backgroundWorkHoldsCompletion } from "@kcode/shared/orchestrationV2PendingBackgroundWork";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -36,6 +39,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
+import * as MaestroService from "./MaestroService.ts";
 import * as MaestroThreadReports from "./MaestroThreadReports.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -47,6 +52,12 @@ const adapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("These tests start no provider process"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
+
+/** The Suite rows these tests do not need a database for: a Suite agent chat id and its title. */
+class TestSuiteAgents extends Context.Service<
+  TestSuiteAgents,
+  { readonly titles: Map<ThreadId, string> }
+>()("kcode/maestro/MaestroThreadReports.test/TestSuiteAgents") {}
 
 // A fresh database per test, so thread and message ids can repeat.
 const makeLayer = () => {
@@ -65,7 +76,45 @@ const makeLayer = () => {
       { databaseLayer: layerDatabase, runEffectWorker: false },
     ),
   );
-  return MaestroThreadReports.layer.pipe(Layer.provideMerge(layerRuntime));
+  const suiteAgents = new Map<ThreadId, string>();
+  const layerCoordinators = Layer.mergeAll(
+    Layer.succeed(TestSuiteAgents, { titles: suiteAgents }),
+    Layer.mock(SuiteService.SuiteService)({
+      suiteOfCoordinator: (threadId: ThreadId) =>
+        Effect.succeed(
+          Option.map(Option.fromUndefinedOr(suiteAgents.get(threadId)), (title) => ({
+            title,
+          })) as never,
+        ),
+    }),
+    Layer.effect(
+      MaestroService.MaestroService,
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        return {
+          workspaceRoot: "/tmp/kcode-maestro-thread-reports-test",
+          latestThreadId: projections
+            .getShellSnapshot({ location: "active", projectId: MAESTRO_PROJECT_ID })
+            .pipe(
+              Effect.map(({ threads }) =>
+                Option.map(MaestroService.latestConversationOf(threads), (thread) => thread.id),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new MaestroService.MaestroServiceError({
+                    message: "Failed to read the Maestro conversation.",
+                    cause,
+                  }),
+              ),
+            ),
+          ensure: () => Effect.die("These tests create their Maestro chat themselves"),
+        } satisfies MaestroService.MaestroServiceShape;
+      }),
+    ).pipe(Layer.provide(layerRuntime)),
+  );
+  return MaestroThreadReports.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(layerRuntime, layerCoordinators)),
+  );
 };
 
 const maestroChat = ThreadId.make("thread:maestro-chat");
@@ -100,27 +149,54 @@ const harness = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const reports = yield* MaestroThreadReports.MaestroThreadReports;
+  const suiteAgents = yield* TestSuiteAgents;
   const now = yield* DateTime.now;
   let sequence = 0;
   const next = (prefix: string) => `${prefix}:${(sequence += 1)}`;
 
   const createThread = (
     threadId: ThreadId,
-    options: { readonly maestro?: boolean; readonly createdBy?: "user" | "agent" } = {},
+    options: {
+      readonly maestro?: boolean;
+      readonly suite?: boolean;
+      readonly createdBy?: "user" | "agent" | "system";
+    } = {},
   ) =>
     orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make(next("create")),
       threadId,
-      projectId: options.maestro ? MAESTRO_PROJECT_ID : ProjectId.make("project:work"),
-      title: options.maestro ? "Maestro" : "Fix the login bug",
+      projectId: options.maestro
+        ? MAESTRO_PROJECT_ID
+        : options.suite
+          ? SUITES_PROJECT_ID
+          : ProjectId.make("project:work"),
+      title: options.suite
+        ? (suiteAgents.titles.get(threadId) ?? "Suite")
+        : options.maestro
+          ? "Maestro"
+          : "Fix the login bug",
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
       worktreePath: null,
       createdBy: options.createdBy ?? "user",
-      creationSource: options.createdBy === "agent" ? "mcp" : "web",
+      creationSource:
+        options.createdBy === "agent" ? "mcp" : options.createdBy === "system" ? "server" : "web",
+    });
+
+  /** Creates a Suite agent chat: a thread in the Suites project, with the Suite row that claims it. */
+  const createSuiteAgent = Effect.fnUntraced(function* (threadId: ThreadId, title: string) {
+    suiteAgents.titles.set(threadId, title);
+    yield* createThread(threadId, { suite: true, createdBy: "system" });
+  });
+
+  const archive = (threadId: ThreadId) =>
+    orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make(next("archive")),
+      threadId,
     });
 
   /** Sends a message that starts a turn, and returns the turn's run. */
@@ -380,25 +456,27 @@ const harness = Effect.gen(function* () {
     return event;
   });
 
-  const reportsIn = (threadId: ThreadId) =>
+  const reportsFrom = (threadId: ThreadId, from: ThreadId) =>
     projections
       .getThreadRecords(threadId, ["messages"])
       .pipe(
-        Effect.map(({ messages }) =>
-          messages.filter((message) => message.senderThreadId === worker),
-        ),
+        Effect.map(({ messages }) => messages.filter((message) => message.senderThreadId === from)),
       );
 
-  const messagingRows = (threadId: ThreadId) =>
+  const reportsIn = (threadId: ThreadId) => reportsFrom(threadId, worker);
+
+  const rowsFor = (threadId: ThreadId, toolName: string) =>
     projections
       .getThreadRecords(threadId, ["turnItems"])
       .pipe(
         Effect.map(({ turnItems }) =>
-          turnItems.filter(
-            (item) => item.type === "dynamic_tool" && item.toolName === "kcode.kcode_maestro_send",
-          ),
+          turnItems.filter((item) => item.type === "dynamic_tool" && item.toolName === toolName),
         ),
       );
+
+  const messagingRows = (threadId: ThreadId) => rowsFor(threadId, "kcode.kcode_maestro_send");
+
+  const suiteRows = (threadId: ThreadId) => rowsFor(threadId, "kcode.kcode_suite_send");
 
   yield* createThread(maestroChat, { maestro: true });
   return {
@@ -406,6 +484,8 @@ const harness = Effect.gen(function* () {
     projections,
     reports,
     createThread,
+    createSuiteAgent,
+    archive,
     startTurn,
     startWakeTurn,
     openDelivery,
@@ -416,7 +496,9 @@ const harness = Effect.gen(function* () {
     endTurn,
     request,
     reportsIn,
+    reportsFrom,
     messagingRows,
+    suiteRows,
   };
 });
 
@@ -703,4 +785,167 @@ it.effect.each([
       assert.include(sent[0]!.text, detail);
       assert.include(sent[0]!.text, `requestId ${pending.payload.id}`);
     }).pipe(Effect.provide(makeLayer())),
+);
+
+const suiteChat = ThreadId.make("thread:suite-agent");
+const suiteTitle = "Ship the release";
+
+it.effect("reports a finished turn a Suite agent started to that Suite agent only", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    const run = yield* t.startTurn(worker, suiteChat);
+    yield* t.answer(run, "The release is out.");
+    yield* t.endTurn(run);
+
+    const sent = yield* t.reportsIn(suiteChat);
+    assert.equal(sent.length, 1);
+    assert.equal(
+      sent[0]!.text,
+      "Report from thread [Fix the login bug](kcode-thread://v2/environment/thread:worker): finished.\n\nThe release is out.",
+    );
+    const rows = yield* t.suiteRows(worker);
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
+      message: "finished.\n\nThe release is out.",
+      suite: suiteTitle,
+    });
+
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+    assert.equal((yield* t.messagingRows(worker)).length, 0);
+    assert.equal(yield* t.reports.ownerKindOf(worker), "suite");
+    assert.equal(yield* t.reports.ownerKindOf(worker), "suite");
+    assert.isFalse(yield* t.reports.reportsToMaestro(worker));
+
+    // Rule (b) follows the message that starts each turn.
+    yield* t.endTurn(yield* t.startTurn(worker));
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 1);
+    assert.isNull(yield* t.reports.ownerKindOf(worker));
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("reports every turn of a thread a Suite agent created, to that Suite agent", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker, { createdBy: "agent" });
+    yield* t.endTurn(yield* t.startTurn(worker, suiteChat));
+    yield* t.endTurn(yield* t.startTurn(worker));
+
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 2);
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+    assert.equal(yield* t.reports.ownerKindOf(worker), "suite");
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([
+  { status: "failed", text: "blocked. The run failed" },
+  { status: "interrupted", text: "blocked. The run was interrupted" },
+] as const)("reports a $status turn to the Suite agent that owns it", ({ status, text }) =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    yield* t.endTurn(yield* t.startTurn(worker, suiteChat), status);
+
+    const sent = yield* t.reportsIn(suiteChat);
+    assert.equal(sent.length, 1);
+    assert.include(sent[0]!.text, text);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect.each([
+  { kind: "user_input", text: "asked a question", detail: "Which database do I use?" },
+  { kind: "command", text: "waits for an approval", detail: "Run rm -rf build" },
+] as const)(
+  "reports a pending $kind request to the Suite agent that owns it",
+  ({ kind, text, detail }) =>
+    Effect.gen(function* () {
+      const t = yield* harness;
+      yield* t.createSuiteAgent(suiteChat, suiteTitle);
+      yield* t.createThread(worker);
+      const run = yield* t.startTurn(worker, suiteChat);
+      const pending = yield* t.request(run, kind);
+      yield* t.reports.handle(pending);
+
+      const sent = yield* t.reportsIn(suiteChat);
+      assert.equal(sent.length, 1);
+      assert.include(sent[0]!.text, text);
+      assert.include(sent[0]!.text, detail);
+      assert.include(sent[0]!.text, `requestId ${pending.payload.id}`);
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("drops the report when the owning Suite agent chat was archived", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    const run = yield* t.startTurn(worker, suiteChat);
+    yield* t.archive(suiteChat);
+    yield* t.endTurn(run);
+    yield* t.endTurn(yield* t.startTurn(worker, suiteChat), "failed");
+
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+    assert.equal((yield* t.suiteRows(worker)).length, 0);
+    assert.isFalse(yield* t.reports.send(worker, "Half done"));
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("reports a Suite agent turn Maestro started back to Maestro", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.endTurn(yield* t.startTurn(suiteChat, maestroChat));
+
+    const sent = yield* t.reportsFrom(maestroChat, suiteChat);
+    assert.equal(sent.length, 1);
+    assert.include(sent[0]!.text, "Report from thread [Ship the release]");
+    assert.equal((yield* t.messagingRows(suiteChat)).length, 1);
+    assert.equal((yield* t.suiteRows(suiteChat)).length, 0);
+
+    // A turn in the Suite agent chat that Maestro did not start reports to nobody.
+    yield* t.endTurn(yield* t.startTurn(suiteChat));
+    assert.equal((yield* t.reportsFrom(maestroChat, suiteChat)).length, 1);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("sends a Suite agent's own message to it only while it owns the turn", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    assert.isFalse(yield* t.reports.send(worker, "Half done"));
+    yield* t.startTurn(worker, suiteChat);
+
+    assert.isTrue(yield* t.reports.send(worker, "Half done"));
+    const sent = yield* t.reportsIn(suiteChat);
+    assert.equal(sent.length, 1);
+    assert.include(sent[0]!.text, "Message from thread [Fix the login bug]");
+    assert.include(sent[0]!.text, "Half done");
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("lets a Suite agent message Maestro even when Maestro did not start its turn", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    const run = yield* t.startTurn(suiteChat);
+
+    assert.isTrue(yield* t.reports.sendToMaestro(suiteChat, "The Suite is one decision short."));
+    const sent = yield* t.reportsFrom(maestroChat, suiteChat);
+    assert.equal(sent.length, 1);
+    assert.include(sent[0]!.text, "Message from thread [Ship the release]");
+    assert.include(sent[0]!.text, "The Suite is one decision short.");
+    assert.equal(yield* t.reports.ownerKindOf(suiteChat), null);
+
+    // An ordinary thread whose turn nobody owns cannot reach Maestro that way.
+    yield* t.createThread(worker);
+    yield* t.startTurn(worker);
+    assert.isFalse(yield* t.reports.sendToMaestro(worker, "Half done"));
+    yield* t.endTurn(run);
+  }).pipe(Effect.provide(makeLayer())),
 );

@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   EventId,
   MAESTRO_PROJECT_ID,
+  SUITES_PROJECT_ID,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -955,6 +956,62 @@ it.layer(layerTest)("ThreadSearch Maestro exclusion", (it) => {
           query: "kestrel",
           before: DateTime.formatIso(at(30)),
           projectIds: [MAESTRO_PROJECT_ID],
+          messageThreadIds: [],
+        }),
+        [],
+      );
+    }),
+  );
+  it.effect("never returns a Suite agent's threads, messages, or older settled rows", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const ordinaryProject = ProjectId.make("project:ordinary-suite-palette");
+      yield* createProject(ordinaryProject);
+      yield* createProject(SUITES_PROJECT_ID);
+
+      const suiteThread = ThreadId.make("thread:suite-palette");
+      const ordinaryThread = ThreadId.make("thread:ordinary-suite-palette");
+      const settledSuiteThread = ThreadId.make("thread:suite-settled");
+      yield* Effect.forEach(
+        [
+          thread(suiteThread, SUITES_PROJECT_ID, { title: "Osprey nest" }),
+          thread(ordinaryThread, ordinaryProject, { title: "Osprey nest" }),
+          message(suiteThread, "suite-message", "user", "an osprey note", { minute: 2 }),
+          message(ordinaryThread, "ordinary-suite-message", "user", "an osprey note", {
+            minute: 2,
+          }),
+          thread(settledSuiteThread, SUITES_PROJECT_ID, {
+            title: "Merlin nest",
+            settledAt: at(10),
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      assert.deepEqual(
+        (yield* search.searchThreads({ query: "osprey" })).matches.map((match) => match.threadId),
+        [ordinaryThread],
+      );
+      // Even a search explicitly scoped to the Suites project cannot surface its agents.
+      assert.deepEqual(
+        (yield* search.searchThreads({ query: "osprey", projectId: SUITES_PROJECT_ID })).matches,
+        [],
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "merlin",
+          before: DateTime.formatIso(at(30)),
+          messageThreadIds: [],
+        }),
+        [],
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "merlin",
+          before: DateTime.formatIso(at(30)),
+          projectIds: [SUITES_PROJECT_ID],
           messageThreadIds: [],
         }),
         [],

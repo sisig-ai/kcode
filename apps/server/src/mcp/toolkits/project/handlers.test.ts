@@ -15,6 +15,8 @@ import {
   type OrchestrationV2ThreadShell,
   ThreadId,
   MAESTRO_PROJECT_ID,
+  SUITES_PROJECT_ID,
+  SuiteId,
 } from "@kcode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -32,6 +34,8 @@ import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
+import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -39,6 +43,7 @@ import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
+import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
@@ -56,8 +61,27 @@ const clientLaunchHarness = (input: {
   readonly overrideModel?: ModelSelection;
   /** Where Settings saves Maestro's default model for threads it launches. */
   readonly maestroLaunchModel?: ModelSelection | null;
+  /** Where Settings saves a Suite agent's default model for threads it launches. */
+  readonly suiteLaunchModel?: ModelSelection | null;
+  /** The caller's Suite, whose new members this records. */
+  readonly suites?: {
+    readonly suiteId: SuiteId;
+    readonly members: Array<{
+      readonly threadId: ThreadId;
+      readonly environmentId?: string;
+      readonly title: string;
+      readonly source: string;
+    }>;
+  };
   readonly overrideScripts?: readonly ProjectScript[];
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
+  /** The member a linked launch registers on this machine, in the order it is recorded. */
+  readonly mirrorMembers?: Array<{
+    readonly threadId: ThreadId;
+    readonly homeEnvironmentId: string;
+    readonly suiteId: string;
+    readonly suiteTitle: string;
+  }>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
@@ -65,6 +89,13 @@ const clientLaunchHarness = (input: {
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
+  /** The Suite the calling thread belongs to, as `/mcp` reads it. */
+  readonly suite?: { readonly suiteId: SuiteId; readonly agent: boolean; readonly title: string };
+  /** Where a call that leaves this environment went, and with what. */
+  readonly forwarded?: Array<{
+    readonly tool: string;
+    readonly params: Record<string, unknown>;
+  }>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -85,6 +116,9 @@ const clientLaunchHarness = (input: {
       ...(input.maestroLaunchModel === undefined
         ? {}
         : { maestroLaunchModelSelection: input.maestroLaunchModel }),
+      ...(input.suiteLaunchModel === undefined
+        ? {}
+        : { suiteLaunchModelSelection: input.suiteLaunchModel }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -131,6 +165,7 @@ const clientLaunchHarness = (input: {
           : undefined,
       issuedAt: 0,
       capabilities: new Set(["orchestration" as const]),
+      ...(input.suite === undefined ? {} : { suite: input.suite }),
     }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       // A thread exists once a launch started it.
@@ -198,12 +233,60 @@ const clientLaunchHarness = (input: {
         ),
       workspaceScanDirectory: Effect.succeed,
     }),
-    Layer.mock(PeerForwarding.PeerForwarding)({}),
+    Layer.mock(PeerForwarding.PeerForwarding)(
+      input.forwarded === undefined
+        ? {}
+        : {
+            call: (_scope, tool, _environmentId, params) => {
+              input.forwarded?.push({
+                tool: tool.name,
+                params: params as Record<string, unknown>,
+              });
+              return Effect.succeed({
+                threadId: ThreadId.make("thread:forwarded"),
+                projectId,
+                modelSelection,
+                runId: null,
+                status: null,
+              } as never);
+            },
+          },
+    ),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
     }),
+    ...(input.suites === undefined
+      ? []
+      : [
+          Layer.mock(SuiteService.SuiteService)({
+            suiteOfThread: ({ threadId }) =>
+              Effect.succeedSome({
+                suite: { id: input.suites?.suiteId } as never,
+                agent: threadId === input.callerThread?.id,
+              }),
+            addThread: (added) => {
+              input.suites?.members.push(added);
+              return Effect.succeed({} as never);
+            },
+          }),
+        ]),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+    ...(input.mirrorMembers === undefined
+      ? []
+      : [
+          Layer.mock(SuiteMirror.SuiteMirror)({
+            join: (member) => {
+              input.mirrorMembers?.push({
+                threadId: member.threadId,
+                homeEnvironmentId: member.homeEnvironmentId,
+                suiteId: member.suiteId,
+                suiteTitle: member.suiteTitle,
+              });
+              return Effect.void;
+            },
+          }),
+        ]),
   ).pipe(
     Layer.provideMerge(GitVcsDriver.layer),
     Layer.provideMerge(VcsProcess.layer),
@@ -510,6 +593,85 @@ it.effect("a Maestro launch uses the Maestro launch model unless it names one", 
     const inherited = yield* launch({ maestroLaunchModel: null });
     expect(inherited.launched[0]?.modelSelection).toEqual(callerModelSelection);
   }),
+);
+
+it.effect(
+  "a Suite launch uses the Suite launch model unless it names one, and joins the Suite",
+  () =>
+    Effect.gen(function* () {
+      const callerModelSelection: ModelSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus",
+      };
+      const suiteLaunchModelSelection: ModelSelection = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+      };
+      const suiteId = SuiteId.make("suite:launch");
+      const launch = Effect.fn("test.suiteLaunch")(function* (params: {
+        readonly suiteLaunchModel: ModelSelection | null;
+        readonly modelSelection?: ModelSelection;
+      }) {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const members: NonNullable<Parameters<typeof clientLaunchHarness>[0]["suites"]>["members"] =
+          [];
+        const { projectId, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          suiteLaunchModel: params.suiteLaunchModel,
+          suites: { suiteId, members },
+          callerThread: {
+            id: ThreadId.make("thread:suite-agent"),
+            projectId: SUITES_PROJECT_ID,
+            modelSelection: callerModelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            providerInstanceId: callerModelSelection.instanceId,
+            activeRunId: "run:suite-agent",
+            archivedAt: null,
+            deletedAt: null,
+          } as unknown as OrchestrationV2ThreadShell,
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        yield* toolkit
+          .handle("kcode_thread_launch", {
+            projectId,
+            title: "Worker",
+            ...(params.modelSelection === undefined
+              ? {}
+              : { modelSelection: params.modelSelection }),
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+        return { launched, members, projectId };
+      });
+
+      const fromSetting = yield* launch({ suiteLaunchModel: suiteLaunchModelSelection });
+      expect(fromSetting.launched[0]?.modelSelection).toEqual(suiteLaunchModelSelection);
+      expect(fromSetting.members).toEqual([
+        {
+          suiteId,
+          threadId: fromSetting.launched[0]?.threadId,
+          title: "Worker",
+          source: "launched",
+        },
+      ]);
+
+      const explicit = yield* launch({
+        suiteLaunchModel: suiteLaunchModelSelection,
+        modelSelection: callerModelSelection,
+      });
+      expect(explicit.launched[0]?.modelSelection).toEqual(callerModelSelection);
+      expect(explicit.members).toHaveLength(1);
+
+      const inherited = yield* launch({ suiteLaunchModel: null });
+      expect(inherited.launched[0]?.modelSelection).toEqual(callerModelSelection);
+    }),
 );
 
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
@@ -1146,4 +1308,118 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       message: expect.stringMatching(/scratch|no project/i),
     });
   }),
+);
+
+it.effect("a forwarded launch carries KCode's Suite, never the one its caller named", () => {
+  const named = {
+    homeEnvironmentId: EnvironmentId.make("environment-elsewhere"),
+    suiteId: SuiteId.make("suite:elsewhere"),
+    suiteTitle: "Elsewhere",
+  };
+  const launchAs = Effect.fn("test.forwardedLaunch")(function* (suite?: {
+    readonly suiteId: SuiteId;
+    readonly agent: boolean;
+    readonly title: string;
+  }) {
+    const forwarded: NonNullable<Parameters<typeof clientLaunchHarness>[0]["forwarded"]> = [];
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      forwarded,
+      ...(suite === undefined
+        ? {}
+        : {
+            callerThread: liveThreadShell(ThreadId.make("thread:suite-agent")),
+            suite,
+          }),
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* toolkit
+      .handle("kcode_thread_launch", {
+        environmentId: EnvironmentId.make("environment-box"),
+        projectId,
+        title: "Worker",
+        modelSelection,
+        suite: named,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    return forwarded.at(-1)?.params;
+  });
+
+  return Effect.gen(function* () {
+    // An ordinary caller's own `suite` never leaves this environment.
+    const ordinary = yield* launchAs();
+    expect(ordinary).toBeDefined();
+    expect(ordinary).not.toHaveProperty("suite");
+
+    // A Suite agent's own Suite replaces whatever it named, always.
+    const agent = yield* launchAs({
+      suiteId: SuiteId.make("suite:own"),
+      agent: true,
+      title: "Own",
+    });
+    expect(agent?.suite).toEqual({
+      homeEnvironmentId: "environment",
+      suiteId: "suite:own",
+      suiteTitle: "Own",
+    });
+  });
+});
+
+it.effect(
+  "a linked launch records the new thread in its Suite before it starts, and nothing else does",
+  () => {
+    const launchAs = Effect.fn("test.launchAs")(function* (linked: boolean) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const mirrorMembers: NonNullable<Parameters<typeof clientLaunchHarness>[0]["mirrorMembers"]> =
+        [];
+      const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        mirrorMembers,
+        ...(linked ? { linked: true } : {}),
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const suiteId = SuiteId.make("suite:remote");
+      yield* toolkit
+        .handle("kcode_thread_launch", {
+          projectId,
+          title: "Worker",
+          modelSelection,
+          suite: {
+            homeEnvironmentId: EnvironmentId.make("environment-home"),
+            suiteId,
+            suiteTitle: "Alpha",
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      return { launched, mirrorMembers, suiteId };
+    });
+
+    return Effect.gen(function* () {
+      const overALink = yield* launchAs(true);
+      expect(overALink.mirrorMembers).toEqual([
+        {
+          threadId: overALink.launched[0]?.threadId,
+          homeEnvironmentId: "environment-home",
+          suiteId: overALink.suiteId,
+          suiteTitle: "Alpha",
+        },
+      ]);
+
+      // An ordinary caller cannot name a Suite of its own: the field is only a link's to send.
+      const here = yield* launchAs(false);
+      expect(here.mirrorMembers).toEqual([]);
+    });
+  },
 );

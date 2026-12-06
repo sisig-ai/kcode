@@ -1,14 +1,17 @@
 import {
   type CommandId,
   type EventId,
+  isCoordinatorProjectId,
   MAX_SCRIPT_ID_LENGTH,
-  MAESTRO_PROJECT_ID,
+  MAESTRO_PROJECT_TITLE,
   type ModelSelection,
   type ProjectIconOverride,
   ProjectId,
   type ProjectScript,
   type ProjectTrackedFolder,
   SCRIPT_RUN_COMMAND_PATTERN,
+  SUITES_PROJECT_ID,
+  SUITES_PROJECT_TITLE,
   type ThreadEnvMode,
 } from "@kcode/contracts";
 import { countProjectMonogramGraphemes } from "@kcode/shared/projectMonogram";
@@ -18,6 +21,10 @@ import * as Schema from "effect/Schema";
 
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import type { ProjectRow } from "./ProjectStore.ts";
+
+/** Title of a reserved coordinator project, for refusals that name it. */
+export const coordinatorProjectTitle = (projectId: ProjectId): string =>
+  projectId === SUITES_PROJECT_ID ? SUITES_PROJECT_TITLE : MAESTRO_PROJECT_TITLE;
 
 export interface ProjectCreateCommand {
   readonly type: "project.create";
@@ -198,11 +205,11 @@ export function planProjectCommand(input: {
       const project = activeProject;
       if (project === undefined) return missingProject();
       if (
-        project.projectId === MAESTRO_PROJECT_ID &&
+        isCoordinatorProjectId(project.projectId) &&
         (command.title !== undefined || command.workspaceRoot !== undefined)
       ) {
         return invariant(
-          "The Maestro project's title and workspace root are reserved and cannot be changed.",
+          `The ${coordinatorProjectTitle(project.projectId)} project's title and workspace root are reserved and cannot be changed.`,
         );
       }
       if (
@@ -257,8 +264,10 @@ export function planProjectCommand(input: {
 
     case "project.delete": {
       if (activeProject === undefined) return missingProject();
-      if (command.projectId === MAESTRO_PROJECT_ID) {
-        return invariant("The Maestro project cannot be deleted.");
+      if (isCoordinatorProjectId(command.projectId)) {
+        return invariant(
+          `The ${coordinatorProjectTitle(command.projectId)} project cannot be deleted.`,
+        );
       }
       // Thread children are deleted by ProjectService before this event commits.
       return Result.succeed({

@@ -1,0 +1,70 @@
+import { OrchestratorMcpFailure, type Suite } from "@kcode/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
+import * as SuiteService from "../../../suite/SuiteService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+type SuiteThreadMembership = {
+  readonly suite: Suite;
+  readonly agent: boolean;
+};
+
+/** These tools belong to no Suite a failure could name, so every error is a plain sentence. */
+export const suiteFailure = (
+  error:
+    | SuiteService.SuiteInputError
+    | SuiteService.SuiteNotFoundError
+    | SuiteService.SuiteStoreError
+    | SuiteService.SuiteArtifactConflictError
+    | SuiteMirror.SuiteMirrorStoreError,
+): OrchestratorMcpFailure => {
+  switch (error._tag) {
+    case "SuiteInputError":
+      return new OrchestratorMcpFailure({ code: "invalid_request", message: error.reason });
+    case "SuiteNotFoundError":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "That Suite no longer exists.",
+      });
+    case "SuiteArtifactConflictError":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `The artifact changed (now revision ${error.currentRevision}). Read it again, merge, then write with expectedRevision ${error.currentRevision}.`,
+      });
+    case "SuiteMirrorStoreError":
+      return new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: `This machine's copy of the Suite failed to ${error.operation}.`,
+      });
+    case "SuiteStoreError":
+      return new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: `The Suite store failed to ${error.operation}.`,
+      });
+  }
+};
+
+// The Suite is always the calling thread's own: never a tool input, never the cached scope flag.
+const suiteOfCaller = Effect.fnUntraced(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const suites = yield* SuiteService.SuiteService;
+  const threadId = scope.thread?.threadId;
+  if (threadId === undefined) return Option.none<SuiteThreadMembership>();
+  return yield* suites
+    .suiteOfThread({ threadId })
+    .pipe(Effect.orElseSucceed(() => Option.none<SuiteThreadMembership>()));
+});
+
+/** The caller's own Suite, for a tool only the Suite's agent may use. */
+export const suiteAgentOnly = Effect.fnUntraced(function* () {
+  const found = yield* suiteOfCaller();
+  if (Option.isNone(found) || !found.value.agent) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "This tool is only available to a Suite agent.",
+    });
+  }
+  return found.value.suite;
+});

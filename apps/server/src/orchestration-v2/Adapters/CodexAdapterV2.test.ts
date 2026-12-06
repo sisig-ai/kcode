@@ -259,6 +259,81 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect("forces a Suite agent into a read-only sandbox with its own instructions entry", () =>
+    Effect.gen(function* () {
+      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId: "native-suite",
+        codexInput: [{ type: "text", text: "test" }],
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace/suites",
+          agentRole: "suite",
+          maestroInstructions: "<suite>\nGoal: ship the beta.\n</suite>",
+        },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        hasKCodeMcp: true,
+      });
+
+      assert.equal(params.approvalPolicy, "never");
+      assert.deepEqual(params.sandboxPolicy, { type: "readOnly" });
+      const runtime = params.additionalContext?.["kcode_code_runtime"]?.value ?? "";
+      assert.include(runtime, "<suite_agent>");
+      assert.notInclude(runtime, "<maestro>");
+      assert.isAtMost(Buffer.byteLength(runtime, "utf8"), CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES);
+      const standing = params.additionalContext?.["kcode_code_maestro_instructions"]?.value ?? "";
+      assert.equal(standing, "<suite>\nGoal: ship the beta.\n</suite>");
+    }),
+  );
+
+  it.effect(
+    "gives a coordinator every KCode tool as a direct call, and other threads Code Mode",
+    () =>
+      Effect.sync(() => {
+        const paramsFor = (agentRole?: "maestro" | "suite") =>
+          CodexAdapterV2.codexThreadRuntimeParams({
+            threadId: null,
+            mcpSession: {
+              environmentId: EnvironmentId.make("environment-codex-coordinator"),
+              threadId: ThreadId.make("thread-coordinator"),
+              providerSessionId: "provider-session-coordinator",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              endpoint: "http://127.0.0.1:43123/mcp",
+              authorizationHeader: "Bearer secret-codex-token",
+              browserToolsAvailable: true,
+            },
+            ...(agentRole === undefined
+              ? {}
+              : {
+                  runtimePolicy: {
+                    runtimeMode: "full-access" as const,
+                    interactionMode: "default" as const,
+                    cwd: null,
+                    agentRole,
+                  },
+                }),
+          });
+
+        for (const agentRole of ["maestro", "suite"] as const) {
+          // Code Mode's tool host cannot open a session under a coordinator's read-only sandbox,
+          // so its tools arrive as plain calls the model makes itself.
+          assert.deepEqual(paramsFor(agentRole).config["mcp_servers.kcode"], {
+            url: "http://127.0.0.1:43123/mcp",
+            tool_timeout_sec: 3_900,
+            http_headers: { Authorization: "Bearer secret-codex-token" },
+            disabled_tools: ["kcode_thread_wait", "delegate_task"],
+            omit_tools_from: ["code_mode", "deferred"],
+          });
+        }
+        assert.deepEqual(paramsFor().config["mcp_servers.kcode"], {
+          url: "http://127.0.0.1:43123/mcp",
+          tool_timeout_sec: 3_900,
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+          disabled_tools: ["kcode_thread_wait", "delegate_task"],
+        });
+      }),
+  );
+
   it.effect("grants a multi-folder thread's other folders only to a writable sandbox", () =>
     Effect.gen(function* () {
       const workspace = {

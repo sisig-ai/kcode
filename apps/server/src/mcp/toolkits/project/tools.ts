@@ -1,8 +1,10 @@
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   clampedPositiveInt,
+  EnvironmentId,
   NonNegativeInt,
   ModelSelection,
+  SuiteId,
   TrimmedNonEmptyString,
   ThreadId,
   RunId,
@@ -170,6 +172,14 @@ const ThreadLaunchTool = Tool.make("kcode_thread_launch", {
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    /** Set by a Suite agent's forwarded launch, so the new thread joins its Suite before it starts. */
+    suite: Schema.optional(
+      Schema.Struct({
+        homeEnvironmentId: EnvironmentId,
+        suiteId: SuiteId,
+        suiteTitle: TrimmedNonEmptyString,
+      }).annotate({ description: "Set by KCode. Leave unset." }),
+    ),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),

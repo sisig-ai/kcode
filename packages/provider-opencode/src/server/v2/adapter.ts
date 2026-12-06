@@ -19,6 +19,7 @@ import * as Shell from "@opencode/schema/shell";
 import { Mcp } from "@opencode/schema/mcp";
 import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  isCoordinatorRole,
   isOrchestrationV2WorkActive,
   parseGoalCommand,
   type ChatAttachment,
@@ -440,10 +441,10 @@ interface PendingRequest {
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
 
 /**
- * Maestro is chat-only. These follow every allow and saved grant in `sessionRules`, where the last
- * matching rule wins, so no mode or agent rule can re-enable a shell or a file mutation.
+ * A coordinator is chat-only. These follow every allow and saved grant in `sessionRules`, where the
+ * last matching rule wins, so no mode or agent rule can re-enable a shell or a file mutation.
  */
-export const MAESTRO_PERMISSION_RULES: ReadonlyArray<Rule> = [
+export const COORDINATOR_PERMISSION_RULES: ReadonlyArray<Rule> = [
   rule("shell", "deny"),
   rule("bash", "deny"),
   rule("edit", "deny"),
@@ -451,7 +452,7 @@ export const MAESTRO_PERMISSION_RULES: ReadonlyArray<Rule> = [
   rule("patch", "deny"),
   rule("apply_patch", "deny"),
   rule("todowrite", "deny"),
-  // A subagent session keeps these rules, but denying the tool keeps Maestro itself chat-only.
+  // A subagent session keeps these rules, but denying the tool keeps the coordinator itself chat-only.
   rule("task", "deny"),
   rule("read", "allow"),
   rule("grep", "allow"),
@@ -555,7 +556,7 @@ const sessionRules = (
     resource: name,
     effect: "deny",
   })),
-  ...(policy.agentRole === "maestro" ? MAESTRO_PERMISSION_RULES : []),
+  ...(isCoordinatorRole(policy.agentRole) ? COORDINATOR_PERMISSION_RULES : []),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>

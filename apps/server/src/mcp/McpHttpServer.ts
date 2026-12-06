@@ -28,6 +28,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   OrchestrationV2LinkedSender,
+  type Suite,
   ThreadId,
 } from "@kcode/contracts";
 
@@ -108,7 +109,21 @@ import { MaestroMemoryToolkit } from "./toolkits/maestroMemory/tools.ts";
 import * as MaestroMemoryHandlers from "./toolkits/maestroMemory/handlers.ts";
 import { MaestroSendToolkit } from "./toolkits/maestroSend/tools.ts";
 import * as MaestroSendHandlers from "./toolkits/maestroSend/handlers.ts";
+import { SuiteSendToolkit } from "./toolkits/suiteSend/tools.ts";
+import * as SuiteSendHandlers from "./toolkits/suiteSend/handlers.ts";
 import * as MaestroThreadReports from "../maestro/MaestroThreadReports.ts";
+import { SuiteMemoryToolkit } from "./toolkits/suiteMemory/tools.ts";
+import * as SuiteMemoryHandlers from "./toolkits/suiteMemory/handlers.ts";
+import { SuiteThreadsToolkit } from "./toolkits/suiteThreads/tools.ts";
+import * as SuiteThreadsHandlers from "./toolkits/suiteThreads/handlers.ts";
+import { SuiteArtifactsToolkit } from "./toolkits/suiteArtifacts/tools.ts";
+import * as SuiteArtifactsHandlers from "./toolkits/suiteArtifacts/handlers.ts";
+import { MaestroSuitesToolkit } from "./toolkits/maestroSuites/tools.ts";
+import * as MaestroSuitesHandlers from "./toolkits/maestroSuites/handlers.ts";
+import { SuiteSyncToolkit } from "./toolkits/suiteSync/tools.ts";
+import * as SuiteSyncHandlers from "./toolkits/suiteSync/handlers.ts";
+import * as SuiteMirror from "../suite/SuiteMirror.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -375,14 +390,48 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => false),
           ),
   });
-  // Ownership follows the turn, so a thread Maestro just messaged lists the tool within seconds.
-  const reportsToMaestroOfThread = yield* Cache.make({
+  // Membership can change while a thread runs, so the first request for each thread is reused only
+  // briefly. A thread whose Suite lives on a linked machine is known by the mirror kept here.
+  const suites = yield* Effect.serviceOption(SuiteService.SuiteService);
+  const mirrors = yield* Effect.serviceOption(SuiteMirror.SuiteMirror);
+  const lookupSuiteOfThread = Effect.fn("McpHttpServer.suiteOfThread")(function* (
+    threadId: ThreadId,
+  ) {
+    if (Option.isSome(suites)) {
+      const found: Option.Option<{ readonly suite: Suite; readonly agent: boolean }> =
+        yield* suites.value
+          .suiteOfThread({ threadId })
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(found)) {
+        return {
+          suiteId: found.value.suite.id,
+          agent: found.value.agent,
+          title: found.value.suite.title,
+        };
+      }
+    }
+    // A thread whose Suite lives on a linked machine reads the copy mirrored here.
+    if (Option.isNone(mirrors)) return undefined;
+    const mirrored = yield* mirrors.value
+      .suiteOfThread(threadId)
+      .pipe(Effect.orElseSucceed(() => Option.none<SuiteMirror.SuiteMirrorHome>()));
+    return Option.isSome(mirrored)
+      ? { suiteId: mirrored.value.suiteId, agent: false, title: mirrored.value.suiteTitle }
+      : undefined;
+  });
+  const suiteOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.seconds(10),
-    lookup: (threadId: ThreadId): Effect.Effect<boolean> =>
+    lookup: lookupSuiteOfThread,
+  });
+  // Ownership follows the turn, so a thread a coordinator just messaged lists the tool within seconds.
+  const ownerKindOfThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.seconds(10),
+    lookup: (threadId: ThreadId): Effect.Effect<"maestro" | "suite" | null> =>
       Option.isNone(maestroReports)
-        ? Effect.succeed(false)
-        : maestroReports.value.reportsToMaestro(threadId),
+        ? Effect.succeed(null)
+        : maestroReports.value.ownerKindOf(threadId),
   });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
@@ -433,10 +482,14 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(maestroOfThread, limited.thread.threadId);
-    const reportsToMaestro =
+    const ownerKind =
       limited.thread === undefined || maestro === true
         ? undefined
-        : yield* Cache.get(reportsToMaestroOfThread, limited.thread.threadId);
+        : yield* Cache.get(ownerKindOfThread, limited.thread.threadId);
+    const suite =
+      limited.thread === undefined
+        ? undefined
+        : yield* Cache.get(suiteOfThread, limited.thread.threadId);
     return {
       ...limited,
       linkedEnvironments,
@@ -445,7 +498,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(maestro === undefined ? {} : { maestro }),
-      ...(reportsToMaestro === true ? { reportsToMaestro } : {}),
+      ...(ownerKind === "maestro" ? { reportsToMaestro: true } : {}),
+      ...(ownerKind === "suite" ? { reportsToSuite: true } : {}),
+      ...(suite === undefined ? {} : { suite }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1460,14 +1515,49 @@ const layerMaestroMemoryToolkit = toolkitRegistration(
 
 const layerMaestroSendToolkit = toolkitRegistration(MaestroSendToolkit, MaestroSendHandlers.layer);
 
+const layerSuiteSendToolkit = toolkitRegistration(SuiteSendToolkit, SuiteSendHandlers.layer);
+
+const layerSuiteMemoryToolkit = toolkitRegistration(SuiteMemoryToolkit, SuiteMemoryHandlers.layer);
+
+const layerSuiteThreadsToolkit = toolkitRegistration(
+  SuiteThreadsToolkit,
+  SuiteThreadsHandlers.layer,
+);
+
+const layerSuiteArtifactsToolkit = toolkitRegistration(
+  SuiteArtifactsToolkit,
+  SuiteArtifactsHandlers.layer,
+);
+
+const layerMaestroSuitesToolkit = toolkitRegistration(
+  MaestroSuitesToolkit,
+  MaestroSuitesHandlers.layer,
+);
+
+const layerSuiteSyncToolkit = toolkitRegistration(SuiteSyncToolkit, SuiteSyncHandlers.layer);
+
 /**
  * Maestro's own tools, listed only inside its project (`visibleToMaestroOnly`), and the one a
- * thread working for Maestro messages it with (`visibleToMaestroOwnedOnly`).
+ * thread working for Maestro or a Suite agent messages it with (`visibleToMaestroOwnedOrSuiteAgent`).
  */
 export const layerMaestroToolkits = Layer.mergeAll(
   layerMaestroReadFileToolkit,
   layerMaestroMemoryToolkit,
   layerMaestroSendToolkit,
+);
+
+/**
+ * A Suite agent's own tools (`visibleToSuiteAgentOnly`), the artifact tools every member of a
+ * Suite may use (`visibleToSuiteThreadsOnly`), the one a thread working for a Suite agent messages
+ * it with (`visibleToSuiteOwnedOnly`), and the ones Maestro reads Suites with.
+ */
+export const layerSuiteToolkits = Layer.mergeAll(
+  layerSuiteMemoryToolkit,
+  layerSuiteThreadsToolkit,
+  layerSuiteArtifactsToolkit,
+  layerSuiteSendToolkit,
+  layerMaestroSuitesToolkit,
+  layerSuiteSyncToolkit,
 );
 
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
@@ -1530,6 +1620,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerMaestroToolkits,
+  layerSuiteToolkits,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
@@ -1719,7 +1810,13 @@ const layerDeferredListing = McpServer.visibility(
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
-      return exposure.isListed(providerSessionId, target, mode, scope?.maestro === true);
+      const directTools =
+        scope?.maestro === true
+          ? McpToolExposure.MAESTRO_DIRECT_TOOLS
+          : scope?.suite?.agent === true
+            ? McpToolExposure.SUITE_DIRECT_TOOLS
+            : undefined;
+      return exposure.isListed(providerSessionId, target, mode, directTools);
     });
   }),
   { global: true },

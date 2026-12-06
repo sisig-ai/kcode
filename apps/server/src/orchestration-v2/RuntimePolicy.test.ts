@@ -2,7 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   MAESTRO_PROJECT_ID,
+  SuiteId,
   MAESTRO_RUNTIME_MODE,
+  SUITES_PROJECT_ID,
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -19,6 +21,7 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@kcode/provider-core/server/driver";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -225,6 +228,27 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.isUndefined(ordinary.agentRole);
     }),
   );
+
+  it.effect("pins a Suites thread to full access with the suite agent role", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const resolved = yield* policy.resolve({
+        thread: makeThread({
+          now,
+          worktreePath: null,
+          runtimeMode: "approval-required",
+          projectId: SUITES_PROJECT_ID,
+        }),
+        modelSelection,
+      });
+
+      assert.equal(resolved.runtimeMode, MAESTRO_RUNTIME_MODE);
+      assert.equal(resolved.agentRole, "suite");
+      // A Suite agent's own standing text is not Maestro's settings.
+      assert.isUndefined(resolved.maestroInstructions);
+    }),
+  );
 });
 
 it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
@@ -257,6 +281,50 @@ it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
       assert.deepEqual(
         { folders: workspace?.folders.map((folder) => folder.path), roots: workspace?.extraRoots },
         { folders: ["/worktrees/task/tracked/api"], roots: ["/worktrees/task/tracked/api"] },
+      );
+    }),
+  );
+});
+
+const suiteGoal = { text: "Cut 1.0" };
+const layerSuiteInstructions = Layer.merge(
+  layerWithPolicy(),
+  // A Suite row is an optional lookup, so this test provides it beside the policy, not inside it.
+  Layer.mock(SuiteService.SuiteService)({
+    suiteOfCoordinator: (threadId: ThreadId) =>
+      Effect.succeedSome({
+        id: SuiteId.make("suite:runtime-policy"),
+        title: "Ship the release",
+        goal: threadId === ThreadId.make("thread:runtime-policy") ? suiteGoal.text : "",
+      } as never),
+  }),
+);
+
+it.layer(layerSuiteInstructions)("RuntimePolicyV2 for a Suite agent", (it) => {
+  it.effect("gives the Suite agent its Suite's title and goal as standing text", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const resolved = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null, projectId: SUITES_PROJECT_ID }),
+        modelSelection,
+      });
+
+      assert.equal(resolved.agentRole, "suite");
+      assert.equal(
+        resolved.maestroInstructions,
+        "<suite>\nTitle: Ship the release\nGoal: Cut 1.0\n</suite>",
+      );
+
+      // A Suite with no goal yet tells its agent to ask the user for one.
+      suiteGoal.text = "";
+      const withoutGoal = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null, projectId: SUITES_PROJECT_ID }),
+        modelSelection,
+      });
+      assert.equal(
+        withoutGoal.maestroInstructions,
+        "<suite>\nTitle: Ship the release\nGoal: No goal written yet. Ask the user for it, then save it with suite_memory_write.\n</suite>",
       );
     }),
   );
@@ -300,6 +368,19 @@ it.layer(
         modelSelection,
       });
       assert.equal(maestro.runtimeMode, MAESTRO_RUNTIME_MODE);
+
+      // A Suite agent has no mode choice either, and its adapters keep it chat-only.
+      const suite = yield* policy.resolve({
+        thread: makeThread({
+          now,
+          worktreePath: "/work",
+          runtimeMode: "full-access",
+          projectId: SUITES_PROJECT_ID,
+        }),
+        modelSelection,
+      });
+      assert.equal(suite.runtimeMode, MAESTRO_RUNTIME_MODE);
+      assert.equal(suite.agentRole, "suite");
     }),
   );
 });

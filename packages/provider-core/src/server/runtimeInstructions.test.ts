@@ -4,6 +4,7 @@ import {
   buildMaestroUserInstructions,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
+  SUITE_SYSTEM_PROMPT,
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
@@ -100,6 +101,46 @@ describe("buildRuntimeInstructions", () => {
     assert.isBelow(new TextEncoder().encode(maestro).length, 4000);
     assert.include(maestro, "<maestro>");
     assert.notInclude(maestro, "<pull_request_linking>");
+  });
+
+  it("keeps a Suite agent under Codex's entry cap with its own persona", () => {
+    const suite = buildRuntimeInstructions({
+      harness: "Codex",
+      agentRole: "suite",
+      model: "gpt-5.4",
+      modelName: "GPT-5.4",
+      reasoningEffort: "high",
+      agentFeedback: "auto",
+    });
+    assert.isBelow(new TextEncoder().encode(suite).length, 4000);
+    assert.include(suite, SUITE_SYSTEM_PROMPT);
+    assert.include(suite, "<suite_agent>");
+    assert.notInclude(suite, "<maestro>");
+    assert.notInclude(suite, "<pull_request_linking>");
+  });
+
+  it("adds a Suite agent's standing text as its own section, unwrapped", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/work/app",
+    } as const;
+    const suiteBlock = "<suite>\nGoal: ship the beta.\n</suite>";
+    const withInstructions = buildRuntimeInstructions({
+      harness: "Claude Code",
+      runtimePolicy: { ...base, agentRole: "suite", maestroInstructions: `  ${suiteBlock}  ` },
+    });
+    assert.include(withInstructions, `\n\n${suiteBlock}`);
+    assert.notInclude(withInstructions, "<user_maestro_instructions>");
+    assert.notInclude(withInstructions, "<maestro>");
+    assert.include(withInstructions, "<suite_agent>");
+    assert.isBelow(withInstructions.indexOf("<suite_agent>"), withInstructions.indexOf("<suite>"));
+
+    const regular = buildRuntimeInstructions({
+      harness: "Claude Code",
+      runtimePolicy: { ...base, maestroInstructions: suiteBlock },
+    });
+    assert.notInclude(regular, suiteBlock);
   });
 
   it("adds the user's Maestro instructions as their own section", () => {

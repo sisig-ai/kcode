@@ -5,6 +5,7 @@ import {
   KCODE_MCP_BEARER_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
+  KCODE_PI_MAESTRO_INSTRUCTIONS_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
   KCODE_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -102,7 +103,7 @@ describe("pi KCode MCP injection", () => {
 
   it("passes the agent role to the extension and never inherits one", () => {
     const extensionPath = "/tmp/cache/pi-kcode-mcp-extension.ts";
-    const launch = (environment: NodeJS.ProcessEnv, role: "maestro" | undefined) =>
+    const launch = (environment: NodeJS.ProcessEnv, role: "maestro" | "suite" | undefined) =>
       buildPiRpcLaunch({
         launchArgs: [],
         environment,
@@ -111,9 +112,36 @@ describe("pi KCode MCP injection", () => {
         ...(role === undefined ? {} : { agentRole: role }),
       });
     assert.equal(launch({}, "maestro").env[KCODE_PI_AGENT_ROLE_ENV], "maestro");
+    assert.equal(launch({}, "suite").env[KCODE_PI_AGENT_ROLE_ENV], "suite");
     assert.isUndefined(launch({}, undefined).env[KCODE_PI_AGENT_ROLE_ENV]);
     assert.isUndefined(
       launch({ [KCODE_PI_AGENT_ROLE_ENV]: "maestro" }, undefined).env[KCODE_PI_AGENT_ROLE_ENV],
+    );
+  });
+
+  it("passes each coordinator's standing text to the extension", () => {
+    const extensionPath = "/tmp/cache/pi-kcode-mcp-extension.ts";
+    const launch = (role: "maestro" | "suite" | undefined, maestroInstructions: string) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment: {},
+        mcpSession: undefined,
+        extensionPath,
+        maestroInstructions,
+        ...(role === undefined ? {} : { agentRole: role }),
+      });
+    assert.equal(
+      launch("maestro", "<user_maestro_instructions>Be terse.</user_maestro_instructions>").env[
+        KCODE_PI_MAESTRO_INSTRUCTIONS_ENV
+      ],
+      "<user_maestro_instructions>Be terse.</user_maestro_instructions>",
+    );
+    assert.equal(
+      launch("suite", "<suite>Ship the beta.</suite>").env[KCODE_PI_MAESTRO_INSTRUCTIONS_ENV],
+      "<suite>Ship the beta.</suite>",
+    );
+    assert.isUndefined(
+      launch(undefined, "<suite>Ship the beta.</suite>").env[KCODE_PI_MAESTRO_INSTRUCTIONS_ENV],
     );
   });
 

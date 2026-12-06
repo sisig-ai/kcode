@@ -4,6 +4,7 @@ import {
   MaestroEnsureError,
   MaestroMemoryError,
   OrchestrationDispatchCommandError,
+  SuiteError,
 } from "@kcode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -246,6 +247,7 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import * as MaestroMemory from "./maestro/MaestroMemory.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
+import * as SuiteService from "./suite/SuiteService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -1458,6 +1460,31 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   },
 );
 
+const toSuiteRpcError = (
+  cause:
+    | SuiteService.SuiteStoreError
+    | SuiteService.SuiteNotFoundError
+    | SuiteService.SuiteInputError
+    | SuiteService.SuiteArtifactConflictError
+    | ServerRuntimeStartup.ServerRuntimeStartupError,
+): SuiteError => {
+  switch (cause._tag) {
+    case "SuiteInputError":
+      return new SuiteError({ message: cause.reason, cause });
+    case "SuiteArtifactConflictError":
+      return new SuiteError({
+        message: "The artifact changed. Read it again, then save.",
+        cause,
+      });
+    case "SuiteNotFoundError":
+      return new SuiteError({ message: "That Suite no longer exists.", cause });
+    case "SuiteStoreError":
+      return new SuiteError({ message: "Failed to read or save Suite data.", cause });
+    case "ServerRuntimeStartupError":
+      return new SuiteError({ message: "The server is not ready yet. Try again.", cause });
+  }
+};
+
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -1482,6 +1509,7 @@ export const layerWsRpc = (
       const projectService = yield* ProjectService.ProjectService;
       const maestro = yield* MaestroService.MaestroService;
       const maestroMemory = yield* MaestroMemory.MaestroMemory;
+      const suiteService = yield* SuiteService.SuiteService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -3287,6 +3315,34 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.suitesSubscribe]: () =>
+          suiteService.changes.pipe(
+            Stream.mapError(
+              (cause) => new SuiteError({ message: "Failed to read Suites.", cause }),
+            ),
+          ),
+        [WS_METHODS.suitesCreate]: (input) =>
+          startup.enqueueCommand(suiteService.create(input)).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesUpdate]: (input) =>
+          suiteService.update(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesRemoveThread]: (input) =>
+          suiteService.removeThread(input).pipe(
+            Effect.map((result) => result.suite),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesReadArtifact]: (input) =>
+          suiteService.readArtifact(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWriteArtifact]: (input) =>
+          suiteService.writeArtifact(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesDeleteArtifact]: (input) =>
+          suiteService.deleteArtifact(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesListMemories]: (input) =>
+          suiteService.readMemories(input).pipe(
+            Effect.map((entries) => ({ entries: [...entries] })),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesForgetMemory]: (input) =>
+          suiteService.forgetMemory(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>

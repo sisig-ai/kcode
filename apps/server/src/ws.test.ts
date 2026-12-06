@@ -155,6 +155,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as MaestroMemory from "./maestro/MaestroMemory.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
+import * as SuiteService from "./suite/SuiteService.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -893,6 +894,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadSearch.ThreadSearch)({}),
   Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "/tmp/kcode-maestro-test" }),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
+  Layer.mock(SuiteService.SuiteService)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),

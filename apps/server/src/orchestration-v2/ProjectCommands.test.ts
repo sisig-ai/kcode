@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, EventId, MAESTRO_PROJECT_ID, ProjectId } from "@kcode/contracts";
+import {
+  CommandId,
+  EventId,
+  MAESTRO_PROJECT_ID,
+  ProjectId,
+  SUITES_PROJECT_ID,
+} from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -193,6 +199,55 @@ describe("planProjectCommand Maestro invariants", () => {
         ),
       ).message,
       "Maestro project cannot be deleted",
+    );
+  });
+});
+
+describe("planProjectCommand Suites invariants", () => {
+  const suites = row({
+    projectId: SUITES_PROJECT_ID,
+    title: "Suites",
+    workspaceRoot: "/tmp/suites",
+  });
+  const update = (change: { title?: string; workspaceRoot?: string; pinned?: boolean }) =>
+    plan(
+      {
+        type: "project.meta.update",
+        commandId: CommandId.make("cmd-suites-meta"),
+        projectId: SUITES_PROJECT_ID,
+        ...change,
+      },
+      { project: suites },
+    );
+
+  it("reserves the Suites project's title and workspace root", () => {
+    assert.include(
+      failureOf(update({ title: "Renamed" })).message,
+      "Suites project's title and workspace root are reserved",
+    );
+    assert.include(
+      failureOf(update({ workspaceRoot: "/tmp/elsewhere" })).message,
+      "Suites project's title and workspace root are reserved",
+    );
+    // Everything else stays adjustable.
+    assert.deepInclude(payloadOf(update({ pinned: true })), {
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    });
+  });
+
+  it("refuses to delete the Suites project", () => {
+    assert.include(
+      failureOf(
+        plan(
+          {
+            type: "project.delete",
+            commandId: CommandId.make("cmd-suites-delete"),
+            projectId: SUITES_PROJECT_ID,
+          },
+          { project: suites },
+        ),
+      ).message,
+      "Suites project cannot be deleted",
     );
   });
 });

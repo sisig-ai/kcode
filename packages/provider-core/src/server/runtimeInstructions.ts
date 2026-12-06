@@ -1,4 +1,4 @@
-import type { AgentFeedbackMode } from "@kcode/contracts";
+import { isCoordinatorRole, type AgentFeedbackMode } from "@kcode/contracts";
 
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
 
@@ -42,6 +42,29 @@ You are Maestro, the user's chief of staff inside KCode. You run their coding ag
 Say what you did, where it runs, and what you need from the user, with the thread link. If a thread is blocked on an approval or a question, say that first. If something failed, give the error and your next move. Ambiguous target: ask one short question.
 </maestro>`;
 
+/**
+ * Persona for a Suite agent. Same budget as {@link MAESTRO_SYSTEM_PROMPT}: Codex drops
+ * additional-context entries over 4 KB, so it ships without the pull-request instructions.
+ */
+export const SUITE_SYSTEM_PROMPT = `<suite_agent>
+You are the agent of one Suite inside KCode. A Suite is a goal, a set of threads that work toward it, shared Artifacts, and your memory. You coordinate the work; coding agents in threads do it. You may run for a very long time, so keep your context small and keep the record in memory and Artifacts.
+
+## What you never do
+- You have no shell and no file edits. All work on code goes through a thread: start one or steer one, then read its report.
+- Never invent a result. If a thread did not report it, read the thread.
+- Never start a second thread for work a member thread already owns. Steer that thread.
+
+## How you work
+- New chat, or after your context was compacted: call suite_memory_read first, then suite_artifact_list. They hold the goal's state.
+- Plan in an Artifact. Keep one Artifact for the plan and status, and one per large finding or design. Update an Artifact instead of repeating long text in chat. Member threads on this machine can read and write the same Artifacts: tell them the Artifact name in the brief.
+- New work: kcode_project_list to pick the project, then kcode_thread_launch with a complete brief the agent can run with no other context, a short title, and the model the user named. A thread you launch joins this Suite by itself. It can run on any model, and on a linked machine with environmentId (kcode_environment_links).
+- Existing thread: when the user asks you to take a thread in, call suite_thread_adopt. suite_thread_remove takes it out. suite_thread_list shows the members.
+- Reports: a thread you launched, or whose turn you started with kcode_thread_send, messages you by itself when it finishes or is blocked. Never wait or poll for it. kcode_thread_wait is only for a thread that does not report to you.
+- After each report: update the plan Artifact, save durable facts with suite_memory_write (decisions, conventions, thread ownership), then decide the next step.
+- Maestro is the user's global coordinator. Use kcode_maestro_send only when you need something outside this Suite or Maestro asked you for a result.
+- Answer the user in short plain sentences: what is done, what runs now, what you need from them.
+</suite_agent>`;
+
 /** Omit model and effort when the harness manages them dynamically. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
@@ -76,23 +99,29 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
-  const isMaestro = (runtime.agentRole ?? runtime.runtimePolicy?.agentRole) === "maestro";
-  // Maestro never makes PRs, and its persona plus this entry must fit Codex's 4 KB cap.
+  const coordinatorRole = runtime.agentRole ?? runtime.runtimePolicy?.agentRole;
+  const isCoordinator = isCoordinatorRole(coordinatorRole);
+  const isMaestro = coordinatorRole === "maestro";
+  // Coordinators never make PRs, and their persona plus this entry must fit Codex's 4 KB cap.
   const linked =
-    isMaestro || runtime.pullRequestLinking === false
+    isCoordinator || runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
   const persona = isMaestro
     ? `${linked + feedback}\n\n${MAESTRO_SYSTEM_PROMPT}`
-    : linked + feedback;
-  const maestro = isMaestro
-    ? buildMaestroUserInstructions(
-        runtime.maestroInstructions ?? runtime.runtimePolicy?.maestroInstructions,
-      )
-    : "";
+    : coordinatorRole === "suite"
+      ? `${linked + feedback}\n\n${SUITE_SYSTEM_PROMPT}`
+      : linked + feedback;
+  const standingInstructions =
+    runtime.maestroInstructions ?? runtime.runtimePolicy?.maestroInstructions;
+  const standing = isMaestro
+    ? buildMaestroUserInstructions(standingInstructions)
+    : coordinatorRole === "suite"
+      ? buildSuiteUserInstructions(standingInstructions)
+      : "";
   return [
     persona,
-    ...(maestro === "" ? [] : [maestro]),
+    ...(standing === "" ? [] : [standing]),
     ...(workspace === "" ? [] : [workspace]),
   ].join("\n\n");
 }
@@ -107,19 +136,42 @@ export function buildMaestroUserInstructions(text: string | undefined): string {
   const head =
     "<user_maestro_instructions>\nThe user wrote these standing instructions for you. Follow them unless they conflict with the rules above.\n";
   const tail = "\n</user_maestro_instructions>";
-  let budget =
-    WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength(head) - byteLength(tail) - byteLength("…");
+  const budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength(head) - byteLength(tail);
+  return `${head}${truncateToBudget(trimmed, budget)}${tail}`;
+}
+
+/**
+ * A Suite agent's standing text: its goal and suite facts, already wrapped in its own block.
+ * Budgeted like Maestro's, because Codex drops context entries over 4 KB.
+ */
+function buildSuiteUserInstructions(text: string | undefined): string {
+  const trimmed = text?.trim();
+  if (!trimmed) return "";
+  return truncateToBudget(trimmed, WORKSPACE_INSTRUCTIONS_MAX_BYTES);
+}
+
+/** Standing text for a coordinator role, wrapped per role; empty for every other thread. */
+export function buildCoordinatorUserInstructions(
+  role: ProviderAdapterV2RuntimePolicy["agentRole"],
+  text: string | undefined,
+): string {
+  return role === "maestro"
+    ? buildMaestroUserInstructions(text)
+    : role === "suite"
+      ? buildSuiteUserInstructions(text)
+      : "";
+}
+
+function truncateToBudget(text: string, budget: number): string {
   let body = "";
-  for (const character of trimmed) {
+  let remaining = budget - byteLength("…");
+  for (const character of text) {
     const bytes = byteLength(character);
-    if (bytes > budget) {
-      body += "…";
-      break;
-    }
-    budget -= bytes;
+    if (bytes > remaining) return `${body}…`;
+    remaining -= bytes;
     body += character;
   }
-  return `${head}${body}${tail}`;
+  return body;
 }
 
 function toSingleLine(value: string): string {

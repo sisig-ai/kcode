@@ -3,6 +3,7 @@ import { KCODE_ORCHESTRATION_INSTRUCTIONS } from "@kcode/provider-core/server/or
 import {
   MAESTRO_SYSTEM_PROMPT,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
+  SUITE_SYSTEM_PROMPT,
 } from "@kcode/provider-core/server/runtimeInstructions";
 
 export const PI_KCODE_MCP_EXTENSION_FILENAME = "pi-kcode-mcp-extension.ts";
@@ -36,12 +37,13 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(KCODE_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(KCODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const MAESTRO_PERSONA = ${JSON.stringify(MAESTRO_SYSTEM_PROMPT)};
+const SUITE_PERSONA = ${JSON.stringify(SUITE_SYSTEM_PROMPT)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_KCODE_SERVICE_TIER_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
-// Maestro is chat-only; subagent can reach these same tools through Pi's subagent extension.
-const MAESTRO_BLOCKED_TOOLS = new Set(["bash", "powershell", "edit", "write", "subagent"]);
+// A coordinator is chat-only; subagent can reach these same tools through Pi's subagent extension.
+const COORDINATOR_BLOCKED_TOOLS = new Set(["bash", "powershell", "edit", "write", "subagent"]);
 
 type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
@@ -66,7 +68,9 @@ function env(name: string): string | undefined {
   return value && value.length > 0 ? value : undefined;
 }
 
-const isMaestro = () => env(AGENT_ROLE_ENV) === "maestro";
+const agentRole = () => env(AGENT_ROLE_ENV);
+const isMaestro = () => agentRole() === "maestro";
+const isCoordinator = () => isMaestro() || agentRole() === "suite";
 
 function runtimeMode(): RuntimeMode {
   const value = env(RUNTIME_MODE_ENV);
@@ -476,10 +480,10 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
-    if (isMaestro() && MAESTRO_BLOCKED_TOOLS.has(event.toolName)) {
+    if (isCoordinator() && COORDINATOR_BLOCKED_TOOLS.has(event.toolName)) {
       return {
         block: true,
-        reason: \`Maestro has no shell and no file edits. Work on code goes through a KCode thread.\`,
+        reason: \`\${isMaestro() ? "Maestro" : "A Suite agent"} has no shell and no file edits. Work on code goes through a KCode thread.\`,
       };
     }
     const mode = runtimeMode();
@@ -677,11 +681,14 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
+    const standingInstructions = env(MAESTRO_INSTRUCTIONS_ENV);
     const instructions =
       ORCHESTRATION_INSTRUCTIONS + "\\n\\n" +
       (isMaestro()
-        ? MAESTRO_PERSONA + (env(MAESTRO_INSTRUCTIONS_ENV) ? "\\n\\n" + env(MAESTRO_INSTRUCTIONS_ENV) : "")
-        : PULL_REQUEST_LINKING_INSTRUCTIONS);
+        ? MAESTRO_PERSONA + (standingInstructions ? "\\n\\n" + standingInstructions : "")
+        : agentRole() === "suite"
+          ? SUITE_PERSONA + (standingInstructions ? "\\n\\n" + standingInstructions : "")
+          : PULL_REQUEST_LINKING_INSTRUCTIONS);
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

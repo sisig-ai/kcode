@@ -1,0 +1,801 @@
+import {
+  EnvironmentId,
+  MAESTRO_RUNTIME_MODE,
+  type ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  SUITE_ARTIFACT_MAX_COUNT,
+  SUITE_MEMORY_MAX_ENTRIES,
+  SUITES_PROJECT_ID,
+  SUITES_PROJECT_TITLE,
+  SuiteId,
+  ThreadId,
+} from "@kcode/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
+import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as SuiteService from "./SuiteService.ts";
+
+const modelSelection: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4",
+};
+
+const alternativeSelection: ModelSelection = {
+  instanceId: ProviderInstanceId.make("claude"),
+  model: "claude-opus",
+};
+
+const environmentId = EnvironmentId.make("environment");
+
+interface DispatchedCommand {
+  readonly type: string;
+  readonly threadId?: ThreadId;
+  readonly projectId?: ProjectId;
+  readonly title?: string | undefined;
+  readonly titleRenamed?: boolean | undefined;
+  readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: string;
+}
+
+interface Harness {
+  readonly projects: Array<{
+    readonly projectId: ProjectId;
+    readonly deletedAt: string | null;
+  }>;
+  readonly createdProjects: Array<{ readonly projectId: ProjectId; readonly title: string }>;
+  readonly dispatched: Array<DispatchedCommand>;
+  readonly providers: ReadonlyArray<unknown>;
+  /** A Suite whose agent chat was deleted: its rename dispatch fails, the Suite itself does not. */
+  readonly threadUpdatesFail: boolean;
+}
+
+const makeHarness = (
+  options: {
+    readonly providers?: ReadonlyArray<unknown>;
+    readonly threadUpdatesFail?: boolean;
+  } = {},
+): Harness => ({
+  projects: [],
+  createdProjects: [],
+  dispatched: [],
+  providers: options.providers ?? [],
+  threadUpdatesFail: options.threadUpdatesFail === true,
+});
+
+const makeLayer = (
+  harness: Harness,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {
+    defaultModelSelection: modelSelection,
+  },
+) => {
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  const service = SuiteService.layer.pipe(
+    Layer.provide(database),
+    Layer.provide(
+      Layer.succeed(ServerConfig.ServerConfig, {
+        baseDir: "/tmp/kcode-suite-service-test",
+        stateDir: "/tmp/kcode-suite-service-test/userdata",
+      } as never),
+    ),
+    Layer.provide(ServerSettings.layerTest(settings)),
+    Layer.provide(
+      Layer.mock(ProjectService.ProjectService)({
+        getById: (projectId: ProjectId) =>
+          Effect.sync(() =>
+            Option.fromUndefinedOr(harness.projects.find((entry) => entry.projectId === projectId)),
+          ) as never,
+        create: (input: { readonly projectId: ProjectId; readonly title: string }) =>
+          Effect.sync(() => {
+            harness.createdProjects.push({ projectId: input.projectId, title: input.title });
+            harness.projects.push({ projectId: input.projectId, deletedAt: null });
+            return { id: input.projectId, title: input.title } as never;
+          }),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        dispatch: (command) =>
+          command.type === "thread.metadata.update" && harness.threadUpdatesFail
+            ? (Effect.fail(
+                new Orchestrator.OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: new Error("Thread is deleted."),
+                }),
+              ) as never)
+            : Effect.sync(() => {
+                switch (command.type) {
+                  case "thread.create":
+                    harness.dispatched.push({
+                      type: command.type,
+                      threadId: command.threadId,
+                      projectId: command.projectId,
+                      title: command.title,
+                      titleRenamed: command.titleRenamed,
+                      modelSelection: command.modelSelection,
+                      runtimeMode: command.runtimeMode,
+                    });
+                    break;
+                  case "thread.metadata.update":
+                    harness.dispatched.push({
+                      type: command.type,
+                      threadId: command.threadId,
+                      title: command.title,
+                    });
+                    break;
+                }
+                return { sequence: harness.dispatched.length } as never;
+              }),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(WorkspacePaths.WorkspacePaths)({
+        normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed(harness.providers) as never,
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    ),
+    Layer.provide(NodeServices.layer),
+  );
+  return {
+    run: <A, E>(body: (service: SuiteService.SuiteService["Service"]) => Effect.Effect<A, E>) =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const suites = yield* SuiteService.SuiteService;
+        return yield* body(suites);
+      }).pipe(Effect.provide(Layer.merge(database, service))),
+  };
+};
+
+const firstDispatched = (harness: Harness): DispatchedCommand => {
+  const command = harness.dispatched[0];
+  assert.isDefined(command);
+  return command;
+};
+
+it.effect("creates the Suites project and a coordinator thread titled after the Suite", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Ship the release", goal: "Cut 1.0" });
+
+      assert.equal(suite.title, "Ship the release");
+      assert.equal(suite.goal, "Cut 1.0");
+      assert.equal(suite.archivedAt, null);
+      assert.deepEqual(suite.members, []);
+      assert.deepEqual(suite.artifacts, []);
+      assert.equal(suite.memoryCount, 0);
+      assert.deepEqual(harness.createdProjects, [
+        { projectId: SUITES_PROJECT_ID, title: SUITES_PROJECT_TITLE },
+      ]);
+
+      const created = firstDispatched(harness);
+      assert.equal(created.type, "thread.create");
+      assert.equal(created.projectId, SUITES_PROJECT_ID);
+      assert.equal(created.threadId, suite.coordinatorThreadId);
+      assert.equal(created.title, "Ship the release");
+      assert.equal(created.titleRenamed, true);
+      assert.equal(created.runtimeMode, MAESTRO_RUNTIME_MODE);
+      assert.deepEqual(created.modelSelection, modelSelection);
+
+      const listed = yield* service.list;
+      assert.lengthOf(listed, 1);
+      assert.equal(listed[0]?.id, suite.id);
+      assert.lengthOf(harness.createdProjects, 1);
+    }),
+  );
+});
+
+it.effect("prefers the Suite model selection over the general default", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness, {
+    defaultModelSelection: modelSelection,
+    suiteModelSelection: alternativeSelection,
+  });
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      yield* service.create({ title: "Uses the suite default" });
+      assert.deepEqual(firstDispatched(harness).modelSelection, alternativeSelection);
+    }),
+  );
+});
+
+it.effect("an explicit model selection wins over the Suite setting", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness, {
+    defaultModelSelection: modelSelection,
+    suiteModelSelection: alternativeSelection,
+  });
+  const explicit: ModelSelection = {
+    instanceId: ProviderInstanceId.make("grok"),
+    model: "grok-4",
+  };
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      yield* service.create({ title: "Explicit", modelSelection: explicit });
+      assert.deepEqual(firstDispatched(harness).modelSelection, explicit);
+    }),
+  );
+});
+
+it.effect("falls back to the first ready provider when no default model is set", () => {
+  const harness = makeHarness({
+    providers: [
+      { instanceId: ProviderInstanceId.make("codex"), enabled: false, models: [] },
+      {
+        instanceId: ProviderInstanceId.make("claude"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        models: [{ slug: "claude-sonnet-4-5" }],
+      },
+    ],
+  });
+  const suites = makeLayer(harness, { defaultModelSelection: null, suiteModelSelection: null });
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      yield* service.create({ title: "Fallback" });
+      assert.deepEqual(firstDispatched(harness).modelSelection, {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-sonnet-4-5",
+      });
+    }),
+  );
+});
+
+it.effect("fails with a plain reason when no provider can run a Suite", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness, { defaultModelSelection: null, suiteModelSelection: null });
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const error = yield* service.create({ title: "Nowhere to run" }).pipe(Effect.flip);
+      assert.equal(error._tag, "SuiteInputError");
+      if (error._tag === "SuiteInputError") {
+        assert.equal(error.reason, "No provider is ready to run a Suite.");
+      }
+      assert.lengthOf(harness.dispatched, 0);
+    }),
+  );
+});
+
+it.effect("archiving keeps the Suite listed, and unarchiving clears the flag", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Archive me" });
+      const archived = yield* service.update({ suiteId: suite.id, archived: true });
+      assert.isNotNull(archived.archivedAt);
+
+      const again = yield* service.update({ suiteId: suite.id, archived: true });
+      assert.equal(again.archivedAt, archived.archivedAt);
+
+      const listed = yield* service.list;
+      assert.lengthOf(listed, 1);
+      assert.equal(listed[0]?.archivedAt, archived.archivedAt);
+
+      const unarchived = yield* service.update({ suiteId: suite.id, archived: false });
+      assert.equal(unarchived.archivedAt, null);
+    }),
+  );
+});
+
+it.effect("renaming a Suite renames its coordinator thread", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Before" });
+      const renamed = yield* service.update({ suiteId: suite.id, title: "After" });
+
+      assert.equal(renamed.title, "After");
+      const rename = harness.dispatched[1];
+      assert.equal(rename?.type, "thread.metadata.update");
+      assert.equal(rename?.threadId, suite.coordinatorThreadId);
+      assert.equal(rename?.title, "After");
+
+      yield* service.update({ suiteId: suite.id, title: "After" });
+      assert.lengthOf(harness.dispatched, 2);
+    }),
+  );
+});
+
+it.effect("renaming a Suite whose agent chat is gone still saves and publishes", () => {
+  const harness = makeHarness({ threadUpdatesFail: true });
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Before" });
+      const published = yield* Deferred.make<void>();
+      const collector = yield* service.changes.pipe(
+        Stream.tap((snapshot) =>
+          snapshot.suites.some((entry) => entry.title === "After")
+            ? Deferred.succeed(published, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        ),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+
+      const renamed = yield* service.update({ suiteId: suite.id, title: "After" });
+      assert.equal(renamed.title, "After");
+      assert.equal((yield* service.get(suite.id)).title, "After");
+
+      yield* Deferred.await(published);
+      yield* Fiber.interrupt(collector);
+    }),
+  );
+});
+
+it.effect("updating a Suite refuses a title or goal outside the contract's limits", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Limits" });
+
+      const emptyTitle = yield* service
+        .update({ suiteId: suite.id, title: "  " })
+        .pipe(Effect.flip);
+      assert.equal(emptyTitle._tag, "SuiteInputError");
+
+      const longTitle = yield* service
+        .update({ suiteId: suite.id, title: "x".repeat(81) })
+        .pipe(Effect.flip);
+      assert.equal(longTitle._tag, "SuiteInputError");
+
+      const longGoal = yield* service
+        .update({ suiteId: suite.id, goal: "x".repeat(2001) })
+        .pipe(Effect.flip);
+      assert.equal(longGoal._tag, "SuiteInputError");
+
+      const trimmed = yield* service.update({ suiteId: suite.id, title: "  Trimmed  " });
+      assert.equal(trimmed.title, "Trimmed");
+    }),
+  );
+});
+
+it.effect("a thread belongs to at most one Suite, including remote environment ids", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      const beta = yield* service.create({ title: "Beta" });
+      const remoteEnvironment = EnvironmentId.make("environment-linked");
+      const threadId = ThreadId.make("thread-local");
+      const remoteThreadId = ThreadId.make("thread-remote");
+
+      const withLocal = yield* service.addThread({
+        suiteId: alpha.id,
+        threadId,
+        title: "Local worker",
+        source: "launched",
+      });
+      const localMember = withLocal.members[0];
+      assert.isDefined(localMember);
+      assert.deepEqual(withLocal.members, [
+        {
+          environmentId,
+          threadId,
+          title: "Local worker",
+          source: "launched",
+          addedAt: localMember.addedAt,
+        },
+      ]);
+
+      const withRemote = yield* service.addThread({
+        suiteId: alpha.id,
+        environmentId: remoteEnvironment,
+        threadId: remoteThreadId,
+        title: "Remote worker",
+        source: "launched",
+      });
+      assert.lengthOf(withRemote.members, 2);
+      assert.equal(withRemote.members[1]?.environmentId, remoteEnvironment);
+
+      // The same thread id under two environments is two members.
+      const both = yield* service.addThread({
+        suiteId: alpha.id,
+        environmentId: remoteEnvironment,
+        threadId,
+        title: "Same id, other machine",
+        source: "adopted",
+      });
+      assert.lengthOf(both.members, 3);
+
+      // Re-adding to the same Suite is a no-op success.
+      const repeated = yield* service.addThread({
+        suiteId: alpha.id,
+        threadId,
+        title: "Local worker",
+        source: "launched",
+      });
+      assert.lengthOf(repeated.members, 3);
+
+      const stolen = yield* service
+        .addThread({
+          suiteId: beta.id,
+          threadId,
+          title: "Local worker",
+          source: "adopted",
+        })
+        .pipe(Effect.flip);
+      assert.equal(stolen._tag, "SuiteInputError");
+      if (stolen._tag === "SuiteInputError") {
+        assert.include(stolen.reason, "Alpha");
+      }
+
+      const coordinator = yield* service
+        .addThread({
+          suiteId: alpha.id,
+          threadId: beta.coordinatorThreadId,
+          title: "Beta agent",
+          source: "adopted",
+        })
+        .pipe(Effect.flip);
+      assert.equal(coordinator._tag, "SuiteInputError");
+      if (coordinator._tag === "SuiteInputError") {
+        assert.include(coordinator.reason, "Suite agent");
+      }
+
+      const ofMember = yield* service.suiteOfThread({
+        environmentId: remoteEnvironment,
+        threadId: remoteThreadId,
+      });
+      assert.isTrue(Option.isSome(ofMember));
+      assert.equal(Option.getOrThrow(ofMember).suite.id, alpha.id);
+      assert.isFalse(Option.getOrThrow(ofMember).agent);
+
+      const ofCoordinator = yield* service.suiteOfThread({ threadId: beta.coordinatorThreadId });
+      assert.isTrue(Option.isSome(ofCoordinator));
+      assert.isTrue(Option.getOrThrow(ofCoordinator).agent);
+
+      const outside = yield* service.suiteOfThread({ threadId: ThreadId.make("thread-outside") });
+      assert.isTrue(Option.isNone(outside));
+
+      const removed = yield* service.removeThread({
+        suiteId: alpha.id,
+        environmentId: remoteEnvironment,
+        threadId: remoteThreadId,
+      });
+      assert.isTrue(removed.removed);
+      assert.lengthOf(removed.suite.members, 2);
+
+      const removedAgain = yield* service.removeThread({
+        suiteId: alpha.id,
+        environmentId: remoteEnvironment,
+        threadId: remoteThreadId,
+      });
+      assert.isFalse(removedAgain.removed);
+
+      // A member is removed by its own environment's row, never by another environment's id.
+      yield* service.addThread({
+        suiteId: alpha.id,
+        environmentId: remoteEnvironment,
+        threadId: remoteThreadId,
+        title: "Remote worker",
+        source: "launched",
+      });
+      const wrongEnvironment = yield* service.removeThread({
+        suiteId: alpha.id,
+        environmentId,
+        threadId: remoteThreadId,
+      });
+      assert.isFalse(wrongEnvironment.removed);
+      const wrongSuite = yield* service.removeThread({
+        suiteId: beta.id,
+        environmentId: remoteEnvironment,
+        threadId: remoteThreadId,
+      });
+      assert.isFalse(wrongSuite.removed);
+      assert.lengthOf((yield* service.get(alpha.id)).members, 3);
+    }),
+  );
+});
+
+it.effect("two adds of one thread race to one Suite with a plain refusal", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const created = yield* Effect.forEach(
+        Array.from({ length: 6 }, (_, index) => `Race ${index}`),
+        (title) => service.create({ title }),
+      );
+      const threadId = ThreadId.make("thread:raced");
+      const results = yield* Effect.forEach(
+        created,
+        (suite) =>
+          service
+            .addThread({ suiteId: suite.id, threadId, title: "Racer", source: "launched" })
+            .pipe(Effect.result),
+        { concurrency: 6 },
+      );
+
+      const failures = results.flatMap((result) => (result._tag === "Failure" ? [result] : []));
+      assert.lengthOf(failures, created.length - 1);
+      for (const failure of failures) {
+        assert.equal(failure.failure._tag, "SuiteInputError");
+        if (failure.failure._tag === "SuiteInputError") {
+          assert.include(failure.failure.reason, "already in the Suite");
+        }
+      }
+      const members = (yield* service.list).flatMap((suite) =>
+        suite.members.filter((member) => member.threadId === threadId),
+      );
+      assert.lengthOf(members, 1);
+    }),
+  );
+});
+
+it.effect("memory is per Suite, forget is scoped, and the cap evicts the oldest", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      const beta = yield* service.create({ title: "Beta" });
+
+      const written = yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "  Deploy  ",
+        text: "Ship on Fridays.",
+      });
+      assert.equal(written.entry.key, "deploy");
+      assert.equal(written.entry.kind, "fact");
+      assert.equal(written.total, 1);
+
+      const betaMemories = yield* service.readMemories({ suiteId: beta.id });
+      assert.deepEqual(betaMemories, []);
+
+      const forgottenInBeta = yield* service.forgetMemory({ suiteId: beta.id, key: "deploy" });
+      assert.isFalse(forgottenInBeta.removed);
+      const alphaMemories = yield* service.readMemories({ suiteId: alpha.id, query: "friday" });
+      assert.lengthOf(alphaMemories, 1);
+
+      const created = yield* service.create({ title: "Capped" });
+      yield* Effect.forEach(
+        Array.from({ length: SUITE_MEMORY_MAX_ENTRIES + 1 }, (_, index) => index),
+        (index) =>
+          service.writeMemory({ suiteId: created.id, key: `key-${index}`, text: `fact ${index}` }),
+        { discard: true },
+      );
+      const capped = yield* service.readMemories({ suiteId: created.id });
+      assert.lengthOf(capped, SUITE_MEMORY_MAX_ENTRIES);
+      assert.isUndefined(capped.find((entry) => entry.key === "key-0"));
+      assert.isDefined(capped.find((entry) => entry.key === `key-${SUITE_MEMORY_MAX_ENTRIES}`));
+
+      const forgotten = yield* service.forgetMemory({ suiteId: created.id, key: "KEY-1" });
+      assert.isTrue(forgotten.removed);
+      assert.equal(forgotten.total, SUITE_MEMORY_MAX_ENTRIES - 1);
+    }),
+  );
+});
+
+it.effect("artifacts are per Suite, revisable, and refuse stale saves", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      const beta = yield* service.create({ title: "Beta" });
+
+      const first = yield* service.writeArtifact({
+        suiteId: alpha.id,
+        name: "plan.md",
+        content: "# Plan",
+      });
+      assert.equal(first.revision, 1);
+      assert.equal(first.size, 6);
+      assert.equal(first.updatedByThreadId, null);
+
+      const second = yield* service.writeArtifact({
+        suiteId: alpha.id,
+        name: "plan.md",
+        content: "# Plan v2",
+        threadId: alpha.coordinatorThreadId,
+      });
+      assert.equal(second.revision, 2);
+      assert.equal(second.content, "# Plan v2");
+      assert.equal(second.updatedByThreadId, alpha.coordinatorThreadId);
+
+      const conflict = yield* service
+        .writeArtifact({
+          suiteId: alpha.id,
+          name: "plan.md",
+          content: "# Stale",
+          expectedRevision: 1,
+        })
+        .pipe(Effect.flip);
+      assert.equal(conflict._tag, "SuiteArtifactConflictError");
+      if (conflict._tag === "SuiteArtifactConflictError") {
+        assert.equal(conflict.currentRevision, 2);
+      }
+
+      const matching = yield* service.writeArtifact({
+        suiteId: alpha.id,
+        name: "plan.md",
+        content: "# Plan v3",
+        expectedRevision: 2,
+      });
+      assert.equal(matching.revision, 3);
+
+      const missingWithExpectation = yield* service
+        .writeArtifact({
+          suiteId: alpha.id,
+          name: "notes.md",
+          content: "notes",
+          expectedRevision: 1,
+        })
+        .pipe(Effect.flip);
+      assert.equal(missingWithExpectation._tag, "SuiteArtifactConflictError");
+      if (missingWithExpectation._tag === "SuiteArtifactConflictError") {
+        assert.equal(missingWithExpectation.currentRevision, 0);
+      }
+
+      const created = yield* service.writeArtifact({
+        suiteId: alpha.id,
+        name: "notes.md",
+        content: "notes",
+        expectedRevision: 0,
+      });
+      assert.equal(created.revision, 1);
+
+      const summaries = yield* service.listArtifacts(alpha.id);
+      assert.deepEqual(
+        summaries.map((summary) => summary.name),
+        ["notes.md", "plan.md"],
+      );
+
+      assert.deepEqual(yield* service.listArtifacts(beta.id), []);
+      const invisible = yield* service
+        .readArtifact({ suiteId: beta.id, name: "plan.md" })
+        .pipe(Effect.flip);
+      assert.equal(invisible._tag, "SuiteInputError");
+      if (invisible._tag === "SuiteInputError") {
+        assert.include(invisible.reason, "plan.md");
+      }
+
+      const deleted = yield* service.deleteArtifact({ suiteId: alpha.id, name: "notes.md" });
+      assert.isTrue(deleted.removed);
+      const deletedAgain = yield* service.deleteArtifact({ suiteId: alpha.id, name: "notes.md" });
+      assert.isFalse(deletedAgain.removed);
+      assert.lengthOf(yield* service.listArtifacts(alpha.id), 1);
+    }),
+  );
+});
+
+it.effect("a delete and a write of one artifact do not interleave", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Racy" });
+      yield* service.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+
+      const [written, deleted] = yield* Effect.all(
+        [
+          service
+            .writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan v2" })
+            .pipe(Effect.result),
+          service.deleteArtifact({ suiteId: suite.id, name: "plan.md" }).pipe(Effect.result),
+        ],
+        { concurrency: 2 },
+      );
+      assert.equal(written._tag, "Success", "a delete cannot make the save look like a stale name");
+      assert.equal(deleted._tag, "Success");
+
+      const listed = yield* service.listArtifacts(suite.id);
+      const remaining = listed[0];
+      // Whichever ran first, the artifact is either gone or the write re-created it once.
+      if (remaining !== undefined) assert.equal(remaining.revision, 1);
+    }),
+  );
+});
+
+it.effect("refuses a new artifact once a Suite is full", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Full" });
+      yield* Effect.forEach(
+        Array.from({ length: SUITE_ARTIFACT_MAX_COUNT }, (_, index) => index),
+        (index) =>
+          service.writeArtifact({ suiteId: suite.id, name: `file-${index}.md`, content: "x" }),
+        { discard: true },
+      );
+      const error = yield* service
+        .writeArtifact({ suiteId: suite.id, name: "one-more.md", content: "x" })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "SuiteInputError");
+      if (error._tag === "SuiteInputError") {
+        assert.include(error.reason, `${SUITE_ARTIFACT_MAX_COUNT} artifacts`);
+      }
+
+      // An existing artifact can still be updated when the Suite is full.
+      const updated = yield* service.writeArtifact({
+        suiteId: suite.id,
+        name: "file-0.md",
+        content: "y",
+      });
+      assert.equal(updated.revision, 2);
+    }),
+  );
+});
+
+it.effect("emits the current snapshot, then a fresh one after each mutation", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Watched" });
+      const firstSeen = yield* Deferred.make<void>();
+      const collector = yield* service.changes.pipe(
+        Stream.tap((snapshot) =>
+          snapshot.suites.length === 1
+            ? Deferred.succeed(firstSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        ),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(firstSeen);
+      yield* service.update({ suiteId: suite.id, title: "Renamed" });
+
+      const snapshots = yield* Fiber.join(collector);
+      assert.lengthOf(snapshots, 2);
+      assert.deepEqual(
+        snapshots[0]?.suites.map((entry) => entry.title),
+        ["Watched"],
+      );
+      assert.deepEqual(
+        snapshots[1]?.suites.map((entry) => entry.title),
+        ["Renamed"],
+      );
+    }),
+  );
+});
+
+it.effect("reports a missing Suite instead of inventing one", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const missing = SuiteId.make("suite-missing");
+      const error = yield* service.get(missing).pipe(Effect.flip);
+      assert.equal(error._tag, "SuiteNotFoundError");
+
+      const coordinator = yield* service.suiteOfCoordinator(ThreadId.make("thread-outside"));
+      assert.isTrue(Option.isNone(coordinator));
+    }),
+  );
+});

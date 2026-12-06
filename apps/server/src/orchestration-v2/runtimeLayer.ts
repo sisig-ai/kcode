@@ -24,6 +24,7 @@ import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as MaestroService from "../maestro/MaestroService.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -307,6 +308,10 @@ const layerMaestroProvided = MaestroService.layer.pipe(
   Layer.provide(layerProjectService),
   Layer.provide(layerThreadManagementProvided),
 );
+const layerSuiteProvided = SuiteService.layer.pipe(
+  Layer.provide(layerProjectService),
+  Layer.provide(layerThreadManagementProvided),
+);
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
   Layer.provide(layerProjectService),
   // Whether a thread came from a linked environment, which skips setup.
@@ -464,6 +469,8 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerMaestroProvided,
+  // One instance for the WebSocket handlers and, later, the Suite MCP tools.
+  layerSuiteProvided,
   // One instance for the MCP tools and the WebSocket handlers: writes share its semaphore.
   MaestroMemory.layer,
   layerScheduledTaskProvided,

@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
+  SuiteId,
   ThreadId,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
@@ -25,6 +26,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -58,6 +60,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as SuiteMirror from "../suite/SuiteMirror.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -79,6 +84,7 @@ import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
+const suiteId = SuiteId.make("suite:mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
 const alternateTabId = PreviewTabId.make("tab-mcp-alternate");
 const decodeJsonText = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -1603,11 +1609,15 @@ it.effect(
           ["noForgeToken", scopeFor("noForgeToken", false)],
           ["maestroToken", scopeFor("maestroToken", false)],
           ["ownedToken", scopeFor("ownedToken", false)],
+          ["suiteOwnedToken", scopeFor("suiteOwnedToken", false)],
+          ["suiteAgentToken", scopeFor("suiteAgentToken", false)],
+          ["suiteMemberToken", scopeFor("suiteMemberToken", false)],
         ]);
         const serverLayer = McpHttpServer.layerMcpTransport(
           Layer.mergeAll(
             McpHttpServer.layerPullRequestsToolkit,
             McpHttpServer.layerMaestroToolkits,
+            McpHttpServer.layerSuiteToolkits,
           ),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
@@ -1629,8 +1639,14 @@ it.effect(
               Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
               Layer.mock(Orchestrator.OrchestratorV2)({}),
               Layer.mock(MaestroThreadReports)({
-                reportsToMaestro: (threadId) =>
-                  Effect.succeed(threadId === ThreadId.make("thread-ownedToken")),
+                ownerKindOf: (threadId) =>
+                  Effect.succeed(
+                    threadId === ThreadId.make("thread-ownedToken")
+                      ? ("maestro" as const)
+                      : threadId === ThreadId.make("thread-suiteOwnedToken")
+                        ? ("suite" as const)
+                        : null,
+                  ),
               }),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: (threadId) =>
@@ -1644,6 +1660,20 @@ it.effect(
               NodeServices.layer,
               NodeCrypto.layer,
               Layer.mock(MaestroMemory.MaestroMemory)({}),
+              Layer.mock(SuiteMirror.SuiteMirror)({
+                suiteOfThread: () => Effect.succeedNone,
+              }),
+              Layer.mock(PeerLinks.PeerLinks)({}),
+              Layer.mock(SuiteService.SuiteService)({
+                suiteOfThread: ({ threadId }) =>
+                  Effect.succeed(
+                    threadId === ThreadId.make("thread-suiteAgentToken")
+                      ? Option.some({ suite: { id: suiteId }, agent: true } as never)
+                      : threadId === ThreadId.make("thread-suiteMemberToken")
+                        ? Option.some({ suite: { id: suiteId }, agent: false } as never)
+                        : Option.none(),
+                  ),
+              }),
             ),
           ),
         );
@@ -1721,10 +1751,49 @@ it.effect(
         );
         expect(parentTools.filter((name) => name.startsWith("maestro_"))).toEqual([]);
 
-        // Only a thread whose turn is Maestro's can message Maestro.
+        // Only a thread whose turn is Maestro's can message Maestro, and every Suite agent can.
         expect(yield* listedTools("ownedToken")).toContain("kcode_maestro_send");
         expect(parentTools).not.toContain("kcode_maestro_send");
         expect(maestroTools).not.toContain("kcode_maestro_send");
+
+        // Only a thread whose turn a Suite agent started can message that Suite agent.
+        expect(yield* listedTools("suiteOwnedToken")).toContain("kcode_suite_send");
+        expect(yield* listedTools("suiteOwnedToken")).not.toContain("kcode_maestro_send");
+
+        // A Suite agent gets its own tools; a member thread gets the artifacts its Suite shares.
+        const suiteAgentTools = yield* listedTools("suiteAgentToken");
+        expect(suiteAgentTools).toEqual(
+          expect.arrayContaining([
+            "suite_memory_read",
+            "suite_memory_write",
+            "suite_memory_forget",
+            "suite_thread_list",
+            "suite_thread_adopt",
+            "suite_thread_remove",
+            "suite_artifact_list",
+            "suite_artifact_read",
+            "suite_artifact_write",
+            "suite_artifact_delete",
+            // A Suite agent can always message Maestro, whoever started its turn.
+            "kcode_maestro_send",
+          ]),
+        );
+        expect(suiteAgentTools).not.toContain("kcode_suite_send");
+        const suiteMemberTools = yield* listedTools("suiteMemberToken");
+        expect(suiteMemberTools.filter((name) => name.startsWith("suite_"))).toEqual([
+          "suite_artifact_list",
+          "suite_artifact_read",
+          "suite_artifact_write",
+          "suite_artifact_delete",
+        ]);
+        expect(parentTools.filter((name) => name.startsWith("suite_"))).toEqual([]);
+        expect(parentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
+
+        // Maestro starts and reads Suites; nobody else lists those tools.
+        expect(maestroTools).toEqual(
+          expect.arrayContaining(["kcode_suite_list", "kcode_suite_create", "kcode_suite_read"]),
+        );
+        expect(suiteAgentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

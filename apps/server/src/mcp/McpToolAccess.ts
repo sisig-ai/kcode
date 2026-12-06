@@ -448,6 +448,10 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
   McpInvocationContext.visibleToMaestroOnly,
   McpInvocationContext.visibleToMaestroOwnedOnly,
+  McpInvocationContext.visibleToMaestroOwnedOrSuiteAgent,
+  McpInvocationContext.visibleToSuiteAgentOnly,
+  McpInvocationContext.visibleToSuiteThreadsOnly,
+  McpInvocationContext.visibleToSuiteOwnedOnly,
 ]);
 
 /**
@@ -494,9 +498,25 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
+        // A Suite agent's launch tells the other machine which Suite the new thread joins, so its
+        // tools are there before the thread's provider lists them. Whatever the caller put in
+        // `suite` is dropped: it is KCode's to set, not an agent's, so an ordinary agent cannot
+        // make the other machine record its thread in a Suite.
+        const suiteOrigin =
+          tool.name === "kcode_thread_launch" && scope.suite?.agent === true
+            ? {
+                homeEnvironmentId: scope.environmentId,
+                suiteId: scope.suite.suiteId,
+                suiteTitle: scope.suite.title,
+              }
+            : undefined;
+        const { suite: _agentSuppliedSuite, ...forwardedParams } = params as {
+          readonly suite?: unknown;
+        };
         const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
+          ...forwardedParams,
           environmentId,
+          ...(suiteOrigin === undefined ? {} : { suite: suiteOrigin }),
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });

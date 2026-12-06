@@ -35,6 +35,6 @@ const MaestroSendTool = Tool.make(KCODE_MAESTRO_SEND_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOwnedOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOwnedOrSuiteAgent);
 
 export const MaestroSendToolkit = Toolkit.make(MaestroSendTool);

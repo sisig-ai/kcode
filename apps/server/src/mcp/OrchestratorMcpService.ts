@@ -3,8 +3,8 @@ import {
   ProviderDriverKind,
   type RunId,
   idleCompactionOf,
+  isCoordinatorProjectId,
   isProviderAvailable,
-  MAESTRO_PROJECT_ID,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -119,6 +119,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import { coordinatorProjectTitle } from "../orchestration-v2/ProjectCommands.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
@@ -3077,10 +3078,10 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (parent.thread.projectId === MAESTRO_PROJECT_ID) {
+      if (isCoordinatorProjectId(parent.thread.projectId)) {
         return yield* failure(
           "invalid_request",
-          "Delegated tasks run in the caller's project, and the Maestro project is not a workspace. Create or pick a project with kcode_project_list, then start work with kcode_thread_launch.",
+          `Delegated tasks run in the caller's project, and the ${coordinatorProjectTitle(parent.thread.projectId)} project is not a workspace. Create or pick a project with kcode_project_list, then start work with kcode_thread_launch.`,
         );
       }
       if (
@@ -3499,10 +3500,10 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
-        if (parent.thread.projectId === MAESTRO_PROJECT_ID) {
+        if (isCoordinatorProjectId(parent.thread.projectId)) {
           return yield* failure(
             "invalid_request",
-            "Batch threads run in the caller's project, and the Maestro project is not a workspace. Create or pick a project with kcode_project_list, then start work with kcode_thread_launch.",
+            `Batch threads run in the caller's project, and the ${coordinatorProjectTitle(parent.thread.projectId)} project is not a workspace. Create or pick a project with kcode_project_list, then start work with kcode_thread_launch.`,
           );
         }
         const parentRun = ThreadManagementService.latestActiveRun(parent);
@@ -3737,10 +3738,10 @@ const make = Effect.gen(function* () {
           includeSubagents: input.includeSubagents !== false,
         })
         .pipe(Effect.mapError(listFailure));
-      // Maestro conversations are a private home, not work to list; only a listing already
+      // Coordinator conversations are a private home, not work to list; only a listing already
       // scoped to that project may see them.
       const listedThreads = projectThreads.filter(
-        (thread) => projectId === MAESTRO_PROJECT_ID || thread.projectId !== MAESTRO_PROJECT_ID,
+        (thread) => isCoordinatorProjectId(projectId) || !isCoordinatorProjectId(thread.projectId),
       );
       const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.

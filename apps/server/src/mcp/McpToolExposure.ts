@@ -15,10 +15,9 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
-// A Maestro chat names these in its persona, so hiding them behind tool search costs its first turns.
-const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
-  "maestro_memory_read",
-  "maestro_memory_write",
+// Every thread needs the tools it works with named in its persona, so a coordinator chat gets them
+// up front: hiding them behind tool search costs its first turns.
+const THREAD_DIRECT_TOOLS: ReadonlyArray<string> = [
   "kcode_thread_list",
   "kcode_thread_read",
   "kcode_thread_send",
@@ -26,6 +25,28 @@ const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "kcode_thread_launch",
   "kcode_project_list",
   "kcode_environment_links",
+];
+
+export const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "maestro_memory_read",
+  "maestro_memory_write",
+  "kcode_suite_list",
+  ...THREAD_DIRECT_TOOLS,
+]);
+
+// A Suite agent's persona names these, and a member thread is pointed at its artifacts.
+export const SUITE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "suite_memory_read",
+  "suite_memory_write",
+  "suite_thread_list",
+  "suite_thread_adopt",
+  "suite_thread_remove",
+  "suite_artifact_list",
+  "suite_artifact_read",
+  "suite_artifact_write",
+  "suite_artifact_delete",
+  "kcode_maestro_send",
+  ...THREAD_DIRECT_TOOLS,
 ]);
 
 const MAX_RESULTS = 10;
@@ -60,7 +81,7 @@ export class McpToolExposure extends Context.Service<
       providerSessionId: string,
       tool: string,
       mode?: McpToolExposureMode,
-      maestro?: boolean,
+      directTools?: ReadonlySet<string>,
     ) => boolean;
   }
 >()("kcode/mcp/McpToolExposure") {}
@@ -163,8 +184,8 @@ export const make = (
       }
       return found.map(({ name, description }) => ({ name, description }));
     }),
-    isListed: (providerSessionId, tool, mode = "deferred", maestro = false) => {
-      if (maestro && MAESTRO_DIRECT_TOOLS.has(tool)) return true;
+    isListed: (providerSessionId, tool, mode = "deferred", directTools) => {
+      if (directTools?.has(tool) === true) return true;
       return mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
         : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true;

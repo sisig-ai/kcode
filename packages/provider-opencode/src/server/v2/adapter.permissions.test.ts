@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { MAESTRO_PERMISSION_RULES } from "./adapter.ts";
+import { COORDINATOR_PERMISSION_RULES } from "./adapter.ts";
 
-describe("Maestro OpenCode permission rules", () => {
+describe("coordinator OpenCode permission rules", () => {
   const effectOf = (action: string) =>
-    MAESTRO_PERMISSION_RULES.find((entry) => entry.action === action)?.effect;
+    COORDINATOR_PERMISSION_RULES.find((entry) => entry.action === action)?.effect;
 
   it("denies every shell, file-mutation, and subagent action", () => {
     for (const action of [

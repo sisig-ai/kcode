@@ -107,6 +107,8 @@ import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as SuiteMirror from "./suite/SuiteMirror.ts";
+import * as SuiteRemoteSync from "./suite/SuiteRemoteSync.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
@@ -744,6 +746,10 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerSuiteMirror = SuiteMirror.layer;
+
+const layerSuiteRemoteSync = SuiteRemoteSync.layer;
+
 const layerMaestroThreadReports = MaestroThreadReports.layer.pipe(
   Layer.provide(
     Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
@@ -974,6 +980,10 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Keeps each linked environment's copy of a Suite's artifacts in step with this one.
+  Layer.effectDiscard(
+    SuiteRemoteSync.SuiteRemoteSync.pipe(Effect.flatMap((sync) => sync.start())),
+  ).pipe(Layer.provide(layerSuiteRemoteSync)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
@@ -1001,6 +1011,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(PreviewBrowser.layer),
+  // One mirror for the Suite artifact tools and the sync loop above, which the peer links serve.
+  Layer.provide(layerSuiteMirror),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
     Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(

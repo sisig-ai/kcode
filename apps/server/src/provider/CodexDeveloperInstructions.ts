@@ -1,7 +1,7 @@
-import type { AgentFeedbackMode } from "@kcode/contracts";
+import type { AgentFeedbackMode, AgentRole } from "@kcode/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
 import {
-  buildMaestroUserInstructions,
+  buildCoordinatorUserInstructions,
   buildRuntimeInstructions,
 } from "@kcode/provider-core/server/runtimeInstructions";
 
@@ -39,8 +39,8 @@ export interface CodexRuntimeInfo {
   readonly model: string;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
-  /** Maestro threads get the orchestrator persona; Codex's sandbox is forced read-only separately. */
-  readonly agentRole?: "maestro" | undefined;
+  /** Coordinator threads get their persona; Codex's sandbox is forced read-only separately. */
+  readonly agentRole?: AgentRole | undefined;
   /** Its own entry: inside the runtime entry it would lose text to Codex's 4 KB cap. */
   readonly maestroInstructions?: string | undefined;
 }
@@ -53,8 +53,10 @@ export function buildCodexAdditionalContext(
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   const { maestroInstructions: rawMaestroInstructions, ...runtimeInfo } = runtime;
-  const maestroInstructions =
-    runtime.agentRole === "maestro" ? buildMaestroUserInstructions(rawMaestroInstructions) : "";
+  const maestroInstructions = buildCoordinatorUserInstructions(
+    runtime.agentRole,
+    rawMaestroInstructions,
+  );
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(

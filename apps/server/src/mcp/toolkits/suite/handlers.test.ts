@@ -1,0 +1,970 @@
+import {
+  EnvironmentId,
+  MAESTRO_PROJECT_ID,
+  MAESTRO_THREAD_TITLE,
+  type ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  SUITES_PROJECT_ID,
+  SuiteId,
+  ThreadId,
+} from "@kcode/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import type * as Schema from "effect/Schema";
+import type { Tool, Toolkit } from "effect/ai";
+
+import * as ServerConfig from "../../../config.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import { runMigrations } from "../../../persistence/Migrations.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
+import * as SuiteService from "../../../suite/SuiteService.ts";
+import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as MaestroSuitesHandlers from "../maestroSuites/handlers.ts";
+import { MaestroSuitesToolkit } from "../maestroSuites/tools.ts";
+import * as SuiteSyncHandlers from "../suiteSync/handlers.ts";
+import { SuiteSyncToolkit } from "../suiteSync/tools.ts";
+import * as SuiteArtifactsHandlers from "../suiteArtifacts/handlers.ts";
+import { SuiteArtifactsToolkit } from "../suiteArtifacts/tools.ts";
+import * as SuiteMemoryHandlers from "../suiteMemory/handlers.ts";
+import { SuiteMemoryToolkit } from "../suiteMemory/tools.ts";
+import * as SuiteThreadsHandlers from "../suiteThreads/handlers.ts";
+import { SuiteThreadsToolkit } from "../suiteThreads/tools.ts";
+
+const environmentId = EnvironmentId.make("environment");
+const linkSessionId = "link:session";
+const linkedEnvironmentId = EnvironmentId.make("environment-linked");
+const providerInstanceId = ProviderInstanceId.make("codex");
+const modelSelection: ModelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
+
+interface ThreadFacts {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly deletedAt?: string | null;
+}
+
+const scopeFor = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+  environmentId,
+  requestNamespace: `thread:${threadId}`,
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 0,
+  thread: {
+    threadId,
+    providerSessionId: `provider-session:${threadId}`,
+    providerInstanceId,
+  },
+  client: undefined,
+});
+
+const linkedScopeFor = (sessionId: string): McpInvocationContext.McpInvocationScope => ({
+  environmentId: linkedEnvironmentId,
+  requestNamespace: `client:${sessionId}`,
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 0,
+  thread: undefined,
+  client: {
+    sessionId,
+    label: "The Suite's environment",
+    access: "full-access",
+    linked: true,
+  },
+});
+
+const invoke = <Tools extends Record<string, Tool.Any>, Name extends keyof Tools & string>(
+  built: Toolkit.WithHandler<Tools>,
+  threadId: ThreadId,
+  name: Name,
+  params: Schema.Json,
+) => invokeAs(built, scopeFor(threadId), name, params);
+
+const invokeAs = <Tools extends Record<string, Tool.Any>, Name extends keyof Tools & string>(
+  built: Toolkit.WithHandler<Tools>,
+  scope: McpInvocationContext.McpInvocationScope,
+  name: Name,
+  params: Schema.Json,
+) =>
+  built.handle(name, params).pipe(
+    Stream.unwrap,
+    Stream.runCollect,
+    Effect.map((chunks) => chunks.at(-1)?.result),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+  );
+
+/** What the built toolkits' handlers need at call time; `run` provides it. */
+type HandlerServices =
+  | SuiteService.SuiteService
+  | SuiteMirror.SuiteMirror
+  | ThreadManagementService.ThreadManagementService
+  | PeerLinks.PeerLinks
+  | McpInvocationContext.McpInvocationContext;
+
+const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = {}) => {
+  const threads: Array<ThreadFacts> = [...(input.threads ?? [])];
+  const projects: Array<{ readonly projectId: ProjectId; readonly deletedAt: string | null }> = [];
+
+  const shellOf = (facts: ThreadFacts) =>
+    ({
+      id: facts.id,
+      projectId: facts.projectId,
+      title: facts.title,
+      providerInstanceId,
+      archivedAt: null,
+      deletedAt: facts.deletedAt ?? null,
+      activeRunId: RunId.make(`run:${facts.id}`),
+    }) as never;
+
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  const projectService = Layer.mock(ProjectService.ProjectService)({
+    getById: (projectId: ProjectId) =>
+      Effect.sync(() =>
+        Option.fromUndefinedOr(projects.find((entry) => entry.projectId === projectId)),
+      ) as never,
+    create: (createInput: { readonly projectId: ProjectId }) =>
+      Effect.sync(() => {
+        projects.push({ projectId: createInput.projectId, deletedAt: null });
+        return { id: createInput.projectId } as never;
+      }),
+  });
+  const threadService = Layer.mock(ThreadManagementService.ThreadManagementService)({
+    dispatch: (command) =>
+      Effect.sync(() => {
+        if (command.type === "thread.create") {
+          threads.push({
+            id: command.threadId,
+            projectId: command.projectId,
+            title: command.title,
+          });
+        }
+        return {} as never;
+      }),
+    getThreadShell: (threadId: ThreadId) =>
+      Effect.sync(() => {
+        const facts = threads.find((thread) => thread.id === threadId);
+        return facts === undefined ? null : shellOf(facts);
+      }),
+  });
+  const workspacePaths = Layer.mock(WorkspacePaths.WorkspacePaths)({
+    normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
+  });
+  const providerRegistry = Layer.mock(ProviderRegistry.ProviderRegistry)({
+    getProviders: Effect.succeed([]),
+  });
+  const environment = Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+    getEnvironmentId: Effect.succeed(environmentId),
+  });
+  // One linked environment, enough for `suite_thread_adopt` to accept or refuse a reference.
+  const peerLinks = Layer.mock(PeerLinks.PeerLinks)({
+    get: (linked: EnvironmentId) =>
+      Effect.succeed(
+        linked === linkedEnvironmentId
+          ? Option.some({ environmentId: linkedEnvironmentId } as never)
+          : Option.none(),
+      ),
+  });
+  const suitesLayer = SuiteService.layer.pipe(
+    Layer.provide(database),
+    Layer.provide(
+      Layer.succeed(ServerConfig.ServerConfig, {
+        baseDir: "/tmp/kcode-suite-mcp-test",
+        stateDir: "/tmp/kcode-suite-mcp-test/userdata",
+      } as never),
+    ),
+    Layer.provide(ServerSettings.layerTest({ defaultModelSelection: modelSelection })),
+    Layer.provide(projectService),
+    Layer.provide(threadService),
+    Layer.provide(workspacePaths),
+    Layer.provide(providerRegistry),
+    Layer.provide(environment),
+    Layer.provide(NodeServices.layer),
+  );
+  const mirrorLayer = SuiteMirror.layer.pipe(Layer.provide(database), Layer.provide(threadService));
+  const services = Layer.mergeAll(
+    database,
+    suitesLayer,
+    mirrorLayer,
+    projectService,
+    threadService,
+    workspacePaths,
+    providerRegistry,
+    environment,
+    peerLinks,
+    // Built once so the toolkits' layers can resolve it; every call overrides it with its caller.
+    Layer.succeed(
+      McpInvocationContext.McpInvocationContext,
+      scopeFor(ThreadId.make("thread:harness")),
+    ),
+    NodeServices.layer,
+  );
+
+  return {
+    run: <A, E>(
+      body: (tools: {
+        readonly suites: SuiteService.SuiteService["Service"];
+        readonly memory: Toolkit.WithHandler<typeof SuiteMemoryToolkit.tools>;
+        readonly threads: Toolkit.WithHandler<typeof SuiteThreadsToolkit.tools>;
+        readonly artifacts: Toolkit.WithHandler<typeof SuiteArtifactsToolkit.tools>;
+        readonly maestroSuites: Toolkit.WithHandler<typeof MaestroSuitesToolkit.tools>;
+        readonly sync: Toolkit.WithHandler<typeof SuiteSyncToolkit.tools>;
+        readonly mirror: SuiteMirror.SuiteMirror["Service"];
+      }) => Effect.Effect<A, E, HandlerServices>,
+    ) =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const suites = yield* SuiteService.SuiteService;
+        const memory = yield* SuiteMemoryToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(SuiteMemoryHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
+        const threads = yield* SuiteThreadsToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(SuiteThreadsHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
+        const artifacts = yield* SuiteArtifactsToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(SuiteArtifactsHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
+        const maestroSuites = yield* MaestroSuitesToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(MaestroSuitesHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
+        const sync = yield* SuiteSyncToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(SuiteSyncHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
+        const mirror = yield* SuiteMirror.SuiteMirror;
+        return yield* body({ suites, memory, threads, artifacts, maestroSuites, sync, mirror });
+      }).pipe(Effect.provide(services)),
+  };
+};
+
+it.effect("a Suite agent keeps its memory to its own Suite", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, memory }) {
+      const alpha = yield* suites.create({ title: "Alpha", goal: "Ship 1.0" });
+      const beta = yield* suites.create({ title: "Beta" });
+
+      expect(
+        yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_write", {
+          key: "goal-gate",
+          text: "The changelog is the gate.",
+          kind: "project",
+        }),
+      ).toMatchObject({ entry: { key: "goal-gate", kind: "project" }, total: 1 });
+
+      // Returning the title and goal lets the agent re-anchor after compaction.
+      expect(yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_read", {})).toEqual({
+        suite: { title: "Alpha", goal: "Ship 1.0" },
+        entries: [
+          {
+            key: "goal-gate",
+            text: "The changelog is the gate.",
+            kind: "project",
+            updatedAt: expect.any(String),
+          },
+        ],
+      });
+
+      expect(yield* invoke(memory, beta.coordinatorThreadId, "suite_memory_read", {})).toEqual({
+        suite: { title: "Beta", goal: "" },
+        entries: [],
+      });
+
+      expect(
+        yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_forget", {
+          key: "goal-gate",
+        }),
+      ).toEqual({ removed: true, total: 0 });
+    }),
+  );
+});
+
+it.effect("a member thread and an outside thread cannot use a Suite's memory tools", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:member"),
+        projectId: ProjectId.make("project:one"),
+        title: "One",
+      },
+      {
+        id: ThreadId.make("thread:outside"),
+        projectId: ProjectId.make("project:two"),
+        title: "Two",
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, memory }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      yield* suites.addThread({
+        suiteId: alpha.id,
+        threadId: ThreadId.make("thread:member"),
+        title: "One",
+        source: "adopted",
+      });
+
+      for (const threadId of [ThreadId.make("thread:member"), ThreadId.make("thread:outside")]) {
+        for (const [name, params] of [
+          ["suite_memory_read", {}],
+          ["suite_memory_write", { key: "fact-one", text: "One." }],
+          ["suite_memory_forget", { key: "fact-one" }],
+        ] as const) {
+          expect(yield* invoke(memory, threadId, name, params)).toMatchObject({
+            code: "capability_denied",
+            message: "This tool is only available to a Suite agent.",
+          });
+        }
+      }
+    }),
+  );
+});
+
+it.effect("an artifact a Suite agent writes is shared with its member threads", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:member"),
+        projectId: ProjectId.make("project:one"),
+        title: "One",
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, artifacts }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      yield* suites.addThread({
+        suiteId: alpha.id,
+        threadId: ThreadId.make("thread:member"),
+        title: "One",
+        source: "adopted",
+      });
+
+      expect(
+        yield* invoke(artifacts, alpha.coordinatorThreadId, "suite_artifact_write", {
+          name: "plan.md",
+          content: "# Plan",
+        }),
+      ).toMatchObject({ name: "plan.md", revision: 1, size: 6 });
+
+      const read = yield* invoke(artifacts, ThreadId.make("thread:member"), "suite_artifact_read", {
+        name: "plan.md",
+      });
+      expect(read).toMatchObject({ name: "plan.md", content: "# Plan", revision: 1 });
+
+      expect(
+        yield* invoke(artifacts, ThreadId.make("thread:member"), "suite_artifact_write", {
+          name: "plan.md",
+          content: "# Plan\n\n1. Ship",
+          expectedRevision: 1,
+        }),
+      ).toMatchObject({
+        revision: 2,
+        updatedByThreadId: ThreadId.make("thread:member"),
+      });
+
+      expect(
+        yield* invoke(artifacts, ThreadId.make("thread:member"), "suite_artifact_write", {
+          name: "plan.md",
+          content: "# Plan, rewritten",
+          expectedRevision: 1,
+        }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message:
+          "The artifact changed (now revision 2). Read it again, merge, then write with expectedRevision 2.",
+      });
+
+      expect(
+        yield* invoke(artifacts, alpha.coordinatorThreadId, "suite_artifact_delete", {
+          name: "plan.md",
+        }),
+      ).toEqual({ removed: true });
+    }),
+  );
+});
+
+it.effect("another Suite's thread and an outside thread cannot read an artifact", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:outside"),
+        projectId: ProjectId.make("project:one"),
+        title: "One",
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, artifacts }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      const beta = yield* suites.create({ title: "Beta" });
+      yield* suites.writeArtifact({ suiteId: alpha.id, name: "plan.md", content: "# Plan" });
+
+      expect(yield* invoke(artifacts, beta.coordinatorThreadId, "suite_artifact_list", {})).toEqual(
+        {
+          artifacts: [],
+        },
+      );
+      expect(
+        yield* invoke(artifacts, beta.coordinatorThreadId, "suite_artifact_read", {
+          name: "plan.md",
+        }),
+      ).toMatchObject({ code: "invalid_request", message: "No artifact named 'plan.md'." });
+
+      for (const [name, params] of [
+        ["suite_artifact_list", {}],
+        ["suite_artifact_read", { name: "plan.md" }],
+        ["suite_artifact_write", { name: "plan.md", content: "# Mine" }],
+        ["suite_artifact_delete", { name: "plan.md" }],
+      ] as const) {
+        expect(
+          yield* invoke(artifacts, ThreadId.make("thread:outside"), name, params),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+      }
+    }),
+  );
+});
+
+it.effect("adopting a local thread remembers it by its own title", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:worker"),
+        projectId: ProjectId.make("project:one"),
+        title: "Worker",
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, threads }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", {
+          threadId: ThreadId.make("thread:worker"),
+        }),
+      ).toMatchObject({
+        threads: [
+          {
+            threadId: ThreadId.make("thread:worker"),
+            environmentId,
+            title: "Worker",
+            source: "adopted",
+            local: true,
+          },
+        ],
+      });
+
+      // A link lives on another machine, so the caller's name for it is what a Suite remembers.
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", {
+          threadId: ThreadId.make("thread:remote"),
+          environmentId: linkedEnvironmentId,
+          title: "Release notes",
+        }),
+      ).toMatchObject({
+        threads: [
+          { threadId: ThreadId.make("thread:worker"), local: true },
+          {
+            threadId: ThreadId.make("thread:remote"),
+            environmentId: linkedEnvironmentId,
+            title: "Release notes",
+            local: false,
+          },
+        ],
+      });
+
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_list", {}),
+      ).toMatchObject({
+        threads: [{ local: true }, { local: false }],
+      });
+
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_remove", {
+          threadId: ThreadId.make("thread:worker"),
+        }),
+      ).toEqual({ removed: true });
+      expect(yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_list", {})).toEqual({
+        threads: [
+          {
+            threadId: ThreadId.make("thread:remote"),
+            environmentId: linkedEnvironmentId,
+            title: "Release notes",
+            source: "adopted",
+            addedAt: expect.any(String),
+            local: false,
+          },
+        ],
+      });
+
+      // A removal names the member's own environment, so another one cannot take it away.
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_remove", {
+          threadId: ThreadId.make("thread:remote"),
+          environmentId,
+        }),
+      ).toEqual({ removed: false });
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_list", {}),
+      ).toMatchObject({
+        threads: [{ threadId: ThreadId.make("thread:remote") }],
+      });
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_remove", {
+          threadId: ThreadId.make("thread:remote"),
+          environmentId: linkedEnvironmentId,
+        }),
+      ).toEqual({ removed: true });
+    }),
+  );
+});
+
+it.effect(
+  "adopting refuses a missing thread, a coordinator chat, and an unlinked environment",
+  () => {
+    const harness = makeHarness({
+      threads: [
+        {
+          id: ThreadId.make("thread:maestro"),
+          projectId: MAESTRO_PROJECT_ID,
+          title: MAESTRO_THREAD_TITLE,
+        },
+        { id: ThreadId.make("thread:suite-agent"), projectId: SUITES_PROJECT_ID, title: "Beta" },
+        {
+          id: ThreadId.make("thread:deleted"),
+          projectId: ProjectId.make("project:one"),
+          title: "Gone",
+          deletedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, threads }) {
+        const alpha = yield* suites.create({ title: "Alpha" });
+
+        expect(
+          yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", {
+            threadId: ThreadId.make("thread:missing"),
+          }),
+        ).toMatchObject({ code: "thread_not_found" });
+
+        expect(
+          yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", {
+            threadId: ThreadId.make("thread:deleted"),
+          }),
+        ).toMatchObject({ code: "thread_not_found" });
+
+        for (const threadId of [
+          ThreadId.make("thread:maestro"),
+          ThreadId.make("thread:suite-agent"),
+        ]) {
+          expect(
+            yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", { threadId }),
+          ).toMatchObject({
+            code: "capability_denied",
+            message: "That thread is a coordinator chat, so it cannot join a Suite.",
+          });
+        }
+
+        expect(
+          yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", {
+            threadId: ThreadId.make("thread:remote"),
+            environmentId: EnvironmentId.make("environment-unknown"),
+          }),
+        ).toMatchObject({ code: "invalid_request", message: "That environment is not linked." });
+      }),
+    );
+  },
+);
+
+it.effect("a thread already in another Suite is refused, and an outside caller is denied", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:worker"),
+        projectId: ProjectId.make("project:one"),
+        title: "Worker",
+      },
+      {
+        id: ThreadId.make("thread:outside"),
+        projectId: ProjectId.make("project:one"),
+        title: "One",
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, threads }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      const beta = yield* suites.create({ title: "Beta" });
+      yield* suites.addThread({
+        suiteId: alpha.id,
+        threadId: ThreadId.make("thread:worker"),
+        title: "Worker",
+        source: "adopted",
+      });
+
+      expect(
+        yield* invoke(threads, beta.coordinatorThreadId, "suite_thread_adopt", {
+          threadId: ThreadId.make("thread:worker"),
+        }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "That thread is already in the Suite 'Alpha'.",
+      });
+
+      for (const [name, params] of [
+        ["suite_thread_list", {}],
+        ["suite_thread_adopt", { threadId: ThreadId.make("thread:worker") }],
+        ["suite_thread_remove", { threadId: ThreadId.make("thread:worker") }],
+      ] as const) {
+        expect(yield* invoke(threads, ThreadId.make("thread:outside"), name, params)).toMatchObject(
+          {
+            code: "capability_denied",
+            message: "This tool is only available to a Suite agent.",
+          },
+        );
+      }
+    }),
+  );
+});
+
+it.effect("Maestro lists, creates and reads Suites", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:maestro"),
+        projectId: MAESTRO_PROJECT_ID,
+        title: MAESTRO_THREAD_TITLE,
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, maestroSuites }) {
+      const maestro = ThreadId.make("thread:maestro");
+      const gamma = yield* suites.create({ title: "Gamma", goal: "Ship it" });
+      const old = yield* suites.create({ title: "Old" });
+      yield* suites.update({ suiteId: old.id, archived: true });
+
+      // Creating one through the tool answers with the same summary a listing shows.
+      expect(
+        yield* invoke(maestroSuites, maestro, "kcode_suite_create", {
+          title: "Delta",
+          goal: "Follow up",
+          modelSelection,
+        }),
+      ).toMatchObject({
+        title: "Delta",
+        goal: "Follow up",
+        archived: false,
+        threadCount: 0,
+        artifactNames: [],
+      });
+
+      expect(yield* invoke(maestroSuites, maestro, "kcode_suite_list", {})).toMatchObject({
+        suites: [{ title: "Delta" }, { title: "Gamma", goal: "Ship it" }],
+      });
+      expect(
+        yield* invoke(maestroSuites, maestro, "kcode_suite_list", { includeArchived: true }),
+      ).toMatchObject({
+        suites: [{ title: "Delta" }, { title: "Old", archived: true }, { title: "Gamma" }],
+      });
+
+      yield* suites.writeArtifact({ suiteId: gamma.id, name: "plan.md", content: "# Plan" });
+
+      expect(
+        yield* invoke(maestroSuites, maestro, "kcode_suite_read", { suiteId: gamma.id }),
+      ).toMatchObject({
+        suite: {
+          suiteId: gamma.id,
+          title: "Gamma",
+          coordinatorThreadId: gamma.coordinatorThreadId,
+          artifactNames: ["plan.md"],
+        },
+        members: [],
+        artifacts: [{ name: "plan.md", revision: 1 }],
+        memoryCount: 0,
+      });
+      expect(
+        yield* invoke(maestroSuites, maestro, "kcode_suite_read", {
+          suiteId: gamma.id,
+          artifact: "plan.md",
+        }),
+      ).toMatchObject({ artifact: { name: "plan.md", content: "# Plan" } });
+    }),
+  );
+});
+
+it.effect("a Suite agent and an ordinary thread cannot use Maestro's Suite tools", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:outside"),
+        projectId: ProjectId.make("project:one"),
+        title: "One",
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, maestroSuites }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+
+      for (const threadId of [alpha.coordinatorThreadId, ThreadId.make("thread:outside")]) {
+        for (const [name, params] of [
+          ["kcode_suite_list", {}],
+          ["kcode_suite_create", { title: "Mine" }],
+          ["kcode_suite_read", { suiteId: alpha.id }],
+        ] as const) {
+          expect(yield* invoke(maestroSuites, threadId, name, params)).toMatchObject({
+            code: "capability_denied",
+            message: "This tool is only available to Maestro, in the Maestro project.",
+          });
+        }
+      }
+    }),
+  );
+});
+
+it.effect(
+  "a member thread whose Suite lives on a linked machine uses the mirrored artifacts",
+  () => {
+    const mirrorThread = ThreadId.make("thread:mirror");
+    const otherEnvironment = EnvironmentId.make("environment-other");
+    const suiteId = "suite:remote";
+    const harness = makeHarness({
+      threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ artifacts, mirror }) {
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: linkedEnvironmentId,
+            suiteId: suiteId as never,
+            suiteTitle: "Remote work",
+            threadIds: [mirrorThread],
+            artifacts: [{ name: "plan.md", revision: 3 }],
+            contents: [
+              {
+                name: "plan.md",
+                revision: 3,
+                content: "# Plan",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+        // Another Suite's mirror on the same machine stays invisible to this thread.
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: otherEnvironment,
+            suiteId: "suite:other" as never,
+            suiteTitle: "Other",
+            threadIds: [ThreadId.make("thread:other")],
+            artifacts: [{ name: "theirs.md", revision: 1 }],
+            contents: [
+              {
+                name: "theirs.md",
+                revision: 1,
+                content: "# Theirs",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+
+        expect(yield* invoke(artifacts, mirrorThread, "suite_artifact_list", {})).toEqual({
+          artifacts: [
+            {
+              name: "plan.md",
+              revision: 3,
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              updatedByThreadId: null,
+              size: 6,
+            },
+          ],
+        });
+        expect(
+          yield* invoke(artifacts, mirrorThread, "suite_artifact_read", { name: "theirs.md" }),
+        ).toMatchObject({ code: "invalid_request", message: "No artifact named 'theirs.md'." });
+        expect(
+          yield* invoke(artifacts, mirrorThread, "suite_artifact_write", {
+            name: "plan.md",
+            content: "# Plan\n\n1. Ship",
+            expectedRevision: 3,
+          }),
+        ).toMatchObject({ name: "plan.md", revision: 3, updatedByThreadId: mirrorThread });
+
+        // The change is the mirror's to hand over on the next sync call.
+        const synced = yield* mirror.sync(
+          {
+            homeEnvironmentId: linkedEnvironmentId,
+            suiteId: suiteId as never,
+            suiteTitle: "Remote work",
+            threadIds: [mirrorThread],
+            artifacts: [{ name: "plan.md", revision: 3 }],
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+        expect(synced.changed).toMatchObject([
+          { name: "plan.md", baseRevision: 3, content: "# Plan\n\n1. Ship", deleted: false },
+        ]);
+
+        expect(
+          yield* invoke(artifacts, mirrorThread, "suite_artifact_delete", { name: "plan.md" }),
+        ).toEqual({ removed: true });
+      }),
+    );
+  },
+);
+
+it.effect("a mirrored Suite belongs to the link that synced it, not to one naming its ids", () => {
+  const harness = makeHarness();
+  const homeEnvironmentId = EnvironmentId.make("environment-home");
+  const input = {
+    homeEnvironmentId,
+    suiteId: SuiteId.make("suite:shared"),
+    suiteTitle: "Shared",
+    threadIds: [],
+    artifacts: [{ name: "plan.md", revision: 1 }],
+    waitMs: 0,
+  };
+  const pushed = {
+    ...input,
+    contents: [
+      {
+        name: "plan.md",
+        revision: 1,
+        content: "# Plan",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+  };
+  return harness.run(
+    Effect.fnUntraced(function* ({ sync, mirror }) {
+      const first = linkedScopeFor("session-first");
+      const second = linkedScopeFor("session-second");
+
+      expect(yield* invokeAs(sync, first, "kcode_suite_sync", pushed)).toEqual({
+        need: [],
+        changed: [],
+      });
+
+      // Another link naming the same home and Suite works in its own empty copy.
+      expect(yield* invokeAs(sync, second, "kcode_suite_sync", input)).toEqual({
+        need: ["plan.md"],
+        changed: [],
+      });
+      // Its acknowledgement deletes nothing of the first link's copy.
+      expect(
+        yield* invokeAs(sync, second, "kcode_suite_sync", {
+          ...input,
+          artifacts: [],
+          acks: [{ name: "plan.md", revision: null, localSeq: 0 }],
+        }),
+      ).toEqual({ need: [], changed: [] });
+      // And what it pushes lands in its own copy too.
+      expect(
+        yield* invokeAs(sync, second, "kcode_suite_sync", {
+          ...pushed,
+          contents: [{ ...pushed.contents[0]!, content: "# Theirs" }],
+        }),
+      ).toEqual({ need: [], changed: [] });
+
+      const read = (link: string) =>
+        mirror.read({ home: { ...input, linkSessionId: link }, name: "plan.md" });
+      expect((yield* read("session-first")).content).toBe("# Plan");
+      expect((yield* read("session-second")).content).toBe("# Theirs");
+    }),
+  );
+});
+
+it.effect("a thread in no Suite, here or mirrored, is denied the artifact tools", () => {
+  const harness = makeHarness({
+    threads: [
+      { id: ThreadId.make("thread:outside"), projectId: ProjectId.make("p"), title: "Out" },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ artifacts }) {
+      for (const [name, params] of [
+        ["suite_artifact_list", {}],
+        ["suite_artifact_read", { name: "plan.md" }],
+        ["suite_artifact_write", { name: "plan.md", content: "# Mine" }],
+        ["suite_artifact_delete", { name: "plan.md" }],
+      ] as const) {
+        expect(
+          yield* invoke(artifacts, ThreadId.make("thread:outside"), name, params),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+      }
+    }),
+  );
+});
+
+it.effect("kcode_suite_sync is only for a linked environment", () => {
+  const harness = makeHarness({
+    threads: [{ id: ThreadId.make("thread:any"), projectId: ProjectId.make("p"), title: "Any" }],
+  });
+  const input = {
+    homeEnvironmentId: linkedEnvironmentId,
+    suiteId: "suite:remote",
+    suiteTitle: "Remote work",
+    threadIds: [],
+    artifacts: [{ name: "plan.md", revision: 1 }],
+    waitMs: 0,
+  };
+  return harness.run(
+    Effect.fnUntraced(function* ({ sync }) {
+      expect(
+        yield* invokeAs(sync, scopeFor(ThreadId.make("thread:any")), "kcode_suite_sync", input),
+      ).toMatchObject({
+        code: "capability_denied",
+        message: "Only a linked environment syncing its own Suites can call this.",
+      });
+
+      expect(yield* invokeAs(sync, linkedScopeFor("session"), "kcode_suite_sync", input)).toEqual({
+        need: ["plan.md"],
+        changed: [],
+      });
+    }),
+  );
+});

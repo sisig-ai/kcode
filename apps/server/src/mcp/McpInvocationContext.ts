@@ -9,6 +9,7 @@ import {
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
+  type SuiteId,
   type ThreadId,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
@@ -173,6 +174,14 @@ export interface McpInvocationScope {
   readonly maestro?: boolean;
   /** True when the calling thread's current turn is Maestro's; `/mcp` reads it per request. */
   readonly reportsToMaestro?: boolean;
+  /** True when the calling thread's current turn is a Suite agent's; `/mcp` reads it per request. */
+  readonly reportsToSuite?: boolean;
+  /**
+   * The Suite the calling thread belongs to, whether it coordinates it and the Suite's title;
+   * `/mcp` reads it per request. Membership can change mid-thread, so the read is cached only
+   * briefly. A thread whose Suite lives on a linked machine is known by this environment's mirror.
+   */
+  readonly suite?: { readonly suiteId: SuiteId; readonly agent: boolean; readonly title: string };
   /** Set from `kcode-tool-exposure` when an ACP client defers optional KCode MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -288,11 +297,47 @@ export const visibleToMaestroOnly = (): boolean => {
   return scope?.thread !== undefined && scope.maestro === true;
 };
 
-/** `McpSchema.EnabledWhen` for the tool only a thread working for Maestro can use. */
+/** `McpSchema.EnabledWhen` for tools only a thread working for Maestro can use. */
 export const visibleToMaestroOwnedOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.thread !== undefined && scope.reportsToMaestro === true;
+};
+
+/**
+ * `McpSchema.EnabledWhen` for `kcode_maestro_send`: a thread working for Maestro, and every Suite
+ * agent, which can always reach Maestro.
+ */
+export const visibleToMaestroOwnedOrSuiteAgent = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope?.thread !== undefined && (scope.reportsToMaestro === true || scope.suite?.agent === true)
+  );
+};
+
+/** `McpSchema.EnabledWhen` for tools only a thread working for a Suite agent can use. */
+export const visibleToSuiteOwnedOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.reportsToSuite === true;
+};
+
+/**
+ * `McpSchema.EnabledWhen` for a Suite agent's own tools, which no other thread pays for. Discovery
+ * only: the handlers refuse other callers too.
+ */
+export const visibleToSuiteAgentOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.suite?.agent === true;
+};
+
+/** `McpSchema.EnabledWhen` for tools every thread in a Suite can use, its agent included. */
+export const visibleToSuiteThreadsOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.suite !== undefined;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

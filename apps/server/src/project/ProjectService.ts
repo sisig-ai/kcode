@@ -1,6 +1,6 @@
 import {
   CommandId,
-  MAESTRO_PROJECT_ID,
+  isCoordinatorProjectId,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -36,6 +36,7 @@ import {
   encodeProjectCommandRejection,
   planProjectCommand,
   type ProjectCommand,
+  coordinatorProjectTitle,
 } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -869,10 +870,10 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const { projectId } = input;
       // Refused before child threads are deleted; the planner repeats this under the lock.
-      if (projectId === MAESTRO_PROJECT_ID) {
+      if (isCoordinatorProjectId(projectId)) {
         return yield* new ProjectInvalidError({
           projectId,
-          detail: "The Maestro project cannot be deleted.",
+          detail: `The ${coordinatorProjectTitle(projectId)} project cannot be deleted.`,
         });
       }
       // Read deleted rows so retries replay receipts and other command ids fail as not found.

@@ -41,6 +41,7 @@ import {
   type AgentFeedbackMode,
   CodexSettings,
   defaultInstanceIdForDriver,
+  isCoordinatorRole,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
@@ -916,8 +917,8 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
-// Maestro is chat-only at the OS boundary: read-only, and no approval policy can card it.
-const CODEX_MAESTRO_TURN_DEFAULTS: ReturnType<typeof codexRuntimeModeTurnDefaults> = {
+// A coordinator is chat-only at the OS boundary: read-only, and no approval policy can card it.
+const CODEX_COORDINATOR_TURN_DEFAULTS: ReturnType<typeof codexRuntimeModeTurnDefaults> = {
   approvalPolicy: "never",
   approvalsReviewer: "user",
   sandboxPolicy: {
@@ -970,17 +971,17 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
   }) {
-    // Maestro is chat-only at the OS boundary: never write and never card, whatever the thread's mode.
-    const isMaestro = input.runtimePolicy.agentRole === "maestro";
-    const runtimeModeDefaults = isMaestro
-      ? CODEX_MAESTRO_TURN_DEFAULTS
+    // A coordinator is chat-only at the OS boundary: never write and never card, whatever the thread's mode.
+    const isCoordinator = isCoordinatorRole(input.runtimePolicy.agentRole);
+    const runtimeModeDefaults = isCoordinator
+      ? CODEX_COORDINATOR_TURN_DEFAULTS
       : codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
-    const approvalPolicy = isMaestro
+    const approvalPolicy = isCoordinator
       ? runtimeModeDefaults.approvalPolicy
       : input.runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
         : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
-    const baseSandboxPolicy = isMaestro
+    const baseSandboxPolicy = isCoordinator
       ? runtimeModeDefaults.sandboxPolicy
       : input.runtimePolicy.sandboxPolicy === undefined
         ? runtimeModeDefaults.sandboxPolicy
@@ -1025,8 +1026,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               model: input.modelSelection.model,
               reasoningEffort: effort ?? undefined,
               agentFeedback: input.agentFeedback ?? "off",
-              ...(isMaestro ? { agentRole: "maestro" as const } : {}),
-              ...(isMaestro && input.runtimePolicy.maestroInstructions !== undefined
+              ...(input.runtimePolicy.agentRole === undefined
+                ? {}
+                : { agentRole: input.runtimePolicy.agentRole }),
+              ...(isCoordinator && input.runtimePolicy.maestroInstructions !== undefined
                 ? { maestroInstructions: input.runtimePolicy.maestroInstructions }
                 : {}),
             },
@@ -1784,7 +1787,7 @@ function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
     .map(([name]) => name);
 }
 
-function codexThreadRuntimeParams(input: {
+export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly stdioMcpServers?: ReadonlyArray<string>;
@@ -1797,6 +1800,9 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  // Code Mode's tool host never opens a session under the read-only sandbox a coordinator runs in,
+  // so a coordinator gets every KCode tool as a plain call it makes directly.
+  const directKcodeTools = isCoordinatorRole(input.runtimePolicy?.agentRole);
   const kcodeServer =
     mcpSession === undefined
       ? undefined
@@ -1836,6 +1842,7 @@ function codexThreadRuntimeParams(input: {
             [`mcp_servers.${CODEX_KCODE_MCP_SERVER}`]: {
               ...kcodeServer,
               disabled_tools: CODEX_DIRECT_ONLY_KCODE_TOOLS,
+              ...(directKcodeTools ? { omit_tools_from: ["code_mode", "deferred"] } : {}),
             },
             // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
             // keeps polling it. A second, direct-only registration makes it a plain tool call.
@@ -8462,6 +8469,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: turnInput.threadId,
                   mcpSession,
                   stdioMcpServers,
+                  runtimePolicy: turnInput.runtimePolicy,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
@@ -10193,6 +10201,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   stdioMcpServers,
+                  ...(threadInput.runtimePolicy === undefined
+                    ? {}
+                    : { runtimePolicy: threadInput.runtimePolicy }),
                   ...(threadInput.modelSelection === undefined
                     ? {}
                     : {

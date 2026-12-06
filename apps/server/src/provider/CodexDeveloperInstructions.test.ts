@@ -45,4 +45,27 @@ describe("buildCodexAdditionalContext", () => {
     });
     NodeAssert.equal(regular.kcode_code_maestro_instructions, undefined);
   });
+
+  it("sends a Suite agent's own block in that same entry, unwrapped", () => {
+    const suiteBlock = "<suite>\nGoal: ship the beta.\n</suite>";
+    const context = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      agentRole: "suite",
+      maestroInstructions: suiteBlock,
+    });
+
+    NodeAssert.equal(context.kcode_code_maestro_instructions?.value, suiteBlock);
+    NodeAssert.doesNotMatch(
+      context.kcode_code_maestro_instructions?.value ?? "",
+      /<user_maestro_instructions>/,
+    );
+    NodeAssert.doesNotMatch(context.kcode_code_runtime?.value ?? "", /ship the beta/);
+    NodeAssert.match(context.kcode_code_runtime?.value ?? "", /<suite_agent>/);
+
+    const regular = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      maestroInstructions: suiteBlock,
+    });
+    NodeAssert.equal(regular.kcode_code_maestro_instructions, undefined);
+  });
 });
