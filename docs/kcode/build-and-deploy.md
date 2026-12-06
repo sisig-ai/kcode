@@ -29,6 +29,18 @@ A local build uses `productName` from `apps/desktop/package.json`, so it is name
 
 Install locally:
 
+`reinstall-mac-app.sh` does all of it: quits the app, mounts the DMG, replaces
+the installed copy, strips quarantine, ad-hoc signs, and relaunches.
+
+```sh
+./reinstall-mac-app.sh          # install the DMG for the current version
+./reinstall-mac-app.sh --build  # build the DMG first, then install
+```
+
+Pass `--dmg <path>` for a specific DMG, or `--no-open` to skip the relaunch.
+
+Manually:
+
 Quit KCode (Cmd+Q) before installing over an existing copy. Replace the old app
 instead of copying into it; its state in `~/.kcode` is kept.
 
