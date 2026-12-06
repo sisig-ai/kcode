@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId } from "@kcode/contracts";
+import { ComposerContextId, GuestMessageId, ThreadId } from "@kcode/contracts";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 
@@ -74,6 +74,27 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
+  it("folds a server-created agent message that names its sender thread", () => {
+    const senderThreadId = ThreadId.make("thread-reporter");
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        text: "Report from thread Worker: Finished.",
+        createdBy: "agent",
+        creationSource: "server",
+        senderThreadId,
+      }).attribution,
+    ).toBe("agent");
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        text: "Context compacted before sending",
+        createdBy: "agent",
+        creationSource: "server",
+      }).attribution,
+    ).toBe("kcode");
+  });
+
   it("shows a guest's own words and name, not the attributed text the agent reads", () => {
     expect(
       resolveUserMessagePresentation({

@@ -1257,6 +1257,35 @@ describe("MessagesTimeline agent messages", () => {
     expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
+  it("folds a Maestro thread report into a one-line preview", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message(
+        "Report from thread Worker: Finished.\n\nAll tests pass.",
+        { createdBy: "agent", creationSource: "server", senderThreadId: SENDER_THREAD_ID },
+        "message-report",
+      ),
+      message("Looks good to me", { createdBy: "user", creationSource: "web" }, "message-own"),
+    ]);
+    expect(
+      screen.container.querySelector('[data-user-message-attribution="agent"]'),
+    ).not.toBeNull();
+    const header = screen.button(/^Agent/);
+    expect(header.textContent).toContain("Report from thread Worker: Finished.");
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.text()).not.toContain("All tests pass.");
+    expect(screen.text()).not.toContain("Sent by KCode");
+
+    await click(header);
+    expect(screen.text()).toContain("All tests pass.");
+    expect(screen.text()).not.toContain("Sent by KCode");
+
+    const ownBubble = [...screen.container.querySelectorAll("[data-user-message-bubble]")].find(
+      (bubble) => bubble.textContent?.includes("Looks good to me"),
+    );
+    expect(ownBubble?.closest("[data-user-message-attribution]")).toBeNull();
+  });
+
   it("reveals a find match inside a folded agent message", async () => {
     setup();
     const text = `${"Checked the next file.\n\n".repeat(16)}The migration drops the index.`;

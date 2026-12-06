@@ -8,6 +8,7 @@ import {
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
+  type ThreadId,
 } from "@kcode/contracts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -65,6 +66,7 @@ export function resolveUserMessagePresentation(message: {
   readonly text: string;
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
+  readonly senderThreadId?: ThreadId | undefined;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
@@ -111,7 +113,7 @@ export function resolveUserMessagePresentation(message: {
     attribution:
       message.createdBy !== "agent"
         ? null
-        : message.creationSource === "server"
+        : message.creationSource === "server" && message.senderThreadId === undefined
           ? "kcode"
           : "agent",
     scheduledTaskId: undefined,
