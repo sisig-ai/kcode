@@ -339,6 +339,7 @@ import {
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
+import { suiteAgentChatName } from "./chat/assistantAuthorName";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
@@ -976,6 +977,7 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
+  const assistantAuthorName = suiteAgentChatName(activeThread);
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -3912,6 +3914,7 @@ export default function ChatView(props: ChatViewProps) {
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   presentation={isPanelPresentation ? "panel" : "page"}
+                  assistantAuthorName={assistantAuthorName}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

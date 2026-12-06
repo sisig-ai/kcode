@@ -1,5 +1,10 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@kcode/contracts";
-import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
+import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/models";
+import {
+  isCoordinatorProjectId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@kcode/contracts";
 import { scopedThreadKey } from "@kcode/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CornerDownRightIcon } from "lucide-react";
@@ -126,6 +131,16 @@ export const MaestroThreadFinderRows = memo(function MaestroThreadFinderRows({
 });
 
 /**
+ * The threads a user can hand to Maestro: their own conversations, never an agent chat. Suite
+ * agents belong to their Suite, so a coordinator project's chat stays off this list.
+ */
+export function maestroFinderThreads<T extends Pick<EnvironmentThreadShell, "projectId">>(
+  shells: ReadonlyArray<T>,
+): T[] {
+  return shells.filter((shell) => !isCoordinatorProjectId(shell.projectId));
+}
+
+/**
  * Find a thread, or hand Maestro a steering instruction for one. Both actions
  * stay on the user's side of the fence: opening navigates, steering composes a
  * message into Maestro's own conversation so Maestro does the talking.
@@ -145,7 +160,7 @@ export function MaestroThreadFinder({
 }) {
   const navigate = useNavigate();
   const gt = useGT();
-  const shells = useThreadShells().filter((shell) => shell.projectId !== MAESTRO_PROJECT_ID);
+  const shells = maestroFinderThreads(useThreadShells());
   const [query, setQuery] = useState("");
   const [steeringThreadKey, setSteeringThreadKey] = useState<string | null>(null);
 

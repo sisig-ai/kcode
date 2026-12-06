@@ -1,8 +1,15 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@kcode/contracts";
+import {
+  MAESTRO_PROJECT_ID,
+  ProjectId,
+  SUITES_PROJECT_ID,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@kcode/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { MaestroThreadFinderRows } from "./MaestroThreadFinder";
+import { MaestroThreadFinderRows, maestroFinderThreads } from "./MaestroThreadFinder";
 import type { MaestroThreadFinderRow } from "./maestro.logic";
 
 vi.mock("gt-react", async (importOriginal) => {
@@ -96,5 +103,17 @@ describe("MaestroThreadFinderRows", () => {
 
   it("says there are no threads before a search runs", () => {
     expect(renderRows({ rows: [], query: "" })).toContain("No threads yet.");
+  });
+});
+
+describe("maestroFinderThreads", () => {
+  it("lists the user's threads and keeps every agent chat out", () => {
+    const threads = [
+      { projectId: ProjectId.make("project-web") },
+      { projectId: MAESTRO_PROJECT_ID },
+      { projectId: SUITES_PROJECT_ID },
+    ];
+
+    expect(maestroFinderThreads(threads)).toEqual([{ projectId: ProjectId.make("project-web") }]);
   });
 });

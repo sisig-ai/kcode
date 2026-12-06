@@ -7,6 +7,7 @@ import {
 } from "@kcode/client-runtime/state/models";
 import { threadKey } from "@kcode/client-runtime/state/entities";
 import { isShownUnderParent } from "@kcode/client-runtime/state/threads";
+import { visibleSuites, type ScopedSuite } from "@kcode/client-runtime/state/suites";
 import {
   filterVisibleThreadListThreads,
   type ThreadListSection,
@@ -28,12 +29,13 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import {
+  isCoordinatorProjectId,
   isLiveSubagentShell,
-  MAESTRO_PROJECT_ID,
   type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
+  type SuiteThread,
 } from "@kcode/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@kcode/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
@@ -851,7 +853,7 @@ export function orderItemsByPreferredIds<TItem, TId>(input: {
   return [...ordered, ...remaining];
 }
 
-export function resolveAdjacentThreadId<T>(input: {
+function resolveAdjacentThreadId<T>(input: {
   threadIds: readonly T[];
   currentThreadId: T | null;
   direction: ThreadTraversalDirection;
@@ -1054,6 +1056,133 @@ export function formatRunningDurationLabel(
 }
 
 /**
+ * A Suite lists its own members, so the regular groups leave them out. Member keys carry the
+ * member's own environment, so a member on a linked machine never hides a local thread.
+ */
+export function excludeSuiteMemberThreads<
+  T extends Pick<SidebarThreadSummary, "id" | "environmentId">,
+>(threads: readonly T[], memberKeys: ReadonlySet<string>): readonly T[] {
+  if (memberKeys.size === 0) return threads;
+  return threads.filter(
+    (thread) => !memberKeys.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
+  );
+}
+
+/** The same rule for children: a member nests under its Suite, never under its own parent. */
+export function excludeSuiteMemberNestedThreads<
+  T extends Pick<SidebarThreadSummary, "id" | "environmentId">,
+>(nested: ReadonlyMap<string, T[]>, memberKeys: ReadonlySet<string>): ReadonlyMap<string, T[]> {
+  if (memberKeys.size === 0) return nested;
+  const kept = new Map<string, T[]>();
+  for (const [parentKey, children] of nested) {
+    const shown = children.filter(
+      (child) => !memberKeys.has(scopedThreadKey(scopeThreadRef(child.environmentId, child.id))),
+    );
+    if (shown.length > 0) kept.set(parentKey, shown);
+  }
+  return kept;
+}
+
+/** A Suite row's persisted expansion key. */
+export function sidebarSuiteKey(suite: Pick<ScopedSuite, "environmentId" | "id">): string {
+  return `${suite.environmentId}:${suite.id}`;
+}
+
+/** A member's row key; a member's own environment is why it can differ from its Suite's. */
+export function sidebarSuiteMemberKey(
+  member: Pick<SuiteThread, "environmentId" | "threadId">,
+): string {
+  return scopedThreadKey(scopeThreadRef(member.environmentId, member.threadId));
+}
+
+/**
+ * The Suite rows the sidebar is showing, each with the member rows it would list when expanded.
+ * Search and keyboard navigation both follow what is on screen, archived Suites included only
+ * when the user asks for them.
+ */
+export function sidebarSuiteSections<T extends Pick<SidebarThreadSummary, "id" | "environmentId">>(
+  suites: ReadonlyArray<ScopedSuite>,
+  memberThreadByKey: ReadonlyMap<string, T>,
+  options: { readonly showArchived: boolean; readonly expandedKeys: ReadonlySet<string> },
+): ReadonlyArray<SidebarSuiteTraversalSection> {
+  return visibleSuites(suites, options).map((suite) => ({
+    expanded: options.expandedKeys.has(sidebarSuiteKey(suite)),
+    memberRowKeys: suite.members
+      .map(sidebarSuiteMemberKey)
+      .filter((key) => memberThreadByKey.has(key)),
+  }));
+}
+
+/**
+ * Members of the Suites the sidebar is showing. A Suite keeps its rows on screen whether it is
+ * expanded or not, so search reaches a thread the user can see under it.
+ */
+export function searchableSuiteMemberThreads<
+  T extends Pick<SidebarThreadSummary, "id" | "environmentId">,
+>(
+  suites: ReadonlyArray<ScopedSuite>,
+  memberThreadByKey: ReadonlyMap<string, T>,
+  options: { readonly showArchived: boolean },
+): readonly T[] {
+  const threads: T[] = [];
+  for (const suite of visibleSuites(suites, options)) {
+    for (const member of suite.members) {
+      const thread = memberThreadByKey.get(sidebarSuiteMemberKey(member));
+      if (thread !== undefined) threads.push(thread);
+    }
+  }
+  return threads;
+}
+
+export interface SidebarSuiteTraversalSection {
+  readonly memberRowKeys: ReadonlyArray<string>;
+  readonly expanded: boolean;
+}
+
+/** How many listed rows sit above a collapsed Suite's own row, or null when it holds the row. */
+function rowsAboveCollapsedSuite(input: {
+  readonly currentRowKey: string | null;
+  readonly suiteSections: ReadonlyArray<SidebarSuiteTraversalSection>;
+}): number | null {
+  if (input.currentRowKey === null) return null;
+  let rowsAbove = 0;
+  for (const section of input.suiteSections) {
+    if (!section.expanded && section.memberRowKeys.includes(input.currentRowKey)) {
+      return rowsAbove;
+    }
+    if (section.expanded) rowsAbove += section.memberRowKeys.length;
+  }
+  return null;
+}
+
+/**
+ * Next/Previous over the rows on screen. An expanded Suite's members are rows of their own; a
+ * member of a collapsed Suite stands at its Suite row, so navigation still moves through the list.
+ */
+export function resolveAdjacentVisibleRow(input: {
+  readonly rowKeys: ReadonlyArray<string>;
+  readonly currentRowKey: string | null;
+  readonly direction: ThreadTraversalDirection;
+  readonly suiteSections: ReadonlyArray<SidebarSuiteTraversalSection>;
+}): string | null {
+  const index = input.currentRowKey === null ? -1 : input.rowKeys.indexOf(input.currentRowKey);
+  if (index !== -1) {
+    const target = input.direction === "previous" ? index - 1 : index + 1;
+    return input.rowKeys[target] ?? null;
+  }
+  const boundary = rowsAboveCollapsedSuite(input);
+  if (boundary === null) {
+    return resolveAdjacentThreadId({
+      threadIds: input.rowKeys,
+      currentThreadId: input.currentRowKey,
+      direction: input.direction,
+    });
+  }
+  const target = input.direction === "previous" ? boundary - 1 : boundary;
+  return input.rowKeys[target] ?? null;
+}
+
+/**
  * The live threads another thread started, by that thread's row key, oldest first: its subagents
  * and the tasks a linked environment runs for it. The sidebar lists them under their parent.
  * Maestro's threads are left out, so they never nest.
@@ -1094,7 +1223,7 @@ export function groupSidebarNestedThreads<
           : null;
     if (parentKey === null) continue;
     const parentProjectId = projectByRowKey.get(parentKey);
-    if (parentProjectId === undefined || parentProjectId === MAESTRO_PROJECT_ID) continue;
+    if (parentProjectId === undefined || isCoordinatorProjectId(parentProjectId)) continue;
     const siblings = children.get(parentKey);
     if (siblings) siblings.push(thread);
     else children.set(parentKey, [thread]);

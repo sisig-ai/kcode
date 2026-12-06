@@ -1,0 +1,364 @@
+import { EnvironmentId, SuiteId, ThreadId } from "@kcode/contracts";
+import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import { RegistryContext } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+
+const environmentId = EnvironmentId.make("environment-suites");
+const suiteId = SuiteId.make("suite-beta");
+const COORDINATOR_THREAD_ID = "suite-coordinator";
+
+const state = vi.hoisted(() => ({
+  suite: null as unknown,
+  received: true,
+  unreachable: false,
+  itemCount: 4,
+  updateSuite: vi.fn(),
+  removeSuiteThread: vi.fn(),
+  readSuiteArtifact: vi.fn(),
+  writeSuiteArtifact: vi.fn(),
+  deleteSuiteArtifact: vi.fn(),
+  listSuiteMemories: vi.fn(),
+  forgetSuiteMemory: vi.fn(),
+}));
+
+vi.mock(import("../../state/suites"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const command = () => ({ permissionAtom: () => allowed });
+  return {
+    useSuite: (() => state.suite) as never,
+    useSuites: (() => (state.suite === null ? [] : [state.suite])) as never,
+    useSuiteSnapshotReceived: (() => state.received) as never,
+    useSuiteEnvironmentUnreachable: (() => state.unreachable) as never,
+    suiteCommands: {
+      createSuite: command(),
+      updateSuite: command(),
+      removeSuiteThread: command(),
+      readSuiteArtifact: command(),
+      writeSuiteArtifact: command(),
+      deleteSuiteArtifact: command(),
+      listSuiteMemories: command(),
+      forgetSuiteMemory: command(),
+    } as never,
+  };
+});
+
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const { suiteCommands } = await import("../../state/suites");
+  const byCommand = new Map<unknown, unknown>([
+    [suiteCommands.updateSuite, state.updateSuite],
+    [suiteCommands.removeSuiteThread, state.removeSuiteThread],
+    [suiteCommands.readSuiteArtifact, state.readSuiteArtifact],
+    [suiteCommands.writeSuiteArtifact, state.writeSuiteArtifact],
+    [suiteCommands.deleteSuiteArtifact, state.deleteSuiteArtifact],
+    [suiteCommands.listSuiteMemories, state.listSuiteMemories],
+    [suiteCommands.forgetSuiteMemory, state.forgetSuiteMemory],
+  ]);
+  return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
+});
+
+// The Suite agent's own chat and the sidebar's status indicators have their own tests.
+vi.mock(import("../ChatView"), () => ({
+  default: (() => <div data-testid="suite-chat">Suite chat</div>) as never,
+}));
+vi.mock(import("../ThreadStatusIndicators"), () => ({
+  ThreadRowLeadingStatus: (() => null) as never,
+}));
+vi.mock(import("../ChatMarkdown"), () => ({
+  default: (({ text }: { readonly text: string }) => (
+    <div data-testid="artifact-markdown">{text}</div>
+  )) as never,
+}));
+vi.mock(import("../../state/entities"), () => ({
+  useQuietThreadShell: ((ref: { readonly threadId: string } | null) =>
+    ref !== null && String(ref.threadId) === "suite-coordinator"
+      ? { id: ref.threadId, title: "Suite agent", itemCount: state.itemCount, latestRun: null }
+      : null) as never,
+}));
+
+import { SuiteView } from "./SuiteView";
+
+const ARTIFACTS = [
+  {
+    name: "plan.md",
+    revision: 4,
+    updatedAt: "2026-02-01T00:00:00.000Z",
+    updatedByThreadId: null,
+    size: 18,
+  },
+  {
+    name: "notes.md",
+    revision: 1,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    updatedByThreadId: null,
+    size: 6,
+  },
+];
+
+const MEMORIES = [
+  {
+    key: "workspace",
+    text: "Everything happens in the monorepo worktree.",
+    kind: "fact" as const,
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  },
+];
+
+function makeSuite(overrides: Partial<ScopedSuite> = {}): ScopedSuite {
+  return {
+    id: suiteId,
+    title: "Ship the beta",
+    goal: "Ship the Suites beta to the desktop app",
+    coordinatorThreadId: ThreadId.make(COORDINATOR_THREAD_ID),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: null,
+    members: [
+      {
+        environmentId,
+        threadId: ThreadId.make("worker-thread"),
+        title: "Worker thread",
+        source: "launched",
+        addedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+    artifacts: ARTIFACTS,
+    memoryCount: 1,
+    environmentId,
+    ...overrides,
+  };
+}
+
+function artifact(name: string, content: string) {
+  const summary = ARTIFACTS.find((entry) => entry.name === name) ?? ARTIFACTS[0]!;
+  return { ...summary, name, content };
+}
+
+function failure(error: unknown) {
+  return { _tag: "Failure" as const, cause: Cause.fail(error) };
+}
+
+function reset(
+  overrides: Partial<ScopedSuite> = {},
+  options: {
+    readonly missing?: boolean;
+    readonly received?: boolean;
+    readonly unreachable?: boolean;
+  } = {},
+) {
+  vi.clearAllMocks();
+  state.suite = options.missing ? null : makeSuite(overrides);
+  state.received = options.received ?? true;
+  state.unreachable = options.unreachable ?? false;
+  state.itemCount = 4;
+  state.updateSuite.mockImplementation(async ({ input }) =>
+    AsyncResult.success({ ...makeSuite(), ...input }),
+  );
+  state.removeSuiteThread.mockResolvedValue(AsyncResult.success(makeSuite()));
+  state.readSuiteArtifact.mockImplementation(async ({ input }: { input: { name: string } }) =>
+    AsyncResult.success(artifact(input.name, "Step one\n\nDo the thing.")),
+  );
+  state.writeSuiteArtifact.mockImplementation(
+    async ({ input }: { input: { name: string; content: string; expectedRevision?: number } }) =>
+      AsyncResult.success({
+        ...artifact(input.name, input.content),
+        revision: (input.expectedRevision ?? 0) + 1,
+      }),
+  );
+  state.deleteSuiteArtifact.mockResolvedValue(AsyncResult.success({ removed: true }));
+  state.listSuiteMemories.mockResolvedValue(AsyncResult.success({ entries: MEMORIES }));
+  state.forgetSuiteMemory.mockResolvedValue(AsyncResult.success({ removed: true, total: 0 }));
+}
+
+async function mountSuite(
+  overrides: Partial<ScopedSuite> = {},
+  options: {
+    readonly missing?: boolean;
+    readonly received?: boolean;
+    readonly unreachable?: boolean;
+  } = {},
+) {
+  reset(overrides, options);
+  const container = document.createElement("div");
+  container.style.width = "1400px";
+  container.style.height = "900px";
+  const screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteView environmentId={environmentId} suiteId={suiteId} />
+    </RegistryContext.Provider>,
+    { container },
+  );
+  return screen;
+}
+
+it("says a Suite does not exist on an environment this client cannot reach", async () => {
+  await using screen = await mountSuite({}, { missing: true, received: false, unreachable: true });
+
+  await expect.element(screen.getByText("This Suite does not exist.")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Back to chats" })).toBeVisible();
+  expect(screen.container.querySelector("[aria-busy]")).toBeNull();
+});
+
+it("keeps the loading skeleton while a reachable environment has not answered yet", async () => {
+  await using screen = await mountSuite({}, { missing: true, received: false, unreachable: false });
+
+  expect(screen.container.querySelector("[aria-busy]")).not.toBeNull();
+  expect(screen.container.textContent).not.toContain("This Suite does not exist.");
+});
+
+it("shows the Suite title, goal, and tab counts", async () => {
+  await using screen = await mountSuite();
+
+  await expect.element(screen.getByText("Ship the beta")).toBeVisible();
+  await expect.element(screen.getByText("Ship the Suites beta to the desktop app")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Artifacts/ }).element().textContent).toContain("2");
+  expect(screen.getByRole("button", { name: /Memories/ }).element().textContent).toContain("1");
+  expect(screen.getByRole("button", { name: /Threads/ }).element().textContent).toContain("1");
+  // The tab strip sits in the header, clear of the floating Maestro button over the panel.
+  expect(
+    screen.container
+      .querySelector("header")!
+      .contains(screen.getByRole("button", { name: /Threads/ }).element()),
+  ).toBe(true);
+  await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
+});
+
+it("opens an artifact, renders it, and saves an edit at the loaded revision", async () => {
+  await using screen = await mountSuite();
+
+  await userEvent.click(screen.getByRole("button", { name: /plan\.md/ }));
+  expect(state.readSuiteArtifact).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, name: "plan.md" },
+  });
+  await expect.element(screen.getByTestId("artifact-markdown")).toBeVisible();
+  expect(screen.getByTestId("artifact-markdown").element().textContent).toContain("Step one");
+
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const editor = screen.getByRole("textbox", { name: "Artifact content" });
+  await userEvent.clear(editor);
+  await userEvent.fill(editor, "Step two");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(state.writeSuiteArtifact).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, name: "plan.md", content: "Step two", expectedRevision: 4 },
+  });
+});
+
+it("shows a conflict message inline with a reload action", async () => {
+  await using screen = await mountSuite();
+
+  await userEvent.click(screen.getByRole("button", { name: /plan\.md/ }));
+  await expect.element(screen.getByTestId("artifact-markdown")).toBeVisible();
+  expect(screen.getByTestId("artifact-markdown").element().textContent).toContain("Step one");
+
+  state.writeSuiteArtifact.mockResolvedValueOnce(
+    failure(new Error("This artifact changed. Reload to see the new version.")),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await expect
+    .element(screen.getByText("This artifact changed. Reload to see the new version."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Reload" })).toBeVisible();
+});
+
+it("deletes an artifact after confirmation", async () => {
+  await using screen = await mountSuite();
+
+  await userEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
+  await expect.element(screen.getByTestId("artifact-markdown")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Delete artifact" }));
+  await expect.element(screen.getByText("Delete artifact?")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+  expect(state.deleteSuiteArtifact).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, name: "notes.md" },
+  });
+});
+
+it("lists memories and forgets one", async () => {
+  await using screen = await mountSuite();
+
+  await userEvent.click(screen.getByRole("button", { name: /Memories/ }));
+  expect(state.listSuiteMemories).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId },
+  });
+  await expect
+    .element(screen.getByText("Everything happens in the monorepo worktree."))
+    .toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Forget workspace" }));
+  expect(state.forgetSuiteMemory).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, key: "workspace" },
+  });
+});
+
+it("lists member threads with their source and removes one", async () => {
+  await using screen = await mountSuite({
+    members: [
+      {
+        environmentId,
+        threadId: ThreadId.make("worker-thread"),
+        title: "Worker thread",
+        source: "launched",
+        addedAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        environmentId: EnvironmentId.make("linked-machine"),
+        threadId: ThreadId.make("outside-thread"),
+        title: "Outside thread",
+        source: "adopted",
+        addedAt: "2026-01-03T00:00:00.000Z",
+      },
+    ],
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: /Threads/ }));
+  await expect.element(screen.getByText("Worker thread")).toBeVisible();
+  await expect.element(screen.getByText("Launched")).toBeVisible();
+  await expect.element(screen.getByText("Outside thread")).toBeVisible();
+  await expect.element(screen.getByText("Adopted")).toBeVisible();
+  await expect.element(screen.getByText("Linked machine")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove from suite" }).first());
+  expect(state.removeSuiteThread).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, environmentId, threadId: ThreadId.make("worker-thread") },
+  });
+});
+
+it("archives the Suite from the header menu", async () => {
+  await using screen = await mountSuite();
+
+  await userEvent.click(screen.getByRole("button", { name: "Suite actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Archive suite" }));
+
+  expect(state.updateSuite).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, archived: true },
+  });
+});
+
+it("marks an archived Suite and offers to unarchive it", async () => {
+  await using screen = await mountSuite({ archivedAt: "2026-02-01T00:00:00.000Z" });
+
+  await expect.element(screen.getByText("Archived")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Suite actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Unarchive suite" }));
+
+  expect(state.updateSuite).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, archived: false },
+  });
+});

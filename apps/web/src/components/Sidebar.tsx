@@ -172,6 +172,8 @@ import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
+import { useSuites } from "../state/suites";
+import { suiteMemberThreadKeys } from "@kcode/client-runtime/state/suites";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -205,6 +207,8 @@ import {
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
+  excludeSuiteMemberNestedThreads,
+  excludeSuiteMemberThreads,
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
   isSidebarNestedLinkClick,
@@ -212,16 +216,18 @@ import {
   orderItemsByPreferredIds,
   planSidebarThreadDrop,
   reduceSidebarProjectScopeMenuState,
-  resolveAdjacentThreadId,
+  resolveAdjacentVisibleRow,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
+  searchableSuiteMemberThreads,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarThreadKeyAtY,
+  sidebarSuiteSections as suiteTraversalSections,
   sortInboxThreadsByReturn,
   useSnoozeWakeClock,
   threadShortcutContext,
@@ -303,6 +309,14 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import {
+  NO_EXPANDED_SUITES,
+  SIDEBAR_SUITES_EXPANDED_KEY,
+  SUITES_EXPANDED_SCHEMA,
+  SidebarSuitesSection,
+} from "./sidebar/SidebarSuitesSection";
+import { NewSuiteDialog } from "./suites/NewSuiteDialog";
+import { setNewSuiteDialogOpen, useNewSuiteDialogOpen } from "./suites/newSuiteDialogState";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -362,6 +376,7 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
+const EMPTY_THREADS_BY_KEY: ReadonlyMap<string, EnvironmentThreadShell> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
@@ -1163,7 +1178,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
-  const threads = useQuietThreadShells();
+  const allThreads = useQuietThreadShells();
+  const suites = useSuites();
+  const suiteMemberKeys = suiteMemberThreadKeys(suites);
+  // Suite members live under their Suite in this list and nowhere else in it.
+  const threads = excludeSuiteMemberThreads(allThreads, suiteMemberKeys);
+  // Members are hidden from the regular groups, so an expanded Suite reads its rows from here.
+  const memberThreadByKey =
+    suites.length === 0
+      ? EMPTY_THREADS_BY_KEY
+      : new Map(allThreads.map((thread) => [threadShellKey(thread), thread] as const));
+  const showArchivedSuites = useClientSettings((settings) => settings.showArchivedSuites);
+  const [expandedSuiteKeys, setExpandedSuiteKeys] = useLocalStorage(
+    SIDEBAR_SUITES_EXPANDED_KEY,
+    NO_EXPANDED_SUITES,
+    SUITES_EXPANDED_SCHEMA,
+  );
+  const toggleSuiteExpanded = (key: string) =>
+    setExpandedSuiteKeys((current) =>
+      current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key],
+    );
+  const showNewSuiteDialog = useNewSuiteDialogOpen();
+  const newSuiteEnvironmentId =
+    newThreadContext.defaultProjectRef?.environmentId ??
+    primaryEnvironmentId ??
+    connectedEnvironmentIds[0] ??
+    null;
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1454,7 +1494,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
   const searchCandidates = isSearchingThreads
-    ? filterSearchableThreads(searchableThreads)
+    ? [
+        ...filterSearchableThreads(searchableThreads),
+        ...searchableSuiteMemberThreads(suites, memberThreadByKey, {
+          showArchived: showArchivedSuites,
+        }),
+      ]
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
     const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -1567,6 +1612,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const listedDraftIds = isSearchingThreads ? EMPTY_DRAFT_IDS : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   const orderedRowKeys = [...draftIdByRowKey.keys(), ...orderedThreadKeys];
+  // Suites render above the drafts and lists, so their expanded members come first on screen.
+  const traversalSuites = suiteTraversalSections(suites, memberThreadByKey, {
+    showArchived: showArchivedSuites,
+    expandedKeys: new Set(expandedSuiteKeys),
+  });
+  const traversalRowKeys = [
+    ...traversalSuites.filter((suite) => suite.expanded).flatMap((suite) => suite.memberRowKeys),
+    ...orderedRowKeys,
+  ];
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
@@ -1745,7 +1799,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread(threadRef);
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
-  const nestedThreadsByParent = groupSidebarNestedThreads(threads, delegatedUnderParent);
+  // Grouped from every thread so a Suite member's own subagents still nest under it.
+  const allNestedThreadsByParent = groupSidebarNestedThreads(allThreads, delegatedUnderParent);
+  const nestedThreadsByParent = excludeSuiteMemberNestedThreads(
+    allNestedThreadsByParent,
+    suiteMemberKeys,
+  );
   const [collapsedNestedParentKeys, setCollapsedNestedParentKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -2154,6 +2213,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  // A scope can hide every active thread; say so even when its project still has settled ones.
+  const showSidebarEmptyState =
+    !hasProjectFolders &&
+    visibleDraftSessionCount === 0 &&
+    pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
+      0 &&
+    (settledCount === 0 || scopedProjectGroups.length > 0);
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -3194,7 +3260,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const navigateToRowKey = (targetRowKey: string | null) => {
         if (!targetRowKey) return false;
         const targetDraftId = draftIdByRowKey.get(targetRowKey);
-        const targetThread = threadByKey.get(targetRowKey);
+        const targetThread = threadByKey.get(targetRowKey) ?? memberThreadByKey.get(targetRowKey);
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
@@ -3211,10 +3277,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (blockConfirmationShortcut(event)) return;
       if (traversalDirection !== null) {
         navigateToRowKey(
-          resolveAdjacentThreadId({
-            threadIds: orderedRowKeys,
-            currentThreadId: routeRowKey,
+          resolveAdjacentVisibleRow({
+            rowKeys: traversalRowKeys,
+            currentRowKey: routeRowKey,
             direction: traversalDirection,
+            suiteSections: traversalSuites,
           }),
         );
         return;
@@ -3233,12 +3300,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }, [
     draftIdByRowKey,
     keybindings,
+    memberThreadByKey,
     navigateToDraft,
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
     threadByKey,
+    traversalRowKeys,
+    traversalSuites,
   ]);
 
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
@@ -3653,55 +3723,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </p>
             )
           ) : null}
-          {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {!isSearchingThreads &&
-          !hasProjectFolders &&
-          visibleDraftSessionCount === 0 &&
-          pinnedThreads.length +
-            activeThreads.length +
-            workingThreads.length +
-            snoozedThreads.length ===
-            0 &&
-          (settledCount === 0 || scopedProjectGroups.length > 0) ? (
-            <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
-                <>
-                  <span>
-                    <T>No projects yet</T>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={openAddProjectCommandPalette}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <PlusIcon className="-mx-0.5 size-3" />
-                    <T>Add project</T>
-                  </button>
-                </>
-              ) : scopedProjectGroups.length > 0 ? (
-                <>
-                  <span>
-                    {settledCount > 0
-                      ? scopedProjectGroups.length > 1
-                        ? gt`No active threads in these projects`
-                        : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
-                      : scopedProjectGroups.length > 1
-                        ? gt`No threads in these projects yet`
-                        : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setProjectScopeKeys([])}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <T>Show all projects</T>
-                  </button>
-                </>
-              ) : (
-                <T>No threads yet</T>
-              )}
-            </div>
-          ) : null}
           {!isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}
@@ -3735,6 +3756,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
                       nestedDepth = 0,
+                      options: {
+                        // A Suite member is nested but keeps the thread menu it has elsewhere.
+                        readonly threadContextMenu?: boolean;
+                        // A Suite member's children include threads the regular groups hide.
+                        readonly nested?: ReadonlyMap<string, EnvironmentThreadShell[]>;
+                      } = {},
                     ): ReactNode => {
                       const isNested = nestedDepth > 0;
                       const threadKey = scopedThreadKey(
@@ -3754,7 +3781,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : ("slim" as const);
                       const supportsListActions =
                         !isNested && serverConfigs.has(thread.environmentId);
-                      const nestedChildren = nestedThreadsByParent.get(threadKey) ?? EMPTY_THREADS;
+                      const nestedChildren =
+                        (options.nested ?? nestedThreadsByParent).get(threadKey) ?? EMPTY_THREADS;
                       const nestedCollapsed = collapsedNestedParentKeys.has(threadKey);
                       const rowProps = {
                         thread,
@@ -3836,9 +3864,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onCancelRename: cancelThreadRename,
                         isRenaming: renamingThreadKey === threadKey,
                         renamingTitle: renamingThreadKey === threadKey ? renamingTitle : "",
-                        onContextMenu: isNested
-                          ? ignoreNestedThreadContextMenu
-                          : handleThreadContextMenu,
+                        onContextMenu:
+                          isNested && options.threadContextMenu !== true
+                            ? ignoreNestedThreadContextMenu
+                            : handleThreadContextMenu,
                         onSettle: attemptSettleStable,
                         onActionSweepStart: startActionSweep,
                         onUnsettle: attemptUnsettle,
@@ -3885,6 +3914,67 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                     const items: ReactNode[] = [
+                      <SidebarSuitesSection
+                        key="suites-section"
+                        environmentId={newSuiteEnvironmentId}
+                        suites={suites}
+                        expandedSuiteKeys={expandedSuiteKeys}
+                        onToggleSuite={toggleSuiteExpanded}
+                        openThreadKey={routeThreadKey}
+                        memberThreadByKey={memberThreadByKey}
+                        renderMemberThread={(thread) =>
+                          renderThreadRow(thread, "active", undefined, 1, {
+                            threadContextMenu: true,
+                            nested: allNestedThreadsByParent,
+                          })
+                        }
+                      />,
+                    ];
+                    if (showSidebarEmptyState) {
+                      items.push(
+                        <li key="sidebar-empty-state" className="list-none">
+                          <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+                            {projects.length === 0 ? (
+                              <>
+                                <span>
+                                  <T>No projects yet</T>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={openAddProjectCommandPalette}
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                                >
+                                  <PlusIcon className="-mx-0.5 size-3" />
+                                  <T>Add project</T>
+                                </button>
+                              </>
+                            ) : scopedProjectGroups.length > 0 ? (
+                              <>
+                                <span>
+                                  {settledCount > 0
+                                    ? scopedProjectGroups.length > 1
+                                      ? gt`No active threads in these projects`
+                                      : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
+                                    : scopedProjectGroups.length > 1
+                                      ? gt`No threads in these projects yet`
+                                      : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setProjectScopeKeys([])}
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                                >
+                                  <T>Show all projects</T>
+                                </button>
+                              </>
+                            ) : (
+                              <T>No threads yet</T>
+                            )}
+                          </div>
+                        </li>,
+                      );
+                    }
+                    items.push(
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
@@ -3899,7 +3989,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onNavigateToDraft={navigateToDraft}
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
-                    ];
+                    );
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
@@ -4114,6 +4204,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      <NewSuiteDialog
+        open={showNewSuiteDialog}
+        environmentId={newSuiteEnvironmentId}
+        onOpenChange={setNewSuiteDialogOpen}
+      />
       <SidebarChromeFooter />
     </SidebarFolderDrop>
   );

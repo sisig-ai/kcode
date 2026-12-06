@@ -703,6 +703,23 @@ const KCODE_TOOL_SENTENCES: ReadonlyMap<string, KCodeToolSentence> = new Map<
     },
   ],
   [
+    "Message\nMessaging\nMessaged\nthe Suite agent",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Messaging the Suite agent",
+            completed: "Messaged the Suite agent",
+            failed: "Failed to message the Suite agent",
+            declined: "Declined to message the Suite agent",
+            stopped: "Stopped messaging the Suite agent",
+            other: "Messaging the Suite agent",
+          },
+        )}`,
+    },
+  ],
+  [
     "Wait\nWaiting\nWaited\nfor a KCode thread",
     {
       detail: ({ status }: { status: string }) =>

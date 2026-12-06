@@ -1,4 +1,10 @@
-import { EnvironmentId, MAESTRO_PROJECT_ID, ProjectId, type ServerConfig } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  MAESTRO_PROJECT_ID,
+  ProjectId,
+  type ServerConfig,
+  SUITES_PROJECT_ID,
+} from "@kcode/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -79,6 +85,37 @@ describe("Maestro project exclusion", () => {
       expect(
         registry.get(projects.projectAtom({ environmentId, projectId: MAESTRO_PROJECT_ID })),
       ).toMatchObject({ id: MAESTRO_PROJECT_ID, title: "Maestro" });
+    } finally {
+      registry.dispose();
+    }
+  });
+});
+
+describe("Suites project exclusion", () => {
+  it("keeps the Suites project out of project lists while point reads still resolve it", () => {
+    const { registry, projects, snapshotAtom } = makeHarness();
+    try {
+      const source = registry.get(snapshotAtom(environmentId));
+      const suitesProject = {
+        ...v2Project,
+        id: SUITES_PROJECT_ID,
+        title: "Suites",
+        workspaceRoot: "/workspace/suites",
+      };
+      registry.set(snapshotAtom(environmentId), {
+        ...source,
+        projects: [...source.projects, suitesProject],
+      });
+
+      expect(
+        registry.get(projects.projectRefsAtom).some((ref) => ref.projectId === SUITES_PROJECT_ID),
+      ).toBe(false);
+      expect(
+        registry.get(projects.projectsAtom).some((project) => project.id === SUITES_PROJECT_ID),
+      ).toBe(false);
+      expect(
+        registry.get(projects.projectAtom({ environmentId, projectId: SUITES_PROJECT_ID })),
+      ).toMatchObject({ id: SUITES_PROJECT_ID, title: "Suites" });
     } finally {
       registry.dispose();
     }

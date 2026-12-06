@@ -1,0 +1,416 @@
+import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
+import { scopeProjectRef, scopeThreadRef } from "@kcode/client-runtime/environment";
+import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import type { ScopedThreadRef } from "@kcode/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  SuiteId,
+  ThreadId,
+} from "@kcode/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render, type Screen } from "../../test/render";
+import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { makeThreadFixture } from "../test-fixtures";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useNowMinute } from "../hooks/useNowMinute";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import {
+  readEnvironmentServerConfigLoaded,
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigs,
+} from "../state/entities";
+import { __setSuitesForTests } from "../state/suites";
+import { setNewSuiteDialogOpen } from "./suites/newSuiteDialogState";
+import { useThreadRunningTerminalIds } from "../state/terminalSessions";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import type { Project } from "../types";
+import Sidebar from "./Sidebar";
+import { SIDEBAR_SUITES_EXPANDED_KEY } from "./sidebar/SidebarSuitesSection";
+import { SidebarProvider } from "./ui/sidebar";
+
+vi.mock("../state/entities", { spy: true });
+vi.mock("../state/environments", { spy: true });
+vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useNowMinute", { spy: true });
+vi.mock("../hooks/useNowSecond", { spy: true });
+vi.mock("../hooks/useThreadRouteTarget", { spy: true });
+vi.mock("../state/session", { spy: true });
+vi.mock("../state/use-orchestration-command", { spy: true });
+vi.mock("../localApi", { spy: true });
+vi.mock("../state/terminalSessions", { spy: true });
+// The harness has no environment session, so the Suite commands grant their own scopes here.
+vi.mock(import("../state/suites"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const allowed = Atom.make(true);
+  return {
+    ...actual,
+    suiteCommands: {
+      ...actual.suiteCommands,
+      createSuite: { ...actual.suiteCommands.createSuite, permissionAtom: () => allowed },
+      updateSuite: { ...actual.suiteCommands.updateSuite, permissionAtom: () => allowed },
+    },
+  };
+});
+vi.mock(import("../state/server"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = await import("@kcode/shared/keybindings");
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+1", command: "thread.jump.1" },
+    { key: "mod+2", command: "thread.jump.2" },
+    { key: "mod+shift+[", command: "thread.previous" },
+    { key: "mod+shift+]", command: "thread.next" },
+  ]);
+  return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
+});
+vi.mock("../commandPaletteBus", () => ({
+  openCommandPalette: vi.fn(),
+  isCommandPaletteOpen: () => false,
+}));
+vi.mock("./sidebar/SidebarChrome", () => ({
+  SidebarChromeHeader: () => null,
+  SidebarChromeFooter: () => null,
+}));
+
+const localEnvironmentId = EnvironmentId.make("local");
+
+function project(id: string): Project {
+  return {
+    id: ProjectId.make(id),
+    environmentId: localEnvironmentId,
+    title: id,
+    workspaceRoot: `/projects/${id}`,
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    scripts: [],
+  };
+}
+
+function scopedSuite(input: {
+  readonly id: string;
+  readonly title: string;
+  readonly archivedAt: string | null;
+  readonly memberThreadIds: ReadonlyArray<string>;
+}): ScopedSuite {
+  return {
+    id: SuiteId.make(input.id),
+    title: input.title,
+    goal: "Get it done",
+    coordinatorThreadId: ThreadId.make(`coordinator-${input.id}`),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: input.archivedAt,
+    members: input.memberThreadIds.map((threadId) => ({
+      environmentId: localEnvironmentId,
+      threadId: ThreadId.make(threadId),
+      title: `Member ${threadId}`,
+      source: "launched",
+      addedAt: "2026-01-02T00:00:00.000Z",
+    })),
+    artifacts: [],
+    memoryCount: 0,
+    environmentId: localEnvironmentId,
+  };
+}
+
+const threadItem = (screen: Screen, id: string) =>
+  screen.container.querySelector<HTMLElement>(`[data-thread-item$="${id}"]`);
+
+const suiteRowOf = (screen: Screen, title: string) =>
+  screen
+    .getByText(title, { exact: true })
+    .element()
+    .closest<HTMLElement>("[data-testid=sidebar-suite-row]");
+
+async function withSidebar(
+  testBody: (screen: Screen) => Promise<void>,
+  path = "/",
+  options: { readonly routeThreadRef?: ScopedThreadRef } = {},
+): Promise<void> {
+  using stack = new DisposableStack();
+  const web = project("web");
+  const suites = [
+    scopedSuite({
+      id: "suite-active",
+      title: "Ship billing",
+      archivedAt: null,
+      memberThreadIds: ["thread-member-active"],
+    }),
+    scopedSuite({
+      id: "suite-archived",
+      title: "Old research",
+      archivedAt: "2026-02-01T00:00:00.000Z",
+      memberThreadIds: ["thread-member-archived"],
+    }),
+  ];
+  const threads = [
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-member-active"),
+      title: "Active member thread",
+    }),
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-member-archived"),
+      title: "Archived member thread",
+    }),
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-ordinary"),
+      title: "Ordinary thread",
+    }),
+  ];
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  // The New Suite dialog outlives a render, and a modal hides the sidebar from role queries.
+  stack.defer(() => setNewSuiteDialogOpen(false));
+  setNewSuiteDialogOpen(false);
+  // Expansion is persisted, so one test's chevron must not decide the next one's rows.
+  const previousExpandedSuites = localStorage.getItem(SIDEBAR_SUITES_EXPANDED_KEY);
+  stack.defer(() =>
+    previousExpandedSuites === null
+      ? localStorage.removeItem(SIDEBAR_SUITES_EXPANDED_KEY)
+      : localStorage.setItem(SIDEBAR_SUITES_EXPANDED_KEY, previousExpandedSuites),
+  );
+  localStorage.removeItem(SIDEBAR_SUITES_EXPANDED_KEY);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, showArchivedSuites: false });
+  stack.defer(() => __setSuitesForTests(null));
+  __setSuitesForTests(suites);
+  vi.mocked(useProjects).mockReturnValue([web]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [
+        localEnvironmentId,
+        { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+      ],
+    ]),
+  );
+  vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+  vi.mocked(useOrchestrationCommand).mockReturnValue(vi.fn());
+  const routeThreadRef = options.routeThreadRef ?? null;
+  vi.mocked(useThreadRouteTarget).mockReturnValue(
+    routeThreadRef === null ? null : { kind: "server", threadRef: routeThreadRef },
+  );
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: scopeProjectRef(web.environmentId, web.id),
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn().mockResolvedValue(null),
+    routeDraftId: null,
+    routeThreadRef,
+  });
+  vi.mocked(useThreadRunningTerminalIds).mockReturnValue([]);
+  stack.defer(() => {
+    for (const mocked of [
+      useProjects,
+      useQuietThreadShells,
+      useNowMinute,
+      useServerConfigs,
+      readEnvironmentServerConfigLoaded,
+      useOrchestrationCommand,
+      useThreadRouteTarget,
+      useHandleNewThread,
+      useThreadRunningTerminalIds,
+    ]) {
+      vi.mocked(mocked).mockReset();
+    }
+  });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    </AppAtomRegistryProvider>,
+    { router: path },
+  );
+  await testBody(screen);
+}
+
+describe("sidebar Suites section", () => {
+  it("lists the section first and keeps a Suite's member out until it is expanded", async () => {
+    await withSidebar(async (screen) => {
+      const header = screen.container.querySelector<HTMLElement>(
+        '[data-testid="sidebar-suites-header"]',
+      )!;
+      const ordinary = threadItem(screen, "thread-ordinary")!;
+      const settledHeader = screen.container.querySelector<HTMLElement>(
+        '[data-testid="sidebar-settled-header"]',
+      )!;
+      expect(
+        header.compareDocumentPosition(ordinary) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        header.compareDocumentPosition(settledHeader) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      // A Suite row carries its title and nothing else.
+      expect(suiteRowOf(screen, "Ship billing")?.textContent).toBe("Ship billing");
+      expect(threadItem(screen, "thread-member-active")).toBeNull();
+      await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
+    });
+  });
+
+  it("reveals a member under its Suite when the chevron is clicked", async () => {
+    await withSidebar(async (screen) => {
+      const suiteRow = suiteRowOf(screen, "Ship billing")!;
+
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+      const member = threadItem(screen, "thread-member-active");
+      expect(member).not.toBeNull();
+      expect(suiteRow.nextElementSibling).toBe(member);
+      expect(member!.querySelector('[data-testid="sidebar-row-nested"]')).not.toBeNull();
+      expect(
+        screen.container.querySelectorAll('[data-thread-item$="thread-member-active"]'),
+      ).toHaveLength(1);
+      await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
+
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+      expect(threadItem(screen, "thread-member-active")).toBeNull();
+    });
+  });
+
+  it("shows an archived Suite and its member only while archived Suites are shown", async () => {
+    await withSidebar(async (screen) => {
+      expect(screen.container.textContent).not.toContain("Old research");
+
+      await userEvent.click(screen.getByRole("button", { name: "Suite options" }));
+      await expect.element(page.getByText("Show archived suites", { exact: true })).toBeVisible();
+      await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show archived suites" }));
+
+      expect(suiteRowOf(screen, "Old research")?.textContent).toContain("Archived");
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Old research" }));
+      expect(threadItem(screen, "thread-member-archived")).not.toBeNull();
+    });
+  });
+
+  it("opens the New Suite dialog from the header", async () => {
+    await withSidebar(async (screen) => {
+      await userEvent.click(screen.getByRole("button", { name: "New Suite" }));
+
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await expect.element(page.getByText("Create a Suite", { exact: true })).toBeVisible();
+    });
+  });
+
+  it("marks an expanded Suite's open member and not the Suite row", async () => {
+    const memberRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-member-active"));
+    await withSidebar(
+      async (screen) => {
+        await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+        const member = threadItem(screen, "thread-member-active")!;
+        expect(member.querySelector('[data-sidebar-row][aria-current="page"]')).not.toBeNull();
+        expect(
+          suiteRowOf(screen, "Ship billing")!.querySelector('[aria-current="page"]'),
+        ).toBeNull();
+      },
+      "/local/thread-member-active",
+      { routeThreadRef: memberRef },
+    );
+  });
+
+  it("marks a collapsed Suite row current while one of its members is open", async () => {
+    const memberRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-member-active"));
+    await withSidebar(
+      async (screen) => {
+        const suiteRow = suiteRowOf(screen, "Ship billing")!;
+        expect(suiteRow.firstElementChild?.className).toContain("bg-sidebar-row-active");
+        expect(suiteRow.firstElementChild?.querySelector('[aria-current="page"]')).not.toBeNull();
+        // The member stays hidden: the row says where the open thread lives, nothing expands.
+        expect(threadItem(screen, "thread-member-active")).toBeNull();
+      },
+      "/local/thread-member-active",
+      { routeThreadRef: memberRef },
+    );
+  });
+
+  it("moves to the thread below a collapsed Suite's open member", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const memberRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-member-active"));
+    await withSidebar(
+      async (screen) => {
+        await userEvent.keyboard("{Control>}{Shift>}{BracketRight}{/Shift}{/Control}");
+        await vi.waitFor(() =>
+          expect(screen.router!.state.location.pathname).toBe("/local/thread-ordinary"),
+        );
+      },
+      "/local/thread-member-active",
+      { routeThreadRef: memberRef },
+    );
+  });
+
+  it("reaches an expanded Suite's member from the thread below it", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const memberRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-member-active"));
+    const ordinaryRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-ordinary"));
+    await withSidebar(
+      async (screen) => {
+        await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+        await userEvent.keyboard("{Control>}{Shift>}{BracketLeft}{/Shift}{/Control}");
+        await vi.waitFor(() =>
+          expect(screen.router!.state.location.pathname).toBe("/local/thread-member-active"),
+        );
+      },
+      "/local/thread-ordinary",
+      { routeThreadRef: ordinaryRef },
+    );
+    expect(memberRef.threadId).toBe("thread-member-active");
+  });
+
+  it("finds a Suite's member thread in search", async () => {
+    await withSidebar(async (screen) => {
+      const search = screen.getByRole("combobox", { name: "Search threads" });
+      await userEvent.fill(search, "Active member");
+      const results = screen.getByRole("listbox", { name: "Thread search results" });
+
+      await expect.element(results.getByRole("option")).toHaveLength(1);
+      await expect
+        .element(results.getByRole("option", { name: /Active member thread/ }))
+        .toBeVisible();
+    });
+  });
+
+  it("finds an archived Suite's member only while archived Suites are shown", async () => {
+    await withSidebar(async (screen) => {
+      const search = screen.getByRole("combobox", { name: "Search threads" });
+      await userEvent.fill(search, "Archived member");
+      await expect.element(screen.getByText("No threads found")).toBeVisible();
+
+      __setClientSettingsForTests({ ...getClientSettings(), showArchivedSuites: true });
+      const results = screen.getByRole("listbox", { name: "Thread search results" });
+      await expect.element(results.getByRole("option")).toHaveLength(1);
+      await expect
+        .element(results.getByRole("option", { name: /Archived member thread/ }))
+        .toBeVisible();
+    });
+  });
+
+  it("marks the open Suite row current and no thread row active", async () => {
+    await withSidebar(async (screen) => {
+      const suiteRow = suiteRowOf(screen, "Ship billing")!;
+      expect(suiteRow.firstElementChild?.className).toContain("bg-sidebar-row-active");
+      expect(suiteRow.querySelector('button[aria-current="page"]')?.textContent).toContain(
+        "Ship billing",
+      );
+      expect(
+        screen.container.querySelectorAll('[data-sidebar-row][aria-current="page"]'),
+      ).toHaveLength(0);
+    }, "/suites/local/suite-active");
+  });
+});

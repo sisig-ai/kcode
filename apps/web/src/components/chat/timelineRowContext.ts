@@ -49,6 +49,8 @@ export interface TurnItemSource {
 export interface TimelineRowSharedState {
   /** "panel" is Maestro's narrow assistant view: tighter rhythm and compact bubbles. */
   presentation: "page" | "panel";
+  /** Names a Suite agent after its Suite; null keeps "Maestro" (panel) or "KCode" (page). */
+  assistantAuthorName: string | null;
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;

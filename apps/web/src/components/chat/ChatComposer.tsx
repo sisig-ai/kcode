@@ -56,6 +56,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  SUITES_PROJECT_ID,
 } from "@kcode/contracts";
 import type { EnvironmentConnectionPresentation } from "@kcode/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
@@ -4397,7 +4398,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 : isPanelPresentation
                                   ? panelTurnRunning
                                     ? gt`Steer or add to this…`
-                                    : gt`Ask Maestro…`
+                                    : activeProjectId === SUITES_PROJECT_ID
+                                      ? gt`Ask the Suite agent…`
+                                      : gt`Ask Maestro…`
                                   : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                       }
                       placeholderSuffix={

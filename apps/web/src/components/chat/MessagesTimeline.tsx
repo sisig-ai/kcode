@@ -240,6 +240,8 @@ export interface MessagesTimelineHistoryControls {
 interface MessagesTimelineProps {
   /** "panel" is Maestro's narrow assistant view: tighter rhythm, compact bubbles. */
   presentation?: "page" | "panel";
+  /** The assistant's author name; absent keeps "Maestro" (panel) or "KCode" (page). */
+  assistantAuthorName?: string | null;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -374,6 +376,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 
 const ConversationTimeline = memo(function ConversationTimeline({
   presentation = "page",
+  assistantAuthorName = null,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -1103,6 +1106,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const sharedState: TimelineRowSharedState = {
     presentation,
+    assistantAuthorName,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,

@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   MAESTRO_PROJECT_ID,
+  SUITES_PROJECT_ID,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -156,6 +157,36 @@ describe("v2 thread shell lists", () => {
         registry.get(threads.threadShellAtom({ environmentId, threadId: maestroThread.id }))
           ?.source,
       ).toBe(maestroThread);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("hides Suite agent conversations from every list of the user's threads too", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    try {
+      const suiteThread = {
+        ...v2ThreadShell,
+        id: ThreadId.make("thread-suite"),
+        projectId: SUITES_PROJECT_ID,
+        title: "Suite agent",
+      };
+      const ordinaryThread = { ...v2ThreadShell, id: ThreadId.make("thread-ordinary-suite") };
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [suiteThread, ordinaryThread],
+      });
+
+      expect(registry.get(threads.visibleThreadShellsAtom).map((thread) => thread.id)).toEqual([
+        ordinaryThread.id,
+      ]);
+      expect(registry.get(threads.threadShellsAtom).map((thread) => thread.id)).toEqual([
+        suiteThread.id,
+        ordinaryThread.id,
+      ]);
+      expect(
+        registry.get(threads.threadShellAtom({ environmentId, threadId: suiteThread.id }))?.source,
+      ).toBe(suiteThread);
     } finally {
       registry.dispose();
     }

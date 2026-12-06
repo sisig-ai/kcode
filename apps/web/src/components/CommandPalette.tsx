@@ -76,6 +76,7 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  LayersIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -282,6 +283,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openNewSuiteDialog } from "./suites/newSuiteDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -1828,6 +1830,17 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "maestro.toggle",
     run: async () => {
       toggleMaestroDock();
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:new-suite",
+    searchTerms: ["suite", "goal", "agent", "coordinator", "new"],
+    title: gt`New Suite`,
+    icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openNewSuiteDialog();
     },
   });
 

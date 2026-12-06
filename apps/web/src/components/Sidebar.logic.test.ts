@@ -1,4 +1,5 @@
 import { presentThreadShell } from "@kcode/client-runtime/state/models";
+import { suiteMemberThreadKeys, type ScopedSuite } from "@kcode/client-runtime/state/suites";
 import { threadKey } from "@kcode/client-runtime/state/entities";
 import { isThreadWorking as isSidebarThreadWorking } from "@kcode/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
@@ -29,7 +30,14 @@ import {
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   groupSidebarNestedThreads,
+  excludeSuiteMemberNestedThreads,
+  excludeSuiteMemberThreads,
   formatRunningDurationLabel,
+  resolveAdjacentVisibleRow,
+  searchableSuiteMemberThreads,
+  sidebarSuiteKey,
+  sidebarSuiteMemberKey,
+  sidebarSuiteSections,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@kcode/client-runtime/environment";
@@ -44,6 +52,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  SuiteId,
   ThreadId,
 } from "@kcode/contracts";
 
@@ -1033,6 +1042,285 @@ describe("groupSidebarNestedThreads", () => {
     );
 
     expect(groupSidebarNestedThreads([child], new Set()).size).toBe(0);
+  });
+});
+
+describe("excludeSuiteMemberThreads", () => {
+  const local = EnvironmentId.make("environment-local");
+  const remote = EnvironmentId.make("environment-remote");
+  const memberThread = makeThreadFixture({
+    environmentId: local,
+    id: ThreadId.make("thread-member"),
+  });
+  const ordinaryThread = makeThreadFixture({
+    environmentId: local,
+    id: ThreadId.make("thread-ordinary"),
+  });
+  const remoteMemberThread = makeThreadFixture({
+    environmentId: remote,
+    id: ThreadId.make("thread-member"),
+  });
+  const scopedSuite = (input: {
+    readonly archivedAt: string | null;
+    readonly members: ReadonlyArray<{ environmentId: EnvironmentId; threadId: ThreadId }>;
+  }): ScopedSuite => ({
+    id: SuiteId.make("suite-1"),
+    title: "Suite",
+    goal: "",
+    coordinatorThreadId: ThreadId.make("thread-coordinator"),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: input.archivedAt,
+    members: input.members.map((member, index) => ({
+      environmentId: member.environmentId,
+      threadId: member.threadId,
+      title: `Member ${index}`,
+      source: "launched",
+      addedAt: "2026-01-02T00:00:00.000Z",
+    })),
+    artifacts: [],
+    memoryCount: 0,
+    environmentId: local,
+  });
+
+  it("drops a Suite's member and keeps the rest", () => {
+    const keys = suiteMemberThreadKeys([
+      scopedSuite({
+        archivedAt: null,
+        members: [{ environmentId: local, threadId: memberThread.id }],
+      }),
+    ]);
+
+    expect(excludeSuiteMemberThreads([memberThread, ordinaryThread], keys)).toEqual([
+      ordinaryThread,
+    ]);
+  });
+
+  it("drops a member of an archived Suite too", () => {
+    const keys = suiteMemberThreadKeys([
+      scopedSuite({
+        archivedAt: "2026-02-01T00:00:00.000Z",
+        members: [{ environmentId: local, threadId: memberThread.id }],
+      }),
+    ]);
+
+    expect(excludeSuiteMemberThreads([memberThread, ordinaryThread], keys)).toEqual([
+      ordinaryThread,
+    ]);
+  });
+
+  it("keeps a local thread whose id matches a member on another environment", () => {
+    const keys = suiteMemberThreadKeys([
+      scopedSuite({
+        archivedAt: null,
+        members: [{ environmentId: remote, threadId: remoteMemberThread.id }],
+      }),
+    ]);
+
+    expect(excludeSuiteMemberThreads([memberThread, remoteMemberThread], keys)).toEqual([
+      memberThread,
+    ]);
+  });
+
+  it("returns the same list when no Suite has members", () => {
+    const threads = [memberThread, ordinaryThread];
+
+    expect(excludeSuiteMemberThreads(threads, new Set())).toBe(threads);
+  });
+
+  it("keeps a member out of another thread's children", () => {
+    const keys = suiteMemberThreadKeys([
+      scopedSuite({
+        archivedAt: null,
+        members: [{ environmentId: local, threadId: memberThread.id }],
+      }),
+    ]);
+    const parentKey = scopedThreadKey(scopeThreadRef(local, ordinaryThread.id));
+    const nested = new Map([[parentKey, [memberThread, remoteMemberThread]]]);
+
+    expect(excludeSuiteMemberNestedThreads(nested, keys)).toEqual(
+      new Map([[parentKey, [remoteMemberThread]]]),
+    );
+  });
+});
+
+describe("Suite rows in search and traversal", () => {
+  const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+  const memberThread = makeThreadFixture({
+    environmentId: localEnvironmentId,
+    id: ThreadId.make("thread-member"),
+    title: "Member thread",
+  });
+  const secondMemberThread = makeThreadFixture({
+    environmentId: localEnvironmentId,
+    id: ThreadId.make("thread-second-member"),
+    title: "Second member thread",
+  });
+  const remoteMemberThread = makeThreadFixture({
+    environmentId: remoteEnvironmentId,
+    id: ThreadId.make("thread-remote-member"),
+    title: "Remote member thread",
+  });
+  const archivedMemberThread = makeThreadFixture({
+    environmentId: localEnvironmentId,
+    id: ThreadId.make("thread-archived-member"),
+    title: "Archived member thread",
+  });
+  const memberThreadByKey = new Map(
+    [memberThread, secondMemberThread, remoteMemberThread, archivedMemberThread].map((thread) => [
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      thread,
+    ]),
+  );
+  const suite = (input: {
+    readonly id: string;
+    readonly archivedAt: string | null;
+    readonly members: ReadonlyArray<typeof memberThread>;
+  }): ScopedSuite => ({
+    id: SuiteId.make(input.id),
+    title: input.id,
+    goal: "",
+    coordinatorThreadId: ThreadId.make(`thread-coordinator-${input.id}`),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    archivedAt: input.archivedAt,
+    members: input.members.map((thread) => ({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      title: thread.title,
+      source: "launched",
+      addedAt: "2026-01-02T00:00:00.000Z",
+    })),
+    artifacts: [],
+    memoryCount: 0,
+    environmentId: localEnvironmentId,
+  });
+  const activeSuite = suite({
+    id: "active-suite",
+    archivedAt: null,
+    members: [memberThread, remoteMemberThread],
+  });
+  const archivedSuite = suite({
+    id: "archived-suite",
+    archivedAt: "2026-02-01T00:00:00.000Z",
+    members: [archivedMemberThread],
+  });
+
+  it("searches members of the Suites the sidebar lists, archived ones only when asked", () => {
+    expect(
+      searchableSuiteMemberThreads([activeSuite, archivedSuite], memberThreadByKey, {
+        showArchived: false,
+      }).map((thread) => thread.title),
+    ).toEqual(["Member thread", "Remote member thread"]);
+    expect(
+      searchableSuiteMemberThreads([activeSuite, archivedSuite], memberThreadByKey, {
+        showArchived: true,
+      }).map((thread) => thread.title),
+    ).toEqual(["Member thread", "Remote member thread", "Archived member thread"]);
+  });
+
+  it("lists a Suite's member rows in suite order and only for threads it can resolve", () => {
+    expect(
+      sidebarSuiteSections([activeSuite, archivedSuite], memberThreadByKey, {
+        showArchived: false,
+        expandedKeys: new Set([sidebarSuiteKey(activeSuite)]),
+      }),
+    ).toEqual([
+      {
+        expanded: true,
+        memberRowKeys: [
+          sidebarSuiteMemberKey(activeSuite.members[0]!),
+          sidebarSuiteMemberKey(activeSuite.members[1]!),
+        ],
+      },
+    ]);
+    expect(
+      sidebarSuiteSections([activeSuite, archivedSuite], new Map(), {
+        showArchived: true,
+        expandedKeys: new Set([sidebarSuiteKey(archivedSuite)]),
+      }),
+    ).toEqual([
+      { expanded: false, memberRowKeys: [] },
+      { expanded: true, memberRowKeys: [] },
+    ]);
+  });
+
+  it("moves between an expanded Suite's member rows and the lists below them", () => {
+    const memberRowKey = sidebarSuiteMemberKey(activeSuite.members[0]!);
+    const secondMemberRowKey = sidebarSuiteMemberKey(activeSuite.members[1]!);
+    const rowKeys = [memberRowKey, secondMemberRowKey, "thread-ordinary"];
+    const suiteSections = [{ memberRowKeys: [memberRowKey, secondMemberRowKey], expanded: true }];
+
+    expect(
+      resolveAdjacentVisibleRow({
+        rowKeys,
+        currentRowKey: memberRowKey,
+        direction: "next",
+        suiteSections,
+      }),
+    ).toBe(secondMemberRowKey);
+    expect(
+      resolveAdjacentVisibleRow({
+        rowKeys,
+        currentRowKey: "thread-ordinary",
+        direction: "previous",
+        suiteSections,
+      }),
+    ).toBe(secondMemberRowKey);
+  });
+
+  it("treats a member of a collapsed Suite as standing at its Suite row", () => {
+    const expandedRowKey = sidebarSuiteMemberKey(activeSuite.members[0]!);
+    const collapsedRowKey = sidebarSuiteMemberKey(archivedSuite.members[0]!);
+    const rowKeys = [expandedRowKey, "thread-ordinary"];
+    const suiteSections = [
+      { memberRowKeys: [expandedRowKey], expanded: true },
+      { memberRowKeys: [collapsedRowKey], expanded: false },
+    ];
+
+    expect(
+      resolveAdjacentVisibleRow({
+        rowKeys,
+        currentRowKey: collapsedRowKey,
+        direction: "next",
+        suiteSections,
+      }),
+    ).toBe("thread-ordinary");
+    expect(
+      resolveAdjacentVisibleRow({
+        rowKeys,
+        currentRowKey: collapsedRowKey,
+        direction: "previous",
+        suiteSections,
+      }),
+    ).toBe(expandedRowKey);
+
+    // A collapsed Suite above every row still moves down to the first one.
+    expect(
+      resolveAdjacentVisibleRow({
+        rowKeys: ["thread-ordinary"],
+        currentRowKey: collapsedRowKey,
+        direction: "next",
+        suiteSections: [{ memberRowKeys: [collapsedRowKey], expanded: false }],
+      }),
+    ).toBe("thread-ordinary");
+    expect(
+      resolveAdjacentVisibleRow({
+        rowKeys: ["thread-ordinary"],
+        currentRowKey: collapsedRowKey,
+        direction: "previous",
+        suiteSections: [{ memberRowKeys: [collapsedRowKey], expanded: false }],
+      }),
+    ).toBeNull();
+  });
+
+  it("returns null instead of throwing for a row the sidebar is not showing", () => {
+    expect(
+      resolveAdjacentVisibleRow({
+        rowKeys: ["thread-ordinary"],
+        currentRowKey: "thread-unlisted",
+        direction: "next",
+        suiteSections: [],
+      }),
+    ).toBeNull();
   });
 });
 

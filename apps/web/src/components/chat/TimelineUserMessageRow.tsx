@@ -7,6 +7,7 @@ import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
   isThreadMoveMessage,
+  MAESTRO_PROJECT_ID,
   type MessageId,
   type ScheduledTaskId,
   type ServerProviderSkill,
@@ -557,12 +558,19 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
-  const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
-  const senderLabel =
-    senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
+  // Maestro's chats live on Maestro's own surface, so they are named by their author and not
+  // by the auto-generated chat title they happen to carry.
+  const maestroSender = senderShell?.projectId === MAESTRO_PROJECT_ID;
+  const senderTitle = maestroSender
+    ? undefined
+    : senderShell?.title.trim() || row.message.linkedSender?.title.trim();
+  const senderLabel = maestroSender
+    ? gt`Maestro`
+    : senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
   const canOpenSender =
+    !maestroSender &&
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });

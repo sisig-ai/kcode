@@ -31,6 +31,7 @@ export type SettingsPath =
   | "/settings/tools"
   | "/settings/threads"
   | "/settings/maestro"
+  | "/settings/suites"
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
@@ -113,6 +114,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/maestro": msg("Maestro"),
+  "/settings/suites": msg("Suites"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
@@ -164,6 +166,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/tools",
       "/settings/threads",
       "/settings/maestro",
+      "/settings/suites",
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
@@ -387,6 +390,36 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
     scope: "environment-defaults",
     searchTerms: [msg("maestro memory remember forget preference project thread fact learned")],
+  },
+  {
+    id: "suites-model",
+    title: msg("Suite agent model"),
+    to: "/settings/suites",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("suite agent model provider reasoning effort default new agents")],
+  },
+  {
+    id: "suites-launch-model",
+    title: msg("Thread model"),
+    to: "/settings/suites",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("suite launched spawned threads model provider inherit same as suite agent")],
+  },
+  {
+    id: "suites-show-archived",
+    title: msg("Show archived suites"),
+    to: "/settings/suites",
+    searchTerms: [msg("suite archived hidden sidebar show list")],
+  },
+  {
+    id: "suites-list",
+    title: msg("Suites"),
+    to: "/settings/suites",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("suites list open archive unarchive threads artifacts goals")],
   },
   {
     id: "default-permissions",
@@ -1657,6 +1690,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/providers": null,
   "/settings/threads": null,
   "/settings/maestro": "environment-defaults",
+  "/settings/suites": "environment-defaults",
   "/settings/browser": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",

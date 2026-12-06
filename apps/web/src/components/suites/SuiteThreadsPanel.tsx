@@ -1,0 +1,147 @@
+import { scopeThreadRef } from "@kcode/client-runtime/environment";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
+import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentId, SuiteThread } from "@kcode/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
+import { XIcon } from "lucide-react";
+
+import { suiteCommands } from "../../state/suites";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useQuietThreadShell } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
+import { ThreadRowLeadingStatus } from "../ThreadStatusIndicators";
+import { SuitePanelHeader } from "./SuitePanelHeader";
+
+export function SuiteThreadsPanel({
+  environmentId,
+  suite,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly suite: ScopedSuite;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const removeThread = useAtomCommand(suiteCommands.removeSuiteThread, { reportFailure: false });
+  const canRemove = useAtomValue(suiteCommands.removeSuiteThread.permissionAtom(environmentId));
+
+  const remove = async (member: SuiteThread) => {
+    const result = await removeThread({
+      environmentId,
+      input: {
+        suiteId: suite.id,
+        environmentId: member.environmentId,
+        threadId: member.threadId,
+      },
+    });
+    if (result._tag === "Success") return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: gt`Couldn't remove that thread from this Suite.`,
+      description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
+    });
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <SuitePanelHeader title={<T>Threads</T>} />
+      {suite.members.length === 0 ? (
+        <p className="px-3 py-4 text-muted-foreground text-xs">
+          <T>No threads yet. Ask the Suite agent to start one or to take one in.</T>
+        </p>
+      ) : (
+        <ul className="flex min-h-0 flex-1 flex-col divide-y divide-border/50 overflow-y-auto">
+          {suite.members.map((member) => (
+            <SuiteMemberRow
+              key={`${member.environmentId}:${member.threadId}`}
+              member={member}
+              suiteEnvironmentId={environmentId}
+              canRemove={canRemove}
+              onRemove={() => void remove(member)}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function SuiteMemberRow({
+  member,
+  suiteEnvironmentId,
+  canRemove,
+  onRemove,
+}: {
+  readonly member: SuiteThread;
+  readonly suiteEnvironmentId: EnvironmentId;
+  readonly canRemove: boolean;
+  readonly onRemove: () => void;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const threadRef = scopeThreadRef(member.environmentId, member.threadId);
+  const shell = useQuietThreadShell(threadRef);
+  const linked = member.environmentId !== suiteEnvironmentId;
+  const title = shell?.title.trim() || member.title;
+
+  const open = () => {
+    if (linked) {
+      void navigate({
+        to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+        params: {
+          viaEnvironmentId: suiteEnvironmentId,
+          linkedEnvironmentId: member.environmentId,
+          linkedThreadId: member.threadId,
+        },
+      });
+      return;
+    }
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(threadRef),
+    });
+  };
+
+  return (
+    <li className="flex items-center gap-1 px-2 py-1.5">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+        onClick={open}
+      >
+        {shell !== null ? <ThreadRowLeadingStatus thread={shell} /> : null}
+        <span className="min-w-0 flex-1 truncate text-foreground text-xs">{title}</span>
+        <Badge size="sm" variant="outline">
+          {member.source === "launched" ? <T>Launched</T> : <T>Adopted</T>}
+        </Badge>
+        {linked ? (
+          <span className="shrink-0 text-muted-foreground text-xs">
+            <T>Linked machine</T>
+          </span>
+        ) : null}
+      </button>
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="icon-micro"
+            variant="ghost"
+            aria-label={gt`Remove from suite`}
+            disabled={!canRemove}
+            onClick={onRemove}
+          />
+        }
+        label={gt`Remove from suite`}
+        side="left"
+      >
+        <XIcon />
+      </SharedTooltipTrigger>
+    </li>
+  );
+}

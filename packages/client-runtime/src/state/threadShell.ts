@@ -9,9 +9,9 @@ import type {
   ThreadId,
 } from "@kcode/contracts";
 import {
+  isCoordinatorProjectId,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
-  MAESTRO_PROJECT_ID,
   type OrchestrationV2ThreadShell,
 } from "@kcode/contracts";
 import { Atom } from "effect/reactivity";
@@ -797,15 +797,16 @@ export function createEnvironmentThreadShellAtoms(input: {
     return refs;
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
-  // Maestro's chats belong to its panel and sheet alone, so every list of the user's
-  // threads drops them here, once. Point reads, threadShellsAtom and by-project reads
-  // stay complete, so code that resolves one thread still finds a Maestro chat.
+  // Coordinator chats (Maestro's, and each Suite agent's) belong to their own surfaces alone,
+  // so every list of the user's threads drops them here, once. Point reads, threadShellsAtom
+  // and by-project reads stay complete, so code that resolves one thread still finds it.
   let previousListedThreadRefs: ReadonlyArray<ScopedThreadRef> = [];
   const listedThreadRefsAtom = Atom.make((get) => {
     const next = get(threadRefsAtom).filter(
       (ref) =>
-        get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId)?.projectId !==
-        MAESTRO_PROJECT_ID,
+        !isCoordinatorProjectId(
+          get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId)?.projectId,
+        ),
     );
     if (threadRefsEqual(previousListedThreadRefs, next)) {
       return previousListedThreadRefs;

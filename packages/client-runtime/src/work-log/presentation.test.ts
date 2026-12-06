@@ -155,6 +155,9 @@ describe("resolveWorkEntryToolPresentation", () => {
     ["mcp__kcode__kcode_maestro_send", "inProgress", "Messaging Maestro"],
     // The row the server writes when it reports a thread to Maestro itself.
     ["kcode.kcode_maestro_send", "completed", "Messaged Maestro"],
+    ["mcp__kcode__kcode_suite_send", "inProgress", "Messaging the Suite agent"],
+    // The row the server writes when it reports a thread to its Suite agent.
+    ["kcode.kcode_suite_send", "completed", "Messaged the Suite agent"],
     ["mcp__kcode__kcode_thread_launch", "inProgress", "Launching thread"],
     ["mcp__kcode__kcode_thread_launch", "completed", "Launched thread"],
   ] as const)("labels %s (%s): %s", (label, toolLifecycleStatus, displayName) => {
@@ -171,6 +174,36 @@ describe("resolveWorkEntryToolPresentation", () => {
       });
     },
   );
+  it("names the Suite a report row went to, and falls back to the tool's own sentence", () => {
+    const report = (input: unknown) =>
+      resolveWorkEntryToolPresentation({
+        label: "kcode.kcode_suite_send",
+        toolLifecycleStatus: "completed",
+        structuredPayload: {
+          id: TurnItemId.make("suite-report"),
+          threadId: ThreadId.make("thread"),
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe("2026-09-08T00:00:00.000Z"),
+          type: "dynamic_tool",
+          toolName: "kcode.kcode_suite_send",
+          input,
+        },
+      })?.displayName;
+    expect(report({ message: "finished.", suite: "Fix the login bug" })).toBe(
+      "Messaged Fix the login bug",
+    );
+    expect(report({ message: "finished." })).toBe("Messaged the Suite agent");
+  });
 });
 
 describe("workEntriesViewedImages", () => {

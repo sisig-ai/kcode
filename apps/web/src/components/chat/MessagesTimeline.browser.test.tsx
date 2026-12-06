@@ -4,12 +4,14 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   ComposerContextId,
   EnvironmentId,
+  MAESTRO_PROJECT_ID,
   MessageId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  SUITES_PROJECT_ID,
   TurnItemId,
   ScheduledTaskId,
   ThreadId,
@@ -48,6 +50,7 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@kcode/shared/composerContextReferences";
+import { suiteAgentChatName } from "./assistantAuthorName";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -99,6 +102,21 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: () => {},
   })) as never,
 }));
+
+const senderShells = vi.hoisted(() => new Map<string, unknown>());
+const shellKey = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  `${environmentId}\u0000${threadId}`;
+vi.mock(import("~/state/entities"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
+      ref === null
+        ? null
+        : (senderShells.get(shellKey(ref.environmentId, ref.threadId)) ??
+          actual.useQuietThreadShell(ref))) as typeof actual.useQuietThreadShell,
+  };
+});
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
@@ -1213,9 +1231,27 @@ describe("MessagesTimeline automation prompts", () => {
 });
 
 const SENDER_THREAD_ID = ThreadId.make("thread-sender");
+const MAESTRO_SENDER_THREAD_ID = ThreadId.make("thread-maestro-sender");
 const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
 
 describe("MessagesTimeline agent messages", () => {
+  it("names a panel chat Maestro and a Suite agent chat after its Suite", async () => {
+    setup();
+    const entries = [message("The plan is ready.", { role: "assistant" }, "assistant-reply")];
+    await using maestro = await renderTimeline(entries, { presentation: "panel" });
+    expect(maestro.container.querySelector("h3")?.textContent).toBe("Maestro");
+
+    await using suite = await renderTimeline(entries, {
+      presentation: "panel",
+      assistantAuthorName: suiteAgentChatName({
+        projectId: SUITES_PROJECT_ID,
+        title: "Ship the beta",
+      }),
+    });
+    expect(suite.container.querySelector("h3")?.textContent).toBe("Ship the beta");
+    expect(suite.text()).not.toContain("Maestro");
+  });
+
   it("folds a message from another agent into a one-line preview", async () => {
     setup();
     const onOpenThread = vi.fn();
@@ -1259,11 +1295,28 @@ describe("MessagesTimeline agent messages", () => {
 
   it("folds a Maestro thread report into a one-line preview", async () => {
     setup();
+    // A Maestro chat carries an auto-generated title; its messages wear the author's name.
+    senderShells.set(shellKey(ENVIRONMENT_ID, MAESTRO_SENDER_THREAD_ID), {
+      environmentId: ENVIRONMENT_ID,
+      id: MAESTRO_SENDER_THREAD_ID,
+      projectId: MAESTRO_PROJECT_ID,
+      title: "Message Docs Refresh Agent",
+    });
+    onTestFinished(() => senderShells.clear());
     await using screen = await renderTimeline([
       message(
         "Report from thread [Worker](kcode-thread://v2/environment-local/thread-sender): Finished.\n\nAll tests pass.",
         { createdBy: "agent", creationSource: "server", senderThreadId: SENDER_THREAD_ID },
         "message-report",
+      ),
+      message(
+        "Maestro asks: reply with the artifact id.\n\nThe artifact is ready.",
+        {
+          createdBy: "agent",
+          creationSource: "server",
+          senderThreadId: MAESTRO_SENDER_THREAD_ID,
+        },
+        "message-maestro-report",
       ),
       message("Looks good to me", { createdBy: "user", creationSource: "web" }, "message-own"),
     ]);
@@ -1285,6 +1338,22 @@ describe("MessagesTimeline agent messages", () => {
       (bubble) => bubble.textContent?.includes("Looks good to me"),
     );
     expect(ownBubble?.closest("[data-user-message-attribution]")).toBeNull();
+
+    // Maestro's own chats belong to Maestro's surface, so they cannot be opened from here.
+    const maestroHeader = screen.button(/^Maestro/);
+    expect(maestroHeader.textContent).toContain("Maestro asks: reply with the artifact id.");
+    expect(screen.text()).not.toContain("Message Docs Refresh Agent");
+    const maestroRow = maestroHeader.closest(
+      '[data-timeline-row-id="entry-message-maestro-report"]',
+    );
+    expect(maestroRow).not.toBeNull();
+    expect(maestroRow!.textContent).not.toContain("Open thread");
+
+    await click(maestroHeader);
+    expect(screen.text()).toContain("The artifact is ready.");
+    expect(maestroRow!.textContent).not.toContain("Open thread");
+
+    expect(maestroHeader.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("reveals a find match inside a folded agent message", async () => {

@@ -3,6 +3,7 @@ import {
   MAESTRO_PROJECT_ID,
   type OrchestrationV2ArchivedShellSnapshot,
   type ScopedThreadRef,
+  SUITES_PROJECT_ID,
   ThreadId,
 } from "@kcode/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -114,5 +115,41 @@ describe("archived thread pages leave Maestro's chats out", () => {
   it("drops them unless the caller asks for them", () => {
     expect(archivedThreadIds()).toEqual([ordinaryThread.id]);
     expect(archivedThreadIds(true)).toEqual([maestroThread.id, ordinaryThread.id]);
+  });
+});
+
+describe("archived thread pages leave Suite agent chats out", () => {
+  const environmentId = EnvironmentId.make("env-archive-suite");
+  const suiteThread = {
+    ...v2ThreadShell,
+    id: ThreadId.make("thread-suite"),
+    projectId: SUITES_PROJECT_ID,
+  };
+  const ordinaryThread = { ...v2ThreadShell, id: ThreadId.make("thread-ordinary-suite") };
+  const page: OrchestrationV2ArchivedShellSnapshot = {
+    schemaVersion: 1,
+    snapshotSequence: 1,
+    projects: [v2Project],
+    threads: [suiteThread, ordinaryThread],
+  };
+  const archivedThreadIds = (includeMaestroChats?: boolean) => {
+    const family = createArchivedThreadSnapshotsAtomFamily<Error>({
+      getSnapshotAtom: () => Atom.make(AsyncResult.success(page)),
+      hiddenThreadTagsAtom: () => Atom.make(null),
+      hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
+      liveThreadRefsAtom: Atom.make((): ReadonlyArray<ScopedThreadRef> => []),
+      anyEnvironmentHidingAtom: Atom.make(false),
+      ...(includeMaestroChats === undefined ? {} : { includeMaestroChats }),
+      labelPrefix: "test:archived-suite-chats",
+    });
+    const registry = AtomRegistry.make();
+    const { snapshots } = registry.get(family(makeArchivedThreadsEnvironmentKey([environmentId])));
+    registry.dispose();
+    return snapshots.flatMap((entry) => entry.snapshot.threads.map((thread) => thread.id));
+  };
+
+  it("drops them even when the caller asks for Maestro's chats", () => {
+    expect(archivedThreadIds()).toEqual([ordinaryThread.id]);
+    expect(archivedThreadIds(true)).toEqual([ordinaryThread.id]);
   });
 });

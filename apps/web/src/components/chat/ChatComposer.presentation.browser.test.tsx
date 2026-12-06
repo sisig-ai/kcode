@@ -1,12 +1,19 @@
 import { DEFAULT_CLIENT_SETTINGS, DEFAULT_UNIFIED_SETTINGS } from "@kcode/contracts/settings";
-import { EnvironmentId, ThreadId, type ServerProvider } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  MAESTRO_PROJECT_ID,
+  SUITES_PROJECT_ID,
+  ThreadId,
+  type ProjectId,
+  type ServerProvider,
+} from "@kcode/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@kcode/shared/keybindings";
 import { expect, it } from "vite-plus/test";
 
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { render, type Screen } from "../../../test/render";
 import { type ChatComposerProps, ChatComposer } from "./ChatComposer";
 
 const threadRef = {
@@ -23,7 +30,10 @@ const provider = {
   supportedRuntimeModes: ["approval-required", "full-access"] as const,
 } as unknown as ServerProvider;
 
-function composerProps(presentation: "page" | "panel"): ChatComposerProps {
+function composerProps(
+  presentation: "page" | "panel",
+  activeProjectId = PROJECT_ID,
+): ChatComposerProps {
   return {
     presentation,
     composerDraftTarget: threadRef,
@@ -71,7 +81,7 @@ function composerProps(presentation: "page" | "panel"): ChatComposerProps {
     activeProjectDefaultModelSelection: null,
     activeThreadModelSelection: null,
     reportedModelSelection: null,
-    activeProjectId: PROJECT_ID,
+    activeProjectId,
     projectName: "render",
     compactThreadUnavailable: true,
     compactDisabled: true,
@@ -125,10 +135,16 @@ function composerProps(presentation: "page" | "panel"): ChatComposerProps {
   };
 }
 
-function Composer({ presentation }: { presentation: "page" | "panel" }) {
+function Composer({
+  presentation,
+  activeProjectId,
+}: {
+  presentation: "page" | "panel";
+  activeProjectId?: ProjectId;
+}) {
   return (
     <AppAtomRegistryProvider>
-      <ChatComposer {...composerProps(presentation)} />
+      <ChatComposer {...composerProps(presentation, activeProjectId)} />
     </AppAtomRegistryProvider>
   );
 }
@@ -156,4 +172,29 @@ it("keeps the runtime-mode control on the page", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Permissions: Full access" }))
     .toBeVisible();
+});
+
+const placeholderOf = (screen: Screen) =>
+  screen.getByTestId("composer-editor").element().getAttribute("aria-placeholder");
+
+it("names Maestro in a Maestro panel and the Suite agent in a Suite panel", async () => {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await using maestro = await render(
+    <Composer presentation="panel" activeProjectId={MAESTRO_PROJECT_ID} />,
+  );
+  await expect.element(maestro.getByTestId("composer-editor")).toBeVisible();
+  expect(placeholderOf(maestro)).toBe("Ask Maestro…");
+
+  await using suite = await render(
+    <Composer presentation="panel" activeProjectId={SUITES_PROJECT_ID} />,
+  );
+  await expect.element(suite.getByTestId("composer-editor")).toBeVisible();
+  expect(placeholderOf(suite)).toBe("Ask the Suite agent…");
+  // A Suite agent chat hides the same workspace controls as Maestro's panel.
+  await expect
+    .element(suite.getByRole("button", { name: "Permissions: Full access" }))
+    .not.toBeInTheDocument();
 });
