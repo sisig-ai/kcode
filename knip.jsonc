@@ -45,6 +45,8 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
+        "kcode-fix-ios-pbxproj.mjs",
+        "kcode-rebrand.mjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
       ],
