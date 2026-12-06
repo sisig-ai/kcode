@@ -1,5 +1,6 @@
 import {
   CommandId,
+  MAESTRO_PROJECT_ID,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -867,6 +868,13 @@ export const make = Effect.gen(function* () {
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
       const { projectId } = input;
+      // Refused before child threads are deleted; the planner repeats this under the lock.
+      if (projectId === MAESTRO_PROJECT_ID) {
+        return yield* new ProjectInvalidError({
+          projectId,
+          detail: "The Maestro project cannot be deleted.",
+        });
+      }
       // Read deleted rows so retries replay receipts and other command ids fail as not found.
       const existing = yield* readRow(projectId, { includeDeleted: true });
       if (Option.isNone(existing)) {

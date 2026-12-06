@@ -961,13 +961,19 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
   }) {
-    const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
-    const approvalPolicy =
-      input.runtimePolicy.approvalPolicy === undefined
+    // Maestro is chat-only at the OS boundary: never write, whatever the thread's stored mode.
+    const isMaestro = input.runtimePolicy.agentRole === "maestro";
+    const runtimeModeDefaults = codexRuntimeModeTurnDefaults(
+      isMaestro ? "approval-required" : input.runtimePolicy.runtimeMode,
+    );
+    const approvalPolicy = isMaestro
+      ? runtimeModeDefaults.approvalPolicy
+      : input.runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
         : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
-    const baseSandboxPolicy =
-      input.runtimePolicy.sandboxPolicy === undefined
+    const baseSandboxPolicy = isMaestro
+      ? runtimeModeDefaults.sandboxPolicy
+      : input.runtimePolicy.sandboxPolicy === undefined
         ? runtimeModeDefaults.sandboxPolicy
         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
     const extraRoots = input.runtimePolicy.workspace?.extraRoots ?? [];
@@ -1010,6 +1016,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               model: input.modelSelection.model,
               reasoningEffort: effort ?? undefined,
               agentFeedback: input.agentFeedback ?? "off",
+              ...(isMaestro ? { agentRole: "maestro" as const } : {}),
             },
             {
               browser: input.browserToolsAvailable ?? true,

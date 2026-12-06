@@ -74,6 +74,7 @@ import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+import { CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES } from "../../provider/CodexDeveloperInstructions.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
 import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
 
@@ -232,6 +233,29 @@ describe("CodexAdapterV2 runtime policy", () => {
       });
       assert.equal(fullAccess.approvalsReviewer, "user");
       assert.equal(fullAccess.sandboxPolicy?.type, "dangerFullAccess");
+    }),
+  );
+
+  it.effect("forces a Maestro thread into a read-only sandbox in every mode", () =>
+    Effect.gen(function* () {
+      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId: "native-maestro",
+        codexInput: [{ type: "text", text: "test" }],
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace/maestro",
+          agentRole: "maestro",
+        },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        hasKCodeMcp: true,
+      });
+
+      assert.equal(params.approvalPolicy, "untrusted");
+      assert.deepEqual(params.sandboxPolicy, { type: "readOnly" });
+      const runtime = params.additionalContext?.["kcode_code_runtime"]?.value ?? "";
+      assert.include(runtime, "You are Maestro");
+      assert.isAtMost(Buffer.byteLength(runtime, "utf8"), CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES);
     }),
   );
 

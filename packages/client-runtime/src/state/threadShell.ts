@@ -11,6 +11,7 @@ import type {
 import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
+  MAESTRO_PROJECT_ID,
   type OrchestrationV2ThreadShell,
 } from "@kcode/contracts";
 import { Atom } from "effect/reactivity";
@@ -857,10 +858,11 @@ export function createEnvironmentThreadShellAtoms(input: {
   const visibleThreadShellsAtom = Atom.make((get) => {
     const threads = get(threadShellsAtom);
     const hidden = get(hiddenThreadKeysAtom);
-    if (hidden.size === 0) return threads;
     const next = threads.filter(
       (thread) =>
-        !hidden.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id })),
+        thread.projectId !== MAESTRO_PROJECT_ID &&
+        (hidden.size === 0 ||
+          !hidden.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))),
     );
     if (arrayElementsEqual(previousVisibleThreadShells, next)) return previousVisibleThreadShells;
     previousVisibleThreadShells = next;

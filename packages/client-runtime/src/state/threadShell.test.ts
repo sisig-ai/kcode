@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MAESTRO_PROJECT_ID,
   ProjectId,
   RunId,
   RuntimeRequestId,
@@ -112,6 +113,37 @@ describe("v2 thread shell lists", () => {
     }
     dispose();
     registry.dispose();
+  });
+
+  it("hides Maestro's conversations from visible lists but keeps point reads complete", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    try {
+      const maestroThread = {
+        ...v2ThreadShell,
+        id: ThreadId.make("thread-maestro"),
+        projectId: MAESTRO_PROJECT_ID,
+        title: "Maestro",
+      };
+      const ordinaryThread = { ...v2ThreadShell, id: ThreadId.make("thread-ordinary") };
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [maestroThread, ordinaryThread],
+      });
+
+      expect(registry.get(threads.visibleThreadShellsAtom).map((thread) => thread.id)).toEqual([
+        ordinaryThread.id,
+      ]);
+      expect(registry.get(threads.threadShellsAtom).map((thread) => thread.id)).toEqual([
+        maestroThread.id,
+        ordinaryThread.id,
+      ]);
+      expect(
+        registry.get(threads.threadShellAtom({ environmentId, threadId: maestroThread.id }))
+          ?.source,
+      ).toBe(maestroThread);
+    } finally {
+      registry.dispose();
+    }
   });
 
   it("preserves ordered reference arrays when a middle thread changes", () => {

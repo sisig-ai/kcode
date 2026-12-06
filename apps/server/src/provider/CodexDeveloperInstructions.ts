@@ -36,6 +36,8 @@ export interface CodexRuntimeInfo {
   readonly model: string;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
+  /** Maestro threads get the orchestrator persona; Codex's sandbox is forced read-only separately. */
+  readonly agentRole?: "maestro" | undefined;
 }
 
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */

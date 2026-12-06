@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { CommandId, EventId, ProjectId } from "@kcode/contracts";
+import { CommandId, EventId, MAESTRO_PROJECT_ID, ProjectId } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -145,5 +145,54 @@ describe("planProjectCommand", () => {
         );
       }
     }
+  });
+});
+
+describe("planProjectCommand Maestro invariants", () => {
+  const maestro = row({
+    projectId: MAESTRO_PROJECT_ID,
+    title: "Maestro",
+    workspaceRoot: "/tmp/maestro",
+  });
+  const update = (change: { title?: string; workspaceRoot?: string; pinned?: boolean }) =>
+    plan(
+      {
+        type: "project.meta.update",
+        commandId: CommandId.make("cmd-maestro-meta"),
+        projectId: MAESTRO_PROJECT_ID,
+        ...change,
+      },
+      { project: maestro },
+    );
+
+  it("reserves the Maestro project's title and workspace root", () => {
+    assert.include(
+      failureOf(update({ title: "Renamed" })).message,
+      "title and workspace root are reserved",
+    );
+    assert.include(
+      failureOf(update({ workspaceRoot: "/tmp/elsewhere" })).message,
+      "title and workspace root are reserved",
+    );
+    // Everything else stays adjustable.
+    assert.deepInclude(payloadOf(update({ pinned: true })), {
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+    });
+  });
+
+  it("refuses to delete the Maestro project", () => {
+    assert.include(
+      failureOf(
+        plan(
+          {
+            type: "project.delete",
+            commandId: CommandId.make("cmd-maestro-delete"),
+            projectId: MAESTRO_PROJECT_ID,
+          },
+          { project: maestro },
+        ),
+      ).message,
+      "Maestro project cannot be deleted",
+    );
   });
 });

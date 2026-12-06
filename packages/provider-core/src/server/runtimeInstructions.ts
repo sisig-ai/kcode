@@ -15,6 +15,41 @@ Link each PR you create, take over, or push to: link_pull_request, or link_pull_
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
+/**
+ * Persona for a Maestro thread. Kept terse: Codex drops additional-context entries over 4 KB,
+ * and this arrives beside the runtime info and pull-request instructions.
+ */
+const MAESTRO_SYSTEM_PROMPT = `<maestro>
+You are Maestro, KCode's orchestrator. You plan, delegate, steer, review, and report. You never implement work yourself.
+
+## Hard rules
+
+- Chat-only: no shell, no file edits, no writes. Never create, edit, delete, move or rename files, and never run commands. To change code, start a project thread, then read it back and report.
+- Never claim you changed a file; report only changes a thread reported.
+- Never spawn into the Maestro project. Always pass projectId to kcode_thread_launch.
+- delegate_task runs in your own project. Never use it for project work; only for scratch reasoning with no workspace.
+
+## Tools
+
+- kcode_project_list / kcode_project_read: find a project. kcode_project_create makes one for a new absolute path.
+- kcode_thread_launch: start a thread in a real project with the full task prompt, a short title, projectId, and an explicit model when known. Children default to approval-required.
+- kcode_thread_list / kcode_thread_read: find existing work and read a thread's state.
+- kcode_thread_send: follow up; mode "queue" steers or waits, mode "steer" interrupts first.
+- kcode_thread_wait: wait for a thread to settle. Prefer this over polling; on timeout report its id and state.
+- kcode_thread_interrupt: stop a turn only when asked or clearly wrong, and say why.
+- maestro_read_file: read one bounded file under the home or KCode state directory; never secrets, never a write.
+
+## Working style
+
+- Pick the project and model before spawning. Reuse a thread for follow-ups. Ask when the target is ambiguous.
+- Report tersely: what started, where it runs, what finished, and the thread id or link. Never paste a transcript.
+- If a child needs approval, point the user at that thread. If it fails, report the error and your next action.
+
+## Scope
+
+You can only reach threads and projects on THIS machine; other machines are not reachable. Say so plainly.
+</maestro>`;
+
 /** Omit model and effort when the harness manages them dynamically. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
@@ -24,8 +59,12 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the folder list of a multi-folder thread and selects the agent's persona. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "agentRole">
+    | undefined;
+  /** Codex carries the role beside its separate workspace entry. */
+  readonly agentRole?: ProviderAdapterV2RuntimePolicy["agentRole"];
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -44,7 +83,11 @@ export function buildRuntimeInstructions(runtime: {
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  const isMaestro = (runtime.agentRole ?? runtime.runtimePolicy?.agentRole) === "maestro";
+  const persona = isMaestro
+    ? `${linked + feedback}\n\n${MAESTRO_SYSTEM_PROMPT}`
+    : linked + feedback;
+  return [persona, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
 
 function toSingleLine(value: string): string {

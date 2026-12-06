@@ -4,6 +4,7 @@ import {
   type RunId,
   idleCompactionOf,
   isProviderAvailable,
+  MAESTRO_PROJECT_ID,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -3076,6 +3077,12 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      if (parent.thread.projectId === MAESTRO_PROJECT_ID) {
+        return yield* failure(
+          "invalid_request",
+          "Delegated tasks run in the caller's project, and the Maestro project is not a workspace. Create or pick a project with kcode_project_list, then start work with kcode_thread_launch.",
+        );
+      }
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3492,6 +3499,12 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        if (parent.thread.projectId === MAESTRO_PROJECT_ID) {
+          return yield* failure(
+            "invalid_request",
+            "Batch threads run in the caller's project, and the Maestro project is not a workspace. Create or pick a project with kcode_project_list, then start work with kcode_thread_launch.",
+          );
+        }
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -3724,6 +3737,11 @@ const make = Effect.gen(function* () {
           includeSubagents: input.includeSubagents !== false,
         })
         .pipe(Effect.mapError(listFailure));
+      // Maestro conversations are a private home, not work to list; only a listing already
+      // scoped to that project may see them.
+      const listedThreads = projectThreads.filter(
+        (thread) => projectId === MAESTRO_PROJECT_ID || thread.projectId !== MAESTRO_PROJECT_ID,
+      );
       const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
@@ -3744,7 +3762,7 @@ const make = Effect.gen(function* () {
               ),
             )
           : null;
-      const candidates = projectThreads
+      const candidates = listedThreads
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
           (thread) =>

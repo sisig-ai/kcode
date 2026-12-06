@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  MAESTRO_PROJECT_ID,
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -36,13 +37,14 @@ function makeThread(input: {
   readonly now: DateTime.Utc;
   readonly worktreePath: string | null;
   readonly runtimeMode?: RuntimeMode;
+  readonly projectId?: ProjectId;
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
   return {
     createdBy: "user",
     creationSource: "web",
     id: threadId,
-    projectId,
+    projectId: input.projectId ?? projectId,
     title: "Runtime policy",
     providerInstanceId,
     modelSelection,
@@ -183,6 +185,30 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
+    }),
+  );
+
+  it.effect("pins a Maestro thread to approval-required with the maestro agent role", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const resolved = yield* policy.resolve({
+        thread: makeThread({
+          now: yield* DateTime.now,
+          worktreePath: null,
+          runtimeMode: "full-access",
+          projectId: MAESTRO_PROJECT_ID,
+        }),
+        modelSelection,
+      });
+
+      assert.equal(resolved.runtimeMode, "approval-required");
+      assert.equal(resolved.agentRole, "maestro");
+
+      const ordinary = yield* policy.resolve({
+        thread: makeThread({ now: yield* DateTime.now, worktreePath: null }),
+        modelSelection,
+      });
+      assert.isUndefined(ordinary.agentRole);
     }),
   );
 });

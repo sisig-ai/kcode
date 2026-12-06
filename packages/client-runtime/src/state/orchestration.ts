@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
   type EnvironmentId,
   type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
@@ -203,6 +204,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
+    }),
+    // Get-or-create the reserved Maestro project and its latest conversation. Project and
+    // thread creation commit events arrive over `subscribeShell`, so no extra refresh is needed.
+    ensureMaestro: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:ensure-maestro",
+      tag: WS_METHODS.maestroEnsure,
     }),
     forceStopThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:force-stop-thread",

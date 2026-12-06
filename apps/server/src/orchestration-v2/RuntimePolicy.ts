@@ -1,5 +1,7 @@
 import {
   isRuntimeModeAbove,
+  MAESTRO_AGENT_ROLE,
+  MAESTRO_PROJECT_ID,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
   OrchestrationV2AppThread,
@@ -191,11 +193,18 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode:
+            input.thread.projectId === MAESTRO_PROJECT_ID
+              ? "approval-required"
+              : providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          // Maestro orchestrates only; adapters restrict tools and add the persona from this flag.
+          ...(input.thread.projectId === MAESTRO_PROJECT_ID
+            ? { agentRole: MAESTRO_AGENT_ROLE }
+            : {}),
         });
       }),
     });

@@ -1,6 +1,7 @@
 import {
   AgentToolsListError,
   GitCommandError,
+  MaestroEnsureError,
   OrchestrationDispatchCommandError,
 } from "@kcode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -242,6 +243,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as MaestroService from "./maestro/MaestroService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -1476,6 +1478,7 @@ export const layerWsRpc = (
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
+      const maestro = yield* MaestroService.MaestroService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -3246,6 +3249,16 @@ export const layerWsRpc = (
                     cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
                       ? cause.message
                       : "Failed to mutate project.",
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.maestroEnsure]: (input) =>
+          startup.enqueueCommand(maestro.ensure(input)).pipe(
+            Effect.mapError(
+              (cause) =>
+                new MaestroEnsureError({
+                  message: "Failed to prepare the Maestro conversation.",
                   cause,
                 }),
             ),

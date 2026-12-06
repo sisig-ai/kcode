@@ -6,6 +6,7 @@ import type {
   ScopedProjectRef,
   ServerConfig,
 } from "@kcode/contracts";
+import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -93,7 +94,13 @@ export function createEnvironmentProjectAtoms(input: {
   const projectRefsAtom = Atom.make((get) => {
     const refs: ScopedProjectRef[] = [];
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      refs.push(...get(environmentProjectRefsAtom(environmentId)));
+      // Maestro has a reserved home of its own; lists and pickers never offer it as a project.
+      // Point reads through projectAtom stay complete, as threadShellAtom does for threads.
+      refs.push(
+        ...get(environmentProjectRefsAtom(environmentId)).filter(
+          (ref) => ref.projectId !== MAESTRO_PROJECT_ID,
+        ),
+      );
     }
     if (projectRefsEqual(previousProjectRefs, refs)) {
       return previousProjectRefs;

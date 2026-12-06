@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  MAESTRO_PROJECT_ID,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -904,3 +905,60 @@ it.effect("searches on the reader worker while the writer is busy", () =>
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.layer(layerTest)("ThreadSearch Maestro exclusion", (it) => {
+  it.effect("never returns the Maestro project's threads, messages, or older settled rows", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const ordinaryProject = ProjectId.make("project:ordinary-palette");
+      yield* createProject(ordinaryProject);
+      yield* createProject(MAESTRO_PROJECT_ID);
+
+      const maestroThread = ThreadId.make("thread:maestro-palette");
+      const ordinaryThread = ThreadId.make("thread:ordinary-palette");
+      const settledMaestroThread = ThreadId.make("thread:maestro-settled");
+      yield* Effect.forEach(
+        [
+          thread(maestroThread, MAESTRO_PROJECT_ID, { title: "Plover nest" }),
+          thread(ordinaryThread, ordinaryProject, { title: "Plover nest" }),
+          message(maestroThread, "maestro-message", "user", "a plover note", { minute: 2 }),
+          message(ordinaryThread, "ordinary-message", "user", "a plover note", { minute: 2 }),
+          thread(settledMaestroThread, MAESTRO_PROJECT_ID, {
+            title: "Kestrel nest",
+            settledAt: at(10),
+          }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      assert.deepEqual(
+        (yield* search.searchThreads({ query: "plover" })).matches.map((match) => match.threadId),
+        [ordinaryThread],
+      );
+      // Even a search explicitly scoped to the Maestro project cannot surface its threads.
+      assert.deepEqual(
+        (yield* search.searchThreads({ query: "plover", projectId: MAESTRO_PROJECT_ID })).matches,
+        [],
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "kestrel",
+          before: DateTime.formatIso(at(30)),
+          messageThreadIds: [],
+        }),
+        [],
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "kestrel",
+          before: DateTime.formatIso(at(30)),
+          projectIds: [MAESTRO_PROJECT_ID],
+          messageThreadIds: [],
+        }),
+        [],
+      );
+    }),
+  );
+});

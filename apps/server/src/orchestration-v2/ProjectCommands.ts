@@ -2,6 +2,7 @@ import {
   type CommandId,
   type EventId,
   MAX_SCRIPT_ID_LENGTH,
+  MAESTRO_PROJECT_ID,
   type ModelSelection,
   type ProjectIconOverride,
   ProjectId,
@@ -197,6 +198,14 @@ export function planProjectCommand(input: {
       const project = activeProject;
       if (project === undefined) return missingProject();
       if (
+        project.projectId === MAESTRO_PROJECT_ID &&
+        (command.title !== undefined || command.workspaceRoot !== undefined)
+      ) {
+        return invariant(
+          "The Maestro project's title and workspace root are reserved and cannot be changed.",
+        );
+      }
+      if (
         command.projectIcon?.kind === "monogram" &&
         countProjectMonogramGraphemes(command.projectIcon.text, monogramSegmenter) > 2
       ) {
@@ -248,6 +257,9 @@ export function planProjectCommand(input: {
 
     case "project.delete": {
       if (activeProject === undefined) return missingProject();
+      if (command.projectId === MAESTRO_PROJECT_ID) {
+        return invariant("The Maestro project cannot be deleted.");
+      }
       // Thread children are deleted by ProjectService before this event commits.
       return Result.succeed({
         ...base,

@@ -414,7 +414,7 @@ type TurnTerminal =
 type Rule = Permission.Rule;
 type RulesPolicy = Pick<
   ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-  "runtimeMode" | "interactionMode" | "workspace"
+  "runtimeMode" | "interactionMode" | "workspace" | "agentRole"
 >;
 type NativeForm = EventOf<"form.created">["data"]["form"];
 
@@ -438,6 +438,28 @@ interface PendingRequest {
 }
 
 const rule = (action: string, effect: Rule["effect"]): Rule => ({ action, resource: "*", effect });
+
+/**
+ * Maestro is chat-only. These follow every allow and saved grant in `sessionRules`, where the last
+ * matching rule wins, so no mode or agent rule can re-enable a shell or a file mutation.
+ */
+export const MAESTRO_PERMISSION_RULES: ReadonlyArray<Rule> = [
+  rule("shell", "deny"),
+  rule("bash", "deny"),
+  rule("edit", "deny"),
+  rule("write", "deny"),
+  rule("patch", "deny"),
+  rule("apply_patch", "deny"),
+  rule("todowrite", "deny"),
+  rule("webfetch", "deny"),
+  rule("websearch", "deny"),
+  rule("codesearch", "deny"),
+  rule("read", "allow"),
+  rule("grep", "allow"),
+  rule("glob", "allow"),
+  rule("list", "allow"),
+  rule("find", "allow"),
+];
 
 /** OpenCode names tools `<server>_<tool>` and models reject names over 64 chars; a short hashed
  * server name leaves room for the longest KCode tool name. */
@@ -534,6 +556,7 @@ const sessionRules = (
     resource: name,
     effect: "deny",
   })),
+  ...(policy.agentRole === "maestro" ? MAESTRO_PERMISSION_RULES : []),
 ];
 
 const sameRules = (left: ReadonlyArray<Rule> | undefined, right: ReadonlyArray<Rule>) =>

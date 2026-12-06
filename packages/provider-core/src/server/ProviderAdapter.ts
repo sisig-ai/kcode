@@ -1,6 +1,7 @@
 import type { OrchestrationV2HistoricalMessage } from "@kcode/contracts";
 import {
   type AgentFeedbackMode,
+  AgentRole,
   ChatAttachment,
   CheckpointId,
   MessageId,
@@ -74,6 +75,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /** KCode's own agent role for this thread; adapters restrict tools and add the persona. */
+  agentRole: Schema.optional(AgentRole),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
