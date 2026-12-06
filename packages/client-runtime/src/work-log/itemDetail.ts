@@ -59,10 +59,7 @@ export function threadReadTarget(
   return {
     tool,
     ref: { environmentId, threadId },
-    title:
-      linkedEnvironmentId === null || linkedEnvironmentId === environmentId
-        ? (thread?.title ?? null)
-        : null,
+    title: thread?.title ?? null,
   };
 }
 

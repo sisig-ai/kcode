@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type OrchestrationV2IdleCompaction,
+  type OrchestrationV2LinkedSender,
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
   type ThreadId,
@@ -67,6 +68,7 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly senderThreadId?: ThreadId | undefined;
+  readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
@@ -113,7 +115,9 @@ export function resolveUserMessagePresentation(message: {
     attribution:
       message.createdBy !== "agent"
         ? null
-        : message.creationSource === "server" && message.senderThreadId === undefined
+        : message.creationSource === "server" &&
+            message.senderThreadId === undefined &&
+            message.linkedSender === undefined
           ? "kcode"
           : "agent",
     scheduledTaskId: undefined,

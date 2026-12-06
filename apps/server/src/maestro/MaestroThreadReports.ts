@@ -72,6 +72,28 @@ export type MaestroSendOutcome =
   | { readonly status: "not_owned" }
   | { readonly status: "unreachable"; readonly environmentId: EnvironmentId };
 
+/**
+ * Where a report goes: that chat while it is an active Maestro chat, else the
+ * latest active one, or none when Maestro has no chat.
+ */
+export const maestroReportTarget = Effect.fnUntraced(function* (threadId: ThreadId | null) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const owner = threadId === null ? null : yield* projections.getThreadShell(threadId);
+  if (
+    owner !== null &&
+    owner.projectId === MAESTRO_PROJECT_ID &&
+    owner.archivedAt === null &&
+    owner.deletedAt === null
+  ) {
+    return owner.id;
+  }
+  const { threads } = yield* projections.getShellSnapshot({
+    location: "active",
+    projectId: MAESTRO_PROJECT_ID,
+  });
+  return Option.getOrNull(Option.map(latestConversationOf(threads), (thread) => thread.id));
+});
+
 export class MaestroThreadReports extends Context.Service<
   MaestroThreadReports,
   {
@@ -249,11 +271,9 @@ const make = Effect.gen(function* () {
   const targetOf = Effect.fnUntraced(function* (owner: CoordinatorOwner) {
     if (owner.thread.archivedAt === null && owner.thread.deletedAt === null) return owner.thread.id;
     if (owner.kind === "suite") return null;
-    const { threads } = yield* projections.getShellSnapshot({
-      location: "active",
-      projectId: MAESTRO_PROJECT_ID,
-    });
-    return Option.getOrNull(Option.map(latestConversationOf(threads), (thread) => thread.id));
+    return yield* maestroReportTarget(owner.thread.id).pipe(
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+    );
   });
 
   /** The newest active Maestro chat, creating one when Maestro has none yet. */

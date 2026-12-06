@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId, ThreadId } from "@kcode/contracts";
+import { ComposerContextId, EnvironmentId, GuestMessageId, ThreadId } from "@kcode/contracts";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 
@@ -83,6 +83,19 @@ describe("resolveUserMessagePresentation", () => {
         createdBy: "agent",
         creationSource: "server",
         senderThreadId,
+      }).attribution,
+    ).toBe("agent");
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        text: "Report from thread Worker: Finished.",
+        createdBy: "agent",
+        creationSource: "server",
+        linkedSender: {
+          environmentId: EnvironmentId.make("environment-box"),
+          threadId: senderThreadId,
+          title: "Worker",
+        },
       }).attribution,
     ).toBe("agent");
     expect(

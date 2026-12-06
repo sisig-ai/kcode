@@ -1524,7 +1524,10 @@ const layerMaestroMemoryToolkit = toolkitRegistration(
   MaestroMemoryHandlers.layer,
 );
 
-const layerMaestroSendToolkit = toolkitRegistration(MaestroSendToolkit, MaestroSendHandlers.layer);
+export const layerMaestroSendToolkit = toolkitRegistration(
+  MaestroSendToolkit,
+  MaestroSendHandlers.layer,
+);
 
 const layerSuiteSendToolkit = toolkitRegistration(SuiteSendToolkit, SuiteSendHandlers.layer);
 

@@ -91,6 +91,31 @@ it.each(["kcode_thread_read", "kcode_thread_send"] as const)(
   },
 );
 
+it("keeps the tool result's thread title when the thread is on a linked environment", () => {
+  const sourceEnvironmentId = EnvironmentId.make("environment-laptop");
+  const linkedEnvironmentId = EnvironmentId.make("environment-box");
+  const threadId = ThreadId.make("thread:worker");
+  const target = threadReadTarget(
+    {
+      ...toolItem({
+        thread: {
+          threadId,
+          title: "Box worker",
+          link: `[Box worker](kcode-thread://v2/${linkedEnvironmentId}/${threadId})`,
+        },
+      }),
+      toolName: "mcp__kcode__kcode_thread_read",
+      input: { threadId },
+    },
+    sourceEnvironmentId,
+  );
+  expect(target).toEqual({
+    tool: "kcode_thread_read",
+    ref: { environmentId: linkedEnvironmentId, threadId },
+    title: "Box worker",
+  });
+});
+
 describe("fileReadExcerpt", () => {
   const path = "/repo/src/main.ts";
   const excerpt = { path, startLine: 21, lines: ["  const rows = [", "", "\t];"] };
