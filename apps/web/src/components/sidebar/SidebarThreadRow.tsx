@@ -45,6 +45,7 @@ import {
   BotIcon,
   CornerDownRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -557,6 +558,9 @@ type SortableThreadRowBag = Pick<
 >;
 
 const NESTED_ROW_INDENT_REM = 1.375;
+const NESTED_ROW_LINE_HEIGHT_REM = 1.75;
+/** The nested line inside its list item's py-0.5, for the row's content-visibility hint. */
+export const NESTED_ROW_HEIGHT_REM = NESTED_ROW_LINE_HEIGHT_REM + 0.25;
 
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
@@ -696,6 +700,10 @@ type SidebarThreadRowProps = {
   navigationParent?: string | undefined;
   /** How many threads up the list's own row is, for a thread listed under the one that started it. */
   nestedDepth?: number | undefined;
+  /** Live children listed under this row; zero when it has none. */
+  nestedChildCount?: number | undefined;
+  nestedCollapsed?: boolean | undefined;
+  onToggleNested?: ((threadKey: string) => void) | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -1226,7 +1234,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <CornerDownRightIcon
         aria-hidden
         data-testid="sidebar-row-nested-marker"
-        className="pointer-events-none absolute top-2.5 size-3.5 text-icon-muted"
+        className="pointer-events-none absolute top-1/2 size-3.5 -translate-y-1/2 text-icon-muted"
         style={{ insetInlineStart: `${(nestedDepth - 1) * NESTED_ROW_INDENT_REM + 0.375}rem` }}
       />
     ) : null;
@@ -1263,6 +1271,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Cards can let a long title wrap onto a second line; slim and folder rows stay one line.
   const titleWraps =
     variant === "card" &&
+    nestedDepth === 0 &&
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
@@ -1516,6 +1525,82 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       providerEntryByInstanceId={props.providerEntryByInstanceId}
     />
   );
+  const nestedChildCount = props.nestedChildCount ?? 0;
+  const nestedCollapsed = props.nestedCollapsed ?? false;
+  const onToggleNested = props.onToggleNested;
+  const nestedToggleLabel = nestedCollapsed ? gt`Show nested threads` : gt`Hide nested threads`;
+  const nestedToggle =
+    nestedChildCount > 0 && onToggleNested !== undefined ? (
+      <SharedTooltipTrigger
+        side="right"
+        render={
+          <button
+            type="button"
+            data-testid="sidebar-row-nested-toggle"
+            aria-expanded={!nestedCollapsed}
+            aria-label={nestedToggleLabel}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onToggleNested(threadKey);
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-icon-muted outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+        label={nestedToggleLabel}
+      >
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3.5 transition-transform", nestedCollapsed && "-rotate-90")}
+        />
+      </SharedTooltipTrigger>
+    ) : null;
+  if (nestedDepth > 0) {
+    return (
+      <li
+        data-thread-item={threadKey}
+        {...(fileDropHandlers ?? {})}
+        className="relative list-none py-0.5 [content-visibility:auto]"
+        style={{ ...nestedIndent, containIntrinsicSize: `auto ${NESTED_ROW_HEIGHT_REM}rem` }}
+      >
+        {nestedMarker}
+        <ThreadHoverCardTrigger
+          card={detailsTooltip}
+          disabled={isRenaming || snoozeMenuOpen || props.preview}
+          render={
+            <div
+              ref={rowRef}
+              role="button"
+              tabIndex={0}
+              data-sidebar-row={threadKey}
+              data-sidebar-parent={props.navigationParent}
+              aria-label={accessibility.label}
+              aria-current={accessibility.current}
+              data-testid="sidebar-row-nested"
+              aria-busy={isRegeneratingTitle || undefined}
+              className={cn(rowSurfaceClassName, "flex items-center gap-1.5 px-2.5")}
+              style={{ height: `${NESTED_ROW_LINE_HEIGHT_REM}rem` }}
+              onClick={handleClick}
+              onPointerEnter={intentPrefetch.onPointerEnter}
+              onPointerLeave={intentPrefetch.onPointerLeave}
+              onPointerDown={intentPrefetch.onPointerDown}
+              onDoubleClick={handleDoubleClick}
+              onKeyDown={handleKeyDown}
+              onContextMenu={handleContextMenu}
+            />
+          }
+        >
+          <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center">
+            {providerIcon}
+          </span>
+          {nestedToggle}
+          {title}
+        </ThreadHoverCardTrigger>
+      </li>
+    );
+  }
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
   const runningSubagents = thread.pendingBackgroundTasks.filter(
     (task) => task.kind === "subagent",
@@ -1681,6 +1766,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {nestedToggle}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">

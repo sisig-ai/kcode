@@ -1746,12 +1746,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
   const nestedThreadsByParent = groupSidebarNestedThreads(threads, delegatedUnderParent);
+  const [collapsedNestedParentKeys, setCollapsedNestedParentKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleNestedThreads = useStableCallback((threadKey: string) => {
+    setCollapsedNestedParentKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(threadKey)) next.add(threadKey);
+      return next;
+    });
+  });
+  const nestedParentKeyByRowKey = new Map<string, string>();
+  for (const [parentKey, children] of nestedThreadsByParent) {
+    for (const child of children) {
+      nestedParentKeyByRowKey.set(threadShellKey(child), parentKey);
+    }
+  }
+  const isNestedRowShown = (rowKey: string): boolean => {
+    let parentKey = nestedParentKeyByRowKey.get(rowKey);
+    if (parentKey === undefined) return false;
+    while (parentKey !== undefined) {
+      if (collapsedNestedParentKeys.has(parentKey)) return false;
+      parentKey = nestedParentKeyByRowKey.get(parentKey);
+    }
+    return true;
+  };
   // The open thread's own nested row shows it is open, so its parent's row does not.
-  const routeThreadIsNested =
-    routeThreadKey !== null &&
-    [...nestedThreadsByParent.values()].some((children) =>
-      children.some((child) => threadShellKey(child) === routeThreadKey),
-    );
+  // A child hidden inside a collapsed parent counts as open on that parent instead.
+  const routeThreadIsNested = routeThreadKey !== null && isNestedRowShown(routeThreadKey);
   // A nested row is not one of the list's own threads, so it opens but never joins a selection.
   const handleNestedThreadClick = useStableCallback(
     (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
@@ -3732,10 +3754,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : ("slim" as const);
                       const supportsListActions =
                         !isNested && serverConfigs.has(thread.environmentId);
+                      const nestedChildren = nestedThreadsByParent.get(threadKey) ?? EMPTY_THREADS;
+                      const nestedCollapsed = collapsedNestedParentKeys.has(threadKey);
                       const rowProps = {
                         thread,
                         variant: rowVariant,
                         layout: rowLayout,
+                        nestedChildCount: nestedChildren.length,
+                        nestedCollapsed,
+                        onToggleNested: toggleNestedThreads,
                         navigationParent:
                           folderRow ??
                           (section === "working" || section === "snoozed" || section === "settled"
@@ -3821,9 +3848,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onAcknowledgeWoke: acknowledgeWoke,
                       };
                       // A thread this one started sits right under it, whatever its own place in the list.
-                      const nestedRows = (nestedThreadsByParent.get(threadKey) ?? []).map((child) =>
-                        renderThreadRow(child, section, folderRow, nestedDepth + 1),
-                      );
+                      const nestedRows = nestedCollapsed
+                        ? []
+                        : nestedChildren.map((child) =>
+                            renderThreadRow(child, section, folderRow, nestedDepth + 1),
+                          );
                       const row = isNested ? (
                         <NestedThreadRow
                           key={threadKey}

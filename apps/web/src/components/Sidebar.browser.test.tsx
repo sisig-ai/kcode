@@ -56,7 +56,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
-import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { NESTED_ROW_HEIGHT_REM, SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -961,11 +961,17 @@ describe("sidebar thread card layout", () => {
     updatedAt: "2026-01-01T00:00:00.000Z",
   });
 
-  async function renderSidebar(projects: Project[], threads: EnvironmentThreadShell[]) {
+  async function renderSidebar(
+    projects: Project[],
+    threads: EnvironmentThreadShell[],
+    routeThreadRef: ScopedThreadRef | null = null,
+  ) {
     const primary = projects[0]!;
     vi.mocked(useProjects).mockReturnValue(projects);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(
+      routeThreadRef === null ? null : { kind: "server", threadRef: routeThreadRef },
+    );
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
@@ -973,7 +979,7 @@ describe("sidebar thread card layout", () => {
       defaultProjectFallbackReady: true,
       handleNewThread: vi.fn().mockResolvedValue(null),
       routeDraftId: null,
-      routeThreadRef: null,
+      routeThreadRef,
     });
     return render(
       <SidebarProvider>
@@ -984,6 +990,30 @@ describe("sidebar thread card layout", () => {
 
   const threadItem = (screen: { container: HTMLElement }, id: string) =>
     screen.container.querySelector<HTMLElement>(`[data-thread-item$="${id}"]`);
+
+  const nestedThreadPair = (web: Project) => {
+    const parentId = ThreadId.make("thread-parent");
+    return {
+      parent: makeThreadFixture({
+        environmentId: web.environmentId,
+        projectId: web.id,
+        id: parentId,
+        title: "Parent thread",
+      }),
+      child: makeThreadFixture({
+        environmentId: web.environmentId,
+        projectId: web.id,
+        id: ThreadId.make("thread-child"),
+        title: "Child thread",
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: parentId,
+          relationshipToParent: "subagent",
+        },
+        runtime: runningRuntime(),
+      }),
+    };
+  };
 
   it("shows a working thread's running duration without the word Working", async () => {
     using _now = vi
@@ -1073,6 +1103,87 @@ describe("sidebar thread card layout", () => {
     expect(parentItem.nextElementSibling).toBe(childItem);
     expect(childItem.querySelector('[data-testid="sidebar-row-nested-marker"]')).not.toBeNull();
     expect(parentItem.querySelector('[data-testid="sidebar-row-nested-marker"]')).toBeNull();
+  });
+
+  it("renders a nested child as one compact line with its provider icon", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const web = project("web");
+    const { parent, child } = nestedThreadPair(web);
+    await using screen = await renderSidebar([web], [parent, child]);
+    const nestedItem = threadItem(screen, "thread-child")!;
+    const nestedRow = nestedItem.querySelector<HTMLElement>('[data-testid="sidebar-row-nested"]')!;
+    const parentCard = threadItem(screen, "thread-parent")!.querySelector<HTMLElement>(
+      "[data-testid=sidebar-row-card]",
+    )!;
+    expect(nestedRow.textContent).toContain("Child thread");
+    // The provider icon slot leads the line; this harness has no provider entries to draw into it.
+    const providerSlot = nestedRow.firstElementChild;
+    expect(providerSlot?.getAttribute("aria-hidden")).toBe("true");
+    expect(providerSlot?.className).toContain("shrink-0");
+    // Provider slot and title; no metadata row, status slot or time.
+    expect(nestedRow.children).toHaveLength(2);
+    expect(nestedRow.getBoundingClientRect().height).toBe(28);
+    expect(Math.round(nestedItem.getBoundingClientRect().height)).toBe(NESTED_ROW_HEIGHT_REM * 16);
+    expect(nestedRow.getBoundingClientRect().height).toBeLessThan(
+      parentCard.getBoundingClientRect().height,
+    );
+  });
+
+  it("collapses and expands a parent's nested children without navigating", async () => {
+    const web = project("web");
+    const { parent, child } = nestedThreadPair(web);
+    const parentRef = scopeThreadRef(parent.environmentId, parent.id);
+    await using screen = await renderSidebar([web], [parent, child], parentRef);
+    const parentItem = () => threadItem(screen, "thread-parent")!;
+    const toggle = () =>
+      parentItem().querySelector<HTMLElement>('[data-testid="sidebar-row-nested-toggle"]')!;
+    const parentRow = () => parentItem().querySelector<HTMLElement>("[data-sidebar-row]")!;
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    await expect.element(screen.getByText("Child thread")).toBeVisible();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(parentRow().getAttribute("aria-current")).toBe("page");
+
+    await userEvent.click(toggle());
+    expect(threadItem(screen, "thread-child")).toBeNull();
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.router!.state.location.pathname).toBe("/");
+    // The parent stands in for the open child it now hides.
+    expect(parentRow().getAttribute("aria-current")).toBe("page");
+
+    await userEvent.click(toggle());
+    await expect.element(screen.getByText("Child thread")).toBeVisible();
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("skips a collapsed parent's hidden child when stepping to the previous thread", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const web = project("web");
+    const { parent, child } = nestedThreadPair(web);
+    const next = makeThreadFixture({
+      environmentId: web.environmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-next"),
+      title: "Next thread",
+    });
+    const parentRef = scopeThreadRef(parent.environmentId, parent.id);
+    await using screen = await renderSidebar([web], [parent, child, next], parentRef);
+    await userEvent.click(
+      threadItem(screen, "thread-parent")!.querySelector<HTMLElement>(
+        '[data-testid="sidebar-row-nested-toggle"]',
+      )!,
+    );
+    expect(threadItem(screen, "thread-child")).toBeNull();
+
+    await userEvent.keyboard("{Control>}{Shift>}{BracketLeft}{/Shift}{/Control}");
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe("/local/thread-next"),
+    );
   });
 
   it("keeps a thread with no parent pointer at the top level", async () => {
