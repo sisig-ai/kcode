@@ -116,6 +116,34 @@ it("keeps the tool result's thread title when the thread is on a linked environm
   });
 });
 
+it("takes a forwarded send's title from the label in its link", () => {
+  const sourceEnvironmentId = EnvironmentId.make("environment-laptop");
+  const linkedEnvironmentId = EnvironmentId.make("7bcc309d-5b6c-47f2-9740-3fd2210d54cd");
+  const threadId = ThreadId.make("mcp:launch:1fd4");
+  const target = threadReadTarget(
+    {
+      ...toolItem({
+        structuredContent: {
+          threadId,
+          link: `[Test ping from komurin](kcode-thread://v2/${linkedEnvironmentId}/${threadId})`,
+          messageId: "message",
+          runId: "run",
+          status: "starting",
+          delivery: "started",
+        },
+      }),
+      toolName: "mcp__kcode__kcode_thread_send",
+      input: { environmentId: linkedEnvironmentId, threadId, message: "Test ping from komurin" },
+    },
+    sourceEnvironmentId,
+  );
+  expect(target).toEqual({
+    tool: "kcode_thread_send",
+    ref: { environmentId: linkedEnvironmentId, threadId },
+    title: "Test ping from komurin",
+  });
+});
+
 describe("fileReadExcerpt", () => {
   const path = "/repo/src/main.ts";
   const excerpt = { path, startLine: 21, lines: ["  const rows = [", "", "\t];"] };

@@ -35,19 +35,23 @@ export function threadReadTarget(
   const input = isRecord(item.input) ? item.input : undefined;
   const args = isRecord(input?.args) ? input.args : input;
   const output = compactDynamicToolOutput(item.output, item.toolName);
-  const returned = output?.isError ? undefined : output?.thread;
+  const structured = output?.isError ? undefined : output;
+  const returned = structured?.thread;
   const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
   const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
   if (threadId === null) return null;
   const thread = returned?.threadId === threadId ? returned : undefined;
+  const link = thread?.link ?? structured?.link;
   let linkedEnvironmentId: EnvironmentId | null = null;
-  if (thread?.link) {
-    replaceThreadLinks(thread.link, (link) => {
+  let linkTitle: string | null = null;
+  if (link) {
+    replaceThreadLinks(link, (target, label) => {
       if (
-        link.environmentId !== null &&
-        threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
+        threadLinkCandidates(target, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
       ) {
-        linkedEnvironmentId ??= link.environmentId;
+        if (target.environmentId !== null) linkedEnvironmentId ??= target.environmentId;
+        const title = label?.trim();
+        if (title) linkTitle ??= title;
       }
       return undefined;
     });
@@ -59,7 +63,7 @@ export function threadReadTarget(
   return {
     tool,
     ref: { environmentId, threadId },
-    title: thread?.title ?? null,
+    title: thread?.title ?? linkTitle,
   };
 }
 

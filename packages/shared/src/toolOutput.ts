@@ -47,6 +47,7 @@ interface ResultEnvelope {
 interface CompactToolOutput {
   isError?: true;
   threadId?: string;
+  link?: string;
   messageId?: string;
   taskId?: string;
   scheduledTaskId?: string;
@@ -208,6 +209,8 @@ export function compactDynamicToolOutput(
         }
       }
     }
+    // A forwarded send reports the target thread's link at the top level, with no nested thread.
+    if (typeof data.link === "string" && data.link.length <= 2048) output.link = data.link;
 
     if (Array.isArray(data.threads)) {
       let complete = data.threads.length <= MAX_THREADS;
