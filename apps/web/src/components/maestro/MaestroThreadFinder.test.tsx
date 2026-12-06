@@ -5,6 +5,23 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { MaestroThreadFinderRows } from "./MaestroThreadFinder";
 import type { MaestroThreadFinderRow } from "./maestro.logic";
 
+vi.mock("gt-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("gt-react")>();
+  const format = (value: unknown) =>
+    typeof value === "object" && value !== null ? Object.values(value).join(" ") : String(value);
+  const gt = (strings: TemplateStringsArray, ...values: ReadonlyArray<unknown>) =>
+    strings.reduce(
+      (out, part, index) => `${out}${part}${index < values.length ? format(values[index]) : ""}`,
+      "",
+    );
+  return {
+    ...actual,
+    T: ({ children }: { readonly children?: React.ReactNode }) => children,
+    useGT: () => gt,
+    useMessages: () => actual.mFallback,
+  };
+});
+
 const env = "env-local" as EnvironmentId;
 const ref = (threadId: string): ScopedThreadRef => ({
   environmentId: env,
