@@ -446,20 +446,20 @@ describe("DesktopWindow", () => {
   it("accepts only the same-origin Maestro popup URL", () => {
     for (const applicationUrl of ["kcode://app/", "kcode-dev://app/"]) {
       for (const url of [
-        `${applicationUrl}maestro`,
-        `${applicationUrl}maestro/`,
-        `${applicationUrl}maestro?x=1`,
-        `${applicationUrl}maestro#chat`,
+        `${applicationUrl}#/maestro`,
+        `${applicationUrl}#/maestro/`,
+        `${applicationUrl}#/maestro?x=1`,
       ]) {
         assert.isTrue(DesktopWindow.isMaestroWindowOpenUrl({ applicationUrl, url }), url);
       }
       for (const url of [
-        `${applicationUrl}maestro-evil`,
-        `${applicationUrl}maestro/thread/1`,
-        `${applicationUrl}settings`,
+        `${applicationUrl}maestro`,
+        `${applicationUrl}#/maestro-evil`,
+        `${applicationUrl}#/maestro/thread/1`,
+        `${applicationUrl}#/settings`,
         `${applicationUrl}`,
-        "https://example.com/maestro",
-        "kcode://other/maestro",
+        "https://example.com/#/maestro",
+        "kcode://other/#/maestro",
         "garbage",
       ]) {
         assert.isFalse(DesktopWindow.isMaestroWindowOpenUrl({ applicationUrl, url }), url);
@@ -994,7 +994,7 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("window open handler was not registered");
         }
         const response = openHandler({
-          url: "kcode-dev://app/maestro",
+          url: "kcode-dev://app/#/maestro",
         } as Electron.HandlerDetails);
         assert.equal(response.action, "allow");
         if (response.action !== "allow") {
@@ -1027,7 +1027,7 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("popup open handler was not registered");
         }
         assert.deepEqual(
-          popupOpenHandler({ url: "kcode-dev://app/maestro" } as Electron.HandlerDetails),
+          popupOpenHandler({ url: "kcode-dev://app/#/maestro" } as Electron.HandlerDetails),
           { action: "deny" },
         );
         assert.deepEqual(

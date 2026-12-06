@@ -19,6 +19,13 @@ afterEach(() => {
 });
 
 describe("maestro window", () => {
+  it("opens the hash route in Electron and the path route on the web", async () => {
+    const { resolveMaestroWindowUrl } = await import("./maestroWindow");
+
+    expect(resolveMaestroWindowUrl(true)).toBe("/#/maestro");
+    expect(resolveMaestroWindowUrl(false)).toBe("/maestro");
+  });
+
   it("reports a blocked popup and stores nothing", async () => {
     const open = vi.fn(() => null);
     stubWindowOpen(open);

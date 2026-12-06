@@ -1,3 +1,5 @@
+import { isElectron } from "~/env";
+
 export const MAESTRO_WINDOW_PATH = "/maestro";
 export const MAESTRO_WINDOW_NAME = "kcode-maestro";
 const MAESTRO_WINDOW_CHANNEL = "kcode:maestro-window";
@@ -7,6 +9,11 @@ export interface MaestroWindowMessage {
 }
 
 let maestroWindow: Window | null = null;
+
+/** Desktop routes with hash history, so the window path belongs after the `#`. */
+export function resolveMaestroWindowUrl(electron: boolean): string {
+  return electron ? `/#${MAESTRO_WINDOW_PATH}` : MAESTRO_WINDOW_PATH;
+}
 
 /**
  * Opens the Maestro window, or focuses it when it is already open. Callers
@@ -20,7 +27,7 @@ export function openMaestroWindow(): boolean {
   // No `noopener`: this is our own same-origin page, and desktop's main
   // process turns this exact window.open into a dedicated BrowserWindow.
   const opened = window.open(
-    MAESTRO_WINDOW_PATH,
+    resolveMaestroWindowUrl(isElectron),
     MAESTRO_WINDOW_NAME,
     "popup,width=480,height=760",
   );

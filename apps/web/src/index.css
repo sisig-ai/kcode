@@ -132,6 +132,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(kcode-mo
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
+  --desktop-window-controls-inset: 90px;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
   --workspace-controls-top: 0px;

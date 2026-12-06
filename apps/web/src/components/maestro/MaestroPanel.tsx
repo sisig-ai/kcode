@@ -20,6 +20,7 @@ import { T, msg } from "gt-react";
 import { environmentCatalog } from "~/connection/catalog";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { m } from "~/i18n/messages";
+import { isElectron } from "~/env";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { threadEnvironment } from "~/state/threads";
 import { useEnvironment } from "~/state/environments";
@@ -502,6 +503,7 @@ export function MaestroPanel({
           onResetPosition={presentation === "window" ? undefined : onResetPosition}
           dragHandlers={dragEnabled ? panelDrag.handlers : undefined}
           dragging={panelDrag.dragging}
+          windowChrome={presentation === "window" && isElectron}
         />
         {conversation}
 

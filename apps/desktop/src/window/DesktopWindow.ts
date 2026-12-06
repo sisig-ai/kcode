@@ -315,8 +315,10 @@ export function isMaestroWindowOpenUrl(input: {
   ) {
     return false;
   }
-  const { pathname } = new URL(input.url);
-  return pathname === "/maestro" || pathname === "/maestro/";
+  const { hash, pathname } = new URL(input.url);
+  if (pathname !== "/") return false;
+  const hashPath = hash.slice(1).split("?")[0];
+  return hashPath === "/maestro" || hashPath === "/maestro/";
 }
 
 function isRetryableDevelopmentRendererLoadFailure(input: {

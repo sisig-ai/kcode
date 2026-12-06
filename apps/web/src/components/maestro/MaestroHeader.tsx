@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 
 import { useComposerDraftStore, useComposerThreadDraft } from "~/composerDraftStore";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { resolveAppModelSelectionForInstance } from "~/modelSelection";
 import { Button } from "../ui/button";
 import {
@@ -82,6 +82,7 @@ export interface MaestroHeaderProps {
   readonly onResetPosition?: (() => void) | undefined;
   readonly dragHandlers?: MaestroPanelDragHandlers | undefined;
   readonly dragging?: boolean;
+  readonly windowChrome?: boolean;
 }
 
 const HEADER_ICON_BUTTON = "size-7";
@@ -327,6 +328,7 @@ export const MaestroHeader = memo(function MaestroHeader({
   onResetPosition,
   dragHandlers,
   dragging = false,
+  windowChrome = false,
 }: MaestroHeaderProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -354,6 +356,12 @@ export const MaestroHeader = memo(function MaestroHeader({
     <div
       className={cn(
         "flex h-11 min-h-11 shrink-0 items-center gap-1.5 border-b border-border/60 px-2",
+        windowChrome &&
+          "drag-region h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)]",
+        windowChrome &&
+          (isMacPlatform(navigator.platform)
+            ? "pl-(--desktop-window-controls-inset)"
+            : "wco:pr-(--workspace-native-controls-inset)"),
         dragHandlers !== undefined && "cursor-grab touch-none select-none",
         dragHandlers !== undefined && dragging && "cursor-grabbing",
       )}
