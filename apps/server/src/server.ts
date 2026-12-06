@@ -152,6 +152,7 @@ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import { OrchestrationLayerLive } from "./orchestration/runtimeLayer.ts";
+import * as MaestroService from "./orchestration/Services/MaestroService.ts";
 import {
   clearPersistedServerRuntimeState,
   makePersistedServerRuntimeState,
@@ -490,7 +491,7 @@ const AntigravityInstallationRefreshLive = Layer.effectDiscard(
   }),
 );
 
-const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
+const RuntimeCoreServicesLive = ReactorLayerLive.pipe(
   Layer.provideMerge(AntigravityInstallationRefreshLive),
   Layer.provideMerge(ProviderAuthServiceLive),
   // Core Services
@@ -552,6 +553,15 @@ const RuntimeCoreDependenciesLive = ReactorLayerLive.pipe(
       CloudManagedEndpointRuntimeLive,
     ),
   ),
+);
+
+const RuntimeCoreDependenciesLive = Layer.mergeAll(
+  RuntimeCoreServicesLive,
+  // Maestro's home is shared by the WebSocket RPC and server-side callers, so a
+  // single instance (and one serialization permit) lives at the runtime level.
+  // `provideMerge` keeps the core services in the merged output; layer
+  // memoization guarantees it is the same instance, never a second engine.
+  MaestroService.layer.pipe(Layer.provideMerge(RuntimeCoreServicesLive)),
 );
 
 const RuntimeDependenciesLive = RuntimeCoreDependenciesLive.pipe(

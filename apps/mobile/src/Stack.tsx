@@ -111,6 +111,8 @@ import { nativeHeaderScrollEdgeEffects } from "./native/StackHeader";
 import { FORM_SHEET_PRESENTATION_OPTIONS } from "./native/sheet-surface";
 import { useThreadOutboxDrain } from "./state/use-thread-outbox-drain";
 import { useComposerAttachmentUploadWorker } from "./state/composer-attachment-uploads";
+// maestro: the orchestrator panel is a detached root route (see MaestroSheet).
+import { MaestroSheet } from "./maestro/MaestroSheet";
 
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
 
@@ -473,6 +475,7 @@ const WORKSPACE_OVERLAY_ROUTES = new Set([
   "GitCommit",
   "GitConfirm",
   "GitOverview",
+  "MaestroSheet",
   "NewTaskSheet",
   "SettingsLegal",
   "SettingsSheet",
@@ -733,6 +736,25 @@ const RootStackConfig = createNativeStackNavigator({
       options: {
         gestureEnabled: true,
         headerShown: false,
+      },
+    }),
+    // maestro: Maestro's panel. Deliberately the second root route with no
+    // `linking` path: it has no durable URL of its own (the conversation is a
+    // normal thread route) and is opened from the floating Maestro button. A
+    // form sheet keeps the workspace visible behind it on iOS; Android gets a
+    // card push, matching how other sheet routes degrade there.
+    MaestroSheet: createNativeStackScreen({
+      screen: MaestroSheet,
+      options: {
+        gestureEnabled: true,
+        headerShown: false,
+        ...(Platform.OS === "android"
+          ? { presentation: "card" as const }
+          : {
+              ...FORM_SHEET_PRESENTATION_OPTIONS,
+              sheetAllowedDetents: [0.62, 1],
+              sheetGrabberVisible: true,
+            }),
       },
     }),
     SettingsLegal: createNativeStackScreen({

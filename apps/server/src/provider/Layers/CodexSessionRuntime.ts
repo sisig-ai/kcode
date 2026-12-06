@@ -75,10 +75,15 @@ function configuredMcpToolAvailability(
   appServerArgs: ReadonlyArray<string> | undefined,
   mcpCapabilities: ReadonlySet<string> | undefined,
 ): KCodeToolAvailability {
-  if (!hasConfiguredMcpServer(appServerArgs)) return { browser: false, device: false };
+  if (!hasConfiguredMcpServer(appServerArgs))
+    return { browser: false, device: false, orchestration: false };
   // Callers predating the capability set attached the browser toolkit only.
-  if (mcpCapabilities === undefined) return { browser: true, device: false };
-  return { browser: mcpCapabilities.has("preview"), device: mcpCapabilities.has("device") };
+  if (mcpCapabilities === undefined) return { browser: true, device: false, orchestration: false };
+  return {
+    browser: mcpCapabilities.has("preview"),
+    device: mcpCapabilities.has("device"),
+    orchestration: mcpCapabilities.has("orchestration"),
+  };
 }
 
 export const CodexResumeCursorSchema = Schema.Struct({
@@ -187,6 +192,8 @@ export interface CodexSessionRuntimeOptions {
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   /** Capabilities the session's `kcode` MCP credential grants; drives the prompt blocks. */
   readonly mcpCapabilities?: ReadonlySet<string>;
+  /** Maestro conversations get the orchestrator persona in runtime instructions. */
+  readonly agentRole?: "maestro" | undefined;
 }
 
 export interface CodexSessionRuntimeSendTurnInput {
@@ -592,6 +599,7 @@ function buildCodexTurnInstructions(input: {
   readonly modelName?: string;
   readonly effort?: EffectCodexSchema.V2TurnStartParams__ReasoningEffort;
   readonly browserToolsAvailable?: boolean | KCodeToolAvailability;
+  readonly agentRole?: "maestro" | undefined;
 }): Pick<CodexTurnStartParamsWithCollaborationMode, "collaborationMode" | "additionalContext"> {
   if (input.interactionMode === undefined) {
     return {};
@@ -608,7 +616,7 @@ function buildCodexTurnInstructions(input: {
       },
     },
     additionalContext: buildCodexAdditionalContext(
-      { model, modelName: input.modelName, reasoningEffort },
+      { model, modelName: input.modelName, reasoningEffort, agentRole: input.agentRole },
       input.browserToolsAvailable ?? true,
     ),
   };
@@ -634,6 +642,8 @@ export function buildTurnStartParams(input: {
   readonly interactionMode?: ProviderInteractionMode;
   /** Defaults to true so callers that predate the agent-access gate are unchanged. */
   readonly browserToolsAvailable?: boolean | KCodeToolAvailability;
+  /** Maestro conversations get the orchestrator persona in runtime instructions. */
+  readonly agentRole?: "maestro" | undefined;
 }): Effect.Effect<
   CodexTurnStartParamsWithCollaborationMode,
   CodexErrors.CodexAppServerProtocolParseError
@@ -656,6 +666,7 @@ export function buildTurnStartParams(input: {
     ...(input.modelName ? { modelName: input.modelName } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     browserToolsAvailable: input.browserToolsAvailable ?? true,
+    agentRole: input.agentRole,
   });
 
   return decodeCodexTurnStartParamsWithCollaborationMode({
@@ -2581,6 +2592,7 @@ export const makeCodexSessionRuntime = (
               options.appServerArgs,
               options.mcpCapabilities,
             ),
+            agentRole: options.agentRole,
           });
           yield* Ref.set(lastAdditionalContextRef, params.additionalContext);
           const rawResponse = yield* client.raw.request("turn/start", params);

@@ -4918,7 +4918,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           type: "preset",
           preset: "claude_code",
           // Model and effort can change after this session-level prompt is set.
-          append: buildRuntimeInstructions({ harness: "Claude Code" }),
+          append: buildRuntimeInstructions({
+            harness: "Claude Code",
+            ...(input.agentRole !== undefined ? { agentRole: input.agentRole } : {}),
+          }),
         },
         settingSources: [...CLAUDE_SETTING_SOURCES],
         // `ultracode` is a Claude Code setting, not an API effort level. It is
@@ -4949,6 +4952,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         supportedDialogKinds: ["resume_return"],
         env: McpProviderSession.withAgentDeviceEnvironment(claudeEnvironment, mcpSession),
         additionalDirectories,
+        // Maestro orchestrates; it must not edit files itself. This is the
+        // SDK's deny list, layered on top of the approval-required mode and
+        // the prompt rule.
+        ...(input.agentRole === "maestro"
+          ? { disallowedTools: ["Edit", "Write", "NotebookEdit", "WebFetch"] }
+          : {}),
         ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
         ...(mcpSession
           ? {

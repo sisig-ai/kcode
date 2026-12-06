@@ -83,6 +83,7 @@ import * as ProviderEventLoggers from "./ProviderEventLoggers.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { MAESTRO_PROJECT_ID } from "../../orchestration/Services/MaestroService.ts";
 import * as ProjectionSnapshotQuery from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 const isModelSelection = Schema.is(ModelSelection);
 const encodePromptJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -473,6 +474,21 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     ),
   );
 
+  /** Maestro conversations are the only threads allowed to orchestrate others. */
+  const isMaestroThread = Effect.fn("ProviderService.isMaestroThread")(function* (
+    threadId: ThreadId,
+  ) {
+    if (Option.isNone(projectionQuery)) return false;
+    const thread = yield* projectionQuery.value.getThreadShellById(threadId).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read the thread's project for Maestro access", {
+          cause,
+        }).pipe(Effect.as(Option.none())),
+      ),
+    );
+    return Option.isSome(thread) && thread.value.projectId === MAESTRO_PROJECT_ID;
+  });
+
   const agentAccessCapabilities = Effect.fn("ProviderService.agentAccessCapabilities")(function* (
     threadId: ThreadId,
   ) {
@@ -480,6 +496,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     const access = yield* agentAccessSettings(threadId);
     if (access.browser) capabilities.add("preview");
     if (access.device) capabilities.add("device");
+    if (yield* isMaestroThread(threadId)) capabilities.add("orchestration");
     return capabilities;
   });
 

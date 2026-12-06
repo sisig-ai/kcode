@@ -63,6 +63,8 @@ export const ProviderSessionStartInput = Schema.Struct({
   approvalPolicy: Schema.optional(ProviderApprovalPolicy),
   sandboxMode: Schema.optional(ProviderSandboxMode),
   runtimeMode: RuntimeMode,
+  /** Per-thread agent persona; Maestro conversations get the orchestrator prompt. */
+  agentRole: Schema.optional(Schema.Literal("maestro")),
 });
 export type ProviderSessionStartInput = typeof ProviderSessionStartInput.Type;
 

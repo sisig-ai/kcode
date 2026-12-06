@@ -67,6 +67,8 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "rightPanel.toggle",
   "rightPanel.toggleMaximized",
   "rightPanel.close",
+  // maestro: the always-present orchestrator panel.
+  "maestro.toggle",
   "pullRequest.copyNumber",
   "diff.toggle",
   "preview.toggle",

@@ -1,5 +1,6 @@
 import type { ComposerTextPaste } from "../native/KCodeComposerEditor.types";
 import { useAtomValue } from "@effect/atom-react";
+import * as Option from "effect/Option";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
 
@@ -13,6 +14,7 @@ import {
   type ModelSelection,
   type ProviderInteractionMode,
   type RuntimeMode,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@kcode/contracts";
 import { safeErrorLogAttributes } from "@kcode/client-runtime/errors";
@@ -65,8 +67,8 @@ import {
   useComposerDraft,
 } from "./use-composer-drafts";
 import { setPendingConnectionError } from "../state/use-remote-environment-registry";
-import { useSelectedThreadDetail } from "../state/use-thread-detail";
-import { useThreadSelection } from "../state/use-thread-selection";
+import { useThreadSelection, useThreadSelectionForRef } from "../state/use-thread-selection";
+import type { ThreadSelectionState } from "../state/use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { dispatchingQueuedMessageIdAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
@@ -124,12 +126,30 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState() {
+  return useThreadComposerStateForSelection(useThreadSelection());
+}
+
+/**
+ * Composer state for an explicit thread ref.
+ *
+ * `useThreadComposerState()` is the route wrapper; the Maestro sheet uses this
+ * one so its conversation composer keys drafts, queue, and approvals off the
+ * Maestro thread instead of whatever thread route is behind the sheet.
+ */
+export function useThreadComposerStateFor(ref: ScopedThreadRef | null) {
+  return useThreadComposerStateForSelection(useThreadSelectionForRef(ref));
+}
+
+function useThreadComposerStateForSelection(selection: ThreadSelectionState) {
   const {
     selectedThread: selectedThreadShell,
     selectedThreadCreation,
     selectedEnvironmentRuntime,
-  } = useThreadSelection();
-  const selectedThreadDetail = useSelectedThreadDetail();
+  } = selection;
+  // The selection owns the subscription so it can hold it back while a queued
+  // creation has not reached the server yet (same value as
+  // `useSelectedThreadDetail`, without re-reading the route selection).
+  const selectedThreadDetail = Option.getOrNull(selection.selectedThreadDetailState.data);
   const composerDrafts = useAtomValue(composerDraftsAtom);
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();

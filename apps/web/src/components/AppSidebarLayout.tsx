@@ -32,6 +32,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import LegacyThreadSidebar from "./LegacySidebar";
+import { MaestroDock } from "./maestro/MaestroDock";
 import ThreadSidebar from "./Sidebar";
 import { SettingsSidebarNav } from "./settings/SettingsSidebarNav";
 import { SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -321,6 +322,8 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
         </Sidebar>
         {children}
         <SidebarControl />
+        {/* maestro: the orchestrator panel docks over every authenticated route. */}
+        <MaestroDock />
         <NavigationHistoryShortcuts />
         <MainAppLocationTracker />
       </SidebarProvider>

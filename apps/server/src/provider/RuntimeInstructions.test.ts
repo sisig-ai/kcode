@@ -29,6 +29,16 @@ describe("buildRuntimeInstructions", () => {
     ).toContain("through the Codex harness, as my-model.");
   });
 
+  it("appends the Maestro persona only for Maestro conversations", () => {
+    const ordinary = buildRuntimeInstructions({ harness: "Claude Code" });
+    const maestro = buildRuntimeInstructions({ harness: "Claude Code", agentRole: "maestro" });
+    expect(ordinary).not.toContain("<maestro>");
+    expect(maestro).toContain("<maestro>");
+    expect(maestro).toContain("NEVER edit, create, delete, move, or rename files");
+    expect(maestro).toContain("maestro_spawn_thread");
+    expect(maestro).toContain("THIS machine");
+  });
+
   it.each([undefined, "", "auto", "default"])("omits unresolved model %s", (model) => {
     const instructions = buildRuntimeInstructions({ harness: "Cursor", model });
     expect(instructions).toContain("through the Cursor harness.");

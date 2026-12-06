@@ -102,8 +102,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(kcode-mo
   --command-content-inset: 1rem;
   --floating-content-inset: 0.75rem;
   /* App layer order: docked sheets, then the floating preview player (47–49, see
-     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up). */
+     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up). Maestro's
+     docked orchestrator panel sits just below sheets so it never covers a dialog. */
   --z-sheet: 46;
+  --z-maestro: 45;
+  /* Maestro's brand pair: a near-black badge and the conductor's-baton lime.
+     Fixed on purpose — the mark is an identity, not a themed surface. */
+  --maestro-badge: #0b0d0a;
+  --maestro-accent: #a3e635;
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
@@ -200,6 +206,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(kcode-mo
       transparent calc(var(--chat-composer-attachment-overlap) + 10px)
     );
   --color-zinc-25: oklch(99.2% 0 0);
+  --color-maestro-badge: var(--maestro-badge);
+  --color-maestro-accent: var(--maestro-accent);
   --animate-skeleton: skeleton 2.4s infinite;
   /* Duty-cycled indicator animations: long holds with stepped ramps, so the
      compositor updates discrete frames instead of every vsync. */

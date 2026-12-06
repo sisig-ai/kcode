@@ -64,3 +64,36 @@ it.effect("reports other missing capabilities with the neutral error", () => {
     expect(scope).toBe(invocation);
   });
 });
+
+it.effect("gates the orchestration capability like the other toolkits", () => {
+  const denied: McpInvocationContext.McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment-1"),
+    threadId: ThreadId.make("thread-1"),
+    providerSessionId: "provider-session-1",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    capabilities: new Set(["preview", "pull-requests"]),
+    issuedAt: 1,
+  };
+  const granted: McpInvocationContext.McpInvocationScope = {
+    ...denied,
+    capabilities: new Set(["orchestration"]),
+  };
+
+  return Effect.gen(function* () {
+    const error = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, denied),
+      Effect.flip,
+    );
+    expect(error).toBeInstanceOf(McpCapabilityUnavailableError);
+    expect(error).toMatchObject({
+      capability: "orchestration",
+      threadId: denied.threadId,
+      providerSessionId: denied.providerSessionId,
+    });
+
+    const scope = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, granted),
+    );
+    expect(scope).toBe(granted);
+  });
+});

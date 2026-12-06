@@ -658,6 +658,19 @@ describe("KCode tool instructions", () => {
     NodeAssert.doesNotMatch(tools, /preview_open/);
   });
 
+  it("describes orchestration tools only when the credential grants them", () => {
+    const tools =
+      buildCodexAdditionalContext(runtime, {
+        browser: false,
+        device: false,
+        orchestration: true,
+      }).kcode_code_tools?.value ?? "";
+    NodeAssert.match(tools, /maestro_spawn_thread/);
+    NodeAssert.match(tools, /never edit or create files yourself/);
+    NodeAssert.doesNotMatch(tools, /preview_open/);
+    NodeAssert.doesNotMatch(tools, /device_open/);
+  });
+
   it("omits the tool entry entirely when no tools are attached", () => {
     // Steering away from other browser automation must go with the tools;
     // keeping it would leave the model talked out of its only option.

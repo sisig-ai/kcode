@@ -116,6 +116,35 @@ const callSnapshot = (args: Record<string, unknown>) =>
       );
   });
 
+const toolsListResponse = () =>
+  HttpServerResponse.jsonUnsafe({
+    jsonrpc: "2.0",
+    id: 1,
+    result: {
+      tools: [{ name: "maestro_spawn_thread" }, { name: "preview_status" }],
+    },
+  });
+
+const toolNamesOf = (response: HttpServerResponse.HttpServerResponse): ReadonlyArray<string> => {
+  const body = response.body;
+  if (body._tag !== "Uint8Array") throw new Error("expected a JSON body");
+  const parsed = JSON.parse(body.text ?? new TextDecoder().decode(body.body)) as {
+    result: { tools: ReadonlyArray<{ name: string }> };
+  };
+  return parsed.result.tools.map((tool) => tool.name);
+};
+
+it("hides Maestro tools from tools/list without the orchestration capability", () => {
+  const filtered = McpHttpServer.filterMcpToolAdvertisement(toolsListResponse(), invocation);
+  expect(toolNamesOf(filtered)).toEqual(["preview_status"]);
+
+  const granted = McpHttpServer.filterMcpToolAdvertisement(toolsListResponse(), {
+    ...invocation,
+    capabilities: new Set(["orchestration"]),
+  });
+  expect(toolNamesOf(granted)).toEqual(["maestro_spawn_thread", "preview_status"]);
+});
+
 it("normalizes empty successful notification responses to accepted", () => {
   const notificationResponse = McpHttpServer.normalizeMcpHttpResponse(
     HttpServerResponse.text("", { status: 200, contentType: "application/json" }),

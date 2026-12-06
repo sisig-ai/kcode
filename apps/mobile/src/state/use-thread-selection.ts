@@ -87,25 +87,48 @@ function threadDetailToShell(
   };
 }
 
-function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefined) {
-  const routeParams = params ?? {};
-  const routeThreadRef = useMemo<ScopedThreadRef | null>(() => {
-    const environmentId = firstRouteParam(routeParams.environmentId);
-    const threadId = firstRouteParam(routeParams.threadId);
-    if (!environmentId || !threadId) {
-      return null;
-    }
+/**
+ * A null request (navigation params settling, a caller's ref clearing) must not
+ * blank the thread mid-transition, so the previous ref wins until a new arrives.
+ */
+export function resolveStickyThreadRef(input: {
+  readonly previous: ScopedThreadRef | null;
+  readonly requested: ScopedThreadRef | null;
+}): ScopedThreadRef | null {
+  return input.requested ?? input.previous;
+}
 
-    return {
-      environmentId: EnvironmentId.make(environmentId),
-      threadId: ThreadId.make(threadId),
-    };
-  }, [routeParams.environmentId, routeParams.threadId]);
-  const lastRouteThreadRef = useRef<ScopedThreadRef | null>(null);
-  if (routeThreadRef !== null) {
-    lastRouteThreadRef.current = routeThreadRef;
+/**
+ * Resolve the full thread selection for an explicit thread ref.
+ *
+ * `useThreadSelection()` is the route wrapper; this variant lets a surface that
+ * is not a thread route (e.g. the Maestro sheet) drive the same selection.
+ * A null ref keeps the previous selection so a transient unmount/remount of the
+ * caller does not blank the thread mid-transition — the route hook relies on
+ * that while navigation params settle.
+ */
+export function useThreadSelectionForRef(ref: ScopedThreadRef | null) {
+  // Stable identity for a caller that builds a fresh ref object each render.
+  const refEnvironmentId = ref?.environmentId ?? null;
+  const refThreadId = ref?.threadId ?? null;
+  const requestedThreadRef = useMemo<ScopedThreadRef | null>(
+    () =>
+      refEnvironmentId === null || refThreadId === null
+        ? null
+        : {
+            environmentId: EnvironmentId.make(refEnvironmentId),
+            threadId: ThreadId.make(refThreadId),
+          },
+    [refEnvironmentId, refThreadId],
+  );
+  const lastThreadRef = useRef<ScopedThreadRef | null>(null);
+  const selectedThreadRef = resolveStickyThreadRef({
+    previous: lastThreadRef.current,
+    requested: requestedThreadRef,
+  });
+  if (requestedThreadRef !== null) {
+    lastThreadRef.current = requestedThreadRef;
   }
-  const selectedThreadRef = routeThreadRef ?? lastRouteThreadRef.current;
   const selectedThreadShell = useThreadShell(selectedThreadRef);
   const selectedThreadKey =
     selectedThreadRef === null
@@ -196,9 +219,18 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
   );
 }
 
-type ThreadSelectionState = ReturnType<typeof useResolvedThreadSelection>;
+export type ThreadSelectionState = ReturnType<typeof useThreadSelectionForRef>;
 
 export function useThreadSelection(): ThreadSelectionState {
   const route = useRoute<RouteProp<Record<string, ThreadSelectionRouteParams | undefined>>>();
-  return useResolvedThreadSelection(route.params);
+  const environmentId = firstRouteParam(route.params?.environmentId);
+  const threadId = firstRouteParam(route.params?.threadId);
+  const routeThreadRef = useMemo(
+    () =>
+      environmentId === null || threadId === null
+        ? null
+        : { environmentId: EnvironmentId.make(environmentId), threadId: ThreadId.make(threadId) },
+    [environmentId, threadId],
+  );
+  return useThreadSelectionForRef(routeThreadRef);
 }

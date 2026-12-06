@@ -38,6 +38,7 @@ export const ORCHESTRATION_WS_METHODS = {
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
   searchThreads: "orchestration.searchThreads",
+  ensureMaestro: "orchestration.ensureMaestro",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
@@ -2316,6 +2317,23 @@ export const OrchestrationSearchThreadsResult = Schema.Struct({
 });
 export type OrchestrationSearchThreadsResult = typeof OrchestrationSearchThreadsResult.Type;
 
+/**
+ * Get-or-create the reserved Maestro project and its latest conversation.
+ *
+ * `modelSelection` only applies when a conversation has to be created; the
+ * server falls back to the environment's default model otherwise.
+ */
+export const OrchestrationEnsureMaestroInput = Schema.Struct({
+  modelSelection: Schema.optionalKey(ModelSelection),
+});
+export type OrchestrationEnsureMaestroInput = typeof OrchestrationEnsureMaestroInput.Type;
+
+export const OrchestrationEnsureMaestroResult = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+});
+export type OrchestrationEnsureMaestroResult = typeof OrchestrationEnsureMaestroResult.Type;
+
 export const OrchestrationGetWorkflowScriptInput = Schema.Struct({
   threadId: ThreadId,
   /** Absolute path from the workflow's runHandles.scriptPath. The server
@@ -2385,6 +2403,10 @@ export const OrchestrationRpcSchemas = {
     input: OrchestrationSearchThreadsInput,
     output: OrchestrationSearchThreadsResult,
   },
+  ensureMaestro: {
+    input: OrchestrationEnsureMaestroInput,
+    output: OrchestrationEnsureMaestroResult,
+  },
   getArchivedShellSnapshot: {
     input: Schema.Struct({}),
     output: OrchestrationShellSnapshot,
@@ -2434,6 +2456,14 @@ export class OrchestrationGetFullThreadDiffError extends Schema.TaggedError<Orch
 
 export class OrchestrationSearchThreadsError extends Schema.TaggedError<OrchestrationSearchThreadsError>()(
   "OrchestrationSearchThreadsError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+export class OrchestrationEnsureMaestroError extends Schema.TaggedError<OrchestrationEnsureMaestroError>()(
+  "OrchestrationEnsureMaestroError",
   {
     message: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),

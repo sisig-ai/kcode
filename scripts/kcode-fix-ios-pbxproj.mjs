@@ -13,12 +13,12 @@
  *
  *     node scripts/kcode-fix-ios-pbxproj.mjs [<project-name>]
  */
-import fs from "node:fs";
-import path from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
 const projectName = process.argv[2] ?? "KCode";
-const projectPath = path.resolve("apps/mobile/ios", `${projectName}.xcodeproj/project.pbxproj`);
-const pbx = fs.readFileSync(projectPath, "utf8");
+const projectPath = NodePath.resolve("apps/mobile/ios", `${projectName}.xcodeproj/project.pbxproj`);
+const pbx = NodeFS.readFileSync(projectPath, "utf8");
 
 // The shared reference: name = Info.plist; path = Info.plist (no directory).
 const shared =
@@ -71,5 +71,5 @@ for (const owner of owners.slice(1)) {
     `kcode-fix-ios-pbxproj: gave "${owner.label}" its own Info.plist reference (${newId}).`,
   );
 }
-fs.writeFileSync(projectPath, lines.join("\n"));
+NodeFS.writeFileSync(projectPath, lines.join("\n"));
 console.log(`kcode-fix-ios-pbxproj: fixed ${fixed} group(s).`);

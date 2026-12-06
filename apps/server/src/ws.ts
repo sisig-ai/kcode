@@ -31,6 +31,7 @@ import {
   type GitActionProgressEvent,
   type GitManagerServiceError,
   OrchestrationDispatchCommandError,
+  OrchestrationEnsureMaestroError,
   type OrchestrationEvent,
   type OrchestrationShellStreamEvent,
   type OrchestrationShellStreamItem,
@@ -94,6 +95,7 @@ import {
   normalizeDispatchCommand,
 } from "./orchestration/Normalizer.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
+import * as MaestroService from "./orchestration/Services/MaestroService.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ThreadDeletionReactor } from "./orchestration/Services/ThreadDeletionReactor.ts";
 import {
@@ -456,6 +458,7 @@ const makeWsRpcLayer = (
               Effect.orElseSucceed(() => null),
             );
       const orchestrationEngine = yield* OrchestrationEngine.OrchestrationEngineService;
+      const maestroService = yield* MaestroService.MaestroService;
       const threadDeletionReactor = yield* ThreadDeletionReactor;
       // Every command dispatched on this connection carries the connecting
       // client's origin, including server-generated bootstrap sub-commands:
@@ -1914,6 +1917,20 @@ const makeWsRpcLayer = (
                 (cause) =>
                   new OrchestrationSearchThreadsError({
                     message: "Failed to search threads",
+                    cause,
+                  }),
+              ),
+            ),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.ensureMaestro]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.ensureMaestro,
+            maestroService.ensureMaestro(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEnsureMaestroError({
+                    message: cause.message,
                     cause,
                   }),
               ),

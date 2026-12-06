@@ -12,7 +12,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { McpProtocol, McpSchema, McpServer, Tool } from "effect/unstable/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
+import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http";
 import { PreviewAutomationError } from "@kcode/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -32,6 +32,8 @@ import {
 } from "./toolkits/preview/tools.ts";
 import { PullRequestsToolkitHandlersLive } from "./toolkits/pullRequests/handlers.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
+import { MaestroToolkitHandlersLive } from "./toolkits/maestro/handlers.ts";
+import { MaestroToolkit } from "./toolkits/maestro/tools.ts";
 import {
   DeviceScreenshotToolkitHandlersLive,
   DeviceStandardToolkitHandlersLive,
@@ -82,6 +84,65 @@ export const normalizeMcpHttpResponse = (
     : response;
 };
 
+const MAESTRO_TOOL_PREFIX = "maestro_";
+
+const toolNameOf = (candidate: unknown): string | undefined =>
+  typeof candidate === "object" &&
+  candidate !== null &&
+  "name" in candidate &&
+  typeof candidate.name === "string"
+    ? candidate.name
+    : undefined;
+
+const resultOf = (message: unknown): { tools: Array<unknown> } | undefined => {
+  if (typeof message !== "object" || message === null || !("result" in message)) return undefined;
+  const result = message.result;
+  if (typeof result !== "object" || result === null || !("tools" in result)) return undefined;
+  return Array.isArray(result.tools) ? (result as { tools: Array<unknown> }) : undefined;
+};
+
+/**
+ * `tools/list` is served from the one global tool registry, so a credential
+ * without the orchestration capability would otherwise still discover the
+ * `maestro_*` tools. Hide them from that listing here; the per-call capability
+ * check remains the enforcement. Responses are JSON-RPC JSON, single or batch.
+ */
+export const filterMcpToolAdvertisement = (
+  response: HttpServerResponse.HttpServerResponse,
+  invocation: McpInvocationContext.McpInvocationScope,
+): HttpServerResponse.HttpServerResponse => {
+  if (invocation.capabilities.has("orchestration")) return response;
+  const body = response.body;
+  if (body._tag !== "Uint8Array") return response;
+  const contentType = response.headers["content-type"] ?? body.contentType ?? "";
+  if (!contentType.includes("json")) return response;
+  const text = body.text ?? new TextDecoder().decode(body.body);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return response;
+  }
+  let changed = false;
+  const filterMessage = (message: unknown) => {
+    const result = resultOf(message);
+    if (result === undefined) return;
+    const kept = result.tools.filter(
+      (tool) => toolNameOf(tool)?.startsWith(MAESTRO_TOOL_PREFIX) !== true,
+    );
+    if (kept.length === result.tools.length) return;
+    result.tools = kept;
+    changed = true;
+  };
+  if (Array.isArray(parsed)) parsed.forEach(filterMessage);
+  else filterMessage(parsed);
+  if (!changed) return response;
+  return HttpServerResponse.setBody(
+    response,
+    HttpBody.uint8Array(new TextEncoder().encode(JSON.stringify(parsed)), "application/json"),
+  );
+};
+
 const makeMcpAuthMiddleware = McpSessionRegistry.McpSessionRegistry.pipe(
   Effect.map((registry): McpAuthMiddleware =>
     Effect.fn("McpHttpServer.authenticateRequest")(function* (httpEffect) {
@@ -103,6 +164,7 @@ const makeMcpAuthMiddleware = McpSessionRegistry.McpSessionRegistry.pipe(
       }
       return yield* httpEffect.pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+        Effect.map((response) => filterMcpToolAdvertisement(response, invocation)),
         Effect.map(normalizeMcpHttpResponse),
       );
     }),
@@ -647,6 +709,10 @@ export const PullRequestsToolkitRegistrationLive = McpServer.toolkit(PullRequest
   Layer.provide(PullRequestsToolkitHandlersLive),
 );
 
+export const MaestroToolkitRegistrationLive = McpServer.toolkit(MaestroToolkit).pipe(
+  Layer.provide(MaestroToolkitHandlersLive),
+);
+
 const DeviceStandardToolkitRegistrationLive = McpServer.toolkit(DeviceStandardToolkit).pipe(
   Layer.provide(DeviceStandardToolkitHandlersLive),
 );
@@ -670,5 +736,6 @@ const McpTransportLive = McpServer.layerHttp({
 export const layer = Layer.mergeAll(
   PreviewToolkitRegistrationLive,
   PullRequestsToolkitRegistrationLive,
+  MaestroToolkitRegistrationLive,
   DeviceToolkitRegistrationLive,
 ).pipe(Layer.provideMerge(McpTransportLive));

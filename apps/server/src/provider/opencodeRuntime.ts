@@ -48,6 +48,24 @@ const OpenCodeHealthSchema = Schema.Struct({
 });
 const decodeOpenCodeHealth = Schema.decodeUnknownEffect(OpenCodeHealthSchema);
 
+/**
+ * Older OpenCode servers (v2.4.x era) do not expose /global/health — unknown
+ * routes fall through to the web UI, which the SDK reports as "not supported
+ * by this version of OpenCode Server". Those servers still serve every
+ * inventory endpoint the driver needs, so this error marks a missing health
+ * route rather than a dead server.
+ */
+const isOpenCodeHealthRouteMissing = (cause: unknown): boolean => {
+  let current: unknown = cause;
+  while (current instanceof Error) {
+    if (/not supported by this version of OpenCode Server/i.test(current.message)) {
+      return true;
+    }
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+};
+
 export function resolveOpenCodeConfigContent(
   inputEnvironment: Readonly<Record<string, string | undefined>> | undefined,
   inheritedEnvironment: Readonly<Record<string, string | undefined>> = process.env,
@@ -78,7 +96,7 @@ export function resolveOpenCodeServerPassword(
     : input.environment.OPENCODE_SERVER_PASSWORD;
 }
 
-const OPENCODE_SERVER_READY_PREFIX = "opencode server listening";
+const OPENCODE_SERVER_READY_PREFIX = "server listening";
 const DEFAULT_OPENCODE_SERVER_TIMEOUT_MS = 30_000;
 const DEFAULT_HOSTNAME = "127.0.0.1";
 const OPENCODE_SERVER_STARTUP_MAX_OUTPUT_CHARS = 64 * 1024;
@@ -145,7 +163,21 @@ export const verifyOpenCodeServerVersion = Effect.fn("verifyOpenCodeServerVersio
 ) {
   const healthOption = yield* runOpenCodeSdk("global.health", (signal) =>
     client.global.health({ signal }),
-  ).pipe(Effect.timeoutOption(OPENCODE_HEALTH_TIMEOUT));
+  ).pipe(
+    Effect.timeoutOption(OPENCODE_HEALTH_TIMEOUT),
+    // Servers without /global/health are still viable: confirm they answer
+    // through /config and report the minimum supported version, since the
+    // real version was already gated through the CLI in OpenCodeProvider.
+    Effect.catchIf(isOpenCodeHealthRouteMissing, () =>
+      runOpenCodeSdk("config.get", () => client.config.get()).pipe(
+        Effect.map(() =>
+          Option.some({
+            data: { version: MINIMUM_OPENCODE_VERSION },
+          } as Awaited<ReturnType<OpencodeClient["global"]["health"]>>),
+        ),
+      ),
+    ),
+  );
   if (Option.isNone(healthOption)) {
     return yield* new OpenCodeRuntimeError({
       operation: "global.health",
@@ -288,7 +320,11 @@ export interface OpenCodeRuntimeShape {
 }
 
 function parseServerUrlFromOutput(output: string): string | null {
-  for (const line of output.split("\n")) {
+  for (const rawLine of output.split("\n")) {
+    // Newer OpenCode builds print "opencode server listening on …" while
+    // older ones (and v2.4.x) print just "server listening on …". Strip the
+    // optional binary prefix so both readiness formats are accepted.
+    const line = rawLine.trim().replace(/^opencode\s+/, "");
     if (!line.startsWith(OPENCODE_SERVER_READY_PREFIX)) {
       continue;
     }

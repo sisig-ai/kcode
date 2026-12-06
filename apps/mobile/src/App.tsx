@@ -1,15 +1,19 @@
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { StatusBar, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { createStaticNavigation } from "@react-navigation/native";
+import { createStaticNavigation, useNavigationContainerRef } from "@react-navigation/native";
 
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId } from "@kcode/contracts";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import { ConfirmDialogHost } from "./components/ConfirmDialogHost";
+// maestro: floating Maestro button, a sibling of the navigator like the other
+// app-level hosts so it survives every screen.
+import { MaestroHost } from "./maestro/MaestroHost";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { IncomingShareProvider } from "./features/sharing/IncomingShareProvider";
@@ -68,6 +72,31 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  const navigationRef = useNavigationContainerRef();
+  // maestro: the floating Maestro button floats outside the navigator, so it
+  // reads the active environment from the container instead of route params.
+  const [routeEnvironmentId, setRouteEnvironmentId] = useState<EnvironmentId | null>(null);
+
+  useEffect(() => {
+    const readActiveEnvironment = () => {
+      const params = navigationRef.getCurrentRoute()?.params as
+        | { readonly environmentId?: string | string[] }
+        | undefined;
+      const raw = Array.isArray(params?.environmentId)
+        ? params.environmentId[0]
+        : params?.environmentId;
+      setRouteEnvironmentId(raw === undefined ? null : EnvironmentId.make(raw));
+    };
+    readActiveEnvironment();
+    return navigationRef.addListener("state", readActiveEnvironment);
+  }, [navigationRef]);
+
+  const openMaestro = useCallback(
+    (environmentId: EnvironmentId) => {
+      navigationRef.navigate("MaestroSheet", { environmentId: String(environmentId) });
+    },
+    [navigationRef],
+  );
 
   return (
     <>
@@ -87,10 +116,11 @@ function AppContent() {
                 the system is in dark mode. */}
             <View style={{ flex: 1 }}>
               <IncomingShareProvider>
-                <Navigation linking={appLinking} theme={navigationTheme} />
+                <Navigation ref={navigationRef} linking={appLinking} theme={navigationTheme} />
               </IncomingShareProvider>
               <ConfirmDialogHost />
               <ThreadArrangementHost />
+              <MaestroHost requestedEnvironmentId={routeEnvironmentId} onOpen={openMaestro} />
             </View>
             {/* Anchored-menu overlays render here — in-window, so the
                 keyboard stays up while a dropdown is open. */}

@@ -52,6 +52,7 @@ import {
   MonitorIcon,
   MoonIcon,
   PaletteIcon,
+  SendIcon,
   SettingsIcon,
   SquarePenIcon,
   SunIcon,
@@ -111,6 +112,7 @@ import {
   resolveProjectPathForDispatch,
 } from "../lib/projectPaths";
 import { onOpenCommandPalette } from "../commandPaletteBus";
+import { toggleMaestroDock } from "../maestroStore";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
@@ -2007,6 +2009,18 @@ function OpenCommandPaletteDialog(props: {
         themeHalves,
         initialAppearance: resolvedTheme,
       });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:maestro-toggle",
+    searchTerms: ["maestro", "orchestrator", "agent", "puck", "panel", "spawn"],
+    title: "Toggle Maestro",
+    icon: <SendIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "maestro.toggle",
+    run: async () => {
+      toggleMaestroDock();
     },
   });
 

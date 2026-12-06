@@ -18,6 +18,7 @@ import {
   GitCommandError,
   KeybindingRule,
   MessageId,
+  MAESTRO_PROJECT_ID,
   ExternalLauncherCommandNotFoundError,
   OrchestrationShellSnapshot,
   type OrchestrationShellStreamItem,
@@ -124,6 +125,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
 import { OrchestrationThreadSettleBlockedError } from "./orchestration/Errors.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import * as MaestroService from "./orchestration/Services/MaestroService.ts";
 import { ThreadDeletionReactor } from "./orchestration/Services/ThreadDeletionReactor.ts";
 import * as PullRequestSyncReactor from "./orchestration/PullRequestSyncReactor.ts";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite.ts";
@@ -436,6 +438,7 @@ const buildAppUnderTest = (options?: {
     terminalManager?: Partial<TerminalManager.TerminalManager["Service"]>;
     orchestrationEngine?: Partial<OrchestrationEngine.OrchestrationEngineService["Service"]>;
     threadDeletionReactor?: Partial<ThreadDeletionReactor["Service"]>;
+    maestroService?: Partial<MaestroService.MaestroService["Service"]>;
     projectionSnapshotQuery?: Partial<ProjectionSnapshotQuery.ProjectionSnapshotQuery["Service"]>;
     checkpointDiffQuery?: Partial<CheckpointDiffQuery.CheckpointDiffQuery["Service"]>;
     serverLifecycleEvents?: Partial<ServerLifecycleEvents.ServerLifecycleEvents["Service"]>;
@@ -884,6 +887,18 @@ const buildAppUnderTest = (options?: {
             start: () => Effect.void,
             drainThrough: () => Effect.void,
             ...options?.layers?.threadDeletionReactor,
+          }),
+          Layer.mock(MaestroService.MaestroService)({
+            ...options?.layers?.maestroService,
+            ensureMaestro:
+              options?.layers?.maestroService?.ensureMaestro ??
+              (() =>
+                Effect.succeed({
+                  projectId: MAESTRO_PROJECT_ID,
+                  threadId: ThreadId.make("maestro"),
+                })),
+            workspaceRoot: options?.layers?.maestroService?.workspaceRoot ?? "/tmp/kcode-maestro",
+            latestThreadId: options?.layers?.maestroService?.latestThreadId ?? Effect.succeedNone,
           }),
           Layer.mock(PullRequestSyncReactor.PullRequestSyncReactor)({
             start: () => Effect.void,
@@ -8041,6 +8056,58 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           messageCreatedAt: now,
         },
       ]);
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("routes websocket rpc orchestration ensureMaestro", () =>
+    Effect.gen(function* () {
+      yield* buildAppUnderTest({
+        layers: {
+          maestroService: {
+            ensureMaestro: () =>
+              Effect.succeed({
+                projectId: MAESTRO_PROJECT_ID,
+                threadId: ThreadId.make("maestro-thread"),
+              }),
+          },
+        },
+      });
+
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const result = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) => client[ORCHESTRATION_WS_METHODS.ensureMaestro]({})),
+      );
+      assert.deepEqual(result, {
+        projectId: MAESTRO_PROJECT_ID,
+        threadId: ThreadId.make("maestro-thread"),
+      });
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("maps ensureMaestro failures onto the orchestration error", () =>
+    Effect.gen(function* () {
+      yield* buildAppUnderTest({
+        layers: {
+          maestroService: {
+            ensureMaestro: () =>
+              Effect.fail(
+                new MaestroService.MaestroServiceError({
+                  message: "Failed to create the Maestro project.",
+                }),
+              ),
+          },
+        },
+      });
+
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const result = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) => client[ORCHESTRATION_WS_METHODS.ensureMaestro]({})).pipe(
+          Effect.result,
+        ),
+      );
+      assertTrue(result._tag === "Failure");
+      assertTrue(result.failure._tag === "OrchestrationEnsureMaestroError");
+      assert.include(result.failure.message, "Failed to create the Maestro project.");
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 

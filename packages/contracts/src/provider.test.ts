@@ -49,6 +49,33 @@ describe("ProviderSessionStartInput", () => {
     expect(getOptionValue(parsed.modelSelection?.options, "fastMode")).toBe(true);
   });
 
+  it("accepts the Maestro agent role and omits it otherwise", () => {
+    const maestro = decodeProviderSessionStartInput({
+      threadId: "thread-maestro",
+      provider: "claudeAgent",
+      cwd: "/tmp/workspace",
+      runtimeMode: "approval-required",
+      agentRole: "maestro",
+    });
+    expect(maestro.agentRole).toBe("maestro");
+
+    const ordinary = decodeProviderSessionStartInput({
+      threadId: "thread-ordinary",
+      provider: "claudeAgent",
+      cwd: "/tmp/workspace",
+      runtimeMode: "full-access",
+    });
+    expect(ordinary.agentRole).toBeUndefined();
+    expect(() =>
+      decodeProviderSessionStartInput({
+        threadId: "thread-invalid",
+        provider: "claudeAgent",
+        runtimeMode: "full-access",
+        agentRole: "reviewer",
+      }),
+    ).toThrow();
+  });
+
   it("rejects payloads without runtime mode", () => {
     expect(() =>
       decodeProviderSessionStartInput({

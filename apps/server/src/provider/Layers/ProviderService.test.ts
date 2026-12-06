@@ -18,6 +18,7 @@ import {
   ApprovalRequestId,
   EnvironmentId,
   EventId,
+  MAESTRO_PROJECT_ID,
   MessageId,
   OrchestrationThreadShell,
   ProjectId,
@@ -3729,7 +3730,7 @@ describe("agent browser access", () => {
     access: boolean | { readonly browser: boolean; readonly device: boolean },
     threadId: ThreadId,
     projectOverride?: boolean | { readonly browser?: boolean; readonly device?: boolean },
-    options?: { readonly withoutOrchestration?: boolean },
+    options?: { readonly withoutOrchestration?: boolean; readonly threadProjectId?: ProjectId },
   ) =>
     Effect.gen(function* () {
       const enableAgentBrowserAccess = typeof access === "boolean" ? access : access.browser;
@@ -3771,7 +3772,7 @@ describe("agent browser access", () => {
             return Option.some(
               yield* decodeBrowserAccessThreadShell({
                 id: threadId,
-                projectId,
+                projectId: options?.threadProjectId ?? projectId,
                 title: "Browser access test",
                 modelSelection: createModelSelection(codexInstanceId, "gpt-5.4"),
                 runtimeMode: "full-access",
@@ -3896,6 +3897,22 @@ describe("agent browser access", () => {
       const threadId = asThreadId("thread-project-browser-off-device-on");
       const issued = yield* startSessionWith(true, threadId, false);
       assert.deepEqual(issued, [{ threadId, capabilities: ["device", "pull-requests"] }]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("grants orchestration only to threads in the Maestro project", () =>
+    Effect.gen(function* () {
+      const maestroThreadId = asThreadId("thread-maestro-project");
+      const maestro = yield* startSessionWith(false, maestroThreadId, undefined, {
+        threadProjectId: MAESTRO_PROJECT_ID,
+      });
+      assert.deepEqual(maestro, [
+        { threadId: maestroThreadId, capabilities: ["orchestration", "pull-requests"] },
+      ]);
+
+      const ordinaryThreadId = asThreadId("thread-ordinary-project");
+      const ordinary = yield* startSessionWith(false, ordinaryThreadId);
+      assert.deepEqual(ordinary, [{ threadId: ordinaryThreadId, capabilities: ["pull-requests"] }]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

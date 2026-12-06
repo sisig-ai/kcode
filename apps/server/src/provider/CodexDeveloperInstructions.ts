@@ -10,6 +10,10 @@ For browser work, first call \`preview_status\`. If no automation-capable previe
 
 Do not switch to global browser skills, Chrome, Node REPL browser automation, standalone Playwright, or agent-browser merely because the preview is initially closed or a first call fails. Use an alternative browser system only when the KCode preview tools are absent, the user explicitly requests another browser, or \`preview_open\` returns an explicit unsupported/unavailable error. A failed KCode preview tool call should be inspected and retried with corrected arguments when the error is actionable.`;
 
+const KCODE_ORCHESTRATION_TOOL_INSTRUCTIONS = `## KCode orchestration
+
+The \`kcode\` MCP server exposes the \`maestro_*\` orchestration tools on this environment. Use them to plan and delegate: \`maestro_find_projects\`, \`maestro_spawn_thread\`, \`maestro_send_thread\`, \`maestro_read_thread\`, \`maestro_list_threads\`, \`maestro_wait_thread\`, \`maestro_interrupt_thread\`, and \`maestro_read_file\`. You are Maestro: never edit or create files yourself; spawn a thread with an explicit project and model, then wait for it and report tersely. The tools only reach threads on this machine.`;
+
 const KCODE_DEVICE_TOOL_INSTRUCTIONS = `## KCode devices
 
 The \`kcode\` MCP server also exposes \`device_*\` tools for iOS Simulators and Android Emulators on this environment. For mobile verification, call \`device_list\`, then \`device_open\` so the user can watch the device in their Device panel; its result explains how to drive the device. Driving happens through the \`agent-device\` CLI, which is on PATH. Keep the host config and session flags returned by \`device_open\` on every command so concurrent devices stay independent: prefer \`agent-device snapshot -i\` refs over coordinates, and use \`device_screenshot\` when you need to see the screen. Do not call simctl, adb, xcrun, or serve-sim directly while these tools are present. If \`device_list\` reports a platform as unavailable, say so instead of trying another route.`;
@@ -17,12 +21,16 @@ The \`kcode\` MCP server also exposes \`device_*\` tools for iOS Simulators and 
 export interface KCodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
+  /** The orchestration (Maestro) toolkit is attached to this turn's credential. */
+  readonly orchestration?: boolean;
 }
 
 const normalizeAvailability = (
   availability: boolean | KCodeToolAvailability,
 ): KCodeToolAvailability =>
-  typeof availability === "boolean" ? { browser: availability, device: false } : availability;
+  typeof availability === "boolean"
+    ? { browser: availability, device: false, orchestration: false }
+    : { orchestration: false, ...availability };
 
 /**
  * Each block is omitted entirely when its tools aren't attached. Describing
@@ -36,6 +44,7 @@ const toolInstructions = (availability: boolean | KCodeToolAvailability): string
   return [
     tools.browser ? KCODE_BROWSER_TOOL_INSTRUCTIONS : "",
     tools.device ? KCODE_DEVICE_TOOL_INSTRUCTIONS : "",
+    tools.orchestration ? KCODE_ORCHESTRATION_TOOL_INSTRUCTIONS : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -188,6 +197,8 @@ export interface CodexRuntimeInfo {
   readonly model: string;
   readonly modelName?: string | undefined;
   readonly reasoningEffort: string;
+  /** Appended to the runtime info for Maestro conversations. */
+  readonly agentRole?: "maestro" | undefined;
 }
 
 /** Mode prompt for `turn/start.collaborationMode.settings.developer_instructions`. */
