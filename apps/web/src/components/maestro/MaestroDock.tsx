@@ -228,6 +228,8 @@ export function MaestroDock() {
   const applyDockAction = useMaestroStore((state) => state.applyDockAction);
   const pillPosition = useMaestroStore((state) => state.pillPosition);
   const setPillPosition = useMaestroStore((state) => state.setPillPosition);
+  const panelPosition = useMaestroStore((state) => state.panelPosition);
+  const setPanelPosition = useMaestroStore((state) => state.setPanelPosition);
   const poppedOut = useMaestroStore((state) => state.poppedOut);
   const setPoppedOut = useMaestroStore((state) => state.setPoppedOut);
   const { environmentId, environmentOptions, setActiveEnvironmentId } = useMaestroEnvironment();
@@ -348,13 +350,18 @@ export function MaestroDock() {
       viewportWidth={viewportWidth}
       viewportHeight={viewportHeight}
       pillPosition={clampedPillPosition}
+      panelPosition={panelPosition}
       onEnvironmentChange={(nextEnvironmentId) => {
         setActiveEnvironmentId(nextEnvironmentId);
       }}
       onCollapse={() => applyDockAction("collapse")}
       onHide={() => applyDockAction("hide")}
       onPopOut={popOut}
-      onResetPillPosition={() => setPillPosition(null)}
+      onPanelMove={setPanelPosition}
+      onResetPosition={() => {
+        setPillPosition(null);
+        setPanelPosition(null);
+      }}
     />
   );
 }

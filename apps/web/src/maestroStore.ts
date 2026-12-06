@@ -25,6 +25,8 @@ export interface MaestroStore {
   readonly threadRefByEnvironment: Readonly<Record<string, ScopedThreadRef>>;
   /** Top-left of the dragged pill, or null for the default top-right placement. */
   readonly pillPosition: MaestroPillPosition | null;
+  /** Top-left of the dragged panel, or null to follow the pill or the default placement. */
+  readonly panelPosition: MaestroPillPosition | null;
   /** Whether the panel is living in its own window. A per-tab fact, not persisted. */
   readonly poppedOut: boolean;
 
@@ -34,6 +36,7 @@ export interface MaestroStore {
   readonly setThreadRef: (ref: ScopedThreadRef) => void;
   readonly clearThreadRef: (environmentId: EnvironmentId) => void;
   readonly setPillPosition: (position: MaestroPillPosition | null) => void;
+  readonly setPanelPosition: (position: MaestroPillPosition | null) => void;
   readonly setPoppedOut: (poppedOut: boolean) => void;
 }
 
@@ -48,6 +51,7 @@ export const useMaestroStore = create<MaestroStore>()(
       activeEnvironmentId: null,
       threadRefByEnvironment: {},
       pillPosition: null,
+      panelPosition: null,
       poppedOut: false,
       applyDockAction: (action) =>
         set((state) => ({ dockState: resolveMaestroDockState(state.dockState, action) })),
@@ -68,6 +72,7 @@ export const useMaestroStore = create<MaestroStore>()(
           return { threadRefByEnvironment: next };
         }),
       setPillPosition: (pillPosition) => set({ pillPosition }),
+      setPanelPosition: (panelPosition) => set({ panelPosition }),
       setPoppedOut: (poppedOut) => set({ poppedOut }),
     }),
     {
@@ -81,6 +86,7 @@ export const useMaestroStore = create<MaestroStore>()(
         activeEnvironmentId: state.activeEnvironmentId,
         threadRefByEnvironment: state.threadRefByEnvironment,
         pillPosition: state.pillPosition,
+        panelPosition: state.panelPosition,
       }),
       migrate: (persistedState, version) => {
         const persisted = (persistedState ?? {}) as Partial<MaestroStore>;

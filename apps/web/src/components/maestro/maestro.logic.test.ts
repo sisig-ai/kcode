@@ -539,6 +539,7 @@ describe("maestro panel frame", () => {
         maximized: true,
         viewport,
         pillPosition: null,
+        panelPosition: null,
         width: MAESTRO_PANEL_DEFAULT_WIDTH,
       }),
     ).toEqual({ left: 100, top: 140, width: 800, height: 1120 });
@@ -550,6 +551,7 @@ describe("maestro panel frame", () => {
         maximized: true,
         viewport: { width: 1280, height: 800 },
         pillPosition: null,
+        panelPosition: null,
         width: MAESTRO_PANEL_DEFAULT_WIDTH,
       }),
     ).toEqual({ left: 128, top: 80, width: 1024, height: 640 });
@@ -560,6 +562,7 @@ describe("maestro panel frame", () => {
       maximized: true,
       viewport: { width: 1000, height: 400 },
       pillPosition: null,
+      panelPosition: null,
       width: MAESTRO_PANEL_DEFAULT_WIDTH,
     });
 
@@ -568,15 +571,103 @@ describe("maestro panel frame", () => {
     expect(frame!.top + frame!.height).toBeLessThanOrEqual(400 - MAESTRO_VIEWPORT_MARGIN);
   });
 
+  it("ignores a dragged panel position while maximized", () => {
+    expect(
+      resolveMaestroPanelFrame({
+        maximized: true,
+        viewport,
+        pillPosition: null,
+        panelPosition: { x: 120, y: 200 },
+        width: MAESTRO_PANEL_DEFAULT_WIDTH,
+      }),
+    ).toEqual({ left: 100, top: 140, width: 800, height: 1120 });
+  });
+
   it("keeps the default CSS placement when the pill was never moved", () => {
     expect(
       resolveMaestroPanelFrame({
         maximized: false,
         viewport,
         pillPosition: null,
+        panelPosition: null,
         width: MAESTRO_PANEL_DEFAULT_WIDTH,
       }),
     ).toBeNull();
+  });
+
+  it("uses the dragged panel position", () => {
+    expect(
+      resolveMaestroPanelFrame({
+        maximized: false,
+        viewport,
+        pillPosition: null,
+        panelPosition: { x: 120, y: 200 },
+        width: 400,
+      }),
+    ).toEqual({ left: 120, top: 200, width: 400, height: 720 });
+  });
+
+  it("clamps a dragged panel inside the viewport and below the top bar", () => {
+    const frameAt = (x: number, y: number) =>
+      resolveMaestroPanelFrame({
+        maximized: false,
+        viewport,
+        pillPosition: null,
+        panelPosition: { x, y },
+        width: 400,
+      });
+
+    expect(frameAt(-50, -50)).toEqual({
+      left: MAESTRO_VIEWPORT_MARGIN,
+      top: MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN,
+      width: 400,
+      height: 720,
+    });
+    expect(frameAt(980, 1390)).toEqual({
+      left: viewport.width - MAESTRO_VIEWPORT_MARGIN - 400,
+      top: viewport.height - MAESTRO_VIEWPORT_MARGIN - 720,
+      width: 400,
+      height: 720,
+    });
+  });
+
+  it("clamps a stored panel position when the viewport shrinks without rewriting it", () => {
+    const position = { x: 900, y: 1200 };
+    const wide = resolveMaestroPanelFrame({
+      maximized: false,
+      viewport: { width: 1400, height: 2000 },
+      pillPosition: null,
+      panelPosition: position,
+      width: 400,
+    });
+    const narrow = resolveMaestroPanelFrame({
+      maximized: false,
+      viewport: { width: 1000, height: 800 },
+      pillPosition: null,
+      panelPosition: position,
+      width: 400,
+    });
+
+    expect(wide).toEqual({ left: 900, top: 1200, width: 400, height: 720 });
+    expect(narrow).toEqual({
+      left: 1000 - MAESTRO_VIEWPORT_MARGIN - 400,
+      top: 800 - MAESTRO_VIEWPORT_MARGIN - 720,
+      width: 400,
+      height: 720,
+    });
+    expect(position).toEqual({ x: 900, y: 1200 });
+  });
+
+  it("prefers the dragged panel position over the pill anchor", () => {
+    expect(
+      resolveMaestroPanelFrame({
+        maximized: false,
+        viewport,
+        pillPosition: { x: 800, y: 1300 },
+        panelPosition: { x: 120, y: 200 },
+        width: 400,
+      }),
+    ).toEqual({ left: 120, top: 200, width: 400, height: 720 });
   });
 
   it("anchors the panel to the pill in each quadrant", () => {
@@ -585,6 +676,7 @@ describe("maestro panel frame", () => {
         maximized: false,
         viewport,
         pillPosition: { x, y },
+        panelPosition: null,
         width: 400,
       });
 
@@ -599,6 +691,7 @@ describe("maestro panel frame", () => {
       maximized: false,
       viewport: { width: 600, height: 500 },
       pillPosition: { x: 300, y: 300 },
+      panelPosition: null,
       width: 900,
     });
 
@@ -615,6 +708,7 @@ describe("maestro panel frame", () => {
       maximized: false,
       viewport,
       pillPosition: { x: 100, y: 8 },
+      panelPosition: null,
       width: 400,
     });
 

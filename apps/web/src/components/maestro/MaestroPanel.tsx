@@ -52,6 +52,7 @@ import {
   MAESTRO_PANEL_WIDTH_STORAGE_KEY,
   adoptMaestroEnsure,
   maestroChatIsAvailable,
+  resolveMaestroCompactPanelSize,
   resolveMaestroEnsureDecision,
   resolveMaestroPanelFrame,
   resolveMaestroPanelMaximumWidth,
@@ -63,6 +64,7 @@ import {
   type MaestroEnsureRequest,
   type MaestroPillPosition,
 } from "./maestro.logic";
+import { useMaestroPanelDrag } from "./useMaestroPanelDrag";
 
 export interface MaestroPanelProps {
   readonly environmentId: EnvironmentId;
@@ -70,12 +72,14 @@ export interface MaestroPanelProps {
   readonly viewportWidth: number;
   readonly viewportHeight: number;
   readonly pillPosition?: MaestroPillPosition | null;
+  readonly panelPosition?: MaestroPillPosition | null;
   readonly presentation?: "floating" | "window";
   readonly onEnvironmentChange: (environmentId: EnvironmentId) => void;
   readonly onCollapse?: () => void;
   readonly onHide?: () => void;
   readonly onPopOut?: () => void;
-  readonly onResetPillPosition?: () => void;
+  readonly onPanelMove?: (position: MaestroPillPosition) => void;
+  readonly onResetPosition?: () => void;
 }
 
 function reportMaestroFailure(title: string) {
@@ -92,12 +96,14 @@ export function MaestroPanel({
   viewportWidth,
   viewportHeight,
   pillPosition = null,
+  panelPosition = null,
   presentation = "floating",
   onEnvironmentChange,
   onCollapse,
   onHide,
   onPopOut,
-  onResetPillPosition,
+  onPanelMove,
+  onResetPosition,
 }: MaestroPanelProps) {
   const [maximized, setMaximized] = useState(false);
   const threadRef: ScopedThreadRef | null = useMaestroStore(
@@ -156,13 +162,22 @@ export function MaestroPanel({
     maxWidth: resolveMaestroPanelMaximumWidth(viewportWidth),
     edge: "left",
   });
+  const viewport = { width: viewportWidth, height: viewportHeight };
+  const dragEnabled = presentation === "floating" && !maximized && onPanelMove !== undefined;
+  const panelDrag = useMaestroPanelDrag({
+    enabled: dragEnabled,
+    viewport,
+    size: resolveMaestroCompactPanelSize({ viewport, width }),
+    onMove: (position) => onPanelMove?.(position),
+  });
   const frame =
     presentation === "window"
       ? null
       : resolveMaestroPanelFrame({
           maximized,
-          viewport: { width: viewportWidth, height: viewportHeight },
+          viewport,
           pillPosition,
+          panelPosition: panelDrag.dragPosition ?? panelPosition,
           width,
         });
   const dockMaestroWindow = () => {
@@ -481,8 +496,12 @@ export function MaestroPanel({
           }
           onPopOut={presentation === "window" ? undefined : onPopOut}
           onDock={presentation === "window" ? dockMaestroWindow : undefined}
-          pillPosition={presentation === "window" ? null : pillPosition}
-          onResetPillPosition={presentation === "window" ? undefined : onResetPillPosition}
+          hasCustomPosition={
+            presentation === "window" ? false : pillPosition !== null || panelPosition !== null
+          }
+          onResetPosition={presentation === "window" ? undefined : onResetPosition}
+          dragHandlers={dragEnabled ? panelDrag.handlers : undefined}
+          dragging={panelDrag.dragging}
         />
         {conversation}
 

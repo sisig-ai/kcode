@@ -147,6 +147,22 @@ describe("maestro dock extras", () => {
     expect(second.useMaestroStore.getState().pillPosition).toEqual(position);
   });
 
+  it("persists the dragged panel position and brings it back on reload", async () => {
+    const localStorage = stubBrowserStorage();
+    const first = await import("./maestroStore");
+    const position = { x: 220, y: 90 };
+
+    first.useMaestroStore.getState().setPanelPosition(position);
+
+    const persisted = JSON.parse(localStorage.getItem(MAESTRO_DOCK_STORAGE_KEY) ?? "{}");
+    expect(persisted.state.panelPosition).toEqual(position);
+    expect(persisted.state).not.toHaveProperty("poppedOut");
+
+    vi.resetModules();
+    const second = await import("./maestroStore");
+    expect(second.useMaestroStore.getState().panelPosition).toEqual(position);
+  });
+
   it("keeps the popped-out flag out of storage", async () => {
     const localStorage = stubBrowserStorage();
     const first = await import("./maestroStore");

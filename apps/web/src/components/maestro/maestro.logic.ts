@@ -92,16 +92,73 @@ export function exceedsMaestroDragThreshold(
   return Math.hypot(current.x - start.x, current.y - start.y) > MAESTRO_DRAG_THRESHOLD;
 }
 
+/** Keeps a dragged panel fully on screen and below the workspace top bar. */
+export function clampMaestroPanelPosition(
+  position: MaestroPillPosition,
+  size: { readonly width: number; readonly height: number },
+  viewport: MaestroViewport,
+): MaestroPillPosition {
+  return {
+    x: clampToViewport(position.x, size.width, viewport.width),
+    y: clampToViewport(
+      position.y,
+      size.height,
+      viewport.height,
+      MAESTRO_TOP_INSET + MAESTRO_VIEWPORT_MARGIN,
+    ),
+  };
+}
+
+/** The compact panel fills the viewport height down to the top bar, capped in width and height. */
+export function resolveMaestroCompactPanelSize(input: {
+  readonly viewport: MaestroViewport;
+  readonly width: number;
+}): { readonly width: number; readonly height: number } {
+  return {
+    width: Math.min(input.width, input.viewport.width - 2 * MAESTRO_VIEWPORT_MARGIN),
+    height: Math.max(
+      0,
+      Math.min(
+        MAESTRO_PANEL_MAX_HEIGHT,
+        input.viewport.height - MAESTRO_TOP_INSET - 2 * MAESTRO_VIEWPORT_MARGIN,
+      ),
+    ),
+  };
+}
+
+const MAESTRO_DRAG_BLOCKER_SELECTOR = [
+  "button",
+  "a",
+  "input",
+  "textarea",
+  "select",
+  "label",
+  '[role="button"]',
+  '[role="menuitem"]',
+  '[role="menu"]',
+  '[role="combobox"]',
+  '[contenteditable="true"]',
+  "[data-maestro-no-drag]",
+].join(", ");
+
+/** A header press starts a panel drag unless it lands on a control inside the header. */
+export function isMaestroHeaderDragTarget(target: EventTarget | null, header: Element): boolean {
+  if (!(target instanceof Node)) return false;
+  const element = target instanceof Element ? target : target.parentElement;
+  if (element === null || !header.contains(element)) return false;
+  const blocker = element.closest(MAESTRO_DRAG_BLOCKER_SELECTOR);
+  return blocker === null || !header.contains(blocker);
+}
+
 /**
- * The panel's frame when it is not using the default top-right CSS position.
- * Maximized is 80% of the width by 80% of the height of the viewport. A moved
- * pill anchors the compact panel to whichever half of the viewport the pill's
- * center sits in. Both stay below the workspace top bar.
+ * Maximized is 80% x 80% centered; a dragged panel stays where dropped; a moved pill
+ * anchors the panel to its viewport half. All stay below the top bar.
  */
 export function resolveMaestroPanelFrame(input: {
   readonly maximized: boolean;
   readonly viewport: MaestroViewport;
   readonly pillPosition: MaestroPillPosition | null;
+  readonly panelPosition: MaestroPillPosition | null;
   readonly width: number;
 }): MaestroPanelFrame | null {
   const { viewport } = input;
@@ -122,17 +179,15 @@ export function resolveMaestroPanelFrame(input: {
       height,
     };
   }
+  const size = resolveMaestroCompactPanelSize({ viewport, width: input.width });
+  if (input.panelPosition !== null) {
+    const clamped = clampMaestroPanelPosition(input.panelPosition, size, viewport);
+    return { left: clamped.x, top: clamped.y, ...size };
+  }
   if (input.pillPosition === null) return null;
 
   const pill = clampMaestroPillPosition(input.pillPosition, viewport);
-  const width = Math.min(input.width, viewport.width - 2 * MAESTRO_VIEWPORT_MARGIN);
-  const height = Math.max(
-    0,
-    Math.min(
-      MAESTRO_PANEL_MAX_HEIGHT,
-      viewport.height - MAESTRO_TOP_INSET - 2 * MAESTRO_VIEWPORT_MARGIN,
-    ),
-  );
+  const { width, height } = size;
   const pillCenterX = pill.x + MAESTRO_PILL_SIZE / 2;
   const pillCenterY = pill.y + MAESTRO_PILL_SIZE / 2;
   const anchoredLeft =

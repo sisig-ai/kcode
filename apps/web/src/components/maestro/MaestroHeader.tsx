@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 
 import { useComposerDraftStore, useComposerThreadDraft } from "~/composerDraftStore";
+import { cn } from "~/lib/utils";
 import { resolveAppModelSelectionForInstance } from "~/modelSelection";
 import { Button } from "../ui/button";
 import {
@@ -52,9 +53,9 @@ import {
   resolveMaestroChatTitle,
   sortMaestroChatsNewestFirst,
   type MaestroChatEntry,
-  type MaestroPillPosition,
 } from "./maestro.logic";
 import { useMaestroProviderCatalog } from "./useMaestroProviderCatalog";
+import type { MaestroPanelDragHandlers } from "./useMaestroPanelDrag";
 
 export interface MaestroHeaderProps {
   readonly environmentId: EnvironmentId;
@@ -77,8 +78,10 @@ export interface MaestroHeaderProps {
   readonly onMaximize?: (() => void) | undefined;
   readonly onPopOut?: (() => void) | undefined;
   readonly onDock?: (() => void) | undefined;
-  readonly pillPosition?: MaestroPillPosition | null;
-  readonly onResetPillPosition?: (() => void) | undefined;
+  readonly hasCustomPosition?: boolean;
+  readonly onResetPosition?: (() => void) | undefined;
+  readonly dragHandlers?: MaestroPanelDragHandlers | undefined;
+  readonly dragging?: boolean;
 }
 
 const HEADER_ICON_BUTTON = "size-7";
@@ -320,8 +323,10 @@ export const MaestroHeader = memo(function MaestroHeader({
   onMaximize,
   onPopOut,
   onDock,
-  pillPosition = null,
-  onResetPillPosition,
+  hasCustomPosition = false,
+  onResetPosition,
+  dragHandlers,
+  dragging = false,
 }: MaestroHeaderProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -337,8 +342,8 @@ export const MaestroHeader = memo(function MaestroHeader({
   const archivedChats = sortMaestroChatsNewestFirst(archivedConversations);
   const hasChats = groups.recent.length > 0 || groups.inactive.length > 0;
   const showPreferences = threadRef !== null || environments.length > 1;
-  const showResetPillPosition = onResetPillPosition !== undefined && pillPosition !== null;
-  const showDockSection = onHide !== undefined || showResetPillPosition;
+  const showResetPosition = onResetPosition !== undefined && hasCustomPosition;
+  const showDockSection = onHide !== undefined || showResetPosition;
 
   const selectChat = (threadId: ThreadId) => {
     onSelectConversation(threadId);
@@ -347,8 +352,13 @@ export const MaestroHeader = memo(function MaestroHeader({
 
   return (
     <div
-      className="flex h-11 min-h-11 shrink-0 items-center gap-1.5 border-b border-border/60 px-2"
+      className={cn(
+        "flex h-11 min-h-11 shrink-0 items-center gap-1.5 border-b border-border/60 px-2",
+        dragHandlers !== undefined && "cursor-grab touch-none select-none",
+        dragHandlers !== undefined && dragging && "cursor-grabbing",
+      )}
       data-maestro-header=""
+      {...dragHandlers}
     >
       <MaestroMonogram className="size-6" />
       <Popover
@@ -364,11 +374,11 @@ export const MaestroHeader = memo(function MaestroHeader({
             <button
               type="button"
               aria-label={gt`Chats: ${{ title: currentTitle }}`}
-              className="group/title flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="group/title flex min-w-0 cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
         >
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground text-sm leading-tight">
+          <span className="min-w-0 truncate font-medium text-foreground text-sm leading-tight">
             {currentTitle}
           </span>
           <ChevronDownIcon
@@ -441,6 +451,8 @@ export const MaestroHeader = memo(function MaestroHeader({
         </PopoverPopup>
       </Popover>
 
+      <div className="min-w-0 flex-1 self-stretch" aria-hidden />
+
       <div className="flex shrink-0 items-center gap-0.5">
         <Tooltip>
           <TooltipTrigger
@@ -509,11 +521,11 @@ export const MaestroHeader = memo(function MaestroHeader({
                 </MenuItemLabel>
               </MenuItem>
             ) : null}
-            {showResetPillPosition ? (
-              <MenuItem onClick={onResetPillPosition}>
+            {showResetPosition ? (
+              <MenuItem onClick={onResetPosition}>
                 <RotateCcwIcon aria-hidden />
                 <MenuItemLabel>
-                  <T>Reset Maestro button position</T>
+                  <T>Reset Maestro position</T>
                 </MenuItemLabel>
               </MenuItem>
             ) : null}
