@@ -25,6 +25,7 @@ import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 
 import { useEnvironmentServerConfig, useProjects, useThreadShells } from "../../state/entities";
+import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
@@ -226,8 +227,12 @@ type NewTaskFlowContextValue = {
 const NewTaskFlowContext = React.createContext<NewTaskFlowContextValue | null>(null);
 
 export function NewTaskFlowProvider(props: React.PropsWithChildren) {
-  const projects = useProjects();
-  const threads = useThreadShells();
+  const allProjects = useProjects();
+  const allThreads = useThreadShells();
+  // The Maestro project is a private orchestrator space: its conversations
+  // live only in the Maestro sheet, never in the workspace thread lists.
+  const projects = allProjects.filter((p) => p.id !== MAESTRO_PROJECT_ID);
+  const threads = allThreads.filter((t) => t.projectId !== MAESTRO_PROJECT_ID);
   const { savedConnectionsById } = useSavedRemoteConnections();
   const groupingSettings = useMobileProjectGroupingSettings();
   const { enabled: legacyPlanModeEnabled, loaded: planModePreferenceLoaded } =

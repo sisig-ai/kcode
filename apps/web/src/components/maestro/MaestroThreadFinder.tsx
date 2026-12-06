@@ -1,4 +1,5 @@
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@kcode/contracts";
+import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
 import { scopedThreadKey } from "@kcode/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CornerDownRightIcon } from "lucide-react";
@@ -141,7 +142,7 @@ export function MaestroThreadFinder({
   readonly onCompose: (message: string) => void;
 }) {
   const navigate = useNavigate();
-  const shells = useThreadShells();
+  const shells = useThreadShells().filter((shell) => shell.projectId !== MAESTRO_PROJECT_ID);
   const [query, setQuery] = useState("");
   const [steeringThreadKey, setSteeringThreadKey] = useState<string | null>(null);
 

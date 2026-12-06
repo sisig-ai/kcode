@@ -1,6 +1,10 @@
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@kcode/contracts";
+import {
+  resolveEnvironmentMachineKind,
+  MAESTRO_PROJECT_ID,
+  type ScopedProjectRef,
+} from "@kcode/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@kcode/client-runtime/environment";
 import { FolderPlusIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
@@ -43,8 +47,18 @@ export function DraftHeroHeadline({
   activeProjectRef,
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
-  const projects = useProjects();
-  const threads = useThreadShells();
+  const allProjects = useProjects();
+  const allThreads = useThreadShells();
+  // Maestro conversations are private to the Maestro panel: its project is
+  // never offered as a place to start a normal thread.
+  const projects = useMemo(
+    () => allProjects.filter((project) => project.id !== MAESTRO_PROJECT_ID),
+    [allProjects],
+  );
+  const threads = useMemo(
+    () => allThreads.filter((thread) => thread.projectId !== MAESTRO_PROJECT_ID),
+    [allThreads],
+  );
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);

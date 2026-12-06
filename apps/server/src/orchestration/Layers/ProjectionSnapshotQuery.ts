@@ -1077,6 +1077,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           WHERE threads.deleted_at IS NULL
             AND threads.archived_at IS NULL
             AND projects.deleted_at IS NULL
+            -- Maestro conversations are private to the Maestro panel's
+            -- session browser; they never surface in thread search.
+            AND threads.project_id <> 'maestro'
             AND messages.is_streaming = 0
             -- Only these two roles are searchable, and the CASE above depends
             -- on it: reasoning is deliberately excluded so a thinking trace

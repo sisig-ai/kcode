@@ -13,6 +13,7 @@ import { useConnectionController } from "../connection/useConnectionController";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { MobileThemeId } from "../../lib/mobileTheme";
 import { useProjects, useThreadShells } from "../../state/entities";
+import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { holdEditingQueuedMessage } from "../../state/use-thread-outbox";
 import { useWorkspaceState } from "../../state/workspace";
@@ -66,8 +67,12 @@ export function ShowcaseCaptureCoordinator(props: { readonly pathname: string })
     setThemeIdForBothAppearances,
   } = useAppearancePreferences();
   const workspace = useWorkspaceState();
-  const projects = useProjects();
-  const threads = useThreadShells();
+  const allProjects = useProjects();
+  const allThreads = useThreadShells();
+  // The Maestro project is a private orchestrator space: its conversations
+  // live only in the Maestro sheet, never in the workspace thread lists.
+  const projects = allProjects.filter((p) => p.id !== MAESTRO_PROJECT_ID);
+  const threads = allThreads.filter((t) => t.projectId !== MAESTRO_PROJECT_ID);
   const attemptedPairingRef = useRef(new Set<string>());
   const seededPendingTaskIdsRef = useRef(new Set<string>());
   const [pairingUrls, setPairingUrls] = useState<ReadonlyArray<string>>([]);

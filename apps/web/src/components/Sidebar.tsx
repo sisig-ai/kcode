@@ -36,6 +36,7 @@ import {
 import {
   resolveEnvironmentMachineKind,
   type EnvironmentMachineKind,
+  MAESTRO_PROJECT_ID,
   type ProjectIconOverride,
   type ScopedThreadRef,
   type ThreadId,
@@ -2142,9 +2143,20 @@ const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
 });
 
 export default function Sidebar() {
-  const projects = useProjects();
+  const allProjects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
-  const threads = useThreadShells();
+  const allThreads = useThreadShells();
+  // The Maestro project is a private orchestrator space, not a workspace: its
+  // conversations are reachable only through the Maestro panel's session
+  // browser, never in the sidebar.
+  const projects = useMemo(
+    () => allProjects.filter((project) => project.id !== MAESTRO_PROJECT_ID),
+    [allProjects],
+  );
+  const threads = useMemo(
+    () => allThreads.filter((thread) => thread.projectId !== MAESTRO_PROJECT_ID),
+    [allThreads],
+  );
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebar();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);

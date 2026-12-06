@@ -4,7 +4,7 @@ import type {
   ProviderInstanceId,
   RuntimeMode,
 } from "@kcode/contracts";
-import { MAESTRO_RUNTIME_MODE } from "@kcode/contracts";
+import { MAESTRO_PROJECT_ID, MAESTRO_RUNTIME_MODE } from "@kcode/contracts";
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import { useMemo, useState } from "react";
 
@@ -242,7 +242,10 @@ export function MaestroSpawnDialog({
 }) {
   const projects = useProjects();
   const environmentProjects = useMemo(
-    () => projects.filter((project) => project.environmentId === environmentId),
+    () =>
+      projects.filter(
+        (project) => project.environmentId === environmentId && project.id !== MAESTRO_PROJECT_ID,
+      ),
     [environmentId, projects],
   );
   const { entries, modelOptionsByInstance } = useMaestroProviderCatalog(environmentId);

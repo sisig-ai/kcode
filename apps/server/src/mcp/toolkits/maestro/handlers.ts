@@ -442,7 +442,9 @@ const make = Effect.gen(function* () {
           .getShellSnapshot()
           .pipe(Effect.mapError((cause) => new MaestroDispatchFailedError({ cause })));
 
-        let threads = shell.threads;
+        // Maestro conversations are not steer targets; only project threads
+        // are listed.
+        let threads = shell.threads.filter((thread) => thread.projectId !== MAESTRO_PROJECT_ID);
         const projectFilter = input.project;
         if (projectFilter !== undefined) {
           const project = shell.projects.find(
@@ -611,6 +613,9 @@ const make = Effect.gen(function* () {
         const needle = input.query?.trim().toLowerCase();
         return {
           projects: projects
+            // The Maestro project is not a workspace for delegated work;
+            // hide it so Maestro only offers real projects to spawn into.
+            .filter((project) => project.id !== MAESTRO_PROJECT_ID)
             .filter(
               (project) =>
                 needle === undefined ||

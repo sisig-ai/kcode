@@ -71,6 +71,26 @@ const PROVIDER = ProviderDriverKind.make("opencode");
 const OPENCODE_RESUME_VERSION = 1 as const;
 
 /**
+ * Maestro threads are chat-only: OpenCode's file-mutating, shell, and web
+ * tools are disabled while its read/search tools stay on, so the orchestrator
+ * can inspect state to steer threads but every edit happens in the project
+ * thread it spawns.
+ */
+const MAESTRO_OPENCODE_TOOLS = {
+  bash: false,
+  edit: false,
+  write: false,
+  patch: false,
+  todowrite: false,
+  webfetch: false,
+  read: true,
+  grep: true,
+  glob: true,
+  list: true,
+  find: true,
+} as const;
+
+/**
  * Decode a persisted resume cursor into the upstream `ses_…` id. Anything
  * that isn't a current-version cursor with a non-empty id means "no resume"
  * rather than an error. Re-adopting the session id IS the resume mechanism —
@@ -357,6 +377,8 @@ interface OpenCodeSessionContext {
   activeTurnId: TurnId | undefined;
   activeAgent: string | undefined;
   activeVariant: string | undefined;
+  /** Copied from the session start input; maestro threads are chat-only. */
+  agentRole: "maestro" | undefined;
   cancellation: OpenCodeCancellation | undefined;
   interruptedTurnId: TurnId | undefined;
   reconcileIdleStatus: boolean;
@@ -3022,6 +3044,7 @@ export function makeOpenCodeAdapter(
           activeTurnId: undefined,
           activeAgent: undefined,
           activeVariant: undefined,
+          agentRole: input.agentRole,
           cancellation: undefined,
           interruptedTurnId: undefined,
           reconcileIdleStatus: false,
@@ -3280,6 +3303,7 @@ export function makeOpenCodeAdapter(
                     model: parsedModel,
                     ...(context.activeAgent ? { agent: context.activeAgent } : {}),
                     ...(context.activeVariant ? { variant: context.activeVariant } : {}),
+                    ...(context.agentRole === "maestro" ? { tools: MAESTRO_OPENCODE_TOOLS } : {}),
                     // OpenCode appends this after its own agent/provider prompts.
                     system: buildRuntimeInstructions({
                       harness: "OpenCode",

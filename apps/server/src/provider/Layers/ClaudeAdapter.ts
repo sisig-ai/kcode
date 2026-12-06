@@ -4954,9 +4954,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         additionalDirectories,
         // Maestro orchestrates; it must not edit files itself. This is the
         // SDK's deny list, layered on top of the approval-required mode and
-        // the prompt rule.
+        // the prompt rule. Bash is included because it can create and modify
+        // files, so a maestro thread is chat-only: it plans, spawns, reads, and
+        // steers — every edit happens in the project thread it spawns.
         ...(input.agentRole === "maestro"
-          ? { disallowedTools: ["Edit", "Write", "NotebookEdit", "WebFetch"] }
+          ? {
+              disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch"],
+            }
           : {}),
         ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
         ...(mcpSession

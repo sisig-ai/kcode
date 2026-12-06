@@ -535,4 +535,25 @@ describe("maestro toolkit handlers", () => {
       ]);
     }),
   );
+
+  it.effect("hides the Maestro project and its threads from discovery", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        projects: [
+          project,
+          {
+            ...project,
+            id: MAESTRO_PROJECT_ID,
+            title: "Maestro",
+            workspaceRoot: "/workspace/maestro",
+          },
+        ],
+      });
+      const projects = yield* harness.call("maestro_find_projects", {});
+      expect(projects.projects.map((entry) => entry.projectId)).toEqual([PROJECT_ID]);
+      const threads = yield* harness.call("maestro_list_threads", {});
+      expect(threads.threads.map((thread) => thread.threadId)).toContain(TARGET_ID);
+      expect(threads.threads.map((thread) => thread.threadId)).not.toContain(THREAD_ID);
+    }),
+  );
 });
