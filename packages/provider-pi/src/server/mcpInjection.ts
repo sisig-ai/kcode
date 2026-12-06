@@ -10,6 +10,7 @@ import {
   KCODE_MCP_BEARER_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
+  KCODE_PI_MAESTRO_INSTRUCTIONS_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
   KCODE_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -265,6 +266,8 @@ export function buildPiRpcLaunch(input: {
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   readonly agentRole?: AgentRole | undefined;
+  /** The user's standing instructions for Maestro, already wrapped by the adapter. */
+  readonly maestroInstructions?: string | undefined;
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -304,6 +307,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[KCODE_MCP_BEARER_ENV];
   delete environment[KCODE_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[KCODE_PI_AGENT_ROLE_ENV];
+  delete environment[KCODE_PI_MAESTRO_INSTRUCTIONS_ENV];
 
   return {
     args,
@@ -314,6 +318,12 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasKCodeExtension && input.agentRole !== undefined
         ? { [KCODE_PI_AGENT_ROLE_ENV]: input.agentRole }
+        : {}),
+      ...(hasKCodeExtension &&
+      input.agentRole === "maestro" &&
+      input.maestroInstructions !== undefined &&
+      input.maestroInstructions.length > 0
+        ? { [KCODE_PI_MAESTRO_INSTRUCTIONS_ENV]: input.maestroInstructions }
         : {}),
       ...(hasKCodeExtension && input.runtimeMode !== undefined
         ? {

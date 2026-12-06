@@ -1,4 +1,4 @@
-/** Reserved Maestro identity, its ensure RPC schemas, and the shared agent role. */
+/** Reserved Maestro identity, its ensure and memory RPC schemas, and the shared agent role. */
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import * as Schema from "effect/Schema";
@@ -42,6 +42,50 @@ export type MaestroEnsureResult = typeof MaestroEnsureResult.Type;
 
 export class MaestroEnsureError extends Schema.TaggedError<MaestroEnsureError>()(
   "MaestroEnsureError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+/** What a remembered fact is about. */
+export const MaestroMemoryKind = Schema.Literals(["preference", "project", "thread", "fact"]);
+export type MaestroMemoryKind = typeof MaestroMemoryKind.Type;
+
+export const MaestroMemoryKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+export type MaestroMemoryKey = typeof MaestroMemoryKey.Type;
+
+export const MaestroMemoryText = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(600),
+);
+export type MaestroMemoryText = typeof MaestroMemoryText.Type;
+
+/** One durable fact Maestro keeps across chats. */
+export const MaestroMemoryEntry = Schema.Struct({
+  key: MaestroMemoryKey,
+  text: MaestroMemoryText,
+  kind: MaestroMemoryKind,
+  updatedAt: Schema.String,
+});
+export type MaestroMemoryEntry = typeof MaestroMemoryEntry.Type;
+
+export const MaestroMemoryListResult = Schema.Struct({
+  entries: Schema.Array(MaestroMemoryEntry),
+});
+export type MaestroMemoryListResult = typeof MaestroMemoryListResult.Type;
+
+export const MaestroMemoryForgetInput = Schema.Struct({ key: MaestroMemoryKey });
+export type MaestroMemoryForgetInput = typeof MaestroMemoryForgetInput.Type;
+
+export const MaestroMemoryForgetResult = Schema.Struct({
+  removed: Schema.Boolean,
+  total: Schema.Number,
+});
+export type MaestroMemoryForgetResult = typeof MaestroMemoryForgetResult.Type;
+
+export class MaestroMemoryError extends Schema.TaggedError<MaestroMemoryError>()(
+  "MaestroMemoryError",
   {
     message: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),

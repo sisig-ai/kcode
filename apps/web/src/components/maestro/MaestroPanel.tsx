@@ -30,6 +30,7 @@ import {
 } from "~/state/entities";
 import { useEnvironmentShellHasSnapshot } from "~/state/shell";
 import { useArchivedThreadSnapshots } from "~/lib/archivedThreadsState";
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useResizableWidth } from "~/hooks/useResizableWidth";
@@ -51,6 +52,7 @@ import {
   maestroChatIsAvailable,
   resolveMaestroEnsureDecision,
   resolveMaestroPanelMaximumWidth,
+  resolveNewMaestroChatModel,
   selectNextMaestroConversation,
   summarizeMaestroThreads,
   type MaestroChatEntry,
@@ -125,6 +127,10 @@ export function MaestroPanel({
   });
   const ensureKey = ensureDecision.kind === "ensure" ? ensureDecision.key : null;
   const { defaultSelection } = useMaestroProviderCatalog(environmentId);
+  const configuredMaestroModel = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.maestroModelSelection,
+  );
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [finderOpen, setFinderOpen] = useState(false);
 
@@ -233,7 +239,11 @@ export function MaestroPanel({
   };
 
   const startNewConversation = async (): Promise<boolean> => {
-    const base = threadModelSelection ?? defaultSelection;
+    const base = resolveNewMaestroChatModel({
+      configured: configuredMaestroModel,
+      current: threadModelSelection,
+      fallback: defaultSelection,
+    });
     if (base === null) {
       toastManager.add({
         type: "warning",

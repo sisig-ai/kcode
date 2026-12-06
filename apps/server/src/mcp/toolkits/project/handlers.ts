@@ -10,6 +10,7 @@ import {
   type Project as ProjectRecord,
   type ServerProvider,
   KCODE_PROJECT_FILE_NAME,
+  MAESTRO_PROJECT_ID,
 } from "@kcode/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -445,9 +446,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
         const projectDefaults = caller === undefined ? projectSettings : undefined;
+        // Maestro launching threads uses its own default model unless it named one.
+        const maestroLaunchModelSelection =
+          !replaying &&
+          caller?.projectId === MAESTRO_PROJECT_ID &&
+          input.modelSelection === undefined
+            ? yield* ServerSettings.ServerSettingsService.pipe(
+                Effect.flatMap((settings) => settings.getSettings),
+                Effect.mapError(unavailable),
+                Effect.map((settings) => settings.maestroLaunchModelSelection),
+              )
+            : null;
         const modelSelection =
           launchedModel ??
           validatedModelSelection ??
+          maestroLaunchModelSelection ??
           caller?.modelSelection ??
           (projectDefaults
             ? resolveNewThreadModelSelection({

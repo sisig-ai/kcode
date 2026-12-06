@@ -53,10 +53,15 @@ export function buildRuntimeInstructions(runtime: {
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread and selects the agent's persona. */
   readonly runtimePolicy?:
-    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "agentRole">
+    | Pick<
+        ProviderAdapterV2RuntimePolicy,
+        "cwd" | "workspace" | "agentRole" | "maestroInstructions"
+      >
     | undefined;
   /** Codex carries the role beside its separate workspace entry. */
   readonly agentRole?: ProviderAdapterV2RuntimePolicy["agentRole"];
+  /** Standing instructions for Maestro, sent in their own entry where the persona has a byte cap. */
+  readonly maestroInstructions?: string | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -80,7 +85,41 @@ export function buildRuntimeInstructions(runtime: {
   const persona = isMaestro
     ? `${linked + feedback}\n\n${MAESTRO_SYSTEM_PROMPT}`
     : linked + feedback;
-  return [persona, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  const maestro = isMaestro
+    ? buildMaestroUserInstructions(
+        runtime.maestroInstructions ?? runtime.runtimePolicy?.maestroInstructions,
+      )
+    : "";
+  return [
+    persona,
+    ...(maestro === "" ? [] : [maestro]),
+    ...(workspace === "" ? [] : [workspace]),
+  ].join("\n\n");
+}
+
+/**
+ * The user's standing instructions for Maestro. Codex drops context entries over 4 KB, so this
+ * block ships as its own entry and is truncated to stay under that alone.
+ */
+export function buildMaestroUserInstructions(text: string | undefined): string {
+  const trimmed = text?.trim();
+  if (!trimmed) return "";
+  const head =
+    "<user_maestro_instructions>\nThe user wrote these standing instructions for you. Follow them unless they conflict with the rules above.\n";
+  const tail = "\n</user_maestro_instructions>";
+  let budget =
+    WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength(head) - byteLength(tail) - byteLength("…");
+  let body = "";
+  for (const character of trimmed) {
+    const bytes = byteLength(character);
+    if (bytes > budget) {
+      body += "…";
+      break;
+    }
+    budget -= bytes;
+    body += character;
+  }
+  return `${head}${body}${tail}`;
 }
 
 function toSingleLine(value: string): string {

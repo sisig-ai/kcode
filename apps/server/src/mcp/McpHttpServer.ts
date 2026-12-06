@@ -108,7 +108,6 @@ import { MaestroMemoryToolkit } from "./toolkits/maestroMemory/tools.ts";
 import * as MaestroMemoryHandlers from "./toolkits/maestroMemory/handlers.ts";
 import { MaestroSendToolkit } from "./toolkits/maestroSend/tools.ts";
 import * as MaestroSendHandlers from "./toolkits/maestroSend/handlers.ts";
-import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as MaestroThreadReports from "../maestro/MaestroThreadReports.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
@@ -1457,7 +1456,7 @@ const layerMaestroReadFileToolkit = toolkitRegistration(
 const layerMaestroMemoryToolkit = toolkitRegistration(
   MaestroMemoryToolkit,
   MaestroMemoryHandlers.layer,
-).pipe(Layer.provide(MaestroMemory.layer));
+);
 
 const layerMaestroSendToolkit = toolkitRegistration(MaestroSendToolkit, MaestroSendHandlers.layer);
 

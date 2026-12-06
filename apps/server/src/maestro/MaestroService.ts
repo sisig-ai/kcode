@@ -131,6 +131,9 @@ export const layer = Layer.effect(
               }),
           ),
         );
+        if (settings.maestroModelSelection !== null) {
+          return settings.maestroModelSelection;
+        }
         if (settings.defaultModelSelection !== null) {
           return settings.defaultModelSelection;
         }

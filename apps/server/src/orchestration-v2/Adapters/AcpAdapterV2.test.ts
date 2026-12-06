@@ -2419,6 +2419,71 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("sends Maestro's standing instructions with its persona", () =>
+    Effect.gen(function* () {
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const instanceId = ProviderInstanceId.make("acp-test-maestro-instructions");
+      const threadId = ThreadId.make("thread-acp-maestro-instructions");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            protocolEvents,
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+        agentRole: "maestro",
+        maestroInstructions: "Always use worktrees.",
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-maestro-instructions"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runDrain,
+      );
+      let prompt = "";
+      while (prompt === "") {
+        const event = yield* Queue.take(protocolEvents);
+        if (event.direction !== "outgoing" || rawProtocolMethod(event) !== "session/prompt")
+          continue;
+        prompt = rawProtocolPromptTextBlocks(event)
+          .map((block) => block.text)
+          .join("\n");
+      }
+      assert.include(prompt, "<maestro>");
+      assert.include(prompt, "<user_maestro_instructions>");
+      assert.include(prompt, "Always use worktrees.");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live.each(["cancelled", "error"] as const)(
     "reinjects ACP instructions after protocol compaction, during reinjection, prompt preparation, or while idle (%s)",
     (stopReason) =>

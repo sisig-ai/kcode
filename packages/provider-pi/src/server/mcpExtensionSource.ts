@@ -11,6 +11,7 @@ export const KCODE_MCP_URL_ENV = "KCODE_MCP_URL";
 export const KCODE_MCP_BEARER_ENV = "KCODE_MCP_BEARER_TOKEN";
 export const KCODE_PI_RUNTIME_MODE_ENV = "KCODE_PI_RUNTIME_MODE";
 export const KCODE_PI_AGENT_ROLE_ENV = "KCODE_PI_AGENT_ROLE";
+export const KCODE_PI_MAESTRO_INSTRUCTIONS_ENV = "KCODE_PI_MAESTRO_INSTRUCTIONS";
 export const KCODE_PI_MCP_EXTENSION_PATH_ENV = "KCODE_PI_MCP_EXTENSION_PATH";
 export const PI_KCODE_SERVICE_TIER_COMMAND = "kcode-service-tier";
 
@@ -30,6 +31,7 @@ const URL_ENV = ${JSON.stringify(KCODE_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(KCODE_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(KCODE_PI_RUNTIME_MODE_ENV)};
 const AGENT_ROLE_ENV = ${JSON.stringify(KCODE_PI_AGENT_ROLE_ENV)};
+const MAESTRO_INSTRUCTIONS_ENV = ${JSON.stringify(KCODE_PI_MAESTRO_INSTRUCTIONS_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(KCODE_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(KCODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
@@ -677,7 +679,9 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
     reconcileDiscovery(ctx);
     const instructions =
       ORCHESTRATION_INSTRUCTIONS + "\\n\\n" +
-      (isMaestro() ? MAESTRO_PERSONA : PULL_REQUEST_LINKING_INSTRUCTIONS);
+      (isMaestro()
+        ? MAESTRO_PERSONA + (env(MAESTRO_INSTRUCTIONS_ENV) ? "\\n\\n" + env(MAESTRO_INSTRUCTIONS_ENV) : "")
+        : PULL_REQUEST_LINKING_INSTRUCTIONS);
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

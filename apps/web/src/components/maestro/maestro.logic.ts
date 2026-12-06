@@ -7,6 +7,7 @@ import {
   MAESTRO_THREAD_TITLE,
   isListedThreadLineage,
   type EnvironmentId,
+  type ModelSelection,
   type OrchestrationV2RunStatus,
   type ScopedThreadRef,
   type ThreadId,
@@ -150,6 +151,15 @@ export function resolveInitialMaestroPanelWidth(
       ? MAESTRO_PANEL_DEFAULT_WIDTH
       : Math.max(MAESTRO_PANEL_MIN_WIDTH, storedWidth);
   return Math.min(preferredWidth, resolveMaestroPanelMaximumWidth(viewportWidth));
+}
+
+/** A new Maestro chat starts on the Maestro model setting, then the outgoing thread, then the default. */
+export function resolveNewMaestroChatModel(input: {
+  readonly configured: ModelSelection | null;
+  readonly current: ModelSelection | null;
+  readonly fallback: ModelSelection | null;
+}): ModelSelection | null {
+  return input.configured ?? input.current ?? input.fallback;
 }
 
 /**

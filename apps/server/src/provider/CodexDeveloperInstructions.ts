@@ -1,6 +1,9 @@
 import type { AgentFeedbackMode } from "@kcode/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
-import { buildRuntimeInstructions } from "@kcode/provider-core/server/runtimeInstructions";
+import {
+  buildMaestroUserInstructions,
+  buildRuntimeInstructions,
+} from "@kcode/provider-core/server/runtimeInstructions";
 
 import {
   KCODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -38,6 +41,8 @@ export interface CodexRuntimeInfo {
   readonly reasoningEffort?: string | undefined;
   /** Maestro threads get the orchestrator persona; Codex's sandbox is forced read-only separately. */
   readonly agentRole?: "maestro" | undefined;
+  /** Its own entry: inside the runtime entry it would lose text to Codex's 4 KB cap. */
+  readonly maestroInstructions?: string | undefined;
 }
 
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
@@ -47,6 +52,9 @@ export function buildCodexAdditionalContext(
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
+  const { maestroInstructions: rawMaestroInstructions, ...runtimeInfo } = runtime;
+  const maestroInstructions =
+    runtime.agentRole === "maestro" ? buildMaestroUserInstructions(rawMaestroInstructions) : "";
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
@@ -57,8 +65,16 @@ export function buildCodexAdditionalContext(
     ),
     kcode_code_runtime: {
       kind: "application",
-      value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
+      value: buildRuntimeInstructions({ harness: "Codex", ...runtimeInfo }),
     },
+    ...(maestroInstructions === ""
+      ? {}
+      : {
+          kcode_code_maestro_instructions: {
+            kind: "application" as const,
+            value: maestroInstructions,
+          },
+        }),
     ...(tools ? { kcode_code_tools: { kind: "application", value: tools } } : {}),
   };
 }

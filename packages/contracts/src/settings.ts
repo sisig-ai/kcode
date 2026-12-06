@@ -1193,6 +1193,8 @@ const SettledWorktreeRetentionDays = Schema.NullOr(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3650 })),
 );
 
+export const MAESTRO_INSTRUCTIONS_MAX_LENGTH = 3000;
+
 export const WorktreeKeepWhen = Schema.Literals([
   "any-local-files",
   "uncommitted-changes",
@@ -1499,6 +1501,18 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Default model and options for new Maestro chats. */
+  maestroModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Model for threads Maestro launches; null inherits Maestro's own conversation model. */
+  maestroLaunchModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Standing instructions Maestro carries into every conversation. */
+  maestroInstructions: TrimmedString.check(
+    Schema.isMaxLength(MAESTRO_INSTRUCTIONS_MAX_LENGTH),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -1972,6 +1986,11 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  maestroModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  maestroLaunchModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  maestroInstructions: Schema.optionalKey(
+    TrimmedString.check(Schema.isMaxLength(MAESTRO_INSTRUCTIONS_MAX_LENGTH)),
+  ),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(

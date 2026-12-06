@@ -30,6 +30,7 @@ export type SettingsPath =
   | "/settings/providers"
   | "/settings/tools"
   | "/settings/threads"
+  | "/settings/maestro"
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
@@ -111,6 +112,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
+  "/settings/maestro": msg("Maestro"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
@@ -161,6 +163,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/providers",
       "/settings/tools",
       "/settings/threads",
+      "/settings/maestro",
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
@@ -352,6 +355,38 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [msg("fallback agent provider out of usage new threads")],
     environmentOnly: true,
+  },
+  {
+    id: "maestro-model",
+    title: msg("Maestro model"),
+    to: "/settings/maestro",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("maestro chat assistant provider reasoning effort new conversations")],
+  },
+  {
+    id: "maestro-launch-model",
+    title: msg("Launched threads"),
+    to: "/settings/maestro",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("maestro launched spawned threads model provider inherit same as maestro")],
+  },
+  {
+    id: "maestro-instructions",
+    title: msg("Maestro instructions"),
+    to: "/settings/maestro",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("maestro standing instructions prompt agents file custom rules context")],
+  },
+  {
+    id: "maestro-memories",
+    title: msg("Maestro memories"),
+    to: "/settings/maestro",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("maestro memory remember forget preference project thread fact learned")],
   },
   {
     id: "default-permissions",
@@ -1621,6 +1656,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,
+  "/settings/maestro": "environment-defaults",
   "/settings/browser": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",

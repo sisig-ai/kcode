@@ -77,6 +77,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
   /** KCode's own agent role for this thread; adapters restrict tools and add the persona. */
   agentRole: Schema.optional(AgentRole),
+  /** The user's standing instructions for Maestro, appended to its persona. */
+  maestroInstructions: Schema.optional(Schema.String),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

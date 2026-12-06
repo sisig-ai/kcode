@@ -560,6 +560,12 @@ export function applyServerSettingsPatch(
     ...(patch.fallbackModelSelection !== undefined
       ? { fallbackModelSelection: patch.fallbackModelSelection }
       : {}),
+    ...(patch.maestroModelSelection !== undefined
+      ? { maestroModelSelection: patch.maestroModelSelection }
+      : {}),
+    ...(patch.maestroLaunchModelSelection !== undefined
+      ? { maestroLaunchModelSelection: patch.maestroLaunchModelSelection }
+      : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),

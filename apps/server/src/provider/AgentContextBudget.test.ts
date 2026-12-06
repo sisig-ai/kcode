@@ -22,6 +22,7 @@ import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
+import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -112,6 +113,7 @@ const toolHandlerServices = Layer.mergeAll(
   HandoffTestkit.layerUnused,
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(MaestroThreadReports)({}),
+  Layer.mock(MaestroMemory.MaestroMemory)({}),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));

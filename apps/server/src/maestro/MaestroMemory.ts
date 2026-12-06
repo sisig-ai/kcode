@@ -10,27 +10,24 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import {
+  MaestroMemoryEntry,
+  MaestroMemoryKey,
+  MaestroMemoryKind,
+  MaestroMemoryText,
+} from "@kcode/contracts";
 import { writeFileStringAtomically } from "@kcode/shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
+
+export { MaestroMemoryEntry, MaestroMemoryKind };
 
 export const MAESTRO_MEMORY_FILENAME = "maestro-memory.json";
 export const MAESTRO_MEMORY_MAX_ENTRIES = 200;
 
-export const MaestroMemoryKind = Schema.Literals(["preference", "project", "thread", "fact"]);
-export type MaestroMemoryKind = typeof MaestroMemoryKind.Type;
-
-export const MaestroMemoryEntry = Schema.Struct({
-  key: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
-  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(600)),
-  kind: MaestroMemoryKind,
-  updatedAt: Schema.String,
-});
-export type MaestroMemoryEntry = typeof MaestroMemoryEntry.Type;
-
 const MemoryFile = Schema.Array(MaestroMemoryEntry);
 const MemoryWrite = Schema.Struct({
-  key: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
-  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(600)),
+  key: MaestroMemoryKey,
+  text: MaestroMemoryText,
   kind: MaestroMemoryKind,
 });
 

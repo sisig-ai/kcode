@@ -211,6 +211,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:ensure-maestro",
       tag: WS_METHODS.maestroEnsure,
     }),
+    listMaestroMemories: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:list-maestro-memories",
+      tag: WS_METHODS.maestroListMemories,
+    }),
+    forgetMaestroMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:forget-maestro-memory",
+      tag: WS_METHODS.maestroForgetMemory,
+    }),
     forceStopThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,

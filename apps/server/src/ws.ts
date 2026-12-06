@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   MaestroEnsureError,
+  MaestroMemoryError,
   OrchestrationDispatchCommandError,
 } from "@kcode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -243,6 +244,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as MaestroMemory from "./maestro/MaestroMemory.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
@@ -1479,6 +1481,7 @@ export const layerWsRpc = (
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
       const maestro = yield* MaestroService.MaestroService;
+      const maestroMemory = yield* MaestroMemory.MaestroMemory;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -3259,6 +3262,27 @@ export const layerWsRpc = (
               (cause) =>
                 new MaestroEnsureError({
                   message: "Failed to prepare the Maestro conversation.",
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.maestroListMemories]: () =>
+          maestroMemory.read({}).pipe(
+            Effect.map((entries) => ({ entries: [...entries] })),
+            Effect.mapError(
+              (cause) =>
+                new MaestroMemoryError({
+                  message: "Failed to read Maestro's memories.",
+                  cause,
+                }),
+            ),
+          ),
+        [WS_METHODS.maestroForgetMemory]: (input) =>
+          maestroMemory.forget(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new MaestroMemoryError({
+                  message: "Failed to forget the Maestro memory.",
                   cause,
                 }),
             ),

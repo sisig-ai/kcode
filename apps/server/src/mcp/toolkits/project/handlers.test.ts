@@ -14,6 +14,7 @@ import {
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
   ThreadId,
+  MAESTRO_PROJECT_ID,
 } from "@kcode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -53,6 +54,8 @@ const clientLaunchHarness = (input: {
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
+  /** Where Settings saves Maestro's default model for threads it launches. */
+  readonly maestroLaunchModel?: ModelSelection | null;
   readonly overrideScripts?: readonly ProjectScript[];
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -79,6 +82,9 @@ const clientLaunchHarness = (input: {
     }),
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.maestroLaunchModel === undefined
+        ? {}
+        : { maestroLaunchModelSelection: input.maestroLaunchModel }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -438,6 +444,71 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+  }),
+);
+
+it.effect("a Maestro launch uses the Maestro launch model unless it names one", () =>
+  Effect.gen(function* () {
+    const callerModelSelection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus",
+    };
+    const maestroLaunchModelSelection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    };
+    const launch = Effect.fn("test.maestroLaunch")(function* (params: {
+      readonly maestroLaunchModel: ModelSelection | null;
+      readonly modelSelection?: ModelSelection;
+    }) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        maestroLaunchModel: params.maestroLaunchModel,
+        callerThread: {
+          id: ThreadId.make("thread:maestro"),
+          projectId: MAESTRO_PROJECT_ID,
+          modelSelection: callerModelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          providerInstanceId: callerModelSelection.instanceId,
+          activeRunId: "run:maestro",
+          archivedAt: null,
+          deletedAt: null,
+        } as unknown as OrchestrationV2ThreadShell,
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      yield* toolkit
+        .handle("kcode_thread_launch", {
+          projectId,
+          title: "Worker",
+          ...(params.modelSelection === undefined ? {} : { modelSelection: params.modelSelection }),
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      return { launched, projectId };
+    });
+
+    const fromSetting = yield* launch({ maestroLaunchModel: maestroLaunchModelSelection });
+    expect(fromSetting.launched[0]?.modelSelection).toEqual(maestroLaunchModelSelection);
+
+    const explicit = yield* launch({
+      maestroLaunchModel: maestroLaunchModelSelection,
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" },
+    });
+    expect(explicit.launched[0]?.modelSelection).toEqual({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus",
+    });
+
+    const inherited = yield* launch({ maestroLaunchModel: null });
+    expect(inherited.launched[0]?.modelSelection).toEqual(callerModelSelection);
   }),
 );
 

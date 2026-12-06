@@ -2713,6 +2713,8 @@ export function makeClaudeQueryOptions(input: {
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
   /** Maestro threads get the orchestrator persona and chat-only tool list. */
   readonly agentRole?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["agentRole"];
+  /** The user's standing instructions, appended to the Maestro persona. */
+  readonly maestroInstructions?: string | undefined;
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -2886,6 +2888,9 @@ export function makeClaudeQueryOptions(input: {
             cwd: input.cwd,
             workspace: input.workspace,
             ...(input.agentRole === undefined ? {} : { agentRole: input.agentRole }),
+            ...(input.maestroInstructions === undefined
+              ? {}
+              : { maestroInstructions: input.maestroInstructions }),
           },
         }) +
           (input.mcpServers?.[CLAUDE_KCODE_MCP_SERVER] === undefined
@@ -14780,6 +14785,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(turnInput.runtimePolicy.agentRole === undefined
               ? {}
               : { agentRole: turnInput.runtimePolicy.agentRole }),
+            ...(turnInput.runtimePolicy.maestroInstructions === undefined
+              ? {}
+              : { maestroInstructions: turnInput.runtimePolicy.maestroInstructions }),
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.

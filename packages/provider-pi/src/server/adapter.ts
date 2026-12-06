@@ -51,6 +51,7 @@ import { mcpToolPresentation } from "@kcode/provider-core/server/mcpToolPresenta
 import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@kcode/provider-core/server/instanceEnvironment";
+import { buildMaestroUserInstructions } from "@kcode/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@kcode/provider-core/server/ProviderContinuationRequests";
@@ -554,6 +555,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
             agentRole: input.runtimePolicy.agentRole,
+            maestroInstructions: buildMaestroUserInstructions(
+              input.runtimePolicy.maestroInstructions,
+            ),
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",

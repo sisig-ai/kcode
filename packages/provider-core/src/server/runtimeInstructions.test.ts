@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  buildMaestroUserInstructions,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
@@ -99,5 +100,50 @@ describe("buildRuntimeInstructions", () => {
     assert.isBelow(new TextEncoder().encode(maestro).length, 4000);
     assert.include(maestro, "<maestro>");
     assert.notInclude(maestro, "<pull_request_linking>");
+  });
+
+  it("adds the user's Maestro instructions as their own section", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/work/app",
+    } as const;
+    const withInstructions = buildRuntimeInstructions({
+      harness: "Claude Code",
+      runtimePolicy: { ...base, agentRole: "maestro", maestroInstructions: "  Reply in French.  " },
+    });
+    assert.include(
+      withInstructions,
+      "<user_maestro_instructions>\nThe user wrote these standing instructions for you.",
+    );
+    assert.include(withInstructions, "\nReply in French.\n</user_maestro_instructions>");
+    assert.isBelow(
+      withInstructions.indexOf("<maestro>"),
+      withInstructions.indexOf("<user_maestro_instructions>"),
+    );
+
+    const blank = buildRuntimeInstructions({
+      harness: "Claude Code",
+      runtimePolicy: { ...base, agentRole: "maestro", maestroInstructions: "  \n " },
+    });
+    assert.equal(
+      blank,
+      buildRuntimeInstructions({
+        harness: "Claude Code",
+        runtimePolicy: { ...base, agentRole: "maestro" },
+      }),
+    );
+    assert.notInclude(blank, "<user_maestro_instructions>");
+
+    const regular = buildRuntimeInstructions({
+      harness: "Claude Code",
+      runtimePolicy: { ...base, maestroInstructions: "Reply in French." },
+    });
+    assert.notInclude(regular, "<user_maestro_instructions>");
+
+    const long = buildMaestroUserInstructions("é".repeat(4000));
+    assert.isAtMost(new TextEncoder().encode(long).length, 3_600);
+    assert.include(long, "é");
+    assert.isTrue(long.endsWith("…\n</user_maestro_instructions>"));
   });
 });

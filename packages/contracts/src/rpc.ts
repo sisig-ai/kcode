@@ -22,7 +22,15 @@ import {
   McpAppToolInfoInput,
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
-import { MaestroEnsureError, MaestroEnsureInput, MaestroEnsureResult } from "./maestro.ts";
+import {
+  MaestroEnsureError,
+  MaestroEnsureInput,
+  MaestroEnsureResult,
+  MaestroMemoryError,
+  MaestroMemoryForgetInput,
+  MaestroMemoryForgetResult,
+  MaestroMemoryListResult,
+} from "./maestro.ts";
 import {
   PeerLink,
   PeerLinkClientPairingInput,
@@ -555,6 +563,8 @@ export const WS_METHODS = {
   mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
   mcpGatewaySignOut: "mcpGateway.signOut",
   maestroEnsure: "maestro.ensure",
+  maestroListMemories: "maestro.listMemories",
+  maestroForgetMemory: "maestro.forgetMemory",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -1788,6 +1798,18 @@ const WsMaestroEnsureRpc = Rpc.make(WS_METHODS.maestroEnsure, {
   error: Schema.Union([MaestroEnsureError, EnvironmentAuthorizationError]),
 });
 
+const WsMaestroListMemoriesRpc = Rpc.make(WS_METHODS.maestroListMemories, {
+  payload: Schema.Struct({}),
+  success: MaestroMemoryListResult,
+  error: Schema.Union([MaestroMemoryError, EnvironmentAuthorizationError]),
+});
+
+const WsMaestroForgetMemoryRpc = Rpc.make(WS_METHODS.maestroForgetMemory, {
+  payload: MaestroMemoryForgetInput,
+  success: MaestroMemoryForgetResult,
+  error: Schema.Union([MaestroMemoryError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2684,6 +2706,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsMaestroEnsureRpc,
+  WsMaestroListMemoriesRpc,
+  WsMaestroForgetMemoryRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,

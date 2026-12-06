@@ -125,6 +125,27 @@ describe("Pi orchestration prompt section", () => {
     assert.isUndefined(sectioned);
     assert.include(sections.kcode_code_orchestration!, MAESTRO_SYSTEM_PROMPT);
     assert.notInclude(sections.kcode_code_orchestration!, PULL_REQUEST_LINKING_INSTRUCTIONS);
+
+    const instructions = "<user_maestro_instructions>\nBe terse.\n</user_maestro_instructions>";
+    const withInstructions = await loadMcpBridge({
+      agentRole: "maestro",
+      maestroInstructions: instructions,
+    });
+    const appendedWithInstructions = await withInstructions.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.equal(
+      appendedWithInstructions!.systemPrompt,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${MAESTRO_SYSTEM_PROMPT}\n\n${instructions}`,
+    );
+
+    const regular = await loadMcpBridge({ maestroInstructions: instructions });
+    const appendedRegular = await regular.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(appendedRegular!.systemPrompt, instructions);
   });
 
   it("sets the guidance section on Pi builds with prompt sections", async () => {

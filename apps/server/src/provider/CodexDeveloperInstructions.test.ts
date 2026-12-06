@@ -27,4 +27,22 @@ describe("buildCodexAdditionalContext", () => {
       },
     );
   });
+
+  it("sends Maestro's instructions in their own entry", () => {
+    const context = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      agentRole: "maestro",
+      maestroInstructions: "Reply in French.",
+    });
+
+    NodeAssert.ok(context.kcode_code_maestro_instructions !== undefined);
+    NodeAssert.match(context.kcode_code_maestro_instructions?.value ?? "", /Reply in French\./);
+    NodeAssert.doesNotMatch(context.kcode_code_runtime?.value ?? "", /Reply in French\./);
+
+    const regular = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      maestroInstructions: "Reply in French.",
+    });
+    NodeAssert.equal(regular.kcode_code_maestro_instructions, undefined);
+  });
 });

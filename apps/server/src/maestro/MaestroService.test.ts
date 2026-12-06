@@ -188,6 +188,27 @@ it.effect("fails loudly when the reserved project was deleted", () => {
   }).pipe(Effect.provide(layerTest(harness)));
 });
 
+it.effect("prefers the Maestro model selection over the general default", () => {
+  const harness = makeHarness();
+  const maestroSelection: ModelSelection = {
+    instanceId: ProviderInstanceId.make("claude"),
+    model: "claude-opus",
+  };
+  return Effect.gen(function* () {
+    const service = yield* MaestroService.MaestroService;
+    yield* service.ensure({});
+
+    assert.deepEqual(harness.dispatched[0]?.modelSelection, maestroSelection);
+  }).pipe(
+    Effect.provide(
+      layerTest(harness, {
+        defaultModelSelection: modelSelection,
+        maestroModelSelection: maestroSelection,
+      }),
+    ),
+  );
+});
+
 it.effect("falls back to the first ready provider when no default model is set", () => {
   const harness = makeHarness({
     providers: [

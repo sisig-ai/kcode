@@ -146,8 +146,14 @@ export const layerFromProjectStore: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = serverSettings;
+    const resolveMaestroInstructions = serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.maestroInstructions.trim()),
+      // Unreadable settings only cost the user's instructions, never the Maestro thread.
+      Effect.orElseSucceed(() => ""),
+    );
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -195,6 +201,9 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        // Maestro's persona also carries the user's standing instructions.
+        const maestroInstructions =
+          input.thread.projectId === MAESTRO_PROJECT_ID ? yield* resolveMaestroInstructions : "";
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode:
             input.thread.projectId === MAESTRO_PROJECT_ID
@@ -206,7 +215,10 @@ export const layerFromProjectStore: Layer.Layer<
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           // Maestro orchestrates only; adapters restrict tools and add the persona from this flag.
           ...(input.thread.projectId === MAESTRO_PROJECT_ID
-            ? { agentRole: MAESTRO_AGENT_ROLE }
+            ? {
+                agentRole: MAESTRO_AGENT_ROLE,
+                ...(maestroInstructions === "" ? {} : { maestroInstructions }),
+              }
             : {}),
         });
       }),

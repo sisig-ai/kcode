@@ -43,6 +43,8 @@ it.effect("upsert replaces an entry with the same key", () =>
       text: "Use Opus for Maestro.",
       kind: "fact",
     });
+    expect(typeof entries[0]?.updatedAt).toBe("string");
+    expect(entries[0]?.updatedAt).not.toBe("");
     expect(saved.total).toBe(1);
   }).pipe(Effect.provide(layer)),
 );

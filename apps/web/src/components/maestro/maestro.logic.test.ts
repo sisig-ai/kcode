@@ -1,6 +1,8 @@
 import {
   MAESTRO_PROJECT_ID,
+  ProviderInstanceId,
   type EnvironmentId,
+  type ModelSelection,
   type ProjectId,
   type ThreadId,
 } from "@kcode/contracts";
@@ -26,6 +28,7 @@ import {
   resolveMaestroDockState,
   resolveMaestroEnsureDecision,
   resolveMaestroPanelMaximumWidth,
+  resolveNewMaestroChatModel,
   selectNextMaestroConversation,
   shouldShowMaestroRunningBadge,
   summarizeMaestroThreads,
@@ -36,6 +39,10 @@ import {
 const env = "env-local" as EnvironmentId;
 const thread = (id: string) => id as ThreadId;
 const project = "project" as ProjectId;
+const model = (instanceId: string, name: string): ModelSelection => ({
+  instanceId: ProviderInstanceId.make(instanceId),
+  model: name,
+});
 
 describe("maestro dock state machine", () => {
   it("starts as the collapsed pill and toggles straight to the panel", () => {
@@ -80,6 +87,33 @@ describe("maestro panel width", () => {
     expect(resolveInitialMaestroPanelWidth(900, 1600)).toBe(MAESTRO_PANEL_MAX_WIDTH);
     expect(resolveInitialMaestroPanelWidth(900, 700)).toBe(340);
     expect(resolveInitialMaestroPanelWidth(Number.NaN, 1600)).toBe(MAESTRO_PANEL_DEFAULT_WIDTH);
+  });
+});
+
+describe("new Maestro chat model", () => {
+  it("prefers the configured Maestro model", () => {
+    const configured = model("codex", "gpt-5");
+    expect(
+      resolveNewMaestroChatModel({
+        configured,
+        current: model("claude", "sonnet"),
+        fallback: model("cursor", "auto"),
+      }),
+    ).toBe(configured);
+  });
+
+  it("falls back to the outgoing chat model, then the environment default", () => {
+    const current = model("claude", "sonnet");
+    expect(
+      resolveNewMaestroChatModel({
+        configured: null,
+        current,
+        fallback: model("cursor", "auto"),
+      }),
+    ).toBe(current);
+    expect(
+      resolveNewMaestroChatModel({ configured: null, current: null, fallback: null }),
+    ).toBeNull();
   });
 });
 

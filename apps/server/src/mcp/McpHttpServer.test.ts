@@ -57,6 +57,7 @@ import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1642,6 +1643,7 @@ it.effect(
               }),
               NodeServices.layer,
               NodeCrypto.layer,
+              Layer.mock(MaestroMemory.MaestroMemory)({}),
             ),
           ),
         );
