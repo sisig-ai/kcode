@@ -69,6 +69,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "terminal.previous",
   "terminal.next",
   "rightPanel.toggle",
+  "maestro.toggle",
   "rightPanel.new",
   "threadPanel.toggle",
   "rightPanel.toggleMaximized",
