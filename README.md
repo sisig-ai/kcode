@@ -1,121 +1,100 @@
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/kcode-black-web-icon-192x192.png" width="80" height="80" alt="KCode logo" />
-  </a>
+  <img src="./assets/prod/kcode-black-web-icon-192x192.png" width="80" height="80" alt="KCode logo" />
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h1 align="center">KCode</h1>
 
-<p align="center">The open-source control plane for coding agents.</p>
+<p align="center">A minimal GUI for the coding agents on your machine, with no telemetry.</p>
 
 <p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
+  <a href="#install">Install</a> ·
   <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
+  <a href="./CONTRIBUTING.md">Contributing</a>
 </p>
 
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="The KCode app with a finished Claude Code thread, its diff, and the thread list" />
-  </a>
+  <img src="./.github/readme/hero.webp" width="100%" alt="The KCode app with a finished Claude Code thread, its diff, and the thread list" />
 </p>
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+KCode is a fork of [T3 Code](https://github.com/pingdotgg/t3code), a minimal GUI for coding agents. It tracks upstream closely and carries the changes listed below. KCode is an independent fork and is not affiliated with or endorsed by the upstream project.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+KCode runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+
+It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, KCode can drive it.
+
+## What this fork changes
+
+- **No telemetry.** Every code path that collected or transmitted usage, diagnostic, or identifying data has been removed: the PostHog analytics client, the telemetry identity, all OpenTelemetry/OTLP export, and the cloud relay tracing. What remains is local-only, such as the process monitor in the Diagnostics view and local logs. See the [removal inventory](./docs/kcode/telemetry-removal.md).
+- **Maestro.** A built-in chief-of-staff agent in its own panel on desktop, web, and mobile. It runs your coding agents across threads, projects, and linked machines: it starts and steers threads, reads their progress back with links, and remembers durable preferences. It never touches code itself — it has no shell and no file edits, so every change arrives through a thread you can inspect.
+- **Its own name and state.** The binary is `kcode`, packages are `@kcode/*`, state lives in `~/.kcode` (`KCODE_HOME`), project config is `kcode.json`, and the bundle id is `com.kcode.kcode`. It never reads or writes `~/.t3`, so it can sit beside an upstream install on the same machine.
+- **Updates come from upstream over git, not an update server.** The [`/update-from-upstream` skill](./.agents/skills/update-from-upstream/SKILL.md) merges upstream, re-applies the rebrand and the telemetry removal, and verifies the result.
 
 ## What you get
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
+- **Your subscriptions.** KCode does not resell tokens. It drives the agents you are already signed in to.
 - **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+- **Desktop, web, and phone.** One server, and every client shows the same threads.
+- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or KCode Connect ([remote access](./docs/user/remote-access.md)).
+- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request without leaving the app.
+- **Fast.** Performance is a product requirement here, not an afterthought.
+- **Open.** The source code is MIT licensed. If you don't like something, fork it under your own branding (see [License and trademarks](#license-and-trademarks)).
 
 ## Install
 
-### Desktop app
+KCode is built and run from source. This fork does not publish installers, store builds, or packages, and it has no update server; new versions arrive by merging upstream, as described above.
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
+You need Git and [Vite+](https://viteplus.dev/guide/), which provides the Node version pinned in `package.json`. Desktop builds also need a Rust toolchain for the resource monitor.
 
 ```bash
-curl -fsSL https://t3.codes/install.sh | sh
+git clone https://github.com/sisig-ai/kcode.git
+cd kcode
+vp i
+vp run dev
 ```
 
-On Windows, in PowerShell:
+Open the pairing URL that the dev runner prints. For a container setup instead, see the [dev container](./docs/operations/01_devcontainer.md).
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+### Desktop app
+
+Build a local, unsigned app for your platform:
+
+```bash
+vp run dist:desktop:dmg    # macOS
+vp run dist:desktop:win    # Windows
+vp run dist:desktop:linux  # Linux
 ```
 
-To try it once without an install, run `npx t3@latest`.
+Artifacts land in `release/`. The [build and deploy runbook](./docs/kcode/build-and-deploy.md) covers the platform prerequisites, installing the macOS app, and running the server or CLI on a remote Linux host.
 
-### Phone
+### Mobile app
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+The iOS and Android clients are built from this repository, not installed from a store. Start with [mobile development](./docs/internals/13_mobile-development.md); the runbook has the [iOS simulator recipe](./docs/kcode/build-and-deploy.md#ios-app-simulator-build-personal-use). Then connect the client to your server over [remote access](./docs/user/remote-access.md).
 
 ### Sign in to an agent
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+KCode needs one agent that is installed and signed in on the machine running the server. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`. [Provider setup](./docs/user/install.md#providers) has the steps for each agent.
 
 ## Documentation
 
-- [Install and first run](./docs/user/install.md)
+- [User guide](./docs/user/README.md)
+- [CLI reference (`kcode`)](./docs/user/cli.md)
 - [Remote access from a phone or another machine](./docs/user/remote-access.md)
 - [Permission modes](./docs/user/permission-modes.md)
 - [Source control](./docs/user/source-control.md)
 - [Connect outside agents over MCP](./docs/user/outside-agents.md)
+- [Subagents and delegation](./docs/user/subagents.md)
 - [FAQ](./docs/user/faq.md)
 
 [All docs](./docs/README.md) has the full list.
 
 ## Contributing
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
+KCode is maintained for personal use, and it follows the [contribution policy](./CONTRIBUTING.md) it inherited from upstream: bug fixes are welcome, new features are not. Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
 
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+To work on the code, use the [development runbook](./docs/operations/00_development.md#first-checkout); the [architecture overview](./docs/internals/01_architecture.md) explains how it fits together.
 
-## License
+## License and trademarks
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+The source code in this repository is licensed under the [MIT License](./LICENSE), with the copyright held as stated in that file. KCode is an independent fork; it is not affiliated with, endorsed by, or maintained by the upstream project or its trademark holders.
 
-## Trademarks and forks
-
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+The MIT license covers the source code only. Names, wordmarks, logos, and application icons are covered by [TRADEMARK.md](./TRADEMARK.md); a redistributed fork must use its own branding and say clearly that it is unofficial.

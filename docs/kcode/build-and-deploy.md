@@ -4,7 +4,7 @@ Personal build/deploy runbook for the fork. All commands run from the repo root.
 
 ## Prerequisites (macOS, arm64)
 
-- Node 24+, `vp` (vite-plus), pnpm 11
+- Node 26.13.1, `vp` (vite-plus), pnpm 12.14.0 (`engines.node` and `packageManager` in `package.json`)
 - Rust toolchain (for `native/resource-monitor`): `rustup default stable`
 - `xcrun` (iconutil) ships with Xcode CLT; `sips`, `hdiutil` are stock
 
@@ -14,7 +14,12 @@ Personal build/deploy runbook for the fork. All commands run from the repo root.
 vp run dist:desktop:dmg:arm64
 ```
 
-Produces `release/KCode-<version>-arm64.dmg` and `.zip`. The build:
+Produces `release/KCode-<version>-arm64.dmg` and `.zip`. `<version>` is `version` in
+`apps/server/package.json`; a single `vX.Y.Z` tag on HEAD replaces it.
+
+A local build uses `productName` from `apps/desktop/package.json`, so it is named
+`KCode (Beta)`; only versions ending in `-nightly.YYYYMMDD.N` become
+`KCode (Nightly)`. The build:
 
 1. builds web + server + desktop (`vp run build:desktop`),
 2. stages the app, installs production deps,
@@ -24,16 +29,26 @@ Produces `release/KCode-<version>-arm64.dmg` and `.zip`. The build:
 
 Install locally:
 
+Quit KCode (Cmd+Q) before installing over an existing copy. Replace the old app
+instead of copying into it; its state in `~/.kcode` is kept.
+
 ```sh
+# The mounted volume name is the DMG title: "<app name> <version> Installer".
 hdiutil attach "release/KCode-<version>-arm64.dmg"
-cp -R "/Volumes/KCode/KCode (Alpha).app" /Applications/
-hdiutil detach "/Volumes/KCode"
-xattr -dr com.apple.quarantine "/Applications/KCode (Alpha).app"
-codesign --force --deep --sign - --timestamp=none "/Applications/KCode (Alpha).app"
+rm -rf "/Applications/KCode (Beta).app"
+cp -R "/Volumes/KCode (Beta) <version> Installer/KCode (Beta).app" /Applications/
+hdiutil detach "/Volumes/KCode (Beta) <version> Installer"
+xattr -dr com.apple.quarantine "/Applications/KCode (Beta).app"
+codesign --force --deep --sign - --timestamp=none "/Applications/KCode (Beta).app"
 ```
 
-The app bundles the server (`apps/server/dist/bin.mjs`) and spawns it on port 3773. State lives in `~/.kcode` (`KCODE_HOME`); the desktop's own data is
-`~/Library/Application Support/kcode`. It never reads or writes `~/.t3`.
+The `xattr` and `codesign` lines are required for an unsigned local build;
+without them Gatekeeper blocks the app.
+
+The app bundles the server (`apps/server/dist/bin.mjs`) and starts it on port 3773,
+or the next free port if that one is taken. State lives in `~/.kcode` (`KCODE_HOME`);
+the desktop's own data is `~/Library/Application Support/kcode-v2`. It never reads
+or writes `~/.t3`.
 
 Dev desktop without a full build: `vp run build:desktop && vp run start:desktop`.
 
@@ -63,7 +78,8 @@ tar -xzf /tmp/kcode-<version>-linux-x64.tar.gz -C ~/.kcode/runtime/versions/<ver
 echo <version> > ~/.kcode/runtime/versions/<version>/.install-complete   # marks the pinned runtime valid
 mkdir -p ~/.local/bin
 ln -sf ~/.kcode/runtime/versions/<version>/kcode ~/.local/bin/kcode
-# node-pty ships no linux prebuilds; build its native module on the host once:
+# node-pty ships linux-x64 and linux-arm64 prebuilds, and the archive keeps only the
+# target's, so rebuilding is not normally needed; only if this host cannot load it:
 cd ~/.kcode/runtime/versions/<version>/node_modules/node-pty && npm exec --yes node-gyp rebuild
 sudo loginctl enable-linger "$USER"
 kcode service install          # writes the systemd user unit kcode.service
@@ -74,16 +90,21 @@ The `.install-complete` sentinel matters: without it `kcode service install`
 reconciles the runtime and tries to re-download the release archive (which
 this fork does not publish).
 
-`kcode service install` creates `~/.config/systemd/user/kcode.service`
-(`kcode __service-launcher` -> `kcode serve --host 127.0.0.1`, port 3773).
-Logs: `journalctl --user -u kcode.service`.
+`kcode service install` creates `~/.config/systemd/user/kcode.service`. The unit runs
+the pinned `kcode __service-launcher`, which runs `kcode serve` on port 3773. A new
+service writes `KCODE_LAN=false` to `~/.kcode/service.env`, so it listens on
+127.0.0.1 only until `kcode up --lan`.
+
+The unit appends stdout to `~/.kcode/userdata/logs/boot-service.log`.
+`journalctl --user -u kcode.service` shows only unit start and stop.
 
 ## Connecting
 
 - From the KCode desktop app: Settings -> Connections -> Add environment, with
   the pairing URL printed by `kcode pair` on the host (direct URL over SSH
   forwarding: `ssh -L 3773:127.0.0.1:3773 komurin-2025`).
-- Or from the CLI: `kcode connect <url>`.
+- Or from the CLI: `kcode environment link <url> --pairing-code <code>`, with the
+  `Token:` line from `kcode pair` as the code.
 
 The desktop's SSH auto-install flow expects published release archives this
 fork does not host; install the archive by hand as above and pair directly.
@@ -121,9 +142,10 @@ xcrun simctl launch "iPhone 18 Pro" com.kcode.kcode
 
 Notes:
 
-- `ARCHS=arm64` is required for simulator builds: the vendored GhosttyKit
-  xcframework has no x86_64 simulator slice, and with both archs selected
-  CocoaPods finds no matching slice and the terminal module fails to build.
+- `ARCHS=arm64` keeps the simulator build on arm64: the vendored
+  `ghostty-vt.xcframework` (`apps/mobile/modules/kcode-terminal/Vendor/libghostty-vt`)
+  ships only `ios-arm64` and `ios-arm64-simulator`, and the module's podspec
+  excludes x86_64 for the simulator.
 - For a device build, set your own team in Xcode and sign with your personal
   Apple ID (upstream's `appleTeamId` in `app.config.ts` cannot be used).
 - The pbxproj fixup is needed after every `expo prebuild` (upstream template
