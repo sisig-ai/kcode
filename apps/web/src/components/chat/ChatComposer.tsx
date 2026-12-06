@@ -4328,7 +4328,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   className={cn(
                     "relative transition-opacity duration-150",
                     composerSendHeld && "opacity-65",
-                    isPanelPresentation && "min-w-0 flex-1",
+                    isPanelPresentation && "min-w-0 flex-1 self-center",
                   )}
                 >
                   {previewFile ? (
