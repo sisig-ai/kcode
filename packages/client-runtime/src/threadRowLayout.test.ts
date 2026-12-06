@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  DEFAULT_SIDEBAR_ROW_LAYOUT,
   insertSidebarRowSpacer,
   MOBILE_DEFAULT_STORED_LAYOUT,
   moveSidebarRowToken,
@@ -18,6 +19,22 @@ const LINES = ["top", "middle", "bottom", "hidden"] as const;
 const VISIBLE_LINES = ["top", "middle", "bottom"] as const;
 
 describe("stored thread row layouts", () => {
+  it("starts with project, environment, provider and status above the title", () => {
+    expect(ids(DEFAULT_SIDEBAR_ROW_LAYOUT.top)).toEqual([
+      "projectName",
+      "environment",
+      "agents",
+      "time",
+      "spacer",
+      "terminals",
+      "subagents",
+      "pullRequest",
+      "issues",
+    ]);
+    expect(ids(DEFAULT_SIDEBAR_ROW_LAYOUT.middle)).toEqual(["title"]);
+    expect(DEFAULT_SIDEBAR_ROW_LAYOUT.bottom).toEqual([]);
+  });
+
   it.each([
     {
       name: "unknown ids, junk, and bad forms",

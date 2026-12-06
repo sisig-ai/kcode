@@ -43,6 +43,7 @@ import {
   AlarmClockOffIcon,
   ArrowRightLeftIcon,
   BotIcon,
+  CornerDownRightIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -105,6 +106,7 @@ import {
 } from "@kcode/client-runtime/state/thread-status";
 import {
   animateSidebarLayoutChanges,
+  formatRunningDurationLabel,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   resolveThreadLastVisitedAt,
@@ -217,23 +219,37 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
-function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
+function WorkingDuration(props: {
+  environmentId: EnvironmentId;
+  startedAt: string | null;
+  seconds?: boolean;
+}) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
-  return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
+  return (
+    <WorkingDurationLabel
+      environmentId={props.environmentId}
+      startedMs={startedMs}
+      seconds={props.seconds === true}
+    />
+  );
 }
 
 // Self-ticking so only this span re-renders each second, not the whole row;
 // the shared tick lands every working row's update in the same frame.
-function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: number }) {
+function WorkingDurationLabel(props: {
+  environmentId: EnvironmentId;
+  startedMs: number;
+  seconds: boolean;
+}) {
   const nowMs = useNowSecond();
   const messages = useMessages();
+  const elapsedMs = toServerClock(props.environmentId, nowMs) - props.startedMs;
   return (
     <span className="tabular-nums">
-      {formatWorkingDurationLabel(
-        toServerClock(props.environmentId, nowMs) - props.startedMs,
-        messages,
-      )}
+      {props.seconds
+        ? formatRunningDurationLabel(elapsedMs, messages)
+        : formatWorkingDurationLabel(elapsedMs, messages)}
     </span>
   );
 }
@@ -540,6 +556,8 @@ type SortableThreadRowBag = Pick<
   "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
 >;
 
+const NESTED_ROW_INDENT_REM = 1.375;
+
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
@@ -612,6 +630,12 @@ export function SortableThreadRow(
   // Keyed by variant so a card/slim switch remounts the row.
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
 }
+
+/** A thread listed under the one that started it: it reads its live shell, and it does not drag. */
+export function NestedThreadRow(props: Omit<SidebarThreadRowProps, "sortable">) {
+  const liveThread = useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id));
+  return <SidebarThreadRow {...props} thread={liveThread ?? props.thread} />;
+}
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
 const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   pin: (
@@ -670,6 +694,8 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline";
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
+  /** How many threads up the list's own row is, for a thread listed under the one that started it. */
+  nestedDepth?: number | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -1192,6 +1218,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ...sortable.listeners,
       }
     : { style: undefined };
+  const nestedDepth = props.nestedDepth ?? 0;
+  const nestedIndent =
+    nestedDepth > 0 ? { paddingInlineStart: `${nestedDepth * NESTED_ROW_INDENT_REM}rem` } : null;
+  const nestedMarker =
+    nestedDepth > 0 ? (
+      <CornerDownRightIcon
+        aria-hidden
+        data-testid="sidebar-row-nested-marker"
+        className="pointer-events-none absolute top-2.5 size-3.5 text-icon-muted"
+        style={{ insetInlineStart: `${(nestedDepth - 1) * NESTED_ROW_INDENT_REM + 0.375}rem` }}
+      />
+    ) : null;
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1506,6 +1544,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {runningSubagents}
       </SharedTooltipTrigger>
     ) : null;
+  // A working thread shows how long it has run in place of the word; the row's label still says
+  // Working. A start the client cannot read keeps the word.
+  const workingStartedAt =
+    status === "working" && thread.goal?.status !== "active"
+      ? resolveWorkingStartedAt(thread)
+      : null;
+  const runningDuration =
+    workingStartedAt !== null && !Number.isNaN(Date.parse(workingStartedAt)) ? (
+      <WorkingDuration environmentId={thread.environmentId} startedAt={workingStartedAt} seconds />
+    ) : null;
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
@@ -1535,12 +1583,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     ) : (
       <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-        <TopStatusIcon icon={topStatus.icon} className="size-4" />
-        {/* Not a live region: a collapsed sidebar is inert, so
-            BackgroundThreadAnnouncer and the open thread's
-            timeline speak status changes instead. */}
-        {topStatus.label}
-        {status === "preparing" || status === "working" ? (
+        {runningDuration ?? (
+          <>
+            <TopStatusIcon icon={topStatus.icon} className="size-4" />
+            {/* Not a live region: a collapsed sidebar is inert, so
+                BackgroundThreadAnnouncer and the open thread's
+                timeline speak status changes instead. */}
+            {topStatus.label}
+          </>
+        )}
+        {runningDuration !== null ? null : status === "preparing" || status === "working" ? (
           <span aria-hidden>
             <WorkingDuration
               environmentId={thread.environmentId}
@@ -1749,8 +1801,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
+          nestedMarker !== null && "relative",
         )}
+        style={{ ...sortableRootProps.style, ...nestedIndent }}
       >
+        {nestedMarker}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
@@ -1879,8 +1934,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         topStatus.className,
                       )}
                     >
-                      <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                      {topStatus.label}
+                      {runningDuration ?? (
+                        <>
+                          <TopStatusIcon icon={topStatus.icon} className="size-3" />
+                          {topStatus.label}
+                        </>
+                      )}
                     </span>
                   ) : (
                     <span className="text-xs">
@@ -1996,9 +2055,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
+        nestedMarker !== null && "relative",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={{
+        ...sortableRootProps.style,
+        ...nestedIndent,
+        containIntrinsicSize: `auto ${cardHeight}`,
+      }}
     >
+      {nestedMarker}
       <ThreadHoverCardTrigger
         card={detailsTooltip}
         disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}

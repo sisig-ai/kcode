@@ -28,6 +28,8 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  groupSidebarNestedThreads,
+  formatRunningDurationLabel,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@kcode/client-runtime/environment";
@@ -36,7 +38,14 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
 } from "@kcode/client-runtime/state/thread-sort";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  MAESTRO_PROJECT_ID,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@kcode/contracts";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
@@ -853,5 +862,187 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("groupSidebarNestedThreads", () => {
+  const environmentId = EnvironmentId.make("environment-test");
+  const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+  const parentId = ThreadId.make("thread-parent");
+  const childId = ThreadId.make("thread-child");
+  const rowKey = (threadEnvironmentId: EnvironmentId, threadId: ThreadId) =>
+    scopedThreadKey(scopeThreadRef(threadEnvironmentId, threadId));
+  const running = (thread: Thread): Thread => ({
+    ...thread,
+    source: { ...thread.source, status: "running" },
+  });
+  const subagent = (threadParentId: ThreadId) => ({
+    rootThreadId: parentId,
+    parentThreadId: threadParentId,
+    relationshipToParent: "subagent" as const,
+  });
+  const parent = makeThreadFixture({ id: parentId, environmentId });
+  const childIds = (nested: ReadonlyMap<string, Thread[]>, key: string) =>
+    nested.get(key)?.map((thread) => thread.id);
+
+  it("returns a live subagent under its parent's row key", () => {
+    const child = running(
+      makeThreadFixture({ id: childId, environmentId, lineage: subagent(parentId) }),
+    );
+    const nested = groupSidebarNestedThreads([parent, child], new Set());
+
+    expect([...nested.keys()]).toEqual([rowKey(environmentId, parentId)]);
+    expect(childIds(nested, rowKey(environmentId, parentId))).toEqual([childId]);
+  });
+
+  it("returns two live children oldest first", () => {
+    const older = running(
+      makeThreadFixture({
+        id: ThreadId.make("thread-older"),
+        environmentId,
+        createdAt: "2026-01-02T00:00:00.000Z",
+        lineage: subagent(parentId),
+      }),
+    );
+    const newer = running(
+      makeThreadFixture({
+        id: ThreadId.make("thread-newer"),
+        environmentId,
+        createdAt: "2026-01-03T00:00:00.000Z",
+        lineage: subagent(parentId),
+      }),
+    );
+    const nested = groupSidebarNestedThreads([parent, newer, older], new Set());
+
+    expect(childIds(nested, rowKey(environmentId, parentId))).toEqual([older.id, newer.id]);
+  });
+
+  it("leaves out an idle subagent and an archived live one", () => {
+    const idle = makeThreadFixture({ id: childId, environmentId, lineage: subagent(parentId) });
+    const archived = running(
+      makeThreadFixture({
+        id: ThreadId.make("thread-archived"),
+        environmentId,
+        archivedAt: "2026-02-01T00:00:00.000Z",
+        lineage: subagent(parentId),
+      }),
+    );
+
+    expect(groupSidebarNestedThreads([parent, idle, archived], new Set()).size).toBe(0);
+  });
+
+  it("returns a live child of a child under the child's row key", () => {
+    const child = running(
+      makeThreadFixture({ id: childId, environmentId, lineage: subagent(parentId) }),
+    );
+    const grandchild = running(
+      makeThreadFixture({
+        id: ThreadId.make("thread-grandchild"),
+        environmentId,
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: childId,
+          relationshipToParent: "subagent",
+        },
+      }),
+    );
+    const nested = groupSidebarNestedThreads([parent, child, grandchild], new Set());
+
+    expect([...nested.keys()]).toEqual([
+      rowKey(environmentId, parentId),
+      rowKey(environmentId, childId),
+    ]);
+    expect(childIds(nested, rowKey(environmentId, childId))).toEqual([grandchild.id]);
+  });
+
+  it("leaves out a Maestro parent's live subagent and delegated task", () => {
+    const maestroParent = makeThreadFixture({
+      id: parentId,
+      environmentId,
+      projectId: MAESTRO_PROJECT_ID,
+    });
+    const subagentChild = running(
+      makeThreadFixture({ id: childId, environmentId, lineage: subagent(parentId) }),
+    );
+    const delegatedChild = running(
+      makeThreadFixture({ id: ThreadId.make("thread-delegated"), environmentId }),
+    );
+    const delegated = {
+      ...delegatedChild,
+      delegatedFrom: { environmentId, threadId: parentId, title: "Maestro" },
+    };
+    const delegatedUnderParent = new Set([
+      threadKey({ environmentId, threadId: delegatedChild.id }),
+    ]);
+
+    expect(groupSidebarNestedThreads([maestroParent, subagentChild], new Set()).size).toBe(0);
+    expect(
+      groupSidebarNestedThreads([maestroParent, delegated as Thread], delegatedUnderParent).size,
+    ).toBe(0);
+  });
+
+  it("leaves out parentless launches, forks, side chats, and workflow steps", () => {
+    const parentless = running(makeThreadFixture({ id: childId, environmentId }));
+    const fork = running(
+      makeThreadFixture({
+        id: ThreadId.make("thread-fork"),
+        environmentId,
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: parentId,
+          relationshipToParent: "fork",
+        },
+      }),
+    );
+    const sideChat = running(
+      makeThreadFixture({
+        id: ThreadId.make("thread-side-chat"),
+        environmentId,
+        lineage: { ...subagent(parentId), sideChat: true },
+      }),
+    );
+    const workflowStep = running(
+      makeThreadFixture({
+        id: ThreadId.make("thread-workflow-step"),
+        environmentId,
+        lineage: { ...subagent(parentId), workflowStep: true },
+      }),
+    );
+
+    expect(
+      groupSidebarNestedThreads([parent, parentless, fork, sideChat, workflowStep], new Set()).size,
+    ).toBe(0);
+  });
+
+  it("returns a delegated task under its parent's row key when the parent lists it", () => {
+    const remoteParent = makeThreadFixture({ id: parentId, environmentId: remoteEnvironmentId });
+    const child = {
+      ...running(makeThreadFixture({ id: childId, environmentId })),
+      delegatedFrom: { environmentId: remoteEnvironmentId, threadId: parentId, title: "Parent" },
+    };
+    const delegatedUnderParent = new Set([threadKey({ environmentId, threadId: childId })]);
+
+    const nested = groupSidebarNestedThreads([remoteParent, child as Thread], delegatedUnderParent);
+    expect(childIds(nested, rowKey(remoteEnvironmentId, parentId))).toEqual([childId]);
+    expect(groupSidebarNestedThreads([remoteParent, child as Thread], new Set()).size).toBe(0);
+  });
+
+  it("leaves out a child whose parent is not listed", () => {
+    const child = running(
+      makeThreadFixture({ id: childId, environmentId, lineage: subagent(parentId) }),
+    );
+
+    expect(groupSidebarNestedThreads([child], new Set()).size).toBe(0);
+  });
+});
+
+describe("formatRunningDurationLabel", () => {
+  it("shows seconds, then minutes, then hours", () => {
+    expect(formatRunningDurationLabel(0)).toBe("0s");
+    expect(formatRunningDurationLabel(42_000)).toBe("42s");
+    expect(formatRunningDurationLabel(134_000)).toBe("2m 14s");
+    expect(formatRunningDurationLabel(3_599_000)).toBe("59m 59s");
+    expect(formatRunningDurationLabel(3_900_000)).toBe("1h 5m");
+    expect(formatRunningDurationLabel(Number.NaN)).toBe("0s");
   });
 });

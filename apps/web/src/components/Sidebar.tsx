@@ -84,6 +84,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -198,6 +199,7 @@ import {
 } from "./threadActionMenu.logic";
 import {
   applySidebarThreadDrop,
+  groupSidebarNestedThreads,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
@@ -281,6 +283,7 @@ import {
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
+  NestedThreadRow,
   SortableThreadRow,
   type SidebarProviderEntry,
   type SidebarSweepAction,
@@ -667,6 +670,9 @@ function useSidebarThreads(input: {
     ]),
   };
 }
+
+// A nested row is not one of the list's own threads, so the list's thread menu does not apply.
+const ignoreNestedThreadContextMenu = () => {};
 
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
@@ -1739,6 +1745,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread(threadRef);
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
+  const nestedThreadsByParent = groupSidebarNestedThreads(threads, delegatedUnderParent);
+  // The open thread's own nested row shows it is open, so its parent's row does not.
+  const routeThreadIsNested =
+    routeThreadKey !== null &&
+    [...nestedThreadsByParent.values()].some((children) =>
+      children.some((child) => threadShellKey(child) === routeThreadKey),
+    );
+  // A nested row is not one of the list's own threads, so it opens but never joins a selection.
+  const handleNestedThreadClick = useStableCallback(
+    (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+      if (!isSidebarNestedLinkClick(event.target)) navigateToThread(threadRef);
+    },
+  );
 
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
@@ -3693,20 +3712,126 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
-                    ) => {
+                      nestedDepth = 0,
+                    ): ReactNode => {
+                      const isNested = nestedDepth > 0;
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
-                        section === "active" || section === "pinned" || section === "working";
+                        isNested ||
+                        section === "active" ||
+                        section === "pinned" ||
+                        section === "working";
                       const rowVariant = folderRow
                         ? folderRowsMultiline
-                          ? "folder-multiline"
-                          : "folder"
+                          ? ("folder-multiline" as const)
+                          : ("folder" as const)
                         : isCard
-                          ? "card"
-                          : "slim";
-                      return (
+                          ? ("card" as const)
+                          : ("slim" as const);
+                      const supportsListActions =
+                        !isNested && serverConfigs.has(thread.environmentId);
+                      const rowProps = {
+                        thread,
+                        variant: rowVariant,
+                        layout: rowLayout,
+                        navigationParent:
+                          folderRow ??
+                          (section === "working" || section === "snoozed" || section === "settled"
+                            ? `shelf:${section}`
+                            : undefined),
+                        variantAction:
+                          section === "snoozed"
+                            ? ("unsnooze" as const)
+                            : section === "settled"
+                              ? ("unsettle" as const)
+                              : ("settle" as const),
+                        settlementSupported: supportsListActions,
+                        snoozeSupported: supportsListActions,
+                        pinningSupported: supportsListActions,
+                        multiplePullRequestsSupported: serverConfigs.has(thread.environmentId),
+                        isPinned: !isNested && thread.pinnedAt != null,
+                        dropVerb:
+                          dragState?.activeKey === threadKey
+                            ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
+                            : null,
+                        dragOverPinned:
+                          dragState?.activeKey === threadKey && dragTargetSection === "pinned",
+                        sweepAction: actionSweep?.keys.has(threadKey) ? actionSweep.action : null,
+                        snoozeWakeLabelText:
+                          section === "snoozed" && thread.snoozedUntil != null
+                            ? snoozeWakeLabel(
+                                thread.snoozedUntil,
+                                { now: new Date().toISOString() },
+                                messages,
+                              )
+                            : null,
+                        wokeAt: isNested ? null : threadWokeAt(thread, { now: snoozeNow }),
+                        isActive: isNested
+                          ? routeThreadKey === threadKey
+                          : routeRowThreadKey === threadKey && !routeThreadIsNested,
+                        revealRef:
+                          (isNested ? routeThreadKey : routeRowThreadKey) === threadKey
+                            ? revealActiveRow
+                            : undefined,
+                        isRouteThread: routeThreadKey === threadKey,
+                        readOpensPullRequestsInRightPanel: readOpensPullRequestsInRightPanel,
+                        jumpLabel:
+                          isNested || !showJumpHints
+                            ? null
+                            : (jumpLabelByKey.get(threadKey) ?? null),
+                        // With one environment, its name says nothing about a thread.
+                        environmentLabel:
+                          environmentLabelById.size > 1
+                            ? (environmentLabelById.get(thread.environmentId) ?? null)
+                            : null,
+                        environmentMachine:
+                          environmentMachineById.get(thread.environmentId) ?? "server",
+                        project:
+                          projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+                        projectIconFallbacks: projectIconFallbacksByKey.get(
+                          `${thread.environmentId}:${thread.projectId}`,
+                        ),
+                        projectDisplayName:
+                          projectDisplayNameByKey.get(
+                            `${thread.environmentId}:${thread.projectId}`,
+                          ) ?? null,
+                        providerEntryByInstanceId:
+                          providerEntriesByEnvironment.get(thread.environmentId) ??
+                          EMPTY_PROVIDER_ENTRIES,
+                        timestampFormat: timestampFormat,
+                        onThreadClick: isNested ? handleNestedThreadClick : handleThreadClickStable,
+                        onThreadActivate: navigateToThread,
+                        onStartRename: startThreadRename,
+                        onRenameTitleChange: setRenamingTitle,
+                        onCommitRename: commitThreadRename,
+                        onCancelRename: cancelThreadRename,
+                        isRenaming: renamingThreadKey === threadKey,
+                        renamingTitle: renamingThreadKey === threadKey ? renamingTitle : "",
+                        onContextMenu: isNested
+                          ? ignoreNestedThreadContextMenu
+                          : handleThreadContextMenu,
+                        onSettle: attemptSettleStable,
+                        onActionSweepStart: startActionSweep,
+                        onUnsettle: attemptUnsettle,
+                        onSnooze: attemptSnooze,
+                        onUnsnooze: attemptUnsnooze,
+                        onUnpin: attemptUnpin,
+                        onAcknowledgeWoke: acknowledgeWoke,
+                      };
+                      // A thread this one started sits right under it, whatever its own place in the list.
+                      const nestedRows = (nestedThreadsByParent.get(threadKey) ?? []).map((child) =>
+                        renderThreadRow(child, section, folderRow, nestedDepth + 1),
+                      );
+                      const row = isNested ? (
+                        <NestedThreadRow
+                          key={threadKey}
+                          {...rowProps}
+                          nestedDepth={nestedDepth}
+                          onFileDropThreads={handleThreadFileDrop}
+                        />
+                      ) : (
                         <SortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
@@ -3716,89 +3841,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
                           }
-                          thread={thread}
-                          variant={rowVariant}
-                          layout={rowLayout}
-                          navigationParent={
-                            folderRow ??
-                            (section === "working" || section === "snoozed" || section === "settled"
-                              ? `shelf:${section}`
-                              : undefined)
-                          }
-                          variantAction={
-                            section === "snoozed"
-                              ? "unsnooze"
-                              : section === "settled"
-                                ? "unsettle"
-                                : "settle"
-                          }
-                          settlementSupported={serverConfigs.has(thread.environmentId)}
-                          snoozeSupported={serverConfigs.has(thread.environmentId)}
-                          pinningSupported={serverConfigs.has(thread.environmentId)}
-                          multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
-                          isPinned={thread.pinnedAt != null}
-                          dropVerb={
-                            dragState?.activeKey === threadKey
-                              ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
-                              : null
-                          }
-                          dragOverPinned={
-                            dragState?.activeKey === threadKey && dragTargetSection === "pinned"
-                          }
-                          sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
-                          snoozeWakeLabelText={
-                            section === "snoozed" && thread.snoozedUntil != null
-                              ? snoozeWakeLabel(
-                                  thread.snoozedUntil,
-                                  { now: new Date().toISOString() },
-                                  messages,
-                                )
-                              : null
-                          }
-                          wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                          isActive={routeRowThreadKey === threadKey}
-                          revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
-                          isRouteThread={routeThreadKey === threadKey}
-                          readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-                          jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
-                          environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-                          environmentMachine={
-                            environmentMachineById.get(thread.environmentId) ?? "server"
-                          }
-                          project={
-                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
-                          }
-                          projectIconFallbacks={projectIconFallbacksByKey.get(
-                            `${thread.environmentId}:${thread.projectId}`,
-                          )}
-                          projectDisplayName={
-                            projectDisplayNameByKey.get(
-                              `${thread.environmentId}:${thread.projectId}`,
-                            ) ?? null
-                          }
-                          providerEntryByInstanceId={
-                            providerEntriesByEnvironment.get(thread.environmentId) ??
-                            EMPTY_PROVIDER_ENTRIES
-                          }
-                          timestampFormat={timestampFormat}
-                          onThreadClick={handleThreadClickStable}
-                          onThreadActivate={navigateToThread}
-                          onStartRename={startThreadRename}
-                          onRenameTitleChange={setRenamingTitle}
-                          onCommitRename={commitThreadRename}
-                          onCancelRename={cancelThreadRename}
-                          isRenaming={renamingThreadKey === threadKey}
-                          renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
-                          onContextMenu={handleThreadContextMenu}
-                          onSettle={attemptSettleStable}
-                          onActionSweepStart={startActionSweep}
-                          onUnsettle={attemptUnsettle}
-                          onSnooze={attemptSnooze}
-                          onUnsnooze={attemptUnsnooze}
-                          onUnpin={attemptUnpin}
-                          onAcknowledgeWoke={acknowledgeWoke}
+                          {...rowProps}
                           onFileDropThreads={handleThreadFileDrop}
                         />
+                      );
+                      return nestedRows.length === 0 ? (
+                        row
+                      ) : (
+                        <Fragment key={threadKey}>
+                          {row}
+                          {nestedRows}
+                        </Fragment>
                       );
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);

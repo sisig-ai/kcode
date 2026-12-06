@@ -19,6 +19,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   IssueTrackerKind,
+  MAESTRO_PROJECT_ID,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -66,6 +67,7 @@ vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
+vi.mock("../hooks/useNowSecond", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
@@ -561,13 +563,13 @@ describe("sidebar thread card layout", () => {
   const RUNNING_TERMINALS = ["term-1"];
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [64, 64, 64, 64, 64] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
       fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 64, 64, 64, 64],
     },
     {
       name: "title beside the project icon",
@@ -576,7 +578,7 @@ describe("sidebar thread card layout", () => {
         middle: ["projectName"],
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 82, 82, 82, 82],
     },
     {
       name: "everything on one line",
@@ -668,14 +670,14 @@ describe("sidebar thread card layout", () => {
       // Under Fit, only the long title takes a second line; the hint stays at one line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
+      heights: [64, 84, 64, 64, 64],
+      reserved: [64, 64, 64, 64, 64],
     },
     {
       // Same height reserves the second line on every card.
       name: "title wrapping, same height",
       layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
-      heights: [102, 102, 102, 102, 102],
+      heights: [84, 84, 84, 84, 84],
     },
     {
       // On the top line hover controls narrow the title, so it reserves both lines to not jump.
@@ -686,7 +688,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
         hidden: ["projectName"],
       },
-      heights: [78, 78, 78, 78, 78],
+      heights: [60, 60, 78, 60, 60],
     },
     {
       // With the time hidden, a status still shows, at the end of the top line.
@@ -697,7 +699,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 82, 82, 82, 82],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -741,7 +743,7 @@ describe("sidebar thread card layout", () => {
     {
       name: "two environments, default layout",
       layout: {},
-      heights: [82, 82, 82, 82, 82],
+      heights: [64, 64, 64, 64, 64],
       environments: 2,
     },
     {
@@ -929,7 +931,7 @@ describe("sidebar thread card layout", () => {
           timeLine === "top" ? 0 : timeLine === "bottom" ? lines.length - 1 : 1,
         );
       }
-      // The environment shows wherever the layout places it, as on main, even with one machine.
+      // The environment shows wherever the layout places it, once there is more than one machine.
       const resolved = resolveSidebarRowLayout(layout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
@@ -938,12 +940,186 @@ describe("sidebar thread card layout", () => {
       const showsEnvironment =
         card.querySelector(`[aria-label="${environmentLabel}"]`) !== null ||
         card.textContent?.includes(environmentLabel) === true;
-      expect(showsEnvironment, `${state}: environment shown`).toBe(placesEnvironment);
+      expect(showsEnvironment, `${state}: environment shown`).toBe(
+        environments === 2 && placesEnvironment,
+      );
       const title = screen.getByText(thread(state).title, { exact: true }).first().element();
       expect(title.getBoundingClientRect().width, state).toBeGreaterThan(0);
       // Hover swaps the status label for the row's controls.
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
+  });
+
+  const runningRuntime = (startedAt?: string) => ({
+    status: "running" as const,
+    activeRunId: null,
+    ...(startedAt === undefined ? {} : { activityStartedAt: startedAt }),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  async function renderSidebar(projects: Project[], threads: EnvironmentThreadShell[]) {
+    const primary = projects[0]!;
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: primary.environmentId, projectId: primary.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    return render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+  }
+
+  const threadItem = (screen: { container: HTMLElement }, id: string) =>
+    screen.container.querySelector<HTMLElement>(`[data-thread-item$="${id}"]`);
+
+  it("shows a working thread's running duration without the word Working", async () => {
+    using _now = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(new Date("2026-01-01T00:03:00.000Z").getTime());
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: false,
+    });
+    const web = project("web");
+    const thread = makeThreadFixture({
+      environmentId: web.environmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-running"),
+      title: "Long-running task",
+      runtime: runningRuntime("2026-01-01T00:00:46.000Z"),
+    });
+    await using screen = await renderSidebar([web], [thread]);
+    const card = threadItem(screen, "thread-running")!.querySelector<HTMLElement>(
+      "[data-testid=sidebar-row-card]",
+    )!;
+    await expect.element(screen.getByText("Long-running task")).toBeVisible();
+    expect(card.textContent).not.toContain("Working");
+    expect(card.textContent).toMatch(/\d+s|\d+m \d+s|\d+h \d+m/);
+  });
+
+  it("lays a card out in two lines: details, then title", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const web = project("web");
+    // One machine's name says nothing, so the old bottom line has nothing but the fold.
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: web.environmentId, label: "This Mac" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    const thread = makeThreadFixture({
+      environmentId: web.environmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-idle"),
+      title: "Fix the login redirect",
+    });
+    await using screen = await renderSidebar([web], [thread]);
+    await expect.element(screen.getByText("Fix the login redirect")).toBeVisible();
+    const content = screen.container.querySelector<HTMLElement>(
+      "[data-testid=sidebar-row-card] > div",
+    )!;
+    const lines = [...content.children] as HTMLElement[];
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.textContent).toContain("web");
+    expect(lines[0]!.textContent).not.toContain("Fix the login redirect");
+    expect(lines[1]!.textContent).toContain("Fix the login redirect");
+    expect(lines[0]!.getBoundingClientRect().top).toBeLessThan(
+      lines[1]!.getBoundingClientRect().top,
+    );
+  });
+
+  it("nests a live child thread under its parent with an arrow marker", async () => {
+    const web = project("web");
+    const parentId = ThreadId.make("thread-parent");
+    const parent = makeThreadFixture({
+      environmentId: web.environmentId,
+      projectId: web.id,
+      id: parentId,
+      title: "Parent thread",
+    });
+    const child = makeThreadFixture({
+      environmentId: web.environmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-child"),
+      title: "Child thread",
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+      runtime: runningRuntime(),
+    });
+    await using screen = await renderSidebar([web], [parent, child]);
+    await expect.element(screen.getByText("Child thread")).toBeVisible();
+    const parentItem = threadItem(screen, "thread-parent")!;
+    const childItem = threadItem(screen, "thread-child")!;
+    expect(parentItem.nextElementSibling).toBe(childItem);
+    expect(childItem.querySelector('[data-testid="sidebar-row-nested-marker"]')).not.toBeNull();
+    expect(parentItem.querySelector('[data-testid="sidebar-row-nested-marker"]')).toBeNull();
+  });
+
+  it("keeps a thread with no parent pointer at the top level", async () => {
+    const web = project("web");
+    const first = makeThreadFixture({
+      environmentId: web.environmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-first"),
+      title: "First thread",
+    });
+    const second = makeThreadFixture({
+      environmentId: web.environmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-second"),
+      title: "Second thread",
+    });
+    const maestro = project(MAESTRO_PROJECT_ID);
+    const maestroParentId = ThreadId.make("thread-maestro-parent");
+    const maestroParent = makeThreadFixture({
+      environmentId: maestro.environmentId,
+      projectId: maestro.id,
+      id: maestroParentId,
+      title: "Maestro chat",
+    });
+    const maestroChild = makeThreadFixture({
+      environmentId: maestro.environmentId,
+      projectId: maestro.id,
+      id: ThreadId.make("thread-maestro-child"),
+      title: "Maestro child",
+      lineage: {
+        rootThreadId: maestroParentId,
+        parentThreadId: maestroParentId,
+        relationshipToParent: "subagent",
+      },
+      runtime: runningRuntime(),
+    });
+    await using screen = await renderSidebar(
+      [web, maestro],
+      [first, second, maestroParent, maestroChild],
+    );
+    await expect.element(screen.getByText("First thread")).toBeVisible();
+    for (const id of ["thread-first", "thread-second", "thread-maestro-parent"]) {
+      expect(
+        threadItem(screen, id)!.querySelector('[data-testid="sidebar-row-nested-marker"]'),
+        id,
+      ).toBeNull();
+    }
+    expect(screen.container.querySelector('[data-thread-item$="thread-maestro-child"]')).toBeNull();
   });
 });

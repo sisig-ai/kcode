@@ -1,9 +1,11 @@
 import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@kcode/client-runtime/environment";
 import {
+  formatWorkingDurationLabel,
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@kcode/client-runtime/state/models";
+import { threadKey } from "@kcode/client-runtime/state/entities";
 import { isShownUnderParent } from "@kcode/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
@@ -26,6 +28,8 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import {
+  isLiveSubagentShell,
+  MAESTRO_PROJECT_ID,
   type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -1037,6 +1041,68 @@ export function reduceSidebarProjectScopeMenuState(
     case "project-settings-opened":
       return { open: false, query: "" };
   }
+}
+
+/** How long a thread has run, with seconds until the first hour: "42s", "2m 14s", "1h 5m". */
+export function formatRunningDurationLabel(
+  elapsedMs: number,
+  resolve: MessageResolver = m,
+): string {
+  const seconds = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 1000)) : 0;
+  if (seconds < 60 || seconds >= 3600) return formatWorkingDurationLabel(elapsedMs, resolve);
+  return resolve(msg`${{ minutes: Math.floor(seconds / 60) }}m ${{ seconds: seconds % 60 }}s`);
+}
+
+/**
+ * The live threads another thread started, by that thread's row key, oldest first: its subagents
+ * and the tasks a linked environment runs for it. The sidebar lists them under their parent.
+ * Maestro's threads are left out, so they never nest.
+ */
+export function groupSidebarNestedThreads<
+  T extends Pick<
+    SidebarThreadSummary,
+    | "id"
+    | "environmentId"
+    | "projectId"
+    | "archivedAt"
+    | "createdAt"
+    | "lineage"
+    | "delegatedFrom"
+    | "source"
+  >,
+>(threads: readonly T[], delegatedUnderParent: ReadonlySet<string>): ReadonlyMap<string, T[]> {
+  const rowKey = (environmentId: EnvironmentId, threadId: T["id"]) =>
+    scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const projectByRowKey = new Map(
+    threads.map((thread) => [rowKey(thread.environmentId, thread.id), thread.projectId] as const),
+  );
+  const children = new Map<string, T[]>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || !isLiveSubagentShell(thread.source)) continue;
+    const delegatedFrom = thread.delegatedFrom ?? null;
+    const parentKey =
+      delegatedFrom !== null &&
+      delegatedUnderParent.has(
+        threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      )
+        ? rowKey(delegatedFrom.environmentId, delegatedFrom.threadId)
+        : thread.lineage.relationshipToParent === "subagent" &&
+            thread.lineage.parentThreadId !== null &&
+            thread.lineage.sideChat !== true &&
+            thread.lineage.workflowStep !== true
+          ? rowKey(thread.environmentId, thread.lineage.parentThreadId)
+          : null;
+    if (parentKey === null) continue;
+    const parentProjectId = projectByRowKey.get(parentKey);
+    if (parentProjectId === undefined || parentProjectId === MAESTRO_PROJECT_ID) continue;
+    const siblings = children.get(parentKey);
+    if (siblings) siblings.push(thread);
+    else children.set(parentKey, [thread]);
+  }
+  for (const siblings of children.values()) {
+    siblings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+  return children;
 }
 
 export function resolveWorkingStartedAt(
