@@ -380,11 +380,22 @@ describe("MessagesTimeline work rows", () => {
         <MessagesTimeline {...baseProps()} timelineEntries={entries} />
       </RegistryContext>,
     );
-    await expect.element(screen.getByText(label)).toBeInTheDocument();
-    if (link !== null) {
+    if (link === null) {
+      await expect.element(screen.getByText(label)).toBeInTheDocument();
+    } else {
+      await expect.element(screen.getByText("Messaged", { exact: true })).toBeInTheDocument();
       await expect
         .element(screen.getByRole("link", { name: link }))
         .toHaveAttribute("href", `/${ENVIRONMENT_ID}/worker-thread`);
+      const linkElement = screen.getByRole("link", { name: link }).element();
+      let labelRoot: Element | null = linkElement;
+      while (labelRoot !== null && labelRoot.previousElementSibling === null) {
+        labelRoot = labelRoot.parentElement;
+      }
+      const verb = labelRoot?.previousElementSibling;
+      expect(verb?.textContent).toBe("Messaged");
+      const gap = linkElement.getBoundingClientRect().left - verb!.getBoundingClientRect().right;
+      expect(gap).toBeGreaterThanOrEqual(2);
     }
   });
 

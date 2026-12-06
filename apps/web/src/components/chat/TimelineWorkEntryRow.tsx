@@ -246,32 +246,31 @@ export function ThreadReadLabel({
     />
   );
   if (label.tool === "kcode_thread_send") {
-    const verb = "shrink-0 whitespace-pre";
     return (
-      <span className="flex min-w-0">
+      <span className="flex min-w-0 gap-1">
         {label.status === "completed" ? (
           <T>
-            <span className={verb}>Messaged </span>
+            <span className="shrink-0">Messaged</span>
             <Var>{title}</Var>
           </T>
         ) : label.status === "failed" ? (
           <T>
-            <span className={verb}>Failed to message </span>
+            <span className="shrink-0">Failed to message</span>
             <Var>{title}</Var>
           </T>
         ) : label.status === "declined" ? (
           <T>
-            <span className={verb}>Declined to message </span>
+            <span className="shrink-0">Declined to message</span>
             <Var>{title}</Var>
           </T>
         ) : label.status === "stopped" ? (
           <T>
-            <span className={verb}>Stopped messaging </span>
+            <span className="shrink-0">Stopped messaging</span>
             <Var>{title}</Var>
           </T>
         ) : (
           <T>
-            <span className={verb}>Messaging </span>
+            <span className="shrink-0">Messaging</span>
             <Var>{title}</Var>
           </T>
         )}
