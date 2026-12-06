@@ -9453,6 +9453,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Сообщение агенту Suite отправлено",
+        "declined": "Отклонено: отправка сообщения агенту Suite",
+        "failed": "Не удалось отправить сообщение агенту Suite",
+        "inProgress": "Отправка сообщения агенту Suite",
+        "other": "Отправка сообщения агенту Suite",
+        "stopped": "Остановлено: отправка сообщения агенту Suite"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -10803,6 +10817,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Отправить сообщение агенту Suite",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Остановить воркфлоу",
   "ad9eee7524568002": "Обновить фоновые ожидания",

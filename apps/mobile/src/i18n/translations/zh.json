@@ -7965,6 +7965,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已向 Suite 智能体发送消息",
+        "declined": "已拒绝向 Suite 智能体发送消息",
+        "failed": "向 Suite 智能体发送消息失败",
+        "inProgress": "正在向 Suite 智能体发送消息",
+        "other": "正在向 Suite 智能体发送消息",
+        "stopped": "已停止向 Suite 智能体发送消息"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -9288,6 +9302,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "向 Suite 智能体发送消息",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "停止工作流",
   "ad9eee7524568002": "更新后台等待",

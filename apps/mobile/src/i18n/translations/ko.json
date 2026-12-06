@@ -8200,6 +8200,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Suite 에이전트에 메시지 보내기 완료",
+        "declined": "Suite 에이전트에 메시지 보내기 거부됨",
+        "failed": "Suite 에이전트에 메시지 보내기 실패",
+        "inProgress": "Suite 에이전트에 메시지 보내기 중",
+        "other": "Suite 에이전트에 메시지 보내기 중",
+        "stopped": "Suite 에이전트에 메시지 보내기 중지됨"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -9523,6 +9537,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Suite 에이전트에 메시지 보내기",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "워크플로 중지",
   "ad9eee7524568002": "백그라운드 대기 업데이트",

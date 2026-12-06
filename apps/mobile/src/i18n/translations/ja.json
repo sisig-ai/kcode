@@ -8280,6 +8280,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Suite エージェントにメッセージを送信しました",
+        "declined": "Suite エージェントへのメッセージ送信は拒否されました",
+        "failed": "Suite エージェントにメッセージを送信できませんでした",
+        "inProgress": "Suite エージェントにメッセージを送信しています",
+        "other": "Suite エージェントにメッセージを送信しています",
+        "stopped": "Suite エージェントへのメッセージ送信を中止しました"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -9603,6 +9617,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Suite エージェントにメッセージを送信",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "ワークフローを停止",
   "ad9eee7524568002": "バックグラウンドの待機を更新",

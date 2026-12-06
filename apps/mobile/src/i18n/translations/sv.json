@@ -8661,6 +8661,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skickade ett meddelande till Suite-agenten",
+        "declined": "Avböjde att skicka ett meddelande till Suite-agenten",
+        "failed": "Kunde inte skicka ett meddelande till Suite-agenten",
+        "inProgress": "Skickar ett meddelande till Suite-agenten",
+        "other": "Skickar ett meddelande till Suite-agenten",
+        "stopped": "Slutade skicka ett meddelande till Suite-agenten"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -9992,6 +10006,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Skicka ett meddelande till Suite-agenten",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Stoppa ett arbetsflöde",
   "ad9eee7524568002": "Uppdatera bakgrundsväntan",

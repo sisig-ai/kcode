@@ -8751,6 +8751,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Nachricht an den Suite-Agenten gesendet",
+        "declined": "Senden einer Nachricht an den Suite-Agenten abgelehnt",
+        "failed": "Nachricht an den Suite-Agenten konnte nicht gesendet werden",
+        "inProgress": "Nachricht an den Suite-Agenten wird gesendet",
+        "other": "Nachricht an den Suite-Agenten wird gesendet",
+        "stopped": "Senden einer Nachricht an den Suite-Agenten abgebrochen"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -10082,6 +10096,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Nachricht an den Suite-Agenten senden",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Workflow stoppen",
   "ad9eee7524568002": "Hintergrund-Wartevorgänge aktualisieren",

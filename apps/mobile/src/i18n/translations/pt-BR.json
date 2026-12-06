@@ -8721,6 +8721,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Enviou uma mensagem ao agente Suite",
+        "declined": "Recusou-se a enviar uma mensagem ao agente Suite",
+        "failed": "Falha ao enviar uma mensagem ao agente Suite",
+        "inProgress": "Enviando uma mensagem ao agente Suite",
+        "other": "Enviando uma mensagem ao agente Suite",
+        "stopped": "Parou de enviar uma mensagem ao agente Suite"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -10052,6 +10066,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Enviar mensagem ao agente Suite",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Parar um workflow",
   "ad9eee7524568002": "Atualizar esperas em segundo plano",

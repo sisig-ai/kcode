@@ -9466,6 +9466,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wysłano wiadomość do agenta Suite",
+        "declined": "Odrzucono wysłanie wiadomości do agenta Suite",
+        "failed": "Nie udało się wysłać wiadomości do agenta Suite",
+        "inProgress": "Wysyłanie wiadomości do agenta Suite",
+        "other": "Wysyłanie wiadomości do agenta Suite",
+        "stopped": "Zatrzymano wysyłanie wiadomości do agenta Suite"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -10813,6 +10827,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Wyślij wiadomość do agenta Suite",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Zatrzymaj workflowa",
   "ad9eee7524568002": "Zaktualizuj oczekiwania w tle",

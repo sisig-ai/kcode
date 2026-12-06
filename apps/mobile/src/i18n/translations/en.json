@@ -8573,6 +8573,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Messaged the Suite agent",
+        "declined": "Declined to message the Suite agent",
+        "failed": "Failed to message the Suite agent",
+        "inProgress": "Messaging the Suite agent",
+        "other": "Messaging the Suite agent",
+        "stopped": "Stopped messaging the Suite agent"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -9904,6 +9918,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Message the Suite agent",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Stop a workflow",
   "ad9eee7524568002": "Update background waits",

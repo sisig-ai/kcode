@@ -8772,6 +8772,20 @@
       }
     ]
   ],
+  "38b52d54e3554868": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Message envoyé à l’agent Suite",
+        "declined": "Refus d’envoyer un message à l’agent Suite",
+        "failed": "Impossible d’envoyer un message à l’agent Suite",
+        "inProgress": "Envoi d’un message à l’agent Suite",
+        "other": "Envoi d’un message à l’agent Suite",
+        "stopped": "Arrêt de l’envoi d’un message à l’agent Suite"
+      }
+    ]
+  ],
   "884930a4205d9558": [
     [
       "status",
@@ -10103,6 +10117,7 @@
   "fec3846decffb3af": "Read a KCode thread",
   "f0e37298d842b4ac": "Message a KCode thread",
   "86a9ce0bd96ba72f": "Message Maestro",
+  "008d6455c0fa3fcf": "Envoyer un message à l’agent Suite",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Arrêter un workflow",
   "ad9eee7524568002": "Mettre à jour les attentes en arrière-plan",
