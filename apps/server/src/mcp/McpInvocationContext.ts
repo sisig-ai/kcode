@@ -171,6 +171,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** True when the calling thread is in the Maestro project; `/mcp` reads it per request. */
   readonly maestro?: boolean;
+  /** True when the calling thread's current turn is Maestro's; `/mcp` reads it per request. */
+  readonly reportsToMaestro?: boolean;
   /** Set from `kcode-tool-exposure` when an ACP client defers optional KCode MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -284,6 +286,13 @@ export const visibleToMaestroOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.thread !== undefined && scope.maestro === true;
+};
+
+/** `McpSchema.EnabledWhen` for the tool only a thread working for Maestro can use. */
+export const visibleToMaestroOwnedOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.reportsToMaestro === true;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

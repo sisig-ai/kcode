@@ -24,16 +24,14 @@ import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
 
+/** The thread a `kcode_thread_read` or `kcode_thread_send` call names, so its row can show the title. */
 export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ) {
-  if (
-    item?.type !== "dynamic_tool" ||
-    resolveKCodeMcpToolId(item.toolName) !== "kcode_thread_read"
-  ) {
-    return null;
-  }
+  if (item?.type !== "dynamic_tool") return null;
+  const tool = resolveKCodeMcpToolId(item.toolName);
+  if (tool !== "kcode_thread_read" && tool !== "kcode_thread_send") return null;
   const input = isRecord(item.input) ? item.input : undefined;
   const args = isRecord(input?.args) ? input.args : input;
   const output = compactDynamicToolOutput(item.output, item.toolName);
@@ -59,6 +57,7 @@ export function threadReadTarget(
     ? EnvironmentId.make(inputEnvironment)
     : (linkedEnvironmentId ?? sourceEnvironmentId);
   return {
+    tool,
     ref: { environmentId, threadId },
     title:
       linkedEnvironmentId === null || linkedEnvironmentId === environmentId

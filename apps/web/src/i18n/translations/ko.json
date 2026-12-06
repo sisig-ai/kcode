@@ -3987,17 +3987,31 @@
       }
     ]
   ],
-  "dbdf87f33ffa93ca": [
+  "c639fe3009dc872b": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a KCode thread",
-        "declined": "Declined to send to a KCode thread",
-        "failed": "Failed to send to a KCode thread",
-        "inProgress": "Sending to a KCode thread",
-        "other": "Sending to a KCode thread",
-        "stopped": "Stopped sending to a KCode thread"
+        "completed": "Messaged a KCode thread",
+        "declined": "Declined to message a KCode thread",
+        "failed": "Failed to message a KCode thread",
+        "inProgress": "Messaging a KCode thread",
+        "other": "Messaging a KCode thread",
+        "stopped": "Stopped messaging a KCode thread"
+      }
+    ]
+  ],
+  "78f25dc1460c6391": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Messaged Maestro",
+        "declined": "Declined to message Maestro",
+        "failed": "Failed to message Maestro",
+        "inProgress": "Messaging Maestro",
+        "other": "Messaging Maestro",
+        "stopped": "Stopped messaging Maestro"
       }
     ]
   ],
@@ -5339,7 +5353,8 @@
   "ce11ba985e432fa9": "Start a KCode thread",
   "e087b3062929161e": "List KCode threads",
   "fec3846decffb3af": "Read a KCode thread",
-  "39d71675e7072c15": "Send to a KCode thread",
+  "f0e37298d842b4ac": "Message a KCode thread",
+  "86a9ce0bd96ba72f": "Message Maestro",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "워크플로 중지",
   "ad9eee7524568002": "백그라운드 대기 업데이트",
@@ -10268,6 +10283,20 @@
   "31c5a7eb89641aba": "여기서부터 편집",
   "918cd5477d0c0e9b": "전체 메시지 표시",
   "b11d48e47593e6a3": ["도구 입력\n", ["input"]],
+  "a9114fc3ce00a3cc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Messaged ", ["title"]],
+        "declined": ["Declined to message ", ["title"]],
+        "failed": ["Failed to message ", ["title"]],
+        "inProgress": ["Messaging ", ["title"]],
+        "other": ["Messaging ", ["title"]],
+        "stopped": ["Stopped messaging ", ["title"]]
+      }
+    ]
+  ],
   "7a9c5b35707022e9": [
     [
       "status",
@@ -10289,6 +10318,61 @@
   "8ecb601325fea12b": [["title"], " 열기"],
   "bbe34284050132a0": "생성된 스레드 열기",
   "8fb2556815ae2a75": "서브에이전트 스레드 열기",
+  "a00824a662ebe312": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Messaged "
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "18390cceac9a5ec7": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Failed to message "
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "45c4a7f0696b6254": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Declined to message "
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "48ed181843b89f52": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Stopped messaging "
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "42e126bc1c0fc9f4": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Messaging "
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "d75cf9ecf4f0be12": [
     {
       "t": "span",

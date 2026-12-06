@@ -288,20 +288,20 @@ const ThreadUpdateTool = Tool.make("kcode_thread_update", {
 
 const ThreadSendTool = Tool.make("kcode_thread_send", {
   description:
-    "Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. Maestro: the thread reports back by itself. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: sendDependencies,
 })
-  .annotate(Tool.Title, "Send to a KCode thread")
+  .annotate(Tool.Title, "Message a KCode thread")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
 const ThreadWaitTool = Tool.make("kcode_thread_wait", {
   description:
-    "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+    "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again. Maestro: not for a thread you launched or messaged; it reports back by itself.",
   parameters: OrchestratorMcpThreadWaitInput,
   success: OrchestratorMcpThreadWaitResult,
   failure: OrchestratorMcpFailure,

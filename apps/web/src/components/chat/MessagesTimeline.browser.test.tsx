@@ -340,6 +340,54 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it.each([
+    {
+      toolName: "mcp__kcode__kcode_thread_send",
+      input: { threadId: "worker-thread", message: "Fix the login bug" },
+      label: "Messaged Fix the login bug",
+      link: "Fix the login bug",
+    },
+    {
+      toolName: "kcode.kcode_maestro_send",
+      input: { message: "finished." },
+      label: "Messaged Maestro",
+      link: null,
+    },
+  ])("labels $toolName as $label", async ({ toolName, input, label, link }) => {
+    setup();
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    environmentQuery.titles = Atom.make<AsyncResult.AsyncResult<Record<ThreadId, string>, never>>(
+      AsyncResult.success({ [ThreadId.make("worker-thread")]: "Fix the login bug" }),
+    );
+    environmentQuery.titleEnvironments = [];
+    onTestFinished(() => {
+      environmentQuery.titles = null;
+    });
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("dynamic_tool", {
+          runId: null,
+          toolName,
+          input,
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderElement(
+      <RegistryContext value={registry}>
+        <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText(label)).toBeInTheDocument();
+    if (link !== null) {
+      await expect
+        .element(screen.getByRole("link", { name: link }))
+        .toHaveAttribute("href", `/${ENVIRONMENT_ID}/worker-thread`);
+    }
+  });
+
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");

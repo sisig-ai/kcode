@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  EnvironmentId,
   ProviderDriverKind,
   ThreadId,
   TurnItemId,
@@ -10,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import {
   fileReadExcerpt,
   isJsonToolText,
+  threadReadTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemOutputImages,
@@ -74,6 +76,20 @@ function toolItem(output: unknown): Extract<OrchestrationV2TurnItem, { type: "dy
     output,
   };
 }
+
+it.each(["kcode_thread_read", "kcode_thread_send"] as const)(
+  "names the thread a %s call targets, so its row can show the title",
+  (tool) => {
+    const environmentId = EnvironmentId.make("environment");
+    expect(
+      threadReadTarget(
+        { ...toolItem(undefined), toolName: `mcp__kcode__${tool}`, input: { threadId: "worker" } },
+        environmentId,
+      ),
+    ).toEqual({ tool, ref: { environmentId, threadId: "worker" }, title: null });
+    expect(threadReadTarget(toolItem(undefined), environmentId)).toBeNull();
+  },
+);
 
 describe("fileReadExcerpt", () => {
   const path = "/repo/src/main.ts";

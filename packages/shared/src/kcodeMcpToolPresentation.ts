@@ -131,6 +131,9 @@ const PULL_REQUEST_SEARCH = tool(
   "pull-request",
 );
 
+/** The agent's tool, and the row the server writes when it reports a thread to Maestro itself. */
+export const KCODE_MAESTRO_SEND_TOOL = "kcode_maestro_send";
+
 const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
@@ -246,7 +249,8 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
   kcode_thread_start: tool(["Start", "Starting", "Started", "a KCode thread"], "thread-create"),
   kcode_thread_list: tool(["List", "Listing", "Listed", "KCode threads"], "thread-list"),
   kcode_thread_read: tool(["Read", "Reading", "Read", "a KCode thread"], "thread-read"),
-  kcode_thread_send: tool(["Send", "Sending", "Sent", "to a KCode thread"], "thread-send"),
+  kcode_thread_send: tool(["Message", "Messaging", "Messaged", "a KCode thread"], "thread-send"),
+  [KCODE_MAESTRO_SEND_TOOL]: tool(["Message", "Messaging", "Messaged", "Maestro"], "thread-send"),
   kcode_thread_wait: tool(["Wait", "Waiting", "Waited", "for a KCode thread"], "thread-wait"),
   kcode_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],

@@ -9425,17 +9425,31 @@
       }
     ]
   ],
-  "dbdf87f33ffa93ca": [
+  "c639fe3009dc872b": [
     [
       "status",
       "select",
       {
-        "completed": "Sent to a KCode thread",
-        "declined": "Declined to send to a KCode thread",
-        "failed": "Failed to send to a KCode thread",
-        "inProgress": "Sending to a KCode thread",
-        "other": "Sending to a KCode thread",
-        "stopped": "Stopped sending to a KCode thread"
+        "completed": "Messaged a KCode thread",
+        "declined": "Declined to message a KCode thread",
+        "failed": "Failed to message a KCode thread",
+        "inProgress": "Messaging a KCode thread",
+        "other": "Messaging a KCode thread",
+        "stopped": "Stopped messaging a KCode thread"
+      }
+    ]
+  ],
+  "78f25dc1460c6391": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Messaged Maestro",
+        "declined": "Declined to message Maestro",
+        "failed": "Failed to message Maestro",
+        "inProgress": "Messaging Maestro",
+        "other": "Messaging Maestro",
+        "stopped": "Stopped messaging Maestro"
       }
     ]
   ],
@@ -10787,7 +10801,8 @@
   "ce11ba985e432fa9": "Start a KCode thread",
   "e087b3062929161e": "List KCode threads",
   "fec3846decffb3af": "Read a KCode thread",
-  "39d71675e7072c15": "Send to a KCode thread",
+  "f0e37298d842b4ac": "Message a KCode thread",
+  "86a9ce0bd96ba72f": "Message Maestro",
   "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Остановить воркфлоу",
   "ad9eee7524568002": "Обновить фоновые ожидания",
@@ -13821,6 +13836,7 @@
   "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Агент под управлением провайдера",
   "dcdf040dcbb09692": "Повторить подготовку рабочей области",
+  "3fd987bbbed0d32b": ["Messaging ", ["title"]],
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
   "7d74a624fd65f8a2": "Нажмите и удерживайте, чтобы скопировать.",
   "8657b4fbc05cc08e": "Подтвердить аккаунт Google",

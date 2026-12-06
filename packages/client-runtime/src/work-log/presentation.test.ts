@@ -149,6 +149,17 @@ describe("resolveWorkEntryToolPresentation", () => {
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
+  it.each([
+    ["mcp__kcode__kcode_thread_send", "inProgress", "Messaging a KCode thread"],
+    ["mcp__kcode__kcode_thread_send", "completed", "Messaged a KCode thread"],
+    ["mcp__kcode__kcode_maestro_send", "inProgress", "Messaging Maestro"],
+    // The row the server writes when it reports a thread to Maestro itself.
+    ["kcode.kcode_maestro_send", "completed", "Messaged Maestro"],
+  ] as const)("labels %s (%s) as a message: %s", (label, toolLifecycleStatus, displayName) => {
+    expect(resolveWorkEntryToolPresentation({ label, toolLifecycleStatus })?.displayName).toBe(
+      displayName,
+    );
+  });
   it.each(["mcp__kcode__preview_click", "kcode.preview_click"])(
     "recognizes browser tool names across providers: %s",
     (label) => {

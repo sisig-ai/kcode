@@ -106,7 +106,10 @@ import { MaestroReadFileToolkit } from "./toolkits/maestroReadFile/tools.ts";
 import * as MaestroReadFileHandlers from "./toolkits/maestroReadFile/handlers.ts";
 import { MaestroMemoryToolkit } from "./toolkits/maestroMemory/tools.ts";
 import * as MaestroMemoryHandlers from "./toolkits/maestroMemory/handlers.ts";
+import { MaestroSendToolkit } from "./toolkits/maestroSend/tools.ts";
+import * as MaestroSendHandlers from "./toolkits/maestroSend/handlers.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as MaestroThreadReports from "../maestro/MaestroThreadReports.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -320,6 +323,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const maestroReports = yield* Effect.serviceOption(MaestroThreadReports.MaestroThreadReports);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -372,6 +376,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => false),
           ),
   });
+  // Ownership follows the turn, so a thread Maestro just messaged lists the tool within seconds.
+  const reportsToMaestroOfThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.seconds(10),
+    lookup: (threadId: ThreadId): Effect.Effect<boolean> =>
+      Option.isNone(maestroReports)
+        ? Effect.succeed(false)
+        : maestroReports.value.reportsToMaestro(threadId),
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -421,6 +434,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(maestroOfThread, limited.thread.threadId);
+    const reportsToMaestro =
+      limited.thread === undefined || maestro === true
+        ? undefined
+        : yield* Cache.get(reportsToMaestroOfThread, limited.thread.threadId);
     return {
       ...limited,
       linkedEnvironments,
@@ -429,6 +446,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(maestro === undefined ? {} : { maestro }),
+      ...(reportsToMaestro === true ? { reportsToMaestro } : {}),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1441,10 +1459,16 @@ const layerMaestroMemoryToolkit = toolkitRegistration(
   MaestroMemoryHandlers.layer,
 ).pipe(Layer.provide(MaestroMemory.layer));
 
-/** Maestro's own tools, listed only inside its project (`visibleToMaestroOnly`). */
+const layerMaestroSendToolkit = toolkitRegistration(MaestroSendToolkit, MaestroSendHandlers.layer);
+
+/**
+ * Maestro's own tools, listed only inside its project (`visibleToMaestroOnly`), and the one a
+ * thread working for Maestro messages it with (`visibleToMaestroOwnedOnly`).
+ */
 export const layerMaestroToolkits = Layer.mergeAll(
   layerMaestroReadFileToolkit,
   layerMaestroMemoryToolkit,
+  layerMaestroSendToolkit,
 );
 
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(

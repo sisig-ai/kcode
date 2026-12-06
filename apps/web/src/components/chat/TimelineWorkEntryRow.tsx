@@ -127,6 +127,7 @@ export function useThreadReadTarget(
     target.title;
   if (!title) return null;
   return {
+    tool: target.tool,
     environmentId,
     threadId,
     sourceEnvironmentId,
@@ -169,6 +170,25 @@ export function threadReadLabel(
 ) {
   const status = target && threadReadStatus(label, entry, resolve);
   if (!target || !status) return null;
+  if (target.tool === "kcode_thread_send") {
+    return {
+      ...target,
+      status,
+      text: resolve(
+        msg`${select(
+          { status },
+          {
+            inProgress: part`Messaging ${{ title: target.title }}`,
+            completed: part`Messaged ${{ title: target.title }}`,
+            failed: part`Failed to message ${{ title: target.title }}`,
+            declined: part`Declined to message ${{ title: target.title }}`,
+            stopped: part`Stopped messaging ${{ title: target.title }}`,
+            other: part`Messaging ${{ title: target.title }}`,
+          },
+        )}`,
+      ),
+    };
+  }
   return {
     ...target,
     status,
@@ -225,6 +245,39 @@ export function ThreadReadLabel({
       params={{ environmentId: label.environmentId, threadId: label.threadId }}
     />
   );
+  if (label.tool === "kcode_thread_send") {
+    const verb = "shrink-0 whitespace-pre";
+    return (
+      <span className="flex min-w-0">
+        {label.status === "completed" ? (
+          <T>
+            <span className={verb}>Messaged </span>
+            <Var>{title}</Var>
+          </T>
+        ) : label.status === "failed" ? (
+          <T>
+            <span className={verb}>Failed to message </span>
+            <Var>{title}</Var>
+          </T>
+        ) : label.status === "declined" ? (
+          <T>
+            <span className={verb}>Declined to message </span>
+            <Var>{title}</Var>
+          </T>
+        ) : label.status === "stopped" ? (
+          <T>
+            <span className={verb}>Stopped messaging </span>
+            <Var>{title}</Var>
+          </T>
+        ) : (
+          <T>
+            <span className={verb}>Messaging </span>
+            <Var>{title}</Var>
+          </T>
+        )}
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0">
       {label.status === "completed" ? (

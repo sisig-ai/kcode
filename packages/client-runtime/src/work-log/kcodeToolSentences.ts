@@ -669,18 +669,35 @@ const KCODE_TOOL_SENTENCES: ReadonlyMap<string, KCodeToolSentence> = new Map<
     },
   ],
   [
-    "Send\nSending\nSent\nto a KCode thread",
+    "Message\nMessaging\nMessaged\na KCode thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Sending to a KCode thread",
-            completed: "Sent to a KCode thread",
-            failed: "Failed to send to a KCode thread",
-            declined: "Declined to send to a KCode thread",
-            stopped: "Stopped sending to a KCode thread",
-            other: "Sending to a KCode thread",
+            inProgress: "Messaging a KCode thread",
+            completed: "Messaged a KCode thread",
+            failed: "Failed to message a KCode thread",
+            declined: "Declined to message a KCode thread",
+            stopped: "Stopped messaging a KCode thread",
+            other: "Messaging a KCode thread",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Message\nMessaging\nMessaged\nMaestro",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Messaging Maestro",
+            completed: "Messaged Maestro",
+            failed: "Failed to message Maestro",
+            declined: "Declined to message Maestro",
+            stopped: "Stopped messaging Maestro",
+            other: "Messaging Maestro",
           },
         )}`,
     },

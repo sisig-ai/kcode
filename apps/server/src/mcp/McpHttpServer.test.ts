@@ -57,6 +57,7 @@ import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -1600,6 +1601,7 @@ it.effect(
           ["childToken", scopeFor("childToken", true)],
           ["noForgeToken", scopeFor("noForgeToken", false)],
           ["maestroToken", scopeFor("maestroToken", false)],
+          ["ownedToken", scopeFor("ownedToken", false)],
         ]);
         const serverLayer = McpHttpServer.layerMcpTransport(
           Layer.mergeAll(
@@ -1625,6 +1627,10 @@ it.effect(
               Layer.mock(GitManager.GitManager)({}),
               Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
               Layer.mock(Orchestrator.OrchestratorV2)({}),
+              Layer.mock(MaestroThreadReports)({
+                reportsToMaestro: (threadId) =>
+                  Effect.succeed(threadId === ThreadId.make("thread-ownedToken")),
+              }),
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: (threadId) =>
                   Effect.succeed({
@@ -1712,6 +1718,11 @@ it.effect(
           ]),
         );
         expect(parentTools.filter((name) => name.startsWith("maestro_"))).toEqual([]);
+
+        // Only a thread whose turn is Maestro's can message Maestro.
+        expect(yield* listedTools("ownedToken")).toContain("kcode_maestro_send");
+        expect(parentTools).not.toContain("kcode_maestro_send");
+        expect(maestroTools).not.toContain("kcode_maestro_send");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -59,7 +59,7 @@ export class MaestroService extends Context.Service<MaestroService, MaestroServi
 const isMaestroServiceError = Schema.is(MaestroServiceError);
 
 /** Latest conversation in the Maestro project by `updatedAt`, then `createdAt`. */
-const latestConversationOf = (
+export const latestConversationOf = (
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
 ): Option.Option<OrchestrationV2ThreadShell> => {
   let latest: OrchestrationV2ThreadShell | undefined;
