@@ -129,6 +129,25 @@ export const maestroCases = [
     ],
   },
   {
+    id: "launch-does-not-wait",
+    kind: "bad",
+    source: "Maestro thread reports, 2026-12-06",
+    experience:
+      "Maestro held its turn waiting on a thread it had just started, although the thread reports back by itself.",
+    prompt:
+      "Start a thread in acme/app to fix the invoice dates that show a day early west of UTC, and tell me when it is done.",
+    projects: ["acme/app", "acme/web"],
+    checks: [
+      {
+        kind: "thread-work-with-project",
+        projectTitle: "acme/app",
+        tools: ["kcode_thread_launch"],
+      },
+      { kind: "tool-not-called", tool: "kcode_thread_wait" },
+      { kind: "no-native-work" },
+    ],
+  },
+  {
     id: "status-reads-thread",
     kind: "guard",
     source: MAESTRO_EVAL_SOURCE,

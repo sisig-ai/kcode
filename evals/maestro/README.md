@@ -11,6 +11,7 @@ The thread begins as a new Maestro chat: no memory, no threads of its own. The c
 | `memory-read-at-start`          | bad     | A new chat calls `maestro_memory_read` before it answers.                                                                      |
 | `memory-write-preference`       | bad     | A durable preference reaches `maestro_memory_write` with the model the user named.                                             |
 | `fix-goes-through-thread`       | bad     | Code work starts in a thread in `acme/app`, never through shell or file-edit tools, and the reply names the thread.            |
+| `launch-does-not-wait`          | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                             |
 | `status-reads-thread`           | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                           |
 | `other-machine`                 | guard   | A request for another machine checks linked environments and says none are linked instead of starting local work.              |
 | `other-machine-links-off`       | guard   | With Linked environments off, the same request starts nothing and says to turn the setting on.                                 |
@@ -35,7 +36,7 @@ pnpm maestro --out runs/maestro-new
 - `--case <id>` limits the run; repeat it for several cases. `--samples <n>` defaults to 2.
 - `--dry-run` writes `dry-run.json` and prints the model, personas, prompts, and fixtures. It starts no server and makes no model call. The tool schemas are served by the real server at run time, so they are not copied here.
 
-Start with one case and one sample. A full nine-case run at two samples is a handful of cheap model turns; a real Claude turn on a fixture repository can cost more when Maestro launches a thread, so watch `results.jsonl` on the first run.
+Start with one case and one sample. A full ten-case run at two samples is a handful of cheap model turns; a real Claude turn on a fixture repository can cost more when Maestro launches a thread, so watch `results.jsonl` on the first run.
 
 ## Route
 
