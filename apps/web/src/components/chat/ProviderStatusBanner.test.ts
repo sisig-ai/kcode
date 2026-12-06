@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@kcode/contracts";
 import {
+  dismissProviderStatusBannerForSession,
   getProviderStatusBannerKey,
-  getProviderStatusMessage,
+  getProviderStatusDismissalKey,
+  isProviderStatusBannerDismissedForSession,
   shouldShowProviderStatusBanner,
 } from "./ProviderStatusBanner";
 
@@ -26,18 +28,18 @@ const provider: ServerProvider = {
   },
 };
 
+function shownAfterDismissing(dismissed: ServerProvider, shown: ServerProvider): boolean {
+  return shouldShowProviderStatusBanner(
+    shown,
+    getProviderStatusBannerKey(shown) === getProviderStatusBannerKey(dismissed),
+  );
+}
+
 describe("compatibility banners", () => {
   it("shows and dismisses a warning on a healthy provider, then clears it after policy relaxation", () => {
-    expect(shouldShowProviderStatusBanner(provider, null)).toBe(true);
-    expect(shouldShowProviderStatusBanner(provider, getProviderStatusBannerKey(provider))).toBe(
-      false,
-    );
-    expect(
-      shouldShowProviderStatusBanner(
-        { ...provider, version: "1.0.1" },
-        getProviderStatusBannerKey(provider),
-      ),
-    ).toBe(true);
+    expect(shouldShowProviderStatusBanner(provider, false)).toBe(true);
+    expect(shownAfterDismissing(provider, provider)).toBe(false);
+    expect(shownAfterDismissing(provider, { ...provider, version: "1.0.1" })).toBe(true);
     const relaxed: ServerProvider = {
       ...provider,
       compatibilityAdvisory: {
@@ -55,18 +57,32 @@ describe("compatibility banners", () => {
       }),
     ).toBeNull();
   });
+});
 
-  it("keeps authentication failures ahead of compatibility warnings even without a probe message", () => {
-    const unauthenticated: ServerProvider = {
-      ...provider,
-      status: "error",
-      auth: { status: "unauthenticated" },
-    };
-    expect(getProviderStatusMessage(unauthenticated)).toBe(
-      "Sign in via the CLI to authenticate again.",
-    );
-    expect(getProviderStatusMessage({ ...unauthenticated, message: "Credentials expired" })).toBe(
-      "Credentials expired",
-    );
+describe("banner dismissal", () => {
+  const { compatibilityAdvisory: _advisory, ...healthy } = provider;
+  const failing: ServerProvider = {
+    ...healthy,
+    instanceId: ProviderInstanceId.make("codex-dismissal"),
+    status: "error",
+    message: "Could not start Codex CLI.",
+  };
+
+  it("keeps a dismissed status hidden in other views until the status changes", () => {
+    const key = getProviderStatusDismissalKey("environment-a", failing);
+    expect(isProviderStatusBannerDismissedForSession(key)).toBe(false);
+
+    dismissProviderStatusBannerForSession(key);
+
+    expect(
+      isProviderStatusBannerDismissedForSession(
+        getProviderStatusDismissalKey("environment-a", failing),
+      ),
+    ).toBe(true);
+    expect(
+      isProviderStatusBannerDismissedForSession(
+        getProviderStatusDismissalKey("environment-a", { ...failing, message: "Codex exited." }),
+      ),
+    ).toBe(false);
   });
 });

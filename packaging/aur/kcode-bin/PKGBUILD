@@ -1,10 +1,10 @@
 # Maintainer: maria-rcks <maria at kuuro dot net>
 
 pkgname=kcode-bin
-pkgver=0.0.33
+pkgver=0.1.7
 pkgrel=1
 pkgdesc='Desktop control surface for local coding agents'
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url='https://github.com/kcode/kcode'
 license=('MIT')
 depends=(
@@ -43,15 +43,15 @@ provides=("kcode=$pkgver")
 conflicts=('kcode')
 options=('!debug' '!strip')
 
-_appimage="KCode-${pkgver}-x86_64.AppImage"
-source=(
-  "$_appimage::https://github.com/kcode/kcode/releases/download/v${pkgver}/$_appimage"
-  "${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/kcode/kcode/v${pkgver}/LICENSE"
-)
-sha256sums=(
-  '415c8648f43c3d22d572f27f2c50fdc8c310ea7fcde9537b903e1e2f1c8775a1' # AppImage
-  '935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43' # upstream license
-)
+_appimage="KCode-${pkgver}-${CARCH/aarch64/arm64}.AppImage"
+_asset_x86_64="KCode-0.1.7-x86_64.AppImage"
+_asset_aarch64="KCode-0.1.7-arm64.AppImage"
+source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/kcode/kcode/v${pkgver}/LICENSE")
+sha256sums=('935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43') # upstream license
+source_x86_64=("KCode-${pkgver}-x86_64.AppImage::https://github.com/kcode/kcode/releases/download/v${pkgver}/$_asset_x86_64")
+sha256sums_x86_64=('faaee4094dca1276057840a1a45a6b2d00d7418afbf5735f75a7503b774e63d1')
+source_aarch64=("KCode-${pkgver}-arm64.AppImage::https://github.com/kcode/kcode/releases/download/v${pkgver}/$_asset_aarch64")
+sha256sums_aarch64=('4445beffacf96da3be2c81c280222020e3b2623579e3364b10f44e84bfd1e3c2')
 
 prepare() {
   chmod +x "$srcdir/$_appimage"
@@ -73,7 +73,9 @@ package() {
 
   install -Dm755 /dev/stdin "$pkgdir/usr/bin/kcode" <<'EOF'
 #!/bin/sh
-exec /opt/kcode-bin/AppRun "$@"
+# AppRun computes APPDIR but doesn't export it. The server's AppImage env scrub needs it
+# to keep /opt/kcode-bin/usr/lib etc. out of terminal and agent shells (#28993).
+exec env APPDIR=/opt/kcode-bin /opt/kcode-bin/AppRun "$@"
 EOF
   ln -s kcode "$pkgdir/usr/bin/kcode-desktop"
 
@@ -94,7 +96,7 @@ TryExec=kcode
 Terminal=false
 Type=Application
 Icon=kcode
-StartupWMClass=kcode
+StartupWMClass=com.kcode.KCode
 Categories=Development;
 MimeType=x-scheme-handler/kcode;
 EOF

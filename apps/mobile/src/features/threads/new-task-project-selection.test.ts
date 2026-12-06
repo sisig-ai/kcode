@@ -2,12 +2,15 @@ import { EnvironmentId, ProjectId } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
-import type { HomeProjectScope } from "../home/homeThreadList";
+import { type HomeProjectScope } from "../home/homeThreadList";
 import {
-  filterProjectScopes,
   getProjectScopeSelectionTarget,
+  isSameRepository,
+  newTaskDestination,
+  newTaskListEnvironmentId,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
+  resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 
 function makeProject(
@@ -51,22 +54,43 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
       environmentId: project.environmentId,
       projectId: project.id,
     })),
+    pinned: false,
+    archived: false,
   };
 }
 
 describe("getProjectScopeSelectionTarget", () => {
-  it("keeps the current environment when it hosts the selected logical project", () => {
-    const projects = [makeProject("kcode-mac", "mac"), makeProject("kcode-server", "server")];
-    expect(getProjectScopeSelectionTarget(makeScope(projects), EnvironmentId.make("server"))).toBe(
-      projects[1],
-    );
+  it("prefers a connected copy of a project that spans environments", () => {
+    const mac = makeProject("kcode", "mac");
+    const server = makeProject("kcode", "server");
+    const target = (connected: ReadonlyArray<string>, preferred: string | null = null) =>
+      getProjectScopeSelectionTarget(
+        makeScope([mac, server]),
+        preferred === null ? null : EnvironmentId.make(preferred),
+        new Set(connected.map((id) => EnvironmentId.make(id))),
+      );
+    expect(target(["server"])).toBe(server);
+    expect(target(["server"], "mac")).toBe(server);
+    expect(target(["mac", "server"], "server")).toBe(server);
+    expect(target(["mac", "server"])).toBe(mac);
+    // With nothing connected, the usual order still applies.
+    expect(target([], "server")).toBe(server);
+    expect(target([])).toBe(mac);
   });
+});
 
-  it("falls back to the representative when the current environment does not host the project", () => {
-    const projects = [makeProject("kcode-mac", "mac"), makeProject("kcode-server", "server")];
-    expect(getProjectScopeSelectionTarget(makeScope(projects), EnvironmentId.make("other"))).toBe(
-      projects[0],
-    );
+describe("newTaskListEnvironmentId", () => {
+  it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
+    const disabled = EnvironmentId.make("disabled");
+    const enabled = EnvironmentId.make("enabled");
+    const environments = [
+      { environmentId: disabled, isEnabled: false },
+      { environmentId: enabled, isEnabled: true },
+    ];
+
+    expect(newTaskListEnvironmentId(disabled, environments)).toBeNull();
+    expect(newTaskListEnvironmentId(EnvironmentId.make("removed"), environments)).toBeNull();
+    expect(newTaskListEnvironmentId(enabled, environments)).toBe(enabled);
   });
 });
 
@@ -78,106 +102,127 @@ describe("resolveEnvironmentProjectMatch", () => {
       makeProject("kcode-clone", "server", { repositoryKey: "github.com/kcode/kcode" }),
     ];
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
-  });
-
-  it("falls back to workspace basename, then title, for unindexed projects", () => {
-    const selected = makeProject("kcode", "mac", { workspaceRoot: "/Users/me/kcode" });
-    const byBasename = [
-      makeProject("other", "server"),
-      makeProject("srv", "server", { workspaceRoot: "/home/me/kcode" }),
-    ];
-    expect(resolveEnvironmentProjectMatch(byBasename, selected)).toBe(byBasename[1]);
-
-    const byTitle = [
-      makeProject("other", "server"),
-      makeProject("srv", "server", { title: "kcode" }),
-    ];
-    expect(resolveEnvironmentProjectMatch(byTitle, selected)).toBe(byTitle[1]);
-  });
-
-  it("does not treat a known different repository as a basename or title match", () => {
-    const selected = makeProject("kcode", "mac", {
-      repositoryKey: "github.com/kcode/kcode",
-      workspaceRoot: "/Users/me/kcode",
-    });
-    const fork = makeProject("fork", "server", {
-      repositoryKey: "github.com/someone/kcode",
-      title: "kcode",
-      workspaceRoot: "/home/me/kcode",
-    });
-    const unindexed = makeProject("unindexed", "server", { workspaceRoot: "/srv/kcode" });
-    expect(resolveEnvironmentProjectMatch([fork, unindexed], selected)).toBe(unindexed);
-    // Without any weaker match the fork is still the first-project fallback.
-    expect(resolveEnvironmentProjectMatch([fork], selected)).toBe(fork);
-  });
-
-  it("falls back to the first project on the target so the draft has a key to carry over to", () => {
-    const selected = makeProject("kcode", "mac", { repositoryKey: "github.com/kcode/kcode" });
-    const target = [makeProject("unrelated", "server"), makeProject("also-unrelated", "server")];
-    expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[0]);
-    expect(resolveEnvironmentProjectMatch([], selected)).toBeNull();
+    expect(isSameRepository(target[1]!, selected)).toBe(true);
   });
 });
 
 describe("resolveDraftProjectSelection", () => {
-  it("preserves an explicit project selection", () => {
-    const project = makeProject("kcode");
+  const projects = [makeProject("kcode"), makeProject("kcode-2")];
+  const draft = { incomingShareId: undefined, pickerClosed: false };
+
+  it("selects the only logical project for shared content", () => {
     expect(
-      resolveDraftProjectSelection("environment:kcode", [project], [makeScope([project])]),
+      resolveDraftProjectSelection(null, projects, [makeScope(projects)], {
+        ...draft,
+        incomingShareId: "share",
+      }),
+    ).toEqual({ kind: "select", project: projects[0] });
+  });
+
+  it("dismisses the draft when the first picker closes without a choice", () => {
+    expect(
+      resolveDraftProjectSelection(null, projects, [makeScope(projects)], {
+        ...draft,
+        pickerClosed: true,
+      }),
+    ).toEqual({ kind: "dismiss" });
+  });
+
+  it("keeps the draft when the picker closes after a choice", () => {
+    expect(
+      resolveDraftProjectSelection("environment:kcode-2", projects, [makeScope(projects)], {
+        ...draft,
+        pickerClosed: true,
+      }),
     ).toEqual({ kind: "preserve" });
-  });
-
-  it("selects the only physical project when no project was explicitly selected", () => {
-    const project = makeProject("kcode");
-    expect(resolveDraftProjectSelection(null, [project], [makeScope([project])])).toEqual({
-      kind: "select",
-      project,
-    });
-  });
-
-  it("selects one logical project even when it has multiple physical workspaces", () => {
-    const projects = [makeProject("kcode"), makeProject("kcode-2"), makeProject("kcode-3")];
-    expect(resolveDraftProjectSelection(null, projects, [makeScope(projects)])).toEqual({
-      kind: "select",
-      project: projects[0],
-    });
-  });
-
-  it("does not preserve a project key that is missing from the catalog", () => {
-    const project = makeProject("kcode");
-    expect(
-      resolveDraftProjectSelection("environment:removed", [project], [makeScope([project])]),
-    ).toEqual({
-      kind: "select",
-      project,
-    });
   });
 });
 
-describe("filterProjectScopes", () => {
-  const mac = makeProject("code", "mac", { title: "Desktop checkout" });
-  const server = makeProject("remote-code", "server", { workspaceRoot: "/srv/remote-workspace" });
-  const code = makeScope([mac, server]);
-  const docs = { ...makeScope([makeProject("docs")]), key: "docs", title: "Documentation" };
-  const scopes = [code, docs];
+describe("newTaskDestination", () => {
+  const picker = { draft: { requestId: "request" } };
 
-  it("keeps all projects for an empty or whitespace-only query", () => {
-    expect(filterProjectScopes(scopes, "")).toBe(scopes);
-    expect(filterProjectScopes(scopes, "  ")).toBe(scopes);
+  function destination(options: {
+    readonly useLastProject: boolean | undefined;
+    readonly projects: ReadonlyArray<EnvironmentProject>;
+    readonly current?: EnvironmentProject;
+    readonly filtered?: EnvironmentProject;
+    readonly last?: { readonly environmentId: string; readonly projectId: string };
+  }) {
+    return newTaskDestination({
+      projects: options.projects,
+      requestId: "request",
+      useLastProject: options.useLastProject,
+      currentProject: options.current && {
+        environmentId: options.current.environmentId,
+        projectId: options.current.id,
+      },
+      filteredProject: options.filtered && {
+        environmentId: options.filtered.environmentId,
+        projectId: options.filtered.id,
+      },
+      lastProject: options.last,
+    });
+  }
+
+  it("starts in the current thread's project ahead of the filtered and remembered ones", () => {
+    const projects = [makeProject("remembered"), makeProject("current", "other-environment")];
+    expect(
+      destination({
+        useLastProject: true,
+        projects,
+        current: projects[1],
+        filtered: projects[0],
+        last: { environmentId: "environment", projectId: "remembered" },
+      }),
+    ).toEqual({
+      draft: { requestId: "request", environmentId: "other-environment", projectId: "current" },
+    });
   });
 
-  it("matches logical names and workspace names or paths without case sensitivity", () => {
-    expect(filterProjectScopes(scopes, "  KCODE ")).toEqual([code]);
-    expect(filterProjectScopes(scopes, "DESKTOP")).toEqual([code]);
-    expect(filterProjectScopes(scopes, "REMOTE-WORKSPACE")).toEqual([code]);
-    expect(filterProjectScopes(scopes, "documentation")).toEqual([docs]);
-    expect(filterProjectScopes(scopes, "missing-project")).toEqual([]);
+  it("starts in the remembered project of its own environment when there is no current one", () => {
+    const projects = [makeProject("chosen"), makeProject("chosen", "other-environment")];
+    expect(
+      destination({
+        useLastProject: true,
+        projects,
+        last: { environmentId: "other-environment", projectId: "chosen" },
+      }),
+    ).toEqual({
+      draft: { requestId: "request", environmentId: "other-environment", projectId: "chosen" },
+    });
   });
 
-  it("preserves the whole logical project and preferred environment when a workspace matches", () => {
-    const matches = filterProjectScopes(scopes, "REMOTE-WORKSPACE");
-    expect(matches[0]).toBe(code);
-    expect(getProjectScopeSelectionTarget(matches[0]!, EnvironmentId.make("mac"))).toBe(mac);
-    expect(code.projects).toEqual([mac, server]);
+  it("always opens the picker when the preference is off", () => {
+    const only = makeProject("only");
+    expect(
+      destination({
+        useLastProject: false,
+        projects: [only],
+        current: only,
+        filtered: only,
+        last: { environmentId: "environment", projectId: "only" },
+      }),
+    ).toEqual(picker);
+  });
+});
+
+describe("resolveNewTaskScratchOption", () => {
+  const environmentId = EnvironmentId.make("environment");
+  const otherId = EnvironmentId.make("other");
+
+  it("keeps the selected environment when every offering environment is connected", () => {
+    expect(
+      resolveNewTaskScratchOption({
+        environments: [
+          { environmentId: otherId, connectionState: "connected" },
+          { environmentId, connectionState: "connected" },
+        ],
+        serverConfigs: new Map([
+          [environmentId, { scratchWorkspaceRoot: "/scratch" }],
+          [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
+        ]),
+        selectedEnvironmentId: environmentId,
+      }),
+    ).toEqual({ environmentId, ready: true });
   });
 });

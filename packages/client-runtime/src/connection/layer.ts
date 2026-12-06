@@ -10,6 +10,7 @@ import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
+import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -38,12 +39,15 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
             const descriptor = status?.descriptor;
             if (status === null || descriptor === undefined) continue;
             const environmentId = entry.environment.environmentId;
-            // Discovery describes the server behind the relay route. A direct
-            // connection (the desktop's own server, a saved URL, SSH) can reach
-            // a different server with the same environment id, such as a
-            // preview app that shares the home directory. Its socket handshake
-            // already checks the protocol.
-            if (registered.get(environmentId)?.target._tag !== "RelayConnectionTarget") continue;
+            // A route learned through KCode Connect is another address for the relay host.
+            // An independently saved route can reach a different server with the same
+            // environment id, such as a preview app that shares the home directory.
+            const saved = registered.get(environmentId);
+            if (saved === undefined || !hasRelayRoute(saved)) continue;
+            const independentRoutes = connectionRoutes(saved).filter(
+              (route) => !isRelayLearnedRoute(route),
+            );
+            if (independentRoutes.length !== 1) continue;
             const previous = seenChecks.get(environmentId);
             const fresh =
               previous?.checkedAt !== status.checkedAt ||
@@ -65,18 +69,30 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
   },
 );
 
-export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
-  const driverLayer = ConnectionDriver.layer.pipe(
-    Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layerWithOptions(options))),
+export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
+  RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
+    readonly routeOrder?: ConnectionDriver.RouteOrder;
+  };
+
+export function layerWithOptions(options: ConnectionLayerOptions) {
+  const layerDriver = ConnectionDriver.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ConnectionResolver.layer,
+        RpcSession.layer(options),
+        Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
+      ),
+    ),
   );
-  const registryLayer = EnvironmentRegistry.layer.pipe(Layer.provide(driverLayer));
-  const onboardingLayer = ConnectionOnboarding.layer.pipe(Layer.provide(registryLayer));
-  const connectionServicesLayer = Layer.mergeAll(
-    registryLayer,
+  const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
+  const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
+  const layerConnectionServices = Layer.mergeAll(
+    layerRegistry,
     RelayEnvironmentDiscovery.layer,
-    onboardingLayer,
+    layerOnboarding,
+    ConnectionResolver.layer,
   );
-  const connectionStartupLayer = Layer.effectDiscard(
+  const layerConnectionStartup = Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
@@ -88,9 +104,13 @@ export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
-  return connectionStartupLayer.pipe(
-    Layer.provideMerge(connectionServicesLayer),
-    Layer.provideMerge(RemoteEnvironmentAuthorization.layer),
+  return layerConnectionStartup.pipe(
+    Layer.provideMerge(layerConnectionServices),
+    Layer.provideMerge(
+      RemoteEnvironmentAuthorization.layerWithOptions(
+        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
+      ),
+    ),
   );
 }
 

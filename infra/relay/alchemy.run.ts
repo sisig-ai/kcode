@@ -1,29 +1,63 @@
 // @effect-diagnostics anyUnknownInErrorContext:off layerMergeAllWithDependencies:off - Alchemy provider helpers expose framework-owned any requirements.
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as Drizzle from "alchemy/Drizzle";
+import * as Output from "alchemy/Output";
+import * as Axiom from "@alchemy.run/axiom";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Drizzle from "@alchemy.run/drizzle";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Planetscale from "alchemy/Planetscale";
+import * as Planetscale from "@alchemy.run/planetscale";
 
-import { PublishClientConfig } from "./src/clientConfig.ts";
+import { PublishClientConfig, tokenDigest } from "./src/clientConfig.ts";
 import * as RelayDb from "./src/db.ts";
-import { ManagedEndpointZone, RelayApiZone } from "./src/zone.ts";
-import ApiLive, { Api } from "./src/worker.ts";
+import { MobileSourceMapsUploadCredentials, RelayObservability } from "./src/observability.ts";
+import { isPreviewStage } from "./src/previewStages.ts";
+import { PreviewTunnelSweep, PreviewTunnelSweepProvider } from "./src/previewTunnelSweep.ts";
+import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./src/zone.ts";
+import * as RelayWorker from "./src/worker.ts";
 
 export default Alchemy.Stack(
   "KCodeRelay",
   {
-    providers: Layer.mergeAll(Cloudflare.providers(), Drizzle.providers(), Planetscale.providers()),
+    providers: Layer.mergeAll(
+      Axiom.providers(),
+      Cloudflare.providers(),
+      Drizzle.providers(),
+      Planetscale.providers(),
+      PreviewTunnelSweepProvider(),
+    ),
     state: Cloudflare.state(),
   },
   Effect.gen(function* () {
+    const { stage } = yield* Alchemy.Stack;
     const db = yield* RelayDb.PlanetscaleDatabase;
     const hyperdrive = yield* RelayDb.RelayHyperdrive;
     const managedEndpointZone = yield* ManagedEndpointZone.pipe(Effect.orDie);
     const relayApiZone = yield* RelayApiZone.pipe(Effect.orDie);
-    const api = yield* Api;
-    yield* PublishClientConfig({ url: api.url });
+    const observability = yield* RelayObservability;
+    const mobileSourceMapsUploadCredentials = yield* MobileSourceMapsUploadCredentials;
+    const api = yield* RelayWorker.Api;
+    if (isPreviewStage(stage)) {
+      const { managedEndpointZoneName } = yield* RelayDeploymentConfig;
+      yield* PreviewTunnelSweep("PreviewTunnelSweep", {
+        stage,
+        tunnelZoneName: managedEndpointZoneName,
+        workerName: api.workerName,
+      });
+    }
+    yield* PublishClientConfig({
+      url: api.url,
+      mobileTracingUrl: observability.traces.otelTracesEndpoint,
+      mobileTracingDataset: observability.traces.name,
+      mobileTracingToken: observability.mobileIngestToken.token,
+      clientTracingUrl: observability.traces.otelTracesEndpoint,
+      clientTracingDataset: observability.traces.name,
+      clientTracingToken: observability.clientIngestToken.token,
+      tokenDigest: Output.map(
+        Output.all(observability.mobileIngestToken.token, observability.clientIngestToken.token),
+        tokenDigest,
+      ),
+    });
 
     return {
       databaseName: db.database.name,
@@ -33,6 +67,17 @@ export default Alchemy.Stack(
       url: api.url,
       relayApiZoneId: relayApiZone.zoneId,
       managedEndpointZoneId: managedEndpointZone.zoneId,
+      mobileTracingUrl: observability.traces.otelTracesEndpoint,
+      mobileTracingDataset: observability.traces.name,
+      mobileTracingToken: observability.mobileIngestToken.token,
+      clientTracingUrl: observability.traces.otelTracesEndpoint,
+      clientTracingDataset: observability.traces.name,
+      clientTracingToken: observability.clientIngestToken.token,
+      mobileLogsDataset: observability.mobileLogs.name,
+      mobileMetricsDataset: observability.mobileMetrics.name,
+      mobileSourceMapsBucket: observability.mobileSourceMaps.bucketName,
+      // The MOBILE_SOURCEMAPS_R2 secret for GitHub Actions and EAS Build.
+      mobileSourceMapsUploadCredentials,
     };
-  }).pipe(Effect.provide(ApiLive)),
+  }).pipe(Effect.provide(RelayWorker.layer)),
 );

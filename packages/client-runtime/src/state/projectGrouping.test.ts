@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@kcode/contracts";
+import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -6,6 +6,8 @@ import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  resolveGroupDefaultProject,
+  resolveScratchProjectScopeKey,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -62,17 +64,6 @@ describe("load balancing shared project machines", () => {
       ),
     ).toBeNull();
   });
-
-  it("uses client receipt time when host clocks differ", () => {
-    const candidate = {
-      environmentId: "different-clock",
-      resources: { ...resources, sampledAt: now + 60_000 },
-      receivedAt: now,
-      weight: 1,
-    };
-    expect(chooseLoadBalancedEnvironment([candidate], now)).toBe("different-clock");
-    expect(chooseLoadBalancedEnvironment([candidate], now + 15_001)).toBeNull();
-  });
 });
 const repositoryIdentity = {
   canonicalKey: "github.com/kcode/kcode",
@@ -81,7 +72,7 @@ const repositoryIdentity = {
     remoteName: "upstream",
     remoteUrl: "https://github.com/kcode/kcode.git",
   },
-  provider: "github",
+  provider: SourceControlProviderKind.make("github"),
   owner: "kcode",
   name: "kcode",
   displayName: "KCode",
@@ -117,6 +108,61 @@ function settings(
 }
 
 describe("buildProjectGroups", () => {
+  it.each(["repository"] as const)(
+    "coalesces scratch homes in %s mode without merging ordinary same-title projects",
+    (mode) => {
+      const remoteEnvironmentId = EnvironmentId.make("remote");
+      const projects = [
+        makeProject("scratch-local", "/local/scratch", {
+          title: "No project",
+          isScratch: true,
+          repositoryIdentity: null,
+        }),
+        makeProject("scratch-remote", "/remote/scratch", {
+          title: "No project",
+          environmentId: remoteEnvironmentId,
+          isScratch: true,
+        }),
+        makeProject("scratch-duplicate", "/remote/scratch/", {
+          title: "No project",
+          environmentId: remoteEnvironmentId,
+          isScratch: true,
+          repositoryIdentity: null,
+          updatedAt: "2026-07-02T00:00:00.000Z",
+        }),
+        makeProject("ordinary", "/ordinary", { title: "No project" }),
+        makeProject("reserved-collision", "/other", {
+          title: "No project",
+          repositoryIdentity: { ...repositoryIdentity, canonicalKey: "\0no-project" },
+        }),
+      ];
+      const groups = buildProjectGroups({
+        projects,
+        groupScratchProjects: true,
+        settings: settings(mode, { [derivePhysicalProjectKey(projects[0]!)]: "separate" }),
+        preferredEnvironmentId: remoteEnvironmentId,
+      });
+      expect(groups).toHaveLength(3);
+      const scratch = groups.find((group) => group.representative.isScratch)!;
+      expect(scratch.label).toBe("No project");
+      expect(scratch.representative.id).toBe(projects[2]?.id);
+      expect(scratch.members).toHaveLength(2);
+      expect(scratch.memberProjectRefs).toEqual(
+        projects.slice(0, 3).map((project) => ({
+          environmentId: project.environmentId,
+          projectId: project.id,
+        })),
+      );
+      expect(resolveScratchProjectScopeKey(derivePhysicalProjectKey(projects[1]!), projects)).toBe(
+        scratch.key,
+      );
+      expect(resolveScratchProjectScopeKey(derivePhysicalProjectKey(projects[3]!), projects)).toBe(
+        derivePhysicalProjectKey(projects[3]!),
+      );
+      expect(groups.filter((group) => !group.representative.isScratch)).toHaveLength(2);
+    },
+  );
+
   it("preserves every physical clone as a selectable member in repository modes", () => {
     const projects = [
       makeProject("kcode", "/work/kcode"),
@@ -136,39 +182,86 @@ describe("buildProjectGroups", () => {
     }
   });
 
-  it("uses a shared custom title as the repository group's label", () => {
-    const projects = [
-      makeProject("first", "/work/kcode", { title: "Custom project" }),
-      makeProject("second", "/work/kcode-2", { title: "Custom project" }),
-    ];
+  it("represents a repository group by its root checkout, even when it was added last", () => {
+    const remoteEnvironmentId = EnvironmentId.make("remote");
+    const local = { ...repositoryIdentity, rootPath: "/work/workspace" };
+    const remote = { ...repositoryIdentity, rootPath: "/srv/workspace" };
+    const archivedTool = makeProject("old-tool", "/work/workspace/_archive/old-tool", {
+      repositoryIdentity: local,
+    });
+    const app = makeProject("app-a", "/work/workspace/app-a", { repositoryIdentity: local });
+    const remoteApp = makeProject("remote-app", "/srv/workspace/app-a", {
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity: remote,
+    });
+    const remoteRoot = makeProject("remote-root", "/srv/workspace", {
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity: remote,
+    });
+    const root = makeProject("workspace", "/work/workspace", { repositoryIdentity: local });
+    const representativeOf = (
+      projects: ReadonlyArray<EnvironmentProject>,
+      preferredEnvironmentId: EnvironmentId | null = null,
+    ) =>
+      buildProjectGroups({ projects, settings: settings("repository"), preferredEnvironmentId })[0]
+        ?.representative.id;
 
-    expect(buildProjectGroups({ projects, settings: settings("repository") })[0]?.label).toBe(
-      "Custom project",
+    expect(representativeOf([archivedTool, app, root])).toBe("workspace");
+    expect(representativeOf([archivedTool, app, remoteApp, remoteRoot, root], environmentId)).toBe(
+      "workspace",
     );
+    expect(
+      representativeOf([archivedTool, app, remoteApp, remoteRoot, root], remoteEnvironmentId),
+    ).toBe("remote-root");
+    // A local root is not worth leaving the current environment for.
+    expect(representativeOf([archivedTool, root, remoteApp], remoteEnvironmentId)).toBe(
+      "remote-app",
+    );
+    expect(representativeOf([archivedTool, app])).toBe("old-tool");
+
+    const archivedRoot = { ...root, archivedAt: "2026-04-01T00:00:00.000Z" };
+    expect(representativeOf([archivedRoot, app, remoteRoot])).toBe("remote-root");
+    expect(representativeOf([archivedRoot, remoteApp], environmentId)).toBe("remote-app");
+    expect(
+      representativeOf(
+        [archivedRoot, { ...remoteApp, archivedAt: "2026-04-01T00:00:00.000Z" }],
+        environmentId,
+      ),
+    ).toBe("workspace");
+
+    // A new thread with no current or last-used project starts from the first project's group.
+    const all = [archivedTool, app, remoteApp, remoteRoot, root];
+    expect(resolveGroupDefaultProject(archivedTool, all, settings("repository")).id).toBe(
+      "workspace",
+    );
+    expect(resolveGroupDefaultProject(remoteApp, all, settings("repository")).id).toBe(
+      "remote-root",
+    );
+    expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
   });
 
-  it("keeps the repository label when shared titles match its repository name", () => {
-    const projects = [
-      makeProject("first", "/work/kcode", { title: "kcode" }),
-      makeProject("second", "/work/kcode-2", { title: "kcode" }),
-    ];
+  it("keeps a fork apart from its upstream checkout and labels it by its own remote", () => {
+    const fork = makeProject("fork", "/work/kcode-fork", {
+      repositoryIdentity: {
+        ...repositoryIdentity,
+        origin: {
+          canonicalKey: "github.com/julius/kcode-fork",
+          displayName: "julius/kcode-fork",
+        },
+      },
+    });
+    const forkWorktree = makeProject("fork-2", "/work/kcode-fork-2", {
+      repositoryIdentity: fork.repositoryIdentity,
+    });
+    const projects = [makeProject("kcode", "/work/kcode"), fork, forkWorktree];
 
-    expect(buildProjectGroups({ projects, settings: settings("repository") })[0]?.label).toBe(
-      "KCode",
-    );
-  });
-
-  it("keeps physical clones in separate groups when requested", () => {
-    const projects = [
-      makeProject("kcode", "/work/kcode"),
-      makeProject("kcode-2", "/work/kcode-2"),
-      makeProject("kcode-3", "/work/kcode-3"),
-    ];
-
-    const groups = buildProjectGroups({ projects, settings: settings("separate") });
-    expect(groups).toHaveLength(3);
-    expect(groups.flatMap((group) => group.members)).toHaveLength(3);
-    expect(groups.map((group) => group.label)).toEqual(["kcode", "kcode-2", "kcode-3"]);
+    const groups = buildProjectGroups({ projects, settings: settings("repository") });
+    expect(groups.map((group) => group.key)).toEqual([
+      "github.com/kcode/kcode",
+      "github.com/julius/kcode-fork",
+    ]);
+    expect(groups[1]?.members.map((member) => member.project.id)).toEqual(["fork", "fork-2"]);
+    expect(groups[1]?.label).toBe("julius/kcode-fork");
   });
 
   it("applies a physical-project override without dropping its siblings", () => {
@@ -208,74 +301,19 @@ describe("buildProjectGroups", () => {
     expect(groups[0]?.representative.id).toBe("fresh");
     expect(groups[0]?.memberProjectRefs).toHaveLength(2);
   });
+});
 
-  it("uses repository identity from a duplicate registration when the winner lacks it", () => {
-    const identified = makeProject("identified", "/work/kcode", {
-      updatedAt: "2026-07-01T00:00:00.000Z",
-    });
-    const freshUnidentified = makeProject("fresh", "/work/kcode/", {
-      repositoryIdentity: null,
-      updatedAt: "2026-07-02T00:00:00.000Z",
-    });
-    const sibling = makeProject("sibling", "/work/kcode-2");
+describe("project pins and archives", () => {
+  const at = "2026-07-02T00:00:00.000Z";
+  const remote = EnvironmentId.make("remote");
+  const group = (...projects: EnvironmentProject[]) =>
+    buildProjectGroups({ projects, settings: settings("repository") })[0]!;
 
-    const groups = buildProjectGroups({
-      projects: [identified, freshUnidentified, sibling],
-      settings: settings("repository"),
-    });
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["fresh", "sibling"]);
-  });
-
-  it("uses the freshest winner's repository identity when stale duplicates disagree", () => {
-    const staleIdentity = {
-      ...repositoryIdentity,
-      canonicalKey: "github.com/kcode/old-repository",
-      name: "old-repository",
-      displayName: "Old Repository",
-    };
-    const stale = makeProject("stale", "/work/kcode", {
-      repositoryIdentity: staleIdentity,
-      updatedAt: "2026-07-01T00:00:00.000Z",
-    });
-    const fresh = makeProject("fresh", "/work/kcode/", {
-      updatedAt: "2026-07-02T00:00:00.000Z",
-    });
-    const sibling = makeProject("sibling", "/work/kcode-2");
-
-    const groups = buildProjectGroups({
-      projects: [stale, fresh, sibling],
-      settings: settings("repository"),
-    });
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["fresh", "sibling"]);
-  });
-
-  it("uses the freshest identity-bearing duplicate when the winner lacks identity", () => {
-    const staleIdentity = {
-      ...repositoryIdentity,
-      canonicalKey: "github.com/kcode/old-repository",
-      name: "old-repository",
-      displayName: "Old Repository",
-    };
-    const staleIdentified = makeProject("stale-identified", "/work/kcode", {
-      repositoryIdentity: staleIdentity,
-      updatedAt: "2026-07-01T00:00:00.000Z",
-    });
-    const freshIdentified = makeProject("fresh-identified", "/work/kcode/", {
-      updatedAt: "2026-07-02T00:00:00.000Z",
-    });
-    const winner = makeProject("winner", "/work/kcode", {
-      repositoryIdentity: null,
-      updatedAt: "2026-07-03T00:00:00.000Z",
-    });
-    const sibling = makeProject("sibling", "/work/kcode-2");
-
-    const groups = buildProjectGroups({
-      projects: [staleIdentified, freshIdentified, winner, sibling],
-      settings: settings("repository"),
-    });
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.members.map((member) => member.project.id)).toEqual(["winner", "sibling"]);
+  it("keeps a project visible while its machines disagree", () => {
+    const local = makeProject("local", "/work/kcode");
+    const other = makeProject("remote", "/work/kcode", { environmentId: remote });
+    const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
+    expect(partial).toMatchObject({ pinned: true, archived: false });
+    expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
   });
 });

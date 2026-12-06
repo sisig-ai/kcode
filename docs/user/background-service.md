@@ -1,97 +1,102 @@
 # Running KCode in the background
 
-On Linux and macOS, KCode can run as a service for your user so you do not need
-to keep a terminal open.
+Run KCode as a background user service on Linux, macOS, or Windows so your host stays reachable without keeping a terminal open.
 
 ## Manage the service
 
-Install the `kcode` CLI first ([Install KCode](./install.md#command-line)), then
-run these commands on the machine that will host KCode:
+Install the `kcode` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
-| Task                            | Command                   |
-| ------------------------------- | ------------------------- |
-| Install and start               | `kcode service install`   |
-| Inspect status and log location | `kcode service status`    |
-| Move to a newer release         | `kcode update`            |
-| Restart                         | `kcode service restart`   |
-| Stop and remove from startup    | `kcode service uninstall` |
+| Task                                    | Command                                                         |
+| --------------------------------------- | --------------------------------------------------------------- |
+| Set up access from other devices        | `kcode up`                                                      |
+| Check how other devices reach it        | `kcode status`                                                  |
+| Install and start (or repair)           | `kcode service install`                                         |
+| Check status and log path               | `kcode service status`                                          |
+| Update to a newer release               | `kcode update`                                                  |
+| Restart                                 | `kcode service restart`                                         |
+| Stop and remove from startup            | `kcode service uninstall`                                       |
+| Remove service, launcher, and downloads | `kcode uninstall` (keeps `~/.kcode/userdata` and `service.env`) |
 
-Uninstalling the service leaves your projects, threads, and settings intact.
-Running `kcode service install` again repairs a service that `kcode service status`
-reports as broken.
+- Pairing codes are never written to logs; run `kcode pair` or `kcode up` on the host to connect a device.
+- `kcode update` asks before restarting (pass `--yes` in scripts). Pin a version with `kcode update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
-`kcode update` downloads the newest release on your channel and switches `kcode`
-and the service to it. Restarting interrupts running agent turns, terminals,
-and remote clients, so it asks first; answer no and the service keeps running
-the old version until you run `kcode service restart`. Pass `--yes` from a
-script. A server you started by hand is left running; stop and start it again
-to pick up the new version. Wait for any remote update already in progress
-before updating; to match a remote client's version, follow
-[Updating KCode](./updating.md).
+## Local network access
 
-Pass an exact version (`kcode update 0.0.42`) to pin one, `--channel nightly` to
-switch trains, or `--allow-downgrade` to move backwards. `preview` is a
-maintainers' test train: its builds can be broken and are never offered as
-updates, so the installer and `kcode update` ask for confirmation before
-installing one.
+New services bind to localhost only. Run `kcode up --lan` (sets `KCODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `kcode up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `KCODE_HOST` overrides `KCODE_LAN`. Hosted `app.kcode.local` always uses KCode Connect.
 
-`kcode uninstall` removes the background service, the `kcode` launcher, and the
-downloaded versions after showing you the list and asking once. Your projects,
-threads, and settings under `~/.kcode/userdata` are kept. Pass `--yes` from a
-script.
+## Configure the service environment
+
+Add `KEY=VALUE` entries to `service.env` in your KCode home directory (`~/.kcode/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
+
+```dotenv
+KCODE_PORT=3773
+KCODE_HOST=127.0.0.1
+```
+
+- `PATH`, `KCODE_HOME`, `KCODE_BOOT_SERVICE_UNIT`, and `KCODE_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- Run `kcode service restart` after editing (and `chmod 600 ~/.kcode/service.env` if it holds secrets).
 
 ## Platform support
 
-Linux needs systemd user services. Setup enables lingering so KCode starts at
-boot and keeps running after logout. If this needs administrator permission,
-setup prints a recovery command before changing the service.
+- **Linux**: Requires systemd user services with lingering enabled so KCode starts at boot and survives logout.
+- **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `kcode` path in `~/Library/LaunchAgents/com.kcode.kcode.service.plist`.
+- **Windows**: Runs windowless via Task Scheduler (`kcode-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
 
-macOS starts the service when you log in and stops it when you log out. Keep the
-Mac logged in and awake for unattended remote access. Installing over SSH while
-nobody is logged in at the Mac's screen can fail at the final start step; the
-service is still installed and will start at the next login.
+> Note: Signing out of KCode Connect does not stop or uninstall the background service.
 
-Windows background services are not supported.
+## Keep the server responsive under memory pressure (Linux)
 
-KCode Connect can offer service installation during setup, but the two are managed
-separately. Signing out of KCode Connect does not stop or uninstall the service.
+On Linux, agents run at lower priority than the server, but heavy memory use can still trigger the OOM killer. Run as your normal user:
+
+```sh
+kcode service protect
+```
+
+It previews system changes, asks for confirmation and `sudo`, and optionally protects Tailscale and SSH too. Run `kcode service restart` for OOM-killer protection to take effect, or `kcode service protect --undo` to remove it.
+
+When the host is in trouble, the sidebar (or a pill at the bottom of the thread
+list on mobile) says so: **Low on memory** (this can happen before
+memory runs out), **Almost out of disk space** (where KCode keeps its data and
+worktrees), or **Machine overloaded** (work waiting for a CPU or for the disk).
+A machine that is merely busy shows nothing. With several machines in trouble,
+one notice covers them all. On Linux the warning names the agents using the most
+memory or CPU, and you can force stop one there to free the machine for the
+rest. Their threads also show a warning icon in the thread list.
+
+You can hide the notice until the problem clears, for an hour, or until tomorrow
+(on mobile, swipe the pill away to hide it until the problem clears). Hiding
+lasts only on that device, and a different problem always shows. A notice hidden
+until the problem clears also shows again if the problem comes back later, or if
+no device was connected to that machine for a while. The thread warning icons
+stay. A machine running an older KCode
+Code can't tell when a problem clears, so there only the timed choices are
+offered and a swipe hides the pill for an hour.
 
 ## Troubleshooting
 
-Start with `kcode service status` on the host. It prints the log path and, on Linux,
-checks whether the installed service is running, enabled, and allowed to survive
-logout.
+Run `kcode service status` on the host to see the log path and health checks:
 
-If it stops when your SSH session closes, check for `linger-disabled`. An
-administrator can enable lingering with:
+| Status                                 | Fix                                                                                                                                           |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run KCode as root. |
+| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                         |
+| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                              |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status kcode.service`, then run `kcode service install`.                                                  |
+| `restart-pending`                      | Run `kcode service restart` to switch to the newly installed version.                                                                         |
+
+For KCode Connect issues, see [KCode Connect troubleshooting](./kcode-connect-troubleshooting.md).
+
+## Reclaim database space
+
+KCode automatically prunes old internal history while keeping conversations. Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
+
+For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 
 ```sh
-sudo loginctl enable-linger "$(id -un)"
+kcode doctor          # Interactive repair (auto-stops/restarts a background service)
+kcode doctor --dry-run
+kcode doctor --fix    # Non-interactive recommended repairs
 ```
 
-Over SSH, allow sudo to prompt:
-
-```sh
-ssh -t your-server 'sudo loginctl enable-linger "$(id -un)"'
-```
-
-Then retry service setup as your normal user. Run only the `loginctl` command
-with sudo; running KCode as root creates a separate installation and Connect
-identity. Without administrator access, run `kcode serve` in a terminal and keep
-that session open.
-
-| Status problem                          | Next step                                                                                                                      |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `linger-unavailable`                    | Run `loginctl show-user "$(id -un)" --property=Linger` and check that systemd-logind is available.                             |
-| `user-manager-unavailable`              | Run `systemctl --user status` in a login session for the service user; check your distribution's systemd user-session support. |
-| `service-disabled` or `service-stopped` | Read the log and `systemctl --user status kcode.service`, then use the repair command printed by KCode.                        |
-| `restart-pending`                       | A newer version is installed but the service still runs the previous one. Run `kcode service restart`.                         |
-
-On macOS, check **System Settings → General → Login Items** if the service no
-longer starts at login. If agent work cannot access Desktop, Documents, or
-Downloads, it may need Full Disk Access for the `kcode` executable listed in
-`ProgramArguments` in
-`~/Library/LaunchAgents/com.kcode.kcode.service.plist`.
-
-For failures after signing in to KCode Connect, see
-[connection troubleshooting](./remote-access.md#kcode-connect-troubleshooting).
+- Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
+- `kcode doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).

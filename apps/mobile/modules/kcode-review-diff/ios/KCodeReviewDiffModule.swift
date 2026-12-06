@@ -5,6 +5,14 @@ public class KCodeReviewDiffModule: Module {
     Name("KCodeReviewDiffSurface")
 
     View(KCodeReviewDiffView.self) {
+      Prop("contentInsetTop") { (view: KCodeReviewDiffView, value: Double) in
+        view.setContentInsetTop(CGFloat(value))
+      }
+
+      Prop("contentInsetBottom") { (view: KCodeReviewDiffView, value: Double) in
+        view.setContentInsetBottom(CGFloat(value))
+      }
+
       Prop("tokensResetKey") { (view: KCodeReviewDiffView, tokensResetKey: String) in
         view.setTokensResetKey(tokensResetKey)
       }
@@ -53,6 +61,22 @@ public class KCodeReviewDiffModule: Module {
         view.setInitialRowIndex(initialRowIndex)
       }
 
+      Prop("initialFileId") { (view: KCodeReviewDiffView, fileId: String) in
+        view.setInitialFileId(fileId)
+      }
+
+      Prop("scrollEnabled") { (view: KCodeReviewDiffView, enabled: Bool) in
+        view.setScrollEnabled(enabled)
+      }
+
+      Prop("bounces") { (view: KCodeReviewDiffView, bounces: Bool) in
+        view.setBounces(bounces)
+      }
+
+      Prop("refreshEnabled") { (view: KCodeReviewDiffView, enabled: Bool) in
+        view.setRefreshEnabled(enabled)
+      }
+
       Prop("refreshing") { (view: KCodeReviewDiffView, refreshing: Bool) in
         view.setRefreshing(refreshing)
       }
@@ -64,6 +88,7 @@ public class KCodeReviewDiffModule: Module {
         "onToggleViewedFile",
         "onPressLine",
         "onToggleComment",
+        "onPressNotice",
         "onPullToRefresh"
       )
 
@@ -78,7 +103,8 @@ public class KCodeReviewDiffModule: Module {
       // Large, frequently changing JSON values cannot be regular Fabric props. Expo's
       // prop adapter compares strings on the main thread before invoking a setter, which
       // makes a syntax-token patch capable of blocking a frame by itself.
-      AsyncFunction("setRowsJson") { (view: KCodeReviewDiffView, rowsJson: String) in
+      AsyncFunction("setRowsJson") { (view: KCodeReviewDiffView, rowsJson: String, contentResetKey: String) in
+        view.setContentResetKey(contentResetKey)
         view.setRowsJson(rowsJson)
       }
 
@@ -86,8 +112,10 @@ public class KCodeReviewDiffModule: Module {
         view.setTokensJson(tokensJson)
       }
 
-      AsyncFunction("setTokensPatchJson") { (view: KCodeReviewDiffView, tokensPatchJson: String) in
-        view.setTokensPatchJson(tokensPatchJson)
+      AsyncFunction("setTokensPatchJson") { (view: KCodeReviewDiffView, tokensPatchJson: String, promise: Promise) in
+        view.setTokensPatchJson(tokensPatchJson) { accepted in
+          promise.resolve(accepted)
+        }
       }
     }
   }

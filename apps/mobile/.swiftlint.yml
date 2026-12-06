@@ -4,6 +4,7 @@ included:
   - modules/kcode-native-controls/ios
   - modules/kcode-terminal/ios
   - modules/kcode-review-diff/ios
+  - modules/kcode-voice-transcription/ios
 
 excluded:
   - ios/Pods

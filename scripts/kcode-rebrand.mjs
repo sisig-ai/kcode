@@ -39,6 +39,9 @@ const NEVER_TOUCH = [
   /^\.agents\/skills\/update-from-upstream\//,
   /^docs\/kcode\//,
   /pnpm-lock\.yaml$/,
+  // Dependency patches are context-sensitive: rewriting their `-` context
+  // lines breaks application against the pristine package.
+  /^patches\//,
   /^scripts\/kcode-rebrand\.mjs$/,
   /^\.git\//,
 ];

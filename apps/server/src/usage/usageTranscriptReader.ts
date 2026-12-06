@@ -1,34 +1,26 @@
 // @effect-diagnostics nodeBuiltinImport:off
-/**
- * Raw filesystem access for transcript scanning.
- *
- * Isolated here so the rest of the usage code stays on Effect's `FileSystem`.
- * The direct `node:fs` streaming is deliberate: a cold 30-day window is ~1.4 GB
- * across ~1,500 files, and buffer-level streaming is roughly an order of
- * magnitude cheaper than materialising each file. The equivalent Effect stream
- * pipeline is idiomatic but not fast enough to sit behind a page load.
- *
- * Transcripts are append-only, so a parse also reports the byte position it
- * stopped at. A later scan of the same file resumes from that position and
- * parses only the appended bytes, which is what keeps a warm scan cheap while a
- * session is actively writing a multi-hundred-megabyte rollout.
- *
- * @module usageTranscriptReader
- */
+// Cold windows span ~1.4 GB/1,500 files; node:fs buffer streaming is ~10x cheaper than materializing files.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeStringDecoder from "node:string_decoder";
+import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
 
-import type { UsageProviderKind } from "@kcode/contracts";
+import type {
+  SelectedFields,
+  TranscriptUsageFormat,
+  UsageRecord,
+} from "@kcode/provider-core/server/usage";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
-import {
-  initialCodexScanState,
-  mightCarryUsage,
-  parseClaudeLine,
-  parseCodexLine,
-  parseGrokLine,
-  type CodexScanState,
-  type UsageRecord,
-} from "./usageTranscripts.ts";
+import { createTranscriptJsonReader } from "../project/AgentSessionJson.ts";
+
+export function hashCacheDiscriminator(value: string): string {
+  return NodeCrypto.createHash("sha256").update(value).digest("hex");
+}
 
 export interface TranscriptFile {
   readonly path: string;
@@ -36,46 +28,47 @@ export interface TranscriptFile {
   readonly mtimeMs: number;
 }
 
-/**
- * Where a parse stopped, with enough state to continue from there.
- *
- * The guard hash fingerprints the bytes immediately before `resumeOffset`. A
- * resume only proceeds when those bytes still match: transcripts are
- * append-only by design, but a rotated or rewritten file silently mis-parsed
- * from the middle would corrupt usage totals. The window is a cheap tripwire
- * for those realistic failure shapes, all of which disturb the file's tail at
- * that exact offset; it deliberately does not hash the whole prefix, which
- * would cost the full re-read the resume exists to avoid.
- */
+/** Resume only if the same file's bytes before resumeOffset match the guard hash; rewritten files would corrupt totals. */
 export interface TranscriptParsePosition {
-  /** Byte offset just past the last newline-terminated line consumed. */
+  /** Device and inode, so a file renamed over the path never resumes on a matching guard. */
+  readonly fileId?: string;
   readonly resumeOffset: number;
-  /** Length of the fingerprinted window ending at `resumeOffset`. */
   readonly guardLength: number;
-  /** FNV-1a hash of that window. */
   readonly guardHash: number;
-  /** Codex reducer state as of `resumeOffset`; `null` for stateless providers. */
-  readonly codexState: CodexScanState | null;
+  readonly state: unknown;
 }
 
 export interface TranscriptParseResult {
-  /** Records from newline-terminated lines at or after the parse start. */
   readonly records: readonly UsageRecord[];
-  /**
-   * Records from a trailing segment the writer has not newline-terminated yet.
-   * Kept out of `records` because `position` deliberately excludes that
-   * segment: the next scan re-reads it once the writer finishes the line.
-   */
+  /** Unterminated tail records stay outside records/position so the next scan rereads them. */
   readonly tailRecords: readonly UsageRecord[];
+  /** Timestamps, including tentative tail diagnostics; position.state only includes committed lines. */
+  readonly malformedRecords: readonly number[];
   readonly position: TranscriptParsePosition;
-  /** Whether the parse continued from `resumeFrom` rather than byte 0. */
   readonly resumed: boolean;
 }
 
-/** 64 bytes of JSONL tail is ample to distinguish a replaced file. */
 export const GUARD_LENGTH = 64;
+const STREAMING_THRESHOLD_BYTES = 8 * 1024 * 1024;
+const READ_CHUNK_BYTES = 256 * 1024;
 const NEWLINE = 0x0a;
+const STAT_CONCURRENCY = 32;
+const WALK_CONCURRENCY = 16;
+// Measured about 3x faster than the promise API's stat across 20,000 transcripts.
+const statFile = NodeUtil.promisify(NodeFS.stat);
 const CARRIAGE_RETURN = 0x0d;
+
+function selectUsageFields(fields: SelectedFields) {
+  return (path: ReadonlyArray<string | number | null>): boolean => {
+    let selected: true | SelectedFields = fields;
+    for (const key of path) {
+      if (selected === true) return true;
+      if (typeof key !== "string" || !Object.hasOwn(selected, key)) return false;
+      selected = selected[key]!;
+    }
+    return true;
+  };
+}
 
 function fnv1a(buffer: Buffer): number {
   let hash = 0x811c9dc5;
@@ -86,71 +79,213 @@ function fnv1a(buffer: Buffer): number {
   return hash >>> 0;
 }
 
-/**
- * Lists `.jsonl` transcripts under `root` last modified at or after `sinceMs`.
- *
- * Errors on individual entries are swallowed: session files rotate and get
- * removed while the walk is in flight, and a partial listing is far better than
- * failing the page.
- *
- * `fileName` restricts the walk to a single basename (Grok's `updates.jsonl`).
- * Grok sessions also ship multi-megabyte `chat_history` and `events` logs that
- * never carry usage, so the basename filter keeps a cold scan off those files.
- */
+/** Skips Grok logs without usage; preserves readdir order for first-seen deduplication. */
 export async function listTranscriptFiles(
   root: string,
   sinceMs: number,
   options?: { readonly fileName?: string },
-): Promise<readonly TranscriptFile[]> {
-  const found: TranscriptFile[] = [];
+): Promise<{
+  readonly files: readonly TranscriptFile[];
+  readonly walked: readonly string[];
+  readonly failedPaths: number;
+}> {
   const fileName = options?.fileName;
-
-  const walk = async (dir: string): Promise<void> => {
+  let failedPaths = 0;
+  let reading = 0;
+  const waiting: Array<() => void> = [];
+  // Sibling directories read together; each returns its own list so the result keeps readdir order.
+  const walk = async (dir: string): Promise<readonly string[]> => {
+    if (reading < WALK_CONCURRENCY) reading += 1;
+    else await new Promise<void>((resume) => waiting.push(resume));
     let entries;
     try {
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
-      return;
+      failedPaths += 1;
+      return [];
+    } finally {
+      // A waiting directory takes over this slot, so the count only drops when none waits.
+      const next = waiting.shift();
+      if (next === undefined) reading -= 1;
+      else next();
     }
-    for (const entry of entries) {
-      const child = NodePath.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        await walk(child);
-        continue;
-      }
-      if (fileName !== undefined) {
-        if (entry.name !== fileName) continue;
-      } else if (!entry.name.endsWith(".jsonl")) {
-        continue;
-      }
+    const found = await Promise.all(
+      entries.map((entry) => {
+        const child = NodePath.join(dir, entry.name);
+        if (entry.isDirectory()) return walk(child);
+        return (
+          fileName !== undefined
+            ? entry.name === fileName
+            : entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst")
+        )
+          ? [child]
+          : [];
+      }),
+    );
+    return found.flat();
+  };
+  const candidates = await walk(root);
+
+  const found: Array<TranscriptFile | undefined> = Array.from({ length: candidates.length });
+  const queue = candidates.entries();
+  const statQueued = async (): Promise<void> => {
+    for (const [index, path] of queue) {
       try {
-        const stats = await NodeFSP.stat(child);
-        if (stats.mtimeMs >= sinceMs) {
-          found.push({ path: child, size: stats.size, mtimeMs: stats.mtimeMs });
+        const stats = await statFile(path);
+        // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
+        if (stats.isFile() && stats.mtimeMs >= sinceMs) {
+          found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
         }
-      } catch {
-        // Vanished between readdir and stat.
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+          failedPaths += 1;
+        }
       }
     }
   };
-
-  await walk(root);
-  return found;
+  await Promise.all(
+    Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
+  );
+  return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
 }
 
-/**
- * Filesystem identity of a directory, as `device:inode`.
- *
- * Used to tell "two servers reading the same transcript directory" apart from
- * "two machines whose hostname and home path happen to match". Returns an empty
- * string when the directory cannot be stat'd.
- */
 export async function readDirectoryVolumeId(path: string): Promise<string> {
   try {
     const stats = await NodeFSP.stat(path);
     return `${stats.dev}:${stats.ino}`;
   } catch {
     return "";
+  }
+}
+
+/**
+ * Set by the desktop app, from a value it persists, on its Windows server and
+ * the WSL server it manages, so both can name one Windows directory alike
+ * without merging separate machines that share a hostname and path.
+ */
+export const DESKTOP_HOST_SCOPE_ENV = "KCODE_DESKTOP_HOST_SCOPE";
+
+const MOUNT_FIELD_ESCAPE = /\\([0-7]{3})/g;
+const WINDOWS_ROOT = /^(?:[A-Za-z]:|\\\\[^\\]+\\[^\\]+)\\?$/;
+
+const unescapeMountField = (field: string) =>
+  field.replace(MOUNT_FIELD_ESCAPE, (_, octal: string) =>
+    String.fromCharCode(Number.parseInt(octal, 8)),
+  );
+
+const normalizeWindowsPath = (path: string) =>
+  (/^[a-z]:/.test(path) ? path[0]!.toUpperCase() + path.slice(1) : path).replace(/\\$/, "");
+
+/**
+ * The Windows directory behind the deepest mount holding `dir`, read from
+ * `/proc/self/mountinfo` so a custom automount root resolves and an ext4
+ * mount under `/mnt` never passes for a drive.
+ */
+function windowsMountFor(
+  mountInfo: string,
+  dir: string,
+): { readonly mountPoint: string; readonly windowsRoot: string } | undefined {
+  let deepest: { mountPoint: string; windowsRoot: string | undefined } | undefined;
+  for (const line of mountInfo.split("\n")) {
+    const fields = line.split(" ");
+    const separator = fields.indexOf("-", 6);
+    if (separator === -1) continue;
+    const mountPoint = unescapeMountField(fields[4] ?? "");
+    const contains =
+      mountPoint === "/" ||
+      dir === mountPoint ||
+      dir.startsWith(mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`);
+    if (!contains || (deepest !== undefined && deepest.mountPoint.length > mountPoint.length)) {
+      continue;
+    }
+    // WSL2 mounts drives over 9p with `aname=drvfs;path=C:\`; WSL1 as `drvfs`.
+    const options = (fields[separator + 3] ?? "").split(/[,;]/);
+    const source = options.includes("aname=drvfs")
+      ? options.find((option) => option.startsWith("path="))?.slice("path=".length)
+      : fields[separator + 1] === "drvfs"
+        ? unescapeMountField(fields[separator + 2] ?? "")
+        : undefined;
+    const root = unescapeMountField(fields[3] ?? "/")
+      .split("/")
+      .filter(Boolean);
+    deepest = {
+      mountPoint,
+      windowsRoot:
+        source !== undefined && WINDOWS_ROOT.test(source)
+          ? [normalizeWindowsPath(source), ...root].join("\\")
+          : undefined,
+    };
+  }
+  return deepest?.windowsRoot === undefined
+    ? undefined
+    : { mountPoint: deepest.mountPoint, windowsRoot: deepest.windowsRoot };
+}
+
+/**
+ * drvfs keeps the casing a path was typed with, while Windows reports the
+ * on-disk names. Read those names rather than folding case, which would join
+ * distinct entries of a case-sensitive directory.
+ */
+async function onDiskNames(
+  mountPoint: string,
+  parts: readonly string[],
+): Promise<string[] | undefined> {
+  const names: string[] = [];
+  let current = mountPoint;
+  for (const part of parts) {
+    let entries: string[];
+    try {
+      entries = await NodeFSP.readdir(current);
+    } catch {
+      return undefined;
+    }
+    const folded = part.toUpperCase();
+    const [name, ...others] = entries.includes(part)
+      ? [part]
+      : entries.filter((entry) => entry.toUpperCase() === folded);
+    if (name === undefined || others.length > 0) return undefined;
+    names.push(name);
+    current = NodePath.posix.join(current, name);
+  }
+  return names;
+}
+
+export function physicalSourceIdOf(scope: string, windowsPath: string): string {
+  return NodeCrypto.createHash("sha256")
+    .update(`${scope}\0${windowsPath}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * Identifies a Windows directory the same way from the Windows server and from
+ * a WSL server reading it through drvfs. Directories that are not Windows
+ * backed, and servers the desktop app did not start, get none.
+ */
+export async function readPhysicalSourceId(
+  dir: string,
+  scope: string | undefined,
+  platform: NodeJS.Platform,
+  mountInfoPath = "/proc/self/mountinfo",
+): Promise<string | undefined> {
+  if (scope === undefined || scope.length === 0) return undefined;
+  try {
+    if (platform === "win32") {
+      // The native realpath reports on-disk casing; the JS one keeps the input's.
+      return physicalSourceIdOf(scope, normalizeWindowsPath(await NodeFSP.realpath(dir)));
+    }
+    if (platform !== "linux") return undefined;
+    const mount = windowsMountFor(await NodeFSP.readFile(mountInfoPath, "utf8"), dir);
+    if (mount === undefined) return undefined;
+    const names = await onDiskNames(
+      mount.mountPoint,
+      dir.slice(mount.mountPoint.length).split("/").filter(Boolean),
+    );
+    return names === undefined
+      ? undefined
+      : physicalSourceIdOf(scope, [mount.windowsRoot, ...names].join("\\"));
+  } catch {
+    return undefined;
   }
 }
 
@@ -173,28 +308,70 @@ async function guardMatches(
   }
 }
 
-/**
- * Streams one transcript and returns the usage records it contains, or `null`
- * when the file could not be read.
- *
- * The distinction matters to the caller's cache: a genuinely empty transcript
- * is a stable fact worth memoising, while a transient read failure memoised
- * under the same `(size, mtime)` key would silently drop that file's usage
- * until the file next changes.
- *
- * With `resumeFrom`, parsing continues from that position when its guard bytes
- * still match, so only appended lines are read; otherwise the whole file is
- * re-parsed from the start and `resumed` reports `false`.
- *
- * Codex carries the active model on `turn_context` lines that hold no usage of
- * their own, so those still have to pass through the reducer to keep model
- * attribution correct.
- */
-export async function readTranscriptRecords(
+/** Plain files reuse one buffer, so a chunk is only valid until the next one is requested. */
+async function* readChunks(
+  handle: NodeFSP.FileHandle,
+  start: number,
+  compressed: boolean,
+): AsyncGenerator<Buffer> {
+  if (compressed) {
+    // Compressed snapshots cache a full parse; decoded byte offsets cannot
+    // resume the compressed input.
+    yield* handle
+      .createReadStream({ start, autoClose: true, highWaterMark: READ_CHUNK_BYTES })
+      .compose(NodeZlib.createZstdDecompress());
+    return;
+  }
+  const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  for (let position = start; ;) {
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+    if (bytesRead === 0) return;
+    position += bytesRead;
+    yield buffer.subarray(0, bytesRead);
+  }
+}
+
+// Match ASCII markers as raw bytes: UTF-8 cannot false-match them mid-sequence, and no line string is allocated.
+function transcriptLineGate(markers: readonly [string, ...string[]]) {
+  const needles = markers.map((marker) => Buffer.from(marker));
+  return (line: Buffer) => needles.some((needle) => line.includes(needle));
+}
+
+interface CompiledFormatHelpers<State = unknown> {
+  readonly decodeState: ((input: unknown) => Option.Option<State>) | undefined;
+  readonly encodeState: ((input: State) => unknown) | undefined;
+  readonly mightCarryUsage: (line: Buffer) => boolean;
+  readonly selectPath: (path: ReadonlyArray<string | number | null>) => boolean;
+}
+
+const formatHelpersCache = new WeakMap<object, CompiledFormatHelpers<never>>();
+
+function formatHelpersFor<State>(
+  format: TranscriptUsageFormat<State>,
+): CompiledFormatHelpers<State> {
+  const cached = formatHelpersCache.get(format) as CompiledFormatHelpers<State> | undefined;
+  if (cached !== undefined) return cached;
+  const codec = format.state;
+  const encodeState = codec === undefined ? undefined : Schema.encodeSync(codec.schema);
+  const created: CompiledFormatHelpers<State> = {
+    decodeState: codec === undefined ? undefined : Schema.decodeUnknownOption(codec.schema),
+    encodeState: encodeState === undefined ? undefined : (value) => encodeState(value),
+    mightCarryUsage: transcriptLineGate(format.usageMarkers),
+    selectPath: selectUsageFields(format.selectFields),
+  };
+  formatHelpersCache.set(format, created as unknown as CompiledFormatHelpers<never>);
+  return created;
+}
+
+/** Returns null on read failure; caching it as empty would hide usage until size/mtime changes. */
+export async function readTranscriptRecords<State>(
   filePath: string,
-  provider: UsageProviderKind,
+  format: TranscriptUsageFormat<State>,
   resumeFrom?: TranscriptParsePosition,
+  options?: { readonly streamingThresholdBytes?: number },
 ): Promise<TranscriptParseResult | null> {
+  const streamingThresholdBytes = options?.streamingThresholdBytes ?? STREAMING_THRESHOLD_BYTES;
+  const compressed = filePath.endsWith(".jsonl.zst");
   let handle: NodeFSP.FileHandle;
   try {
     handle = await NodeFSP.open(filePath, "r");
@@ -203,41 +380,29 @@ export async function readTranscriptRecords(
   }
 
   try {
-    let codexState = initialCodexScanState();
+    const codec = format.state;
+    const { decodeState, encodeState, mightCarryUsage, selectPath } = formatHelpersFor(format);
+    let state = codec === undefined ? (undefined as State) : codec.initial();
+    const stats = await handle.stat({ bigint: true });
+    const fileId = `${stats.dev}:${stats.ino}`;
     let resumed = false;
     let start = 0;
+    const savedState =
+      resumeFrom === undefined || decodeState === undefined || resumeFrom.state === null
+        ? Option.none()
+        : (decodeState(resumeFrom.state) as Option.Option<State>);
     if (
+      !compressed &&
       resumeFrom !== undefined &&
+      resumeFrom.fileId === fileId &&
       resumeFrom.resumeOffset > 0 &&
-      (provider !== "codex" || resumeFrom.codexState !== null) &&
+      (codec === undefined || Option.isSome(savedState)) &&
       (await guardMatches(handle, resumeFrom))
     ) {
-      if (resumeFrom.codexState !== null) codexState = { ...resumeFrom.codexState };
+      if (Option.isSome(savedState)) state = savedState.value;
       start = resumeFrom.resumeOffset;
       resumed = true;
     }
-
-    const parseLine = (line: string, state: CodexScanState, out: UsageRecord[]): void => {
-      if (provider === "codex") {
-        if (
-          !mightCarryUsage(line, provider) &&
-          !line.includes('"turn_context"') &&
-          !line.includes('"session_meta"')
-        ) {
-          return;
-        }
-        const record = parseCodexLine(line, state);
-        if (record !== null) out.push(record);
-        return;
-      }
-      if (!mightCarryUsage(line, provider)) return;
-      if (provider === "grok") {
-        for (const grokRecord of parseGrokLine(line)) out.push(grokRecord);
-        return;
-      }
-      const record = parseClaudeLine(line);
-      if (record !== null) out.push(record);
-    };
 
     const toLineString = (lineBuffer: Buffer): string => {
       const content =
@@ -247,46 +412,81 @@ export async function readTranscriptRecords(
       return content.toString("utf8");
     };
 
+    const parseLine = (lineBuffer: Buffer, lineState: State, out: UsageRecord[]): void => {
+      if (!mightCarryUsage(lineBuffer)) return;
+      for (const record of format.parseLine(toLineString(lineBuffer), lineState)) out.push(record);
+    };
+
     const records: UsageRecord[] = [];
-    // Buffer-level line splitting rather than `readline`, because resuming
-    // needs byte-exact offsets and decoded strings cannot provide them.
-    // Newline-free chunks are collected rather than concatenated as they
-    // arrive, so a single huge line costs one copy instead of one per chunk.
     let resumeOffset = start;
+    let scanOffset = start;
     let pendingChunks: Buffer[] = [];
-    const stream = handle.createReadStream({
-      start,
-      autoClose: false,
-    }) as AsyncIterable<Buffer>;
-    for await (const chunk of stream) {
-      if (!chunk.includes(NEWLINE)) {
-        pendingChunks.push(chunk);
-        continue;
+    let pendingBytes = 0;
+    let streaming: ReturnType<typeof createTranscriptJsonReader> | undefined;
+    let decoder: NodeStringDecoder.StringDecoder | undefined;
+
+    const append = (segment: Buffer) => {
+      if (!streaming && pendingBytes + segment.length <= streamingThresholdBytes) {
+        // Copy: the next read overwrites the chunk this segment points into.
+        if (segment.length > 0) pendingChunks.push(Buffer.from(segment));
+        pendingBytes += segment.length;
+        return;
       }
-      const buffer: Buffer =
-        pendingChunks.length === 0 ? chunk : Buffer.concat([...pendingChunks, chunk]);
+      if (!streaming) {
+        // Usage has no import-history budget; retain selected fields regardless of surrounding tool payload size.
+        streaming = createTranscriptJsonReader(() => {}, selectPath, { maxDepth: Infinity });
+        decoder = new NodeStringDecoder.StringDecoder("utf8");
+        for (const pending of pendingChunks) streaming.write(decoder.write(pending));
+        pendingChunks = [];
+        pendingBytes = 0;
+      }
+      streaming.write(decoder!.write(segment));
+    };
+    const finish = (lineState: State, out: UsageRecord[]) => {
+      if (streaming) {
+        streaming.write(decoder!.end());
+        const projected = streaming.finish();
+        for (const record of format.parseProjected(projected, lineState)) out.push(record);
+      } else if (pendingBytes > 0) {
+        const line =
+          pendingChunks.length === 1
+            ? pendingChunks[0]!
+            : Buffer.concat(pendingChunks, pendingBytes);
+        parseLine(line, lineState, out);
+      }
       pendingChunks = [];
+      pendingBytes = 0;
+      streaming = undefined;
+      decoder = undefined;
+    };
+    for await (const chunk of readChunks(handle, start, compressed)) {
       let lineStart = 0;
-      for (;;) {
-        const newlineIndex = buffer.indexOf(NEWLINE, lineStart);
-        if (newlineIndex === -1) break;
-        parseLine(toLineString(buffer.subarray(lineStart, newlineIndex)), codexState, records);
+      while (lineStart < chunk.length) {
+        const newlineIndex = chunk.indexOf(NEWLINE, lineStart);
+        if (newlineIndex === -1) {
+          append(chunk.subarray(lineStart));
+          break;
+        }
+        if (!streaming && pendingBytes === 0) {
+          parseLine(chunk.subarray(lineStart, newlineIndex), state, records);
+        } else {
+          append(chunk.subarray(lineStart, newlineIndex));
+          finish(state, records);
+        }
         lineStart = newlineIndex + 1;
+        resumeOffset = scanOffset + lineStart;
       }
-      resumeOffset += lineStart;
-      if (lineStart < buffer.length) pendingChunks.push(buffer.subarray(lineStart));
+      scanOffset += chunk.length;
     }
 
-    // A trailing segment without its newline is parsed for this result but not
-    // consumed: a writer may still be appending to it, and counting a half
-    // record now and its full form later would double count.
+    // Parse unfinished tails against copied state so the next scan can replay from resumeOffset.
+    const encodedState = encodeState === undefined ? null : encodeState(state);
     const tailRecords: UsageRecord[] = [];
-    if (pendingChunks.length > 0) {
-      const pending = pendingChunks.length === 1 ? pendingChunks[0]! : Buffer.concat(pendingChunks);
-      if (pending.length > 0) parseLine(toLineString(pending), { ...codexState }, tailRecords);
-    }
+    const tailState =
+      decodeState === undefined ? state : (Option.getOrThrow(decodeState(encodedState)) as State);
+    finish(tailState, tailRecords);
 
-    const guardLength = Math.min(GUARD_LENGTH, resumeOffset);
+    const guardLength = compressed ? 0 : Math.min(GUARD_LENGTH, resumeOffset);
     let guardHash = 0;
     if (guardLength > 0) {
       const window = Buffer.alloc(guardLength);
@@ -297,11 +497,13 @@ export async function readTranscriptRecords(
     return {
       records,
       tailRecords,
+      malformedRecords: format.readMalformedRecords?.(tailState) ?? [],
       position: {
-        resumeOffset,
+        fileId,
+        resumeOffset: compressed ? 0 : resumeOffset,
         guardLength,
         guardHash,
-        codexState: provider === "codex" ? codexState : null,
+        state: encodedState,
       },
       resumed,
     };

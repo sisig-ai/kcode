@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "kcodevoice"],
+  "apple": {
+    "moduleName": "KCodeVoice"
+  },
+  "android": {
+    "namespace": ["app", "kcodevoice"],
+    "cxxLibName": "KCodeVoice"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

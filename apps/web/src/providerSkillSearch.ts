@@ -1,7 +1,7 @@
+import { formatProviderSkillDisplayName } from "@kcode/shared/inlineSkills";
 import type { ServerProviderSkill } from "@kcode/contracts";
 import {
   dedupeProviderSkillsByName,
-  formatProviderSkillDisplayName,
   isProviderSkillUserInvocable,
 } from "@kcode/client-runtime/providerSkills";
 import {

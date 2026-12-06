@@ -1,7 +1,18 @@
 package expo.modules.kcodereviewdiff
 
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+
+private val REVIEW_DIFF_EVENTS = arrayOf(
+  "onDebug",
+  "onVisibleFileChange",
+  "onToggleFile",
+  "onToggleViewedFile",
+  "onPressLine",
+  "onToggleComment",
+  "onPressNotice",
+)
 
 class KCodeReviewDiffModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -38,21 +49,22 @@ class KCodeReviewDiffModule : Module() {
       Prop("rowHeight") { view: KCodeReviewDiffView, rowHeight: Double ->
         view.setRowHeight(rowHeight.toFloat())
       }
-      Prop("contentWidth") { view: KCodeReviewDiffView, contentWidth: Double ->
-        view.setContentWidth(contentWidth.toFloat())
+      // Accept the shared prop while deriving Android's scroll range from the drawn text.
+      Prop("contentWidth") { _: KCodeReviewDiffView, _: Double -> }
+      Prop("contentInsetBottom") { view: KCodeReviewDiffView, value: Double ->
+        view.setContentInsetBottom(value.toFloat())
+      }
+      Prop("scrollEnabled") { view: KCodeReviewDiffView, enabled: Boolean ->
+        view.setScrollEnabled(enabled)
       }
       Prop("initialRowIndex") { view: KCodeReviewDiffView, initialRowIndex: Double ->
         view.setInitialRowIndex(initialRowIndex)
       }
+      Prop("initialFileId") { view: KCodeReviewDiffView, fileId: String ->
+        view.setInitialFileId(fileId)
+      }
 
-      Events(
-        "onDebug",
-        "onVisibleFileChange",
-        "onToggleFile",
-        "onToggleViewedFile",
-        "onPressLine",
-        "onToggleComment",
-      )
+      Events(REVIEW_DIFF_EVENTS)
 
       AsyncFunction("scrollToFile") { view: KCodeReviewDiffView, fileId: String, animated: Boolean ->
         view.scrollToFile(fileId, animated)
@@ -60,14 +72,19 @@ class KCodeReviewDiffModule : Module() {
       AsyncFunction("scrollToTop") { view: KCodeReviewDiffView, animated: Boolean ->
         view.scrollToTop(animated)
       }
-      AsyncFunction("setRowsJson") { view: KCodeReviewDiffView, rowsJson: String ->
+      AsyncFunction("setRowsJson") { view: KCodeReviewDiffView, rowsJson: String, resetKey: String ->
+        view.setContentResetKey(resetKey)
         view.setRowsJson(rowsJson)
       }
       AsyncFunction("setTokensJson") { view: KCodeReviewDiffView, tokensJson: String ->
         view.setTokensJson(tokensJson)
       }
-      AsyncFunction("setTokensPatchJson") { view: KCodeReviewDiffView, tokensPatchJson: String ->
-        view.setTokensPatchJson(tokensPatchJson)
+      AsyncFunction("setTokensPatchJson") {
+          view: KCodeReviewDiffView,
+          tokensPatchJson: String,
+          promise: Promise
+        ->
+        view.setTokensPatchJson(tokensPatchJson) { accepted -> promise.resolve(accepted) }
       }
 
       OnViewDestroys { view: KCodeReviewDiffView ->

@@ -1,7 +1,7 @@
 # Security policy
 
 Report security vulnerabilities affecting KCode or KCode Tools-operated infrastructure to
-[security@ping.gg](mailto:security@ping.gg). Please do not disclose them publicly until we have had
+[security@kcode.local](mailto:security@kcode.local). Please do not disclose them publicly until we have had
 a reasonable opportunity to investigate and remediate them.
 
 See the [full security policy](https://kcode.local/security-policy) for reporting details, scope,

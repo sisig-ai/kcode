@@ -1,10 +1,11 @@
 import { UserButton, useAuth } from "@clerk/react";
-import { LogInIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
+import { T, useMessages } from "gt-react";
+import { LogInIcon, RotateCwIcon } from "lucide-react";
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
-import { KCodeConnectUserProfilePage } from "./KCodeConnectUserProfilePage";
+import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
+import { KCODE_CONNECT_ACCOUNT_PAGES } from "./KCodeConnectAccountPages";
 import { useKCodeConnectAuthPrompt } from "./useKCodeConnectAuthPrompt";
 
 export function KCodeConnectSidebarSignIn() {
@@ -21,6 +22,7 @@ export function KCodeConnectSidebarAvatar() {
 
 function ConfiguredKCodeConnectSidebarAvatar() {
   const { isLoaded, isSignedIn } = useAuth();
+  const m = useMessages();
 
   if (!isLoaded || !isSignedIn) return null;
 
@@ -29,45 +31,56 @@ function ConfiguredKCodeConnectSidebarAvatar() {
       appearance={{
         elements: {
           avatarBox: "size-7",
-          userButtonTrigger: "rounded-lg p-1 hover:bg-sidebar-row-hover",
+          // Clerk's unlayered trigger reset (padding, radius, background) beats layered utilities.
+          userButtonTrigger: "mb-1! rounded-lg! p-1! hover:bg-sidebar-row-hover!",
         },
       }}
     >
-      <UserButton.UserProfilePage
-        label="Mobile clients"
-        labelIcon={<SmartphoneIcon className="size-4" />}
-        url="mobile-clients"
-      >
-        <MobileClientsUserProfilePage />
-      </UserButton.UserProfilePage>
-      <UserButton.UserProfilePage
-        label="KCode Connect"
-        labelIcon={<ServerIcon className="size-4" />}
-        url="kcode-connect"
-      >
-        <KCodeConnectUserProfilePage />
-      </UserButton.UserProfilePage>
+      {KCODE_CONNECT_ACCOUNT_PAGES.map((page) => (
+        <UserButton.UserProfilePage
+          key={page.url}
+          label={m(page.label)}
+          labelIcon={page.icon}
+          url={page.url}
+        >
+          {page.content}
+        </UserButton.UserProfilePage>
+      ))}
     </UserButton>
   );
 }
 
 function ConfiguredKCodeConnectSidebarSignIn() {
   const { isLoaded, isSignedIn } = useAuth();
-  const { authPrompt, openAuthPrompt } = useKCodeConnectAuthPrompt();
+  const loadFailed = useClerkLoadFailed();
+  const { openAuthPrompt } = useKCodeConnectAuthPrompt();
 
-  if (!isLoaded || isSignedIn) return null;
-
-  return (
-    <>
+  if (loadFailed) {
+    return (
       <SidebarMenu>
         <SidebarMenuItem>
-          <SidebarMenuButton onClick={openAuthPrompt}>
-            <LogInIcon />
-            <span>Sign in to KCode Connect</span>
+          <SidebarMenuButton onClick={retryClerkLoad}>
+            <RotateCwIcon />
+            <span>
+              <T>Retry KCode Connect</T>
+            </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
-      {authPrompt}
-    </>
+    );
+  }
+  if (!isLoaded || isSignedIn) return null;
+
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton onClick={openAuthPrompt}>
+          <LogInIcon />
+          <span>
+            <T>Sign in to KCode Connect</T>
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
   );
 }

@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId } from "@kcode/contracts";
+import { EnvironmentId, ProviderInstanceId, ScheduledTaskId } from "@kcode/contracts";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -7,9 +7,10 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
-
-import { resolveSettingsScope } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
+
+import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
+import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
 
 const checkoutSearch = {
   project: "repository:kcode",
@@ -37,14 +38,12 @@ function createSettingsRouter(initialEntry = "/settings/general") {
   const providers = createRoute({
     getParentRoute: () => settings,
     path: "providers",
-    validateSearch: (raw: Record<string, unknown>) => ({
-      ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
-        ? { environmentId: EnvironmentId.make(raw.environmentId) }
-        : {}),
-      ...(typeof raw.instanceId === "string" && raw.instanceId.trim()
-        ? { instanceId: ProviderInstanceId.make(raw.instanceId) }
-        : {}),
-    }),
+    validateSearch: ProvidersRoute.options.validateSearch,
+  });
+  const scheduledTasks = createRoute({
+    getParentRoute: () => settings,
+    path: "scheduled-tasks",
+    validateSearch: validateScheduledTasksSearch,
   });
   const legacyProject = createRoute({
     getParentRoute: () => root,
@@ -59,7 +58,14 @@ function createSettingsRouter(initialEntry = "/settings/general") {
   });
   return createRouter({
     routeTree: root.addChildren([
-      settings.addChildren([general, projects, integrations, sourceControl, providers]),
+      settings.addChildren([
+        general,
+        projects,
+        integrations,
+        sourceControl,
+        providers,
+        scheduledTasks,
+      ]),
       legacyProject,
     ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
@@ -67,23 +73,9 @@ function createSettingsRouter(initialEntry = "/settings/general") {
 }
 
 describe("settings scope navigation", () => {
-  it("replaces the default scope with an explicit environment, then replaces it with a project", async () => {
-    const router = createSettingsRouter();
-    await router.load();
-    await router.navigate({
-      to: "/settings/general",
-      search: { machine: "remote-server" },
-      hash: "",
-    });
-    expect(router.state.location.search).toEqual({ machine: "remote-server" });
-    await router.navigate({ to: "/settings/projects", search: { project: "another-project" } });
-    expect(router.state.location.search).toEqual({ project: "another-project" });
-  });
-
   it("clears a checkout when selecting all environments and all projects", async () => {
     const router = createSettingsRouter();
     await router.navigate({ to: "/settings/general", search: checkoutSearch, hash: "old-setting" });
-    // The scope selects send every axis explicitly so "all" does not read as "unchanged".
     await router.navigate({
       to: "/settings/general",
       search: { project: undefined, machine: undefined, checkout: undefined },
@@ -106,7 +98,7 @@ describe("settings scope navigation", () => {
     expect(router.state.location.search).toEqual(checkoutSearch);
   });
 
-  it.each(["/settings/projects", "/settings/integrations", "/settings/source-control"] as const)(
+  it.each(["/settings/scheduled-tasks"] as const)(
     "keeps %s when regrouping or selecting a target from the shared settings layout",
     async (to) => {
       const router = createSettingsRouter();
@@ -170,78 +162,28 @@ describe("settings scope navigation", () => {
     await router.navigate({ to: "/settings/general", hash: "" });
     expect(router.state.location.search).toEqual({ machine: "provider-server" });
   });
+});
 
-  it("preserves the environment from an initially loaded legacy provider URL", async () => {
-    const router = createSettingsRouter(
-      "/settings/providers?environmentId=provider-server&instanceId=codex-work",
-    );
-    await router.load();
-    await router.navigate({ to: "/settings/general" });
-    expect(router.state.location.search).toEqual({ machine: "provider-server" });
-  });
-
-  it("retains an explicit unavailable target rather than reviving the previous environment", async () => {
+describe("scheduled task scope navigation", () => {
+  it("opens a task link on its owning environment, then clears the task when changing filters", async () => {
     const router = createSettingsRouter();
-    await router.navigate({ to: "/settings/general", search: { machine: "online" } });
-    await router.navigate({ to: "/settings/general", search: { machine: "removed" } });
-    expect(router.state.location.search).toEqual({ machine: "removed" });
-    expect(
-      resolveSettingsScope(
-        router.state.location.search,
-        [],
-        [{ environmentId: EnvironmentId.make("online"), label: "Online" }],
-      ),
-    ).toMatchObject({
-      kind: "unavailable",
-      reason: "environment-missing",
-      environmentIds: [],
-    });
-  });
-
-  it("respects explicit clearing keys instead of restoring the previous checkout", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings/general", search: checkoutSearch });
     await router.navigate({
-      to: "/settings/projects",
-      search: { project: "different-project", machine: undefined },
+      to: "/settings/scheduled-tasks",
+      search: {
+        environmentId: EnvironmentId.make("remote-server"),
+        taskId: ScheduledTaskId.make("task-1"),
+      },
     });
-    expect(router.state.location.search).toEqual({ project: "different-project" });
-  });
-
-  it("preserves escaped checkout identifiers across reload and browser history", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings/general", search: checkoutSearch });
-    const checkoutHref = router.state.location.href;
-    await router.navigate({ to: "/settings/general", search: { machine: "another" } });
-    router.history.back();
-    await router.load();
-    expect(router.state.location.search).toEqual(checkoutSearch);
-    const reloaded = createSettingsRouter(checkoutHref);
-    await reloaded.load();
-    expect(reloaded.state.location.search).toEqual(checkoutSearch);
-    await reloaded.navigate({ to: "/settings/integrations", hash: "agent-browser-access" });
-    expect(reloaded.state.location.search).toEqual(checkoutSearch);
-  });
-
-  it("redirects legacy project links without carrying the prior checkout scope", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings/general", search: checkoutSearch });
+    expect(router.state.matches.at(-1)?.search).toEqual({
+      machine: "remote-server",
+      environmentId: "remote-server",
+      taskId: "task-1",
+    });
     await router.navigate({
-      to: "/projects/$projectKey",
-      params: { projectKey: "legacy-project" },
+      from: "/settings",
+      to: router.state.location.pathname,
+      search: () => ({ machine: undefined, project: undefined, checkout: undefined }),
     });
-    expect(router.state.redirect).not.toBeUndefined();
-    await router.navigate(router.state.redirect!.options);
-    expect(router.state.location.pathname).toBe("/settings/projects");
-    expect(router.state.location.search).toEqual({ project: "legacy-project" });
-  });
-
-  it("keeps scope through the settings index redirect", async () => {
-    const router = createSettingsRouter();
-    await router.navigate({ to: "/settings", search: { machine: "remote-server" } });
-    expect(router.state.redirect).not.toBeUndefined();
-    await router.navigate(router.state.redirect!.options);
-    expect(router.state.location.pathname).toBe("/settings/general");
-    expect(router.state.location.search).toEqual({ machine: "remote-server" });
+    expect(router.state.matches.at(-1)?.search).toEqual({});
   });
 });

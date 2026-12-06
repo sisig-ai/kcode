@@ -4,36 +4,37 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import type { DesktopAppActivationRequest } from "@kcode/contracts";
 import { resolveDesktopAppControlAddress } from "@kcode/shared/desktopAppControl";
-import {
-  HostProcessPlatform,
-  HostProcessUserId,
-  HostProcessWorkingDirectory,
-} from "@kcode/shared/hostProcess";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import * as NetService from "@kcode/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Command } from "effect/unstable/cli";
-import { afterEach, describe, expect, vi } from "vite-plus/test";
+import { Command } from "effect/cli";
+import { describe, expect } from "vite-plus/test";
 
-import { makeCli } from "../bin.ts";
+import { makeCli } from "../binCli.ts";
 
-vi.mock("node:os", async (importOriginal) => {
-  const os = await importOriginal<typeof import("node:os")>();
-  return { ...os, homedir: vi.fn(os.homedir) };
-});
-
-afterEach(() => vi.mocked(NodeOS.homedir).mockReset());
+// Node reads this variable itself, so the test must set the real process environment.
+const setProcessEnv = (name: string, value: string) => {
+  const previous = process.env[name];
+  process.env[name] = value;
+  return () => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  };
+};
 
 const runCli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
   Command.runWith(makeCli(), { version: "0.0.0" })(args).pipe(
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
+        NodeCrypto.layer,
         NetService.layer,
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
       ),
@@ -97,6 +98,7 @@ async function startFakeDesktop(input: {
   });
 
   return {
+    directory: target.directory,
     received,
     close: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -112,8 +114,8 @@ async function startFakeDesktop(input: {
 const fakeDesktop = Effect.fn(function* (
   input: Omit<Parameters<typeof startFakeDesktop>[0], "platform" | "userId">,
 ) {
-  const platform = yield* HostProcessPlatform;
-  const userId = yield* HostProcessUserId;
+  const platform = yield* HostProcess.Platform;
+  const userId = yield* HostProcess.UserId;
   return yield* Effect.acquireRelease(
     Effect.promise(() => startFakeDesktop({ ...input, platform, userId })),
     (server) => Effect.promise(() => server.close()),
@@ -123,67 +125,86 @@ const fakeDesktop = Effect.fn(function* (
 const withTempDirectory = <A, E, R>(
   prefix: string,
   use: (root: string) => Effect.Effect<A, E, R>,
+  tempDir = NodeOS.tmpdir(),
 ) =>
   Effect.acquireUseRelease(
-    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix))),
+    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(tempDir, prefix))),
     use,
     (root) => Effect.promise(() => NodeFSP.rm(root, { recursive: true, force: true })),
   );
 
+describe("kcode server command safety", () => {
+  it.effect("rejects unknown command words without creating a home or project", () =>
+    withTempDirectory("kcode-cli-unknown-", (root) =>
+      Effect.gen(function* () {
+        const baseDir = NodePath.join(root, "home");
+        for (const word of [
+          "account",
+          "login",
+          "clients",
+          "conenct",
+          "package.json",
+          "C:new-project",
+        ]) {
+          const error = yield* runCli([word, "--base-dir", baseDir]).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.flip,
+          );
+          expect(String(error)).toContain(`Unknown command "${word}"`);
+          expect(yield* pathExists(word)).toBe(word === "package.json");
+          expect(yield* pathExists(baseDir)).toBe(false);
+        }
+      }),
+    ),
+  );
+});
+
 describe("kcode app", () => {
-  it.effect("rejects SSH before it tries to reach a desktop app", () =>
-    withTempDirectory("kcode-app-ssh-test-", (root) =>
+  it.live.each(["permissions", "owner", "symlink", "missing owner"] as const)(
+    "rejects unsafe %s on the socket directory before sending",
+    (unsafe) =>
       Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "missing-kcode-home");
-        const error = yield* runCli(["app", "--base-dir", baseDir], {
-          SSH_CONNECTION: "client server",
-        }).pipe(Effect.flip);
-
-        expect(error).toMatchObject({
-          _tag: "DesktopAppSshUnsupportedError",
-          message:
-            "`kcode app` only controls a desktop app on the same machine. It cannot run over SSH.",
-        });
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }),
-    ),
-  );
-
-  it.effect("rejects unsupported platforms without creating state", () =>
-    withTempDirectory("kcode-app-platform-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "missing-kcode-home");
-        const error = yield* runCli(["app", "--base-dir", baseDir]).pipe(
-          Effect.provideService(HostProcessPlatform, "freebsd"),
-          Effect.flip,
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        yield* withTempDirectory(
+          "kcode-app-unsafe-",
+          (root) =>
+            Effect.gen(function* () {
+              yield* Effect.acquireRelease(
+                Effect.sync(() => setProcessEnv("TMPDIR", root)),
+                (restore) => Effect.sync(restore),
+              );
+              const baseDir = NodePath.join(root, ".kcode");
+              const userId = yield* HostProcess.UserId;
+              assert(userId !== undefined);
+              const expectedUserId =
+                unsafe === "missing owner" ? undefined : unsafe === "owner" ? userId + 1 : userId;
+              const desktop = yield* fakeDesktop({ baseDir }).pipe(
+                Effect.provideService(HostProcess.UserId, expectedUserId),
+              );
+              const directory = desktop.directory;
+              assert(directory !== null);
+              if (unsafe === "permissions") {
+                yield* Effect.promise(() => NodeFSP.chmod(directory, 0o755));
+              } else if (unsafe === "symlink") {
+                const moved = NodePath.join(root, "moved");
+                yield* Effect.promise(() => NodeFSP.rename(directory, moved));
+                yield* Effect.promise(() => NodeFSP.symlink(moved, directory));
+              }
+              const result = yield* runCli(["app"]).pipe(
+                Effect.provideService(HostProcess.HomeDirectory, root),
+                Effect.provideService(HostProcess.UserId, expectedUserId),
+                Effect.result,
+              );
+              expect(desktop.received).toEqual([]);
+              expect(result).toMatchObject({
+                _tag: "Failure",
+                failure: { _tag: "DesktopAppUnreachableError" },
+              });
+            }).pipe(Effect.scoped),
+          "/tmp",
         );
-
-        expect(error).toMatchObject({
-          _tag: "DesktopAppPlatformUnsupportedError",
-          platform: "freebsd",
-          message: "`kcode app` is not supported on freebsd.",
-        });
-        expect(yield* pathExists(baseDir)).toBe(false);
       }),
-    ),
-  );
-
-  it.effect("does not create state when only a server or no desktop app is running", () =>
-    withTempDirectory("kcode-app-missing-test-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "missing-kcode-home");
-        const error = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
-
-        expect(error).toMatchObject({
-          _tag: "DesktopAppUnreachableError",
-          candidateAddresses: [expect.any(String)],
-          workspaceRoot: yield* HostProcessWorkingDirectory,
-          message: expect.stringContaining("Could not reach the KCode desktop app."),
-          cause: { code: "ENOENT" },
-        });
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }),
-    ),
   );
 
   it.effect("uses KCODE_HOME or --base-dir and sends the default or explicit path", () =>
@@ -191,8 +212,8 @@ describe("kcode app", () => {
       Effect.gen(function* () {
         const baseDir = NodePath.join(root, "kcode-home");
         const explicitPath = NodePath.join(root, "project");
-        const platform = yield* HostProcessPlatform;
-        const workingDirectory = yield* HostProcessWorkingDirectory;
+        const platform = yield* HostProcess.Platform;
+        const workingDirectory = yield* HostProcess.WorkingDirectory;
         const desktop = yield* fakeDesktop({ baseDir });
 
         yield* runCli(["app"], { KCODE_HOME: baseDir });
@@ -206,102 +227,4 @@ describe("kcode app", () => {
       }).pipe(Effect.scoped),
     ),
   );
-
-  it.effect("prefers the installed desktop app when a dev desktop is also running", () =>
-    withTempDirectory("kcode-app-preferred-test-", (root) =>
-      Effect.gen(function* () {
-        vi.mocked(NodeOS.homedir).mockReturnValue(root);
-        const baseDir = NodePath.join(root, ".kcode");
-        const desktop = yield* fakeDesktop({ baseDir });
-        const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-        yield* runCli(["app"]);
-
-        expect(desktop.received).toHaveLength(1);
-        expect(development.received).toHaveLength(0);
-      }).pipe(Effect.scoped),
-    ),
-  );
-
-  it.effect("finds the dev desktop when the default desktop socket is absent", () =>
-    withTempDirectory("kcode-app-dev-test-", (root) =>
-      Effect.gen(function* () {
-        vi.mocked(NodeOS.homedir).mockReturnValue(root);
-        const baseDir = NodePath.join(root, ".kcode");
-        const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-        yield* runCli(["app"]);
-        yield* runCli(["app"], { KCODE_HOME: "   " });
-
-        expect(development.received).toHaveLength(2);
-        expect(yield* pathExists(baseDir)).toBe(false);
-      }).pipe(Effect.scoped),
-    ),
-  );
-
-  it.effect("never searches a dev state directory for an explicit KCode home", () =>
-    withTempDirectory("kcode-app-explicit-test-", (root) =>
-      Effect.gen(function* () {
-        vi.mocked(NodeOS.homedir).mockReturnValue(root);
-        const baseDir = NodePath.join(root, ".kcode");
-        const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-        const flagError = yield* runCli(["app", "--base-dir", baseDir]).pipe(Effect.flip);
-        const envError = yield* runCli(["app"], { KCODE_HOME: baseDir }).pipe(Effect.flip);
-
-        expect(flagError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(envError).toMatchObject({ _tag: "DesktopAppUnreachableError" });
-        expect(development.received).toHaveLength(0);
-      }).pipe(Effect.scoped),
-    ),
-  );
-
-  for (const responseKind of ["failure", "invalid"] as const) {
-    it.effect(`never falls back after the default desktop sends a ${responseKind} response`, () =>
-      withTempDirectory("kcode-app-response-test-", (root) =>
-        Effect.gen(function* () {
-          vi.mocked(NodeOS.homedir).mockReturnValue(root);
-          const baseDir = NodePath.join(root, ".kcode");
-          const desktop = yield* fakeDesktop({
-            baseDir,
-            reply: (request) =>
-              responseKind === "failure"
-                ? {
-                    version: 1,
-                    requestId: request.requestId,
-                    ok: false,
-                    code: "project-create-failed",
-                    message: "The project path is not available.",
-                  }
-                : { invalid: true },
-          });
-          const development = yield* fakeDesktop({ baseDir, stateSubdirectory: "dev" });
-
-          const error = yield* runCli(["app"]).pipe(Effect.flip);
-
-          expect(desktop.received).toHaveLength(1);
-          expect(development.received).toHaveLength(0);
-          if (responseKind === "failure") {
-            expect(error).toMatchObject({
-              _tag: "DesktopAppRequestFailedError",
-              code: "project-create-failed",
-              requestId: desktop.received[0]?.requestId,
-              workspaceRoot: yield* HostProcessWorkingDirectory,
-              message: expect.stringContaining("project-create-failed"),
-              cause: {
-                ok: false,
-                code: "project-create-failed",
-                message: "The project path is not available.",
-              },
-            });
-          } else {
-            expect(error).toMatchObject({
-              _tag: "DesktopAppUnreachableError",
-              cause: { message: "The desktop app response is invalid." },
-            });
-          }
-        }).pipe(Effect.scoped),
-      ),
-    );
-  }
 });

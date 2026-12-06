@@ -5,8 +5,3 @@ export const IOS_APP_STORE_URL =
 
 export const ANDROID_PLAY_STORE_URL =
   "https://play.google.com/store/apps/details?id=com.kcode.kcode";
-
-export const MARKETING_STATS = {
-  githubStars: "22k+",
-  users: "300,000",
-} as const;

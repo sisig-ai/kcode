@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - one sha256 over two strings; Effect.Crypto is async and the digest feeds a synchronous Output.map.
+import * as NodeCrypto from "node:crypto";
+
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -5,12 +8,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
-/** The relay outputs a client (web, desktop, mobile) needs at build time. */
 export interface RelayClientConfig {
-  /** Alchemy types this as optional for workers reachable at no URL; ours always has one. */
   readonly url: string | undefined;
+  readonly mobileTracingUrl: string;
+  readonly mobileTracingDataset: string;
+  readonly mobileTracingToken: Redacted.Redacted<string>;
+  readonly clientTracingUrl: string;
+  readonly clientTracingDataset: string;
+  readonly clientTracingToken: Redacted.Redacted<string>;
+  /** Alchemy hashes JSON inputs; Redacted hides token rotation, so hash the tokens without persisting secrets. */
+  readonly tokenDigest: string;
 }
 
 export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavailableError>()(
@@ -22,33 +32,32 @@ export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavail
   }
 }
 
-export const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string }) =>
+const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string }) =>
   ({
     KCODE_RELAY_URL: config.url,
+    KCODE_MOBILE_OTLP_TRACES_URL: config.mobileTracingUrl,
+    KCODE_MOBILE_OTLP_TRACES_DATASET: config.mobileTracingDataset,
+    KCODE_MOBILE_OTLP_TRACES_TOKEN: Redacted.value(config.mobileTracingToken),
+    KCODE_RELAY_CLIENT_OTLP_TRACES_URL: config.clientTracingUrl,
+    KCODE_RELAY_CLIENT_OTLP_TRACES_DATASET: config.clientTracingDataset,
+    KCODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: Redacted.value(config.clientTracingToken),
   }) as const;
 
 export class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSingleLineError>()(
   "EnvValueNotSingleLineError",
-  { name: Schema.String },
+  { key: Schema.String },
 ) {
   override get message(): string {
-    return `${this.name} contains a line break and cannot be written as one .env assignment.`;
+    return `${this.key} contains a line break and cannot be written as one .env assignment.`;
   }
 }
 
-/**
- * Replaces or appends each `NAME=value` assignment, leaving unrelated lines
- * alone. Every existing line for a name is dropped, not just the first: the
- * file is read with `parseEnv`, where the last duplicate wins, so a stale
- * second copy would override the value just written.
- */
+/** Remove every duplicate: parseEnv takes the last value, which could otherwise override the update. */
 export function reconcileEnvFile(
   contents: string,
   entries: Readonly<Record<string, string>>,
 ): string {
   const lines = contents === "" ? [] : contents.replace(/\n$/u, "").split("\n");
-  // The forms `parseEnv` treats as an assignment: leading whitespace, an
-  // optional `export`, and whitespace around `=`.
   const assignment = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/u;
   const pending = new Map(Object.entries(entries));
   const out: string[] = [];
@@ -60,17 +69,17 @@ export function reconcileEnvFile(
       out.push(line);
       continue;
     }
-    // A quoted value can span lines; skip to its closing quote so the
-    // continuation lines go with the assignment they belong to. With no
-    // closing quote in the file, parseEnv treats the opening line as the
-    // whole value, so nothing after it is consumed.
+    // Multiline assignments end at their closing quote; parseEnv consumes only the opening line if it is unclosed.
     const rawValue = match[2] ?? "";
     const quote = /^(['"`])/u.exec(rawValue)?.[1];
     if (quote !== undefined && !closesQuote(rawValue, quote)) {
-      const closing = lines.findIndex((candidate, at) => at > index && candidate.includes(quote));
-      if (closing !== -1) index = closing;
+      for (let closing = index + 1; closing < lines.length; closing += 1) {
+        if (lines[closing]!.includes(quote)) {
+          index = closing;
+          break;
+        }
+      }
     }
-    // The first occurrence keeps its position; later duplicates are dropped.
     const value = pending.get(name);
     if (value !== undefined) {
       out.push(`${name}=${value}`);
@@ -81,17 +90,12 @@ export function reconcileEnvFile(
   return out.length === 0 ? "" : `${out.join("\n")}\n`;
 }
 
-/** Whether a value that opens with `quote` also closes on the same line. */
 const closesQuote = (value: string, quote: string): boolean =>
   value.length > 1 && value.slice(1).includes(quote);
 
-/**
- * Writes the relay's client configuration into the repo-root `.env` so the
- * web, desktop, and mobile dev servers build against the stage just deployed.
- * An Action rather than post-deploy scripting: it takes the stack outputs as
- * input, so it runs only when one of them changed and is skipped on a no-op
- * deploy. Set `KCODE_RELAY_CLIENT_CONFIG_ENV` to write elsewhere (CI does).
- */
+export const tokenDigest = (tokens: ReadonlyArray<Redacted.Redacted<string>>): string =>
+  NodeCrypto.createHash("sha256").update(tokens.map(Redacted.value).join("\n")).digest("hex");
+
 export const PublishClientConfig = Alchemy.Action(
   "PublishClientConfig",
   Effect.gen(function* () {
@@ -104,10 +108,9 @@ export const PublishClientConfig = Alchemy.Action(
       const url = input.url;
       if (url === undefined) return yield* new RelayUrlUnavailableError();
       const entries = relayClientConfigEnv({ ...input, url });
-      // Provider responses are copied in verbatim; a line break in one would
-      // become an extra assignment.
+      // Reject line breaks in provider values to prevent injected assignments.
       for (const [name, value] of Object.entries(entries)) {
-        if (/[\r\n]/u.test(value)) return yield* new EnvValueNotSingleLineError({ name });
+        if (/[\r\n]/u.test(value)) return yield* new EnvValueNotSingleLineError({ key: name });
       }
       const existing = (yield* fs.exists(target)) ? yield* fs.readFileString(target) : "";
       yield* fs.writeFileString(target, reconcileEnvFile(existing, entries));

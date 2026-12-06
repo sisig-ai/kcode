@@ -11,9 +11,17 @@ class KCodeTerminalModule : Module() {
     // logs so a stale native binary is distinguishable from a broken key pipeline.
     Constants(
       "hardwareKeyRevision" to 2,
+      "outputRevision" to 1,
     )
 
     View(KCodeTerminalView::class) {
+      AsyncFunction("writeOutput") { view: KCodeTerminalView, data: String, reset: Boolean ->
+        view.writeOutput(data, reset)
+      }
+
+      // The Android input field already clears after every change.
+      AsyncFunction("resetInput") { _: KCodeTerminalView -> }
+
       Prop("terminalKey") { view: KCodeTerminalView, terminalKey: String ->
         view.terminalKey = terminalKey
       }
@@ -26,8 +34,16 @@ class KCodeTerminalModule : Module() {
         view.fontSize = fontSize.toFloat()
       }
 
+      Prop("fontFamily") { view: KCodeTerminalView, fontFamily: String ->
+        view.fontFamily = fontFamily
+      }
+
       Prop("focusRequest") { view: KCodeTerminalView, focusRequest: Double ->
         view.focusRequest = focusRequest
+      }
+
+      Prop("readOnly") { view: KCodeTerminalView, readOnly: Boolean ->
+        view.readOnly = readOnly
       }
 
       Prop("autoFocus") { view: KCodeTerminalView, autoFocus: Boolean ->
@@ -57,7 +73,15 @@ class KCodeTerminalModule : Module() {
       Prop("captureRequest") { view: KCodeTerminalView, request: Double ->
         view.captureRequest = request
       }
+
+      Prop("sharedGrid") { view: KCodeTerminalView, sharedGrid: List<Int> ->
+        view.sharedGrid = sharedGrid
+      }
       Events("onInput", "onResize", "onCapture")
+
+      OnViewDidUpdateProps { view: KCodeTerminalView ->
+        view.applyPendingBuffer()
+      }
 
       OnViewDestroys { view: KCodeTerminalView ->
         view.cleanup()

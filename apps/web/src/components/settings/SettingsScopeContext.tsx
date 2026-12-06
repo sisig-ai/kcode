@@ -1,92 +1,107 @@
-import { KCODE_PROJECT_FILE_NAME, type KCodeProjectFile } from "@kcode/contracts";
+import {
+  type EnvironmentId,
+  KCODE_PROJECT_FILE_NAME,
+  type KCodeProjectFile,
+} from "@kcode/contracts";
 import { parseKCodeProjectFile } from "@kcode/shared/kcodeProjectFile";
 import { useAtomValue } from "@effect/atom-react";
-import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/unstable/reactivity";
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useMessages } from "gt-react";
+import { createContext, type ReactNode, useContext } from "react";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
-import { resolveScopedSettingsTargets, selectScopedSettingsEnvironments } from "./scopedSettings";
+import {
+  applyPendingScopedWrites,
+  pendingScopedWritesAtom,
+  resolveScopedSettingsTargets,
+  selectScopedSettingsEnvironments,
+} from "./scopedSettings";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
 
-/**
- * Each member's decoded kcode.json, so file-backed settings show the file as a
- * layer in the inheritance chain. A member is only present once its read has
- * settled; the query atom caches per (environment, cwd).
- */
+type ProjectFileMember = readonly [
+  environmentId: EnvironmentId,
+  workspaceRoot: string,
+  physicalProjectKey: string,
+];
+
+const memberProjectFilesAtom = Atom.family((membersKey: string) => {
+  const members = JSON.parse(membersKey) as ReadonlyArray<ProjectFileMember>;
+  return Atom.make((get) => {
+    const files = new Map<string, KCodeProjectFile | null>();
+    for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
+      const result = get(
+        getProjectFileQueryAtom(environmentId, workspaceRoot, KCODE_PROJECT_FILE_NAME),
+      );
+      if (result.waiting) continue;
+      const data =
+        get(optimisticFileAtom(environmentId, workspaceRoot, KCODE_PROJECT_FILE_NAME))?.data ??
+        AsyncResult.getOrElse(result, () => null);
+      files.set(
+        physicalProjectKey,
+        data === null || data.exists === false || data.truncated
+          ? null
+          : parseKCodeProjectFile(data.contents),
+      );
+    }
+    return files;
+  }).pipe(Atom.withLabel(`web-settings-member-project-files:${membersKey}`));
+});
+
 function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
   const members = scope.kind === "project" || scope.kind === "checkout" ? scope.members : [];
   return useAtomValue(
-    useMemo(
-      () =>
-        Atom.make((get) => {
-          const files = new Map<string, KCodeProjectFile | null>();
-          for (const member of members) {
-            const result = get(
-              getProjectFileQueryAtom(
-                member.environmentId,
-                member.workspaceRoot,
-                KCODE_PROJECT_FILE_NAME,
-              ),
-            );
-            if (result.waiting) continue;
-            // A pending in-app save overlays the query, like useProjectFileQuery.
-            const data =
-              get(
-                optimisticFileAtom(
-                  member.environmentId,
-                  member.workspaceRoot,
-                  KCODE_PROJECT_FILE_NAME,
-                ),
-              )?.data ?? Option.getOrNull(AsyncResult.value(result));
-            files.set(
-              member.physicalProjectKey,
-              data === null || data.truncated ? null : parseKCodeProjectFile(data.contents),
-            );
-          }
-          return files;
-        }),
-      [members],
+    memberProjectFilesAtom(
+      JSON.stringify(
+        members.map((member): ProjectFileMember => [
+          member.environmentId,
+          member.workspaceRoot,
+          member.physicalProjectKey,
+        ]),
+      ),
     ),
   );
 }
 
-function useResolvedSettingsScope(search: SettingsScopeSearch) {
+function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
   const groups = useSettingsProjectGroups();
   const { environments: availableEnvironments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const scope = useMemo(
-    () => resolveSettingsScope(search, groups, availableEnvironments),
-    [availableEnvironments, groups, search],
-  );
+  const m = useMessages();
+  const search = singleEnvironment
+    ? selectSingleEnvironmentScope(
+        rawSearch,
+        resolveSettingsScope(rawSearch, groups, availableEnvironments, m),
+        availableEnvironments,
+        primaryEnvironmentId,
+      )
+    : rawSearch;
+  const scope = resolveSettingsScope(search, groups, availableEnvironments, m);
   const projectFiles = useMemberProjectFiles(scope);
-  return useMemo(() => {
-    const selected = selectScopedSettingsEnvironments(
-      scope,
-      availableEnvironments,
-      primaryEnvironmentId,
-    );
-    const targets = resolveScopedSettingsTargets(
-      scope,
-      selected.connectedEnvironments,
-      projectFiles,
-    );
-    // The representative target supplies display values; project scopes
-    // prefer the member on the primary environment, like environments do.
-    const target =
-      targets.find(
-        (candidate) => candidate.environmentId === selected.environment?.environmentId,
-      ) ??
-      targets[0] ??
-      null;
-    return { scope, groups, ...selected, targets, target };
-  }, [availableEnvironments, groups, primaryEnvironmentId, projectFiles, scope]);
+  const pendingWrites = useAtomValue(pendingScopedWritesAtom);
+  const selected = selectScopedSettingsEnvironments(
+    scope,
+    availableEnvironments,
+    primaryEnvironmentId,
+  );
+  const targets = resolveScopedSettingsTargets(
+    scope,
+    applyPendingScopedWrites(selected.connectedEnvironments, pendingWrites),
+    projectFiles,
+  );
+  const target =
+    targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??
+    targets[0] ??
+    null;
+  return { scope, groups, search, ...selected, targets, target };
 }
 
 const SettingsScopeContext = createContext<
   | (ReturnType<typeof useResolvedSettingsScope> & {
+      singleEnvironment: boolean;
+      deviceOnly: boolean;
       search: SettingsScopeSearch;
       selectScope: (next: SettingsScopeSearch) => void;
     })
@@ -97,16 +112,18 @@ export function SettingsScopeProvider({
   search,
   onChange,
   children,
+  singleEnvironment = false,
+  deviceOnly = false,
 }: {
+  singleEnvironment?: boolean;
+  /** The page hides the scope picker, so its client settings save for this device. */
+  deviceOnly?: boolean;
   search: SettingsScopeSearch;
   onChange: (next: SettingsScopeSearch) => void;
   children: ReactNode;
 }) {
-  const resolved = useResolvedSettingsScope(search);
-  const value = useMemo(
-    () => ({ ...resolved, search, selectScope: onChange }),
-    [onChange, resolved, search],
-  );
+  const resolved = useResolvedSettingsScope(search, singleEnvironment);
+  const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }
 

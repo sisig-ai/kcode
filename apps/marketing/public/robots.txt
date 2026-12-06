@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://kcode.local/sitemap.xml
+Sitemap: https://kcode.local/docs/sitemap.xml

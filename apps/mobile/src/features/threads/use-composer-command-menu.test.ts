@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ProviderDriverKind } from "@kcode/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@kcode/contracts";
+
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
 vi.mock("../../state/queries", () => ({
@@ -9,95 +10,141 @@ vi.mock("../../state/queries", () => ({
 vi.mock("../../state/use-composer-drafts", () => ({
   getComposerDraftSnapshot: vi.fn(),
   setComposerDraftContext: vi.fn(),
+  useComposerDraftSelection: vi.fn(),
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
 vi.mock("../../state/server", () => ({
-  serverEnvironment: { refreshProviders: Symbol("refreshProviders") },
-}));
-vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => vi.fn(),
+  serverEnvironment: {
+    providersValueAtom: vi.fn(),
+    refreshProviders: Symbol("refreshProviders"),
+  },
 }));
 
+import type { ModelOption } from "../../lib/modelOptions";
 import {
+  buildComposerModelItems,
   buildComposerSlashCommandItems,
+  detectComposerMenuTrigger,
   resolveComposerCommandSelection,
 } from "./use-composer-command-menu";
 
-describe("mobile slash commands", () => {
-  const antigravity = {
-    driver: ProviderDriverKind.make("antigravity"),
-    showInteractionModeToggle: false,
-    slashCommands: [{ name: "plan", description: "Plan with Antigravity" }],
-  };
-
-  it.each([false, true])(
-    "keeps native /plan with legacy mode enabled=%s",
-    (allowInteractionMode) => {
-      const items = buildComposerSlashCommandItems({
-        query: "pl",
-        atMessageStart: true,
-        hasThread: true,
-        allowInteractionMode,
-        selectedProviderStatus: antigravity,
-      });
-
-      expect(items).toHaveLength(1);
-      expect(items[0]?.type).toBe("provider-slash-command");
-      const item = items[0];
-      if (!item) throw new Error("Expected the native plan command");
-      expect(
-        resolveComposerCommandSelection({
-          draftMessage: "/pl",
-          trigger: { rangeStart: 0, rangeEnd: 3 },
-          item,
-          allowInteractionMode,
-        }),
-      ).toEqual({ text: "/plan ", cursor: 6, interactionMode: null });
-    },
-  );
-
-  it("does not offer a native command inside the message", () => {
-    expect(
-      buildComposerSlashCommandItems({
-        query: "plan",
-        atMessageStart: false,
-        hasThread: false,
-        allowInteractionMode: true,
-        selectedProviderStatus: antigravity,
-      }),
-    ).toEqual([]);
+describe("detectComposerMenuTrigger", () => {
+  it.each([
+    { text: "`see #4 more`", cursor: 7, suppressed: true },
+    { text: "see #4 more", cursor: 6, suppressed: false },
+    { text: "```c\n#4", cursor: 7, suppressed: true },
+  ])("suppresses triggers inside code in $text", ({ text, cursor, suppressed }) => {
+    const trigger = detectComposerMenuTrigger(text, cursor);
+    expect(trigger === null).toBe(suppressed);
+    if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
   });
+});
 
-  it("still applies the KCode plan command for supported providers", () => {
+describe("mobile slash commands", () => {
+  it("keeps a provider's native /plan", () => {
     const items = buildComposerSlashCommandItems({
-      query: "plan",
+      query: "pl",
       atMessageStart: true,
       hasThread: true,
-      allowInteractionMode: true,
       selectedProviderStatus: {
-        driver: ProviderDriverKind.make("codex"),
-        slashCommands: [],
+        driver: ProviderDriverKind.make("antigravity"),
+        slashCommands: [{ name: "plan", description: "Plan with Antigravity" }],
       },
     });
-    const item = items[0];
-    if (!item) throw new Error("Expected the KCode plan command");
-    expect(
-      resolveComposerCommandSelection({
-        draftMessage: "/plan",
-        trigger: { rangeStart: 0, rangeEnd: 5 },
-        item,
-        allowInteractionMode: true,
-      }),
-    ).toEqual({ text: "", cursor: 0, interactionMode: "plan" });
 
-    // A provider switch can invalidate an open menu before a tap arrives.
+    expect(items).toHaveLength(1);
+    expect(items[0]?.type).toBe("provider-slash-command");
+    const item = items[0];
+    if (!item) throw new Error("Expected the native plan command");
     expect(
       resolveComposerCommandSelection({
-        draftMessage: "/plan",
-        trigger: { rangeStart: 0, rangeEnd: 5 },
+        draftMessage: "/pl",
+        trigger: { rangeStart: 0, rangeEnd: 3 },
         item,
-        allowInteractionMode: false,
       }),
-    ).toEqual({ text: "/plan ", cursor: 6, interactionMode: null });
+    ).toEqual({ text: "/plan ", cursor: 6 });
+  });
+
+  it("offers KCode's /clear in place of the provider's, only at the message start", () => {
+    const claude = {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      slashCommands: [{ name: "clear", description: "Clear conversation history" }],
+    };
+    const build = (offersFreshSession: boolean, atMessageStart = true) =>
+      buildComposerSlashCommandItems({
+        query: "cle",
+        atMessageStart,
+        hasThread: true,
+        offersFreshSession,
+        selectedProviderStatus: claude,
+      }).map((item) => item.id);
+    expect(build(true)).toEqual(["cmd:clear"]);
+    expect(build(false)).toEqual(["pcmd:clear"]);
+    expect(build(true, false)).toEqual([]);
+  });
+});
+
+describe("mobile model mentions", () => {
+  const provider = (
+    instanceId: string,
+    overrides: Partial<ServerProvider> = {},
+  ): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    ...overrides,
+  });
+  const option = (key: string, overrides: Partial<ModelOption> = {}): ModelOption => {
+    const [instanceId = "", model = ""] = key.split(":");
+    return {
+      key,
+      label: "GPT-6.1",
+      subtitle: "",
+      providerKey: instanceId,
+      providerLabel: "Traex",
+      providerDriver: "codex",
+      isDefault: false,
+      isLegacy: false,
+      capabilities: null,
+      selection: { instanceId: ProviderInstanceId.make(instanceId), model },
+      ...overrides,
+    };
+  };
+
+  it("offers current, visible models labelled with their provider", () => {
+    const items = buildComposerModelItems(
+      [
+        option("traex:gpt-6.1"),
+        option("opencode:traex/gpt-6.1", {
+          subtitle: "Traex",
+          providerLabel: "OpenCode",
+          providerDriver: "opencode",
+        }),
+        option("hidden:gpt-6.1", { isHidden: true }),
+        option("gone:gpt-6.1", { isUnavailable: true }),
+        option("old:gpt-5", { label: "GPT-5", isLegacy: true }),
+      ],
+      "gpt",
+      ["traex", "opencode", "hidden", "gone", "old"].map((id) => provider(id)),
+    );
+    expect(items.map((item) => [item.id, item.description]).toSorted()).toEqual([
+      ["model:opencode:traex/gpt-6.1", "OpenCode · Traex"],
+      ["model:traex:gpt-6.1", "Traex"],
+    ]);
+  });
+
+  it.each([
+    ["missing", []],
+    ["signed out", [provider("traex", { auth: { status: "unauthenticated" } })]],
+  ] as const)("does not suggest a preserved selection whose provider is %s", (_, providers) => {
+    expect(buildComposerModelItems([option("traex:gpt-6.1")], "gpt", providers)).toEqual([]);
   });
 });

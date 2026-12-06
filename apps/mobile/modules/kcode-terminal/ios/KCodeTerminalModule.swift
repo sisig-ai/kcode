@@ -7,10 +7,19 @@ public class KCodeTerminalModule: Module {
     // Bumped when native hardware-keyboard handling changes; surfaced in the JS debug
     // logs so a stale native binary is distinguishable from a broken key pipeline.
     Constants([
-      "hardwareKeyRevision": 3,
+      "hardwareKeyRevision": 4,
+      "outputRevision": 1,
     ])
 
     View(KCodeTerminalView.self) {
+      AsyncFunction("writeOutput") { (view: KCodeTerminalView, data: String, reset: Bool) in
+        view.writeOutput(data, reset: reset)
+      }
+
+      AsyncFunction("resetInput") { (view: KCodeTerminalView) in
+        view.resetInputField()
+      }
+
       Prop("terminalKey") { (view: KCodeTerminalView, terminalKey: String) in
         view.terminalKey = terminalKey
       }
@@ -23,8 +32,16 @@ public class KCodeTerminalModule: Module {
         view.fontSize = CGFloat(fontSize)
       }
 
+      Prop("fontFamily") { (view: KCodeTerminalView, fontFamily: String) in
+        view.fontFamily = fontFamily
+      }
+
       Prop("focusRequest") { (view: KCodeTerminalView, focusRequest: Double) in
         view.focusRequest = focusRequest
+      }
+
+      Prop("readOnly") { (view: KCodeTerminalView, readOnly: Bool) in
+        view.readOnly = readOnly
       }
 
       Prop("autoFocus") { (view: KCodeTerminalView, autoFocus: Bool) in
@@ -54,7 +71,15 @@ public class KCodeTerminalModule: Module {
       Prop("captureRequest") { (view: KCodeTerminalView, request: Double) in
         view.captureRequest = request
       }
-      Events("onInput", "onResize", "onCapture")
+
+      Prop("sharedGrid") { (view: KCodeTerminalView, sharedGrid: [Int]) in
+        view.sharedGrid = sharedGrid
+      }
+      Events("onInput", "onResize", "onCapture", "onPaste")
+
+      OnViewDidUpdateProps { (view: KCodeTerminalView) in
+        view.applyPendingBuffer()
+      }
     }
   }
 }

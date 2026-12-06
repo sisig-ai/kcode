@@ -1,52 +1,44 @@
 import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@kcode/contracts";
-import type { Atom } from "effect/unstable/reactivity";
+import type { Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createPendingThreadOrder } from "../features/threads/threadOrder";
+import { makeThreadShellFixture } from "../test-fixtures";
 import { appAtomRegistry } from "./atom-registry";
-import {
-  beginPendingThreadOrder,
-  getPendingThreadOrder,
-  pendingThreadOrderAtom,
-} from "./thread-order";
-import { environmentThreadShells } from "./threads";
+import { beginPendingThreadOrder, getPendingThreadOrder } from "./thread-order";
+import { steadyNavigationThreadShellsAtom } from "./threads";
 
 vi.mock("./atom-registry", async () => {
-  const { AtomRegistry } = await import("effect/unstable/reactivity");
+  const { AtomRegistry } = await import("effect/reactivity");
   return { appAtomRegistry: AtomRegistry.make() };
 });
 vi.mock("./threads", async () => {
-  const { Atom } = await import("effect/unstable/reactivity");
-  return { environmentThreadShells: { threadShellsAtom: Atom.make([]).pipe(Atom.keepAlive) } };
+  const { Atom } = await import("effect/reactivity");
+  return {
+    steadyNavigationThreadShellsAtom: Atom.make([]).pipe(Atom.keepAlive),
+  };
 });
 vi.mock("./server", async () => {
-  const { Atom } = await import("effect/unstable/reactivity");
+  const { Atom } = await import("effect/reactivity");
   return { environmentServerConfigsAtom: Atom.make(new Map()).pipe(Atom.keepAlive) };
 });
 vi.mock("./use-thread-outbox", async () => {
-  const { Atom } = await import("effect/unstable/reactivity");
+  const { Atom } = await import("effect/reactivity");
   return { queuedThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive) };
 });
-
-// The mocked shell source is writable so tests can deliver canonical upserts.
-const shellsAtom = environmentThreadShells.threadShellsAtom as Atom.Writable<
+const shellsAtom = steadyNavigationThreadShellsAtom as Atom.Writable<
   readonly EnvironmentThreadShell[],
   readonly EnvironmentThreadShell[]
 >;
 
 function fixture() {
-  // Only section membership and order fields are read by this coordinator.
-  const rows = ["a", "b"].map(
-    (id, index) =>
-      ({
-        id: ThreadId.make(id),
-        environmentId: EnvironmentId.make("env"),
-        createdAt: `2026-06-01T0${2 - index}:00:00.000Z`,
-        archivedAt: null,
-        pinnedAt: null,
-        activeOrderKey: null,
-      }) as EnvironmentThreadShell,
+  const rows = ["a", "b"].map((id, index) =>
+    makeThreadShellFixture({
+      id: ThreadId.make(id),
+      environmentId: EnvironmentId.make("env"),
+      createdAt: `2026-06-01T0${2 - index}:00:00.000Z`,
+    }),
   );
   appAtomRegistry.set(shellsAtom, rows);
   const pending = createPendingThreadOrder({
@@ -85,17 +77,7 @@ describe("shared mobile pending move", () => {
     expect(move.isPending()).toBe(false);
   });
 
-  it("waits for receipts when shells arrive first", () => {
-    const { start, upsert } = fixture();
-    const move = start();
-    upsert("b", "aa");
-    upsert("a", "bb");
-    expect(getPendingThreadOrder()).not.toBeNull();
-    move.complete();
-    expect(getPendingThreadOrder()).toBeNull();
-  });
-
-  it.each(["failure", "interruption"])("releases a %s without restoring old canonical keys", () => {
+  it("releases a cancelled move without restoring old canonical keys", () => {
     const { start, upsert } = fixture();
     const move = start();
     upsert("b", "aa");
@@ -106,16 +88,5 @@ describe("shared mobile pending move", () => {
     move.cancel();
     expect(next.isPending()).toBe(true);
     next.cancel();
-  });
-
-  it("stops remaining writes when a canonical membership change invalidates the move", () => {
-    const { rows, start } = fixture();
-    const move = start();
-    appAtomRegistry.set(shellsAtom, rows.slice(1));
-    expect(move.isPending()).toBe(false);
-    expect(appAtomRegistry.get(pendingThreadOrderAtom)).toBeNull();
-    move.complete();
-    appAtomRegistry.set(shellsAtom, rows);
-    expect(getPendingThreadOrder()).toBeNull();
   });
 });

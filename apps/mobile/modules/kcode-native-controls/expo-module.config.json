@@ -1,12 +1,20 @@
 {
   "platforms": ["apple", "android"],
   "apple": {
-    "modules": ["KCodeNativeControlsModule", "KCodeKeyboardCommandsModule"]
+    "modules": ["KCodeNativeControlsModule", "KCodeKeyboardCommandsModule"],
+    "appDelegateSubscribers": [
+      "KCodeWorkspaceOrientationSubscriber",
+      "KCodeMenuDismissTouchGateSubscriber",
+      "KCodeBackgroundGraceSubscriber"
+    ]
   },
   "android": {
     "modules": [
       "expo.modules.kcodenativecontrols.KCodeNativeControlsModule",
-      "expo.modules.kcodenativecontrols.KCodeKeyboardCommandsModule"
+      "expo.modules.kcodenativecontrols.KCodeWorkspaceNavigationModule",
+      "expo.modules.kcodenativecontrols.KCodeKeyboardCommandsModule",
+      "expo.modules.kcodenativecontrols.KCodeFoldPostureModule",
+      "expo.modules.kcodenativecontrols.KCodeSecretInputModule"
     ]
   }
 }

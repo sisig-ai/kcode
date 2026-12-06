@@ -12,7 +12,6 @@ export interface PreviewMiniPlayerSize {
   readonly height: number;
 }
 
-/** What the floating player mirrors: a browser tab or a device stream. */
 export type PreviewMiniPlayerSource =
   | { readonly kind: "browser"; readonly tabId: string }
   | {
@@ -26,7 +25,6 @@ export type PreviewMiniPlayerSource =
 export interface PreviewMiniPlayerState {
   readonly source: PreviewMiniPlayerSource;
   readonly position: PreviewMiniPlayerPosition | null;
-  /** Height always follows the mirrored source's aspect ratio. */
   readonly width: number | null;
 }
 
@@ -40,7 +38,12 @@ interface PreviewMiniPlayerStoreState {
     sourceKey: string,
     position: PreviewMiniPlayerPosition,
   ) => void;
-  readonly resize: (ref: ScopedThreadRef, sourceKey: string, width: number) => void;
+  readonly resize: (
+    ref: ScopedThreadRef,
+    sourceKey: string,
+    width: number,
+    position?: PreviewMiniPlayerPosition,
+  ) => void;
   readonly removeThread: (ref: ScopedThreadRef) => void;
 }
 
@@ -98,21 +101,26 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
         },
       };
     }),
-  resize: (ref, sourceKey, width) =>
+  resize: (ref, sourceKey, width, position) =>
     set((state) => {
       const threadKey = scopedThreadKey(ref);
       const current = state.byThreadKey[threadKey];
       if (
         !current ||
         previewMiniPlayerSourceKey(current.source) !== sourceKey ||
-        current.width === width
+        (current.width === width &&
+          (!position || (current.position?.x === position.x && current.position.y === position.y)))
       ) {
         return state;
       }
       return {
         byThreadKey: {
           ...state.byThreadKey,
-          [threadKey]: { ...current, width },
+          [threadKey]: {
+            ...current,
+            width,
+            position: position ?? current.position,
+          },
         },
       };
     }),
@@ -131,13 +139,4 @@ export function selectThreadPreviewMiniPlayer(
 ): PreviewMiniPlayerState | null {
   if (!ref) return null;
   return byThreadKey[scopedThreadKey(ref)] ?? null;
-}
-
-/** The floating browser tab, or null when nothing floats or a device does. */
-export function selectThreadPreviewMiniPlayerTabId(
-  byThreadKey: Record<string, PreviewMiniPlayerState>,
-  ref: ScopedThreadRef | null | undefined,
-): string | null {
-  const source = selectThreadPreviewMiniPlayer(byThreadKey, ref)?.source;
-  return source?.kind === "browser" ? source.tabId : null;
 }
