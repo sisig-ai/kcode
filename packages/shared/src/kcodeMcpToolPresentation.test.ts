@@ -20,7 +20,7 @@ describe("resolveKCodeMcpToolPresentation", () => {
         "mcp__kcode_code_direct__",
         "kcode_code/",
         "kcode:",
-        "mcp_t3-code_",
+        "mcp_kcode_",
         "KCode ",
         "kcode · ",
       ]) {

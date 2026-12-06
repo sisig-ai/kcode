@@ -1346,7 +1346,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       send({
                         sessionUpdate: "tool_call",
                         toolCallId,
-                        title: `Run mcp_t3-code_${toolName}`,
+                        title: `Run mcp_kcode_${toolName}`,
                         kind: "other",
                         status: "in_progress",
                         rawInput,

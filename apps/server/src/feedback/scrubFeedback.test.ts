@@ -13,7 +13,7 @@ describe("scrubFeedback", () => {
       "known values only as whole words",
       "kcode_feedback failed for kcode and Bob, not bobcat",
       ["kcode", "Bob", "x"],
-      "kcode_feedback failed for kcode and [redacted], not bobcat",
+      "kcode_feedback failed for [redacted] and [redacted], not bobcat",
     ],
     [
       "URLs with credentials before emails inside them",

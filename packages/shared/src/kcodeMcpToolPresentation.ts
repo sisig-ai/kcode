@@ -114,7 +114,7 @@ function tool(
 const KCODE_MCP_SERVER_ALIASES = new Set([
   "kcode",
   "kcode_code",
-  "kcode",
+  "kcodecode",
   "kcode-direct",
   "kcode_code_direct",
 ]);
@@ -535,16 +535,16 @@ function parseKCodeMcpToolName(value: string): string | null {
   }
 
   const namespaceMatch =
-    /^(?<server>kcode[-_]code[-_]direct|kcode|kcode_code|kcode)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
-      label,
-    );
+    /^(?<server>kcode(?:[-_ ]?code)?(?:[-_]direct)?)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(label);
   if (namespaceMatch?.groups) {
     return namespaceMatch.groups.tool ?? null;
   }
 
-  const prefixed = /^(?:mcp[-_]{1,2})?kcode[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
+  const prefixed =
+    /^(?:mcp[-_]{1,2})?kcode(?:[-_ ]?code)?(?:[-_]direct)?(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;
   if (Object.hasOwn(KCODE_MCP_TOOLS, candidate)) return candidate;
+  if (candidate !== label && Object.hasOwn(KCODE_MCP_TOOLS, label)) return label;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
   if (!/^kcode-/i.test(label)) return null;
   let longest: string | null = null;

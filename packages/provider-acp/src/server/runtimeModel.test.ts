@@ -1025,7 +1025,7 @@ describe("extractMcpToolCallIdentity", () => {
       "kcode-delegate_task",
       'mcp__kcode__delegate_task: {"mode":"async"}',
       'kcode-code__delegate_task: {"mode":"async"}',
-      "delegate_task_t3-code",
+      "delegate_task_kcode",
       "kcode/delegate_task",
       "delegate_task",
       'delegate_task: {"mode":"async"}',
