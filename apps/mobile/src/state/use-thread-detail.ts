@@ -37,7 +37,7 @@ export function useSelectedThreadDetailState() {
 }
 
 function useThreadProjection(target: ThreadDetailTarget): EnvironmentThread | null {
-  return useAtomValue(
+  const thread = useAtomValue(
     target.environmentId === null || target.threadId === null
       ? EMPTY_THREAD_PROJECTION_ATOM
       : environmentThreadDetails.threadAtom({
@@ -45,6 +45,7 @@ function useThreadProjection(target: ThreadDetailTarget): EnvironmentThread | nu
           threadId: target.threadId,
         }),
   );
+  return thread !== null && thread.projection !== undefined ? thread : null;
 }
 
 /** Keeps its value through streamed text; runs, sessions, and item status still update. */
@@ -56,18 +57,22 @@ export function useQuietThreadStructure(
   );
 }
 
+export function useThreadProjectionForRef(ref: ScopedThreadRef | null): EnvironmentThread | null {
+  return useThreadProjection({
+    environmentId: ref?.environmentId ?? null,
+    threadId: ref?.threadId ?? null,
+  });
+}
+
 export function useSelectedThreadProjection(): EnvironmentThread | null {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useThreadProjection({
-    environmentId: selectedThreadDetailRef?.environmentId ?? null,
-    threadId: selectedThreadDetailRef?.threadId ?? null,
-  });
+  return useThreadProjectionForRef(selectedThreadDetailRef);
 }
 
 function useThreadVisibleTurnItems(
   target: ThreadDetailTarget,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  return useAtomValue(
+  const items = useAtomValue(
     target.environmentId === null || target.threadId === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
       : environmentThreadDetails.visibleTurnItemsAtom({
@@ -75,14 +80,21 @@ function useThreadVisibleTurnItems(
           threadId: target.threadId,
         }),
   );
+  return Array.isArray(items) ? items : [];
+}
+
+export function useThreadVisibleTurnItemsForRef(
+  ref: ScopedThreadRef | null,
+): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  return useThreadVisibleTurnItems({
+    environmentId: ref?.environmentId ?? null,
+    threadId: ref?.threadId ?? null,
+  });
 }
 
 export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useThreadVisibleTurnItems({
-    environmentId: selectedThreadDetailRef?.environmentId ?? null,
-    threadId: selectedThreadDetailRef?.threadId ?? null,
-  });
+  return useThreadVisibleTurnItemsForRef(selectedThreadDetailRef);
 }
 
 const EMPTY_WORKTREE_PATH_ATOM = Atom.make<string | null>(null);
@@ -99,11 +111,13 @@ export function useSelectedThreadWorktreePath() {
   return useThreadWorktreePath(selectedThreadDetailRef);
 }
 
+export function useThreadPendingRequestsFor(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_PENDING_REQUESTS_ATOM : environmentThreadDetails.pendingRequestsAtom(ref),
+  );
+}
+
 export function useSelectedThreadPendingRequests() {
   const { selectedThreadDetailRef } = useThreadSelection();
-  return useAtomValue(
-    selectedThreadDetailRef === null
-      ? EMPTY_PENDING_REQUESTS_ATOM
-      : environmentThreadDetails.pendingRequestsAtom(selectedThreadDetailRef),
-  );
+  return useThreadPendingRequestsFor(selectedThreadDetailRef);
 }

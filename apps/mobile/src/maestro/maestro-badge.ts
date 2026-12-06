@@ -21,8 +21,12 @@ export interface MaestroBadgeInput {
   readonly threadShells: ReadonlyArray<EnvironmentThreadShell>;
 }
 
-const isActiveShell = (thread: EnvironmentThreadShell): boolean =>
-  thread.session?.status === "running" || thread.session?.status === "starting";
+const isActiveShell = (thread: EnvironmentThreadShell): boolean => {
+  const status = thread.runtime?.status;
+  return (
+    status === "running" || status === "starting" || status === "preparing" || status === "queued"
+  );
+};
 
 const isBlockedShell = (thread: EnvironmentThreadShell): boolean =>
   thread.hasPendingApprovals || thread.hasPendingUserInput;

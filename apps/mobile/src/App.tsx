@@ -5,7 +5,7 @@ import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -23,8 +23,12 @@ import { pipe } from "effect/Function";
 import { DEFAULT_HOSTED_APP_URL } from "@kcode/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { EnvironmentId } from "@kcode/contracts";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
+// maestro: floating Maestro button, a sibling of the navigator like the other
+// app-level hosts so it survives every screen.
+import { MaestroHost } from "./maestro/MaestroHost";
 import * as Dialog from "./components/ui/Dialog";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
@@ -107,6 +111,7 @@ import {
   flushRootNavigationQueue,
   linkToRootPath,
   rootNavigationRef,
+  whenRootNavigationReady,
 } from "./lib/rootNavigation";
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
@@ -296,6 +301,31 @@ export default function App() {
 function AppContent() {
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
+  // maestro: the floating Maestro button floats outside the navigator, so it
+  // reads the active environment from the container instead of route params.
+  const [routeEnvironmentId, setRouteEnvironmentId] = useState<EnvironmentId | null>(null);
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- tracks the route environment for the Maestro button mounted outside the navigator
+  useEffect(() => {
+    const readActiveEnvironment = () => {
+      if (!rootNavigationRef.isReady()) return;
+      const params = rootNavigationRef.getCurrentRoute()?.params as
+        | { readonly environmentId?: string | string[] }
+        | undefined;
+      const raw = Array.isArray(params?.environmentId)
+        ? params.environmentId[0]
+        : params?.environmentId;
+      setRouteEnvironmentId(raw === undefined ? null : EnvironmentId.make(raw));
+    };
+    readActiveEnvironment();
+    return rootNavigationRef.addListener("state", readActiveEnvironment);
+  }, []);
+
+  const openMaestro = useCallback((environmentId: EnvironmentId) => {
+    whenRootNavigationReady(() => {
+      rootNavigationRef.navigate("MaestroSheet", { environmentId: String(environmentId) });
+    });
+  }, []);
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
   useEffect(() => {
@@ -332,6 +362,7 @@ function AppContent() {
                 />
                 <Dialog.Host />
                 <ThreadArrangementHost />
+                <MaestroHost requestedEnvironmentId={routeEnvironmentId} onOpen={openMaestro} />
                 <ProjectChipIconRasterizer />
               </NativeLayoutMetricsProvider>
             </GlobalVoiceInputControl>

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useRoute, type RouteProp } from "@react-navigation/native";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMessages } from "gt-react-native";
 import {
   EnvironmentId,
@@ -18,7 +18,7 @@ import {
 import * as Option from "effect/Option";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { useProject, useQuietThreadShell } from "./entities";
+import { useProject, useQuietThreadShell, useThreadShell } from "./entities";
 import { useEnvironmentThread } from "./threads";
 import {
   resolvePendingThreadCreation,
@@ -110,35 +110,47 @@ function threadDetailToShell(
   });
 }
 
-function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefined) {
-  const resolve = useMessages();
-  const routeParams = params ?? {};
-  const routeEnvironmentId = firstRouteParam(routeParams.environmentId);
-  const routeThreadId = firstRouteParam(routeParams.threadId);
-  // Retain the last complete thread ref while closing routes drop params.
-  const [lastRouteThreadRef, setLastRouteThreadRef] = useState<ScopedThreadRef | null>(null);
-  if (
-    routeEnvironmentId !== null &&
-    routeThreadId !== null &&
-    (lastRouteThreadRef?.environmentId !== routeEnvironmentId ||
-      lastRouteThreadRef.threadId !== routeThreadId)
-  ) {
-    setLastRouteThreadRef({
-      environmentId: EnvironmentId.make(routeEnvironmentId),
-      threadId: ThreadId.make(routeThreadId),
-    });
-  }
-  const selectedThreadRef =
-    routeEnvironmentId !== null && routeThreadId !== null
-      ? lastRouteThreadRef?.environmentId === routeEnvironmentId &&
-        lastRouteThreadRef.threadId === routeThreadId
-        ? lastRouteThreadRef
+/**
+ * A null request (navigation params settling, a caller's ref clearing) must not
+ * blank the thread mid-transition, so the previous ref wins until a new arrives.
+ */
+export function resolveStickyThreadRef(input: {
+  readonly previous: ScopedThreadRef | null;
+  readonly requested: ScopedThreadRef | null;
+}): ScopedThreadRef | null {
+  return input.requested ?? input.previous;
+}
+
+/** Stable identity for a caller that builds a fresh ref object each render. */
+function useRequestedThreadRef(ref: ScopedThreadRef | null): ScopedThreadRef | null {
+  const environmentId = ref?.environmentId ?? null;
+  const threadId = ref?.threadId ?? null;
+  return useMemo(
+    () =>
+      environmentId === null || threadId === null
+        ? null
         : {
-            environmentId: EnvironmentId.make(routeEnvironmentId),
-            threadId: ThreadId.make(routeThreadId),
-          }
-      : lastRouteThreadRef;
-  const selectedThreadShell = useQuietThreadShell(selectedThreadRef);
+            environmentId: EnvironmentId.make(environmentId),
+            threadId: ThreadId.make(threadId),
+          },
+    [environmentId, threadId],
+  );
+}
+
+function useStickyThreadRef(requested: ScopedThreadRef | null): ScopedThreadRef | null {
+  const [lastThreadRef, setLastThreadRef] = useState<ScopedThreadRef | null>(null);
+  const selectedThreadRef = resolveStickyThreadRef({ previous: lastThreadRef, requested });
+  if (requested !== null && requested !== lastThreadRef) {
+    setLastThreadRef(requested);
+  }
+  return selectedThreadRef;
+}
+
+function useResolvedThreadSelection(
+  selectedThreadRef: ScopedThreadRef | null,
+  selectedThreadShell: EnvironmentThreadShell | null,
+) {
+  const resolve = useMessages();
   const selectedThreadKey =
     selectedThreadRef === null
       ? null
@@ -200,15 +212,45 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
     selectedThread,
     selectedThreadCreation,
     selectedThreadDetailRef,
+    selectedThreadDetailState,
     selectedThreadProject,
     selectedEnvironmentConnection,
     selectedEnvironmentRuntime,
   };
 }
 
-type ThreadSelectionState = ReturnType<typeof useResolvedThreadSelection>;
+/**
+ * Resolve the full thread selection for an explicit thread ref.
+ *
+ * `useThreadSelection()` is the route wrapper; this variant lets a surface that
+ * is not a thread route (e.g. the Maestro sheet) drive the same selection.
+ */
+export function useThreadSelectionForRef(
+  ref: ScopedThreadRef | null,
+): ReturnType<typeof useResolvedThreadSelection> {
+  const requestedThreadRef = useRequestedThreadRef(ref);
+  const selectedThreadRef = useStickyThreadRef(requestedThreadRef);
+  const selectedThreadShell = useThreadShell(selectedThreadRef);
+  return useResolvedThreadSelection(selectedThreadRef, selectedThreadShell);
+}
+
+export type ThreadSelectionState = ReturnType<typeof useResolvedThreadSelection>;
 
 export function useThreadSelection(): ThreadSelectionState {
   const route = useRoute<RouteProp<Record<string, ThreadSelectionRouteParams | undefined>>>();
-  return useResolvedThreadSelection(route.params);
+  const environmentId = firstRouteParam(route.params?.environmentId);
+  const threadId = firstRouteParam(route.params?.threadId);
+  const requestedThreadRef = useRequestedThreadRef(
+    useMemo(
+      () =>
+        environmentId === null || threadId === null
+          ? null
+          : { environmentId: EnvironmentId.make(environmentId), threadId: ThreadId.make(threadId) },
+      [environmentId, threadId],
+    ),
+  );
+  const selectedThreadRef = useStickyThreadRef(requestedThreadRef);
+  // Route reads use the quiet shell so streamed text does not re-render the screen.
+  const selectedThreadShell = useQuietThreadShell(selectedThreadRef);
+  return useResolvedThreadSelection(selectedThreadRef, selectedThreadShell);
 }

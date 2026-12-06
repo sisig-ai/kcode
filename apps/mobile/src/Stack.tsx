@@ -80,6 +80,8 @@ import {
   FullscreenThreadRouteScreen,
   ThreadRouteScreen,
 } from "./features/threads/ThreadRouteScreen";
+// maestro: the orchestrator panel is a detached root route (see MaestroSheet).
+import { MaestroSheet } from "./maestro/MaestroSheet";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -597,6 +599,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
         contentStyle: { backgroundColor: "transparent" },
         ...compactBrandHeaderOptions,
       },
+    }),
+    // maestro: opened from the floating button, never linked. A form sheet
+    // keeps the workspace visible behind it on iOS; Android pushes a card.
+    MaestroSheet: createNativeStackScreen({
+      screen: MaestroSheet,
+      options: sheetRoute({ detent: 0.62, maxDetent: 1, header: "none", android: "card" }),
     }),
     PullRequest: createNativeStackScreen({
       screen: PullRequestRouteScreen,

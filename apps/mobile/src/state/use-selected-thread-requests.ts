@@ -31,6 +31,7 @@ import {
   type RuntimeRequestId,
   type ThreadId,
 } from "@kcode/contracts";
+import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
 import {
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
@@ -220,6 +221,16 @@ function collectAnsweredRequestDrafts(
 }
 
 export function useSelectedThreadRequests() {
+  const { selectedThread } = useThreadSelection();
+  const pendingRequests = useSelectedThreadPendingRequests();
+  return useThreadRequestsFor(selectedThread, pendingRequests);
+}
+
+/** Request handling for an explicit shell instead of the route selection. */
+export function useThreadRequestsFor(
+  selectedThreadShell: EnvironmentThreadShell | null,
+  pendingRequests: PendingThreadRequests | null,
+) {
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
     "thread approval response",
@@ -232,8 +243,6 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
-  const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);

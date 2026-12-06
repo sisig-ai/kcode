@@ -5,11 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SymbolView } from "../components/AppSymbol";
-import { AppText as Text } from "../components/AppText";
-import { EmptyState } from "../components/EmptyState";
+import { SymbolView } from "../components/ui/AppSymbol";
+import { AppText as Text } from "../components/ui/AppText";
+import { EmptyState } from "../components/ui/EmptyState";
 import { useEnvironmentServerConfig, useThreadShell } from "../state/entities";
 import { useWorkspaceState } from "../state/workspace";
+import { openSettings } from "../features/settings/settings-navigation";
 import { MaestroThreadSurface } from "./MaestroThreadSurface";
 import { MaestroMonogram } from "./MaestroMonogram";
 import {
@@ -145,7 +146,7 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
             title="No environment connected"
             detail="Connect a machine to talk to its Maestro."
             actionLabel="Manage environments"
-            onAction={() => navigation.navigate("SettingsSheet")}
+            onAction={() => openSettings(navigation, "SettingsEnvironments")}
           />
         </View>
       );

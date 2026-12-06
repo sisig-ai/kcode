@@ -24,6 +24,26 @@ vi.mock("./use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => null,
 }));
 vi.mock("@react-navigation/native", () => ({ useRoute: () => ({ params: {} }) }));
+// `readEnvironmentScope` lives in the session module, whose connection runtime boots
+// expo native modules; the composer only reads the scope check synchronously.
+vi.mock("./session", () => ({ readEnvironmentScope: () => true }));
+// Preferences reach expo-secure-store through their persistence layer; the
+// composer only needs the shape of the result.
+vi.mock("./preferences", () => ({ mobilePreferencesAtom: { __kind: "preferences" } }));
+vi.mock("../lib/attachmentUpload", () => ({
+  prepareTurnAttachments: async () => ({ status: "ready", attachments: [] }),
+}));
+vi.mock("./queued-run-edit", () => ({
+  endQueuedRunEdit: () => undefined,
+  getQueuedRunEdit: () => null,
+  isQueuedRunEditSaving: () => false,
+  keptQueuedEditAttachments: () => [],
+  queuedEditDraftKey: (threadKey: string) => threadKey,
+  removeQueuedRunEditAttachment: () => undefined,
+  resolveQueuedEditPayload: () => null,
+  startQueuedRunEditSave: () => null,
+  useQueuedRunEdit: () => null,
+}));
 // client-runtime helpers reach expo modules; the hook only needs their shapes.
 vi.mock("@kcode/client-runtime/errors", () => ({ safeErrorLogAttributes: () => ({}) }));
 vi.mock("@kcode/client-runtime/state/attachments", () => ({
@@ -41,7 +61,8 @@ vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: { readonly __kind?: string }) => {
     if (atom.__kind === "composer-drafts") return draftsState.drafts;
     if (atom.__kind === "acknowledged") return [];
-    return null;
+    if (atom.__kind === "preferences") return { _tag: "Initial", waiting: false };
+    return {};
   },
 }));
 vi.mock("./atom-registry", () => ({
@@ -64,6 +85,7 @@ vi.mock("./use-atom-command", () => ({ useAtomCommand: () => async () => undefin
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: async () => undefined }));
 vi.mock("./use-thread-outbox", () => ({
   dispatchingQueuedMessageIdAtom: { __kind: "dispatching" },
+  dispatchingQueuedMessageIdsAtom: { __kind: "dispatching" },
   useThreadOutboxMessages: () => ({}),
 }));
 vi.mock("./composer-attachment-uploads", () => ({
@@ -75,6 +97,8 @@ vi.mock("./pending-thread-creation", () => ({
 }));
 vi.mock("../features/threads/pending-thread-feed", () => ({
   appendPendingThreadMessages: () => [],
+  appendAcceptedThreadMessages: (feed: unknown) => feed,
+  selectPendingAcknowledgedMessages: () => [],
 }));
 vi.mock("../lib/threadActivity", () => ({ buildThreadFeed: () => [] }));
 vi.mock("../lib/composerContext", () => ({
@@ -100,7 +124,10 @@ vi.mock("../lib/composerImages", () => ({
 vi.mock("./use-composer-drafts", () => ({
   composerDraftsAtom: { __kind: "composer-drafts" },
   composerContextImportsAtom: { __kind: "context-imports" },
-  useComposerDraft: () => ({ text: "", attachments: [] }),
+  useComposerDraft: (key: string | null) =>
+    draftsState.drafts[key ?? ""] ?? { text: "", attachments: [] },
+  useComposerDraftSettings: (key: string | null) =>
+    draftsState.drafts[key ?? ""] ?? { text: "", attachments: [] },
   ensureComposerDraftsLoaded: () => undefined,
   getComposerDraftSnapshot: () => ({ text: "", attachments: [], context: [] }),
   appendComposerDraftAttachments: () => 0,
@@ -131,10 +158,35 @@ const shell = {
   modelSelection: { instanceId: "codex", model: "gpt-5.4" },
   runtimeMode: "approval-required",
   interactionMode: "default",
-  latestTurn: null,
-  session: null,
+  latestRun: null,
+  runtime: null,
+  lineage: {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: threadRef.threadId,
+    sideChat: false,
+  },
   hasPendingApprovals: false,
   hasPendingUserInput: false,
+  hasActionableProposedPlan: false,
+  pendingBackgroundTasks: [],
+  providerInstanceHistory: [],
+  goal: null,
+  itemCount: 0,
+  visibleItemCount: 0,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  unsettledAt: null,
+  snoozedUntil: null,
+  snoozedAt: null,
+  pinnedAt: null,
+  pinOrderKey: null,
+  activeOrderKey: null,
+  pullRequests: [],
+  deletedAt: null,
 } as unknown as EnvironmentThreadShell;
 
 function setSelection(thread: EnvironmentThreadShell | null) {

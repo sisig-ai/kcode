@@ -4,7 +4,7 @@ import * as Haptics from "expo-haptics";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText as Text } from "../components/AppText";
+import { AppText as Text } from "../components/ui/AppText";
 import { APP_BAR_HEIGHT, IOS_NAV_BAR_HEIGHT } from "../lib/layoutMetrics";
 import { useThreadShell, useThreadShells } from "../state/entities";
 import { useWorkspaceState } from "../state/workspace";

@@ -134,11 +134,9 @@ import { msg, useLocale, useMessages, plural, part } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
-import {
-  useSelectedThreadProjection,
-  useSelectedThreadVisibleTurnItems,
-} from "./use-thread-detail";
-import { useThreadSelection } from "./use-thread-selection";
+import { useThreadProjectionForRef, useThreadVisibleTurnItemsForRef } from "./use-thread-detail";
+import { useThreadSelection, useThreadSelectionForRef } from "./use-thread-selection";
+import type { ThreadSelectionState } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
@@ -227,7 +225,7 @@ export function useThreadDraftForThread(input: {
   };
 }
 
-export function useThreadComposerState(input: {
+export interface ThreadComposerStateInput {
   readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
@@ -235,17 +233,45 @@ export function useThreadComposerState(input: {
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ) => Promise<boolean>;
-}) {
+}
+
+const NO_SIDE_CHAT: ThreadComposerStateInput = {
+  startSideChat: async () => false,
+};
+
+export function useThreadComposerState(input: ThreadComposerStateInput) {
+  return useThreadComposerStateForSelection(useThreadSelection(), input);
+}
+
+/**
+ * Composer state for an explicit thread ref.
+ *
+ * `useThreadComposerState()` is the route wrapper; the Maestro sheet uses this
+ * one so its conversation composer keys drafts, queue, and requests off the
+ * Maestro thread instead of whatever thread route is behind the sheet.
+ */
+export function useThreadComposerStateFor(
+  ref: ScopedThreadRef | null,
+  input: ThreadComposerStateInput = NO_SIDE_CHAT,
+) {
+  return useThreadComposerStateForSelection(useThreadSelectionForRef(ref), input);
+}
+
+function useThreadComposerStateForSelection(
+  selection: ThreadSelectionState,
+  input: ThreadComposerStateInput,
+) {
   const {
     selectedThread: selectedThreadShell,
     selectedThreadCreation,
-    selectedThreadDetailRef,
     selectedEnvironmentRuntime,
-  } = useThreadSelection();
+  } = selection;
+  const selectedThreadDetailRef = selection.selectedThreadDetailRef ?? null;
   const resolve = useMessages();
   const locale = useLocale();
-  const selectedThreadProjection = useSelectedThreadProjection();
-  const selectedThreadVisibleTurnItems = useSelectedThreadVisibleTurnItems();
+  const selectedThreadProjection = useThreadProjectionForRef(selectedThreadDetailRef);
+  const selectedThreadVisibleTurnItems =
+    useThreadVisibleTurnItemsForRef(selectedThreadDetailRef) ?? [];
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
@@ -351,6 +377,7 @@ export function useThreadComposerState(input: {
         ? selectedThreadKey
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
   const selectedDraft = useComposerDraftSettings(composerDraftKey);
+  const selectedDraftContent = useComposerDraft(composerDraftKey);
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
@@ -1055,6 +1082,8 @@ export function useThreadComposerState(input: {
   return {
     feedbackSubmissions,
     dismissFeedback,
+    draftMessage: selectedDraftContent.text,
+    draftAttachments: selectedDraftContent.attachments,
     selectedThreadFeed,
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,

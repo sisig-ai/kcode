@@ -59,7 +59,7 @@ export function resolveMaestroModelSelection(input: {
     draftSelection: input.current,
     projectDefaultSelection: null,
     stickySelection: null,
-    modelOptions: buildModelOptions(input.serverConfig, input.current),
+    modelOptions: buildModelOptions(input.serverConfig, input.current, undefined, null),
   });
 }
 

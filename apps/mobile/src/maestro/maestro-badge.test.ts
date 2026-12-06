@@ -8,7 +8,7 @@ import { resolveMaestroEnvironmentId } from "./maestro-environment";
 type ShellInput = {
   readonly id: string;
   readonly environmentId?: string;
-  readonly session?: { readonly status: string } | null;
+  readonly runtime?: { readonly status: string } | null;
   readonly hasPendingApprovals?: boolean;
   readonly hasPendingUserInput?: boolean;
 };
@@ -20,7 +20,7 @@ function shell(input: ShellInput): EnvironmentThreadShell {
     environmentId: EnvironmentId.make(input.environmentId ?? "env-local"),
     projectId: "project",
     title: input.id,
-    session: input.session ?? null,
+    runtime: input.runtime ?? null,
     hasPendingApprovals: input.hasPendingApprovals ?? false,
     hasPendingUserInput: input.hasPendingUserInput ?? false,
   } as unknown as EnvironmentThreadShell;
@@ -38,10 +38,10 @@ describe("deriveMaestroBadge", () => {
 
   it("counts running and starting threads, including Maestro itself", () => {
     const badge = deriveMaestroBadge({
-      maestroThread: shell({ id: "maestro", session: { status: "running" } }),
+      maestroThread: shell({ id: "maestro", runtime: { status: "running" } }),
       threadShells: [
-        shell({ id: "a", session: { status: "starting" } }),
-        shell({ id: "b", session: { status: "running" } }),
+        shell({ id: "a", runtime: { status: "starting" } }),
+        shell({ id: "b", runtime: { status: "running" } }),
         shell({ id: "c" }),
       ],
     });
@@ -51,7 +51,7 @@ describe("deriveMaestroBadge", () => {
 
   it("prefers blocked over running so attention wins the badge", () => {
     const badge = deriveMaestroBadge({
-      maestroThread: shell({ id: "maestro", session: { status: "running" } }),
+      maestroThread: shell({ id: "maestro", runtime: { status: "running" } }),
       threadShells: [
         shell({ id: "child", hasPendingApprovals: true }),
         shell({ id: "question", hasPendingUserInput: true }),
@@ -62,7 +62,7 @@ describe("deriveMaestroBadge", () => {
   });
 
   it("does not double count the Maestro thread when it is also in the shell list", () => {
-    const maestro = shell({ id: "maestro", session: { status: "running" } });
+    const maestro = shell({ id: "maestro", runtime: { status: "running" } });
     const badge = deriveMaestroBadge({ maestroThread: maestro, threadShells: [maestro] });
     expect(badge.activeCount).toBe(1);
   });
