@@ -95,6 +95,7 @@ import {
   ProviderInteractionMode,
   resolveIdleCompaction,
   RuntimeMode,
+  MAESTRO_RUNTIME_MODE,
 } from "@kcode/contracts";
 import {
   canResumeThread,
@@ -1164,10 +1165,11 @@ export default function ChatView(props: ChatViewProps) {
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
     .settings.defaultRuntimeMode;
-  const runtimeMode =
-    composerRuntimeMode ??
-    (isServerThread ? activeThread?.runtimeMode : undefined) ??
-    defaultRuntimeMode;
+  const runtimeMode = isPanelPresentation
+    ? MAESTRO_RUNTIME_MODE
+    : (composerRuntimeMode ??
+      (isServerThread ? activeThread?.runtimeMode : undefined) ??
+      defaultRuntimeMode);
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -3008,7 +3010,12 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
-    if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
+    if (
+      isPanelPresentation ||
+      !localCheckoutBranchMismatch ||
+      !showBranchMismatchBanner ||
+      !activeBranchMismatchKey
+    ) {
       return [
         ...feedbackBannerItems,
         ...fallbackItems,
@@ -3796,7 +3803,7 @@ export default function ChatView(props: ChatViewProps) {
           state={deviceState}
         />
       )}
-      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
+      {rightPanelControlsAtRoot && !embedded && !isPanelPresentation ? panelLayoutControls : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -3806,13 +3813,14 @@ export default function ChatView(props: ChatViewProps) {
         data-chat-column
         style={
           {
-            "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
+            "--chat-header-height":
+              embedded || isPanelPresentation ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {embedded ? null : (
+        {embedded || isPanelPresentation ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
@@ -3903,6 +3911,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  presentation={isPanelPresentation ? "panel" : "page"}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4044,7 +4053,10 @@ export default function ChatView(props: ChatViewProps) {
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
               }
             >
-              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
+              <div
+                ref={draftHeroTransitionGroupRef}
+                className={cn("chat-composer-lane w-full", isPanelPresentation && "px-2")}
+              >
                 <div
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
@@ -4110,6 +4122,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                presentation={isPanelPresentation ? "panel" : "page"}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
@@ -4384,7 +4397,7 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
 
-            {embedded ? null : (
+            {embedded || isPanelPresentation ? null : (
               <>
                 <BranchRestoreConfirmHost
                   threadKey={activeThreadKey}
@@ -4478,7 +4491,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {embedded ? null : (
+        {embedded || isPanelPresentation ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4492,12 +4505,12 @@ export default function ChatView(props: ChatViewProps) {
             onAddTerminalContext={addTerminalContextToDraftStable}
           />
         )}
-        {activeThreadRef && !embedded ? (
+        {activeThreadRef && !embedded && !isPanelPresentation ? (
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
+      {rightPanelPresent && activeThreadRef && !embedded && !isPanelPresentation ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}

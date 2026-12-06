@@ -278,12 +278,12 @@
   "82bcca755b3375da": "Tunel podglądu jest tam wyłączony, więc jego lokalne serwery otwierają się tylko w przesyłanej przeglądarce.",
   "02149a5e94cf92b9": "To urządzenie nie może otwierać stron localhost",
   "01e9eeba94f16e47": [["reason"], " Nadal możesz używać przesyłanej przeglądarki dla tej karty."],
-  "dfeb121b3d5b58c6": ["Zaktualizuj KCode na ", ["environment"]],
+  "668fe4ce5b9c5691": ["Update KCode on ", ["environment"]],
   "75468727bc97f171": ["Brak połączenia z ", ["environment"]],
   "ef0966762e0bc8a2": ["Nie można połączyć się z ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "9cc36a3a90bfe3e8": [
     ["environment"],
-    " uruchamia wersję KCode, która nie może otwierać swoich stron localhost na tym urządzeniu. Zaktualizuj ją tam, a następnie spróbuj ponownie."
+    " runs a version of KCode that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     "Strony na localhoście ",
@@ -329,60 +329,24 @@
   "79be67c8885af022": "Połącz ponownie",
   "d3525873a1d4f72a": "Nowa karta",
   "25ac3bfd75b701a9": ["Nowe urządzenie zalogowało się do ", ["environment"]],
-  "eafabd7f251f7a5b": [
-    "Nowe urządzenie zalogowało się do ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " środowisk"],
-        "many": [["count"], " środowisk"],
-        "one": [["count"], " środowiska"],
-        "other": [["count"], " środowiska"]
-      }
-    ]
-  ],
-  "dc169b011b0738a6": [
+  "3e1765aac8b4d1b8": [
     ["device"],
-    " połączyło się przez ",
+    " connected through ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w KCode na tym komputerze."
+    ". If this was not you, remove it in Settings → Access in KCode on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "4a1989b7727bd21c": [
     [
       "count",
       "plural",
       {
-        "few": ["Połączono ", ["count"], " urządzenia"],
-        "many": ["Połączono ", ["count"], " urządzeń"],
-        "one": ["Połączono ", ["count"], " urządzenie"],
-        "other": ["Połączono ", ["count"], " urządzeń"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    " przez ",
+    " connected through ",
     ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w KCode na tym komputerze."
-  ],
-  "264a434905bff2fe": [
-    ["device"],
-    " połączyło się przez ",
-    ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w KCode na każdym komputerze."
-  ],
-  "6d9f3fb9c7f97392": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Połączono ", ["count"], " urządzenia"],
-        "many": ["Połączono ", ["count"], " urządzeń"],
-        "one": ["Połączono ", ["count"], " urządzenie"],
-        "other": ["Połączono ", ["count"], " urządzeń"]
-      }
-    ],
-    " przez ",
-    ["product"],
-    ". Jeśli to nie ty, usuń je w Ustawienia → Dostęp w KCode na każdym komputerze."
+    ". If this was not you, remove them in Settings → Access in KCode on that computer."
   ],
   "1b724aa461039271": "Odmów",
   "24cb27df6ff1c9fc": "Zatwierdź",
@@ -679,10 +643,9 @@
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
   "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
-  "54088d2b7b56b87b": [
-    "Zostało ",
+  "fb4bc19521377815": [
     ["free"],
-    " tam, gdzie KCode trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
+    " left where KCode keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
   "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
@@ -931,7 +894,7 @@
   "06f372b474ad4cc7": "Środowisko offline",
   "d499607681259951": "Połącz ponownie, aby wczytać zgłoszenia.",
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
-  "129754340233135d": "Zaktualizuj serwer KCode środowiska, aby przeglądać zgłoszenia.",
+  "b9b6a97c63f65e95": "Update the environment's KCode server to browse issues.",
   "a20baba0c6f9c47f": "Połącz środowisko",
   "6302509a41c43566": "Dodaj środowisko w Ustawieniach, aby przeglądać jego zgłoszenia.",
   "ee07a37a7d4fa36f": "Pobranie następnej strony nie powiodło się.",
@@ -983,14 +946,14 @@
   "c64ab020a8d1c210": "Model",
   "aaefb2f83f151149": "Domyślny",
   "0487e070e5500e83": "Starsza",
+  "7c8d8879807f87f4": "Pokaż mniej",
+  "31339673e5f0d894": "Pokaż więcej",
   "9102cb0042528fe0": "Środowisko uruchomieniowe",
   "7ea4418c69b344ce": "Opcje",
   "3affeaee1763fbcb": "Ulubione",
   "64f1aeaf473ec492": "Brak pasujących modeli",
   "7aad45683a1c4096": "Brak ulubionych modeli",
   "d6fc8b1c41dc890e": "Brak dostępnych modeli",
-  "056a7d2d40da10d3": "Tylko ulubione",
-  "3810eda57e4cf9bb": "Pokaż starsze modele",
   "c5d0d5f1f2266b17": "Znajdź model",
   "8c56b3d0091c0616": "bieżąca",
   "7b40332712128cb9": "worktree",
@@ -1585,8 +1548,6 @@
   "aab252b6f21fd9e3": "Edytuj",
   "a23adc330fb9a3a3": "Pokaż mniej",
   "c269e209043238c5": "Pokaż więcej",
-  "7c8d8879807f87f4": "Pokaż mniej",
-  "31339673e5f0d894": "Pokaż więcej",
   "9ff8fea51677383d": "Kontrole zakończone",
   "157fff4c984665e4": "Kontrole nie przechodzą",
   "e4069c27c3532b77": "Kontrole trwają",
@@ -2395,7 +2356,7 @@
   "4453bd64f3953ed4": ["Folder konfiguracji, np. ", ["path"]],
   "200b118f02777c45": "Dodaj",
   "a7ddc2e3231f2462": "Odśwież środowiska",
-  "b7a9f45c51f95881": ["Zaloguj się do swojego konta KCode, aby skonfigurować ", ["product"], "."],
+  "5e4cfb896ede17ee": ["Sign in to your KCode account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "Nie pokazuj tego ponownie",
   "f340e3b7ed882d90": [
     "Pozostaje na Twoim koncie ",
@@ -2494,18 +2455,44 @@
   "8a8ff278f0e01f14": "Odśwież środowiska chmurowe",
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Tap + to add one.",
+  "e6c774f715d65012": "Data połączenia niedostępna",
+  "94faa9bf76c95da8": ["Połączono ", ["date"]],
+  "d72c13c30407b66f": "Zarządzany tunel",
+  "e05efae41456075d": "Tylko publikowanie aktywności",
+  "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
+  "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
+  "6f56ff5d7cff7b06": [["message"], "\n\nIdentyfikator trace'a: ", ["traceId"]],
+  "69ab232e17f6e4b2": "Wyrejestruj",
+  "9c8411f7f834de25": "Wyrejestrować serwer?",
+  "b6156f7ff674672f": [
+    "“",
+    ["environment"],
+    "” zostanie usunięte z tego konta. Dostęp ",
+    ["product"],
+    " zostanie cofnięty, wszelki zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
+  ],
+  "5bd53cc3c8ecec50": "Wczytywanie środowisk",
+  "4c233923f48b1abf": "Brak zarejestrowanych serwerów",
+  "a82f6e5f21e1a8d8": [
+    "Podłącz serwer z jego lokalnych Ustawień, aby mieć do niego dostęp przez ",
+    ["product"],
+    "."
+  ],
+  "531e92cd18322177": "Wyrejestrowywanie…",
+  "ccea560ea29dcb76": "Zarejestrowane serwery",
+  "42ab8bd084473b95": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
   "30744965b7824336": "Wyłączone",
-  "a0027242afc82925": "Agenci nie wysyłają feedbacku zespołowi KCode.",
+  "e95ddfa27ae8b833": "Agents send no feedback to the KCode team.",
   "67b629d0f2dcabdb": "Gdy zapytam",
   "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
   "7649181bd2173f19": "Automatycznie",
-  "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy KCode, na które trafiają.",
+  "86177af57b8e6610": "Agents also report KCode problems they hit on their own.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "1c1929d5704758d3": "Powiązane środowiska",
   "c7bf5f50c9f01bd4": "Pozwól agentom na maszynie pracować na Twoich innych maszynach, a ich agentom na niej. Włącz to dla każdej maszyny. Gdy wyłączone, nic nowego nie startuje przez łącze; działające zadania się kończą.",
   "eaa192350a5a77de": "Szybki checkout worktree",
-  "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym KCode zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
-  "6bcab932555ed08c": "Raporty trafiają do zespołu KCode. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
+  "2e68f0f657b216ce": "On a Mac, clone new worktrees from a checkout cached in the KCode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "d84ac8ae5d66ed85": "Reports go to the KCode team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "115808deb6cce3ae": "Beta: Feedback agentów",
   "0679c5c182b11ff5": ["Beta: Feedback agentów · ", ["label"]],
@@ -2821,7 +2808,7 @@
   "643ce90b70e3e880": "Worktree'y",
   "bc8eac5a8919c85d": "Konserwacja",
   "e6535d88f90039cc": "Dziedzicz",
-  "750644884d474a34": "Użyj kcode.json repozytorium albo bieżącego checkoutu.",
+  "47ece75cb9d12a09": "Use the repository's kcode.json, or the current checkout.",
   "5d846b3658d199c0": "Rozpoczynaj nowe wątki w istniejącym obszarze roboczym.",
   "8026905e4e0749c4": "Daj każdemu nowemu wątkowi osobny checkout.",
   "112aa42155af0019": "Pytaj przed poleceniami i zmianami plików.",
@@ -2832,7 +2819,7 @@
   "5289ecdc32c9f73d": "Pokaż odpowiedź, gdy agent skończy.",
   "edb858c509e59378": "Dokończone akapity",
   "4049cded13bd35e9": "Pokazuj każdy akapit lub blok kodu, gdy zostaje dokończony.",
-  "daf7725a67ee91fe": "Użyj kcode.json repozytorium albo zainicjuj rekurencyjnie.",
+  "038266cb372ee700": "Use the repository's kcode.json, or initialize recursively.",
   "4f2415e4e64f745b": "Rekurencyjnie",
   "ce56f2b3158d3b23": "Zainicjuj też zagnieżdżone podmoduły.",
   "6da640c1bb806b85": "Tylko najwyższy poziom",
@@ -2933,7 +2920,7 @@
   "ed2b58aa84b4ca1c": "Nie usypiaj, gdy pracują agenci",
   "6422aaf10e826a7a": "Powstrzymuj komputer przed usypianiem, gdy pracują agenci. Zamknięcie pokrywy laptopa nadal go usypia.",
   "b35682794f0edef1": "Połączenia",
-  "e629567149ce1724": "Konto KCode",
+  "dfd4f80b7f3c9ac6": "KCode Account",
   "d29aa6295b2ed960": "zaloguj się",
   "15368ca423bc9cd5": "wyloguj się",
   "d84e696bb1658803": "logowanie",
@@ -3136,32 +3123,6 @@
     ["tracker"],
     " dla każdego projektu. Ich zgłoszenia wyświetlają się obok zgłoszeń samego repozytorium, a agenci zakładają nowe zgłoszenia w pierwszym z nich, chyba że poprosisz o inny."
   ],
-  "e6c774f715d65012": "Data połączenia niedostępna",
-  "94faa9bf76c95da8": ["Połączono ", ["date"]],
-  "d72c13c30407b66f": "Zarządzany tunel",
-  "e05efae41456075d": "Tylko publikowanie aktywności",
-  "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
-  "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
-  "6f56ff5d7cff7b06": [["message"], "\n\nIdentyfikator trace'a: ", ["traceId"]],
-  "69ab232e17f6e4b2": "Wyrejestruj",
-  "9c8411f7f834de25": "Wyrejestrować serwer?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” zostanie usunięte z tego konta. Dostęp ",
-    ["product"],
-    " zostanie cofnięty, wszelki zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
-  ],
-  "5bd53cc3c8ecec50": "Wczytywanie środowisk",
-  "4c233923f48b1abf": "Brak zarejestrowanych serwerów",
-  "a82f6e5f21e1a8d8": [
-    "Podłącz serwer z jego lokalnych Ustawień, aby mieć do niego dostęp przez ",
-    ["product"],
-    "."
-  ],
-  "531e92cd18322177": "Wyrejestrowywanie…",
-  "ccea560ea29dcb76": "Zarejestrowane serwery",
-  "42ab8bd084473b95": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
   "a7a73f7a39f6790a": "One line",
   "68a4c492229c25be": "Wrap to two lines",
   "410063bc7b926619": "Ikona i nazwa",
@@ -3523,8 +3484,8 @@
   "334d39ccc4da3883": "Enter values securely",
   "60bdf5a1798475b3": "Enter securely",
   "11635de46626cc0f": "Odrzuć",
-  "40a7e6fe2f6fce24": "Informacja zwrotna dla zespołu KCode",
-  "04c01f2b2fd9f85e": "Wysłać ten raport do zespołu KCode?",
+  "4f09b3921e42091a": "Feedback for the KCode team",
+  "ea53423c660d03c6": "Send this report to the KCode team?",
   "b8cf226928423636": "To wszystko, co opuszcza Twoją maszynę. Nic nie zostanie wysłane, dopóki nie dotkniesz Wyślij.",
   "840a2c62208b6191": "Dołącz rozmowę",
   "3edaf4f782a485b3": "Tylko ktoś, kto może uruchamiać agentów na tej maszynie, może go wysłać lub odrzucić.",
@@ -3702,7 +3663,7 @@
   "6d49600afc9dede2": "Brak wiadomości czekających w tej kolejce.",
   "509a461bc24d0107": "Załączniki",
   "7ac271fd763812bc": "Wiadomość w kolejce",
-  "202218c66cf95127": "Wysłane przez KCode",
+  "03c9a97a82504ddf": "Sent by KCode",
   "79dc8f0e03d92a29": "Edytowanie",
   "a4a5a4c55a65e00d": ["Działania dla wiadomości w kolejce ", ["number"]],
   "30acc752519ca54c": "Wyślij teraz",
@@ -4533,10 +4494,10 @@
   "ece7c59acc26a52f": "Rozwiązywanie delt",
   "72ff7998c0bc5796": "Wykonywanie checkoutu plików",
   "f999afca00c8768e": "Zastój",
-  "1c0b60942485e277": [["organization"], " zarządza aktualizacjami KCode."],
-  "3790963245580be2": [
+  "e9fc5545c06c2731": [["organization"], " manages KCode updates."],
+  "0f7c7305085f9023": [
     ["organization"],
-    " zarządza aktualizacjami KCode. Instalować można tylko stabilne wydania."
+    " manages KCode updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " ogranicza wątki do trybu Nadzorowany."],
   "3d01047596ba4f86": [
@@ -4554,7 +4515,7 @@
     ["organization"],
     " nie zezwala na łączenie z innych urządzeń."
   ],
-  "9f63780fba436eaf": ["Polityka ", ["organization"], " nie zezwala na KCode Connect."],
+  "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
   "ce3cd163937e0408": ["Polityka ", ["organization"], " nie zezwala na zadania webhooków."],
   "dd55ffa14363ed2b": [
     "Polityka ",
@@ -4578,7 +4539,7 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tej maszynie.",
   "844111bf06abda7b": "Potrzebuje dostępu do Keychain, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Keychain. Zaloguj się raz w tej przeglądarce, a potem spróbuj ponownie.",
-  "5ca851d41763ed6e": "Nadaj KCode pełny dostęp do dysku w Ustawieniach systemowych → Poufność i bezpieczeństwo, a potem spróbuj ponownie.",
+  "e68e016bcff83f25": "Give KCode Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego magazynu kluczy. Upewnij się, że magazyn kluczy pulpitu działa i jest odblokowany, a potem spróbuj ponownie.",
@@ -4757,255 +4718,6 @@
   "1436d705d1050f37": "zmienił stan",
   "1076a1951e6b3b7a": "Zapis do tego trackera wymaga zakresu zapisu kontroli wersji.",
   "926484cbb3c88023": "To zgłoszenie jest poza zakresem każdego projektu, więc tutaj jest tylko do odczytu.",
-  "9cc3c721b0c8d818": "Nie wiadomo jeszcze, czy jest powiązane",
-  "e4a5c813644623b8": "Już powiązane",
-  "925784e5630d12ab": "Ta aplikacja nie jest z tym połączona",
-  "e4e3a0e32860a38a": "Twoja sesja tam nie może tworzyć kodów parowania",
-  "82410ee7e0b0a43f": "Brak adresu, który inna maszyna może osiągnąć",
-  "16dce40186d05bc8": [
-    ["target"],
-    " nie może połączyć z powrotem: Powiązane środowiska są tam wyłączone."
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " nie może połączyć z powrotem: Twoja sesja tam nie może tworzyć linków."
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " nie może połączyć z powrotem: Twoja sesja na ",
-    ["source"],
-    " nie może tworzyć kodów parowania."
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " nie może połączyć z powrotem: ta aplikacja nie ma osiągalnego adresu dla ",
-    ["source"],
-    "."
-  ],
-  "4cc505ac3795d0e4": "Nieosiągalny",
-  "9734646e5b74dc5a": "Kod parowania odrzucony",
-  "b85b2b5b53c9a874": "Odpowiedziało inne środowisko",
-  "8e4409d2062d8f3d": "Nie udało się uzyskać tam kodu parowania",
-  "123b603bb41f3798": "Nie udało się połączyć",
-  "778771cda9fabf61": "maszyna",
-  "3286abe604774ebb": "Oczekiwanie na odpowiedź w oryginalnym wątku",
-  "c2214771bde36125": "Połączono maszynę",
-  "2cf067643b7be5e5": ["Połączono: ", ["target"]],
-  "19b00cde38765136": ["Połączono maszynę · ", ["access"]],
-  "e6555a3c44282e13": ["Połączono: ", ["target"], " · ", ["access"]],
-  "20f581223726cde5": "Nie udało się połączyć: drugie środowisko odmówiło",
-  "d68415f421614d0b": ["Nie udało się połączyć: ", ["failure"]],
-  "008aed57fa05dfe6": "Żądanie zakończone",
-  "27fa584b3d179633": "Nie udało się odpowiedzieć na żądanie. Spróbuj ponownie.",
-  "19f516bedbfd712b": ["Nie udało się odczytać tego wątku przez ", ["via"]],
-  "7f700cec3baf64a3": [
-    ["via"],
-    " może wymagać aktualizacji, zanim będzie mógł czytać powiązane wątki."
-  ],
-  "7e59fcb08a09e02e": ["Powiązane środowiska są wyłączone na ", ["via"]],
-  "568fddcf0fabb55d": [
-    "Włącz je w Ustawienia → Laboratorium na ",
-    ["via"],
-    ", aby czytać wątki na maszynach, z którymi się łączy."
-  ],
-  "8c390d604223f58f": [["via"], " nie jest już połączony z ", ["label"]],
-  "3a6f11d4be6c0bfe": [
-    "Połącz ponownie w Ustawienia → Połączenia na ",
-    ["via"],
-    ", aby czytać stąd jego wątki."
-  ],
-  "47719334d5ef34c0": ["Link z ", ["via"], " do ", ["label"], " wygasł"],
-  "35cbc86f31fe3919": [
-    "Połącz ponownie w Ustawienia → Połączenia na ",
-    ["via"],
-    " z nowym kodem parowania."
-  ],
-  "f77fafdba4d1a4d0": [["label"], " odmówił odczytu"],
-  "0d6574bb41b3c877": ["Ten wątek nie jest już na ", ["label"]],
-  "c60676440f8e2566": "Mógł tam zostać usunięty.",
-  "0127d42a4267b052": [["label"], " wymaga aktualizacji"],
-  "f1db5aba0c2017ff": [["label"], " nie odpowiada ", ["via"]],
-  "961568ec31c542e9": [["first"], " i ", ["second"]],
-  "ece098da718ddc46": [["first"], " oraz ", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
-  "ecc6d3027eee509d": "Zwykły",
-  "4d4fa2e9cff279f9": [["label"], " wł."],
-  "c3ebf54d06929c29": [["label"], " wył."],
-  "b1b6544a2908aef6": "Zgłoszenia",
-  "883cb1fd1467ce6f": "Użycie",
-  "a4656c0da1840e7b": [
-    "Używanie ",
-    ["names"],
-    " wymaga ",
-    ["providerName"],
-    " ",
-    ["version"],
-    " lub nowszego, ale beczka Homebrew claude-code ma tylko ",
-    ["latestVersion"],
-    ". Przejdź na beczkę claude-code@latest: ",
-    ["command"]
-  ],
-  "20538d70a2b66a9f": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          "Używanie ",
-          ["names"],
-          " wymaga CLI Codex ",
-          ["version"],
-          " lub nowszego, ale najnowsza wersja, do której ta instalacja może zaktualizować, to ",
-          ["latestVersion"],
-          ". Zainstaluj CLI Codex inaczej albo poczekaj na nowsze wydanie."
-        ],
-        "other": [
-          "Używanie ",
-          ["names"],
-          " wymaga ",
-          ["providerName"],
-          " ",
-          ["version"],
-          " lub nowszego, ale najnowsza wersja, do której ta instalacja może zaktualizować, to ",
-          ["latestVersion"],
-          ". Zainstaluj ",
-          ["providerName"],
-          " inaczej albo poczekaj na nowsze wydanie."
-        ]
-      }
-    ]
-  ],
-  "0cf800d9fc9b0151": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          "Zaktualizuj CLI Codex do ",
-          ["version"],
-          " lub nowszego, aby używać ",
-          ["names"],
-          "."
-        ],
-        "other": [
-          "Zaktualizuj ",
-          ["providerName"],
-          " do ",
-          ["version"],
-          " lub nowszego, aby używać ",
-          ["names"],
-          "."
-        ]
-      }
-    ]
-  ],
-  "59f4536684883ae6": [
-    "Żaden projekt w tym środowisku nie może odczytać ",
-    ["host"],
-    "/",
-    ["repository"],
-    "."
-  ],
-  "932382623564401f": "Wklej pełny URL pull requesta; ten wątek nie ma repozytorium, względem którego rozwiązać numer.",
-  "5bff70a6466d1937": [
-    "Wklej pełny URL; host tego projektu nie ma znanego URL-a ",
-    ["changeRequest"],
-    "."
-  ],
-  "9ce864da2f04844a": "kciuk w górę",
-  "2509339fe338e38f": "kciuk w dół",
-  "4ab3f217246fe953": "śmiech",
-  "6b82a3a8c225b8ea": "hura",
-  "9bae66086b8f8021": "zakłopotany",
-  "36169bf1500b6eec": "serce",
-  "15c880499b66f931": "rakieta",
-  "4bfa5e884d46125d": "oczy",
-  "59601915851e1f9c": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " innych"],
-        "many": [["count"], " innych"],
-        "one": [["count"], " inny"],
-        "other": [["count"], " innych"]
-      }
-    ]
-  ],
-  "8627a289f40dea43": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " osoby"],
-        "many": [["count"], " osób"],
-        "one": [["count"], " osoba"],
-        "other": [["count"], " osób"]
-      }
-    ]
-  ],
-  "ff4b7df4c8768bb9": [["names"], " zareagował emoji kciuka w górę"],
-  "08c7ad8e62cb1049": [["names"], " zareagował emoji kciuka w dół"],
-  "c576ae38108ad78e": [["names"], " zareagował emoji śmiechu"],
-  "28b1dbe7f0bc5e45": [["names"], " zareagował emoji hura"],
-  "1d9e702fc079d8e7": [["names"], " zareagował emoji zakłopotania"],
-  "6202b53c1fd879cc": [["names"], " zareagował emoji serca"],
-  "3b19d691f2c79ea8": [["names"], " zareagował emoji rakiety"],
-  "b54f5b24c2e54e66": [["names"], " zareagował emoji oczu"],
-  "282ea8ade30077e7": "Ty",
-  "f9365a94ba556723": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["label"], ", ", ["count"], " warstwy stosu przez #", ["number"]],
-        "many": [["label"], ", ", ["count"], " warstw stosu przez #", ["number"]],
-        "one": [["label"], ", ", ["count"], " warstwa stosu przez #", ["number"]],
-        "other": [["label"], ", ", ["count"], " warstw stosu przez #", ["number"]]
-      }
-    ]
-  ],
-  "fdd298e5952bda51": "Odpowiedz na pytanie, aby edytować wiadomości w kolejce",
-  "84207cfdd492fd97": "Kontekst, bez kodu",
-  "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
-  "e904762129dd1de6": ["Użyj co najwyżej ", ["max"], " znaków."],
-  "171d2bd28d10fcc1": "Widok o tej nazwie już istnieje.",
-  "e72bf3694ce42fdd": "równa się",
-  "128f0ff976464016": "nie równa się",
-  "5b87f053a6eade85": "jest jednym z",
-  "6423fe9168b2edb6": "zaczyna się od",
-  "05c1655392b7b6f4": "istnieje",
-  "6c14f01f5493a9d3": ["Użyj co najwyżej ", ["max"], " filtrów."],
-  "bfb70041503745f6": ["Filtr ", ["number"], " wymaga ścieżki pod body, headers lub query."],
-  "997200b2ed842ff1": [
-    "Filtr ",
-    ["number"],
-    " wymaga ścieżki pod body, headers lub query oraz co najmniej jednej wartości."
-  ],
-  "448bc0ed8f61f0f1": [
-    "Filtr ",
-    ["number"],
-    " wymaga ścieżki pod body, headers lub query oraz wartości."
-  ],
-  "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
-  "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
-  "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
-  "a5d0450a81e31cfa": "Wklej sekret",
-  "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
-  "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
-  "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
-  "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
-  "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
-  "2dd1b3ac133792fd": ["Uwierzytelniono · ", ["detail"]],
-  "ba513bd51a61d626": "Uwierzytelniono",
-  "c00323370f90cbca": ["Dostępne. ", ["hint"]],
-  "42ea98e35c9634c1": ["Każdy host ", ["provider"], " jest wyłączony."],
-  "b614bcadc63db44f": [
-    "Brak uwierzytelnienia na tym serwerze. Zaloguj się narzędziem ",
-    ["tool"],
-    " na hoście serwera albo zapisz tutaj token."
-  ],
-  "98ab3de98919a4ea": ["Nie udało się zweryfikować ", ["provider"], ". ", ["detail"]],
   "449bdf8b5897d197": [
     [
       "count",
@@ -6472,6 +6184,78 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sprawdzono serwery MCP ", ["count"], " raz"],
+        "few": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "many": ["Sprawdzono serwery MCP ", ["count"], " razy"],
+        "other": ["Sprawdzono serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano sprawdzić serwery MCP ", ["count"], " raz"],
+        "few": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "many": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
+        "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skonfigurowano ", ["count"], " serwer MCP"],
+        "few": ["Skonfigurowano ", ["count"], " serwery MCP"],
+        "many": ["Skonfigurowano ", ["count"], " serwerów MCP"],
+        "other": ["Skonfigurowano ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano skonfigurować ", ["count"], " serwer MCP"],
+        "few": ["Próbowano skonfigurować ", ["count"], " serwery MCP"],
+        "many": ["Próbowano skonfigurować ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano skonfigurować ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto ", ["count"], " serwer MCP"],
+        "few": ["Usunięto ", ["count"], " serwery MCP"],
+        "many": ["Usunięto ", ["count"], " serwerów MCP"],
+        "other": ["Usunięto ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć ", ["count"], " serwer MCP"],
+        "few": ["Próbowano usunąć ", ["count"], " serwery MCP"],
+        "many": ["Próbowano usunąć ", ["count"], " serwerów MCP"],
+        "other": ["Próbowano usunąć ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -7655,6 +7439,255 @@
       }
     ]
   ],
+  "9cc3c721b0c8d818": "Nie wiadomo jeszcze, czy jest powiązane",
+  "e4a5c813644623b8": "Już powiązane",
+  "925784e5630d12ab": "Ta aplikacja nie jest z tym połączona",
+  "e4e3a0e32860a38a": "Twoja sesja tam nie może tworzyć kodów parowania",
+  "82410ee7e0b0a43f": "Brak adresu, który inna maszyna może osiągnąć",
+  "16dce40186d05bc8": [
+    ["target"],
+    " nie może połączyć z powrotem: Powiązane środowiska są tam wyłączone."
+  ],
+  "84ba1ade86e347d3": [
+    ["target"],
+    " nie może połączyć z powrotem: Twoja sesja tam nie może tworzyć linków."
+  ],
+  "8568ddd1a91a3dc7": [
+    ["target"],
+    " nie może połączyć z powrotem: Twoja sesja na ",
+    ["source"],
+    " nie może tworzyć kodów parowania."
+  ],
+  "228db7a2da45aef5": [
+    ["target"],
+    " nie może połączyć z powrotem: ta aplikacja nie ma osiągalnego adresu dla ",
+    ["source"],
+    "."
+  ],
+  "4cc505ac3795d0e4": "Nieosiągalny",
+  "9734646e5b74dc5a": "Kod parowania odrzucony",
+  "b85b2b5b53c9a874": "Odpowiedziało inne środowisko",
+  "8e4409d2062d8f3d": "Nie udało się uzyskać tam kodu parowania",
+  "123b603bb41f3798": "Nie udało się połączyć",
+  "778771cda9fabf61": "maszyna",
+  "3286abe604774ebb": "Oczekiwanie na odpowiedź w oryginalnym wątku",
+  "c2214771bde36125": "Połączono maszynę",
+  "2cf067643b7be5e5": ["Połączono: ", ["target"]],
+  "19b00cde38765136": ["Połączono maszynę · ", ["access"]],
+  "e6555a3c44282e13": ["Połączono: ", ["target"], " · ", ["access"]],
+  "20f581223726cde5": "Nie udało się połączyć: drugie środowisko odmówiło",
+  "d68415f421614d0b": ["Nie udało się połączyć: ", ["failure"]],
+  "008aed57fa05dfe6": "Żądanie zakończone",
+  "27fa584b3d179633": "Nie udało się odpowiedzieć na żądanie. Spróbuj ponownie.",
+  "19f516bedbfd712b": ["Nie udało się odczytać tego wątku przez ", ["via"]],
+  "7f700cec3baf64a3": [
+    ["via"],
+    " może wymagać aktualizacji, zanim będzie mógł czytać powiązane wątki."
+  ],
+  "7e59fcb08a09e02e": ["Powiązane środowiska są wyłączone na ", ["via"]],
+  "568fddcf0fabb55d": [
+    "Włącz je w Ustawienia → Laboratorium na ",
+    ["via"],
+    ", aby czytać wątki na maszynach, z którymi się łączy."
+  ],
+  "8c390d604223f58f": [["via"], " nie jest już połączony z ", ["label"]],
+  "3a6f11d4be6c0bfe": [
+    "Połącz ponownie w Ustawienia → Połączenia na ",
+    ["via"],
+    ", aby czytać stąd jego wątki."
+  ],
+  "47719334d5ef34c0": ["Link z ", ["via"], " do ", ["label"], " wygasł"],
+  "35cbc86f31fe3919": [
+    "Połącz ponownie w Ustawienia → Połączenia na ",
+    ["via"],
+    " z nowym kodem parowania."
+  ],
+  "f77fafdba4d1a4d0": [["label"], " odmówił odczytu"],
+  "0d6574bb41b3c877": ["Ten wątek nie jest już na ", ["label"]],
+  "c60676440f8e2566": "Mógł tam zostać usunięty.",
+  "0127d42a4267b052": [["label"], " wymaga aktualizacji"],
+  "f1db5aba0c2017ff": [["label"], " nie odpowiada ", ["via"]],
+  "961568ec31c542e9": [["first"], " i ", ["second"]],
+  "ece098da718ddc46": [["first"], " oraz ", ["last"]],
+  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "ecc6d3027eee509d": "Zwykły",
+  "4d4fa2e9cff279f9": [["label"], " wł."],
+  "c3ebf54d06929c29": [["label"], " wył."],
+  "b1b6544a2908aef6": "Zgłoszenia",
+  "883cb1fd1467ce6f": "Użycie",
+  "a4656c0da1840e7b": [
+    "Używanie ",
+    ["names"],
+    " wymaga ",
+    ["providerName"],
+    " ",
+    ["version"],
+    " lub nowszego, ale beczka Homebrew claude-code ma tylko ",
+    ["latestVersion"],
+    ". Przejdź na beczkę claude-code@latest: ",
+    ["command"]
+  ],
+  "20538d70a2b66a9f": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          "Używanie ",
+          ["names"],
+          " wymaga CLI Codex ",
+          ["version"],
+          " lub nowszego, ale najnowsza wersja, do której ta instalacja może zaktualizować, to ",
+          ["latestVersion"],
+          ". Zainstaluj CLI Codex inaczej albo poczekaj na nowsze wydanie."
+        ],
+        "other": [
+          "Używanie ",
+          ["names"],
+          " wymaga ",
+          ["providerName"],
+          " ",
+          ["version"],
+          " lub nowszego, ale najnowsza wersja, do której ta instalacja może zaktualizować, to ",
+          ["latestVersion"],
+          ". Zainstaluj ",
+          ["providerName"],
+          " inaczej albo poczekaj na nowsze wydanie."
+        ]
+      }
+    ]
+  ],
+  "0cf800d9fc9b0151": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          "Zaktualizuj CLI Codex do ",
+          ["version"],
+          " lub nowszego, aby używać ",
+          ["names"],
+          "."
+        ],
+        "other": [
+          "Zaktualizuj ",
+          ["providerName"],
+          " do ",
+          ["version"],
+          " lub nowszego, aby używać ",
+          ["names"],
+          "."
+        ]
+      }
+    ]
+  ],
+  "59f4536684883ae6": [
+    "Żaden projekt w tym środowisku nie może odczytać ",
+    ["host"],
+    "/",
+    ["repository"],
+    "."
+  ],
+  "932382623564401f": "Wklej pełny URL pull requesta; ten wątek nie ma repozytorium, względem którego rozwiązać numer.",
+  "5bff70a6466d1937": [
+    "Wklej pełny URL; host tego projektu nie ma znanego URL-a ",
+    ["changeRequest"],
+    "."
+  ],
+  "9ce864da2f04844a": "kciuk w górę",
+  "2509339fe338e38f": "kciuk w dół",
+  "4ab3f217246fe953": "śmiech",
+  "6b82a3a8c225b8ea": "hura",
+  "9bae66086b8f8021": "zakłopotany",
+  "36169bf1500b6eec": "serce",
+  "15c880499b66f931": "rakieta",
+  "4bfa5e884d46125d": "oczy",
+  "59601915851e1f9c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " innych"],
+        "many": [["count"], " innych"],
+        "one": [["count"], " inny"],
+        "other": [["count"], " innych"]
+      }
+    ]
+  ],
+  "8627a289f40dea43": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " osoby"],
+        "many": [["count"], " osób"],
+        "one": [["count"], " osoba"],
+        "other": [["count"], " osób"]
+      }
+    ]
+  ],
+  "ff4b7df4c8768bb9": [["names"], " zareagował emoji kciuka w górę"],
+  "08c7ad8e62cb1049": [["names"], " zareagował emoji kciuka w dół"],
+  "c576ae38108ad78e": [["names"], " zareagował emoji śmiechu"],
+  "28b1dbe7f0bc5e45": [["names"], " zareagował emoji hura"],
+  "1d9e702fc079d8e7": [["names"], " zareagował emoji zakłopotania"],
+  "6202b53c1fd879cc": [["names"], " zareagował emoji serca"],
+  "3b19d691f2c79ea8": [["names"], " zareagował emoji rakiety"],
+  "b54f5b24c2e54e66": [["names"], " zareagował emoji oczu"],
+  "282ea8ade30077e7": "Ty",
+  "f9365a94ba556723": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["label"], ", ", ["count"], " warstwy stosu przez #", ["number"]],
+        "many": [["label"], ", ", ["count"], " warstw stosu przez #", ["number"]],
+        "one": [["label"], ", ", ["count"], " warstwa stosu przez #", ["number"]],
+        "other": [["label"], ", ", ["count"], " warstw stosu przez #", ["number"]]
+      }
+    ]
+  ],
+  "fdd298e5952bda51": "Odpowiedz na pytanie, aby edytować wiadomości w kolejce",
+  "84207cfdd492fd97": "Kontekst, bez kodu",
+  "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
+  "e904762129dd1de6": ["Użyj co najwyżej ", ["max"], " znaków."],
+  "171d2bd28d10fcc1": "Widok o tej nazwie już istnieje.",
+  "e72bf3694ce42fdd": "równa się",
+  "128f0ff976464016": "nie równa się",
+  "5b87f053a6eade85": "jest jednym z",
+  "6423fe9168b2edb6": "zaczyna się od",
+  "05c1655392b7b6f4": "istnieje",
+  "6c14f01f5493a9d3": ["Użyj co najwyżej ", ["max"], " filtrów."],
+  "bfb70041503745f6": ["Filtr ", ["number"], " wymaga ścieżki pod body, headers lub query."],
+  "997200b2ed842ff1": [
+    "Filtr ",
+    ["number"],
+    " wymaga ścieżki pod body, headers lub query oraz co najmniej jednej wartości."
+  ],
+  "448bc0ed8f61f0f1": [
+    "Filtr ",
+    ["number"],
+    " wymaga ścieżki pod body, headers lub query oraz wartości."
+  ],
+  "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
+  "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
+  "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
+  "a5d0450a81e31cfa": "Wklej sekret",
+  "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
+  "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
+  "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
+  "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
+  "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
+  "2dd1b3ac133792fd": ["Uwierzytelniono · ", ["detail"]],
+  "ba513bd51a61d626": "Uwierzytelniono",
+  "c00323370f90cbca": ["Dostępne. ", ["hint"]],
+  "42ea98e35c9634c1": ["Każdy host ", ["provider"], " jest wyłączony."],
+  "b614bcadc63db44f": [
+    "Brak uwierzytelnienia na tym serwerze. Zaloguj się narzędziem ",
+    ["tool"],
+    " na hoście serwera albo zapisz tutaj token."
+  ],
+  "98ab3de98919a4ea": ["Nie udało się zweryfikować ", ["provider"], ". ", ["detail"]],
   "5887433c45d03e78": "Skopiowano wątek",
   "f8dd92a3549f906f": "Nie udało się skopiować wątku",
   "86dc00963b0c0848": "Skopiowano link PR",
@@ -7680,9 +7713,9 @@
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
   "29996e99c60908c9": "Skompaktowano kontekst przed wysłaniem",
-  "b4dc01021faf4127": "Połącz to środowisko z KCode Connect, aby uzyskać publiczny URL.",
-  "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Połącz KCode Connect, aby uzyskać publiczny URL.",
-  "656bc2938fa43ab7": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale lub własny proxy. Połącz KCode Connect, aby uzyskać publiczny URL.",
+  "f46bf5b457b8bc0b": "Link this environment to KCode Connect for a public URL.",
+  "7e33fd52ca139b6a": "Only this computer can call this address. Link KCode Connect for a public URL.",
+  "1584fe9f9ccad85c": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
   "50bf2c8a1914d74d": "Nie jest już zarejestrowany na tym serwerze",
   "ff740b9a85183f7a": "Uruchamia się jako część innych workflowów",
   "3a22d6e521b377c5": "Uruchomione ręcznie",
@@ -7718,7 +7751,7 @@
   ],
   "f2364cf2e915fb11": "Nie udało się utworzyć dowodu autoryzacji websocket.",
   "fa218ed09d743bea": "Twoje logowanie do chmury się zmieniło. Zaloguj się ponownie, aby autoryzować środowisko.",
-  "b333695edbedd54d": "Oczekiwanie na wczytanie logowania KCode Connect.",
+  "f36aebef937d1cc8": "Waiting for the KCode Connect sign-in to load.",
   "84d2e00915e85ac4": "Nie udało się utworzyć dowodu autoryzacji środowiska.",
   "bb92b468263bf828": "Nie udało się wczytać klucza autoryzacji środowiska.",
   "10a08bee0ec77b65": "Przekroczono limit czasu odnawiania poświadczenia środowiska.",
@@ -7727,42 +7760,42 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "Ten klient wymaga nowszego serwera. Zaktualizuj KCode na ",
+  "a8169c4a183dba79": [
+    "This client requires a newer server. Update KCode on ",
     ["host"],
-    ", aby się połączyć."
+    " to connect."
   ],
   "061db4286660c980": "To urządzenie jest offline",
-  "7ada273df5553bca": "To urządzenie nadal wczytuje swoje logowanie KCode Connect",
+  "5b7cc2f5a0467eed": "This device is still loading its KCode Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " czeka, aż ktoś zatwierdzi to urządzenie"],
-  "48914c27b7c236c1": [["host"], " uruchamia starszy KCode"],
+  "6b6d8a2d48afc83d": [["host"], " runs an older KCode"],
   "1264a8595d7f54c0": "Zegar tego urządzenia się rozjechał",
-  "7f1fbbeca06af652": [["host"], " nie jest połączony z Twoim kontem KCode Connect"],
-  "a74cb03733de05dd": "KCode Connect zwrócił błąd",
+  "5518c2d8b95c9e66": [["host"], " is not linked to your KCode Connect account"],
+  "bc3a47671e299f3f": "KCode Connect returned an error",
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
-  "57dea97fc7fb406f": ["KCode Connect nie jest włączony dla ", ["host"]],
+  "6464cee490597cc9": ["KCode Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": ["Tunel ", ["host"], " jest offline"],
-  "ff7dd3aab2eb7853": ["Tunel działa, ale KCode na ", ["host"], " nie odpowiedział"],
-  "d5e292bd317ce0f5": ["KCode na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
+  "1ff09e92f472c782": ["KCode on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["Adres tunelu ", ["host"], " nie został rozstrzygnięty"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel ", ["host"], " odrzucił połączenie"],
   "b55a208cde6310e5": [["host"], " nie odpowiedział na czas"],
   "0e7c41f9168ff3d4": "To urządzenie nie mogło przygotować połączenia",
-  "232d79ff914c910d": "KCode Connect nie zaakceptował logowania tego urządzenia",
-  "c987a6d0235cc6c4": "To urządzenie nie może się połączyć z KCode Connect",
+  "8f1248f5a2bce275": "KCode Connect did not accept this device's sign-in",
+  "e88a663dc7c071ce": "This device can't reach KCode Connect",
   "8f820ec6dbabefd2": ["To urządzenie nie może się połączyć z tunelem ", ["host"]],
-  "5ec39810fe974f5c": ["KCode Connect nie mógł połączyć się z tunelem ", ["host"]],
-  "51ae508ed80acee6": ["KCode na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "0bdc021cb93821d7": ["KCode na ", ["host"], " nie odpowiedział"],
-  "bb54c41bcdcd711b": [
-    "Na ",
+  "8dc19fcc026190c8": ["KCode Connect could not reach ", ["host"], "'s tunnel"],
+  "f5db7f20ed23cea9": ["KCode on ", ["host"], " did not accept this device"],
+  "197bcf36c923cb39": ["KCode on ", ["host"], " did not answer"],
+  "a968b27f593a87bc": [
+    "On ",
     ["host"],
-    " sprawdź Ustawienia > Udostępnianie i dostęp lub uruchom `kcode connect status`."
+    ", check Settings > Sharing & access or run `kcode connect status`."
   ],
-  "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. KCode połączy się ponownie sam.",
-  "6c121f1343c70355": "Odczekaj chwilę. KCode ponowi próbę sam.",
-  "50aa3d832d08ed63": "Jeśli będzie dalej czekać, odśwież lub zrestartuj KCode na tym urządzeniu.",
+  "7c9ace380ad95548": "Connect this device to the internet. KCode reconnects on its own.",
+  "f155b15d044cc728": "Wait a moment. KCode retries on its own.",
+  "48318cd35b36036e": "If it keeps waiting, reload or restart KCode on this device.",
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -7775,45 +7808,45 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i zatwierdź to urządzenie."
   ],
-  "f3e316ff9ac84c8f": [
-    "Albo uruchom `kcode auth connect-device approve ",
+  "a454eb09a155ed09": [
+    "Or run `kcode auth connect-device approve ",
     ["code"],
-    "` na ",
+    "` on ",
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Zaktualizuj KCode na ", ["host"], "."],
+  "6621e0d41e043d98": ["Update KCode on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
     ", a potem spróbuj ponownie."
   ],
-  "959db46811a67482": "Sprawdź, czy to urządzenie jest zalogowane do tego samego konta KCode Connect co host.",
-  "08623649139481e8": [
-    "Na ",
+  "c24842d43a02ed2b": "Check that this device is signed in to the same KCode Connect account as the host.",
+  "4992e11ea745d5d6": [
+    "On ",
     ["host"],
-    " otwórz Ustawienia > Udostępnianie i dostęp i włącz KCode Connect."
+    ", open Settings > Sharing & access and turn KCode Connect on."
   ],
-  "5aa542d96a0586e4": "Odczekaj minutę. KCode ponowi próbę sam.",
-  "da20a85d67fc4a71": "Odczekaj kilka minut. KCode ponowi próbę sam.",
+  "89b769cfcb7407a5": "Wait a minute. KCode retries on its own.",
+  "f570ed01f3e6a73e": "Wait a few minutes. KCode retries on its own.",
   "e3f82d69d5f4af68": "Jeśli problem się powtarza, skopiuj diagnostykę i zgłoś to.",
-  "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim KCode."],
+  "99f3b50c7ca5808d": ["Make sure ", ["host"], " is awake and KCode is running on it."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go albo zezwól na tunel."
   ],
-  "3819e28f9f4791d8": ["Otwórz lub zrestartuj KCode na ", ["host"], "."],
+  "6f7cd5360c8e1312": ["Open or restart KCode on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "66be29976146fa46": "Zrestartuj KCode na tym urządzeniu.",
+  "7d676acd6d468d19": "Restart KCode on this device.",
   "a06bdd94d9a766d7": [
     "Jeśli problem się powtarza, usuń ",
     ["host"],
     " z tego urządzenia i dodaj ponownie."
   ],
-  "a300aff809415eee": "Wyloguj się z KCode Connect i zaloguj ponownie.",
+  "e2a71dc237e4652d": "Sign out of KCode Connect and sign in again.",
   "e074b845dd506894": "Sprawdź połączenie internetowe tego urządzenia.",
-  "886730f4461ac81a": "VPN, firewall lub bloker reklam na tym urządzeniu może blokować KCode Connect.",
+  "411d4606e3403e10": "A VPN, firewall, or ad blocker on this device can block KCode Connect.",
   "78e71c35396e1200": "VPN, firewall lub filtr DNS na tym urządzeniu może blokować tunel.",
   "1a91e028fcc66d25": "Spróbuj innej sieci lub dodaj bezpośrednią trasę, np. adres Tailscale.",
   "a13e24621d73dee1": [
@@ -7823,10 +7856,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Upewnij się, że KCode działa na ", ["host"], "."],
+  "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli problem się powtarza, skopiuj diagnostykę.",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "77cf0dd437e97fc8": ["KCode na ", ["host"]],
+  "752bb5f03764a6ba": ["KCode on ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -7840,12 +7873,12 @@
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
-  "14c3786a3f156c23": [
-    "Ten adres prowadzi teraz do innej instalacji KCode (",
+  "653826bbcd7ffd1f": [
+    "This address now runs a different KCode install (",
     ["actual"],
-    ", nie ",
+    ", not ",
     ["expected"],
-    "). Usuń to połączenie i dodaj je ponownie."
+    "). Remove this connection and add it again."
   ],
   "6a7eefcdebd51956": "Poświadczenie środowiska jest nieprawidłowe.",
   "0a923bdf389555ac": "Poświadczenie środowiska nie przyznaje wymaganego dostępu.",
@@ -7870,7 +7903,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["KCode na ", ["host"], " był zbyt zajęty, żeby odpowiedzieć."],
+  "54d071fe60ae0a26": ["KCode on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "Dane parowania są nieprawidłowe.",
   "f0d1a3ad1f6a872f": [
     "Ten adres prowadzi do ",
@@ -7881,12 +7914,8 @@
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
   "91944040850cf263": "Etykieta środowiska nie może być pusta.",
-  "b621c5f18bf15dbe": [
-    "Zaktualizuj KCode na ",
-    ["host"],
-    " ręcznie; nie może zaktualizować się sam."
-  ],
-  "eb5348123c451d7e": [["host"], " nie wrócił na zgodnej wersji KCode."],
+  "e46a9a97d282f376": ["Update KCode on ", ["host"], " manually; it cannot update itself."],
+  "871e40728e36905c": [["host"], " did not come back on a compatible KCode version."],
   "967e098b5f1cd486": "Dostępny",
   "7ca97056e5a14fad": "Offline",
   "e5178e2feb17b236": "Łączenie...",
@@ -7906,7 +7935,7 @@
     ", który jest już zapisany. Dodaj go jako trasę w ustawieniach tego środowiska."
   ],
   "dbd54874f8c4c135": "Kolejność tras musi wymieniać każdą zapisaną trasę raz.",
-  "29c315e16c5b92cc": "Środowisk KCode Connect nie można tutaj zmienić nazwy.",
+  "1024f6a0cbf4034a": "KCode Connect environments cannot be renamed here.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],
   "da5aa1c1c5cb3638": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem SSH."],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -7955,7 +7984,7 @@
   "4f334daae8d6f5fd": "Ta przeglądarka nie potrafi odbierać strumienia WebRTC urządzenia.",
   "f1b60a28c714227b": "Ta przeglądarka nie potrafi dekodować strumienia Androida (WebCodecs niedostępne).",
   "65dacd78e64ee408": "Ta przeglądarka nie potrafi dekodować strumienia tego urządzenia (WebCodecs niedostępne).",
-  "d3136d981487784d": "Twój DNS lub firewall może blokować KCode Connect. Spróbuj innej sieci, np. innego Wi-Fi lub danych komórkowych.",
+  "c586beeb3f976468": "Your DNS or firewall may be blocking KCode Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "Może być przeciążony, uśpiony lub poza siecią.",
   "94bf1f38fc8b649e": [["host"], " nie potwierdził wiadomości w ciągu 60 sekund."],
   "43f8b64a91308514": "Git URL",
@@ -7990,9 +8019,9 @@
   "c0f95819f7b40c4a": "Relay odrzucił uwierzytelnione żądanie.",
   "d97bd3895f42af39": "Relay odrzucił wygasły dowód linku środowiska.",
   "ef1c3cc4ca798ef0": ["Relay odrzucił dowód linku środowiska (", ["reason"], ")."],
-  "f1d9007e232392b0": "Relay nie ma aktywnego linku dla tego środowiska. Jeśli został wyrejestrowany z KCode Connect, połącz go ponownie na tej maszynie.",
-  "8589743dd6d95593": "Tunel KCode Connect tego środowiska jest nadal konfigurowany.",
-  "7ce2293d65777d54": "To środowisko jest połączone tylko do publikowania aktywności agentów, więc nie może przyjmować połączeń. Na tym komputerze otwórz Ustawienia > Udostępnianie i dostęp i włącz KCode Connect.",
+  "4703588af943eabb": "Relay has no active link for this environment. If it was deregistered from KCode Connect, link it again on that machine.",
+  "18e1747abc41d296": "The environment's KCode Connect tunnel is still being set up.",
+  "1ade4c404ba97aa5": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn KCode Connect on.",
   "0185144978496216": ["Relay odrzucił żądanie połączenia środowiska (", ["reason"], ")."],
   "7862e9408c2e2094": "Relay odrzucił żądanie połączenia środowiska.",
   "a7ae4d73f8f95762": ["Relay nie mógł dotrzeć do punktu końcowego środowiska (", ["reason"], ")."],
@@ -8010,12 +8039,12 @@
     ["reason"],
     ")."
   ],
-  "9d908d3bc33e3492": [
-    "Relay odmówił połączenia: to konto ma już swoje maksimum ",
+  "7d6e0ccc3d172337": [
+    "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " zarządzanych tuneli. Odłącz środowisko albo podepnij płatne konto KCode Chat w ustawieniach konta KCode Connect na webie lub desktopie. Pro podnosi domyślny limit do ",
+    " managed tunnels. Unlink an environment, or link a paid KCode Chat account in your KCode Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
-    ", a Premier do ",
+    " and Premier to ",
     ["premier"],
     "."
   ],
@@ -8029,7 +8058,7 @@
   "95690dfe04bff138": ["Relay napotkał błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczył limit czasu przed zakończeniem żądania (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli problem się powtarza, skopiuj identyfikator trace'a przy zgłaszaniu.",
   "cd1b7f7fe4209f60": ["Relay zwrócił nieoczekiwany HTTP ", ["status"], "."],
-  "9aaa21da01497d8d": "Był offline przez jakiś czas, więc jego tunel KCode Connect został usunięty. Uruchom KCode na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć ponownie.",
+  "8bd16adb0dab8326": "Offline for a while, so its KCode Connect tunnel was removed. Start KCode on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "Nie udało się wczytać klucza dowodu DPoP relaya.",
   "9516251633488486": "Przekroczono limit czasu wymiany tokena dostępu DPoP relaya.",
   "1860144bdea16f13": "Przekroczono limit czasu wypisywania środowisk relaya.",
@@ -8043,9 +8072,9 @@
   "fb761922741fe1c4": "Przekroczono limit czasu wyrejestrowania urządzenia mobilnego z relaya.",
   "3f2f592f75954336": "Przekroczono limit czasu rejestracji Live Activity w relayu.",
   "0cf612f686bb2491": "Przekroczono limit czasu snapshotu aktywności agenta relaya.",
-  "aac81e62cf8cd19b": "Przekroczono limit czasu wyszukiwania linku KCode Chat relaya.",
-  "fd16edb8e14be650": "Przekroczono limit czasu żądania linku KCode Chat relaya.",
-  "3757a7e7e6614061": "Przekroczono limit czasu odłączania KCode Chat od relaya.",
+  "d584ab07997f2a95": "Relay KCode Chat link lookup timed out.",
+  "4e33a495a2fbf74c": "Relay KCode Chat link request timed out.",
+  "01c1d9c4727760af": "Relay KCode Chat unlinking timed out.",
   "3972e190f347696f": "URL relaya musi być bezpiecznym bezwzględnym originem HTTPS.",
   "ea5ada135b0ccf17": "Nie udało się wymienić tokena dostępu DPoP relaya.",
   "737d3906ffff5cc6": "Nie udało się wymienić tokena dostępu DPoP relaya:",
@@ -8071,23 +8100,23 @@
   "ec24a20f52d9a3a9": "Nie udało się zarejestrować Live Activity w relayu:",
   "3b970dd08cd01ad7": "Nie udało się odczytać snapshotu aktywności agenta relaya.",
   "07e22f29bc10acdc": "Nie udało się odczytać snapshotu aktywności agenta relaya:",
-  "63e5559bcec057a3": "Nie udało się odczytać połączonego konta KCode Chat.",
-  "023665709a4a8cce": "Nie udało się odczytać połączonego konta KCode Chat:",
-  "95d4efeeb910db27": "Nie udało się rozpocząć łączenia KCode Chat.",
-  "2a84feba2a5a0f50": "Nie udało się rozpocząć łączenia KCode Chat:",
-  "2574c185a04794cc": "Nie udało się odłączyć konta KCode Chat.",
-  "9aede2e3f482a399": "Nie udało się odłączyć konta KCode Chat:",
+  "2fc31340ff28c863": "Could not read linked KCode Chat account.",
+  "db0729e303425f75": "Could not read linked KCode Chat account:",
+  "084d918a5f4790a1": "Could not start KCode Chat linking.",
+  "cfe5ebac34d506c4": "Could not start KCode Chat linking:",
+  "167bcaa01cbc93e6": "Could not unlink KCode Chat account.",
+  "97d67263c795bcf3": "Could not unlink KCode Chat account:",
   "732a89aba392f0e2": "Relay nadał nieoczekiwane zakresy tokena dostępu DPoP.",
   "5f452876d6f22e93": "Nie udało się utworzyć dowodu DPoP tokena relaya.",
   "5ccb5d6ac62fb4c4": "Nie udało się utworzyć dowodu DPoP żądania relaya.",
-  "6901989f53524711": "Nie udało się uzyskać tokena sesji KCode Connect.",
-  "33a1468c910c1c59": "Przekroczono limit czasu uzyskiwania tokena sesji KCode Connect.",
-  "8d8c6560ae7c6983": "Token sesji KCode Connect jest niedostępny.",
-  "5dcd1920bf4390e5": "Zaloguj się do KCode Connect przed wyrejestrowaniem środowiska.",
-  "90eecee7de5a621f": "Zaloguj się do KCode Connect przed połączeniem KCode Chat.",
-  "165d0f587b040a74": "Zaloguj się do KCode Connect przed odłączeniem KCode Chat.",
-  "4ab74e5b04bcbbdb": "Zaloguj się do KCode Connect przed wczytaniem danych relaya.",
-  "f50c2c167df8c59e": "Nie udało się wczytać danych KCode Connect.",
+  "c52ca6604d8c3409": "Could not obtain the KCode Connect session token.",
+  "a707b1c903edd702": "Timed out obtaining the KCode Connect session token.",
+  "e8cd972dc2deeaab": "The KCode Connect session token is unavailable.",
+  "fdf65b40da2384d3": "Sign in to KCode Connect before deregistering an environment.",
+  "0c7fa2cb50db8e7d": "Sign in to KCode Connect before linking KCode Chat.",
+  "f2e5f6ad126ece79": "Sign in to KCode Connect before unlinking KCode Chat.",
+  "825e0e9cfac3fd89": "Sign in to KCode Connect before loading relay data.",
+  "6cc6ae37fc49821e": "Could not load KCode Connect data.",
   "3d04fa76db44a4c8": ["To połączenie wymaga ", ["scope"], "."],
   "849d98121b8e81c5": [["host"], " nie jest połączony."],
   "0521142bfed308ba": [
@@ -8144,7 +8173,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
-  "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez KCode Connect z tego konta.",
+  "428fb2f28fa619c0": "Could not reach that environment through KCode Connect with this account.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
   "faf9a54c3da0cfa0": "Centrum urządzeń",
   "dd60f32ec278b01d": "Narzędzia agenta",
@@ -8170,7 +8199,7 @@
   "805d4132c9755233": "Wersje nie zostały sprawdzone. Połącz hosta ponownie i sprawdź wersje.",
   "ee8f10f9673d9aa2": "Aktualizacja oczekuje. Wymagane narzędzia zainstalują się automatycznie przy następnym użyciu. Host potrzebuje dostępu do sieci; starsza instalacja nie jest używana jako zapas.",
   "97ecf466ac79272d": "Wymagane narzędzia instalują się automatycznie w razie potrzeby. Sprawdzanie wersji niczego nie instaluje ani nie uruchamia.",
-  "6f99299bcc321604": "Serwer KCode tego środowiska wybiera wersje narzędzi urządzeń dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
+  "c7205164e78900ea": "This environment's KCode server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "Brak podpisującego DPoP do autoryzacji żądania środowiska.",
   "1cc3606699b32265": "Nie udało się utworzyć dowodu autoryzacji żądania środowiska.",
   "b99d23b1147d1483": "Brak usługi autoryzacji relaya dla żądania środowiska.",
@@ -8422,32 +8451,32 @@
   "94e485621988ab44": ["Ścieżka: ", ["path"]],
   "ff56417bdb195448": ["Środowisko: ", ["environment"]],
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
-  "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostają usunięte z KCode. Sesje dostawców są zachowane.",
-  "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostają usunięte z KCode. Sesje dostawców są zachowane.",
+  "227682cc7d274210": "Those threads and any archived threads are deleted from KCode. Provider sessions are kept.",
+  "6e5a739519e6a845": "Any archived threads are deleted from KCode. Provider sessions are kept.",
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, a nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają bez zmian.",
   "0e54bead1984a4c7": "Tej akcji nie można cofnąć.",
-  "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie KCode.",
+  "090862e7bc3e51de": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen KCode.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
   "d08ccb18ce9f350f": "Połączenie HTTP środowiska nie jest gotowe.",
   "bc5b3e98befaf0e5": ["Środowisko ", ["environmentId"], " jest offline."],
   "a73d2c3ed489108b": ["Środowisko ", ["environmentId"], " jest zablokowane."],
   "c1600e511e771dce": ["Środowisko ", ["environmentId"], " nie jest połączone."],
-  "90164b8a5bf68c9f": [
-    "Nie udało się potwierdzić, że serwer wznowił działanie na kcode@",
+  "aa09b23dd59bbe89": [
+    "Could not confirm that the server resumed on kcode@",
     ["version"],
-    ". Połącz się ponownie, aby sprawdzić wynik aktualizacji."
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "Aktualizacja kcode@",
+  "5c843aceac25fe28": [
+    "The kcode@",
     ["version"],
-    " zakończyła się, zanim serwer przyjął ponowne uruchomienie."
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "Aplikacja desktopowa wznowiła działanie bez zainstalowania przygotowanej aktualizacji.",
-  "a39fc2719a7760d6": ["Aktualizacja kcode@", ["version"], " została zacommitowana."],
-  "94a4108f41bb9fa7": ["Aktualizacja kcode@", ["version"], " została wycofana."],
-  "b0e78051d0f50f7d": ["Aktualizacja kcode@", ["version"], " nie powiodła się."],
+  "259db52ff5baad4b": ["The kcode@", ["version"], " update committed."],
+  "3e530ec0963ac51b": ["The kcode@", ["version"], " update rolled-back."],
+  "c70d455f16a29d1f": ["The kcode@", ["version"], " update failed."],
   "271334d88b8554f9": "Aktualizacja serwera nie powiodła się.",
   "65a0c52354e19a48": [
     "Ten build ",
@@ -8680,7 +8709,7 @@
   "86fd5e56fce46f08": "Skonfigurowany hook",
   "983f531acc51c3c2": "Dlaczego pojawiło się to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby zatrzymać te monity.",
-  "ec72bcb7a2beb08b": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, np. usunięcie, którego ścieżki nie może zweryfikować. KCode nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli tego oczekujesz.",
+  "2c49205d651c116b": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. KCode can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -8919,137 +8948,6 @@
   "83d4b58f3b272668": "Nagrania głosowe są ograniczone do pięciu minut.",
   "e5dd1bc7e06d05c5": "Nie udało się wysłać audio z mikrofonu.",
   "2aa7bc5b038bc9b2": "Nie udało się zakończyć transkrypcji na żywo.",
-  "35bce3e0c031e2f9": "Kompaktowanie kontekstu nie powiodło się",
-  "e6f8df86f9a695b1": "Kompaktowanie kontekstu zatrzymane",
-  "652d49a870f94e28": ["Kontekst skompaktowany ", ["before"], " → ", ["after"], " tokenów"],
-  "16c02d4e869171fd": "Kontekst skompaktowany",
-  "72161971be7a78f6": "Wykonywanie polecenia",
-  "0ab0a23e9ef2d537": "Nieudane polecenie",
-  "f1a5c9265c6696b0": "Odrzucone polecenie",
-  "0e2fac3a29f00795": "Zatrzymane polecenie",
-  "88a050751d858e0e": "Wykonano polecenie",
-  "c86bded629290a45": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Sprawdzono podłączone pull requesty",
-        "other": ["Sprawdzono podłączone pull requesty ", ["count"], " razy"]
-      }
-    ]
-  ],
-  "79d29ded1c1edcd8": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Przeczytano ", ["count"], " pliki"],
-        "many": ["Przeczytano ", ["count"], " plików"],
-        "one": ["Przeczytano ", ["count"], " plik"],
-        "other": ["Przeczytano ", ["count"], " plików"]
-      }
-    ]
-  ],
-  "edfda0363ba491fd": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Zmieniono ", ["count"], " pliki"],
-        "many": ["Zmieniono ", ["count"], " plików"],
-        "one": ["Zmieniono ", ["count"], " plik"],
-        "other": ["Zmieniono ", ["count"], " plików"]
-      }
-    ]
-  ],
-  "cb21c831f0c34e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Wykonano ", ["count"], " polecenia"],
-        "many": ["Wykonano ", ["count"], " poleceń"],
-        "one": ["Wykonano ", ["count"], " polecenie"],
-        "other": ["Wykonano ", ["count"], " poleceń"]
-      }
-    ]
-  ],
-  "77c48c3c35e9fdd6": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Przeszukano sieć ", ["count"], " razy"],
-        "many": ["Przeszukano sieć ", ["count"], " razy"],
-        "one": ["Przeszukano sieć ", ["count"], " raz"],
-        "other": ["Przeszukano sieć ", ["count"], " razy"]
-      }
-    ]
-  ],
-  "87c10abe82b4aaef": "Przeszukano pliki",
-  "7701f3e9568afec7": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Przeszukano kod ", ["count"], " razy"],
-        "many": ["Przeszukano kod ", ["count"], " razy"],
-        "one": ["Przeszukano kod ", ["count"], " raz"],
-        "other": ["Przeszukano kod ", ["count"], " razy"]
-      }
-    ]
-  ],
-  "cccc94379e723aa9": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Wykorzystano ", ["count"], " narzędzia"],
-        "many": ["Wykorzystano ", ["count"], " narzędzi"],
-        "one": ["Wykorzystano ", ["count"], " narzędzie"],
-        "other": ["Wykorzystano ", ["count"], " narzędzi"]
-      }
-    ]
-  ],
-  "5a7d7ce57f3fea7a": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Otrzymano ", ["count"], " aktualizacje"],
-        "many": ["Otrzymano ", ["count"], " aktualizacji"],
-        "one": ["Otrzymano ", ["count"], " aktualizację"],
-        "other": ["Otrzymano ", ["count"], " aktualizacji"]
-      }
-    ]
-  ],
-  "55be5bf2ac6ed38e": [["first"], " i ", ["second"]],
-  "b3b574a4fc90cc14": [["items"], " i ", ["last"]],
-  "645318050ff9cf71": "Myśl",
-  "fa44b4c161a9e427": ["Myśl (×", ["count"], ")"],
-  "db156f54150910d9": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": ["Użyto integracji ", ["names"]],
-        "other": ["Użyto integracji ", ["names"]]
-      }
-    ]
-  ],
-  "46b0d70b1b7b9425": ["Użyto ", ["names"]],
-  "da4525efcb069c29": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Wykonano ", ["count"], " inne akcje"],
-        "many": ["Wykonano ", ["count"], " innych akcji"],
-        "one": ["Wykonano ", ["count"], " inną akcję"],
-        "other": ["Wykonano ", ["count"], " innych akcji"]
-      }
-    ]
-  ],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -9484,87 +9382,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "405006499cde353c": [
     [
       "status",
       "select",
       {
-        "completed": "Utworzono wątki KCode",
-        "declined": "Odmówiono utworzenia wątków KCode",
-        "failed": "Nie udało się utworzyć wątków KCode",
-        "inProgress": "Tworzenie wątków KCode",
-        "other": "Tworzenie wątków KCode",
-        "stopped": "Zatrzymano tworzenie wątków KCode"
+        "completed": "Created KCode threads",
+        "declined": "Declined to create KCode threads",
+        "failed": "Failed to create KCode threads",
+        "inProgress": "Creating KCode threads",
+        "other": "Creating KCode threads",
+        "stopped": "Stopped creating KCode threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "252865d8c1528043": [
     [
       "status",
       "select",
       {
-        "completed": "Uruchomiono wątek KCode",
-        "declined": "Odmówiono uruchomienia wątku KCode",
-        "failed": "Nie udało się uruchomić wątku KCode",
-        "inProgress": "Uruchamianie wątku KCode",
-        "other": "Uruchamianie wątku KCode",
-        "stopped": "Zatrzymano uruchamianie wątku KCode"
+        "completed": "Started a KCode thread",
+        "declined": "Declined to start a KCode thread",
+        "failed": "Failed to start a KCode thread",
+        "inProgress": "Starting a KCode thread",
+        "other": "Starting a KCode thread",
+        "stopped": "Stopped starting a KCode thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "273f2eb838fb8a8f": [
     [
       "status",
       "select",
       {
-        "completed": "Wyświetlono listę wątków KCode",
-        "declined": "Odmówiono wyświetlenia listy wątków KCode",
-        "failed": "Nie udało się wyświetlić listy wątków KCode",
-        "inProgress": "Wyświetlanie listy wątków KCode",
-        "other": "Wyświetlanie listy wątków KCode",
-        "stopped": "Zatrzymano wyświetlanie listy wątków KCode"
+        "completed": "Listed KCode threads",
+        "declined": "Declined to list KCode threads",
+        "failed": "Failed to list KCode threads",
+        "inProgress": "Listing KCode threads",
+        "other": "Listing KCode threads",
+        "stopped": "Stopped listing KCode threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "d930025cc08f07f1": [
     [
       "status",
       "select",
       {
-        "completed": "Przeczytano wątek KCode",
-        "declined": "Odmówiono przeczytania wątku KCode",
-        "failed": "Nie udało się przeczytać wątku KCode",
-        "inProgress": "Czytanie wątku KCode",
-        "other": "Czytanie wątku KCode",
-        "stopped": "Zatrzymano czytanie wątku KCode"
+        "completed": "Read a KCode thread",
+        "declined": "Declined to read a KCode thread",
+        "failed": "Failed to read a KCode thread",
+        "inProgress": "Reading a KCode thread",
+        "other": "Reading a KCode thread",
+        "stopped": "Stopped reading a KCode thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "dbdf87f33ffa93ca": [
     [
       "status",
       "select",
       {
-        "completed": "Wysłano do wątku KCode",
-        "declined": "Odmówiono wysłania do wątku KCode",
-        "failed": "Nie udało się wysłać do wątku KCode",
-        "inProgress": "Wysyłanie do wątku KCode",
-        "other": "Wysyłanie do wątku KCode",
-        "stopped": "Zatrzymano wysyłanie do wątku KCode"
+        "completed": "Sent to a KCode thread",
+        "declined": "Declined to send to a KCode thread",
+        "failed": "Failed to send to a KCode thread",
+        "inProgress": "Sending to a KCode thread",
+        "other": "Sending to a KCode thread",
+        "stopped": "Stopped sending to a KCode thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "884930a4205d9558": [
     [
       "status",
       "select",
       {
-        "completed": "Oczekiwano na wątek KCode",
-        "declined": "Odmówiono oczekiwania na wątek KCode",
-        "failed": "Nie udało się doczekać na wątek KCode",
-        "inProgress": "Oczekiwanie na wątek KCode",
-        "other": "Oczekiwanie na wątek KCode",
-        "stopped": "Zatrzymano oczekiwanie na wątek KCode"
+        "completed": "Waited for a KCode thread",
+        "declined": "Declined to wait for a KCode thread",
+        "failed": "Failed to wait for a KCode thread",
+        "inProgress": "Waiting for a KCode thread",
+        "other": "Waiting for a KCode thread",
+        "stopped": "Stopped waiting for a KCode thread"
       }
     ]
   ],
@@ -9596,17 +9494,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "e42ecda4215f1abb": [
     [
       "status",
       "select",
       {
-        "completed": "Zażądano przerwania wątku KCode",
-        "declined": "Odmówiono przerwania wątku KCode",
-        "failed": "Nie udało się przerwać wątku KCode",
-        "inProgress": "Przerywanie wątku KCode",
-        "other": "Przerywanie wątku KCode",
-        "stopped": "Zatrzymano przerywanie wątku KCode"
+        "completed": "Requested an interrupt of a KCode thread",
+        "declined": "Declined to interrupt a KCode thread",
+        "failed": "Failed to interrupt a KCode thread",
+        "inProgress": "Interrupting a KCode thread",
+        "other": "Interrupting a KCode thread",
+        "stopped": "Stopped interrupting a KCode thread"
       }
     ]
   ],
@@ -10254,17 +10152,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "675f016b9a88a91a": [
     [
       "status",
       "select",
       {
-        "completed": "Zaktualizowano metadane wątku KCode",
-        "declined": "Odmówiono zaktualizowania metadanych wątku KCode",
-        "failed": "Nie udało się zaktualizować metadanych wątku KCode",
-        "inProgress": "Aktualizowanie metadanych wątku KCode",
-        "other": "Aktualizowanie metadanych wątku KCode",
-        "stopped": "Zatrzymano aktualizowanie metadanych wątku KCode"
+        "completed": "Updated KCode thread metadata",
+        "declined": "Declined to update KCode thread metadata",
+        "failed": "Failed to update KCode thread metadata",
+        "inProgress": "Updating KCode thread metadata",
+        "other": "Updating KCode thread metadata",
+        "stopped": "Stopped updating KCode thread metadata"
       }
     ]
   ],
@@ -10405,6 +10303,48 @@
         "inProgress": "Ustawianie motywu",
         "other": "Ustawianie motywu",
         "stopped": "Zatrzymano ustawianie motywu"
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wyświetlono serwery MCP",
+        "declined": "Odrzucono wyświetlanie serwerów MCP",
+        "failed": "Nie udało się wyświetlić serwerów MCP",
+        "inProgress": "Wyświetlanie serwerów MCP",
+        "other": "Wyświetlanie serwerów MCP",
+        "stopped": "Zatrzymano wyświetlanie serwerów MCP"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skonfigurowano serwer MCP",
+        "declined": "Odrzucono konfigurowanie serwera MCP",
+        "failed": "Nie udało się skonfigurować serwera MCP",
+        "inProgress": "Konfigurowanie serwera MCP",
+        "other": "Konfigurowanie serwera MCP",
+        "stopped": "Zatrzymano konfigurowanie serwera MCP"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Usunięto serwer MCP",
+        "declined": "Odrzucono usuwanie serwera MCP",
+        "failed": "Nie udało się usunąć serwera MCP",
+        "inProgress": "Usuwanie serwera MCP",
+        "other": "Usuwanie serwera MCP",
+        "stopped": "Zatrzymano usuwanie serwera MCP"
       }
     ]
   ],
@@ -10590,6 +10530,137 @@
       }
     ]
   ],
+  "35bce3e0c031e2f9": "Kompaktowanie kontekstu nie powiodło się",
+  "e6f8df86f9a695b1": "Kompaktowanie kontekstu zatrzymane",
+  "652d49a870f94e28": ["Kontekst skompaktowany ", ["before"], " → ", ["after"], " tokenów"],
+  "16c02d4e869171fd": "Kontekst skompaktowany",
+  "72161971be7a78f6": "Wykonywanie polecenia",
+  "0ab0a23e9ef2d537": "Nieudane polecenie",
+  "f1a5c9265c6696b0": "Odrzucone polecenie",
+  "0e2fac3a29f00795": "Zatrzymane polecenie",
+  "88a050751d858e0e": "Wykonano polecenie",
+  "c86bded629290a45": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Sprawdzono podłączone pull requesty",
+        "other": ["Sprawdzono podłączone pull requesty ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "79d29ded1c1edcd8": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeczytano ", ["count"], " pliki"],
+        "many": ["Przeczytano ", ["count"], " plików"],
+        "one": ["Przeczytano ", ["count"], " plik"],
+        "other": ["Przeczytano ", ["count"], " plików"]
+      }
+    ]
+  ],
+  "edfda0363ba491fd": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zmieniono ", ["count"], " pliki"],
+        "many": ["Zmieniono ", ["count"], " plików"],
+        "one": ["Zmieniono ", ["count"], " plik"],
+        "other": ["Zmieniono ", ["count"], " plików"]
+      }
+    ]
+  ],
+  "cb21c831f0c34e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wykonano ", ["count"], " polecenia"],
+        "many": ["Wykonano ", ["count"], " poleceń"],
+        "one": ["Wykonano ", ["count"], " polecenie"],
+        "other": ["Wykonano ", ["count"], " poleceń"]
+      }
+    ]
+  ],
+  "77c48c3c35e9fdd6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeszukano sieć ", ["count"], " razy"],
+        "many": ["Przeszukano sieć ", ["count"], " razy"],
+        "one": ["Przeszukano sieć ", ["count"], " raz"],
+        "other": ["Przeszukano sieć ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "87c10abe82b4aaef": "Przeszukano pliki",
+  "7701f3e9568afec7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Przeszukano kod ", ["count"], " razy"],
+        "many": ["Przeszukano kod ", ["count"], " razy"],
+        "one": ["Przeszukano kod ", ["count"], " raz"],
+        "other": ["Przeszukano kod ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "cccc94379e723aa9": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wykorzystano ", ["count"], " narzędzia"],
+        "many": ["Wykorzystano ", ["count"], " narzędzi"],
+        "one": ["Wykorzystano ", ["count"], " narzędzie"],
+        "other": ["Wykorzystano ", ["count"], " narzędzi"]
+      }
+    ]
+  ],
+  "5a7d7ce57f3fea7a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Otrzymano ", ["count"], " aktualizacje"],
+        "many": ["Otrzymano ", ["count"], " aktualizacji"],
+        "one": ["Otrzymano ", ["count"], " aktualizację"],
+        "other": ["Otrzymano ", ["count"], " aktualizacji"]
+      }
+    ]
+  ],
+  "55be5bf2ac6ed38e": [["first"], " i ", ["second"]],
+  "b3b574a4fc90cc14": [["items"], " i ", ["last"]],
+  "645318050ff9cf71": "Myśl",
+  "fa44b4c161a9e427": ["Myśl (×", ["count"], ")"],
+  "db156f54150910d9": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": ["Użyto integracji ", ["names"]],
+        "other": ["Użyto integracji ", ["names"]]
+      }
+    ]
+  ],
+  "46b0d70b1b7b9425": ["Użyto ", ["names"]],
+  "da4525efcb069c29": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wykonano ", ["count"], " inne akcje"],
+        "many": ["Wykonano ", ["count"], " innych akcji"],
+        "one": ["Wykonano ", ["count"], " inną akcję"],
+        "other": ["Wykonano ", ["count"], " innych akcji"]
+      }
+    ]
+  ],
   "e9425ec49c42b470": "Myśl",
   "547f96861c267f10": "Przeczytano plik",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " więcej"],
@@ -10669,9 +10740,9 @@
   "db5c97ba37b447fc": "Wyświetlanie relay",
   "ab1791be94df42b5": "Sprawdzanie łączności zarządzanego relay.",
   "c4753af3e09f2b90": "Zarządzanie relay",
-  "33b60e0f1fb5dd0a": "Aktualizowanie preferencji relay lub odłączanie KCode Connect.",
+  "0c0bff0dcbbf6a41": "Update relay preferences or unlink KCode Connect.",
   "131302c65dab486f": "Konfigurowanie relay (admin)",
-  "e1b7c11173f4c01a": "Konfigurowanie lub zastępowanie KCode Connect, włącznie z jego zaufanym wystawcą poświadczeń parowania.",
+  "b66aaab74975441d": "Set up or replace KCode Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "Połącz się z tym środowiskiem, aby wyświetlić uprawnienia tej sesji.",
   "e15223b5e89cdd51": "To środowisko nie przyjęło Twojej sesji. Połącz się ponownie, aby spróbować jeszcze raz.",
   "599f8a0035749616": "Nie udało się zweryfikować Twoich uprawnień. Ponawianie automatyczne.",
@@ -10686,36 +10757,6 @@
   "099eef32a2cf82a1": "Szablon obrazu",
   "26916b8f5cd2d44b": "Szablon e-maila",
   "06b52c7c27f85367": "Szablon Slacka",
-  "a9fc75232c0c5868": [["ms"], "ms"],
-  "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
-  "69643c4709fff61e": [["hours"], " godz. ", ["minutes"], " min ", ["seconds"], " s"],
-  "49be54dbb30869ff": [["hours"], " godz. ", ["seconds"], " s"],
-  "a0617ef433010e57": "PR",
-  "bbb46141e6b2842e": "ID lub link",
-  "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
-  "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
-  "88cabe9d3d76aa3c": [["name"], " (przy dokończeniu)"],
-  "1d532ae8b2574e59": [
-    "Ten prompt ma więcej niż ",
-    ["maxLength"],
-    " znaków, więc KCode go nie otworzyło."
-  ],
-  "6c259b0d84925fb1": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. KCode go nie otworzyło.",
-  "5ce2e1997e265e92": "Ten link wskazuje pull request, którego KCode nie może odczytać.",
-  "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
-  "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego KCode nie może odczytać.",
-  "f6dd82054d2c8b75": [
-    "Po zatrzymaniu ",
-    ["environment"],
-    " wysyła nagranie do OpenRouter. OpenRouter wybiera, kto uruchamia Twój model. KCode żąda zerowego przechowywania danych; Twoje konto OpenRouter może zezwalać na przechowywanie ze względów bezpieczeństwa."
-  ],
-  "3dddfb8a85fbfab9": [
-    "Po zatrzymaniu ",
-    ["environment"],
-    " wysyła Twoje nagranie i podpowiedzi słownikowe, w tym nazwy projektów, do ",
-    ["provider"],
-    "."
-  ],
   "dd12e4956281f080": "Podłącz pull requesta",
   "ed7f90b692b42cde": "Podłącz pull requesty",
   "766eecc1c2a407e8": "Odłącz pull requesta",
@@ -10752,15 +10793,15 @@
   "40c8e225eed10ca7": "Zaktualizuj zaplanowane zadanie",
   "0e50139ae52e8574": "Usuń zaplanowane zadanie",
   "426e688beafeafb5": "Poproś o sekret",
-  "65c6ae1b8c479bd9": "Utwórz wątki KCode",
-  "0bf893cf81f4d690": "Uruchom wątek KCode",
-  "991645bf3b64de7e": "Wyświetl listę wątków KCode",
-  "fd3ad10da61be23e": "Przeczytaj wątek KCode",
-  "a4ec28193a956093": "Wyślij do wątku KCode",
-  "aff5dac41c1f2c66": "Czekaj na wątek KCode",
+  "59397532311e0a48": "Create KCode threads",
+  "ce11ba985e432fa9": "Start a KCode thread",
+  "e087b3062929161e": "List KCode threads",
+  "fec3846decffb3af": "Read a KCode thread",
+  "39d71675e7072c15": "Send to a KCode thread",
+  "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "Zatrzymaj workflowa",
   "ad9eee7524568002": "Zaktualizuj oczekiwania w tle",
-  "19b48fcc52328f1a": "Przerwij wątek KCode",
+  "2cc9b011b416c14e": "Interrupt a KCode thread",
   "c2df5bdda884d8bc": "Przekaż wątek do worktree gita",
   "d27ed5407327d529": "Pobierz status worktree wątku",
   "fc504215ae399b8d": "Pobierz status przeglądarki podglądu",
@@ -10807,7 +10848,7 @@
   "b8f026420851a65e": "Przeszukaj treść wątku",
   "5f92fd5ae0997594": "Przeczytaj transfery wątku",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
-  "aabc7679b1936396": "Zaktualizuj metadane wątku KCode",
+  "e5742d9d234c2639": "Update KCode thread metadata",
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi obszaru roboczego",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
@@ -10818,6 +10859,9 @@
   "4dd1e2dd1d52ded5": "Zaktualizuj preferencje środowiska",
   "ed540e076c53684e": "Przeczytaj motywy",
   "d2adc348f98c2ee6": "Ustaw motyw",
+  "97c5edf5963a188d": "Wyświetl serwery MCP",
+  "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
+  "8c543c73a3b7c3f5": "Usuń serwer MCP",
   "5d0073f8f89c6872": "Uruchom wątek projektu",
   "4409a4deca3eda41": "Wyświetl listę projektów",
   "f9e808763f69d497": "Przeczytaj projekt",
@@ -10831,6 +10875,36 @@
   "80aef62df7099103": "Wyświetl podgląd strony HTML",
   "adc1435d48c7bf60": "Wyrenderuj stronę HTML",
   "badd5d18a9ce67c5": "Wyślij wiadomość",
+  "a9fc75232c0c5868": [["ms"], "ms"],
+  "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
+  "69643c4709fff61e": [["hours"], " godz. ", ["minutes"], " min ", ["seconds"], " s"],
+  "49be54dbb30869ff": [["hours"], " godz. ", ["seconds"], " s"],
+  "a0617ef433010e57": "PR",
+  "bbb46141e6b2842e": "ID lub link",
+  "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
+  "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
+  "88cabe9d3d76aa3c": [["name"], " (przy dokończeniu)"],
+  "b0e051425d0ea99a": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so KCode did not open it."
+  ],
+  "4d980e37c635d59e": "This prompt had only hidden characters, so it may be malicious. KCode did not open it.",
+  "d0032f24c42db32d": "This link names a pull request KCode cannot read.",
+  "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
+  "cc887aa0908ad558": "This link names a repository KCode cannot read.",
+  "61c8b27c3ea65f2d": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. KCode requests zero data retention; your OpenRouter account may allow safety retention."
+  ],
+  "3dddfb8a85fbfab9": [
+    "Po zatrzymaniu ",
+    ["environment"],
+    " wysyła Twoje nagranie i podpowiedzi słownikowe, w tym nazwy projektów, do ",
+    ["provider"],
+    "."
+  ],
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "c6fd2848c9e031cd": ["Wpis licencji ", ["number"], " nie jest obiektem."],
   "2b05c9878fcc5d2a": ["Wpis licencji ", ["number"], " ma nieprawidłowy kształt."],
@@ -10964,7 +11038,7 @@
   "5d4dcc8a1fbee6bf": "Podgląd",
   "11d80d67a8861a8c": "Beta",
   "72204cfcf2944f48": "Mobilna powierzchnia sterowania dla Twoich środowisk kodowania na żywo",
-  "4dff75c6cde64b6e": "KCode, Wątki",
+  "db84000cf4d8f8f5": "KCode, Threads",
   "fef8fba3d31d6e90": ["Ponów wysyłanie ", ["name"]],
   "c487d01b5d9e8bf4": ["Wysyłanie ", ["name"], ", ", ["percent"], "%"],
   "b7fc3c8b11777d62": ["Otwórz ", ["name"]],
@@ -11136,6 +11210,28 @@
       }
     ]
   ],
+  "4a40f14f9cb4a440": ["Open Maestro (", ["blockedCount"], " awaiting you)"],
+  "5b0780014fb9da01": ["Open Maestro (", ["activeCount"], " running)"],
+  "15d17a8b44187b15": "Open Maestro",
+  "2c6e599a21191811": "Maestro",
+  "25d630fee9ff7b0b": "Maestro isn't available on this environment. Update the machine's KCode app.",
+  "fb83e325b9e59ae9": "Could not open Maestro.",
+  "96ae6672e460e753": "No model available",
+  "22f94351ff375ce4": "Set up a provider on this environment, then start a new conversation.",
+  "337f7cf7ccc6683a": "Could not start a conversation",
+  "3bf5ab5dbd1d15b8": "Try again once the environment is online.",
+  "39570c4383c4ddae": "Connect a machine to talk to its Maestro.",
+  "7b91ac3a1b3e29a5": "Maestro unavailable",
+  "cb567caa85b55da5": "New Maestro conversation",
+  "7784700de269772e": "Close Maestro",
+  "42e456f5b4e2e3c7": "Waking Maestro…",
+  "bf08f1eb1a458fc8": "Opening Maestro…",
+  "47ba2175479eff00": "Maestro",
+  "1f11dda3070bbdf3": "Your orchestrator",
+  "3fcb0148d99f0785": "Opening Maestro…",
+  "833954c71c932a0d": "Maestro isn't reachable",
+  "fd35332fe1fb6ca4": "Reconnect this environment to open the Maestro conversation.",
+  "e5d7d7bfda837f88": "Połącz środowisko ponownie",
   "5c096da59920f00f": "Punkt listy",
   "f92b4a0c6d770bb0": "Zagnieżdżony punkt listy",
   "28ea3e1a9f9cf7ad": ["Element listy ", ["n"]],
@@ -11155,6 +11251,7 @@
   "a4551afb9f8ca5db": "Cytuj",
   "121f65863c7ba81c": "Skopiuj",
   "7e1af7e45a4afe12": "Skopiuj kod",
+  "08423c29da470aa7": "Wyślij wiadomość",
   "d10c9348f818220f": "Nie udało się wczytać renderera diagramów.",
   "64e950d19d0040cd": "Nie udało się wyrenderować diagramu.",
   "d69220a359d235f6": "Pokaż diagram",
@@ -11170,7 +11267,6 @@
   ],
   "53f8c86c48b6c357": "Cytat asystenta",
   "6c2de1d96da46394": "Otwórz cytat",
-  "08423c29da470aa7": "Wyślij wiadomość",
   "a0fc44bac27fef26": "Szukaj",
   "350ec8605ea56527": "Transkrypcja głosowa na urządzeniu nie jest dostępna dla języka tego urządzenia.",
   "8089a2d787dd6276": "Brak miejsca na dyktowanie na urządzeniu. Zwolnij pamięć urządzenia i spróbuj ponownie.",
@@ -11854,7 +11950,6 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Pomaga zespołowi KCode naprawiać problemy z połączeniami. Ślady zawierają czasy, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji, nigdy Twoje wątki, prompty ani kod. Możesz to zmienić w Ustawienia > O KCode > Diagnostyka.",
   "303f9e0e53a6ce33": ["Akcje dla ", ["environment"]],
   "380ac33a4ff9f22e": "Wczytywanie środowisk",
   "5db99c0d6e154509": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
@@ -11890,20 +11985,51 @@
   "607d719bf7cd6933": ["Włącz ", ["environment"]],
   "a35685d9ad9de747": "Wczytywanie połączonych środowisk chmurowych.",
   "91ca3ba7b2f9d6b6": "Brak dodatkowych połączonych środowisk chmurowych.",
+  "eafabd7f251f7a5b": [
+    "Nowe urządzenie zalogowało się do ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " środowisk"],
+        "many": [["count"], " środowisk"],
+        "one": [["count"], " środowiska"],
+        "other": [["count"], " środowiska"]
+      }
+    ]
+  ],
+  "bc78867e7881ab9a": [
+    ["device"],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove it in Settings → Access in KCode on each computer."
+  ],
+  "fe66a5c485aef3ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
+      }
+    ],
+    " connected through ",
+    ["product"],
+    ". If this was not you, remove them in Settings → Access in KCode on each computer."
+  ],
   "30da3cd3e5597bc9": "Co spróbować",
   "561f8e3097bf9636": ["Zwiń szczegóły ", ["environment"]],
   "e3bd74271920fc48": ["Rozwiń szczegóły ", ["environment"]],
-  "e5d7d7bfda837f88": "Połącz środowisko ponownie",
   "c799e4f42463451c": "Usuń środowisko",
   "9eb2dbf6073def42": "Zapisz",
   "2b9745f9017f252d": "Przytrzymaj długo, aby skopiować identyfikator trace'a",
   "ce40c21be0818962": "Kopiuje identyfikator trace'a",
   "c084c4ddc415080e": ["Skopiuj identyfikator trace'a ", ["traceId"]],
   "5cfe84c84ebab779": ["Połącz z ", ["environment"]],
-  "063bcb497a48e505": [
-    "Utwórz kod parowania na ",
+  "af9f0acebbb07454": [
+    "Create a pairing code on ",
     ["environment"],
-    ", w jego Ustawieniach → Udostępnianie i dostęp albo poleceniem `kcode auth pairing create`, i wpisz go tutaj."
+    ", in its Settings → Sharing & access or with `kcode auth pairing create`, and enter it here."
   ],
   "7faad0b047fe4aa9": "Zeskanuj kod QR",
   "b39cfcc77695cca9": "Albo wpisz go",
@@ -12017,16 +12143,8 @@
   },
   "464403aea87c6189": "Dziennik awarii niedostępny",
   "7464b878a45eda77": "Zapisy awarii przy uruchamianiu są przechowywane tylko w wersjach ze sklepu i TestFlight.",
-  "b769ecfb64585798": "Raporty awarii",
-  "dc7bb245682702c3": "Wysyłaj raporty awarii",
-  "e98d7b1583b5057c": [
-    "Gdy aplikacja łączy się z komputerem przez ",
-    ["product"],
-    ", wysyła zespołowi KCode czas trwania każdego kroku, typy błędów, identyfikator tej sesji aplikacji i wersję aplikacji. Ślady nigdy nie zawierają Twoich wątków, promptów ani kodu."
-  ],
   "93eb8ae0bf209025": "Odczytywanie dziennika awarii…",
   "4429ccae147b2b2f": "Wklej raport do zgłoszenia na GitHubie. Zawiera wersję aplikacji, komunikat błędu JavaScript i stos komponentów. Komunikaty błędów mogą cytować wartości z aplikacji, więc przeczytaj go przed udostępnieniem.",
-  "58df920ec2681250": "Gdy aplikacja ulega awarii albo napotyka błąd, wysyła komunikat błędu, ślad stosu, wersję aplikacji oraz model urządzenia i wersję systemu operacyjnego do zespołu KCode. Każde uruchomienie wysyła też czasy startu. Raporty zawierają losowy identyfikator tej instalacji.",
   "1dd993097b000338": "Nie udało się wyświetlić diffu",
   "9f5803fbf9c4c9f2": "Spróbuj ponownie wczytać widok diffu.",
   "6303d25312581389": "Ponów diff",
@@ -13011,7 +13129,7 @@
   "c8c52fccfab3ed12": "Dni bezczynności",
   "bd1801b4c1402c9f": "Domyślne automatyczne dokańczanie różni się",
   "a39859173ceced06": "Składaj wątki robocze i monitorujące do Sekcji roboczej. Wracają na górę listy, gdy Cię potrzebują. Gdy to jest włączone, aktywne wątki są uporządkowane według czasu i nie można ich przenosić.",
-  "3a260203f2c67208": "Raporty trafiają do zespołu KCode. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
+  "daa4c3504a7c2d88": "Reports go to the KCode team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "dd96626316161779": ["Pobrać ", ["model"], "?"],
   "99efdf5c165f63db": [
     ["environment"],
@@ -13189,7 +13307,7 @@
   ],
   "cd33167e7c49cac0": "To działanie wymaga zapisanego wątku.",
   "bd011a70a5d3a000": "Nie udało się wykonać pull",
-  "4e0710d19dfc2e7e": "Wysłać ten raport do zespołu KCode?",
+  "54b15f6fac4f8be1": "Send this report to the KCode team?",
   "bddfc683c21e1362": "To wszystko, co opuszcza Twoją maszynę. Nic nie zostanie wysłane, dopóki nie dotkniesz Wyślij.",
   "bf19826f81484328": "Dołącz rozmowę",
   "ddb7e6f8ce99e657": "Tylko ktoś, kto może uruchamiać agentów na tej maszynie, może go wysłać lub odrzucić.",
@@ -13699,7 +13817,9 @@
   "fd0e3dabf28f6c06": "Ustawienia wątku",
   "92482884b20a2264": "Anuluj ustawienia wątku",
   "686ff5c5493e3e5b": "Filtry modeli",
+  "056a7d2d40da10d3": "Tylko ulubione",
   "c1899370994a56c8": "Dostawca",
+  "3810eda57e4cf9bb": "Pokaż starsze modele",
   "6981a79a41fb2188": "Zapisz",
   "58ca2fa0558f5710": "Gotowe",
   "44e006e05711cd76": "Opcja",
@@ -14031,7 +14151,7 @@
   ],
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "411d9136c9e0dae3": "Pokazać użycie agentów?",
-  "b8621dc367f22530": "KCode odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
+  "ac682d28eddc9f43": "KCode reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "Możesz to zmienić dla każdego agenta w wersji webowej lub desktopowej: Ustawienia → Dostawcy.",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Zezwól",
@@ -14235,7 +14355,7 @@
   "c43ff42b3f7fabea": "Ukrywa kontrolki dyktowania",
   "6cd19936ba9f9f89": "Ponów dyktowanie",
   "136e886dfbe5951a": "Rejestrator głosu nie jest gotowy. Spróbuj ponownie.",
-  "8aa3e3ac3bbc5255": "Zaktualizuj KCode, aby transkrybować na środowisku.",
+  "2a8425695c910875": "Update KCode to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
   "5609160185fd6322": [
     "zapytano",
@@ -14474,122 +14594,5 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "8c543c73a3b7c3f5": "Usuń serwer MCP",
-  "97c5edf5963a188d": "Wyświetl serwery MCP",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sprawdzono serwery MCP ", ["count"], " raz"],
-        "few": ["Sprawdzono serwery MCP ", ["count"], " razy"],
-        "many": ["Sprawdzono serwery MCP ", ["count"], " razy"],
-        "other": ["Sprawdzono serwery MCP ", ["count"], " razy"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Wyświetlono serwery MCP",
-        "declined": "Odrzucono wyświetlanie serwerów MCP",
-        "failed": "Nie udało się wyświetlić serwerów MCP",
-        "inProgress": "Wyświetlanie serwerów MCP",
-        "other": "Wyświetlanie serwerów MCP",
-        "stopped": "Zatrzymano wyświetlanie serwerów MCP"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Usunięto ", ["count"], " serwer MCP"],
-        "few": ["Usunięto ", ["count"], " serwery MCP"],
-        "many": ["Usunięto ", ["count"], " serwerów MCP"],
-        "other": ["Usunięto ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Skonfigurowano serwer MCP",
-        "declined": "Odrzucono konfigurowanie serwera MCP",
-        "failed": "Nie udało się skonfigurować serwera MCP",
-        "inProgress": "Konfigurowanie serwera MCP",
-        "other": "Konfigurowanie serwera MCP",
-        "stopped": "Zatrzymano konfigurowanie serwera MCP"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skonfigurowano ", ["count"], " serwer MCP"],
-        "few": ["Skonfigurowano ", ["count"], " serwery MCP"],
-        "many": ["Skonfigurowano ", ["count"], " serwerów MCP"],
-        "other": ["Skonfigurowano ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Usunięto serwer MCP",
-        "declined": "Odrzucono usuwanie serwera MCP",
-        "failed": "Nie udało się usunąć serwera MCP",
-        "inProgress": "Usuwanie serwera MCP",
-        "other": "Usuwanie serwera MCP",
-        "stopped": "Zatrzymano usuwanie serwera MCP"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano skonfigurować ", ["count"], " serwer MCP"],
-        "few": ["Próbowano skonfigurować ", ["count"], " serwery MCP"],
-        "many": ["Próbowano skonfigurować ", ["count"], " serwerów MCP"],
-        "other": ["Próbowano skonfigurować ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano usunąć ", ["count"], " serwer MCP"],
-        "few": ["Próbowano usunąć ", ["count"], " serwery MCP"],
-        "many": ["Próbowano usunąć ", ["count"], " serwerów MCP"],
-        "other": ["Próbowano usunąć ", ["count"], " serwera MCP"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Próbowano sprawdzić serwery MCP ", ["count"], " raz"],
-        "few": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
-        "many": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"],
-        "other": ["Próbowano sprawdzić serwery MCP ", ["count"], " razy"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

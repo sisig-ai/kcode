@@ -15,6 +15,19 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
 
+// A Maestro chat names these in its persona, so hiding them behind tool search costs its first turns.
+const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "maestro_memory_read",
+  "maestro_memory_write",
+  "kcode_thread_list",
+  "kcode_thread_read",
+  "kcode_thread_send",
+  "kcode_thread_search",
+  "kcode_thread_launch",
+  "kcode_project_list",
+  "kcode_environment_links",
+]);
+
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
 const MAX_PROXY_SCHEMA_BYTES = 8_000;
@@ -47,6 +60,7 @@ export class McpToolExposure extends Context.Service<
       providerSessionId: string,
       tool: string,
       mode?: McpToolExposureMode,
+      maestro?: boolean,
     ) => boolean;
   }
 >()("kcode/mcp/McpToolExposure") {}
@@ -149,9 +163,11 @@ export const make = (
       }
       return found.map(({ name, description }) => ({ name, description }));
     }),
-    isListed: (providerSessionId, tool, mode = "deferred") =>
-      mode === "deferred-proxy"
+    isListed: (providerSessionId, tool, mode = "deferred", maestro = false) => {
+      if (maestro && MAESTRO_DIRECT_TOOLS.has(tool)) return true;
+      return mode === "deferred-proxy"
         ? PROXY_DIRECT_TOOLS.has(tool)
-        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true,
+        : DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true;
+    },
   });
 };

@@ -4,7 +4,7 @@ import type {
   ProviderInstanceId,
   RuntimeMode,
 } from "@kcode/contracts";
-import { MAESTRO_PROJECT_ID, MAESTRO_RUNTIME_MODE } from "@kcode/contracts";
+import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
@@ -51,7 +51,7 @@ export function initialMaestroSpawnFormState(
   return {
     projectId: projects[0]?.id ?? "",
     model: MAESTRO_SPAWN_AUTO_MODEL,
-    runtimeMode: MAESTRO_RUNTIME_MODE,
+    runtimeMode: "full-access",
     prompt: "",
   };
 }
@@ -134,7 +134,7 @@ export function MaestroSpawnFields({
         </label>
         {projects.length === 0 ? (
           <p className="text-muted-foreground text-sm">
-            <T>No projects on this machine yet. Add one, then spawn into it.</T>
+            <T>No projects on this machine yet. Add one and I'll spawn into it.</T>
           </p>
         ) : (
           <Select
@@ -167,11 +167,11 @@ export function MaestroSpawnFields({
           }}
         >
           <SelectTrigger id="maestro-spawn-model" size="sm" className="w-full">
-            <SelectValue>{modelLabel ?? <T>Maestro decides</T>}</SelectValue>
+            <SelectValue>{modelLabel ?? <T>Let me choose</T>}</SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
             <SelectItem value={MAESTRO_SPAWN_AUTO_MODEL}>
-              <T>Maestro decides</T>
+              <T>Let me choose</T>
             </SelectItem>
             {entries.map((entry) => (
               <SelectGroup key={entry.instanceId}>
@@ -291,7 +291,7 @@ export function MaestroSpawnDialog({
               onOpenChange(false);
             }}
           >
-            <T>Ask Maestro to spawn</T>
+            <T>Ask me to spawn</T>
           </Button>
         </DialogFooter>
       </DialogPopup>

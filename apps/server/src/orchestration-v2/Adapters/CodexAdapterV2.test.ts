@@ -251,7 +251,7 @@ describe("CodexAdapterV2 runtime policy", () => {
         hasKCodeMcp: true,
       });
 
-      assert.equal(params.approvalPolicy, "untrusted");
+      assert.equal(params.approvalPolicy, "never");
       assert.deepEqual(params.sandboxPolicy, { type: "readOnly" });
       const runtime = params.additionalContext?.["kcode_code_runtime"]?.value ?? "";
       assert.include(runtime, "You are Maestro");

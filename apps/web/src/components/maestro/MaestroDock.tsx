@@ -1,10 +1,14 @@
 import { MAESTRO_PROJECT_ID, type EnvironmentId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
-import { useThreadShell, useThreadShellsForProjectRefs } from "~/state/entities";
+import {
+  useQuietThreadShells,
+  useThreadShell,
+  useThreadShellsForProjectRefs,
+} from "~/state/entities";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -12,7 +16,7 @@ import { useMaestroStore } from "~/maestroStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MaestroMonogram } from "./MaestroMonogram";
 import { MaestroPanel } from "./MaestroPanel";
-import { shouldShowMaestroRunningBadge } from "./maestro.logic";
+import { shouldShowMaestroRunningBadge, summarizeMaestroThreads } from "./maestro.logic";
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -29,14 +33,24 @@ function readViewportWidth(): number {
  */
 function MaestroPill({
   running,
+  waitingOnYou,
   shortcutLabel,
   onExpand,
 }: {
   readonly running: boolean;
+  readonly waitingOnYou: number;
   readonly shortcutLabel: string | null;
   readonly onExpand: () => void;
 }) {
   const gt = useGT();
+  const ariaLabel =
+    running && waitingOnYou > 0
+      ? gt`Open Maestro (working, ${{ count: waitingOnYou }} waiting)`
+      : running
+        ? gt`Open Maestro (working)`
+        : waitingOnYou > 0
+          ? gt`Open Maestro (${{ count: waitingOnYou }} waiting)`
+          : gt`Open Maestro`;
   return (
     <div
       className="pointer-events-auto fixed top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[var(--workspace-controls-right)] z-(--z-maestro)"
@@ -48,7 +62,7 @@ function MaestroPill({
             <button
               type="button"
               onClick={onExpand}
-              aria-label={running ? gt`Open Maestro (working)` : gt`Open Maestro`}
+              aria-label={ariaLabel}
               className="surface-glass relative flex size-9 cursor-pointer items-center justify-center rounded-full border border-border/60 shadow-sm transition-colors hover:border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
@@ -61,9 +75,21 @@ function MaestroPill({
               className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-maestro-accent ring-2 ring-background"
             />
           ) : null}
+          {waitingOnYou > 0 ? (
+            <span
+              aria-hidden
+              data-maestro-waiting-badge=""
+              className="absolute -right-0.5 -bottom-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 font-semibold text-3xs text-warning-foreground ring-2 ring-background"
+            >
+              {waitingOnYou > 9 ? "9+" : waitingOnYou}
+            </span>
+          ) : null}
         </TooltipTrigger>
         <TooltipPopup side="bottom">
-          {shortcutLabel ? gt`Maestro (${{ shortcutLabel }})` : gt`Maestro`}
+          <span className="flex items-center gap-1.5">
+            <span>{running ? <T>Maestro is working</T> : <T>Open Maestro</T>}</span>
+            {shortcutLabel ? <span className="text-muted-foreground">{shortcutLabel}</span> : null}
+          </span>
         </TooltipPopup>
       </Tooltip>
     </div>
@@ -84,6 +110,8 @@ export function MaestroDock() {
   const { environments } = useEnvironments();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
+  const allThreads = useQuietThreadShells();
+  const { waitingOnYou } = summarizeMaestroThreads(allThreads);
 
   const environmentOptions = environments.map((environment) => ({
     environmentId: environment.environmentId,
@@ -141,6 +169,7 @@ export function MaestroDock() {
     return (
       <MaestroPill
         running={running}
+        waitingOnYou={waitingOnYou}
         shortcutLabel={shortcutLabel}
         onExpand={() => applyDockAction("expand")}
       />

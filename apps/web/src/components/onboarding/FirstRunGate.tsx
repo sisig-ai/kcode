@@ -42,7 +42,7 @@ const primaryShellLiveAtom = Atom.make((get) => {
 const workspaceEvidenceLiveAtom = Atom.make((get) => {
   const environmentIds = new Set([
     ...get(environmentProjects.projectsAtom).map((project) => project.environmentId),
-    ...get(environmentThreadShells.threadShellsAtom).map((thread) => thread.environmentId),
+    ...get(environmentThreadShells.quietThreadShellsAtom).map((thread) => thread.environmentId),
   ]);
 
   for (const environmentId of environmentIds) {
@@ -57,11 +57,11 @@ const workspaceEvidenceLiveAtom = Atom.make((get) => {
 // Subscribe only to thread count and the sole thread so populated-workspace shell updates cannot rerender the
 // app root.
 const threadCountAtom = Atom.make(
-  (get) => get(environmentThreadShells.threadShellsAtom).length,
+  (get) => get(environmentThreadShells.quietThreadShellsAtom).length,
 ).pipe(Atom.withLabel("web-onboarding-thread-count"));
 
 const soleThreadAtom = Atom.make((get) => {
-  const threads = get(environmentThreadShells.threadShellsAtom);
+  const threads = get(environmentThreadShells.quietThreadShellsAtom);
   return threads.length === 1 ? threads[0]! : null;
 }).pipe(Atom.withLabel("web-onboarding-sole-thread"));
 

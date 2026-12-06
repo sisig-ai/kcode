@@ -16,11 +16,10 @@
   "ece7c59acc26a52f": "差分を解決しています",
   "72ff7998c0bc5796": "ファイルをチェックアウトしています",
   "f999afca00c8768e": "停滞中",
-  "1c0b60942485e277": ["KCode の更新は ", ["organization"], " が管理しています。"],
-  "3790963245580be2": [
-    "KCode の更新は ",
+  "e9fc5545c06c2731": [["organization"], " manages KCode updates."],
+  "0f7c7305085f9023": [
     ["organization"],
-    " が管理しています。インストールできるのは安定版のみです。"
+    " manages KCode updates. Only stable releases can be installed."
   ],
   "78f24f0bffc911e5": [["organization"], " により、スレッドは「要承認」に制限されています。"],
   "3d01047596ba4f86": [
@@ -37,7 +36,7 @@
     ["organization"],
     " のポリシーでは、他のデバイスからの接続は許可されていません。"
   ],
-  "9f63780fba436eaf": [["organization"], " のポリシーでは、KCode Connect は許可されていません。"],
+  "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
   "ce3cd163937e0408": [["organization"], " のポリシーでは、Webhook タスクは許可されていません。"],
   "dd55ffa14363ed2b": [
     ["organization"],
@@ -58,7 +57,7 @@
   "173fdc5b4643db9d": "このマシンにはインストールされていません。",
   "844111bf06abda7b": "Cookie を読み取るにはキーチェーンへのアクセスが必要です。",
   "5200d1e06ba2b6af": "キーチェーンに暗号化キーがありません。そのブラウザーに一度サインインしてから、再試行してください。",
-  "5ca851d41763ed6e": "システム設定 → プライバシーとセキュリティで KCode にフルディスクアクセスを許可してから、再試行してください。",
+  "e68e016bcff83f25": "Give KCode Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "Cookie データベースを読み取れるように、先にブラウザーを終了してください。",
   "a9c9b92f663fa340": "このプラットフォームでは、このブラウザーからインポートできません。",
   "d8429a8868b599d8": "システムのキーリングにアクセスできませんでした。デスクトップのキーリングが実行中でロック解除されていることを確認してから、再試行してください。",
@@ -227,254 +226,6 @@
   "1436d705d1050f37": "状態を変更しました",
   "1076a1951e6b3b7a": "このトラッカーに書き込むには、ソース管理の書き込みスコープが必要です。",
   "926484cbb3c88023": "この Issue はどのプロジェクトのスコープにも含まれないため、ここでは読み取り専用です。",
-  "9cc3c721b0c8d818": "リンク済みかどうかはまだ不明です",
-  "e4a5c813644623b8": "リンク済み",
-  "925784e5630d12ab": "このアプリはこのマシンに接続していません",
-  "e4e3a0e32860a38a": "そのマシンでのセッションではペアリングコードを作成できません",
-  "82410ee7e0b0a43f": "他のマシンから到達できるアドレスがありません",
-  "16dce40186d05bc8": [
-    ["target"],
-    " からは逆方向にリンクできません: そのマシンではリンクされた環境がオフです。"
-  ],
-  "84ba1ade86e347d3": [
-    ["target"],
-    " からは逆方向にリンクできません: そのマシンでのセッションではリンクを作成できません。"
-  ],
-  "8568ddd1a91a3dc7": [
-    ["target"],
-    " からは逆方向にリンクできません: ",
-    ["source"],
-    " でのセッションではペアリングコードを作成できません。"
-  ],
-  "228db7a2da45aef5": [
-    ["target"],
-    " からは逆方向にリンクできません: このアプリには ",
-    ["source"],
-    " に到達できるアドレスがありません。"
-  ],
-  "4cc505ac3795d0e4": "到達不能",
-  "9734646e5b74dc5a": "ペアリングコードが拒否されました",
-  "b85b2b5b53c9a874": "別の環境が応答しました",
-  "8e4409d2062d8f3d": "そのマシンでペアリングコードを取得できませんでした",
-  "123b603bb41f3798": "リンクできませんでした",
-  "778771cda9fabf61": "マシン",
-  "3286abe604774ebb": "元のスレッドで回答を待っています",
-  "c2214771bde36125": "マシンをリンクしました",
-  "2cf067643b7be5e5": [["target"], " をリンクしました"],
-  "19b00cde38765136": ["マシンをリンクしました · ", ["access"]],
-  "e6555a3c44282e13": [["target"], " をリンクしました · ", ["access"]],
-  "20f581223726cde5": "リンクできませんでした: 相手の環境が拒否しました",
-  "d68415f421614d0b": ["リンクできませんでした: ", ["failure"]],
-  "008aed57fa05dfe6": "リクエストが終了しました",
-  "27fa584b3d179633": "リクエストに応答できませんでした。もう一度お試しください。",
-  "19f516bedbfd712b": [["via"], " 経由でこのスレッドを読み取れませんでした"],
-  "7f700cec3baf64a3": [
-    "リンクされたスレッドを読み取るには、",
-    ["via"],
-    " の更新が必要な可能性があります。"
-  ],
-  "7e59fcb08a09e02e": [["via"], " でリンクされた環境がオフになっています"],
-  "568fddcf0fabb55d": [
-    ["via"],
-    " の設定 → Labs でオンにすると、リンク先のマシンのスレッドを読み取れます。"
-  ],
-  "8c390d604223f58f": [["via"], " は ", ["label"], " にリンクされていません"],
-  "3a6f11d4be6c0bfe": [
-    "ここからスレッドを読み取るには、",
-    ["via"],
-    " の設定 → 接続で再度リンクしてください。"
-  ],
-  "47719334d5ef34c0": [["via"], " から ", ["label"], " へのリンクは期限切れです"],
-  "35cbc86f31fe3919": [
-    ["via"],
-    " の設定 → 接続で、新しいペアリングコードを使って再度リンクしてください。"
-  ],
-  "f77fafdba4d1a4d0": [["label"], " が読み取りを拒否しました"],
-  "0d6574bb41b3c877": ["このスレッドはもう ", ["label"], " にありません"],
-  "c60676440f8e2566": "そちらで削除された可能性があります。",
-  "0127d42a4267b052": [["label"], " の更新が必要です"],
-  "f1db5aba0c2017ff": [["label"], " が ", ["via"], " に応答していません"],
-  "961568ec31c542e9": [["first"], " と ", ["second"]],
-  "ece098da718ddc46": [["first"], "、", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], "、", ["rest"]],
-  "ecc6d3027eee509d": "標準",
-  "4d4fa2e9cff279f9": [["label"], " オン"],
-  "c3ebf54d06929c29": [["label"], " オフ"],
-  "b6bcd5a674924f68": "プルリクエスト",
-  "b1b6544a2908aef6": "課題",
-  "883cb1fd1467ce6f": "使用量",
-  "a4656c0da1840e7b": [
-    ["names"],
-    " を使うには ",
-    ["providerName"],
-    " ",
-    ["version"],
-    " 以降が必要ですが、Homebrew の claude-code cask には ",
-    ["latestVersion"],
-    " までしかありません。claude-code@latest cask に切り替えてください: ",
-    ["command"]
-  ],
-  "20538d70a2b66a9f": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          ["names"],
-          " を使用するには Codex CLI ",
-          ["version"],
-          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
-          ["latestVersion"],
-          " です。別の方法で Codex CLI をインストールするか、新しいリリースをお待ちください。"
-        ],
-        "other": [
-          ["names"],
-          " を使用するには ",
-          ["providerName"],
-          " ",
-          ["version"],
-          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
-          ["latestVersion"],
-          " です。別の方法で ",
-          ["providerName"],
-          " をインストールするか、新しいリリースをお待ちください。"
-        ]
-      }
-    ]
-  ],
-  "0cf800d9fc9b0151": [
-    [
-      "runtime",
-      "select",
-      {
-        "codex": [
-          ["names"],
-          " を使用するには、Codex CLI を ",
-          ["version"],
-          " 以降に更新してください。"
-        ],
-        "other": [
-          ["names"],
-          " を使用するには、",
-          ["providerName"],
-          " を ",
-          ["version"],
-          " 以降に更新してください。"
-        ]
-      }
-    ]
-  ],
-  "59f4536684883ae6": [
-    "この環境には ",
-    ["host"],
-    "/",
-    ["repository"],
-    " を読み取れるプロジェクトがありません。"
-  ],
-  "932382623564401f": "プルリクエストの完全な URL を貼り付けてください。このスレッドには番号を解決するためのリポジトリがありません。",
-  "5bff70a6466d1937": [
-    "完全な URL を貼り付けてください。このプロジェクトのホストには既知の ",
-    ["changeRequest"],
-    " URL がありません。"
-  ],
-  "9ce864da2f04844a": "いいね",
-  "2509339fe338e38f": "よくないね",
-  "4ab3f217246fe953": "笑い",
-  "6b82a3a8c225b8ea": "祝福",
-  "9bae66086b8f8021": "困惑",
-  "36169bf1500b6eec": "ハート",
-  "15c880499b66f931": "ロケット",
-  "4bfa5e884d46125d": "目",
-  "59601915851e1f9c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["他 ", ["count"], " 人"]
-      }
-    ]
-  ],
-  "8627a289f40dea43": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 人"]
-      }
-    ]
-  ],
-  "ff4b7df4c8768bb9": [["names"], " がいいねでリアクションしました"],
-  "08c7ad8e62cb1049": [["names"], " がよくないねでリアクションしました"],
-  "c576ae38108ad78e": [["names"], " が笑いの絵文字でリアクションしました"],
-  "28b1dbe7f0bc5e45": [["names"], " が祝福の絵文字でリアクションしました"],
-  "1d9e702fc079d8e7": [["names"], " が困惑の絵文字でリアクションしました"],
-  "6202b53c1fd879cc": [["names"], " がハートの絵文字でリアクションしました"],
-  "3b19d691f2c79ea8": [["names"], " がロケットの絵文字でリアクションしました"],
-  "b54f5b24c2e54e66": [["names"], " が目の絵文字でリアクションしました"],
-  "282ea8ade30077e7": "あなた",
-  "f9365a94ba556723": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["label"], "、#", ["number"], " までのスタック ", ["count"], " 層"]
-      }
-    ]
-  ],
-  "fdd298e5952bda51": "キューに入れたメッセージを編集するには質問に回答してください",
-  "84207cfdd492fd97": "コンテキストのみ、コードなし",
-  "79ffc779b271fe0b": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のファイル"]
-      }
-    ]
-  ],
-  "ea21c65daf87e2cb": "このビューの名前を入力してください。",
-  "e904762129dd1de6": [["max"], " 文字以内で入力してください。"],
-  "171d2bd28d10fcc1": "この名前のビューはすでに存在します。",
-  "e72bf3694ce42fdd": "等しい",
-  "128f0ff976464016": "等しくない",
-  "5b87f053a6eade85": "いずれかに一致",
-  "6423fe9168b2edb6": "で始まる",
-  "05c1655392b7b6f4": "存在する",
-  "6c14f01f5493a9d3": ["フィルターは最大 ", ["max"], " 個までです。"],
-  "bfb70041503745f6": [
-    "フィルター ",
-    ["number"],
-    " には body、headers、query 配下のパスが必要です。"
-  ],
-  "997200b2ed842ff1": [
-    "フィルター ",
-    ["number"],
-    " には body、headers、query 配下のパスと、少なくとも 1 つの値が必要です。"
-  ],
-  "448bc0ed8f61f0f1": [
-    "フィルター ",
-    ["number"],
-    " には body、headers、query 配下のパスと値が必要です。"
-  ],
-  "56bee13ecd65205d": "安全に保存され、エージェントには表示されません",
-  "8e204ff0a93b163a": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
-  "a378af4be3c2c500": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
-  "a5d0450a81e31cfa": "シークレットを貼り付け",
-  "5b9acf8a434c232e": "安全に保存し、非公開にしました",
-  "383ec0d25615ca90": [["example"], " のような 1Password の参照を使用してください。"],
-  "6e0ac92f285866e9": ["このサーバーでは利用できません: ", ["hint"]],
-  "a033a865a7861bfe": [["account"], " として認証済み · ", ["detail"]],
-  "c0012a8eed24d513": [["account"], " として認証済み"],
-  "2dd1b3ac133792fd": ["認証済み · ", ["detail"]],
-  "ba513bd51a61d626": "認証済み",
-  "c00323370f90cbca": ["利用可能です。", ["hint"]],
-  "42ea98e35c9634c1": [["provider"], " のホストはすべてオフになっています。"],
-  "b614bcadc63db44f": [
-    "このサーバーで認証されていません。サーバーホストで ",
-    ["tool"],
-    " ツールを使ってサインインするか、ここにトークンを保存してください。"
-  ],
-  "98ab3de98919a4ea": [["provider"], " を確認できませんでした。", ["detail"]],
   "449bdf8b5897d197": [
     [
       "count",
@@ -1575,6 +1326,60 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP サーバーを ", ["count"], " 回確認しました"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP サーバーの確認を ", ["count"], " 回試みました"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP サーバーを ", ["count"], " 件設定しました"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP サーバー ", ["count"], " 件の設定を試みました"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP サーバーを ", ["count"], " 件削除しました"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["MCP サーバー ", ["count"], " 件の削除を試みました"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -2297,6 +2102,254 @@
       }
     ]
   ],
+  "9cc3c721b0c8d818": "リンク済みかどうかはまだ不明です",
+  "e4a5c813644623b8": "リンク済み",
+  "925784e5630d12ab": "このアプリはこのマシンに接続していません",
+  "e4e3a0e32860a38a": "そのマシンでのセッションではペアリングコードを作成できません",
+  "82410ee7e0b0a43f": "他のマシンから到達できるアドレスがありません",
+  "16dce40186d05bc8": [
+    ["target"],
+    " からは逆方向にリンクできません: そのマシンではリンクされた環境がオフです。"
+  ],
+  "84ba1ade86e347d3": [
+    ["target"],
+    " からは逆方向にリンクできません: そのマシンでのセッションではリンクを作成できません。"
+  ],
+  "8568ddd1a91a3dc7": [
+    ["target"],
+    " からは逆方向にリンクできません: ",
+    ["source"],
+    " でのセッションではペアリングコードを作成できません。"
+  ],
+  "228db7a2da45aef5": [
+    ["target"],
+    " からは逆方向にリンクできません: このアプリには ",
+    ["source"],
+    " に到達できるアドレスがありません。"
+  ],
+  "4cc505ac3795d0e4": "到達不能",
+  "9734646e5b74dc5a": "ペアリングコードが拒否されました",
+  "b85b2b5b53c9a874": "別の環境が応答しました",
+  "8e4409d2062d8f3d": "そのマシンでペアリングコードを取得できませんでした",
+  "123b603bb41f3798": "リンクできませんでした",
+  "778771cda9fabf61": "マシン",
+  "3286abe604774ebb": "元のスレッドで回答を待っています",
+  "c2214771bde36125": "マシンをリンクしました",
+  "2cf067643b7be5e5": [["target"], " をリンクしました"],
+  "19b00cde38765136": ["マシンをリンクしました · ", ["access"]],
+  "e6555a3c44282e13": [["target"], " をリンクしました · ", ["access"]],
+  "20f581223726cde5": "リンクできませんでした: 相手の環境が拒否しました",
+  "d68415f421614d0b": ["リンクできませんでした: ", ["failure"]],
+  "008aed57fa05dfe6": "リクエストが終了しました",
+  "27fa584b3d179633": "リクエストに応答できませんでした。もう一度お試しください。",
+  "19f516bedbfd712b": [["via"], " 経由でこのスレッドを読み取れませんでした"],
+  "7f700cec3baf64a3": [
+    "リンクされたスレッドを読み取るには、",
+    ["via"],
+    " の更新が必要な可能性があります。"
+  ],
+  "7e59fcb08a09e02e": [["via"], " でリンクされた環境がオフになっています"],
+  "568fddcf0fabb55d": [
+    ["via"],
+    " の設定 → Labs でオンにすると、リンク先のマシンのスレッドを読み取れます。"
+  ],
+  "8c390d604223f58f": [["via"], " は ", ["label"], " にリンクされていません"],
+  "3a6f11d4be6c0bfe": [
+    "ここからスレッドを読み取るには、",
+    ["via"],
+    " の設定 → 接続で再度リンクしてください。"
+  ],
+  "47719334d5ef34c0": [["via"], " から ", ["label"], " へのリンクは期限切れです"],
+  "35cbc86f31fe3919": [
+    ["via"],
+    " の設定 → 接続で、新しいペアリングコードを使って再度リンクしてください。"
+  ],
+  "f77fafdba4d1a4d0": [["label"], " が読み取りを拒否しました"],
+  "0d6574bb41b3c877": ["このスレッドはもう ", ["label"], " にありません"],
+  "c60676440f8e2566": "そちらで削除された可能性があります。",
+  "0127d42a4267b052": [["label"], " の更新が必要です"],
+  "f1db5aba0c2017ff": [["label"], " が ", ["via"], " に応答していません"],
+  "961568ec31c542e9": [["first"], " と ", ["second"]],
+  "ece098da718ddc46": [["first"], "、", ["last"]],
+  "4a6cef2560bb9a7d": [["first"], "、", ["rest"]],
+  "ecc6d3027eee509d": "標準",
+  "4d4fa2e9cff279f9": [["label"], " オン"],
+  "c3ebf54d06929c29": [["label"], " オフ"],
+  "b6bcd5a674924f68": "プルリクエスト",
+  "b1b6544a2908aef6": "課題",
+  "883cb1fd1467ce6f": "使用量",
+  "a4656c0da1840e7b": [
+    ["names"],
+    " を使うには ",
+    ["providerName"],
+    " ",
+    ["version"],
+    " 以降が必要ですが、Homebrew の claude-code cask には ",
+    ["latestVersion"],
+    " までしかありません。claude-code@latest cask に切り替えてください: ",
+    ["command"]
+  ],
+  "20538d70a2b66a9f": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          ["names"],
+          " を使用するには Codex CLI ",
+          ["version"],
+          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
+          ["latestVersion"],
+          " です。別の方法で Codex CLI をインストールするか、新しいリリースをお待ちください。"
+        ],
+        "other": [
+          ["names"],
+          " を使用するには ",
+          ["providerName"],
+          " ",
+          ["version"],
+          " 以降が必要ですが、このインストールで更新できる最新バージョンは ",
+          ["latestVersion"],
+          " です。別の方法で ",
+          ["providerName"],
+          " をインストールするか、新しいリリースをお待ちください。"
+        ]
+      }
+    ]
+  ],
+  "0cf800d9fc9b0151": [
+    [
+      "runtime",
+      "select",
+      {
+        "codex": [
+          ["names"],
+          " を使用するには、Codex CLI を ",
+          ["version"],
+          " 以降に更新してください。"
+        ],
+        "other": [
+          ["names"],
+          " を使用するには、",
+          ["providerName"],
+          " を ",
+          ["version"],
+          " 以降に更新してください。"
+        ]
+      }
+    ]
+  ],
+  "59f4536684883ae6": [
+    "この環境には ",
+    ["host"],
+    "/",
+    ["repository"],
+    " を読み取れるプロジェクトがありません。"
+  ],
+  "932382623564401f": "プルリクエストの完全な URL を貼り付けてください。このスレッドには番号を解決するためのリポジトリがありません。",
+  "5bff70a6466d1937": [
+    "完全な URL を貼り付けてください。このプロジェクトのホストには既知の ",
+    ["changeRequest"],
+    " URL がありません。"
+  ],
+  "9ce864da2f04844a": "いいね",
+  "2509339fe338e38f": "よくないね",
+  "4ab3f217246fe953": "笑い",
+  "6b82a3a8c225b8ea": "祝福",
+  "9bae66086b8f8021": "困惑",
+  "36169bf1500b6eec": "ハート",
+  "15c880499b66f931": "ロケット",
+  "4bfa5e884d46125d": "目",
+  "59601915851e1f9c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["他 ", ["count"], " 人"]
+      }
+    ]
+  ],
+  "8627a289f40dea43": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 人"]
+      }
+    ]
+  ],
+  "ff4b7df4c8768bb9": [["names"], " がいいねでリアクションしました"],
+  "08c7ad8e62cb1049": [["names"], " がよくないねでリアクションしました"],
+  "c576ae38108ad78e": [["names"], " が笑いの絵文字でリアクションしました"],
+  "28b1dbe7f0bc5e45": [["names"], " が祝福の絵文字でリアクションしました"],
+  "1d9e702fc079d8e7": [["names"], " が困惑の絵文字でリアクションしました"],
+  "6202b53c1fd879cc": [["names"], " がハートの絵文字でリアクションしました"],
+  "3b19d691f2c79ea8": [["names"], " がロケットの絵文字でリアクションしました"],
+  "b54f5b24c2e54e66": [["names"], " が目の絵文字でリアクションしました"],
+  "282ea8ade30077e7": "あなた",
+  "f9365a94ba556723": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["label"], "、#", ["number"], " までのスタック ", ["count"], " 層"]
+      }
+    ]
+  ],
+  "fdd298e5952bda51": "キューに入れたメッセージを編集するには質問に回答してください",
+  "84207cfdd492fd97": "コンテキストのみ、コードなし",
+  "79ffc779b271fe0b": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のファイル"]
+      }
+    ]
+  ],
+  "ea21c65daf87e2cb": "このビューの名前を入力してください。",
+  "e904762129dd1de6": [["max"], " 文字以内で入力してください。"],
+  "171d2bd28d10fcc1": "この名前のビューはすでに存在します。",
+  "e72bf3694ce42fdd": "等しい",
+  "128f0ff976464016": "等しくない",
+  "5b87f053a6eade85": "いずれかに一致",
+  "6423fe9168b2edb6": "で始まる",
+  "05c1655392b7b6f4": "存在する",
+  "6c14f01f5493a9d3": ["フィルターは最大 ", ["max"], " 個までです。"],
+  "bfb70041503745f6": [
+    "フィルター ",
+    ["number"],
+    " には body、headers、query 配下のパスが必要です。"
+  ],
+  "997200b2ed842ff1": [
+    "フィルター ",
+    ["number"],
+    " には body、headers、query 配下のパスと、少なくとも 1 つの値が必要です。"
+  ],
+  "448bc0ed8f61f0f1": [
+    "フィルター ",
+    ["number"],
+    " には body、headers、query 配下のパスと値が必要です。"
+  ],
+  "56bee13ecd65205d": "安全に保存され、エージェントには表示されません",
+  "8e204ff0a93b163a": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
+  "a378af4be3c2c500": "チャットには表示せず、このエージェントのコマンドが 24 時間読み取れる非公開ファイルに保存します",
+  "a5d0450a81e31cfa": "シークレットを貼り付け",
+  "5b9acf8a434c232e": "安全に保存し、非公開にしました",
+  "383ec0d25615ca90": [["example"], " のような 1Password の参照を使用してください。"],
+  "6e0ac92f285866e9": ["このサーバーでは利用できません: ", ["hint"]],
+  "a033a865a7861bfe": [["account"], " として認証済み · ", ["detail"]],
+  "c0012a8eed24d513": [["account"], " として認証済み"],
+  "2dd1b3ac133792fd": ["認証済み · ", ["detail"]],
+  "ba513bd51a61d626": "認証済み",
+  "c00323370f90cbca": ["利用可能です。", ["hint"]],
+  "42ea98e35c9634c1": [["provider"], " のホストはすべてオフになっています。"],
+  "b614bcadc63db44f": [
+    "このサーバーで認証されていません。サーバーホストで ",
+    ["tool"],
+    " ツールを使ってサインインするか、ここにトークンを保存してください。"
+  ],
+  "98ab3de98919a4ea": [["provider"], " を確認できませんでした。", ["detail"]],
   "5887433c45d03e78": "スレッドをコピーしました",
   "f8dd92a3549f906f": "スレッドをコピーできませんでした",
   "86dc00963b0c0848": "PR のリンクをコピーしました",
@@ -2325,9 +2378,9 @@
   "01072a167f10eb08": "圧縮しています…",
   "cd7b04b6cf312a8e": "キャッシュの期限切れ前に自動圧縮しました",
   "29996e99c60908c9": "送信前にコンテキストを圧縮しました",
-  "b4dc01021faf4127": "公開 URL を使うには、この環境を KCode Connect にリンクしてください。",
-  "c197c95f5ed66584": "このアドレスを呼び出せるのはこのコンピューターだけです。公開 URL を使うには KCode Connect をリンクしてください。",
-  "656bc2938fa43ab7": "この環境のアドレスに到達できる場所ならどこでも動作します (Tailscale や独自のプロキシ経由など)。公開 URL を使うには KCode Connect をリンクしてください。",
+  "f46bf5b457b8bc0b": "Link this environment to KCode Connect for a public URL.",
+  "7e33fd52ca139b6a": "Only this computer can call this address. Link KCode Connect for a public URL.",
+  "1584fe9f9ccad85c": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
   "50bf2c8a1914d74d": "このサーバーにはもう登録されていません",
   "ff740b9a85183f7a": "他のワークフローの一部として実行",
   "3a22d6e521b377c5": "手動で開始",
@@ -2364,7 +2417,7 @@
   ],
   "f2364cf2e915fb11": "WebSocket の認可証明を作成できませんでした。",
   "fa218ed09d743bea": "クラウドのサインインが変更されました。環境を認可するには、もう一度サインインしてください。",
-  "b333695edbedd54d": "KCode Connect のサインインが読み込まれるのを待っています。",
+  "f36aebef937d1cc8": "Waiting for the KCode Connect sign-in to load.",
   "84d2e00915e85ac4": "環境の認可証明を作成できませんでした。",
   "bb92b468263bf828": "環境の認可キーを読み込めませんでした。",
   "10a08bee0ec77b65": "環境の資格情報の更新がタイムアウトしました。",
@@ -2373,41 +2426,42 @@
     ["host"],
     " に接続するには、アプリを更新するか、互換性のあるリリースを使用してください。"
   ],
-  "c74f5d4944999841": [
-    "このクライアントには新しいサーバーが必要です。接続するには ",
+  "a8169c4a183dba79": [
+    "This client requires a newer server. Update KCode on ",
     ["host"],
-    " の KCode を更新してください。"
+    " to connect."
   ],
   "061db4286660c980": "このデバイスはオフラインです",
-  "7ada273df5553bca": "このデバイスは KCode Connect のサインイン情報を読み込み中です",
+  "5b7cc2f5a0467eed": "This device is still loading its KCode Connect sign-in",
   "bc1e9f13486ec3a5": [["host"], " はこのデバイスの承認を待っています"],
-  "48914c27b7c236c1": [["host"], " の KCode は古いバージョンです"],
+  "6b6d8a2d48afc83d": [["host"], " runs an older KCode"],
   "1264a8595d7f54c0": "このデバイスの時計がずれています",
-  "7f1fbbeca06af652": [["host"], " はあなたの KCode Connect アカウントにリンクされていません"],
-  "a74cb03733de05dd": "KCode Connect がエラーを返しました",
+  "5518c2d8b95c9e66": [["host"], " is not linked to your KCode Connect account"],
+  "bc3a47671e299f3f": "KCode Connect returned an error",
   "9cb566bb725d2984": [["host"], " のトンネルはまだ設定中です"],
-  "57dea97fc7fb406f": [["host"], " で KCode Connect が有効になっていません"],
+  "6464cee490597cc9": ["KCode Connect is not turned on for ", ["host"]],
   "ec84381209552a7a": [["host"], " のトンネルはオフラインです"],
-  "ff7dd3aab2eb7853": ["トンネルは動作していますが、", ["host"], " の KCode が応答しませんでした"],
-  "d5e292bd317ce0f5": [["host"], " の KCode から予期しない応答がありました"],
+  "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
+  "1ff09e92f472c782": ["KCode on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": [["host"], " のトンネルアドレスを解決できませんでした"],
   "e10f24b8aaffb6cc": [["host"], " のトンネルへの安全な接続に失敗しました"],
   "89afd6fd3f7e1da0": [["host"], " のトンネルが接続を拒否しました"],
   "b55a208cde6310e5": [["host"], " が時間内に応答しませんでした"],
   "0e7c41f9168ff3d4": "このデバイスは接続を準備できませんでした",
-  "232d79ff914c910d": "KCode Connect がこのデバイスのサインインを受け付けませんでした",
-  "c987a6d0235cc6c4": "このデバイスから KCode Connect に接続できません",
+  "8f1248f5a2bce275": "KCode Connect did not accept this device's sign-in",
+  "e88a663dc7c071ce": "This device can't reach KCode Connect",
   "8f820ec6dbabefd2": ["このデバイスから ", ["host"], " のトンネルに接続できません"],
-  "5ec39810fe974f5c": ["KCode Connect が ", ["host"], " のトンネルに接続できませんでした"],
-  "51ae508ed80acee6": [["host"], " の KCode がこのデバイスを受け付けませんでした"],
-  "0bdc021cb93821d7": [["host"], " の KCode が応答しませんでした"],
-  "bb54c41bcdcd711b": [
+  "8dc19fcc026190c8": ["KCode Connect could not reach ", ["host"], "'s tunnel"],
+  "f5db7f20ed23cea9": ["KCode on ", ["host"], " did not accept this device"],
+  "197bcf36c923cb39": ["KCode on ", ["host"], " did not answer"],
+  "a968b27f593a87bc": [
+    "On ",
     ["host"],
-    " で [設定] > [共有とアクセス] を確認するか、`kcode connect status` を実行してください。"
+    ", check Settings > Sharing & access or run `kcode connect status`."
   ],
-  "b3fb340aca1c3cf1": "このデバイスをインターネットに接続してください。KCode は自動的に再接続します。",
-  "6c121f1343c70355": "しばらくお待ちください。KCode は自動的に再試行します。",
-  "50aa3d832d08ed63": "待機が続く場合は、このデバイスで KCode を再読み込みまたは再起動してください。",
+  "7c9ace380ad95548": "Connect this device to the internet. KCode reconnects on its own.",
+  "f155b15d044cc728": "Wait a moment. KCode retries on its own.",
+  "48318cd35b36036e": "If it keeps waiting, reload or restart KCode on this device.",
   "d8acbd125d2486c5": [
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、",
@@ -2418,46 +2472,44 @@
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、このデバイスを承認してください。"
   ],
-  "f3e316ff9ac84c8f": [
-    "または ",
-    ["host"],
-    " で `kcode auth connect-device approve ",
+  "a454eb09a155ed09": [
+    "Or run `kcode auth connect-device approve ",
     ["code"],
-    "` を実行してください。"
+    "` on ",
+    ["host"],
+    "."
   ],
-  "2cdb53a074eaf3e2": [["host"], " の KCode を更新してください。"],
+  "6621e0d41e043d98": ["Update KCode on ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "このデバイスと ",
     ["host"],
     " で日付と時刻の自動設定をオンにしてから、再試行してください。"
   ],
-  "959db46811a67482": "このデバイスがホストと同じ KCode Connect アカウントにサインインしているか確認してください。",
-  "08623649139481e8": [
+  "c24842d43a02ed2b": "Check that this device is signed in to the same KCode Connect account as the host.",
+  "4992e11ea745d5d6": [
+    "On ",
     ["host"],
-    " で [設定] > [共有とアクセス] を開き、KCode Connect をオンにしてください。"
+    ", open Settings > Sharing & access and turn KCode Connect on."
   ],
-  "5aa542d96a0586e4": "1 分ほどお待ちください。KCode は自動的に再試行します。",
-  "da20a85d67fc4a71": "数分お待ちください。KCode は自動的に再試行します。",
+  "89b769cfcb7407a5": "Wait a minute. KCode retries on its own.",
+  "f570ed01f3e6a73e": "Wait a few minutes. KCode retries on its own.",
   "e3f82d69d5f4af68": "失敗が続く場合は、診断情報をコピーして報告してください。",
-  "22c061bbf746d551": [
-    ["host"],
-    " がスリープしておらず、KCode が実行中であることを確認してください。"
-  ],
+  "99f3b50c7ca5808d": ["Make sure ", ["host"], " is awake and KCode is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     " の VPN や Tailscale の出口ノードがトンネル (ポート 7844) をブロックしている可能性があります。オフにするか、トンネルを許可してください。"
   ],
-  "3819e28f9f4791d8": [["host"], " で KCode を開くか再起動してください。"],
+  "6f7cd5360c8e1312": ["Open or restart KCode on ", ["host"], "."],
   "9bf7e48e6694d2cf": [["host"], " がスリープしておらず、オンラインであることを確認してください。"],
-  "66be29976146fa46": "このデバイスで KCode を再起動してください。",
+  "7d676acd6d468d19": "Restart KCode on this device.",
   "a06bdd94d9a766d7": [
     "失敗が続く場合は、このデバイスから ",
     ["host"],
     " を削除して追加し直してください。"
   ],
-  "a300aff809415eee": "KCode Connect からサインアウトして、もう一度サインインしてください。",
+  "e2a71dc237e4652d": "Sign out of KCode Connect and sign in again.",
   "e074b845dd506894": "このデバイスのインターネット接続を確認してください。",
-  "886730f4461ac81a": "このデバイスの VPN、ファイアウォール、広告ブロッカーが KCode Connect をブロックしている可能性があります。",
+  "411d4606e3403e10": "A VPN, firewall, or ad blocker on this device can block KCode Connect.",
   "78e71c35396e1200": "このデバイスの VPN、ファイアウォール、DNS フィルターがトンネルをブロックしている可能性があります。",
   "1a91e028fcc66d25": "別のネットワークを試すか、Tailscale アドレスなどの直接ルートを追加してください。",
   "a13e24621d73dee1": [
@@ -2467,11 +2519,11 @@
     ["host"],
     " の新しいペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "af6e26f55b8534f4": [["host"], " で KCode が実行中であることを確認してください。"],
+  "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "908211dc25baaa25": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
   "d794ec1b0592d85a": "このデバイス",
   "febd60fc49e52e52": [["host"], " のトンネル"],
-  "77cf0dd437e97fc8": [["host"], " の KCode"],
+  "752bb5f03764a6ba": ["KCode on ", ["host"]],
   "19525502f7f9d83d": "原因",
   "142615b813f083e3": "HTTP ステータス",
   "5097e97ca9105f0b": "試行回数",
@@ -2485,12 +2537,12 @@
   "1a0b465bc6ae14a6": [["host"], " は保存されたどのルートでも応答しませんでした。"],
   "f5ab5f07f6647836": ["接続プロファイル ", ["connectionId"], " は利用できません。"],
   "1b71a62f4551088c": ["接続の資格情報 ", ["connectionId"], " は利用できません。"],
-  "14c3786a3f156c23": [
-    "このアドレスでは別の KCode が動作しています（",
-    ["expected"],
-    " ではなく ",
+  "653826bbcd7ffd1f": [
+    "This address now runs a different KCode install (",
     ["actual"],
-    "）。この接続を削除して、もう一度追加してください。"
+    ", not ",
+    ["expected"],
+    "). Remove this connection and add it again."
   ],
   "6a7eefcdebd51956": "環境の資格情報が無効です。",
   "0a923bdf389555ac": "環境の資格情報に必要なアクセス権がありません。",
@@ -2500,7 +2552,7 @@
   "c168c9fffdde7ad8": "環境が接続を認可できませんでした。",
   "306dc7a7b3d1ea18": [["host"], " が ", ["seconds"], " 秒間フリーズしました"],
   "3fefb8cc98706b0e": ["CPU が過負荷です (", ["cpuCount"], " コアで負荷 ", ["load"], ")。"],
-  "c8b5aa11f271a13f": [["host"], " の KCode はビジー状態で応答できませんでした。"],
+  "54d071fe60ae0a26": ["KCode on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "ペアリングの詳細が無効です。",
   "f0d1a3ad1f6a872f": [
     "そのアドレスは別のマシンである ",
@@ -2511,8 +2563,8 @@
   "78b74c9039fcde9a": "編集できるのは保存済みのベアラー環境のみです。",
   "3aebd53b885b54da": "保存済みのベアラー資格情報は利用できません。",
   "91944040850cf263": "環境のラベルは空にできません。",
-  "b621c5f18bf15dbe": [["host"], " の KCode は自動で更新できないため、手動で更新してください。"],
-  "eb5348123c451d7e": [["host"], " は互換性のある KCode のバージョンで復帰しませんでした。"],
+  "e46a9a97d282f376": ["Update KCode on ", ["host"], " manually; it cannot update itself."],
+  "871e40728e36905c": [["host"], " did not come back on a compatible KCode version."],
   "967e098b5f1cd486": "利用可能",
   "7ca97056e5a14fad": "オフライン",
   "e5178e2feb17b236": "接続しています...",
@@ -2533,7 +2585,7 @@
     " を名乗っています。代わりにその環境の設定からルートとして追加してください。"
   ],
   "dbd54874f8c4c135": "ルートの順序には、保存されたすべてのルートを 1 回ずつ含める必要があります。",
-  "29c315e16c5b92cc": "KCode Connect の環境はここでは名前を変更できません。",
+  "1024f6a0cbf4034a": "KCode Connect environments cannot be renamed here.",
   "35ae3cbd471897be": ["接続プロファイル ", ["connectionId"], " はベアラー接続ではありません。"],
   "da5aa1c1c5cb3638": ["接続プロファイル ", ["connectionId"], " は SSH 接続ではありません。"],
   "05d5d32d5a866e9e": "Tailscale HTTPS",
@@ -2582,7 +2634,7 @@
   "4f334daae8d6f5fd": "このブラウザーはデバイスの WebRTC ストリームを受信できません。",
   "f1b60a28c714227b": "このブラウザーは Android のストリームをデコードできません (WebCodecs が利用できません)。",
   "65dacd78e64ee408": "このブラウザーはこのデバイスのストリームをデコードできません (WebCodecs が利用できません)。",
-  "d3136d981487784d": "DNS またはファイアウォールが KCode Connect をブロックしている可能性があります。別の Wi-Fi やモバイルデータなど、別のネットワークをお試しください。",
+  "c586beeb3f976468": "Your DNS or firewall may be blocking KCode Connect. Try another network, such as a different Wi-Fi or mobile data.",
   "6fe2a1d2cdd2b639": "過負荷、スリープ中、またはネットワークから切断されている可能性があります。",
   "94bf1f38fc8b649e": [["host"], " は 60 秒以内にメッセージを確認しませんでした。"],
   "43f8b64a91308514": "Git URL",
@@ -2619,9 +2671,9 @@
   "c0f95819f7b40c4a": "リレーが認証済みリクエストを拒否しました。",
   "d97bd3895f42af39": "リレーが期限切れの環境リンク証明を拒否しました。",
   "ef1c3cc4ca798ef0": ["リレーが環境リンク証明を拒否しました (", ["reason"], ")。"],
-  "f1d9007e232392b0": "リレーにこの環境の有効なリンクがありません。KCode Connect から登録解除された場合は、そのマシンで再度リンクしてください。",
-  "8589743dd6d95593": "この環境の KCode Connect トンネルはまだ設定中です。",
-  "7ce2293d65777d54": "この環境はエージェントのアクティビティを公開するためだけにリンクされているため、接続を受け付けられません。そのコンピューターで [設定] > [共有とアクセス] を開き、KCode Connect をオンにしてください。",
+  "4703588af943eabb": "Relay has no active link for this environment. If it was deregistered from KCode Connect, link it again on that machine.",
+  "18e1747abc41d296": "The environment's KCode Connect tunnel is still being set up.",
+  "1ade4c404ba97aa5": "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn KCode Connect on.",
   "0185144978496216": ["リレーが環境への接続リクエストを拒否しました (", ["reason"], ")。"],
   "7862e9408c2e2094": "リレーが環境への接続リクエストを拒否しました。",
   "a7ae4d73f8f95762": ["リレーが環境のエンドポイントに到達できませんでした (", ["reason"], ")。"],
@@ -2639,14 +2691,14 @@
     ["reason"],
     ")。"
   ],
-  "9d908d3bc33e3492": [
-    "リレーがリンクを拒否しました: このアカウントのマネージドトンネルはすでに上限の ",
+  "7d6e0ccc3d172337": [
+    "Relay refused the link: this account already has its maximum of ",
     ["maxTunnels"],
-    " 個に達しています。環境のリンクを解除するか、Web 版またはデスクトップ版の KCode Connect アカウント設定で有料の KCode Chat アカウントをリンクしてください。Pro ではデフォルトの上限が ",
+    " managed tunnels. Unlink an environment, or link a paid KCode Chat account in your KCode Connect account settings on web or desktop. Pro raises the default limit to ",
     ["pro"],
-    " 個、Premier では ",
+    " and Premier to ",
     ["premier"],
-    " 個に増えます。"
+    "."
   ],
   "393dd3ea657c1ffd": [
     "リレーがリンクを拒否しました: このアカウントのマネージドトンネルはすでに上限の ",
@@ -2662,7 +2714,7 @@
   "95690dfe04bff138": ["リレーで内部エラーが発生しました (", ["reason"], ")。"],
   "451052f59781a678": "リレーがリクエストを完了する前にタイムアウトしました (HTTP 504)。数分後にもう一度お試しください。失敗が続く場合は、報告時にトレース ID をコピーしてください。",
   "cd1b7f7fe4209f60": ["リレーが予期しない HTTP ", ["status"], " を返しました。"],
-  "9aaa21da01497d8d": "しばらくオフラインだったため、KCode Connect トンネルが削除されました。再接続するには、そのコンピューターで KCode を起動し、最新バージョンに更新してください。",
+  "8bd16adb0dab8326": "Offline for a while, so its KCode Connect tunnel was removed. Start KCode on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "リレーの DPoP 証明キーを読み込めませんでした。",
   "9516251633488486": "リレーの DPoP アクセストークンの交換がタイムアウトしました。",
   "1860144bdea16f13": "リレーの環境一覧の取得がタイムアウトしました。",
@@ -2676,9 +2728,9 @@
   "fb761922741fe1c4": "リレーのモバイルデバイス登録解除がタイムアウトしました。",
   "3f2f592f75954336": "リレーのライブアクティビティ登録がタイムアウトしました。",
   "0cf612f686bb2491": "リレーのエージェントアクティビティのスナップショットがタイムアウトしました。",
-  "aac81e62cf8cd19b": "リレーの KCode Chat リンクの検索がタイムアウトしました。",
-  "fd16edb8e14be650": "リレーの KCode Chat リンクのリクエストがタイムアウトしました。",
-  "3757a7e7e6614061": "リレーの KCode Chat リンク解除がタイムアウトしました。",
+  "d584ab07997f2a95": "Relay KCode Chat link lookup timed out.",
+  "4e33a495a2fbf74c": "Relay KCode Chat link request timed out.",
+  "01c1d9c4727760af": "Relay KCode Chat unlinking timed out.",
   "3972e190f347696f": "リレーの URL は安全な絶対 HTTPS オリジンである必要があります。",
   "ea5ada135b0ccf17": "リレーの DPoP アクセストークンを交換できませんでした。",
   "737d3906ffff5cc6": "リレーの DPoP アクセストークンを交換できませんでした:",
@@ -2704,23 +2756,23 @@
   "ec24a20f52d9a3a9": "リレーにライブアクティビティを登録できませんでした:",
   "3b970dd08cd01ad7": "リレーのエージェントアクティビティのスナップショットを読み取れませんでした。",
   "07e22f29bc10acdc": "リレーのエージェントアクティビティのスナップショットを読み取れませんでした:",
-  "63e5559bcec057a3": "リンクされた KCode Chat アカウントを読み取れませんでした。",
-  "023665709a4a8cce": "リンクされた KCode Chat アカウントを読み取れませんでした:",
-  "95d4efeeb910db27": "KCode Chat のリンクを開始できませんでした。",
-  "2a84feba2a5a0f50": "KCode Chat のリンクを開始できませんでした:",
-  "2574c185a04794cc": "KCode Chat アカウントのリンクを解除できませんでした。",
-  "9aede2e3f482a399": "KCode Chat アカウントのリンクを解除できませんでした:",
+  "2fc31340ff28c863": "Could not read linked KCode Chat account.",
+  "db0729e303425f75": "Could not read linked KCode Chat account:",
+  "084d918a5f4790a1": "Could not start KCode Chat linking.",
+  "cfe5ebac34d506c4": "Could not start KCode Chat linking:",
+  "167bcaa01cbc93e6": "Could not unlink KCode Chat account.",
+  "97d67263c795bcf3": "Could not unlink KCode Chat account:",
   "732a89aba392f0e2": "リレーが予期しない DPoP アクセストークンのスコープを付与しました。",
   "5f452876d6f22e93": "リレートークンの DPoP 証明を作成できませんでした。",
   "5ccb5d6ac62fb4c4": "リレーリクエストの DPoP 証明を作成できませんでした。",
-  "6901989f53524711": "KCode Connect のセッショントークンを取得できませんでした。",
-  "33a1468c910c1c59": "KCode Connect のセッショントークンの取得がタイムアウトしました。",
-  "8d8c6560ae7c6983": "KCode Connect のセッショントークンは利用できません。",
-  "5dcd1920bf4390e5": "環境の登録を解除する前に KCode Connect にサインインしてください。",
-  "90eecee7de5a621f": "KCode Chat をリンクする前に KCode Connect にサインインしてください。",
-  "165d0f587b040a74": "KCode Chat のリンクを解除する前に KCode Connect にサインインしてください。",
-  "4ab74e5b04bcbbdb": "リレーのデータを読み込む前に KCode Connect にサインインしてください。",
-  "f50c2c167df8c59e": "KCode Connect のデータを読み込めませんでした。",
+  "c52ca6604d8c3409": "Could not obtain the KCode Connect session token.",
+  "a707b1c903edd702": "Timed out obtaining the KCode Connect session token.",
+  "e8cd972dc2deeaab": "The KCode Connect session token is unavailable.",
+  "fdf65b40da2384d3": "Sign in to KCode Connect before deregistering an environment.",
+  "0c7fa2cb50db8e7d": "Sign in to KCode Connect before linking KCode Chat.",
+  "f2e5f6ad126ece79": "Sign in to KCode Connect before unlinking KCode Chat.",
+  "825e0e9cfac3fd89": "Sign in to KCode Connect before loading relay data.",
+  "6cc6ae37fc49821e": "Could not load KCode Connect data.",
   "3d04fa76db44a4c8": ["この接続には ", ["scope"], " が必要です。"],
   "849d98121b8e81c5": [["host"], " は接続されていません。"],
   "0521142bfed308ba": [
@@ -2774,7 +2826,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["「", ["name"], "」は添付ファイルの上限 ", ["size"], " を超えています。"],
-  "7a852a806bf97a90": "このアカウントでは KCode Connect 経由でその環境に到達できませんでした。",
+  "428fb2f28fa619c0": "Could not reach that environment through KCode Connect with this account.",
   "2cab5cc58b8bf952": "デバイスツールのバージョンはまだ確認されていません。",
   "faf9a54c3da0cfa0": "デバイスハブ",
   "dd60f32ec278b01d": "エージェントツール",
@@ -2800,7 +2852,7 @@
   "805d4132c9755233": "バージョンはまだ確認されていません。ホストに再接続してバージョンを確認してください。",
   "ee8f10f9673d9aa2": "更新を保留中です。必要なツールは次回使用時に自動的にインストールされます。ホストにはネットワーク接続が必要です。古いインストールはフォールバックとして使用されません。",
   "97ecf466ac79272d": "必要なツールは必要に応じて自動的にインストールされます。バージョンの確認では何もインストールや起動はしません。",
-  "6f99299bcc321604": "この環境の KCode サーバーは、自身とその SSH ホストのデバイスツールのバージョンを決定します。新しいツールのバージョンを受け取るには、そのサーバーを更新してください。ブラウザーやモバイルアプリだけを更新しても、リモートサーバーは更新されません。",
+  "c7205164e78900ea": "This environment's KCode server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tool versions; updating only your browser or mobile app does not update a remote server.",
   "eb6ece736b73c30b": "環境リクエストを認可するための DPoP 署名者がありません。",
   "1cc3606699b32265": "環境リクエストの認可証明を作成できませんでした。",
   "80f2e896f90df81a": "環境は接続されていません。",
@@ -3063,32 +3115,32 @@
   "94e485621988ab44": ["パス: ", ["path"]],
   "ff56417bdb195448": ["環境: ", ["environment"]],
   "d4c2ae84e841347e": ["グループ化された ", ["count"], " 件のプロジェクトエントリを削除します。"],
-  "883dcb0264d65bf1": "それらのスレッドとアーカイブ済みのスレッドは KCode から削除されます。プロバイダーのセッションは保持されます。",
-  "f8991a490732b907": "アーカイブ済みのスレッドは KCode から削除されます。プロバイダーのセッションは保持されます。",
+  "227682cc7d274210": "Those threads and any archived threads are deleted from KCode. Provider sessions are kept.",
+  "6e5a739519e6a845": "Any archived threads are deleted from KCode. Provider sessions are kept.",
   "bebcd316dae945d9": "削除されるのはプロジェクトのエントリだけで、ディスク上のファイルは削除されません。",
   "35dbd4fa0d95b57e": "このグループ化されたプロジェクト内の他のエントリには影響しません。",
   "0e54bead1984a4c7": "この操作は元に戻せません。",
-  "fc2ffe5f298d89fa": "この環境のセッションは無効になりました (invalid_credential)。ページを再読み込みするか、KCode を終了して開き直してください。",
+  "090862e7bc3e51de": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen KCode.",
   "f35ed412353e4761": "環境が PR のリクエストに応答しませんでした。",
   "fbd8f6c6e68baa18": "環境が削除されました。",
   "d08ccb18ce9f350f": "環境の HTTP 接続の準備ができていません。",
   "bc5b3e98befaf0e5": ["環境 ", ["environmentId"], " はオフラインです。"],
   "a73d2c3ed489108b": ["環境 ", ["environmentId"], " はブロックされています。"],
   "c1600e511e771dce": ["環境 ", ["environmentId"], " は接続されていません。"],
-  "90164b8a5bf68c9f": [
-    "サーバーが kcode@",
+  "aa09b23dd59bbe89": [
+    "Could not confirm that the server resumed on kcode@",
     ["version"],
-    " で再開したことを確認できませんでした。更新の結果を確認するには再接続してください。"
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "サーバーが再起動を受け付ける前に kcode@",
+  "5c843aceac25fe28": [
+    "The kcode@",
     ["version"],
-    " の更新が終了しました。"
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
-  "a39fc2719a7760d6": ["kcode@", ["version"], " の更新が確定しました。"],
-  "94a4108f41bb9fa7": ["kcode@", ["version"], " の更新はロールバックされました。"],
-  "b0e78051d0f50f7d": ["kcode@", ["version"], " の更新に失敗しました。"],
+  "259db52ff5baad4b": ["The kcode@", ["version"], " update committed."],
+  "3e530ec0963ac51b": ["The kcode@", ["version"], " update rolled-back."],
+  "c70d455f16a29d1f": ["The kcode@", ["version"], " update failed."],
   "271334d88b8554f9": "サーバーの更新に失敗しました。",
   "65a0c52354e19a48": [
     "この ",
@@ -3315,7 +3367,7 @@
   "86fd5e56fce46f08": "設定されたフック",
   "983f531acc51c3c2": "なぜこれを尋ねられているのですか？",
   "2f74dfe54d8347e3": "フルアクセスでは承認がスキップされますが、エージェント自身の設定にある確認ルールがこの操作に一致するため、確認が求められます。このプロンプトを止めるには、そのルールを削除するか対象を絞ってください。",
-  "ec72bcb7a2beb08b": "フルアクセスでは承認がスキップされますが、エージェントには設定でスキップできない独自の安全確認がいくつかあります (パスを検証できない削除など)。KCode ではオフにできないため、リクエスト内容を確認し、想定どおりであれば承認してください。",
+  "2c49205d651c116b": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. KCode can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -3534,114 +3586,6 @@
   "83d4b58f3b272668": "音声の録音は 5 分までです。",
   "e5dd1bc7e06d05c5": "マイクの音声を送信できませんでした。",
   "2aa7bc5b038bc9b2": "ライブ文字起こしを完了できませんでした。",
-  "35bce3e0c031e2f9": "コンテキストの圧縮に失敗しました",
-  "e6f8df86f9a695b1": "コンテキストの圧縮を停止しました",
-  "9993eae2878cea04": "コンテキストを圧縮しています",
-  "652d49a870f94e28": ["コンテキストを圧縮しました (", ["before"], " → ", ["after"], " トークン)"],
-  "16c02d4e869171fd": "コンテキストを圧縮しました",
-  "72161971be7a78f6": "コマンドを実行中",
-  "0ab0a23e9ef2d537": "失敗したコマンド",
-  "f1a5c9265c6696b0": "拒否されたコマンド",
-  "0e2fac3a29f00795": "停止したコマンド",
-  "88a050751d858e0e": "コマンドを実行しました",
-  "c86bded629290a45": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "リンクされたプルリクエストを確認しました",
-        "other": ["リンクされたプルリクエストを ", ["count"], " 回確認しました"]
-      }
-    ]
-  ],
-  "79d29ded1c1edcd8": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のファイルを読み取りました"]
-      }
-    ]
-  ],
-  "edfda0363ba491fd": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のファイルを変更しました"]
-      }
-    ]
-  ],
-  "cb21c831f0c34e8f": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のコマンドを実行しました"]
-      }
-    ]
-  ],
-  "77c48c3c35e9fdd6": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["Web を ", ["count"], " 回検索しました"]
-      }
-    ]
-  ],
-  "87c10abe82b4aaef": "ファイルを検索しました",
-  "7701f3e9568afec7": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["コードを ", ["count"], " 回検索しました"]
-      }
-    ]
-  ],
-  "cccc94379e723aa9": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 個のツールを使用しました"]
-      }
-    ]
-  ],
-  "5a7d7ce57f3fea7a": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["count"], " 件の更新を受信しました"]
-      }
-    ]
-  ],
-  "55be5bf2ac6ed38e": [["first"], "、", ["second"]],
-  "b3b574a4fc90cc14": [["items"], "、", ["last"]],
-  "645318050ff9cf71": "思考",
-  "fa44b4c161a9e427": ["思考 (×", ["count"], ")"],
-  "db156f54150910d9": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": [["names"], " 連携を使用しました"],
-        "other": [["names"], " 連携を使用しました"]
-      }
-    ]
-  ],
-  "46b0d70b1b7b9425": [["names"], " を使用しました"],
-  "da4525efcb069c29": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["その他 ", ["count"], " 件の操作を実行しました"]
-      }
-    ]
-  ],
   "e8f8c6d9d4065968": [
     [
       "status",
@@ -4076,87 +4020,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "405006499cde353c": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドを作成しました",
-        "declined": "KCode スレッドの作成は拒否されました",
-        "failed": "KCode スレッドを作成できませんでした",
-        "inProgress": "KCode スレッドを作成しています",
-        "other": "KCode スレッドを作成しています",
-        "stopped": "KCode スレッドの作成を中止しました"
+        "completed": "Created KCode threads",
+        "declined": "Declined to create KCode threads",
+        "failed": "Failed to create KCode threads",
+        "inProgress": "Creating KCode threads",
+        "other": "Creating KCode threads",
+        "stopped": "Stopped creating KCode threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "252865d8c1528043": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドを開始しました",
-        "declined": "KCode スレッドの開始は拒否されました",
-        "failed": "KCode スレッドを開始できませんでした",
-        "inProgress": "KCode スレッドを開始しています",
-        "other": "KCode スレッドを開始しています",
-        "stopped": "KCode スレッドの開始を中止しました"
+        "completed": "Started a KCode thread",
+        "declined": "Declined to start a KCode thread",
+        "failed": "Failed to start a KCode thread",
+        "inProgress": "Starting a KCode thread",
+        "other": "Starting a KCode thread",
+        "stopped": "Stopped starting a KCode thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "273f2eb838fb8a8f": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドを一覧表示しました",
-        "declined": "KCode スレッドの一覧表示は拒否されました",
-        "failed": "KCode スレッドを一覧表示できませんでした",
-        "inProgress": "KCode スレッドを一覧表示しています",
-        "other": "KCode スレッドを一覧表示しています",
-        "stopped": "KCode スレッドの一覧表示を中止しました"
+        "completed": "Listed KCode threads",
+        "declined": "Declined to list KCode threads",
+        "failed": "Failed to list KCode threads",
+        "inProgress": "Listing KCode threads",
+        "other": "Listing KCode threads",
+        "stopped": "Stopped listing KCode threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "d930025cc08f07f1": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドを読み取りました",
-        "declined": "KCode スレッドの読み取りは拒否されました",
-        "failed": "KCode スレッドを読み取れませんでした",
-        "inProgress": "KCode スレッドを読み取っています",
-        "other": "KCode スレッドを読み取っています",
-        "stopped": "KCode スレッドの読み取りを中止しました"
+        "completed": "Read a KCode thread",
+        "declined": "Declined to read a KCode thread",
+        "failed": "Failed to read a KCode thread",
+        "inProgress": "Reading a KCode thread",
+        "other": "Reading a KCode thread",
+        "stopped": "Stopped reading a KCode thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "dbdf87f33ffa93ca": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドに送信しました",
-        "declined": "KCode スレッドへの送信は拒否されました",
-        "failed": "KCode スレッドに送信できませんでした",
-        "inProgress": "KCode スレッドに送信しています",
-        "other": "KCode スレッドに送信しています",
-        "stopped": "KCode スレッドへの送信を中止しました"
+        "completed": "Sent to a KCode thread",
+        "declined": "Declined to send to a KCode thread",
+        "failed": "Failed to send to a KCode thread",
+        "inProgress": "Sending to a KCode thread",
+        "other": "Sending to a KCode thread",
+        "stopped": "Stopped sending to a KCode thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "884930a4205d9558": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドを待機しました",
-        "declined": "KCode スレッドの待機は拒否されました",
-        "failed": "KCode スレッドを待機できませんでした",
-        "inProgress": "KCode スレッドを待っています",
-        "other": "KCode スレッドを待っています",
-        "stopped": "KCode スレッドの待機を中止しました"
+        "completed": "Waited for a KCode thread",
+        "declined": "Declined to wait for a KCode thread",
+        "failed": "Failed to wait for a KCode thread",
+        "inProgress": "Waiting for a KCode thread",
+        "other": "Waiting for a KCode thread",
+        "stopped": "Stopped waiting for a KCode thread"
       }
     ]
   ],
@@ -4188,17 +4132,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "e42ecda4215f1abb": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドの中断をリクエストしました",
-        "declined": "KCode スレッドの中断は拒否されました",
-        "failed": "KCode スレッドを中断できませんでした",
-        "inProgress": "KCode スレッドを中断しています",
-        "other": "KCode スレッドを中断しています",
-        "stopped": "KCode スレッドの中断を中止しました"
+        "completed": "Requested an interrupt of a KCode thread",
+        "declined": "Declined to interrupt a KCode thread",
+        "failed": "Failed to interrupt a KCode thread",
+        "inProgress": "Interrupting a KCode thread",
+        "other": "Interrupting a KCode thread",
+        "stopped": "Stopped interrupting a KCode thread"
       }
     ]
   ],
@@ -4846,17 +4790,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "675f016b9a88a91a": [
     [
       "status",
       "select",
       {
-        "completed": "KCode スレッドのメタデータを更新しました",
-        "declined": "KCode スレッドのメタデータの更新は拒否されました",
-        "failed": "KCode スレッドのメタデータを更新できませんでした",
-        "inProgress": "KCode スレッドのメタデータを更新しています",
-        "other": "KCode スレッドのメタデータを更新しています",
-        "stopped": "KCode スレッドのメタデータの更新を中止しました"
+        "completed": "Updated KCode thread metadata",
+        "declined": "Declined to update KCode thread metadata",
+        "failed": "Failed to update KCode thread metadata",
+        "inProgress": "Updating KCode thread metadata",
+        "other": "Updating KCode thread metadata",
+        "stopped": "Stopped updating KCode thread metadata"
       }
     ]
   ],
@@ -4997,6 +4941,48 @@
         "inProgress": "テーマを設定しています",
         "other": "テーマを設定しています",
         "stopped": "テーマの設定を中止しました"
+      }
+    ]
+  ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP サーバーを一覧表示しました",
+        "declined": "MCP サーバーの一覧表示は拒否されました",
+        "failed": "MCP サーバーを一覧表示できませんでした",
+        "inProgress": "MCP サーバーを一覧表示しています",
+        "other": "MCP サーバーを一覧表示しています",
+        "stopped": "MCP サーバーの一覧表示を中止しました"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP サーバーを設定しました",
+        "declined": "MCP サーバーの設定は拒否されました",
+        "failed": "MCP サーバーを設定できませんでした",
+        "inProgress": "MCP サーバーを設定しています",
+        "other": "MCP サーバーを設定しています",
+        "stopped": "MCP サーバーの設定を中止しました"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP サーバーを削除しました",
+        "declined": "MCP サーバーの削除は拒否されました",
+        "failed": "MCP サーバーを削除できませんでした",
+        "inProgress": "MCP サーバーを削除しています",
+        "other": "MCP サーバーを削除しています",
+        "stopped": "MCP サーバーの削除を中止しました"
       }
     ]
   ],
@@ -5182,6 +5168,114 @@
       }
     ]
   ],
+  "35bce3e0c031e2f9": "コンテキストの圧縮に失敗しました",
+  "e6f8df86f9a695b1": "コンテキストの圧縮を停止しました",
+  "9993eae2878cea04": "コンテキストを圧縮しています",
+  "652d49a870f94e28": ["コンテキストを圧縮しました (", ["before"], " → ", ["after"], " トークン)"],
+  "16c02d4e869171fd": "コンテキストを圧縮しました",
+  "72161971be7a78f6": "コマンドを実行中",
+  "0ab0a23e9ef2d537": "失敗したコマンド",
+  "f1a5c9265c6696b0": "拒否されたコマンド",
+  "0e2fac3a29f00795": "停止したコマンド",
+  "88a050751d858e0e": "コマンドを実行しました",
+  "c86bded629290a45": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "リンクされたプルリクエストを確認しました",
+        "other": ["リンクされたプルリクエストを ", ["count"], " 回確認しました"]
+      }
+    ]
+  ],
+  "79d29ded1c1edcd8": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のファイルを読み取りました"]
+      }
+    ]
+  ],
+  "edfda0363ba491fd": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のファイルを変更しました"]
+      }
+    ]
+  ],
+  "cb21c831f0c34e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のコマンドを実行しました"]
+      }
+    ]
+  ],
+  "77c48c3c35e9fdd6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Web を ", ["count"], " 回検索しました"]
+      }
+    ]
+  ],
+  "87c10abe82b4aaef": "ファイルを検索しました",
+  "7701f3e9568afec7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["コードを ", ["count"], " 回検索しました"]
+      }
+    ]
+  ],
+  "cccc94379e723aa9": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 個のツールを使用しました"]
+      }
+    ]
+  ],
+  "5a7d7ce57f3fea7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件の更新を受信しました"]
+      }
+    ]
+  ],
+  "55be5bf2ac6ed38e": [["first"], "、", ["second"]],
+  "b3b574a4fc90cc14": [["items"], "、", ["last"]],
+  "645318050ff9cf71": "思考",
+  "fa44b4c161a9e427": ["思考 (×", ["count"], ")"],
+  "db156f54150910d9": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [["names"], " 連携を使用しました"],
+        "other": [["names"], " 連携を使用しました"]
+      }
+    ]
+  ],
+  "46b0d70b1b7b9425": [["names"], " を使用しました"],
+  "da4525efcb069c29": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["その他 ", ["count"], " 件の操作を実行しました"]
+      }
+    ]
+  ],
   "946012c2d263ccd3": "思考中",
   "e9425ec49c42b470": "思考",
   "547f96861c267f10": "ファイルを読み取りました",
@@ -5201,7 +5295,7 @@
   "dd4c9171aa1932db": "コンテキストを引き継ぎました",
   "93518930036bf744": "スレッドをフォークしました",
   "680804065f42e3a9": "スレッドを作成しました",
-  "40a7e6fe2f6fce24": "KCode チームへのフィードバック",
+  "4f09b3921e42091a": "Feedback for the KCode team",
   "fd895c390f33d87d": "このスレッドを移動",
   "804788512db53b4b": [["target"], " をリンク"],
   "3731506899160dae": "ツール呼び出し",
@@ -5277,9 +5371,9 @@
   "db5c97ba37b447fc": "リレーの表示",
   "ab1791be94df42b5": "マネージドリレーの接続状態を確認します。",
   "c4753af3e09f2b90": "リレーの管理",
-  "33b60e0f1fb5dd0a": "リレー設定を更新するか、KCode Connect のリンクを解除します。",
+  "0c0bff0dcbbf6a41": "Update relay preferences or unlink KCode Connect.",
   "131302c65dab486f": "リレーを設定（管理者）",
-  "e1b7c11173f4c01a": "KCode Connect と、信頼できるペアリング認証情報の発行元を設定または変更します。",
+  "b66aaab74975441d": "Set up or replace KCode Connect, including its trusted pairing credential issuer.",
   "b71c623f6b725126": "このセッションの権限を表示するには、この環境に接続してください。",
   "e15223b5e89cdd51": "この環境はセッションを受け付けませんでした。再接続してもう一度お試しください。",
   "599f8a0035749616": "権限を確認できませんでした。自動的に再試行しています。",
@@ -5294,38 +5388,6 @@
   "099eef32a2cf82a1": "画像のテンプレート",
   "26916b8f5cd2d44b": "メールのテンプレート",
   "06b52c7c27f85367": "Slack のテンプレート",
-  "a9fc75232c0c5868": [["ms"], "ms"],
-  "e52d745db2bfc09c": [["minutes"], "分", ["seconds"], "秒"],
-  "69643c4709fff61e": [["hours"], "時間", ["minutes"], "分", ["seconds"], "秒"],
-  "49be54dbb30869ff": [["hours"], "時間", ["seconds"], "秒"],
-  "a0617ef433010e57": "PR",
-  "419f0d628cf40808": "ブランチ",
-  "ade9e61c4ba82bd0": "プロジェクト",
-  "bbb46141e6b2842e": "ID またはリンク",
-  "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
-  "28876a1af0f91aaf": [["name"], " (セットアップ)"],
-  "88cabe9d3d76aa3c": [["name"], " (対応済み時)"],
-  "1d532ae8b2574e59": [
-    "このプロンプトは ",
-    ["maxLength"],
-    " 文字を超えているため、KCode は開きませんでした。"
-  ],
-  "6c259b0d84925fb1": "このプロンプトには非表示の文字しか含まれていないため、悪意のあるものである可能性があります。KCode は開きませんでした。",
-  "5ce2e1997e265e92": "このリンクは KCode が読み取れないプルリクエストを指しています。",
-  "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
-  "a1c2c8fb58478ef7": "このリンクは KCode が読み取れないリポジトリを指しています。",
-  "f6dd82054d2c8b75": [
-    "停止すると、",
-    ["environment"],
-    " が録音を OpenRouter に送信します。モデルを実行する事業者は OpenRouter が選びます。KCode はデータを保持しないよう求めていますが、OpenRouter アカウントの設定によっては安全のための保持が許可されている場合があります。"
-  ],
-  "3dddfb8a85fbfab9": [
-    "停止すると、",
-    ["environment"],
-    " が録音と、プロジェクト名を含む語彙のヒントを ",
-    ["provider"],
-    " に送信します。"
-  ],
   "dd12e4956281f080": "プルリクエストをリンク",
   "ed7f90b692b42cde": "プルリクエストをリンク",
   "766eecc1c2a407e8": "プルリクエストのリンクを解除",
@@ -5362,15 +5424,15 @@
   "40c8e225eed10ca7": "スケジュールタスクを更新",
   "0e50139ae52e8574": "スケジュールタスクを削除",
   "426e688beafeafb5": "シークレットを求める",
-  "65c6ae1b8c479bd9": "KCode スレッドを作成",
-  "0bf893cf81f4d690": "KCode スレッドを開始",
-  "991645bf3b64de7e": "KCode スレッドを一覧表示",
-  "fd3ad10da61be23e": "KCode スレッドを読み取る",
-  "a4ec28193a956093": "KCode スレッドに送信",
-  "aff5dac41c1f2c66": "KCode スレッドを待機",
+  "59397532311e0a48": "Create KCode threads",
+  "ce11ba985e432fa9": "Start a KCode thread",
+  "e087b3062929161e": "List KCode threads",
+  "fec3846decffb3af": "Read a KCode thread",
+  "39d71675e7072c15": "Send to a KCode thread",
+  "d76054d5653ff9ed": "Wait for a KCode thread",
   "6c0f36e93d8e8707": "ワークフローを停止",
   "ad9eee7524568002": "バックグラウンドの待機を更新",
-  "19b48fcc52328f1a": "KCode スレッドを中断",
+  "2cc9b011b416c14e": "Interrupt a KCode thread",
   "c2df5bdda884d8bc": "スレッドを Git ワークツリーに引き継ぐ",
   "d27ed5407327d529": "スレッドのワークツリーの状態を取得",
   "fc504215ae399b8d": "プレビューブラウザーの状態を取得",
@@ -5417,7 +5479,7 @@
   "b8f026420851a65e": "スレッドの内容を検索",
   "5f92fd5ae0997594": "スレッドの移動を読み取る",
   "51dba0dc3fafe4af": "スレッドを整理",
-  "aabc7679b1936396": "KCode スレッドのメタデータを更新",
+  "e5742d9d234c2639": "Update KCode thread metadata",
   "bfe15d7f26aa7012": "ワークスペースのブランチを一覧表示",
   "509b376752a0aaac": "プレビュータブを一覧表示",
   "289a225a6b746ff3": "プレビュータブを閉じる",
@@ -5428,6 +5490,9 @@
   "4dd1e2dd1d52ded5": "環境の設定を更新",
   "ed540e076c53684e": "テーマを読み取る",
   "d2adc348f98c2ee6": "テーマを設定",
+  "97c5edf5963a188d": "MCP サーバーを一覧表示",
+  "eb9a5eca00ab1289": "MCP サーバーを設定",
+  "8c543c73a3b7c3f5": "MCP サーバーを削除",
   "5d0073f8f89c6872": "プロジェクトのスレッドを起動",
   "4409a4deca3eda41": "プロジェクトを一覧表示",
   "f9e808763f69d497": "プロジェクトを読み取る",
@@ -5441,6 +5506,38 @@
   "80aef62df7099103": "HTML ページをプレビュー",
   "adc1435d48c7bf60": "HTML ページをレンダリング",
   "badd5d18a9ce67c5": "メッセージを送信",
+  "a9fc75232c0c5868": [["ms"], "ms"],
+  "e52d745db2bfc09c": [["minutes"], "分", ["seconds"], "秒"],
+  "69643c4709fff61e": [["hours"], "時間", ["minutes"], "分", ["seconds"], "秒"],
+  "49be54dbb30869ff": [["hours"], "時間", ["seconds"], "秒"],
+  "a0617ef433010e57": "PR",
+  "419f0d628cf40808": "ブランチ",
+  "ade9e61c4ba82bd0": "プロジェクト",
+  "bbb46141e6b2842e": "ID またはリンク",
+  "b6696b946a92478c": [["name"], " (セットアップ、対応済み時)"],
+  "28876a1af0f91aaf": [["name"], " (セットアップ)"],
+  "88cabe9d3d76aa3c": [["name"], " (対応済み時)"],
+  "b0e051425d0ea99a": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so KCode did not open it."
+  ],
+  "4d980e37c635d59e": "This prompt had only hidden characters, so it may be malicious. KCode did not open it.",
+  "d0032f24c42db32d": "This link names a pull request KCode cannot read.",
+  "7e2a2a42f64ae9aa": "このリンクにはプロンプトがありません。",
+  "cc887aa0908ad558": "This link names a repository KCode cannot read.",
+  "61c8b27c3ea65f2d": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to OpenRouter. OpenRouter chooses who runs your model. KCode requests zero data retention; your OpenRouter account may allow safety retention."
+  ],
+  "3dddfb8a85fbfab9": [
+    "停止すると、",
+    ["environment"],
+    " が録音と、プロジェクト名を含む語彙のヒントを ",
+    ["provider"],
+    " に送信します。"
+  ],
   "0a88f7770070aeed": ["ターミナル ", ["number"]],
   "c6fd2848c9e031cd": ["ライセンスのエントリ ", ["number"], " がオブジェクトではありません。"],
   "2b05c9878fcc5d2a": ["ライセンスのエントリ ", ["number"], " の形式が無効です。"],
@@ -5773,7 +5870,7 @@
   "6d29eb163aa86dc7": [["duration"], " 後に期限切れ"],
   "33097b99f6ffff3b": "このファイルはこのコンピューターでは利用できません。",
   "5e082ee6394012c0": "ファイルをドラッグできません",
-  "e053282fe38fdc95": "バージョンが一致しません。クライアントとサーバーを同じ KCode バージョンに揃えてください。",
+  "7e51d8613014e465": "Version mismatch. Try syncing the client and server to the same KCode version.",
   "5a9071da109c45cb": "そのテーマファイルは有効な JSON ではありません。",
   "891e0ec4c7b45484": "VS Code テーマ",
   "a7bcc4ed3e4e3383": "その VS Code テーマには \"editor.background\" の色がないため、パレットを作成できません。",
@@ -5836,7 +5933,7 @@
     ["port"],
     " は別のマシンで動いており、現在このポートは転送できません。"
   ],
-  "fe1dd442722d35a9": "KCode Connect のリンク状態を読み取れませんでした。",
+  "24258f74b262feb6": "Could not read KCode Connect link state.",
   "1bd3d2043eeca3bf": "DPoP キーのストレージを開けませんでした。",
   "2921b05cd53a6a10": "DPoP キーを読み取れませんでした。",
   "5794512fbf5eb6cb": "DPoP キーを書き込めませんでした。",
@@ -5848,12 +5945,12 @@
   "71ef516a6e88d519": "DPoP 証明キーを読み込めませんでした。",
   "3f9563182b529c14": "DPoP 証明に署名できませんでした。",
   "ff1dd4ea3170126c": "リレークライアントが利用可能か確認できませんでした。",
-  "a70625f38285bc8f": [
-    "KCode は ",
+  "9a22583e41ed17bc": [
+    "KCode cannot install the relay client automatically on ",
     ["platform"],
     "-",
     ["arch"],
-    " にリレークライアントを自動インストールできません。"
+    "."
   ],
   "d65253205c9f4a93": "リレークライアントのインストールを確認できませんでした。",
   "4a5bb477d80642f2": "リレークライアントのインストールがキャンセルされました。",
@@ -5867,32 +5964,32 @@
   "81f6e90eef5f263d": ["環境に到達できませんでした: ", ["detail"]],
   "6c350cb3d31f0b1f": "環境のクラウドリンク状態を読み取れませんでした。",
   "e7ed649228ac3e85": ["環境のクラウドリンクの状態を読み取れませんでした: ", ["detail"]],
-  "f99a177868fc0817": "KCode Connect を確認できませんでした。",
-  "06a651fec1e45057": ["KCode Connect を確認できませんでした: ", ["detail"]],
+  "4815a3f0201455b1": "Could not check KCode Connect.",
+  "2f27a5f7bdcb56a4": ["Could not check KCode Connect: ", ["detail"]],
   "b2c710b504122c28": "環境のクラウド設定を更新できませんでした。",
   "8a14edbbeff4ced8": ["環境のクラウド設定を更新できませんでした: ", ["detail"]],
   "fdbd1c065b321168": "環境とクラウドのリンクを解除できませんでした。",
   "c95c7a4b64686703": ["環境とクラウドのリンクを解除できませんでした: ", ["detail"]],
-  "df6ab8940d546eec": "ローカルでは切断しましたが、KCode Connect からこの環境の削除が確認されませんでした",
+  "870bb948bc28f67f": "Disconnected locally, but KCode Connect did not confirm it removed this environment",
   "49976d69bc531856": [["name"], " は構成されていません。"],
   "8644905e6409f91f": [["url"], " が失敗しました"],
   "f8df23da823ee450": "環境リンク証明を取得できませんでした。",
   "0bb9f236205a2fd7": ["環境のリンク証明を取得できませんでした: ", ["detail"]],
   "e2899c8054fbb173": "環境のリレーアクセスを構成できませんでした。",
   "c378c8beacc25fb8": ["環境のリレーアクセスを構成できませんでした: ", ["detail"]],
-  "e8ff40bafb2c5f3f": "KCode Connect がタイムアウトしました。もう一度お試しください。",
-  "a5caf3bdb8b7f889": "KCode Connect に接続できませんでした。ネットワークを確認してください。",
-  "f8dffda1d3226be0": "KCode Connect を利用できません。もう一度お試しください。",
-  "23b3f2a1a09d7f81": "KCode Connect のアクセスを更新できませんでした。",
+  "17998a8ff6e6fd15": "KCode Connect timed out. Try again.",
+  "65cea19af37af4b8": "Could not reach KCode Connect. Check your network.",
+  "0f475004814c95b9": "KCode Connect is unavailable. Try again.",
+  "ea3c8685e46aa357": "Could not update KCode Connect access.",
   "385a9f8ad88f5675": [["message"], " トレース ID: ", ["traceId"]],
-  "ebd5f3f3d85b74f5": "KCode Connect を更新できませんでした",
+  "c0f8ab06a7896f30": "Could not update KCode Connect",
   "2ca15ba9ec14d00b": "トレース ID をコピー",
   "a5f88f29cfa6eec8": "先に環境を選択してください。",
-  "1bd57949b37ef271": "この接続には KCode Connect 設定の表示と管理の権限が必要です。",
-  "5bc460c4c96a778f": "現在の KCode Connect 設定を読み取れるようになるまでお待ちください。",
-  "835eef455a42162d": "ここでは切断しましたが、KCode Connect にはまだ表示されています。アカウントで削除してください。",
-  "05b23bfec4b2894d": "有効にする前に KCode Connect にサインインしてください。",
-  "36d30c17a8318d98": "この接続から KCode Connect を設定するには、リレーの設定権限が必要です。",
+  "cf4ee4c868a472c9": "This connection needs permission to view and manage KCode Connect settings.",
+  "a42be59a910e130b": "Wait until the current KCode Connect settings can be read.",
+  "030849e002d69620": "Disconnected here, but KCode Connect still lists it. Remove it in Account.",
+  "ce0987dd764cb9e3": "Sign in to KCode Connect before enabling this.",
+  "8ccecb3760229a04": "This connection needs the relay configuration permission to configure KCode Connect.",
   "4dab407e4b5bb516": "相手のマシン上のフォルダーを選択してください。",
   "36ece9a6a959f73c": "クローンを開始できませんでした。",
   "26ae99e654c28a70": "このマシン",
@@ -6142,10 +6239,11 @@
   "a3bf0c85c10be78d": "サイドチャットからサイドチャットは開始できません。",
   "809d0e3585ae77f9": "サブエージェントのスレッドではサイドチャットを開始できません。",
   "2bf8fbd744403f7e": "サイドチャットの準備がまだできていません。しばらくしてからもう一度お試しください。",
-  "d8eefaa63f4e7c6d": "サイドチャットを使うには、この環境の KCode サーバーを更新してください。",
+  "e8e05f6b607ddfd5": "Update this environment's KCode server to use side chats.",
   "04c97ae61f290b83": "サイドチャットは最初のメッセージの後に開始できます。",
   "48b6684ebd5e0190": "スレッドのワークツリーの準備ができると利用できます。",
   "f8abce94738017ae": "コンテキストを圧縮できませんでした。",
+  "b5c3bd0f05b3cde3": "チャットは現在入力を受け付けられません。",
   "a4207f6bc2774754": [
     [
       "count",
@@ -6206,7 +6304,7 @@
   "7ad1ff3a368cfe88": "新しいスレッドの作成先...",
   "571ffaa4bc0b1432": "プロジェクトなしで新しいスレッド",
   "9a9813c9ac981d18": "問題をトリアージ",
-  "e11e974339bb75ad": "エージェントが KCode の問題を調査し、Issue の作成を手伝います",
+  "7df6c123a8aa4462": "An agent investigates a KCode problem and helps file an issue",
   "f6386ab1adfc0f0a": "現在のスレッド内を検索",
   "0a11016604287688": "ブラウザーでページ内を検索",
   "1e4799a24780496c": "プロンプトのリンクをコピー",
@@ -6222,9 +6320,10 @@
   "8253bf01dd74b3f5": "ファイルに移動",
   "a98430e73239726f": "プロジェクトを追加",
   "5e80a98bcdfca4b7": "WSL のフォルダーを開く",
+  "375f680327c114ee": "Toggle Maestro",
   "62b66356b58cb841": "プルリクエストを開く",
   "6e63446be265174c": "Issue を開く",
-  "c239ef746faef305": "他のアプリで KCode を使用 (MCP)",
+  "f2b110f7036cbdfa": "Use KCode in another app (MCP)",
   "c4a57796810f295b": "ワークフローを開く",
   "cb786d50180baabf": "使用量を開く",
   "43bf8f748f083289": "次のワークスペース領域にフォーカス",
@@ -6537,7 +6636,7 @@
   "2c7dd1701c1e4878": "プロバイダーは差分なしでファイルの内容を記録しました。",
   "7af7238975f15a8f": "コードを読み込んでいます...",
   "0b9f7b7a24d4faf3": ["マシン、", ["label"]],
-  "6d1ddb14a32cd331": "KCode 環境",
+  "b7de0c990abb3bd9": "KCode environment",
   "6f06b922ea9c03e7": "このアプリにないマシン",
   "ad68fc61081a248e": "クラウド VM",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -6864,9 +6963,9 @@
   "809d74fd98dd8b0f": "機能ブランチをチェックアウトして続行",
   "cfb1a85746fe42a4": "スターを付けています…",
   "567b7f461cf778d0": "スターをありがとうございます!",
-  "db949852ac5b4c41": "KCode の成長の大きな助けになります。",
+  "5310807bcbff8179": "It really helps KCode grow.",
   "3c5be802ccc64b05": "GitHub を開く",
-  "dd3a8796f47ecdb8": "KCode を気に入っていただけましたか？",
+  "fed7447871a1d655": "Enjoying KCode?",
   "99020a2649fd8ba8": "GitHub でスターを付けてお知らせください!",
   "0bd1b8f50cb4b363": "GitHub でスターを付ける",
   "a9c009ddc444e832": "閉じる",
@@ -6874,7 +6973,7 @@
   "ae659281075cedc6": "コンピューターが接続されていません",
   "3ad17519c118edf8": "電源を入れ直すか、別のコンピューターを接続してください。",
   "1fa714c0c7855545": "エージェントはあなたのコンピューターで実行されます。",
-  "5ba39b13f1bfe4f5": "エージェントはあなたのコンピューターで実行されます。まずそのコンピューターで KCode を起動してください。",
+  "15ef424088f06678": "Your agents run on your computer. Start KCode there first.",
   "0e2f68b7c6915c72": "環境を開く",
   "6b4bbecf3df324fa": "サインインを再試行",
   "83be7aade7ff6360": "サインイン済み",
@@ -6884,21 +6983,21 @@
   "bc8ab792af1d656f": "コンピューターで実行:",
   "0ba14e4e920cfa00": "またはデスクトップアプリをダウンロード",
   "0e79b7a6508a6286": "次に",
-  "363b9991fa23d36b": [
-    "すでに ",
+  "3bf0f6cea3c34e6f": [
+    "Skip the install if you already have ",
     {
       "t": "code",
       "i": 1,
       "c": "kcode"
     },
-    " がある場合はインストールを省略できます。インストール後に",
+    ". If",
     " ",
     {
       "t": "code",
       "i": 2,
       "c": "kcode"
     },
-    " が見つからない場合は、インストーラーが示すフォルダーを PATH に追加してください。"
+    " is not found after installing, add the folder the installer names to your PATH."
   ],
   "ba27e7c4e7a7e907": "キーボードショートカットのファイルを開けません",
   "36c667ef3056f8c7": "ファイルを開く際に不明なエラーが発生しました。",
@@ -6964,7 +7063,7 @@
   "6e30afb274560bad": [["action"], " (", ["shortcut"], ")"],
   "f1dbe77128fab63a": ["「", ["name"], "」をインポートできませんでした。"],
   "4cd9e3c9e76dcc21": "アクションをインポートできませんでした。",
-  "3988622e7c9694b3": "インポート",
+  "e0d3a6bd60281524": "Import",
   "3245c3d5a462059a": [["name"], " を編集"],
   "4c40c9be772c27e6": "プロジェクトスクリプトを追加",
   "f551cf1d56d50a62": "アクションを追加",
@@ -7204,7 +7303,7 @@
   "d71dae2d1974f886": ["終了するにはもう一度 ", ["shortcut"], " を押します"],
   "95edd468c7119d8f": "ビューを再度開けませんでした",
   "158a785cabe10dda": "ワークスペースパネル",
-  "bd64f274f3a7c225": "ブラウザーのプレビューは KCode デスクトップアプリでのみ利用できます。",
+  "52baee9f4b3bb0c1": "Browser previews are only available in the KCode desktop app.",
   "0391227db64b87f9": "ターミナルはプロジェクトのスレッドからのみ利用できます。",
   "102c7f0fb471514a": "ファイルはプロジェクトが開いているときのみ利用できます。",
   "f50dec606ae09c8d": "差分は Git リポジトリ内のサーバースレッドでのみ利用できます。",
@@ -7314,34 +7413,38 @@
   "ec8df24926ead85a": [["serverLabel"], " の更新に失敗しました"],
   "29a18fcd5f9d57b0": [["serverLabel"], " を更新しました"],
   "4b827101f8a6eebf": ["デスクトップアプリを ", ["version"], " で再起動しました。"],
-  "a3bb3a0a88263cca": ["kcode@", ["version"], " で再接続しました。"],
+  "851573333c8ef229": ["Reconnected on kcode@", ["version"], "."],
   "90d7f42565532a9d": "更新コマンドをコピーする際にクリップボード API を利用できませんでした。",
   "a44c52a5872e5f6a": "更新コマンドをクリップボードにコピーできませんでした。",
   "d301890d58e8e79d": "再起動コマンドをコピーする際にクリップボード API を利用できませんでした。",
   "2bf4d5fc40e2f0fa": "再起動コマンドをクリップボードにコピーできませんでした。",
-  "5212684812814585": [
+  "6841b5e5d8860de8": [
+    "Update the KCode desktop apps on ",
     ["servers"],
-    " の KCode デスクトップアプリを更新しますか？それらのマシンでアプリが終了し、再起動します。"
+    "? They will close and relaunch on those machines."
   ],
   "4b615738deb70c94": "すべて更新",
   "fcd997c4fbc229c5": "更新コマンドをコピーしました",
   "8b21f11b7c0996f8": "再起動コマンドをコピーしました",
-  "9aebed060b7e8b35": [
-    ["serverLabel"],
-    " で `",
+  "a35fc38136dafc7f": [
+    "Run `",
     ["command"],
-    "` を実行してから、いつものオプションで kcode を再起動してください。"
+    "` on ",
+    ["serverLabel"],
+    ", then restart kcode with your usual options."
   ],
-  "966bdcf0e0beaf09": [
+  "8a40249a84e37e23": [
+    "Stop kcode on ",
     ["serverLabel"],
-    " で kcode を停止してから、同じサブコマンドとオプションで `",
+    ", then relaunch with `",
     ["command"],
-    "` を使って再起動してください。インストール済みの kcode コマンドは更新されません。"
+    "` using the same subcommand and options. This does not update an installed kcode command."
   ],
   "bb3c0629dd10fa7b": "更新コマンドをコピーできませんでした",
-  "1b9a7ec8537ef018": [
+  "38f147d33601a37f": [
+    "Update the KCode desktop app that runs the ",
     ["serverLabel"],
-    " を実行している KCode デスクトップアプリを更新しますか？そのマシンでアプリが終了し、再起動します。"
+    "? It will close and relaunch on that machine."
   ],
   "791034d8f578b489": "更新コマンドをコピー",
   "e57d9acafee56822": "再起動コマンドをコピー",
@@ -7825,18 +7928,18 @@
   "f49a87f1d9610d58": "ワークツリースレッドの開始時と、そのフォルダーの復元時に実行されます",
   "98afc858aabb8604": "スレッドのワークツリーが削除されるときに実行されます",
   "7e8476e7306acabe": "このプロジェクトにワークツリーコマンドの実行を許可しますか？",
-  "eb50e9faa38ad9eb": [
+  "6d3d26a0c4dc502f": [
     {
       "i": 1,
       "v": "v"
     },
-    " は ",
+    " sets up worktree threads with its own commands from ",
     {
       "t": "code",
       "i": 2,
       "c": "kcode.json"
     },
-    " にある独自のコマンドでワークツリースレッドを準備します。コマンドはこの環境のマシン上で、あなたの権限で、エージェントのサンドボックスの外で実行されます。コマンドの内容が変わるたびに、もう一度確認されます。"
+    ". They run on this environment's machine with your permissions, outside any agent sandbox. You are asked again whenever their text changes."
   ],
   "46807acd02a4ff72": "承認して続行",
   "720e66619feea1db": ["新しいワークツリーのリポジトリ: ", ["selection"]],
@@ -7904,9 +8007,9 @@
   "d8b012879dd4aea8": ["画像の添付ファイル、", ["name"], "、", ["size"]],
   "c8cd74c7315ff2e9": ["利用できないコンテキスト、", ["label"]],
   "37f1cbba3275d771": "このインストールは正しいアーキテクチャを使用しています。",
-  "0a9ab095e055f9f1": "この Mac は Apple Silicon ですが、KCode はまだ Rosetta で Intel ビルドを実行しています。ネイティブの Apple Silicon ビルドに切り替えるには、利用可能な更新をダウンロードしてください。",
-  "f7fa423b8e364a86": "この Mac は Apple Silicon ですが、KCode はまだ Rosetta で Intel ビルドを実行しています。ダウンロードした Apple Silicon ビルドをインストールするには再起動してください。",
-  "8f474b265b1c1c18": "この Mac は Apple Silicon ですが、KCode はまだ Rosetta で Intel ビルドを実行しています。次回のアプリ更新でネイティブの Apple Silicon ビルドに置き換えられます。",
+  "9660d3b4eac3ff1a": "This Mac has Apple Silicon, but KCode is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+  "72205c35edcfd5d3": "This Mac has Apple Silicon, but KCode is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+  "588960d5be27c820": "This Mac has Apple Silicon, but KCode is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
   "58403ab5a809153d": [
     "更新 ",
     ["version"],
@@ -7941,12 +8044,12 @@
   "da7dbb06eb0521bc": "最新の状態です",
   "1d45e88138b4a837": "更新をダウンロードできます",
   "f44a122983fb1952": "更新をインストールできます",
-  "3ac5c5f3a546423a": [
-    "更新 ",
+  "dbd88d16983ea37c": [
+    "Install update ",
     ["version"],
-    " をインストールして KCode を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。"
+    " and restart KCode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
-  "3675d866837f3ca0": "更新をインストールして KCode を再起動しますか？\n\n実行中のタスクはすべて中断されます。準備ができていることを確認してから続行してください。",
+  "da6e078e79c7d597": "Install update and restart KCode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "592fa6b64e637926": "このビルドでは自動更新を利用できません。",
   "21f3082feec7a4a3": "更新を利用できません",
   "785d723afe13e35d": "更新を確認",
@@ -8071,20 +8174,20 @@
     ["label"],
     " に接続されます。代わりに独立した環境として追加してください。"
   ],
-  "5931f5f876e1383d": [
+  "6b8c084bba8963ec": [
     ["label"],
-    " では KCode ",
+    " runs KCode ",
     ["serverVersion"],
-    " が実行されていますが、このデスクトップは ",
+    ", but this desktop is ",
     ["appVersion"],
-    " のため、サーバーがペアリングを受け付けられませんでした。",
+    ", and that server could not accept its pairing. Restart the KCode server on ",
     ["label"],
-    " の KCode サーバーを再起動して ",
+    " so it runs ",
     ["appVersion"],
-    " を実行してから、再試行してください。"
+    ", then retry."
   ],
-  "c491de1edb2de01a": "この環境を接続するには KCode Connect にサインインしてください。",
-  "1ffd2114f5398807": "KCode Connect のセッションを利用できません。",
+  "ffd9e50843c96372": "Sign in to KCode Connect to connect this environment.",
+  "21ced26a21d39d09": "The KCode Connect session is unavailable.",
   "584160a2f4e6cbc8": ["デスクトップのプライマリ資格情報を読み込めませんでした: ", ["cause"]],
   "a35015b99f6767d7": "SSH 環境はデスクトップアプリでのみ利用できます。",
   "56bf3393b6277ba5": ["SSH 環境を切断できませんでした: ", ["cause"]],
@@ -8247,7 +8350,7 @@
   "d13cfe60eca8e859": ["最初のコミットなしで ", ["name"], " を作成しました"],
   "9415847bb6dca558": [["error"], " プロジェクトは ", ["path"], " にあります。"],
   "6d9a543832f6486a": [["error"], " このクライアントが同期されると、サイドバーに表示されます。"],
-  "d2c9a067a5175e4c": "KCode はプロジェクトを追加できませんでした。",
+  "031908c94ff544e9": "KCode could not add the project.",
   "fb68ae7ea4686b5e": "選択した環境に接続して、もう一度お試しください。",
   "12c17fc60b42a941": [["environment"], " を接続して、もう一度お試しください。"],
   "03a98c96b3759e56": ["現在の環境の ", ["title"]],
@@ -8282,7 +8385,7 @@
     ["command"],
     " を実行してください。"
   ],
-  "540d71acaee1e158": "KCode は新しいスレッドを開けませんでした。",
+  "0130ae03057f413c": "KCode could not open a new thread.",
   "6e01e12de3f3f856": "このマシンはプロジェクトなしでスレッドを開始できません。",
   "2154e532c4f5d9e7": "トリアージを開始しています…",
   "73a5d7d37a9886ae": "スレッドの操作を利用できません",
@@ -8504,7 +8607,7 @@
     " に再接続してください。"
   ],
   "886648d451e3a22e": "プレビューはデスクトップ専用です",
-  "5941315e5a7107f4": "アプリ内プレビューを使うには、デスクトップアプリで KCode を開いてください。",
+  "8c3551b17fe2e2ae": "Open KCode in the desktop app to use the in-app preview.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -8537,8 +8640,8 @@
   "1b97c33e42a717f1": "下書きの環境を利用できないため、文字起こしを整形できません。",
   "1db011556ef33d67": "元の文字起こしを追加しました。",
   "6efe47ed9a984825": "文字起こしの整形に失敗しました",
-  "148bdf408bc16284": "kcode コマンドを利用できません。",
-  "1fd1fd941607f813": "kcode コマンドの状態を読み込めませんでした。",
+  "d1392d547b62e84a": "The kcode command is unavailable.",
+  "23f76d3e6cce88b3": "Failed to load the kcode command state.",
   "9b0bc9933df21dd0": "デスクトップのネットワークアクセスを利用できません。",
   "cd762e21e23327b2": "デスクトップサーバーの公開状態を読み込めませんでした。",
   "fdc822182cb2f080": "公開されているデスクトップのエンドポイントを読み込めませんでした。",
@@ -8552,7 +8655,6 @@
   "8911e168161fd65e": "デスクトップの WSL 状態を利用できません。",
   "540fd44cfe628730": "WSL の状態を読み込めませんでした。",
   "857a246a038cdef7": "プロジェクトがデスクトップアプリに表示されませんでした。",
-  "408c27891222a45e": [["organization"], " は製品の使用状況データを無効にしています。"],
   "004b2b37fbbf025e": [["organization"], " によって管理されています。"],
   "32fc030f2962f0cf": "リリースを確認するには、このサーバーに接続してください。",
   "14cba9a2080ebbc9": "このサーバーはレジストリの検索をサポートしていません。トラックを切り替える前に更新してください。",
@@ -8582,12 +8684,12 @@
   "47ab21883dc618d5": "このページを別のウィンドウで開いてください",
   "9da717fbc5b08a6d": "安全のため、エージェントのサインインは他のサイト内では承認できません。",
   "292e4d639a9c548c": "サインインを読み込めませんでした",
-  "a8a2b3f10923f3d5": "KCode Connect のサインインが読み込まれませんでした。接続を確認してから、もう一度お試しください。",
+  "d8a70e870c473168": "KCode Connect sign-in did not load. Check your connection, then try again.",
   "8083855caa76e0e9": "エージェントのサインイン",
-  "d932b7ebd3eaf0d5": "KCode Connect に接続しています",
+  "f92566541415ff56": "Connecting to KCode Connect",
   "c676da8becd21c5a": "アカウントを読み込んでいます。しばらくお待ちください。",
   "d6c43dfe20214413": "サインインして承認",
-  "28febb238a1a8954": "この環境にリンクされているアカウントで KCode Connect にサインインしてください。",
+  "0f0a328ea2101a81": "Sign in to KCode Connect with the account this environment is linked to.",
   "f1002e7e5d33605c": "代わりにサインインコードを使用",
   "5913b58cf86d9b58": "別のアカウントを使用",
   "cbb0ab0547a749c5": "読み取り専用",
@@ -8674,15 +8776,15 @@
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
   "e9f4b93c4ec30453": "サインインコード",
-  "33194f3e1b80f838": [
-    "[他のアプリで KCode を使用 (MCP)]、[設定] → [共有とアクセス]、またはこのマシンで",
+  "ca21893cea59b80a": [
+    "Get one from Use KCode in another app (MCP), Settings → Sharing & access, or",
     " ",
     {
       "t": "code",
       "i": 1,
       "c": "kcode auth pairing create"
     },
-    " を実行して取得します。"
+    " on this machine."
   ],
   "49e3cf16b3ac3e5f": "アクセス",
   "9699d255b374e215": "許可する操作",
@@ -8838,6 +8940,8 @@
   "5ab6871c01dee1db": "独自の回答を入力するか、空欄のままにして選択したオプションを使用します",
   "dda50387fe076103": "スレッドを開始するには上でプロジェクトを選択してください",
   "94722bcbd8fb621e": "メッセージを送信するには設定でプロバイダーを有効にしてください",
+  "45e44fdc36b8622e": "Steer or add to this…",
+  "728272aea901dc41": "Ask Maestro…",
   "aa043d5d3cbc027c": "提案されたプロンプトを使用",
   "1729510a38d64340": "リアルタイム文字起こし",
   "f8f53a7be3e36bb7": [
@@ -9174,12 +9278,14 @@
   "2b36dc7c5be8ad4e": "次のメディア",
   "49e543f73bb88d18": "この環境に再接続してから、もう一度メディアを開いてください。",
   "d6b607cda6d4b09c": "環境から無効なメディア URL が返されました。",
-  "4e0710d19dfc2e7e": "このレポートを KCode チームに送信しますか？",
+  "54b15f6fac4f8be1": "Send this report to the KCode team?",
   "87d0ae0723ba75d1": "この内容だけがこのマシンから送信されます。「送信」を押すまで何も送信されません。",
   "bf19826f81484328": "会話を含める",
   "ddb7e6f8ce99e657": "このマシンでエージェントを実行できる人だけが、送信または拒否できます。",
   "03c1eb603c112f47": "送信しない",
   "653405e4ed498d9f": "送信",
+  "a2d36524ccd2b5fb": [["lineStart"], "–", ["lineEnd"], " 行目"],
+  "f63fb71a692af97e": "ファイルの内容",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -9406,8 +9512,10 @@
     },
     " アプリを読み込めません"
   ],
-  "03266c0790a8be16": [["server"], " にサインインしました"],
   "247271111f0b1553": [["server"], " にサインイン"],
+  "03266c0790a8be16": [["server"], " にサインインしました"],
+  "6486044a80a0baca": [["server"], " needs a sign-in in KCode"],
+  "40444c5493b45927": "エージェントがこのサーバーを使うにはサインインが必要です。ブラウザでサインインを完了してください。",
   "8aecbd38f1facf71": "ブラウザーでアクセスを許可してください。その後、読み込まれない場合があるページが開きます。そのページのアドレスをコピーして、ここに貼り付けてください。",
   "2281dc87b05d4a4c": "サインインを開始しています…",
   "f91296e641fed934": "サインインページを開く",
@@ -9686,13 +9794,13 @@
   "0a390286be34ef82": "保存中",
   "aa48b4d278b7fae5": "入力欄で編集中",
   "49414ffb9aed57ab": "キューから削除",
-  "de5c52c3f47ff209": "KCode から送信",
+  "b352e2c40ec97475": "Sent by KCode",
   "ded43a280aed9f20": "スレッドを開く",
   "7635dd64bbbe10ec": "自動化を開く",
   "6f0e108a57a89d78": "プルリクエストを利用できません",
-  "41a63028636d3638": "プルリクエストを参照するには、この環境の KCode サーバーを更新してください。",
+  "4e7fe43a0a8ef890": "Update this environment's KCode server to browse pull requests.",
   "9d4dd7d1d3c2c1bf": "Issue を利用できません",
-  "c9036646186708d6": "Issue を参照するには、この環境の KCode サーバーを更新してください。",
+  "f9e64c304518c691": "Update this environment's KCode server to browse issues.",
   "d11234c744676a1e": [["label"], "を表示"],
   "993dcd04611f9571": "安全に保存",
   "c4e024a0269050de": ["サイドチャット「", ["title"], "」を削除しますか？"],
@@ -9726,7 +9834,6 @@
   "80c1884a08d542b2": "中断",
   "a004925201ea5f96": ["ターミナルの抜粋、", ["label"]],
   "f983c86e40757526": [["lineStart"], " 行目"],
-  "a2d36524ccd2b5fb": [["lineStart"], "–", ["lineEnd"], " 行目"],
   "5ab46cb99970414f": "キャプチャしたターミナルの出力",
   "557a3ede45db441c": ["ターミナルの抜粋、", ["label"], "、期限切れ"],
   "ebd68575d384a0ee": [
@@ -9859,7 +9966,7 @@
   "2a38ecc77815d9a8": "システムがメモリを解放する間、エージェントが待たされ続けています。",
   "b4d3e3d43fd03323": "ディスク",
   "76e2fbdd0af19a6b": ["空き ", ["free"]],
-  "b1f5101e4ce5006d": "KCode がデータとワークツリーを保存している場所",
+  "94df6df2b855d93e": "Where KCode keeps its data and worktrees",
   "8ab1235557b08956": "表示する項目を選択",
   "f3e7ef7251a8e6f4": "入力欄に追加しました",
   "14f9582ca9470f21": "タスクは入力欄にあります。内容を確認してから送信してください。",
@@ -10236,6 +10343,7 @@
   "cf13d3cec58613fb": "プロジェクトなし",
   "7ac4455553fe632a": "続行",
   "dbdefddd97dbdbac": "スレッドを移動",
+  "2c6e599a21191811": "Maestro",
   "2eb5dc55455e0d27": "(空のレスポンス)",
   "afe99176d9110617": "この応答からフォーク",
   "11fc20f20336b19a": "この応答に返信",
@@ -10430,7 +10538,7 @@
   "75cdbffdefbbae3a": "超高速モード オン",
   "79c3a186139f8c86": "高速モード オン",
   "a772b49a38a3db40": "何が問題でしたか？",
-  "0cb5a221e9e13a4e": "エージェントはここで KCode のログとソースを読み取り、修正の適用や投稿の前に確認します。",
+  "7bf931e759626670": "The agent reads KCode's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "このマシン",
   "275a97b4af3c6482": "ターミナル用のコマンドをコピー",
   "e7588632064e0364": "コピーしました",
@@ -10955,7 +11063,7 @@
   "491887c4084c9d9a": "サーバーを切断できませんでした",
   "edf6969e56e3b571": "切断に失敗しました。",
   "bc57fdef2cf44507": [["environment"], " サーバー"],
-  "b83f5703f97a76a1": "サーバー",
+  "4bed3b2900f31f3d": "server",
   "d64269d2c1506700": "このサーバーのスレッドを非表示にします。[環境] で再びオンにできます。",
   "b06850d51cab5711": [["environment"], " はこのデバイスの承認を待っています"],
   "a6528cf818473317": [["environment"], " に再接続しています"],
@@ -10991,6 +11099,100 @@
   "fdf333d770d205eb": "この応答をフォークできませんでした。",
   "9c6f5ea8d239c0b5": "フォークは作成されましたが、スレッドのデータがこのクライアントに届きませんでした。再接続してから、サイドバーで開いてみてください。",
   "073385b60f0e5c2c": "このプロバイダーでは使用量の上限を利用できません",
+  "9a2ed1c94737cf07": [
+    "Link a paid KCode Chat account for more KCode Connect tunnels: up to ",
+    ["pro"],
+    " with Pro, ",
+    ["premier"],
+    " with Premier."
+  ],
+  "b585750ca136f35d": "リンクされていません",
+  "9e8c61621bc9ff62": "You confirm the link on kcode.local.",
+  "1cfb37b6d2f91c9e": "リンクを解除しています…",
+  "924e0352121dc0b3": "リンクを解除",
+  "e544353b2d8a5979": "開いています…",
+  "5e00b768cb17f7f9": "Link KCode Chat",
+  "047c980f665d118c": [
+    "Premier · 最大 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 個のトンネル"
+  ],
+  "0a23b627bd60df3e": [
+    "Pro · up to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tunnels.",
+    " ",
+    {
+      "t": "a",
+      "i": 2,
+      "c": "Upgrade on KCode Chat"
+    },
+    " ",
+    "to Premier for ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "19a7a39153e7e990": [
+    {
+      "t": "a",
+      "i": 1,
+      "c": "Upgrade on KCode Chat"
+    },
+    " ",
+    "for more tunnels"
+  ],
+  "eee6262038631214": "Could not load KCode Chat link",
+  "e750973af18bee98": "This KCode Connect server does not support KCode Chat linking.",
+  "d9b1d4087390d4b2": [
+    "Confirm on",
+    " ",
+    {
+      "t": "a",
+      "i": 1,
+      "c": "kcode.local"
+    },
+    ", then select Refresh."
+  ],
+  "5f22769ea6e0ca23": "モバイルクライアント",
+  "2b930f1228472411": "Retry KCode Connect",
+  "fbb9f29b7bf96097": "Sign in to KCode Connect",
+  "e6c774f715d65012": "リンク日は不明です",
+  "94faa9bf76c95da8": [["date"], " にリンク"],
+  "d72c13c30407b66f": "マネージドトンネル",
+  "e05efae41456075d": "アクティビティの公開のみ",
+  "0f5ad7a7eada5770": [["environment"], " の登録解除を確認"],
+  "531e92cd18322177": "登録を解除しています…",
+  "69ab232e17f6e4b2": "登録を解除",
+  "5edb5dd2581f34f0": "サーバーの登録を解除しました",
+  "50da00ef4a038b71": "KCode Connect access was revoked and a host space is now available.",
+  "899d14ca4313cbfc": "サーバーの登録を解除できませんでした。",
+  "c99e8d1021a90ea8": "サーバーの登録を解除できませんでした",
+  "e8205a3b0f0edb04": "あなたのアカウントに登録されている環境です。このデバイスの接続は設定で管理します。",
+  "1ff145de35f3d3d2": "登録を解除",
+  "f46ef5a6005bb954": "サーバーの登録を解除",
+  "1e7a0f55656d5f9e": [
+    "「",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "」はこのアカウントから削除されます。"
+  ],
+  "ef6f69125f36c0c3": "KCode Connect access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
+  "b87fd9a0ec37b110": "Upgrade on KCode Chat",
+  "5d11355857406499": "Could not load KCode Connect environments",
+  "6e9c36110fff2893": "環境を読み込んでいます…",
+  "3722e2c78f2aa434": "No KCode Connect environments",
+  "1ae6a844222a4369": "Link an environment from its local Settings to make it available through KCode Connect.",
   "4640f697bfdc6447": "承認",
   "cba84391fe8c5d31": "入力のリクエスト",
   "ff97ee611373f57a": "完了",
@@ -11005,14 +11207,13 @@
   "d00ce5f6ca7e5cb0": "プッシュ通知",
   "6c0a71b163b635a6": "ライブアクティビティ",
   "acde508d4b005bc8": "モバイルクライアントを読み込んでいます",
-  "5f22769ea6e0ca23": "モバイルクライアント",
   "e3fdf96d0915cc82": "環境から通知を受け取るモバイルデバイスです。",
   "fe4e834cd36123fe": "モバイルクライアントはありません",
-  "3260726e13a6882b": "プッシュ通知とライブアクティビティを受け取るには、スマートフォンに KCode をインストールして KCode Connect にサインインしてください。",
+  "fff4b32dce9cdec5": "Install KCode on your phone and sign in to KCode Connect to get push notifications and Live Activities.",
   "de111af2fe5653a6": "モバイルクライアントを読み込めませんでした",
-  "789f6d23627d33da": "KCode Connect の設定",
-  "095fd3460c161958": "KCode Connect アカウントにはもう登録されていません。",
-  "fba00de8e861f8c1": "KCode Connect の設定",
+  "04651deff524aaa3": "KCode Connect settings",
+  "a584088ffbf4d0fe": "It's no longer on your KCode Connect account.",
+  "097cd998b60b6445": "KCode Connect settings",
   "9bcc27e193d36027": [
     {
       "i": 1,
@@ -11021,129 +11222,38 @@
     " をこのデバイスから削除しますか？"
   ],
   "e4881cc289fa945c": "ここに保存されているペアリング、資格情報、キャッシュされたスレッドが削除されます。",
-  "eb464eca3db75e1b": [
-    "KCode Connect アカウントには残り、ホストの枠も使用し続けます。枠を空けるには",
+  "4f947874a65bd0d5": [
+    "It stays on your KCode Connect account and keeps its host space. Deregister it in",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " で登録を解除してください。"
+    " to free it."
   ],
-  "2addce828118b02b": [
-    "KCode Connect アカウントは変更されません。そちらで登録を解除するには",
+  "85af4a2a97180c64": [
+    "This doesn't change your KCode Connect account. To deregister it there, use",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " を使用してください。"
+    "."
   ],
   "3bd17825c03a079e": "このデバイスから削除",
-  "16a86ee8ddca9ea4": [
-    "有料の KCode Chat アカウントをリンクすると、KCode Connect トンネルを増やせます (Pro で最大 ",
-    ["pro"],
-    " 個、Premier で最大 ",
-    ["premier"],
-    " 個)。"
-  ],
-  "b585750ca136f35d": "リンクされていません",
-  "9a17753b519411c1": "リンクは kcode.local で確認します。",
-  "1cfb37b6d2f91c9e": "リンクを解除しています…",
-  "924e0352121dc0b3": "リンクを解除",
-  "e544353b2d8a5979": "開いています…",
-  "7a4db055ee56bc24": "KCode Chat をリンク",
-  "047c980f665d118c": [
-    "Premier · 最大 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 個のトンネル"
-  ],
-  "4b8588ed7561704f": [
-    "Pro · 最大 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 個のトンネル。",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "KCode Chat でアップグレード"
-    },
-    " ",
-    "すると、Premier で ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " 個になります。"
-  ],
-  "b50f44cd6c5c9bfa": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "KCode Chat でアップグレード"
-    },
-    " ",
-    "してトンネルを増やす"
-  ],
-  "c62b030942233a2e": "KCode Chat のリンクを読み込めませんでした",
-  "2b1386a3500f4e07": "この KCode Connect サーバーは KCode Chat のリンクをサポートしていません。",
-  "ac298836b1483a1a": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "kcode.local"
-    },
-    " で確認してから、[更新] を選択してください。"
-  ],
-  "cf09d31e268af127": "KCode Connect を再試行",
-  "6fa695d3a822bb9e": "KCode Connect にサインイン",
-  "e6c774f715d65012": "リンク日は不明です",
-  "94faa9bf76c95da8": [["date"], " にリンク"],
-  "d72c13c30407b66f": "マネージドトンネル",
-  "e05efae41456075d": "アクティビティの公開のみ",
-  "0f5ad7a7eada5770": [["environment"], " の登録解除を確認"],
-  "531e92cd18322177": "登録を解除しています…",
-  "69ab232e17f6e4b2": "登録を解除",
-  "5edb5dd2581f34f0": "サーバーの登録を解除しました",
-  "e9942aa9c39c7e16": "KCode Connect のアクセスが取り消され、ホストの枠が 1 つ空きました。",
-  "899d14ca4313cbfc": "サーバーの登録を解除できませんでした。",
-  "c99e8d1021a90ea8": "サーバーの登録を解除できませんでした",
-  "e8205a3b0f0edb04": "あなたのアカウントに登録されている環境です。このデバイスの接続は設定で管理します。",
-  "1ff145de35f3d3d2": "登録を解除",
-  "f46ef5a6005bb954": "サーバーの登録を解除",
-  "1e7a0f55656d5f9e": [
-    "「",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "」はこのアカウントから削除されます。"
-  ],
-  "f5dfd8cd69fc27fd": "KCode Connect のアクセスが取り消され、マネージドトンネルは削除され、ホストの枠が 1 つ空きます。デバイスのローカル接続は変更されません。",
-  "7364ee75aca1673d": "KCode Chat でアップグレード",
-  "aba7671e39196e96": "KCode Connect の環境を読み込めませんでした",
-  "6e9c36110fff2893": "環境を読み込んでいます…",
-  "9a436356fa2081b5": "KCode Connect の環境はありません",
-  "a781423e2493c002": "環境のローカルの設定からリンクすると、KCode Connect 経由で利用できるようになります。",
   "48beca36dbecf6fa": "リンクを開始できませんでした",
-  "242daa80a976a113": "KCode Chat のリンクを解除できませんでした",
-  "afae21a9147c094f": "KCode Connect のルートを追加しました",
+  "3df4916b9991efd7": "Could not unlink KCode Chat",
+  "b92124860e97d3f0": "KCode Connect route added",
   "3012aa4f77a3c1cb": "環境を追加しました",
-  "156c6b6e6375a621": [
+  "424a0210be1cb8cd": [
     ["environment"],
-    " は、他のルートに到達できない場合に KCode Connect にフォールバックします。"
+    " falls back to KCode Connect when its other routes are unreachable."
   ],
-  "a6a6f858f8f062a2": ["KCode Connect 経由で ", ["environment"], " に接続しています。"],
-  "a66adbf37d8ff53b": "KCode Connect の環境に接続できませんでした。",
+  "00847b733bde6c47": ["Connecting to ", ["environment"], " through KCode Connect."],
+  "da812baed11177cc": "Could not connect the KCode Connect environment.",
   "2b8428279389cdb2": "環境に接続できませんでした",
   "a96f5ab812199261": "オフラインのようです。",
-  "8085d385a04ac120": "KCode Connect なしで保存しました",
+  "e466be205e831dfc": "Saved without KCode Connect",
   "3f8d665962f5a2a4": "追加されていません",
   "129078f5268de503": "リレーはオンライン",
   "05ef30f104d234b1": "リレーはオフライン",
@@ -11158,24 +11268,24 @@
   "c246e33dafd359cc": "追加",
   "6e9c8c936d00accd": "承認リクエスト",
   "574d77de110f6229": "この接続リンクは不完全です",
-  "44a4ac4b96c80f53": "リンクに承認リクエストがありません。ターミナルで `kcode connect` を再実行し、新しく表示された URL を開いてください。",
+  "f2e71e2bc77b22ad": "The link is missing its authorization request. Re-run `kcode connect` in your terminal and open the freshly printed URL.",
   "07f8d431b51259fc": "ブラウザーでの承認",
   "4875506ed308b0d1": "ターミナルを接続しています",
-  "1bde34f41322fad2": "CLI 用の KCode Connect を承認するためにリダイレクトしています…",
-  "b46b0a7d4c171cdd": "CLI 用の KCode Connect の承認を続けるには、サインインしてください。",
+  "6c1db6b334cbe542": "Redirecting to authorize KCode Connect for your CLI…",
+  "388ae474dde21bc3": "Sign in to continue authorizing KCode Connect for your CLI.",
   "b3a5fbbe45a4bf16": "公開",
   "08f25beb431e8577": "デバイスを接続",
-  "b0ad338a0a19ec63": "KCode Connect が有効です",
-  "550072068803281e": "この環境は KCode Connect 経由で他のデバイスから利用できます。",
+  "ff5ce07a64040b37": "KCode Connect enabled",
+  "20f1a615944912c8": "This environment is available to your other devices through KCode Connect.",
   "383fb443fa6bb964": "この環境はエージェントのアクティビティをモバイルクライアントに公開しています。",
-  "0dfb79192e603a95": "KCode Connect をセットアップ",
+  "4c9d5be9a60bf407": "Set up KCode Connect",
   "087be4f220cd9c0d": "有効にしています…",
   "f60a8d6d329437a6": "この環境を公開",
-  "f2b1b2f5a90c10f5": "KCode Connect 経由で、この環境を他のデバイスから利用できるようにします。",
+  "45c98002ed64569f": "Make this environment available to your other devices through KCode Connect.",
   "33a5b339776a29de": "エージェントのアクティビティを公開",
   "61b9f342dda10bd9": "プッシュ通知とライブアクティビティのために、この環境のアクティビティをモバイルクライアントに送信します。",
   "597e777d938cc3f1": "新しいデバイスに承認を要求",
-  "24cb12984b89efcc": "KCode Connect アカウントにサインインしたデバイスは、ここに接続済みの誰かが承認するまで待機します。",
+  "cfb5547595faa26c": "Devices that sign in to your KCode Connect account wait until someone already connected here approves them.",
   "830c0d59f168e295": "デバイス同士をつなぎましょう。この環境を公開し、他のデバイスをまとめて接続できます。",
   "caaf2ca5395728f5": "今後表示しない",
   "fb4516dffeebe159": "完了",
@@ -11188,47 +11298,43 @@
   "cc1b93a186ef9ecd": "実行ファイルを検証しています",
   "3d8d39f959fa89d0": "インストールを有効化しています",
   "3b60fb128c3c1e17": "リレークライアントをインストールしますか？",
-  "cf6558acffa20924": "KCode は、KCode Connect 経由で安全にアクセスできるよう、この環境を準備しています。",
-  "c9916e8ceda11dc2": "この環境を KCode Connect 経由で利用できるようにするには、リレークライアントが必要です。",
+  "ec434865872299ff": "KCode is preparing this environment for secure access through KCode Connect.",
+  "20fecb4d74ce370f": "KCode needs the relay client to make this environment available through KCode Connect.",
   "6ea64dac7a097177": [["step"], " / ", ["total"]],
   "8ad71d41ce8a808e": "リレークライアントのインストールの進行状況",
-  "2eadb8e0944eeee6": "リレークライアントのインストール中は KCode を開いたままにしてください。",
+  "5b3a3022ea36da4d": "Keep KCode open while the relay client is installed.",
   "0932e0330e2f409d": "マネージドリレークライアント",
-  "09e245b0d699fee4": [
-    "KCode はバージョン",
+  "9bd87e9f14e2eefa": [
+    "KCode will download and install version",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " をローカルにダウンロードしてインストールします。"
+    " locally."
   ],
   "f042fc0f38af7e57": "ダウンロードしてインストール",
-  "07aba5247a9f1d38": [
-    "KCode Chat Pro をリンクすると最大 ",
+  "f75079bf20de2e9f": [
+    "Link KCode Chat Pro for up to ",
     ["pro"],
-    " 個、Premier では最大 ",
+    " tunnels, or Premier for up to ",
     ["premier"],
-    " 個のトンネルを使えます。"
+    "."
   ],
-  "7904c3b668421c07": [
-    "KCode Chat Pro にアップグレードすると最大 ",
+  "d26309c09408afba": [
+    "Upgrade to KCode Chat Pro for up to ",
     ["pro"],
-    " 個、Premier では最大 ",
+    " tunnels, or Premier for up to ",
     ["premier"],
-    " 個のトンネルを使えます。"
+    "."
   ],
-  "7fec460e56c58317": [
-    "KCode Chat Premier にアップグレードすると最大 ",
-    ["premier"],
-    " 個のトンネルを使えます。"
-  ],
+  "e28c2f7b27c9b315": ["Upgrade to KCode Chat Premier for up to ", ["premier"], " tunnels."],
   "72ed38b42795f9db": [["limit"], " 個中 ", ["used"], " 個のトンネルを使用中"],
-  "40dbbd6107c419b3": "使用中の KCode Connect トンネル",
-  "be7772d0ebb06b2d": "Tailscale に切り替えるか、KCode Chat のサブスクリプションをリンクしてトンネルを増やしてください (ごめんなさい!)",
-  "a774184c3c531c9b": "Tailscale に切り替えるか、KCode Chat のサブスクリプションをアップグレードしてトンネルを増やしてください (ごめんなさい!)",
+  "499a8b3d1e488a99": "KCode Connect tunnels in use",
+  "8506978be98f29cf": "Switch to Tailscale or get more tunnels by linking your KCode Chat sub (sorry!)",
+  "b4e8d8104938702b": "Switch to Tailscale or get more tunnels by upgrading your KCode Chat sub (sorry!)",
   "a9a310f1ecb28055": "Tailscale に切り替えるか、使わなくなった環境の登録を解除してください (ごめんなさい!)",
-  "2e8204f5adb9ab51": "KCode Chat をリンク",
+  "548c0e42235bdab9": "Link KCode Chat",
   "15d0b952ce2b6cf7": "トンネルを管理",
   "2851d4a61427a90d": "トンネルを使い切りました (トンネルには費用がかかっています)。",
   "923433741e1c10a2": "接続済み",
@@ -11251,7 +11357,9 @@
   "be40f211fbbc30c2": "SSH の確認プロンプトが失敗しました。",
   "525b4957642458df": "この SSH の確認プロンプトは期限切れです。もう一度接続してください。",
   "f76ea65218a25f9f": "SSH の確認が必要です",
-  "cfbb06329c48922a": [
+  "60c1b41c032867c8": [
+    "Enter the password or verification code required by",
+    " ",
     {
       "t": "code",
       "i": 1,
@@ -11260,7 +11368,7 @@
         "v": "v"
       }
     },
-    " が要求するパスワードまたは確認コードを入力してください。KCode は応答をローカルの SSH プロセスに渡し、このホストで再利用するためにメモリに保持します。ディスクには書き込みません。"
+    ". KCode passes your response to the local SSH process and keeps it in memory to reuse for this host. KCode does not write it to disk."
   ],
   "1c26f62937f27d39": "SSH キーでパスワードを代用できる場合もありますが、サーバーによっては確認コードが必要です。",
   "542ef10ed251b050": "折りたたみコマンドがタイムアウトしました。",
@@ -11665,7 +11773,6 @@
   "9b06e8601b5b3727": "メンションをコピー",
   "b0e67819483ba238": "メンションをコピーできませんでした",
   "95acc5776c80a51d": "このプロジェクトのチャットを開いてから、もう一度お試しください。",
-  "b5c3bd0f05b3cde3": "チャットは現在入力を受け付けられません。",
   "da538f16f19de0d3": "読み込んでいます…",
   "4a60f865b23293c1": [["projectName"], " のファイルを検索"],
   "2a318dcf1e4415f9": [["error"], " クリックして再試行してください。"],
@@ -11694,7 +11801,6 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "ファイルの内容",
   "ae286e68c57057fb": "ファイルを読み取れませんでした",
   "ef170ae189520528": "ファイルのプレビューを読み込めません。",
   "bc03e11dd5872fd5": "ワークスペースの画像を読み込めません。",
@@ -12155,42 +12261,139 @@
   "c9cae7bac5f42342": "さらに読み込む",
   "54f59582f641cbaf": "Issue",
   "5e187b57c02408b8": "自分に割り当てられた Issue",
+  "9751976412060bf1": ["Open Maestro (working, ", ["count"], " waiting)"],
+  "fb63e47317263b1e": "Open Maestro (working)",
+  "e24bf30b2a95dd11": ["Open Maestro (", ["count"], " waiting)"],
+  "15d17a8b44187b15": "Open Maestro",
+  "06c6d3525b70034a": "Maestro is working",
+  "5439c9c8e4c32d3d": "Open Maestro",
+  "da15b6249d6f5e8c": [["title"], " のアーカイブを解除"],
+  "b824dc7196e552ef": ["Archive ", ["title"]],
+  "9b77944cb1c99fc4": ["Chats: ", ["title"]],
+  "a959d634705a5dc5": "New chat",
+  "5903a105e658b6e8": "More Maestro actions",
+  "c03d65cdc9cc7516": "Collapse Maestro",
+  "8257030da7a4ad4e": "モデル",
+  "cc5d2f5ce8ee576e": "Environment",
+  "8c832a04815bdfdd": "Chats",
+  "a3ad24b4ea2a9f28": "Hide archived",
+  "53d78ca767f50670": "Show archived",
+  "99890f143826286c": "No chats yet",
+  "37e8aca9f358a91f": "Recent",
+  "14e1ce9fcbe97490": "Inactive",
+  "9e0e71048f2e77ca": "Archived",
+  "e02442033651c4e9": "No archived chats",
+  "da9ea5b042584463": "New chat",
+  "ea5b9b3015e0d0bb": "Find or steer a thread",
+  "aefbf2688bc6f26c": "Spawn a thread",
+  "829903a0fc41684e": "Hide Maestro",
+  "2418e32afde270c2": "Collapse",
+  "77386da2d3056809": "I couldn't start that turn.",
+  "9dfc6a4287d75e36": "I need a provider to start a chat.",
+  "3ab0d493914817f2": "Connect one in Settings, then try again.",
+  "5657dc975842cec5": "I couldn't start a new chat.",
+  "1a6bd8db0a41013f": "I couldn't archive that chat.",
+  "d87189f4efe88d9a": "Try again in a moment.",
+  "0b526f3de2be73d2": "I couldn't restore that chat.",
+  "59a2ae2ad475a65d": "I couldn't reach this machine.",
+  "3503afda19e81e13": "Try again once it reconnects.",
+  "ce5b07009ca18b9e": "Getting ready…",
+  "9e497915ccde7704": "Fix the failing test in the sidebar suite",
+  "80d58a3fd4e4212a": "プロジェクト",
+  "624e8485978892cd": "No projects on this machine yet. Add one and I'll spawn into it.",
+  "914dfad0fe3d9b0e": "Select a project",
+  "9b0d087700fb345d": "Let me choose",
+  "7b9a4bcc1421f93e": "Runtime mode",
+  "5782bf9359c537a6": "What should it build?",
+  "849ce71212b77c2d": "Ask me to spawn",
+  "8dfffd947236994e": ["No threads match \"", ["query"], "\"."],
+  "7e0a7c804df9d394": "No threads yet.",
+  "a126b41f6f829148": "Cancel steer",
+  "547f132eadc065ba": ["Steer ", ["title"]],
+  "819350a314620226": ["Message for ", ["title"]],
+  "85854b2b1fa8521a": "Steer it: what should change?",
+  "5c7370f7329730f7": "Search threads on this machine",
+  "8b479a8cc85ec5d8": "スレッドを検索",
+  "dab93ced436f08d8": "Find a thread",
+  "deec74585ba74a60": "All quiet. What should we start?",
+  "176e02399fceabe3": [
+    [
+      "running",
+      "plural",
+      {
+        "one": [["running"], " thread running"],
+        "other": [["running"], " threads running"]
+      }
+    ],
+    ", ",
+    ["waitingOnYou"],
+    " waiting on you."
+  ],
+  "4898d830e311ff83": [
+    [
+      "running",
+      "plural",
+      {
+        "one": [["running"], " thread running"],
+        "other": [["running"], " threads running"]
+      }
+    ],
+    "."
+  ],
+  "5ae8a6259d3d1e4a": [
+    [
+      "waitingOnYou",
+      "plural",
+      {
+        "one": [["waitingOnYou"], " thread waiting on you"],
+        "other": [["waitingOnYou"], " threads waiting on you"]
+      }
+    ],
+    "."
+  ],
+  "6fae50b3ebba715f": "Morning.",
+  "9ec60ef4db149abb": "Afternoon.",
+  "dfe49ad7577e85ff": "Evening.",
+  "beb72a2712d1b81f": "What needs me right now?",
+  "fa3c25b577e01e6f": "How are my running threads doing?",
+  "ea05268b9f372103": "Start a thread to…",
   "d10b9053652c352a": "アプリ",
   "e97ae06dbdd1bb66": "アクセス",
   "11940688ec3a7047": "接続",
   "f5ccb1b5c018dcf4": "まず環境に接続してください。",
-  "035b7343f23df8b2": "このビルドでは KCode Connect を利用できません。",
+  "9d514074012fa8c7": "KCode Connect is not available in this build.",
   "3086b6040d9dca6a": "アプリにできること",
   "b3ef59c48894e675": [["app"], " に何を許可しますか？"],
   "d3be0244005cb3ff": "確認なしでコマンドを実行し、ファイルを編集します",
   "832bf164aa82a72b": ["このデバイスには ", ["environment"], " のアクセス管理の権限が必要です。"],
   "cf4ca2ac7999d102": ["このデバイスは ", ["environment"], " でこれを許可できません。"],
-  "c93c25f45e6809ae": [["environment"], " の KCode Connect はオフラインです"],
-  "9a99e1e22d33fb41": [["environment"], " の KCode Connect を確認できません"],
-  "e1c4765720caf75a": "KCode Connect にサインイン",
+  "9ae2192e9c3cdb34": [["environment"], "'s KCode Connect is offline"],
+  "294c4cbdf4f45e4b": ["Can't check KCode Connect on ", ["environment"]],
+  "e4df70fe8d819290": "Sign in to KCode Connect",
   "4f22714726648d59": [
     "Poke や Claude などのアプリはクラウドで実行されます。",
     ["environment"],
     " に到達するには公開アドレスが必要です。"
   ],
-  "411a35d2618dc960": [
-    "KCode Connect は ",
+  "5c427900c4d9cca9": [
+    "KCode Connect gives ",
     ["environment"],
-    " にそのアドレスを提供します。各アプリには引き続きあなたの承認が必要です。"
+    " that address. Each app still needs your approval."
   ],
   "0433d09e488ada99": ["まず ", ["environment"], " に接続してください。"],
-  "dfeb121b3d5b58c6": [["environment"], " の KCode を更新"],
+  "668fe4ce5b9c5691": ["Update KCode on ", ["environment"]],
   "77270e69fabec88c": ["このデバイスには ", ["environment"], " のリレー表示の権限が必要です。"],
   "a9698336bd4db2c3": ["対処法: ", ["fix"]],
-  "36416b5a3acb3ea3": [["environment"], " で KCode Connect をオンにする"],
+  "2619e1157d50f003": ["Turn on KCode Connect for ", ["environment"]],
   "764176096fdf8d5b": [["environment"], " はルーターの設定なしで公開 https アドレスを取得します。"],
   "8997cba2abc2b94f": "使用できるのは、あなたが承認したアプリだけです。設定でオフにできます。",
   "e0ba31a8b02bd1a8": "オンにする",
   "92fb7ae87f357ba8": "トンネルを管理",
-  "f035d15b725e7af5": "アプリがサインインページを開いたら、許可する操作を選び、KCode Connect アカウントで承認してください。",
-  "815797a8ec35954c": [
+  "ea85f8433175265e": "When the app opens the sign-in page, choose what it may do and approve with your KCode Connect account.",
+  "7f54787e10177750": [
+    "When ",
     ["app"],
-    " がサインインページを開いたら、許可する操作を選び、KCode Connect アカウントで承認してください。"
+    " opens the sign-in page, choose what it may do and approve with your KCode Connect account."
   ],
   "c9891dc3d7c338f5": "URL",
   "1f2cb8dd96ddd135": "メッセージ",
@@ -12214,14 +12417,15 @@
   "a25aa3b0fd78e5ae": [["label"], " をコピー"],
   "af036929f69c9eca": ["リンク済み: ", ["environments"]],
   "9ec433045537acfc": "再確認",
-  "88f60e3d23ebcdd8": "KCode Connect を確認しています…",
-  "5492129175e04f8d": "KCode Connect アカウントのトンネルを使い切りました。",
-  "303d2bfe3f92dfd1": [
+  "ed10c655bd60ddb7": "Checking KCode Connect…",
+  "888f54ef9c16322d": "Your KCode Connect account is out of tunnels.",
+  "df2b07edbc6e99d1": [
+    "Restart KCode on ",
     {
       "i": 1,
       "v": "v"
     },
-    " で KCode を再起動してください。"
+    "."
   ],
   "82b53d699f86a160": "どのアプリですか？",
   "9df5ffc1581d2291": "その他…",
@@ -12257,15 +12461,15 @@
   "6241613a3f318352": "Control UI を開き、[+]、[Plugins] の順に選んで、[Add MCP server] を選択します。",
   "32d4f2bfe10b233d": "URL を貼り付け、Streamable HTTP と OAuth を選択します。",
   "5788fa069068d1f3": "[Settings] → [MCP] で、そのサーバーの [Sign in] を選択します。",
-  "b1452506ac0b94fd": "~/.hermes/config.yaml の mcp_servers に、URL と auth: oauth を指定して kcode を追加します。",
-  "42134b796d771b20": "hermes mcp login kcode を実行します。",
+  "4507606e34db886a": "Add kcode under mcp_servers in ~/.hermes/config.yaml, with the URL and auth: oauth.",
+  "65b354134576b8a1": "Run hermes mcp login kcode.",
   "6ab787ab74ebe25a": "リモートホストの場合は、求められたら最終的な URL を貼り付けます。",
   "e6f1128f8a926ccc": "OAuth を使用するリモート MCP サーバーを追加します。",
   "40c30cb1f107e528": ["URL をコピーして ", ["app"], " を開く"],
   "aad799ddb3be5d22": "URL をコピーしました",
   "066001599b487d19": ["メッセージをコピーして ", ["app"], " を開く"],
   "f4b1dbf0f214c2f8": "メッセージをコピーしました",
-  "1049e069e412a33c": "KCode Connect に接続できませんでした。",
+  "16c5946cab7783f0": "Could not reach KCode Connect.",
   "78a3e2dfa09aa9e0": "このメディアは利用できません。プレビューを開き直してください。",
   "8d312dd412580772": "この環境に再接続して、もう一度お試しください。",
   "8a46b319e4725444": "画像をコピーできません。安全なブラウザー接続を使用するか、画像を保存してください。",
@@ -12310,7 +12514,7 @@
   "4c55f95d7bf70897": "設定を読み取れませんでした",
   "a88b5d1676f9a308": "接続中です",
   "a57764994115b134": "保存された設定を読み込めませんでした。",
-  "ea18b97c64846a15": "KCode はこのワークスペースを確認できませんでした。",
+  "7aa38af6391de5dc": "KCode could not confirm this workspace.",
   "cc423ba542c74378": "再読み込み",
   "d3552539c76d387a": "スキャンの上限に達しました。一部のプロジェクトや会話が表示されていない可能性があります。",
   "27e2c59b9e59f246": "この接続ではプロジェクトやスレッドの履歴をインポートできません。",
@@ -12388,9 +12592,9 @@
   ],
   "7f07dbeb56cf7789": ["プロジェクトを再確認できませんでした。", ["error"]],
   "37594e7aadec2c39": "スマートフォン",
-  "a561dea696a57dbd": "iPhone と Android 向けの KCode アプリ",
-  "d555ef79e7e50037": "KCode Connect を確認",
-  "13cf23e550bff7c3": "KCode Connect はオンですが、アプリからこのコンピューターに接続できません。",
+  "21f353a8061a252a": "KCode app for iPhone and Android",
+  "89a040a6dd89cf27": "Check KCode Connect",
+  "5f86c6293891cb5a": "KCode Connect is on, but the app cannot reach this computer.",
   "2a87380f9cfca8b4": "サインインしました。アプリから接続できるよう、このコンピューターを共有してください。",
   "1f756cddcf5cbbd2": "Codex のセットアップを保存できませんでした",
   "cbd74fb932556cd7": "コマンドを確認してから、Enter を押して実行してください。",
@@ -12438,7 +12642,7 @@
     ]
   ],
   "e91952ce5869d80c": "たった今",
-  "edf393ff951b533a": "KCode へようこそ",
+  "8dea6a3f0e63b28d": "Welcome to KCode",
   "85e54785ad23f0a9": [
     {
       "t": "span",
@@ -12452,24 +12656,6 @@
   ],
   "216ab7514aea1d61": "エージェントなしで開始",
   "501ce2d99da8bfd1": "開始するにはエージェントを 1 つセットアップしてください。",
-  "b089e0792d542bed": [
-    "KCode はアプリの改善のために仮名化された製品の使用状況データを収集します。オプトアウトの方法は",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "プライバシーポリシー"
-    },
-    " をご覧ください。"
-  ],
-  "b33f35083757b42c": [
-    {
-      "t": "a",
-      "i": 1,
-      "c": "プライバシーポリシー"
-    },
-    " をご覧ください。"
-  ],
   "f77d000c0710f066": "オンにする",
   "4ed27bf946e504db": "セットアップ",
   "d45aa3e45e1f98e3": [
@@ -12482,13 +12668,13 @@
   "41c978af6006ea19": "ACP Registry のその他のエージェント",
   "2e2db5059c528f47": "参照",
   "53d6f3510e1d2505": "プロジェクトを取り込む",
-  "01c6bbc1f4d6794d": [
-    "KCode は、",
+  "3f8bee0ae2405111": [
+    "KCode can read your ",
     {
       "i": 1,
       "v": "v"
     },
-    " のセッション履歴を読み取り、作業したフォルダとその git リモートを見つけることができます。"
+    " session history to find the folders you worked in, and their git remotes."
   ],
   "f38cfff76578bff1": "プロジェクトを探す",
   "1c90379ba4454864": "これらのエージェントの使用状況も表示する（上限の確認のためにサインイン情報を読み取る場合があります）",
@@ -12506,12 +12692,12 @@
     },
     " の履歴から"
   ],
-  "0070a15f6b693068": "スマートフォンで KCode を使う",
+  "ec5d85267f5dba92": "Use KCode on your phone",
   "37c66042ce1906da": "スマートフォンでスキャンしてアプリを入手してください。",
-  "1b4364ef89b07f35": "KCode Connect を確認できませんでした。",
+  "88517f5506dfbf6b": "Could not check KCode Connect.",
   "7b10d40dd15938e5": "スマートフォンからこのコンピューターに接続できます。同じアカウントでアプリにサインインしてください。",
-  "8330812e7b81f020": "このコンピューターでは KCode Connect がオンです。同じアカウントでアプリにサインインしてください。",
-  "b625d6ba3be34a56": "ここで KCode Connect にサインインしてから、同じアカウントでアプリにサインインしてください。",
+  "5d0345f065c19176": "KCode Connect is on for this computer. Sign in to the app with the same account.",
+  "92b3467575ecfbff": "Sign in to KCode Connect here, then in the app with the same account.",
   "2eb756ce7da7d95d": "準備完了",
   "fc05a3512bf05489": "確認しています…",
   "8ea6b18a95b11d41": [
@@ -12529,33 +12715,35 @@
     "を実行してください。"
   ],
   "9d9b9624c7bd95df": "その他のフォルダー",
-  "cf0f6af764c149e2": [
+  "0dbe84a018add27e": [
+    "Added to ",
     {
       "i": 1,
       "v": "v"
     },
-    " に追加しました。",
+    ". Open a new terminal to use",
     " ",
     {
       "t": "code",
       "i": 2,
       "c": "kcode"
     },
-    " を使うには新しいターミナルを開いてください。"
+    "."
   ],
-  "aa11fcec9c893353": [
+  "68df140369005bd0": [
+    "Use ",
     {
       "t": "code",
       "i": 1,
       "c": "kcode"
     },
-    " をどのターミナルからでも使えるようにします。",
+    " from any terminal. Adds one line to",
     " ",
     {
       "i": 2,
       "v": "v"
     },
-    " に 1 行追加します。"
+    "."
   ],
   "f5d986fad54b4670": "PATH に追加",
   "7f5a37821edc1814": "許可済み",
@@ -12609,7 +12797,7 @@
   ],
   "ea8745cfdf25286d": "Cookie を消去",
   "2f7b5572591cd41e": "キャッシュを消去",
-  "08f60905277199d4": "プレビューは KCode デスクトップアプリでのみ利用できます。",
+  "d2259f8d0698dc4a": "Preview is only available in the KCode desktop app.",
   "4c3c081c81a78125": "ブラウザーのプレビューを操作するには、プレビューへのアクセス権を付けてこのクライアントをもう一度ペアリングしてください。",
   "62b5ae473fdf126c": [["url"], " を履歴から削除"],
   "88520f583bd9918c": "詳細を非表示",
@@ -12677,7 +12865,7 @@
   "b0a1af4e89b4e8f3": "選択した要素をキャプチャできませんでした",
   "41ac21fdaa637d6d": "注釈はスクリーンショットなしで保持されました。",
   "9549a160004549ab": "ページが読み込まれませんでした。ページが表示されるまで要素の選択は利用できません",
-  "770d6036de8dbcb7": "このタブは KCode デスクトップアプリで開いています。",
+  "8613e0d15cf40894": "This tab is open in the KCode desktop app.",
   "f106196e1bc1a00a": "プレビューをポップアウトできません",
   "0e3e43dd1a4b9723": "フローティングのブラウザープレビュー",
   "8e68e7854bab1b9f": "ポップアウトしたプレビューを閉じる",
@@ -12708,20 +12896,25 @@
   "38227f5b6b4c543f": "このプロンプトを開く",
   "167cf684e9d85641": "下書きとして開きます。[送信] を押すまで何も実行されません。",
   "7c0f0bd5e505a698": "このスレッドを開く",
-  "f66c1ed8d17e4dd5": "実行中のマシンに接続していれば、KCode で開きます。",
+  "aff08e836b00ca1c": "It opens in KCode if you're connected to the machine it runs on.",
   "cbc73ea0c2e9b6cb": "あなたのスレッドの 1 つを開きます。",
   "368639f5fb5b6e49": ["プルリクエスト ", ["pullRequest"]],
   "b70691c3397cbb6f": ["リポジトリ ", ["repository"]],
   "cd186c9e57ca07aa": ["モデル ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "5291f781a2cec1d0": [
     [
       "count",
       "plural",
       {
-        "other": [
-          "KCode は ",
+        "one": [
+          "KCode removed ",
           ["count"],
-          " 個の隠し文字を削除しました。送信する前にプロンプトを読んでください。"
+          " hidden character. Read the prompt before you send it."
+        ],
+        "other": [
+          "KCode removed ",
+          ["count"],
+          " hidden characters. Read the prompt before you send it."
         ]
       }
     ]
@@ -12730,7 +12923,7 @@
   "60abb7032bfcfda5": "デスクトップアプリで開く",
   "74da45ffb53c3ab1": "このプロンプトには隠し文字が含まれていました。悪意がある可能性があります",
   "2053d7c11214c657": "ここで続行",
-  "5765f408ae142259": "KCode を入手",
+  "df593b30568d4a10": "Get KCode",
   "d2e48075c05360e5": "選択を記憶する",
   "f3498c9e655a4498": [
     "リンクで指定された ",
@@ -12745,7 +12938,7 @@
     " で提供されていないため、そのプロバイダーのデフォルトのモデルを使用します。"
   ],
   "4b20f4873b1cf837": "現在、プロジェクトなしでスレッドを開始できるマシンがありません。",
-  "fb8af8e37b486a3b": "このマシンはリンクからクローンできません。KCode を更新するか、コマンドパレットからリポジトリをクローンしてください。",
+  "037fd5050326ea99": "This machine cannot clone from a link. Update KCode on it, or clone the repository from the command palette.",
   "d15324f768b3e25e": "クローンは開始されましたが、プロジェクトが表示されませんでした。",
   "59be9c259fa76f57": [["repository"], " をクローンしています"],
   "1fe57bd1a1dcff23": "クローンが完了したら、もう一度このリンクを開いてください。",
@@ -14227,7 +14420,7 @@
   "a29603c0eaad2794": "プルリクエストを検索、または label:bug",
   "15ee8bc75c1646fe": "先にプルリクエストを選択してください",
   "73b5306b70c02abc": "プルリクエストを読み込んでいます…",
-  "7b70b87449bbc2ac": "プルリクエストを参照するには KCode サーバーを更新してください。",
+  "353a42fb63707d0d": "Update your KCode servers to browse pull requests.",
   "afacf4f25b6a2a2a": [["error"], " 最後に読み込んだプルリクエストを表示しています。"],
   "0dbb6316a2cd3f42": "プルリクエストを更新しています",
   "46980a32845968e2": "さらに読み込んでいます",
@@ -14590,7 +14783,7 @@
   "20f3cb39c1f669d7": "ACP プロバイダーを無効にできませんでした",
   "47d6ece51d3ebbb2": "ACP エージェントからログアウトできませんでした",
   "d625821545e3ae43": "ネイティブセッション",
-  "d92270ccb20ba9fd": "エージェントが保持している会話を KCode のスレッドとして再開します。",
+  "227c7e026d38b5b4": "Resume agent-owned conversations as KCode threads.",
   "e516960215bf709e": "セッションをインポートする前にプロジェクトを追加してください。",
   "8b3cdd5bc557db66": "ログアウトしています",
   "5271f62a8c9e39ef": "ログアウト",
@@ -14644,17 +14837,18 @@
   "5cfe84c84ebab779": [["environment"], " に接続"],
   "92d06a062c5b5236": "環境を追加",
   "57523972fdd8efe5": "このマシンを別のアドレス (Tailscale の名前など) でもう一度ペアリングします。2 台目のマシンとして追加されるのではなく、既存のルートに加わります。",
-  "063bcb497a48e505": [
+  "af9f0acebbb07454": [
+    "Create a pairing code on ",
     ["environment"],
-    " の設定 → 共有とアクセス、または `kcode auth pairing create` でペアリングコードを作成し、ここに入力してください。"
+    ", in its Settings → Sharing & access or with `kcode auth pairing create`, and enter it here."
   ],
   "b8202934a70c3f04": "このクライアントに別の環境をペアリングします。",
   "6376c778fad07067": "バックエンドのホストとペアリングコードを入力してください。",
   "b9ef8b708adba03c": "バックエンドにはローカルの SSH 構成、エージェント、トンネルを使用します。",
   "e147ee6a5a38e6cd": "ホスト",
   "5e11277c0af743da": "完全なペアリング URL をここに貼り付けると、両方のフィールドが自動的に入力されます。",
-  "4573320c3e8ab4b7": "このマシンはあなたの KCode Connect アカウントにあります。フォールバックルートとして使用できます。",
-  "7a790e431eace2aa": "KCode Connect を追加",
+  "bfbb33c9ae4324ed": "This machine is on your KCode Connect account. Use it as a fallback route.",
+  "6b14da8d0c1293e4": "Add KCode Connect",
   "5cb52026e1ff75f1": "SSH ホストまたはエイリアス",
   "41f365a84e96f8ec": "ホストを読み込んでいます…",
   "1c39480bc32ff60c": [
@@ -14795,7 +14989,6 @@
   "ce581268956c79c1": "入力欄のコンテキストをデフォルトにリセット",
   "b5b841f1f227da08": "アクティブなスレッドで入力欄のコンテキストを表示し続ける",
   "23b9335e655cc1be": "アーカイブを解除",
-  "da15b6249d6f5e8c": [["title"], " のアーカイブを解除"],
   "ac6cda4a07280973": "スレッドのアーカイブを解除できませんでした",
   "d63271c7d563fbea": "削除",
   "a71dbfe78544267d": [["title"], " を削除"],
@@ -14935,7 +15128,7 @@
   "5247ed94e26abd56": "ブランチの命名をデフォルトにリセット",
   "9a835a956650e76e": "ワークツリーのブランチの命名",
   "74676ac4a7cd9524": "ブランチのプレフィックス",
-  "19d337d9daa26d6c": "たとえば kcode または kcode/ を指定すると kcode/add-search になります。プレフィックスなしにするには空欄のままにします。",
+  "74042bd0ce460dc3": "For example, kcode or kcode/ produces kcode/add-search. Leave empty for no prefix.",
   "d6f4fc131b68cf58": "ブランチのプレフィックスをデフォルトにリセット",
   "b61b6fd318d4cd4c": "プレフィックスなし",
   "ea59a37d51ad7dd7": "ブランチの命名の指示",
@@ -14957,8 +15150,8 @@
   "cd5e05a529847cb4": "システム設定を開けませんでした。もう一度 [許可] を試してください。",
   "47fc369e9a4a7dd4": "フルディスクアクセス",
   "a7d90441942c4c42": ["このインポートのために ", ["browser"], " の Cookie を読み取ります。"],
-  "77251d338cdf52b3": "まだアクセス権が必要です。許可したばかりの場合は、KCode を終了して開き直してから、インポートを再試行してください。",
-  "21e392c4f60f319d": "許可した後もアクセスが反映されない場合は、KCode を終了して開き直してから、インポートを再試行してください。",
+  "ebaea556ebe735b4": "Access is still required. Quit and reopen KCode if you just allowed it, then retry the import.",
+  "0c48268e348a21f0": "If access doesn't update after you allow it, quit and reopen KCode, then retry the import.",
   "e4955b221bd7c8ed": "プロファイルの上限に達しました。インポート先の既存のプロファイルを選択してください。",
   "85ad4f28189b521f": "インポート元",
   "d61bde17529b8cf1": "インポート先",
@@ -15023,20 +15216,21 @@
     " が開いているため、まだ Cookie を読み取れません。終了してから続行してください。"
   ],
   "33e46d95a6e43975": "終了しました",
-  "9623c035979e93f8": [
-    "KCode に ",
+  "54ee9de240531f9b": [
+    "Let KCode read ",
     {
       "i": 1,
       "v": "v"
     },
-    " の Cookie の読み取りを許可"
+    "’s cookies"
   ],
-  "a3129436abe86cbd": [
+  "b16572d1db7ad130": [
+    "To import cookies from ",
     {
       "i": 1,
       "v": "v"
     },
-    " から Cookie をインポートするには、KCode にフルディスクアクセスが必要です。システム設定でオンにしてから戻り、インポートを完了してください。インポートが終わったら再び取り消せます。"
+    ", KCode needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done."
   ],
   "defcbc970d66a405": [
     {
@@ -15090,7 +15284,7 @@
   "23c1cb8450787fa4": "変更を準備しています…",
   "e5303c69b96c06dc": "変更を確認",
   "c2ab637b0bf64772": "デスクトップに接続しています…",
-  "a0b6b4d806b5ec1a": "ショートカットの接続を完了するには KCode を再起動してください。",
+  "0501c71d82220691": "Restart KCode to finish connecting your shortcut.",
   "85474a0da7454f91": "デスクトップのショートカット設定ファイルを使用します。カスタムの --config や NIRI_CONFIG で場所が変わる場合があります。",
   "b62fb1454a000d47": "デスクトップのショートカット設定ファイルを使用します。Omarchy では、デフォルトのファイルではなく独自のバインディングファイルを使用してください。",
   "1fea9b88e86bfcea": ["バックアップ: ", ["path"]],
@@ -15104,10 +15298,10 @@
   "256a718904049152": "ショートカット",
   "8e69f303e7e62311": "ショートカットを押してください。Esc でキャンセルします。",
   "8ab8ef3dc5c9ccbe": "保存されるのはこれらの変更だけです。バックアップを残します。",
-  "95e47bf4ef6fd9ca": "KCode にデスクトップの設定の読み取りを許可してください。変更は保存前にここで確認できます。",
+  "4f4b1bc59b75f071": "Allow KCode to read your desktop settings. You'll review any changes here before saving.",
   "0f3ce8b38a3b806f": "トラブルシューティング",
   "b472a7b2482b54bf": "設定ファイル",
-  "09015c1f17899798": "KCode は、このファイルがインクルードしているファイルも読み取ります。",
+  "1be291a5c267d97c": "KCode also reads any files included by this file.",
   "527020f2ae8b43af": [
     {
       "i": 1,
@@ -15119,14 +15313,13 @@
   "e1fcc4b74faaae02": "ショートカットを削除…",
   "efa55bbb1d3aa45e": "変更を確認",
   "3e02b74615e20d82": "手動セットアップ",
-  "5d5c589966c37d41": [
-    "停止するには KCode でキャプチャをオフにしてください。キーを解放するには ",
+  "fe99affc3f4a2c42": [
+    "Turn capture off in KCode to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "からショートカットを削除してください。"
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "ショートカットを追加しました",
   "cfbbe439fd61d6dd": "接続する ChatGPT アカウント",
@@ -15136,7 +15329,7 @@
   "647aa17e2ff223b1": "接続を削除",
   "182883a609f139c2": "ChatGPT で続行",
   "6b9b6ebc5d641bc1": "ChatGPT プランが接続されています",
-  "8eadb8b01f860f30": "KCode での対象となる使用には ChatGPT プランが使われます。共有の使用量とクレジットの設定は ChatGPT で管理してください。",
+  "ab736c7c94672364": "Eligible usage in KCode uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -15149,15 +15342,15 @@
     },
     ")"
   ],
-  "e2965944edd98775": "kcode をインストールできませんでした",
-  "53d25c6a8148e181": "kcode を削除できませんでした",
-  "c5e4d388ae5d901d": "kcode を PATH に追加できませんでした",
-  "c194e14b8355cfd1": [
-    "新しいターミナルでは ",
+  "e9129114adbfc3e1": "Could not install kcode",
+  "bdaa9baddac88b53": "Could not remove kcode",
+  "5ba48daa64ff85db": "Could not add kcode to PATH",
+  "e0a3504e634da63b": [
+    "Another kcode at ",
     ["path"],
-    " にある別の kcode が先に実行されます。KCode の kcode を使うには、それを削除してください。"
+    " runs first in a new terminal. Remove it to use KCode's."
   ],
-  "003d296d65c98d09": "KCode の CLI を、どのターミナルからでも `kcode` として実行できるようにします。",
+  "5808d60ee6e22225": "Run KCode's CLI as `kcode` from any terminal.",
   "497204e7b2dfae2d": [
     ["path"],
     " にインストールしました。使うには新しいターミナルを開いてください。"
@@ -15169,12 +15362,13 @@
     " で PATH に追加しました。使うには新しいターミナルを開いてください。"
   ],
   "0f4950bf5da43e32": [["path"], " にインストールしましたが、まだ PATH に含まれていません。"],
-  "06d1d1d6663b2bf2": [
+  "484babf73009bf71": [
+    "Installed at ",
     ["path"],
-    " にインストールしましたが、まだ PATH に含まれていません。`kcode` を実行するには、そのフォルダーを PATH に追加してください。"
+    ", which is not on your PATH yet. Add its folder to your PATH to run `kcode`."
   ],
-  "9fcba6ab75be131d": "削除",
-  "5a7141d30e272792": "インストール",
+  "c7b798563d2a84a2": "Remove",
+  "e04a69034905690f": "Install",
   "73076e4b1abe7154": "OpenRouter のモデル",
   "3dd684fce2f7fd48": "文字起こしモデルを検索",
   "d6a83a50104ff552": "この変更を保存できませんでした。接続を確認して、もう一度お試しください。",
@@ -15233,7 +15427,6 @@
     " を更新してください。"
   ],
   "d7acad5dde4c1d1b": "API キーを確認しています…",
-  "8257030da7a4ad4e": "モデル",
   "e3202f9db28aaf1c": [
     {
       "i": 1,
@@ -15275,10 +15468,10 @@
   "73e395d4cb08ad28": "Codex をインストールしています。",
   "2d911c334e9f2a0d": "Codex を確認しています。",
   "cbbe7293960a5d6f": ["インストール済みの Codex を使用中 · v", ["version"], "。"],
-  "8ab39dcbb580141d": ["KCode が管理 · v", ["version"], "。"],
+  "72d4462528c6caee": ["Managed by KCode · v", ["version"], "."],
   "ce84e0c74d921247": "インストール済みの Codex を使用中。",
-  "971ac9e4c3a1fbad": "KCode が管理しています。",
-  "76b43259ce12e1d7": "KCode が Codex をダウンロードして管理します。",
+  "ad59c78cdbad66bb": "Managed by KCode.",
+  "4087ca86d353e1f5": "KCode downloads and manages Codex for you.",
   "66f98835467ce801": "サインインを完了しています...",
   "222f13f4adfb81ed": ["OpenAI で ", ["email"], " として続行してください。"],
   "ba40572040ee5f0f": "ブラウザーでサインインを完了してください。",
@@ -15298,7 +15491,7 @@
   "9556324c52e143d4": "Codex のセットアップ",
   "564d9e9e3de4ea8d": "Codex のセットアップの状態を読み取れませんでした。再接続して、もう一度お試しください。",
   "9a12ec418f919ea5": "バイナリのパス",
-  "1e1898a41b16669f": "KCode が選択しました。",
+  "af96e3153223a092": "Selected by KCode.",
   "5154ad8f04662671": "Codex のバイナリのパス",
   "3dade534f028d632": "ランタイムのパスを読み取れませんでした",
   "9fe8ab688d5a67b8": "CODEX_HOME のパス",
@@ -15322,15 +15515,15 @@
   "71adc93e24141120": "確認しています...",
   "adb02e7b08c65a4a": "ChatGPT で続行",
   "ad6392ce4488c5dc": "既存の CLI を使用",
-  "631ca7968ee42f73": "サインイン後に KCode に戻らない場合は、最後の localhost ページの URL を貼り付けてください。",
+  "8d451339377ffb8c": "If sign-in doesn't return to KCode, paste the URL from the final localhost page.",
   "90f46dbf8782cfde": "接続",
   "2c2103f711ffceb5": "ブラウザーでサインインを試す",
   "f2400365e53495c3": "その他の接続方法",
-  "90ad13e5c4703e22": "自動で戻るには KCode デスクトップを使用",
+  "123e1f4e9ccef048": "Use KCode desktop for automatic return",
   "ee07cdc25d1562d0": "Codex を更新",
   "c4e68ca143d1cb28": "アカウントを変更",
   "d356add77d113720": "切断",
-  "a7c971fa72a5be93": "KCode Connect のデバイス",
+  "62522b667ca55eb5": "KCode Connect devices",
   "9cadf972da80c2d7": [["name"], " を取り消しますか？"],
   "495adccdce09ec07": "デバイスを取り消せませんでした",
   "485d8d60c22f0aaa": [
@@ -15361,7 +15554,7 @@
       "v": "v"
     }
   ],
-  "220872060b083701": "KCode Connect 経由で接続したデバイスはまだありません。",
+  "1a0388340de10e3b": "No device has connected through KCode Connect yet.",
   "4de11659532e840c": "失敗",
   "1bd6cbce8aeaade3": "未確認",
   "7c40c7c6662797ee": "接続の診断情報をコピーする際にクリップボード API を利用できませんでした。",
@@ -15462,7 +15655,7 @@
   "4b3ae2362abf9fda": "WSL バックエンド",
   "40054beb65cb31c5": "(デフォルト)",
   "d239ed7c6e542da6": "WSL のみ",
-  "b9afdfa7a2a0bdc8": "WSL バックエンドのみを実行します。変更すると KCode が再起動します。",
+  "cf0447d505ba601f": "Run only the WSL backend. KCode restarts when this changes.",
   "ba3bf51fa2a6ae22": "WSL のみを実行",
   "6a8d63ab52d247dd": "Tailscale Serve を使用して、このバックエンドを MagicDNS の HTTPS URL で公開します。",
   "98d6a6eacdf5ff2b": "Tailscale HTTPS を有効にする",
@@ -15489,8 +15682,8 @@
   "a353886ba6693ab7": "承認済みクライアント",
   "320abbac2c297ca3": "ネットワークアクセスを有効にしますか？",
   "e3f8e8aa11137a18": "ネットワークアクセスを無効にしますか？",
-  "3b8f7de77090e308": "他のデバイスからネットワーク経由で KCode に接続できるようにします。アクセスを許可するにはデバイスをペアリングしてください。KCode が再起動します。",
-  "c54e82dfb776c756": "ローカルネットワーク経由で接続しているデバイスは切断されます。KCode Connect や Tailscale HTTPS などの既存のトンネルは引き続き動作します。KCode が再起動します。",
+  "5a4ada9bcab8f794": "Let your other devices connect to KCode over the network. Pair devices to give them access. KCode will restart.",
+  "fe3ccb58d09a8951": "Devices connected over your local network will disconnect. Existing tunnels, such as KCode Connect or Tailscale HTTPS, keep working. KCode will restart.",
   "cbe80eca0e698d0a": "再起動して有効にする",
   "2628614d596fcd69": "再起動して無効にする",
   "a2d5eb6f5a1d67ea": "WSL をオフにして Windows に戻しますか？",
@@ -15499,12 +15692,12 @@
   "25514bc3306419ab": "WSL バックエンドを起動",
   "05274816cd0b8669": "WSL バックエンドのみを実行しますか？",
   "c3e67c8230a47a12": "Windows バックエンドを再度有効にしますか？",
-  "3cc29418bc44d000": "KCode は Windows バックエンドで再起動します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残り、WSL を再度有効にすると再び利用できるようになります。",
-  "fe18ba9e7509e759": "WSL バックエンドが停止します。WSL で開いたスレッドとプロジェクトはディストリビューション内に安全に残りますが、WSL を再度有効にするまで KCode では利用できません。",
-  "fbf7274fe7a1fbfe": "KCode は新しいディストリビューションで WSL バックエンドを再起動します。現在のディストリビューションで実行中のセッションは中断されます。",
+  "c7ff843baf5e09d0": "KCode will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
+  "a261f242f3b6b4de": "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in KCode until you re-enable WSL.",
+  "1c1b19d486a750b4": "KCode will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
   "bf5ef5a44a36a059": "WSL バックエンドを Windows バックエンドと並行して実行しますか？それとも Windows バックエンドを停止して WSL のみを使用しますか？後で設定から変更できます。",
-  "0255a98cce960cf6": "KCode が再起動し、WSL バックエンドのみを起動します。この設定をオフに戻すまで、Windows 側のプロジェクトにはアクセスできません。",
-  "1014abcc6eb046f1": "KCode が再起動し、WSL と並行して Windows バックエンドを再び起動します。",
+  "5d08de0168b8e4cf": "KCode will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
+  "ed92bc6734a7c172": "KCode will restart and bring the Windows backend back up alongside WSL.",
   "033c5775e5fb5b00": "WSL のみを使用",
   "c920939b5c6dd8af": "両方のバックエンドを実行",
   "81c78109f4ae0e38": "Windows に切り替え",
@@ -15533,10 +15726,10 @@
   "5efa21c55ba2ac54": "この接続ではアクセスリンクを作成できますが、承認済みクライアントは表示できません。",
   "40335d08877bc746": "適用しています…",
   "84fc63fcbcce915e": "Tailscale HTTPS を無効にしますか？",
-  "ffc4349140138783": "KCode は Tailscale Serve なしでローカルバックエンドを再起動します。",
+  "bd29d0fedbede630": "KCode will restart the local backend without Tailscale Serve.",
   "336b538d6e55ed78": "再起動しています…",
   "cd7ad8d91a063d09": "Tailscale HTTPS をセットアップしますか？",
-  "fba4061567111460": "KCode は Tailscale Serve を有効にしてローカルバックエンドを再起動し、HTTPS トラフィックをこのバックエンドにプロキシするよう Tailscale に依頼します。",
+  "3290d068a2e76f50": "KCode will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
   "2a0148ea9068a814": "HTTPS ポート",
   "7f4f2ba57d3d1c76": "1〜65535 のポートを入力してください。",
   "82af9c66caf2f40c": "HTTPS エンドポイント",
@@ -15568,13 +15761,9 @@
   "60edca873aeab5aa": "これらのデータベースには、履歴のクリーンアップで解放された領域がまだ残っています。各マシンでコマンドを実行して回収してください。バックグラウンドサービスが再起動します。デスクトップアプリが環境をホストしている場合は、先にアプリを終了してください。",
   "63e94f9165c2d8be": [["environment"], " の ", ["amount"]],
   "5e566004b35a229c": [["environment"], " の ", ["amount"], " を回収中"],
-  "b1212aaa86cd9e37": ["そちらの KCode は再起動し、約 ", ["minutes"], " 分で復帰します。"],
+  "d0d37035233e48da": ["KCode there restarts and is back in about ", ["minutes"], " min."],
   "891e6a0042a5823d": [["environment"], " の領域を回収できませんでした"],
-  "ef19ce3a31623053": [
-    "そちらの KCode を再起動します。約 ",
-    ["minutes"],
-    " 分間オフラインになります。"
-  ],
+  "f65856b818e414f7": ["Restarts KCode there. It will be offline for about ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["前回の試行は失敗しました: ", ["reason"]],
   "2b083cdcf213ce2f": "回収",
   "32441d85d8403ba4": "コマンドをコピー",
@@ -15590,17 +15779,18 @@
     },
     " を回収しますか？"
   ],
-  "40864ced7f2450e1": [
+  "5d093fa978c25fc6": [
+    "KCode on ",
     {
       "i": 1,
       "v": "v"
     },
-    " の KCode は停止してデータベースを再構築し、再び起動します。約 ",
+    " stops, rebuilds its database, and starts again. It will be offline for about ",
     {
       "i": 2,
       "v": "v"
     },
-    " 分間オフラインになります。再起動すると実行中のエージェントは停止します。"
+    " min. Running agents stop when it restarts."
   ],
   "c56b618d212bf018": "再起動して回収",
   "2f712bd044f73b7d": "環境を確認しています…",
@@ -15704,7 +15894,7 @@
   "e2ac02a6e1c73828": [["signal"], " を送信できませんでした。"],
   "ce6972cd8f367f64": [["signal"], " を送信できませんでした"],
   "ffdd21efa04271ce": "プロセスはすでに終了しています",
-  "9dc8e988e685158a": "このプロセスは KCode Server の子プロセスではありません。すでに終了している可能性があります。",
+  "3d14b6e9b75a3e0c": "The process is not a child of the KCode Server. It might already have exited.",
   "ed33043f6024489c": "診断を表示するには環境に接続してください。",
   "09dcfad3da6317c4": "診断へのアクセスを確認しています…",
   "3eb589386105b027": "実行中のプロセス",
@@ -15719,7 +15909,7 @@
   "d489f6ab9a0ef0cd": "リソース履歴",
   "2f19f17367b3ab23": "リソース履歴を更新",
   "cb4cf9fd738f6d4d": "CPU 時間",
-  "4721d7f4ca1f7953": "選択した期間における KCode サーバーのルートプロセスとその子孫の、おおよそのアクティブ CPU 時間です。サンプリングされたプロセスが CPU を使用している間だけ増加し、期間が移動すると古いサンプルは除外されます。",
+  "8257600586195fa4": "Approximate active CPU time for the KCode server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
   "683c45c1912cd9de": "サンプル",
   "c3b9d0afcb711282": "サーバーがメモリに保持しているプロセスのサンプルです。サーバーは診断を開いている間だけサンプリングし、サーバーの再起動時にリセットされます。",
   "6fc1033f8bf7f4ed": "間隔",
@@ -15932,9 +16122,9 @@
       }
     ]
   ],
-  "63227b6956602b1e": [
+  "09b5bb6709b53816": [
     ["label"],
-    "、KCode Connect アカウントにあり、このアプリには未追加。",
+    ", on your KCode Connect account, not added to this app. ",
     ["status"]
   ],
   "386326d53cb75a3d": [["status"], "。リンクは不明"],
@@ -16176,9 +16366,9 @@
   "82af8a0e0d14fc69": "カスタム検索 URL",
   "31d7676b713825e4": "検索語句が入る位置に %s を使用します。",
   "a34a786b38317a5a": "%s を含む http または https の URL を入力してください。それまでは DuckDuckGo で検索します。",
-  "990d57f287b68a18": "プルリクエストのリンクをクリックすると KCode で開きます。オフにすると、他のリンクと同様に Git ホストで開きます。",
-  "7db68e9926f245ec": "「プルリクエストを KCode で開く」をデフォルトにリセット",
-  "90aa1603550454ad": "プルリクエストを KCode で開く",
+  "98c3c8af715159ea": "Clicking a pull request link opens it in KCode. Turn off to open pull request links like any other link, on your git host.",
+  "20b03c6914ea47f2": "Reset open pull requests in KCode to default",
+  "da5898aa0ecbe3c3": "Open pull requests in KCode",
   "62017ef7b25bf4cd": "一部の環境でデバイス設定を保存できませんでした",
   "1fa14cc049b3d8bc": [["environments"], " を更新できませんでした。"],
   "b54d5742ca89d371": "更新",
@@ -16403,7 +16593,7 @@
   "0d1271defa812dae": "keybindings.json を開く",
   "ba861fd9cbf4595e": "キーボードショートカットを変更するには環境に接続してください。",
   "d2579ef5c9a5da83": "この接続ではキーボードショートカットを表示できますが、変更はできません。",
-  "64b7e0256ef5677d": "KCode はこの条件をまだ認識していません。保存はできますが、ランタイムが提供しない限り一致しない可能性があります。",
+  "0037a07ee52aa804": "KCode does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "be1f3ea0fa490562": "両方の条件が当てはまる場合は、最後に一致した割り当てが優先されます。",
   "bc73d7a0c9ccc021": "ビジュアル編集を続けるには、上の式を修正してください。",
   "7189314b73d9fe61": "未割り当て",
@@ -16414,18 +16604,18 @@
   "30744965b7824336": "オフ",
   "67b629d0f2dcabdb": "依頼したとき",
   "7649181bd2173f19": "自動",
-  "a0027242afc82925": "エージェントは KCode チームにフィードバックを送信しません。",
-  "a5660eb857f3a3e2": "依頼すると、エージェントが KCode についての短いレポートを表示し、承認した場合に KCode チームへ送信します。",
-  "f3bab99c3035d8e4": "エージェントが自ら遭遇した KCode の問題も報告します。たとえば、KCode ツールの失敗などです。",
+  "e95ddfa27ae8b833": "Agents send no feedback to the KCode team.",
+  "83d3c6a4773056dd": "When you ask, agents show you a short report about KCode and send it to the KCode team if you approve.",
+  "e5981a1f5fbe12b0": "Agents also report KCode problems they hit on their own, such as a KCode tool that failed.",
   "9d32746c0e493ffb": "ベータ",
   "305873990baf4738": "サイドバーのスレッドをプロジェクトフォルダーにまとめます。ピン留めしたスレッドは上部に残り、スヌーズ中と対応済みはフォルダーの下に表示されます。",
   "ccc1e5c173b087a2": "シンプルなサイドバー(プロジェクトでグループ化)",
   "d15c3375b72fa1de": "フォルダー内のスレッドを 2 行で表示します。1 行目にタイトル、2 行目に「外観」でサイドバーのスレッドカードに配置した項目を表示します。",
   "6601877529f4e924": "2 行のフォルダー行",
-  "53d1365efb943e75": "スレッドをゲストと共有します。ゲストはブラウザーでライブで閲覧し、あなたが承認したメッセージを送信できます。ゲストリンクを使うには KCode Connect にサインインしてください。",
+  "0b5327434c164d8f": "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to KCode Connect to use guest links.",
   "8d64869059ad6f90": "ゲストリンク",
   "1c1929d5704758d3": "リンクされた環境",
-  "612cd1682e2c6ea7": "このサーバーの KCode ホームにある workflows フォルダーのファイルから、複数ステップのワークフローを実行します。コマンドパレットから開けます。オフの間はそのフォルダーの内容は実行されず、実行はオンに戻るまで待機します。",
+  "ac06bbe85b164053": "Run multi-step workflows from files in the workflows folder of this server's KCode home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
   "b43641ed4dc3539a": "ワークフロー",
   "1740c3938dd7faa9": "各ワークフローが履歴に残すスキップされた実行の数です。古いスキップされた実行は削除されます。何かを行った実行は常に残ります。",
   "a8db80235fa5f820": "保持するスキップされた実行をデフォルトに戻す",
@@ -16433,20 +16623,22 @@
   "bb45f1f3e73b1a88": "混在",
   "1fdf38562bbcf86e": "Claude または Codex のターンの後、空の入力欄に次のメッセージの予測を表示します。Tab で使用します。毎回、プランでキャッシュされたリクエストが 1 つ追加されます。Codex 0.165 以降が必要です。Claude のスレッドは再起動時に更新されます。",
   "ab8c13ed56c1c28b": "次のプロンプトを提案",
+  "e16b550377838887": "Agents reach HTTP MCP servers through KCode, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+  "889c35cc22f62748": "MCP ゲートウェイ",
   "a9a30551ce8c448f": "Simlock デバイスホスト",
-  "852caba091be79ab": "Mac では、すべてのファイルを書き込む代わりに、KCode ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
+  "2e68f0f657b216ce": "On a Mac, clone new worktrees from a checkout cached in the KCode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "高速ワークツリーチェックアウト",
   "c883c4e2a030429c": "選択したマシンでは、エージェントのフィードバックモードが異なります。",
   "81db114dcfa23e26": "エージェントのフィードバック",
-  "ec7623deed751c05": [
-    "スレッドをゲストと共有します。ゲストはブラウザーでライブで閲覧し、あなたが承認したメッセージを送信できます。KCode Connect が必要です。サインインして、",
+  "f7d1189706f813e3": [
+    "Share a thread with a guest who watches it live and sends messages you approve. Needs KCode Connect: sign in and link this machine in",
     " ",
     {
       "t": "Link",
       "i": 1,
-      "c": "共有とアクセス"
+      "c": "Sharing & access"
     },
-    " でこのマシンをリンクしてください。オフにするとすべてのゲストリンクが停止します。"
+    ". Turning it off stops every guest link."
   ],
   "bff0033ea41eb38e": [
     "ここのエージェントがあなたの他のマシンで作業し、他のマシンのエージェントがここで作業できるようにします。各マシンでオンにしてから、",
@@ -16458,15 +16650,8 @@
     },
     " でリンクしてください。オフの間はリンク経由で新しい処理は開始されませんが、実行中のタスクは完了します。"
   ],
-  "ce6a3933a976ac7e": [
-    "デバイスパネルが、",
-    " ",
-    {
-      "t": "Link",
-      "i": 2,
-      "c": "デバイス"
-    },
-    " で追加した自分の",
+  "6c8490a541d14803": [
+    "Let the Device panel lease simulators and emulators from your own",
     " ",
     {
       "t": "a",
@@ -16474,7 +16659,14 @@
       "c": "Simlock"
     },
     " ",
-    "プールからシミュレーターとエミュレーターを借りられるようにします。アルファ版のため、変更されたり動作しなくなったりする可能性があります。KCode が Simlock をインストールすることはありません。"
+    "pool, added in",
+    " ",
+    {
+      "t": "Link",
+      "i": 2,
+      "c": "Devices"
+    },
+    ". An alpha that may change or break. KCode never installs Simlock."
   ],
   "3836976622328d61": "ここのエージェントがリンク先でできること",
   "b20c269e7ad96f42": "エージェントがリンク先で得られるアクセス権は、ここでのモードを超えることはありません。フルアクセス未満の場合、このリンクが開始したスレッドだけを変更でき、そのマシン自体のスレッド、プロジェクト、設定は変更できません。",
@@ -16556,7 +16748,7 @@
   "03860d65c4052ab5": "リンク済みのマシンを確認しています…",
   "6ae265d3fb660da8": "リンクされた環境を読み込めませんでした",
   "0b6c86f601844b68": "リンクされた環境はありません",
-  "d50466100b38d76a": "VPS など KCode を実行している別のマシンをリンクすると、ここのエージェントがそこでスレッドを起動して操作できます。",
+  "1e5e7b51a7ac4fa6": "Link another machine running KCode, such as a VPS, so agents here can launch and drive threads there.",
   "193ef0f7d070bed2": [["via"], " は ", ["target"], " からペアリングコードを取得できませんでした"],
   "bd3cdefd7c725f7f": "代わりに、そのアドレスとそこで発行したペアリングコードを入力してください。",
   "0e731b3862330fb5": "環境をリンクできませんでした",
@@ -16570,7 +16762,7 @@
     ["target"],
     " にフルアクセスでリンクしているため、ペアリングコードを取得します。コードの貼り付けは不要です。"
   ],
-  "d7417ba9f3a49bf5": "リンク先の「共有とアクセス」、または kcode pair から",
+  "8f9857dcbe71d350": "From Sharing & access there, or kcode pair",
   "6cb06b0b48367329": [["target"], " から ", ["source"], " へも逆方向にリンクする"],
   "0af6c0790a164197": [
     ["target"],
@@ -16585,10 +16777,10 @@
     " が応答すればそこでのセッションも終了します。"
   ],
   "0c2beb684fd0c722": [["label"], " が応答しませんでした"],
-  "17acf807aa38a29a": [
-    "そこでのセッションも終了するには、",
+  "1973ee2418567455": [
+    "Revoke \"KCode · …\" in ",
     ["label"],
-    " の「共有とアクセス」で \"KCode · …\" を取り消してください。"
+    "'s Sharing & access to end the session there too."
   ],
   "135dc50eb50cd920": "リンクを削除できませんでした",
   "130e51beb6cf5aad": "環境をリンク",
@@ -16606,15 +16798,68 @@
   "0437f14dc850d81d": [["environment"], " の負荷の優先度"],
   "a49a651079f9664d": "共有プロジェクトの新しいスレッドは、各マシンの優先度で重み付けしたうえで、CPU とメモリの空きが最も多いマシンで開始されます。",
   "eee9cceb562f819c": "この設定を変更できませんでした。",
-  "d05c902c7595fac6": "このコンピューターでエージェントを実行します。オフにすると、KCode はリモート環境でのみ使用します。",
+  "7d713f43e06fa738": "Run agents on this computer. Turn off to use KCode only with remote environments.",
   "6dae9abc78e31699": "オフになっています。エージェントはリモート環境でのみ実行されます。",
   "c876a52d35e9bda6": "ローカル環境",
   "98f22d2462790e6b": "ローカル環境をオフにしますか？",
   "b0923967c1b81c03": "ローカル環境をオンにしますか？",
-  "7df5338e0ff40aa1": "KCode はこのコンピューターでサーバーを実行せずに再起動します。ここで実行中のエージェントとターミナルは停止し、他のデバイスはこのコンピューターに接続できなくなります。プロジェクト、履歴、リモート環境には影響しません。",
-  "e23483a27292247a": "KCode が再起動し、このコンピューターで再びサーバーを実行します。",
+  "b38a607a8cf0ff89": "KCode will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+  "2354a1cd2e98c3a6": "KCode will restart and start running a server on this computer again.",
   "ad4c0dc7cb149010": "再起動してオフにする",
   "6cf55bab5d92fa90": "再起動してオンにする",
+  "46d479d1b152442f": [["server"], " を保存しました"],
+  "d4a54e392cc7b9aa": [["server"], " を追加しました"],
+  "f59c4eab59b5c8dd": "MCP サーバーを追加",
+  "d3262164682ff1f5": [["server"], " を編集"],
+  "e656bf04207e1ac9": ["Add ", ["server"], " to KCode"],
+  "cba6231403e5c03a": "How KCode reaches it",
+  "b9c4c7d3dfe7987e": "クライアント登録",
+  "e97d4e7821636f8b": "保存済み。入力すると置き換わります。",
+  "29dd981bf838aad1": "クライアントにある場合のみ",
+  "97d78b108148aaf9": ["KCode doesn't keep these settings: ", ["settings"], "."],
+  "be21b2f58d2e4c60": "ヘッダー名",
+  "1894118c5ac15892": "変数名",
+  "3bcdb4aa83c99ebf": "値",
+  "427ae6ae4b00ea39": ["ヘッダー ", ["name"], " の値"],
+  "9d81377ebcc1ad8c": [["name"], " の値"],
+  "305dbd9eab931373": "ヘッダーを削除",
+  "a8f1086a51ee475d": "変数を削除",
+  "944aa572209912eb": "Every agent gets it from KCode. The agent's own config stays as it is.",
+  "c6441dec648218e1": "この環境のすべてのエージェントが利用します。",
+  "dc634d8a4725cea7": "URL",
+  "4b38d6d240fa28ea": "引数（1 行に 1 つ）",
+  "6447d18e36447191": "ヘッダー",
+  "9cdd790f59a62a8e": "環境変数",
+  "c9ecf66bcd100d79": "ヘッダーを追加",
+  "68a76cecbc1e0b6d": "変数を追加",
+  "51084dc8b78ed141": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "${NAME}"
+    },
+    " と書くと、ここに保存せずに環境の変数から値を読み取ります。"
+  ],
+  "8bc4b2121710b2ea": "クライアント登録",
+  "5f35cdb6701a255d": "自動",
+  "503855211a14e0ae": "手動",
+  "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
+  "b196d2a13293fd4e": "KCode registers a client itself when the server signs in with OAuth and allows it.",
+  "43c1f0f9ff920a00": "クライアント ID",
+  "c684ff9c409fc8c0": "クライアントシークレット",
+  "2645be659a9140fb": "発行者（サーバー自身と異なる場合）",
+  "7cdd2d273988c65d": "トークンエンドポイント（発行者のアドレスと異なる場合）",
+  "27b44316eab62b46": "サーバーを追加",
+  "237de4f92061a56c": "KCode already has a server with this name.",
+  "d5ae1220fef464ca": "小文字、数字、- と _ を使い、先頭は文字にしてください。",
+  "b8f689eb90bde889": "サーバーを起動するコマンドを入力してください。",
+  "5997d8db800cf069": "サーバーの URL を入力してください。",
+  "eed34bc76fe74838": "http:// または https:// の URL を入力してください。",
+  "7c9b0b2119661b39": "登録したクライアント ID を入力してください。",
+  "c2ac0eee8da337ef": "空白を含まない名前を付けてください。",
+  "25a4a012dd886310": "この名前は上ですでに使われています。",
+  "00d8e3b4b0df9b81": "値を入力するか、削除してください。",
+  "5528dc2da8d80128": "シークレット",
   "cf6dd5eb5d624b4b": "マイク (優先順)",
   "77ed3a8ee4c895f3": [["name"], " を上へ移動"],
   "efea9381e4240de0": [["name"], " を下へ移動"],
@@ -16642,21 +16887,21 @@
   "9c44d877725e13a7": "スマートフォンやタブレットからサーバーに接続します。",
   "a70037f5ab490816": [["store"], " のリンク"],
   "cdcdc54a444a3636": "スマートフォンのカメラでスキャンしてください。",
-  "3f2d35c74165d3fb": [
-    "KCode で複数の ",
+  "21f9faacedb959ca": [
+    "We do not recommend managing multiple ",
     {
       "i": 1,
       "v": "v"
     },
-    " アカウントを管理することはお勧めしません。",
+    " accounts in KCode.",
     " ",
     {
       "t": "a",
       "i": 2,
-      "c": "詳細"
+      "c": "More info"
     }
   ],
-  "b98758fde5f1896b": "スレッドが完了、失敗したとき、または入力や承認が必要なときにシステム通知を表示します。KCode を開いている間、このデバイスに適用されます。",
+  "e9d826bd6af4190e": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while KCode is open.",
   "8f3543ce0f2efc8f": "通知には、HTTPS で接続した対応ブラウザーかデスクトップアプリが必要です。「サウンドのみ」は引き続き使用できます。",
   "ef17f1556922239b": "このブラウザーでは通知を利用できません。「サウンドのみ」は引き続き使用できます。",
   "9ee6f063bf6f5ed6": "ブラウザーまたはシステムの設定で通知を許可してから、このオプションをもう一度選択してください。「サウンドのみ」は引き続き使用できます。",
@@ -16703,10 +16948,10 @@
   "1b183aaa62d2de13": "このプロジェクトのチェックアウトまたはそのワークツリーで実行するコマンドです。ショートカットも設定できます。",
   "ad1f1aefc728e522": "チェックアウトごとにアクションが異なります",
   "05cca2c86b13b183": "一覧を編集するには、上の選択を 1 つのチェックアウトに絞り込んでください。ここでアクションを追加すると、選択したすべてのチェックアウトに追加されます。",
-  "90e03ca401b2b7cc": "kcode.json が無効です",
-  "29095c755b4a1320": "このチェックアウトには kcode.json がありますが解析に失敗したため、宣言されたアクションとアイコンはすべて無視されます。JSON の構文とアイコンの値を確認してください。",
+  "9c781cedb0f60315": "kcode.json is invalid",
+  "6311211b1c7f06d9": "A kcode.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
   "df4cf566c6d08a4b": "スクリプトをインポート",
-  "2aaeffe4fe3d29d7": "kcode.json からインポート",
+  "d75cc4a031ae5292": "Import from kcode.json",
   "84f1752d64c3152e": "このチェックアウトで宣言されたアクションを、編集せずにそのまま追加します。",
   "3b893da0373ab50e": "アクションを追加",
   "7802c1a28d81ded4": "このプロバイダーはこの環境では利用できません。",
@@ -16723,7 +16968,7 @@
   "0f9de8001f153304": "自動 (混在)",
   "3ce0179b0a9e5c69": "利用できるプロバイダーはありません",
   "aee9e20e0eff89be": "このプロジェクトの新しいスレッドを開始する場所です。",
-  "fe36b9c792852ca1": "新しいスレッドを開始する場所です。プロジェクトとその kcode.json で上書きできます。",
+  "8edbf978d59e8b01": "Where new threads start. Projects and their kcode.json can override it.",
   "7e8a1d4610743a59": "デフォルトのワークスペースをデフォルトにリセット",
   "8a0d63098b57730b": "デフォルトのワークスペース",
   "8c7ad7f810c97e18": "利用不可",
@@ -16754,7 +16999,7 @@
   "2d16a9e7dc76fa4f": "プルリクエストのデフォルトのマージ方法",
   "6654edf7c3238f59": "前回の選択",
   "79f4de2e5f7f5a95": "このプロジェクトの新しいワークツリーで Git サブモジュールを取り込む方法です。",
-  "f57d3bd76279358a": "新しいワークツリーで Git サブモジュールを取り込む方法です。プロジェクトとその kcode.json で上書きできます。",
+  "a585481868c02f9f": "How new worktrees populate git submodules. Projects and their kcode.json can override it.",
   "cd0d6666e9f8a577": "ワークツリーのサブモジュールをデフォルトにリセット",
   "c6cf90f7bf8cd51f": "ワークツリーのサブモジュール",
   "2c2b437431e4cd1d": "利用できるプロバイダーはありません",
@@ -16867,14 +17112,14 @@
   "010aab97503c9cb2": "承認を取り消せませんでした",
   "4a9a62174b3b0632": [["kind"], " コマンドの承認を取り消す"],
   "6bf1a44aeca7a170": [["kind"], " コマンドを承認"],
-  "f206891e124c77b0": [
-    "このプロジェクトの ",
+  "fddeb781be04bca9": [
+    "This project's ",
     {
       "t": "code",
       "i": 1,
       "c": "kcode.json"
     },
-    " は、独自のコマンドでワークツリースレッドを準備します。コマンドはこの環境のマシン上で、あなたの権限で、ここで承認された内容のとおりにのみ実行されます。内容が変わったコマンドは、もう一度承認が必要です。"
+    " sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again."
   ],
   "8e73b883d41d4102": "オフ",
   "f6a91589456cca50": "承認済み",
@@ -17002,7 +17247,6 @@
   "35ec87449559ba42": "セットアップ",
   "7785b9c923092c58": "ランタイム",
   "245c4473a9c5c88f": "モデル",
-  "68a76cecbc1e0b6d": "変数を追加",
   "e141c49816ed7a1f": "このプロジェクトで上書きされています",
   "efdd729d1ffcfa07": [
     {
@@ -17108,7 +17352,7 @@
   "49c842ce00271970": "Kiro CLI バイナリのパスです。",
   "8c50f508a32ef536": "この環境上の Muse Code バイナリのパスです。そのホストで muse login を実行してサインインしてください。",
   "55c5e772a15a272b": "OpenCode バイナリのパスです。",
-  "a52641d13d0ce376": "空欄にすると、必要に応じて KCode がサーバーを起動します。",
+  "51a8e27ab52b1b1b": "Leave blank to let KCode spawn the server when needed.",
   "85ed7d87f9d82e97": "ホストに別途保存されます。",
   "05100e67460b0231": "Pi コーディングエージェントのバイナリのパスです。",
   "0cd1d572e8d4d0de": "セッション開始時に pi --mode rpc に渡す追加の CLI 引数です。",
@@ -17156,7 +17400,7 @@
   "e466d65f3252de93": [["provider"], " を更新できませんでした"],
   "f3d22b20bb1626fd": "プロバイダーの更新コマンドを開始できませんでした。",
   "bf8dc75bfb03ff52": "プロバイダーのインスタンスを更新できませんでした",
-  "1e152e52e1854268": "この環境はこの設定に対応していません。環境の KCode を更新してください。",
+  "00abee062ef07da4": "This environment does not support this setting. Update KCode on it.",
   "169deb753849aaea": [["provider"], " プロバイダーのインスタンスを削除しますか？"],
   "c7cbf68c5346e288": "プロバイダーのインスタンスを削除できませんでした",
   "e2b388715f77b641": "プロバイダーは削除されましたが、管理対象のファイルが残っています",
@@ -17258,7 +17502,7 @@
   "400a0f9306c4cf67": "レンダラー",
   "c087e1da0dc9378b": "Electron ユーティリティ",
   "3cbac41eddac50a5": "モニター",
-  "82d18b1120d49c38": "KCode プロセス",
+  "ab943def7183a008": "KCode process",
   "addc78bb457301d6": "ストレージのバイト数",
   "dbcb24b060cb8669": "論理バイト数",
   "002cdca641ce0cb6": "全 I/O のバイト数",
@@ -17372,7 +17616,7 @@
   "cd6fd6913adfa373": "回数",
   "4d05417a58dd4fc2": "計測対象のアプリケーション I/O はまだ記録されていません。",
   "ca04162de1fbce83": "テレメトリのスナップショットを更新",
-  "2b067fba95e3312b": "KCode のシステム使用量",
+  "cfd055501d38b6e4": "KCode system footprint",
   "68adbf70a881158a": "サーバー、プロバイダー、ターミナル、デスクトッププロセス、モニター自体のネイティブカウンターをリアルタイムで表示します。",
   "d8aa38c63052c605": "モニターを再試行",
   "1486685f8451aff4": "ホストの状態",
@@ -17389,8 +17633,8 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "操作別の論理バイト数",
-  "1f9cf5bf4b81c465": "ネイティブカウンターは、どのプロセスが読み書きしているかを特定します。これらのアプリケーションレベルのカウンターは既知の KCode の操作を特定するため、プロセスの急増を特定の永続化やログの処理と関連付けられます。",
-  "e3349eb2353ee27c": "新しいデバイスの承認がオフになっているため、KCode Connect アカウントにサインインしている取り消し済みのデバイスは自動的に再接続できます。",
+  "bf7bca05c35d31ee": "Native counters identify which process is reading or writing. These application-level counters identify known KCode operations so process spikes can be correlated with specific persistence and logging paths.",
+  "b7097818512051c6": "Approval for new devices is off, so a revoked device signed in to your KCode Connect account can connect again on its own.",
   "080160002915c666": "新しいデバイスに承認を要求",
   "73dd0f86f5363431": "再接続する前に、ここでデバイスを承認する必要があります。",
   "7df42b68a7c35187": ["再接続中: ", ["error"]],
@@ -17398,10 +17642,7 @@
   "217b8df0fc8e3f8c": "MCP の URL をコピーする際にクリップボード API を利用できませんでした。",
   "1cd9f4b9279781b9": "MCP の URL をクリップボードにコピーできませんでした。",
   "874677ba5dd6e121": "MCP URL をコピーしました",
-  "1c2db511899e1153": [
-    "エージェントに追加してください。例: claude mcp add --transport http kcode ",
-    ["url"]
-  ],
+  "e9604293d29bf854": ["Add it to an agent, e.g. claude mcp add --transport http kcode ", ["url"]],
   "2fb402f2177b704f": "MCP URL をコピーできませんでした",
   "98bf1d8f67015315": "トレース ID をコピーできませんでした",
   "5e7f506d8ccf54bb": "再起動中",
@@ -17417,7 +17658,7 @@
       }
     ]
   ],
-  "356a351409aa54b5": [["label"], " サーバー"],
+  "465dd6c278add076": [["label"], " server"],
   "7c16da895b8f6c2a": "更新",
   "b0c86b3130480d20": [["label"], " をオフにする"],
   "84cc62623bcaa084": [["label"], " をオンにする"],
@@ -17430,8 +17671,8 @@
     "トンネルに接続しました。この URL を ChatGPT などのホスト型エージェントに渡してください: ",
     ["url"]
   ],
-  "eda6494582f84615": [
-    "現在 KCode Connect に接続できません。トンネルが復旧すると、ホスト型エージェントでこの URL を使用できます: ",
+  "c689b01d6156dd2c": [
+    "KCode Connect is unreachable right now, so a hosted agent can use this URL after the tunnel recovers: ",
     ["url"]
   ],
   "1172f362d3063199": ["この URL を ChatGPT などのホスト型エージェントに渡してください: ", ["url"]],
@@ -17443,38 +17684,38 @@
     "この URL をこの環境にアクセスできるエージェントに渡してください: ",
     ["url"]
   ],
-  "b8f44a763ace96d3": "KCode Connect を有効にする",
-  "fc5549cab6822df0": "あなたのセッションには KCode Connect のアクセスを管理する権限がありません。",
-  "9b086ada248a0cfa": "KCode Connect をリンクしました",
-  "74d6d38817869b6c": "KCode Connect のトンネルを無効にしました",
-  "7ef07a30b9120e57": "KCode Connect のリンクを解除しました",
-  "9ce3c5d5f38998ec": "この環境は KCode Connect 経由で利用できます。",
+  "9fe225411db9e219": "Enable KCode Connect",
+  "7edc5398e40d7d93": "Your session does not have permission to manage KCode Connect access.",
+  "bb69da6ca31fe470": "KCode Connect linked",
+  "3e799ae6eefd785b": "KCode Connect tunnel disabled",
+  "b26145bb11574af7": "KCode Connect unlinked",
+  "4a8acf893168d083": "This environment is available through KCode Connect.",
   "5fe066e3511629ad": "管理対象のトンネルを削除しました。エージェントのアクティビティの公開はオンのままです。",
-  "6268eb400821094a": "この環境は KCode Connect 経由で利用できなくなりました。",
+  "64b38a2776157068": "This environment is no longer available through KCode Connect.",
   "5039c51daa949346": "エージェントのアクティビティを有効にしました",
   "bb7518996f4e5b4a": "エージェントのアクティビティを無効にしました",
   "1dd3bbf9648270cd": "この環境はエージェントのアクティビティの公開を停止します。",
   "9e1e1979787e6e67": "オフライン中の Webhook を保持します",
   "2cab47bc07d1607d": "Webhook を保持しなくなりました",
-  "f871334ad1caf132": "この環境がオフラインの間、KCode Connect は Webhook のリクエストを最大 24 時間保持します。",
+  "04149f74600e7e7a": "KCode Connect keeps webhook requests for up to 24 hours while this environment is offline.",
   "286fdd2dd3d73246": "オフラインの環境へのリクエストは失敗するようになりました。すでに保持されているものは引き続き配信されます。",
-  "edb54d5ea6d50d9e": "KCode Connect 経由でこの環境を他のデバイスから利用できるようにするには、サインインしてください。",
-  "4f96b56e5ee2e4dc": "この環境は KCode Connect から削除されました。再度リンクするにはオンにしてください。",
-  "ab9e1df2e5b6ad0b": "KCode Connect はオンですが、他のデバイスからこの環境に到達できません。",
-  "62af7bbbac72b205": "KCode Connect はオンです。到達可能性はまだ確認されていません。",
-  "fecead165d17a845": "KCode Connect が同期していません。この環境はエージェントのアクティビティを公開するためだけにリンクされているため、他のデバイスは接続できません。修復するには KCode Connect をオンにしてください。",
-  "96c9afd98d0a44c0": "この環境は KCode Connect から削除されました。再度リンクするには、ホストで `kcode connect link` を実行してください。",
-  "a34cfac991ecd766": "ホストで `kcode connect link` を実行してから、そこで KCode を再起動してください。",
+  "23412d87871d03e4": "Sign in to make this environment available to your other devices through KCode Connect.",
+  "1cbbad0032f36b9e": "This environment was removed from KCode Connect. Turn it on to link it again.",
+  "4a7642488f1bf7b8": "KCode Connect is on, but other devices cannot reach this environment.",
+  "9048a59e8d271052": "KCode Connect is on. Reachability has not been checked yet.",
+  "ecd73f5a43dfe12c": "KCode Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn KCode Connect on to repair it.",
+  "69bd6cc00b5d293f": "This environment was removed from KCode Connect. Run `kcode connect link` on the host to link it again.",
+  "94197debc753b358": "Run `kcode connect link` on the host, then restart KCode there.",
   "6e2e0ba1e1976ebf": "モバイルの通知とライブアクティビティにアクティビティを送信するには、サインインしてください。",
-  "ca17332d83eb1bd3": "KCode Connect を使わずに、モバイルの通知とライブアクティビティにアクティビティを送信します。",
+  "3a3122feb979c9e8": "Send activity to mobile notifications and Live Activities without KCode Connect.",
   "d7034d415686736e": "エージェントのアクティビティをモバイルクライアントに公開",
-  "27a7289166eacd48": "この環境がオフラインの間、Webhook のリクエストを最大 24 時間保持してから配信します。オフの場合、KCode Connect はリクエストを転送するだけで何も保存しません。",
+  "8bdc99c3a311daeb": "Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: KCode Connect only forwards requests and stores nothing.",
   "5f669fd5872b89f4": "この環境がオフラインの間、Webhook のリクエストを保持",
-  "3d1d92c9a884cd2a": "新しい KCode Connect デバイスに承認を必須にする",
+  "e9a2821bb57c2f13": "Require approval for new KCode Connect devices",
   "3bcb3fc1a1c35db7": "あなたのセッションにはアクセスを管理する権限がありません。",
-  "02e1b594e2acb6ed": "KCode Connect",
+  "3e3367cb99673180": "KCode Connect",
   "74e07ef595e2da40": "これらの設定を編集するには、「リレーの表示」と「リレーの管理」の両方の権限でこの接続をペアリングしてください。",
-  "381a8aa201ad37bb": "「環境を追加」をクリックして別の環境をペアリングするか、KCode Connect から接続してください。",
+  "b91d732908d4feff": "Click “Add environment” to pair another environment, or connect one from KCode Connect.",
   "65bd4de1da736b95": "「環境を追加」をクリックして別の環境をペアリングしてください。",
   "a7f525695195f5b3": "名前を変更…",
   "579a261154e2db62": "MCP URL をコピー",
@@ -17563,7 +17804,6 @@
   "a75a0689bcb3fae9": "実行ごとに、以前の実行のコンテキストを持たない新しいセッションをこのスレッドで開始します。",
   "1a1bbef01a4c2aaf": "送信先",
   "5c4e7c23312b0d86": "送信先のスレッド",
-  "8b479a8cc85ec5d8": "スレッドを検索",
   "93b04434101c9bf1": "すべてのスレッドを検索...",
   "541e21fa1e96b792": "スケジュールタスクが未完成です",
   "e27927a14d0cbb8a": "タイトル、プロンプト、プロジェクト、モデルを追加してください。",
@@ -17573,7 +17813,7 @@
   "4f24fa4f183c947d": "無効な間隔",
   "20ff7cde5d7004c3": "1 分以上の間隔を入力してください。",
   "5e234c337a1af33b": "ここでは「1 回」を利用できません",
-  "5c0fceefa6b12b2c": "この環境では古い KCode が動作しています。1 回限りのタスクをスケジュールするには更新するか、別のスケジュールを選んでください。",
+  "97e7ff423cf955e5": "This environment runs an older KCode. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "チェックアウトのパスが必要です",
   "cab08d42617e77cc": "実行するチェックアウトのパスを入力してください。",
   "e9cb2528597b7ea5": "スケジュールタスクを保存できませんでした",
@@ -17715,13 +17955,13 @@
   "64f4418aeb64d5dc": "1Password アカウントを追加してから、プロバイダー変数のソースとして選択してください。",
   "89f807b5e63060fe": "アカウントの表示を切り替え",
   "c65abbd37077ac5b": ["未対応のプロバイダー (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "シークレットプロバイダーを管理するには、",
+  "df2aa88e486e7d14": [
+    "Update KCode on ",
     {
       "i": 1,
       "v": "v"
     },
-    " の KCode を更新してください。"
+    " to manage its secret providers."
   ],
   "13d4f258e93f1dc1": "プロバイダー変数の読み取り元となるシークレットプロバイダーを管理するには、環境に接続してください。",
   "88466f5a03be2419": "環境全体の設定です。変更するには環境を選択してください。",
@@ -18044,9 +18284,8 @@
   ],
   "f21837892a7c1322": "エージェントの確認、プロジェクトのインポート、スマートフォンのセットアップができます。",
   "4caaafb5bd6e5556": "法的情報",
-  "3f03f3e80b3c8c28": "KCode が収集する仮名化された製品の使用状況データを含め、データの取り扱いについて。",
-  "839480a750be0623": ["データの取り扱いについて。", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "KCode が使用する依存関係、アセット、オプションのツールに関する通知。",
+  "e36a9e484510a94c": "How we handle your data.",
+  "8e522b0afa7d1fba": "Notices for dependencies, assets, and optional tools used by KCode.",
   "e39a57514be028e9": "レビュー",
   "7c0512387c3a42ea": "安定版",
   "3476687eaa175b32": "Nightly",
@@ -18253,7 +18492,20 @@
   "df39fd80b3b9e7e7": "設定の検索結果",
   "be82bbfef472ab44": "一致する設定はありません",
   "6dc60d2bf74253b3": "すべてのナビゲーション項目を表示",
+  "4ffc7bec32e0b867": ["ナビゲーション項目: ", ["total"], " 個中 ", ["enabled"], " 個がオン"],
   "e164e8883d084536": "サイドバーに表示するリンクを選択します。設定は常に表示されます。このデバイスに保存されます。",
+  "7d79f3ae32610465": [
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " 個中 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 個がオン"
+  ],
   "f9f538bd9cc68303": "サイドバーのスレッドカードに何をどこに表示するかを選びます。",
   "333f3ccf5decfe2b": "サイドバーのスレッド行をデフォルトに戻す",
   "5493cf82a84deb83": [["item"], "を削除しました。"],
@@ -18400,7 +18652,7 @@
   "7c4ba57761477cff": "アプリのテキストのキャプチャを許可できませんでした",
   "f39eb68f8fe1edc6": "このショートカットを確認できませんでした。",
   "33de3826e1268c6a": "ショートカットを押してください。Esc でキャンセルします。",
-  "fe5dae7423558ddf": ["KCode はすでにこれを「", ["command"], "」に使用しています。"],
+  "8b4d1ec0d01651f0": ["KCode already uses this for \"", ["command"], "\"."],
   "eb34ce091b425e55": "ショートカットを確認しています…",
   "8babdbdd84de9c84": "保存できます。",
   "3f6cbae9912730a2": "Ctrl+Shift+2 などのショートカットを試してください。",
@@ -18439,7 +18691,7 @@
   "2d192f49e02b8859": "アクセス",
   "17c269657b2c23a1": "ショートカット",
   "1815b62081d354ef": "拡張機能をインストール",
-  "61012ca3fada17ac": "KCode の GNOME 拡張機能を使うと、他のウィンドウをキャプチャして下書きに取り込めます。インストール後に一度サインアウトしてください。",
+  "106586efcc5466ef": "The KCode GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
   "08a52827eb121ee5": "拡張機能をインストールしました",
   "82803d4b15897dd5": "作業内容を保存してから、サインアウトしてもう一度サインインしてください。セットアップはこの画面から続けられます。",
   "7fa9827113b721e0": "拡張機能を更新",
@@ -18447,13 +18699,13 @@
   "c0b46f14d6e28750": "GNOME 拡張機能を許可",
   "18d968335ebca0e2": "GNOME 拡張機能を開いて拡張機能をオンにしてから、もう一度確認してください。",
   "9f3f07294dea7d56": "拡張機能を有効にする",
-  "d68983a388835743": "ウィンドウのキャプチャを開始するには、KCode SnapShots を有効にしてください。",
+  "2275ed3eae15fd9a": "Enable KCode SnapShots to start capturing windows.",
   "a89203266254bb69": "キャプチャの準備ができました",
   "f9e09253d998c3a3": "次に、ショートカットを選択してください。",
   "76a265aaea458a65": "自動キャプチャは利用できません",
   "a34017c7bb90d72b": "コマンドパレットの「スナップショットを撮る」でウィンドウを選択してください。",
   "9368ba432b822921": "拡張機能をセットアップできませんでした",
-  "b699ae86604091ff": "GNOME 拡張機能で KCode SnapShots を確認してから、もう一度お試しください。",
+  "67426bba76d83e20": "Check KCode SnapShots in GNOME Extensions, then try again.",
   "b330a212b79494e3": "もう一度試しましょう",
   "b2ade4e31e35e148": "スナップショットを確認できませんでした。続行するにはもう一度お試しください。",
   "40ad1b4baf743921": "キャプチャのアクセス権を確認",
@@ -18462,7 +18714,7 @@
   "0cc7fef8947a1735": "キャプチャヘルパーを再インストールしてから、もう一度確認してください。",
   "09b4a36d585552d2": "キャプチャヘルパーを更新",
   "b360e6afc4560223": "スナップショットを許可",
-  "be40edef8eae1849": "KCode のキャプチャヘルパーを使うと、他のアプリをキャプチャして下書きに戻れます。KCode に含まれています。",
+  "984265e88fe75cf7": "KCode's capture helper lets you capture other apps and return to your draft. It's included with KCode.",
   "1c17416799e52ded": "毎回ウィンドウを選択",
   "83c414f0c86928ae": "お使いのデスクトップは自動キャプチャに対応していません。代わりにキャプチャするウィンドウを選択します。",
   "f23678ed61f02362": "初めてキャプチャするときに、デスクトップから権限を求められる場合があります。",
@@ -18493,7 +18745,7 @@
   "065d4e8c98bf7fd1": "ヘルパーを再インストール",
   "96f626130ea0ccc5": "キャプチャに対応が必要です。戻ってアクセス権を確認してください。",
   "435b1ca4e061c17d": "このステップを完了できませんでした。もう一度試すか、「詳細」でヘルプを確認してください。",
-  "cb2d986e3d65b30a": "KCode に含まれています。ダウンロードは不要です。",
+  "73034fcc69d1b132": "Included with KCode. No download needed.",
   "e67452f247cc5272": "拡張機能を無効にする",
   "199401965e68b97b": "キャプチャヘルパーを削除",
   "1da20f6040c60f86": [
@@ -18906,7 +19158,7 @@
   "4d6851557ad60082": "コミットされていない変更",
   "768b9a26068535b1": "編集された追跡対象ファイル",
   "80efb3b748eec039": ["すべてのマシンで ", ["counts"]],
-  "a075d846d0c9faef": "新しいワークツリーを作成するフォルダーです (D:\\worktrees や ~/worktrees など、どのドライブでも可)。既存のワークツリーは移動しません。空のままにすると KCode ホームフォルダーを使用します。",
+  "a8f71b4006421ef2": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the KCode home folder.",
   "d8db23c37e3b4683": "ワークツリーの場所をデフォルトにリセット",
   "06488e13efb35ebc": "ワークツリーの場所",
   "95e2dbc011342486": [["label"], " を減らす"],
@@ -18982,7 +19234,6 @@
   "bd4222786f070821": "保存されたブラウザーのキャプチャを、この日数が経過したら削除します。古いキャプチャのリンクは開けなくなります。",
   "2c7c50c2fa083703": "古いローテーション済みログを削除",
   "9b4cb2120752a649": "使われていないローテーション済みのログファイルを、この日数が経過したら削除します。現在のログは保持されます。",
-  "80d58a3fd4e4212a": "プロジェクト",
   "de770505be25f1ff": "フォルダー",
   "ada7b9a4d96959d2": "スレッド",
   "3c0300c97b7abfeb": [
@@ -18997,54 +19248,6 @@
   "a899361f5deb3476": "ローカルファイルがある場合",
   "8c92f29a2b29adb5": "コミットされていない変更",
   "deb572d6e83f3818": "編集された追跡対象ファイル",
-  "d359c0e820b71a1f": "トレースのエンドポイント",
-  "e3c9ceb7fbf1f7e7": "メトリクスのエンドポイント",
-  "92331a279d905231": "ログのエンドポイント",
-  "a6fb4a7a5e002875": "環境で設定",
-  "f0381bc9a7b934d9": "デスクトップで設定",
-  "af08214326726066": "オフ",
-  "c27287920a7628e6": ["接続済み · ", ["ms"], " ms"],
-  "a93110dedc086b1c": ["拒否 · HTTP ", ["status"]],
-  "1471c1a627424816": "タイムアウト",
-  "ae8232a856c7a755": "OpenTelemetry エクスポート",
-  "94c6908fba9b107a": "保存しました。適用するにはサーバーを再起動してください。",
-  "9025be40db4cc87f": ["この接続には ", ["environment"], " の設定を変更する権限がありません。"],
-  "cf24fc99165c6b36": "HTTP または HTTPS のエンドポイントを入力してください。空のままにするとエクスポートは無効になります。",
-  "87fb0a5eaba4f3c3": ["実行中: ", ["url"]],
-  "e5de18ea241cee1e": "実行: 無効",
-  "f7c3ae7a79ede728": "テスト",
-  "32714b603fb8d007": [
-    "実行中: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " (取得元:",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "v": "v"
-      }
-    },
-    ")"
-  ],
-  "8fb3727695864f33": [
-    "実行: 無効 (設定元:",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    ")"
-  ],
-  "97585565390197f6": "破棄",
   "9d751177d2dfe094": "接続",
   "1be0173cb31a7f78": "使用",
   "55691ca2a2110600": "スレッドのタイトルとその他の生成テキスト",
@@ -19120,6 +19323,7 @@
     " が応答しました。正常に動作しています。"
   ],
   "74718b8533319acb": "テキスト生成モデルに従う",
+  "f7c3ae7a79ede728": "テスト",
   "b2ae5ae37b088f1b": "一致するモデルはありません。",
   "726e44c1a56e4a44": "背景",
   "89d6e86f80c8fc6b": "ツールバーの背景",
@@ -19275,7 +19479,7 @@
   "2d5c2ae988aab0e2": "そのテーマファイルは無効です。",
   "e0dba26c06830eb7": "ファイルを選択",
   "7a0519cb192a9918": "読み込んでいます…",
-  "d9faaa2e9a656592": "KCode または VS Code の .json ファイルをドロップ",
+  "78e7afef4509d846": "Drop KCode or VS Code .json files",
   "d9b33fc9ec6e71e5": "テーマを追加",
   "bd980445dcea2bc1": "またはファイルをインポート",
   "00980f2deaad3a4c": "テーマの JSON",
@@ -19415,21 +19619,48 @@
   "fa7d4ad3c25e571f": "スレッド詳細カードに表示する項目を選びます。カード上で右クリックするとこの一覧が開き、項目をドラッグすると移動できます。",
   "924e03e2b25540c1": "スレッドの詳細をデフォルトにリセット",
   "6376ba05eace0f70": ["スレッドの詳細: ", ["total"], " 個中 ", ["enabled"], " 個がオン"],
-  "7d79f3ae32610465": [
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " 個中 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 個がオン"
-  ],
   "101fae6e491fcc9e": "新規作成・再生成するスレッドタイトルのプロンプトに追加されます。",
   "c8d5543577ecec87": "スレッドタイトルの指示をデフォルトにリセット",
   "4a1a459e284d0d3e": "タイトルは数語にしてください。主な話題を先頭にしてください。",
+  "66029954dc3532cb": "MCP サーバー",
+  "f0636125267e255b": ["サインアウトできませんでした: ", ["server"]],
+  "7f29049c25857579": ["サインアウトしました: ", ["server"]],
+  "50c4ca8304c74866": [["server"], " を削除できませんでした"],
+  "e63d54d19bfab6c5": [["server"], " を削除しました"],
+  "3945df5ce3096fc9": ["サインアウト: ", ["server"]],
+  "ca1bdac0c5379462": [["server"], " を再確認"],
+  "4f9386d0bebc066a": [["server"], " のその他の操作"],
+  "68175de4e6df4d1d": [["server"], " を削除しますか？"],
+  "ed16b7112186fcee": "エージェントで見つかったサーバー",
+  "ac0e43322ffe0fa7": "表示するサーバーの取得元",
+  "e2167e2d74ea9ea0": ["Already in KCode. From ", ["agents"], "."],
+  "33d9e8865127275e": ["Uses SSE, which KCode doesn't support. From ", ["agents"], "."],
+  "79f1be4f3baf28e9": [["agents"], " から。"],
+  "d7bf7c4fdd617190": "MCP サーバーを確認しています…",
+  "0b5843cf39b250c2": "MCP サーバーを確認できませんでした",
+  "91024f68f8908901": "MCP サーバーはありません",
+  "cdbde8a55afbeccc": "ここで追加するか、下のエージェントが使っているサーバーから追加してください。",
+  "ce3e67b64d87bb9c": "サインアウトしています…",
+  "dc5597d6e66ba7db": "Agents stop getting it from KCode, and KCode signs out of it.",
+  "ac2f20664bbf89d7": "Agents stop getting it from KCode.",
+  "025ade1c06309b00": "Turned off in settings. KCode still holds its sign-in.",
+  "3c68f10b11e4853c": "設定でオフになっています。",
+  "17362e8085667426": "このマシンで動作し、エージェントが自分で起動します。",
+  "cd6a6a11c6a93121": "Plain HTTP to another machine; KCode won't send it a sign-in.",
+  "473f599abfbde3ca": "サインイン済み。エージェントが使うには Labs → MCP ゲートウェイをオンにしてください。",
+  "541922f7002fad01": "ここでサインインするには Labs → MCP ゲートウェイをオンにしてください。",
+  "60f782ac7893ced0": "Signed in. Every agent reaches it through KCode.",
+  "b693502ec1a40dde": "OAuth でサインインします。一度サインインすれば、すべてのエージェントが利用できます。",
+  "42c76af5160f47ba": "サインインの有無を確認するために接続できませんでした。",
+  "eda816c2b93ad4bc": "ここで設定したヘッダーを使います。すべてのエージェントが利用できます。",
+  "881e38e7ede78c94": "サインインは不要です。すべてのエージェントが利用できます。",
+  "9285694caacab09e": "Servers your agents load from their own configs. Add one to KCode and every agent gets it, with one sign-in kept by KCode. The agent's own config stays as it is.",
+  "7d15dc75ec276b91": "エージェントの設定を読み込んでいます…",
+  "14f96c8b70800339": "エージェントの設定を読み込めませんでした",
+  "afa0931235ed3081": "MCP サーバーが見つかりません",
+  "4002187b09b9de57": "Claude、Codex、Grok Build、Kiro、Antigravity、fx のいずれの設定にもサーバーがありません。",
+  "3a47c1420ef44a91": "すべてのエージェント",
+  "7350f2db5e0a78ab": "Add to KCode",
   "885c3f0f158e54e3": "システムの等幅フォント",
   "fcb3d30a4941a9ff": "インターフェイスのフォントをデフォルトにリセット",
   "cd06083d34011f56": "コードブロックとターミナル以外のすべて。",
@@ -19476,7 +19707,7 @@
   ],
   "203b0c7de6b8a59b": [["label"], " に切り替えますか？"],
   "b12bea69716ccd10": "ここではこのアプリの更新がオフになっているため、切り替えるには自分で再インストールしてください。",
-  "b5e89aa812a44aa8": "再起動後に KCode が再び開かない場合は、もう一度開いてください。",
+  "855d3e9197ebac7d": "If KCode does not reopen after it restarts, open it again.",
   "af1ffbe630449b72": [["label"], " に切り替え"],
   "3f2a49a89d19f97d": [
     {
@@ -19735,7 +19966,7 @@
   "d0e96f3fe761fab8": "カスタム API エンドポイント",
   "8666717172688da8": "プロバイダーのステータスを確認しています",
   "e855a298a345f695": "サーバーからインストールと認証の詳細が報告されるのを待っています。",
-  "c0e943a50a58a9bf": "このプロバイダーはインストールされていますが、KCode の新しいセッションでは無効になっています。",
+  "b15e00b1295dd698": "This provider is installed but disabled for new sessions in KCode.",
   "0e32cc7d63961210": "見つかりません",
   "f07b905ec4f8c3cb": "PATH に CLI が見つかりません。",
   "08edaeb8f59af541": ["未認証 · ", ["method"]],
@@ -19798,7 +20029,7 @@
   "ef28651b439c7ef2": "このデバイスに保存されています。変更するには「すべてのプロジェクト」を選択してください。",
   "4bec371d2bc40155": "選択した環境間で混在",
   "3e5dfaef8d5cc08a": "このプロジェクトで上書きされています",
-  "d8e7674da43f3186": "リポジトリの kcode.json から継承",
+  "d0184c65935abc11": "Inherited from the repository's kcode.json",
   "c4477849dc0359c1": "環境から継承",
   "84fa83b8efce4497": [["environment"], " から継承"],
   "c57cf74f4032f4ac": "環境で設定",
@@ -19814,6 +20045,7 @@
   "057b5e3a90013be0": "差分とプルリクエスト",
   "6cc80e231e32f6d3": "キーボードショートカット",
   "c1d65ff684515b18": "スケジュールタスク",
+  "6d094f19f872ffda": "ツール",
   "d539069ef50b4453": "ソース管理と Issue",
   "e3c934558953f8ae": "共有とアクセス",
   "cb42df13dee0dc91": "シークレット",
@@ -19875,11 +20107,12 @@
   "87826b0c9c56666e": "非表示 ツール呼び出し コマンド 編集 検索 作業ログ アクティビティ 静か チャット zen 最終回答のみ tool calls",
   "c5fe746ec731243f": "アクセシビリティ a11y スクリーンリーダー NVDA JAWS VoiceOver Orca ナレーター 音声 読み上げ メッセージ アクティビティ ステップ accessibility",
   "6a6e92b79568d715": "アクセシビリティ a11y スクリーンリーダー NVDA JAWS VoiceOver Orca ナレーター ウィンドウタイトル タブタイトル Alt+Tab タスクバー スレッド ステータス 順序 作業中 承認 accessibility",
-  "88a0f175a2ee5030": "ベータ 共有 ゲスト 招待 リンク チームメイト 閲覧 KCode Connect トンネル beta share guest",
+  "4cc9946d76e870fc": "beta share guest invite link teammate watch kcode connect tunnel",
   "5100b41c18d510a4": "ベータ リンク 別のマシン VPS ピア エージェント そこで作業 委任 beta link machine",
   "250a9fc4b7e8bbda": "ベータ ワークフロー 永続 実行 自動化 ステップ スケジュール webhook フォルダー beta workflow",
   "ad9c3407cab83d7a": "ワークフロー 履歴 保持 削除 古い スキップ 実行 webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "ベータ Tab 補完 次のメッセージを予測 Claude Codex ゴーストテキスト autocomplete",
+  "68cb5aca87d53d1d": "ベータ mcp サーバー ゲートウェイ サインイン oauth トークン claude codex コネクタ プロキシ",
   "6c09c8eca7fa5da8": "Simlock デバイスホスト (アルファ版)",
   "f64cfb78d6194173": "ベータ アルファ simlock callstack シミュレーター エミュレーター iOS Android プール リース ゲートウェイ simulator",
   "53893f6abff70b43": "ベータ 高速 ワークツリー チェックアウト クローン APFS コピーオンライト キャッシュ macOS 速度 fast worktree",
@@ -19926,7 +20159,7 @@
   "97da9f198299a802": "バランス パフォーマンス バッテリー節約 詳細 Git フェッチ プロバイダー ヘルス 更新 ホスト 電源 モニター アイドル ポリシー battery",
   "2daed4667c7dad3b": "デフォルト ワークスペース モード 下書き ローカル ワークツリー workspace",
   "bc2c491bd598d957": "サブモジュール",
-  "8eebb69fcd317398": "Git サブモジュール 初期化 再帰 トップレベル なし ワークツリー kcode.json submodule",
+  "78dc10e9833a673c": "git submodule init recursive top-level none worktree kcode.json",
   "1e665270ce85b8a5": "リモートから開始",
   "67470327cb21eb7f": "新しいワークツリー 開始 リモート origin 最新 フェッチ済み ブランチ ローカル worktree remote",
   "00c6864b8b2efc98": "プロジェクト追加の開始場所",
@@ -19940,16 +20173,16 @@
   "d503b7b5c884e329": "生成 スレッドタイトル プロンプト カスタム スタイル 命名 名前の変更 再生成 titles",
   "4a586e2689f2d497": "情報 更新を確認 アップデート ダウンロード インストール アップグレード リリース update",
   "44d8a71d6a8af6ff": "リリース チャンネル stable latest nightly プレリリース channel",
-  "57e546f4a6e5972e": "kcode コマンド",
+  "78a406c51a170b34": "kcode command",
   "53950e7deed2d40e": "CLI ターミナル シェル パス インストール コマンドライン cli",
   "91b2507cf21becbe": "モバイルアプリ",
   "9fd00997254ee3c0": "スマートフォン タブレット iPhone iPad iOS Android App Store Google Play QR mobile",
   "85f5f7c3376675f8": "ようこそページ",
   "52cc0414cbdbfbcf": "オンボーディング セットアップ 初回起動 はじめに エージェント インポート プロジェクト onboarding",
   "c3bdc69d53bbc007": "プライバシーポリシー",
-  "0c46d104588a93ed": "テレメトリー 分析 使用状況データ トラッキング 法的事項 オプトアウト telemetry",
+  "65298ee4c1906b32": "privacy data tracking legal",
   "ed563ada609c0b4a": "ログ トレース プロセス リソース履歴 失敗 スパン CPU メモリ diagnostics",
-  "6d39b0ef101b8992": "報告 不具合 問題 kcode チーム 送信 フィードバック エージェント ツール 自動 依頼したとき",
+  "484bbd20245a4a39": "report bug problem kcode team send feedback agents tools automatic when i ask",
   "5201b8c26ff58c79": "キーボードショートカット ホットキー コマンド キーバインド JSON keybindings",
   "fd99201d73f2bd1d": "ウィンドウ キャプチャ スクリーンショット window capture",
   "e3a45cb8f4591ace": "アプリのテキストを含める",
@@ -19965,6 +20198,8 @@
   "4789486105d5b4aa": "モデル API APIキー OpenAI OpenRouter Anthropic Ollama LM Studio カスタム エンドポイント ベース URL スレッドタイトル コミットメッセージ model api",
   "ba742ef27be1950e": "ヘルスチェックの間隔",
   "17705d2a5c2f4986": "更新 可用性 バージョン 認証状態 モデル バックグラウンド プローブ 秒 オフ refresh",
+  "d0a704131bf21945": "ツール tools mcp サーバー 追加 編集 削除 サインイン サインアウト oauth ゲートウェイ コネクタ トークン 取り消し",
+  "152ac21fae301582": "インポート 取り込み mcp サーバー claude codex grok cursor kiro antigravity 設定",
   "9218dce2812c9f0d": "許可 無効 有効 開く 操作 プレビュー ツール セッション プロジェクト 上書き preview",
   "81aca3de1b2118ca": "デバイス ホスト SSH リモート Mac mini ID キー 接続 EAS Expo クラウド simlock プール ゲートウェイ ローカル シミュレーター device hosts",
   "13af20be1cca2a7e": "エージェントによるデバイスの使用",
@@ -19997,7 +20232,7 @@
   "6dcb9d27a381bc78": "プルリクエスト PR ガイド付き レビュー ガイド ツアー ベータ 試験的 review guide",
   "e8e2f9a0ecbe0493": "プルリクエスト PR ガイド付き レビュー ガイド 概要 メンテナー review guide",
   "2188f8c4a49df39f": "プルリクエスト PR ガイド付き レビュー ガイド 好み テイスト プロンプト カスタム review guide",
-  "461a015c5a76d153": "コマンド スクリプト セットアップ 実行 開発サーバー チェックアウト ワークツリー kcode.json インポート scripts",
+  "096b5ba688ba7ca5": "commands scripts setup run dev server checkout worktree kcode.json import",
   "fa837fdbe5649031": "追跡フォルダー マルチリポジトリ ワークスペース code-workspace 再スキャン フォルダーを追加 tracked folders multi repo",
   "56530cce23d87a06": "環境のアイコン",
   "1101a5eddb2993e3": "マシン グリフ サイドバー Mac mini Studio ノートパソコン デスクトップ サーバー クラウド VM machine",
@@ -20006,18 +20241,18 @@
   "9664d6196205ab00": "公開 バックエンド リモート ペアリング ローカルマシン インターフェイス ホスト 再起動 expose",
   "e40a92cba662a890": "serve MagicDNS エンドポイント リモート 安全 ネットワーク tailscale",
   "da569a02e37e8e7a": "Windows Subsystem for Linux ディストリビューション 2 つ目のサーバー プロジェクト 停止 Windows バックエンド 再起動 WSL のみ wsl",
-  "8e35418e7d8df684": "マネージドトンネル クラウド 他のデバイス リモート トンネル 上限 KCode Chat tunnel",
+  "6f838c08e70592a3": "managed tunnel cloud other devices remote tunnels limit kcode chat",
   "cbd886a9eb4918dc": "MCP URL",
   "7d0153532b939385": "外部 エージェント chatgpt claude codex ホスト型 ボット oauth サーバー アドレス コピー",
-  "837fdf5088c8882a": "KCode Connect デバイス 承認 拒否 信頼 取り消し ペアリングコード セキュリティ アカウント devices",
+  "3db8990f325e92ba": "kcode connect devices approve deny trust revoke pairing code security account",
   "8ff171e5aaff7018": "オフライン中の Webhook を保持",
-  "60669bf712200346": "Webhook オートメーション オフライン キュー メールボックス KCode Connect webhook",
+  "60296c9abdf13ea6": "webhook automations offline queue mailbox kcode connect",
   "2871d7ead7da3488": "モバイル プッシュ通知 ライブアクティビティ クラウド トンネル push",
   "918229b38ab2c831": "プレビュートンネル",
   "f3ad6fb1c4a347e5": "localhost ループバック ポートフォワーディング このデバイスで開く ブラウザ タブ ストリーミング セキュリティ port forwarding",
   "c9830652a255727f": "接続 サーバー バックエンド ローカル リモート アクセス 管理者 権限 スコープ ペアリングリンク QR コード 認可済みクライアント セッション 取り消し エンドポイント connections",
   "7a08bf5ecf7df3eb": "リンク ピア 別のマシン VPS エージェント そこで作業 引き継ぎ ペアリングコード link machine",
-  "e20f0878193be8ee": "追加 ペアリング バックエンド ホスト コード SSH 構成 エージェント トンネル 保存済み KCode Connect add pair",
+  "2c844d38b498793f": "add pair backend host code ssh config agent tunnel saved kcode connect",
   "4bfcc5874edbfbc4": "負荷分散",
   "71d313d6073a3f20": "自動 マシン 環境 リソース CPU メモリ 容量 優先 重み 共有 プロジェクト automatic machine",
   "27c0cd860622936f": "プルリクエストの共有",
@@ -20092,7 +20327,7 @@
   "5d79960ab601b701": "ショートカットを選択",
   "2fbd421139ce3c29": "戻る",
   "c4828c33d09ed09c": "進む",
-  "18600b36873c0a35": "KCode ホーム",
+  "7fff18539f7371a1": "KCode home",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -20109,7 +20344,7 @@
   "559c03ba240f117f": "このコンピューターのサーバーはまだ接続されていません",
   "4f9941ad8ed5c541": "接続されたらもう一度お試しください。",
   "9a31dcf7a4717ebd": ["「", ["name"], "」を追加できませんでした"],
-  "b77bc7ec08065beb": "KCode はフォルダーのパスを読み取れませんでした。",
+  "a60a109abcf8edbd": "KCode could not read the folder's path.",
   "975137f883225ea8": "プロジェクトとして追加できるのはフォルダーのみです",
   "b1334089f58d4000": "スレッドにファイルをドロップすると添付できます。",
   "ba96aa0a018ba351": "フォルダーをドロップしてプロジェクトを追加",
@@ -20127,10 +20362,9 @@
   "20de429f218cecde": [["name"], " が過負荷です"],
   "cc68f10e6c5a1150": "システムがメモリを解放する間、エージェントが待たされ続けるため、応答しなくなる可能性があります。最も大きいエージェントを停止すると、他のエージェントが楽になります。",
   "86bfd4007360f1b2": "ディスクがいっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。",
-  "54088d2b7b56b87b": [
-    "KCode がデータとワークツリーを保存している場所の残りは ",
+  "fb4bc19521377815": [
     ["free"],
-    " です。いっぱいになるとエージェントは失敗します。不要になったワークツリーを削除してください。"
+    " left where KCode keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "ほとんどの時間、処理が空き CPU を待っているため、エージェントとビルドの動作が遅くなっています。",
   "a6932d527b6e3772": "ほとんどの時間、処理がディスクの読み書きを待っているため、エージェントの動作が遅くなっています。",
@@ -20398,7 +20632,7 @@
   "3d9a2f6b9c114039": "プロバイダー",
   "f4baf8deafbb227d": "スキップ",
   "f938bb483eb3d189": "最後に再起動",
-  "c7a96a282279387e": "そのマシンで KCode を更新してください",
+  "104112d1164ca648": "update KCode on that machine",
   "4a537961b4c9ed6d": "未接続",
   "b65827a0bb2842d9": "手動での更新が必要",
   "034c3b83bc55849a": [["channel"], " チャネル"],
@@ -20638,12 +20872,12 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": [["minutes"], " 分経っても復帰しません"],
   "2d7f09fb99b5c4a9": "更新は適用されませんでした",
-  "03deefc7f37055c1": [
-    "KCode はまだ ",
+  "4fc210d212a09247": [
+    "KCode is still on ",
     ["current"],
-    " です。更新ボタンからもう一度 ",
+    ". Install ",
     ["version"],
-    " をインストールしてください。"
+    " again from the update button."
   ],
   "9e415f0ae5ad30e1": "プロバイダーの更新が中断されました",
   "aed147971ae54e39": "コピーできませんでした",
@@ -20671,13 +20905,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], "、ステップ ", ["number"], "、", ["summary"]],
   "714f828e9d55616b": [["step"], "、ステップ ", ["number"]],
   "8d802467f2a7f93b": "エージェントの使用状況を表示しますか？",
-  "7722abfa18e471c0": "KCode はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
+  "63c45ee34d492915": "KCode reads these from each agent, system-wide. Pick which agents to allow.",
   "d0eb90f0a42166b7": "許可しない",
   "c23c1f8ee3808edb": "許可",
   "bdce0ad68690fdc1": "セッション履歴と、上限をアカウントに紐づけて Anthropic にリセットクレジットを問い合わせるためのサインイン情報を読み取ります。",
   "693a46777fff9c2c": "使用状況データベースと、OpenCode に Go の上限を問い合わせるための Go キーを読み取ります。",
   "53e3445f40979e50": "会話履歴を読み取ります。",
-  "c28218a21b0c1bc4": "KCode に設定した API キーを使って、Grok Build にアカウントの使用状況を問い合わせます。",
+  "b1ecd654cbaac327": "Asks Grok Build for your account's usage, using the API key you gave KCode.",
   "dd05e52097323d6a": "セッション履歴を読み取ります。",
   "7c9ec5cf59c9dbda": "ペース超過: 期間の経過より速く消費しています",
   "5c8b7faca2aff2b3": "期間に対して適正なペース",
@@ -21341,7 +21575,7 @@
   "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
   "4963c6955bddfb92": "スレッドを読み込んでいます…",
   "11dd359b78813cb2": "ワークフローのパンくずリスト",
-  "6dee991a67aeabcf": "環境",
+  "80a54bf6e1407ba8": "Environment",
   "1cc2901cea59419c": "ワークフローの表示方法",
   "5a91caa9e89d9378": "定義",
   "97c2f81dfd3f97c7": "ワークフローはオフです",
@@ -21520,204 +21754,5 @@
   "8a7fde7c3ead39fc": "レビューガイドの準備ができました",
   "6d7f7e9d1c304fbf": "レビューガイドの作成に失敗しました",
   "3c0251c48f1b09b1": "ガイドを開く",
-  "f105ebba00bd4f07": "レビューガイドを開始できませんでした",
-  "4674823505f89562": "エージェントは KCode を経由して HTTP MCP サーバーに接続します。KCode がサインインを行い、その情報をエージェントの設定に含めません。他の場所でサインインしたサーバーは、ここで改めてサインインします。開いているスレッドは、エージェントの再起動時に切り替わります。",
-  "889c35cc22f62748": "MCP ゲートウェイ",
-  "68cb5aca87d53d1d": "ベータ mcp サーバー ゲートウェイ サインイン oauth トークン claude codex コネクタ プロキシ",
-  "f0636125267e255b": ["サインアウトできませんでした: ", ["server"]],
-  "7f29049c25857579": ["サインアウトしました: ", ["server"]],
-  "3945df5ce3096fc9": ["サインアウト: ", ["server"]],
-  "d7bf7c4fdd617190": "MCP サーバーを確認しています…",
-  "0b5843cf39b250c2": "MCP サーバーを確認できませんでした",
-  "91024f68f8908901": "MCP サーバーはありません",
-  "ce3e67b64d87bb9c": "サインアウトしています…",
-  "17362e8085667426": "このマシンで動作し、エージェントが自分で起動します。",
-  "03e5beb5c9f04c32": "別のマシンへの暗号化されていない HTTP のため、KCode はサインイン情報を送りません。",
-  "473f599abfbde3ca": "サインイン済み。エージェントが使うには Labs → MCP ゲートウェイをオンにしてください。",
-  "541922f7002fad01": "ここでサインインするには Labs → MCP ゲートウェイをオンにしてください。",
-  "6d094f19f872ffda": "ツール",
-  "e9527838e38b52d1": "設定でオフになっています。KCode はサインインを保持しています。",
-  "3c68f10b11e4853c": "設定でオフになっています。",
-  "46d479d1b152442f": [["server"], " を保存しました"],
-  "d4a54e392cc7b9aa": [["server"], " を追加しました"],
-  "f59c4eab59b5c8dd": "MCP サーバーを追加",
-  "d3262164682ff1f5": [["server"], " を編集"],
-  "66436082d2f0231b": [["server"], " を KCode に追加"],
-  "8c7e8e15a62e2dea": "KCode の接続方法",
-  "a09e9567c6f08d66": ["KCode はこれらの設定を引き継ぎません: ", ["settings"], "。"],
-  "be21b2f58d2e4c60": "ヘッダー名",
-  "1894118c5ac15892": "変数名",
-  "e97d4e7821636f8b": "保存済み。入力すると置き換わります。",
-  "3bcdb4aa83c99ebf": "値",
-  "427ae6ae4b00ea39": ["ヘッダー ", ["name"], " の値"],
-  "9d81377ebcc1ad8c": [["name"], " の値"],
-  "305dbd9eab931373": "ヘッダーを削除",
-  "a8f1086a51ee475d": "変数を削除",
-  "6c0859dc1af3b156": "すべてのエージェントが KCode から利用します。エージェント自身の設定は変わりません。",
-  "c6441dec648218e1": "この環境のすべてのエージェントが利用します。",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "引数（1 行に 1 つ）",
-  "6447d18e36447191": "ヘッダー",
-  "9cdd790f59a62a8e": "環境変数",
-  "c9ecf66bcd100d79": "ヘッダーを追加",
-  "51084dc8b78ed141": [
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    " と書くと、ここに保存せずに環境の変数から値を読み取ります。"
-  ],
-  "27b44316eab62b46": "サーバーを追加",
-  "47ad995f980033f7": "KCode にはこの名前のサーバーがすでにあります。",
-  "d5ae1220fef464ca": "小文字、数字、- と _ を使い、先頭は文字にしてください。",
-  "b8f689eb90bde889": "サーバーを起動するコマンドを入力してください。",
-  "5997d8db800cf069": "サーバーの URL を入力してください。",
-  "eed34bc76fe74838": "http:// または https:// の URL を入力してください。",
-  "c2ac0eee8da337ef": "空白を含まない名前を付けてください。",
-  "25a4a012dd886310": "この名前は上ですでに使われています。",
-  "00d8e3b4b0df9b81": "値を入力するか、削除してください。",
-  "5528dc2da8d80128": "シークレット",
-  "66029954dc3532cb": "MCP サーバー",
-  "ed16b7112186fcee": "エージェントで見つかったサーバー",
-  "50c4ca8304c74866": [["server"], " を削除できませんでした"],
-  "e63d54d19bfab6c5": [["server"], " を削除しました"],
-  "4f9386d0bebc066a": [["server"], " のその他の操作"],
-  "68175de4e6df4d1d": [["server"], " を削除しますか？"],
-  "7146ffd6532f52e0": ["KCode に追加済み。", ["agents"], " から。"],
-  "2df577e0378886e8": ["KCode が対応していない SSE を使っています。", ["agents"], " から。"],
-  "79f1be4f3baf28e9": [["agents"], " から。"],
-  "cdbde8a55afbeccc": "ここで追加するか、下のエージェントが使っているサーバーから追加してください。",
-  "b8754f7527d78d38": "エージェントは KCode から利用できなくなり、KCode はサインアウトします。",
-  "e1c877654d08f0ac": "エージェントは KCode から利用できなくなります。",
-  "7d15dc75ec276b91": "エージェントの設定を読み込んでいます…",
-  "14f96c8b70800339": "エージェントの設定を読み込めませんでした",
-  "afa0931235ed3081": "MCP サーバーが見つかりません",
-  "4002187b09b9de57": "Claude、Codex、Grok Build、Kiro、Antigravity、fx のいずれの設定にもサーバーがありません。",
-  "11d647aba8edc375": "KCode に追加",
-  "d0a704131bf21945": "ツール tools mcp サーバー 追加 編集 削除 サインイン サインアウト oauth ゲートウェイ コネクタ トークン 取り消し",
-  "152ac21fae301582": "インポート 取り込み mcp サーバー claude codex grok cursor kiro antigravity 設定",
-  "ca1bdac0c5379462": [["server"], " を再確認"],
-  "3813b5c58b2276b0": "サインイン済み。すべてのエージェントが KCode 経由で利用します。",
-  "b693502ec1a40dde": "OAuth でサインインします。一度サインインすれば、すべてのエージェントが利用できます。",
-  "42c76af5160f47ba": "サインインの有無を確認するために接続できませんでした。",
-  "eda816c2b93ad4bc": "ここで設定したヘッダーを使います。すべてのエージェントが利用できます。",
-  "881e38e7ede78c94": "サインインは不要です。すべてのエージェントが利用できます。",
-  "29dd981bf838aad1": "クライアントにある場合のみ",
-  "43c1f0f9ff920a00": "クライアント ID",
-  "c684ff9c409fc8c0": "クライアントシークレット",
-  "2645be659a9140fb": "発行者（サーバー自身と異なる場合）",
-  "7cdd2d273988c65d": "トークンエンドポイント（発行者のアドレスと異なる場合）",
-  "7c9b0b2119661b39": "登録したクライアント ID を入力してください。",
-  "b9c4c7d3dfe7987e": "クライアント登録",
-  "8bc4b2121710b2ea": "クライアント登録",
-  "5f35cdb6701a255d": "自動",
-  "503855211a14e0ae": "手動",
-  "f119b08bc6441449": "Google など、KCode によるクライアント登録を許可しないサーバー向けに、サーバーで登録したクライアントを使います。",
-  "86e96d05466345ab": "サーバーが OAuth でサインインし、許可している場合、KCode が自動でクライアントを登録します。",
-  "ac0e43322ffe0fa7": "表示するサーバーの取得元",
-  "a50daba49bf3deeb": "エージェントが自身の設定から読み込むサーバーです。KCode に追加すると、KCode が保持する 1 回のサインインで、すべてのエージェントが利用できます。エージェント自身の設定は変わりません。",
-  "3a47c1420ef44a91": "すべてのエージェント",
-  "40444c5493b45927": "エージェントがこのサーバーを使うにはサインインが必要です。ブラウザでサインインを完了してください。",
-  "f52e87345a345e4a": [["server"], " は KCode でのサインインが必要です"],
-  "8c543c73a3b7c3f5": "MCP サーバーを削除",
-  "97c5edf5963a188d": "MCP サーバーを一覧表示",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["MCP サーバーを ", ["count"], " 回確認しました"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP サーバーを一覧表示しました",
-        "declined": "MCP サーバーの一覧表示は拒否されました",
-        "failed": "MCP サーバーを一覧表示できませんでした",
-        "inProgress": "MCP サーバーを一覧表示しています",
-        "other": "MCP サーバーを一覧表示しています",
-        "stopped": "MCP サーバーの一覧表示を中止しました"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["MCP サーバーを ", ["count"], " 件削除しました"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "MCP サーバーを設定",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP サーバーを設定しました",
-        "declined": "MCP サーバーの設定は拒否されました",
-        "failed": "MCP サーバーを設定できませんでした",
-        "inProgress": "MCP サーバーを設定しています",
-        "other": "MCP サーバーを設定しています",
-        "stopped": "MCP サーバーの設定を中止しました"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["MCP サーバーを ", ["count"], " 件設定しました"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP サーバーを削除しました",
-        "declined": "MCP サーバーの削除は拒否されました",
-        "failed": "MCP サーバーを削除できませんでした",
-        "inProgress": "MCP サーバーを削除しています",
-        "other": "MCP サーバーを削除しています",
-        "stopped": "MCP サーバーの削除を中止しました"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["MCP サーバー ", ["count"], " 件の設定を試みました"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["MCP サーバー ", ["count"], " 件の削除を試みました"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["MCP サーバーの確認を ", ["count"], " 回試みました"]
-      }
-    ]
-  ],
-  "4ffc7bec32e0b867": ["ナビゲーション項目: ", ["total"], " 個中 ", ["enabled"], " 個がオン"]
+  "f105ebba00bd4f07": "レビューガイドを開始できませんでした"
 }

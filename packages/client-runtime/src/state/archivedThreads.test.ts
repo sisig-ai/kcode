@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MAESTRO_PROJECT_ID,
   type OrchestrationV2ArchivedShellSnapshot,
   type ScopedThreadRef,
   ThreadId,
@@ -77,5 +78,41 @@ describe("archived delegated tasks follow their parent on another machine", () =
     const taskSnapshot = snapshots.find((entry) => entry.environmentId === taskEnvironmentId);
     expect(taskSnapshot?.snapshot.threads.length).toBe(tasks);
     registry.dispose();
+  });
+});
+
+describe("archived thread pages leave Maestro's chats out", () => {
+  const environmentId = EnvironmentId.make("env-archive");
+  const maestroThread = {
+    ...v2ThreadShell,
+    id: ThreadId.make("thread-maestro"),
+    projectId: MAESTRO_PROJECT_ID,
+  };
+  const ordinaryThread = { ...v2ThreadShell, id: ThreadId.make("thread-ordinary") };
+  const page: OrchestrationV2ArchivedShellSnapshot = {
+    schemaVersion: 1,
+    snapshotSequence: 1,
+    projects: [v2Project],
+    threads: [maestroThread, ordinaryThread],
+  };
+  const archivedThreadIds = (includeMaestroChats?: boolean) => {
+    const family = createArchivedThreadSnapshotsAtomFamily<Error>({
+      getSnapshotAtom: () => Atom.make(AsyncResult.success(page)),
+      hiddenThreadTagsAtom: () => Atom.make(null),
+      hiddenThreadKeysAtom: Atom.make((): ReadonlySet<string> => new Set()),
+      liveThreadRefsAtom: Atom.make((): ReadonlyArray<ScopedThreadRef> => []),
+      anyEnvironmentHidingAtom: Atom.make(false),
+      ...(includeMaestroChats === undefined ? {} : { includeMaestroChats }),
+      labelPrefix: "test:archived-maestro-chats",
+    });
+    const registry = AtomRegistry.make();
+    const { snapshots } = registry.get(family(makeArchivedThreadsEnvironmentKey([environmentId])));
+    registry.dispose();
+    return snapshots.flatMap((entry) => entry.snapshot.threads.map((thread) => thread.id));
+  };
+
+  it("drops them unless the caller asks for them", () => {
+    expect(archivedThreadIds()).toEqual([ordinaryThread.id]);
+    expect(archivedThreadIds(true)).toEqual([maestroThread.id, ordinaryThread.id]);
   });
 });

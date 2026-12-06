@@ -2,6 +2,7 @@ import {
   isRuntimeModeAbove,
   MAESTRO_AGENT_ROLE,
   MAESTRO_PROJECT_ID,
+  MAESTRO_RUNTIME_MODE,
   managedRuntimeModeCeilingMessage,
   ModelSelection,
   OrchestrationV2AppThread,
@@ -96,6 +97,8 @@ const refuseAboveCeiling = (
   managedPolicy: ServerSettings.ServerSettingsService["Service"]["managedPolicy"],
   thread: OrchestrationV2AppThread,
 ) => {
+  // Maestro has no mode choice and must run full access; adapters keep it chat-only.
+  if (thread.projectId === MAESTRO_PROJECT_ID) return Effect.void;
   const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
   return managedPolicy !== undefined &&
     maxRuntimeMode !== undefined &&
@@ -195,7 +198,7 @@ export const layerFromProjectStore: Layer.Layer<
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode:
             input.thread.projectId === MAESTRO_PROJECT_ID
-              ? "approval-required"
+              ? MAESTRO_RUNTIME_MODE
               : providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,

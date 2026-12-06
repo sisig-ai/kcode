@@ -28,6 +28,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const authorLabel = ctx.presentation === "panel" ? gt`Maestro` : "KCode";
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
@@ -42,7 +43,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-        <MessageAuthorHeading>KCode</MessageAuthorHeading>
+        <MessageAuthorHeading>{authorLabel}</MessageAuthorHeading>
         <div data-thread-find-text="true">
           <AssistantCitationSource
             messageId={row.message.id}
@@ -99,10 +100,12 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const authorLabel = ctx.presentation === "panel" ? gt`Maestro` : "KCode";
 
   return (
     <div className="min-w-0 px-1 py-0.5">
-      <MessageAuthorHeading>KCode</MessageAuthorHeading>
+      <MessageAuthorHeading>{authorLabel}</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource
         messageId={MessageId.make(row.id)}

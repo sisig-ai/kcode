@@ -6,12 +6,14 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../../../config.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const MAESTRO_READ_FILE_LIMIT_BYTES = 256 * 1024;
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
   ServerConfig.ServerConfig,
   FileSystem.FileSystem,
   Path.Path,
@@ -46,6 +48,6 @@ const MaestroReadFileTool = Tool.make("maestro_read_file", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
 
 export const MaestroReadFileToolkit = Toolkit.make(MaestroReadFileTool);

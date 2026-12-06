@@ -289,7 +289,7 @@ export function ScheduledTaskThreadScreen() {
   const m = useMessages();
   const navigation = useNavigation();
   const session = useAtomValue(scheduledTaskEditorAtom);
-  const shells = useAtomValue(environmentThreadShells.threadShellsAtom);
+  const shells = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const [query, setQuery] = useState("");
 
   const environmentId = session?.environmentId ?? null;

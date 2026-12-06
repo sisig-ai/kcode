@@ -1,6 +1,7 @@
 /**
- * Maestro dock state: geometry and the per-window selection persist; the thread
- * itself is durable server state, so the panel re-asks `ensureMaestro`.
+ * Maestro dock state: geometry, the per-window selection and the last open chat
+ * per environment persist; the thread itself is durable server state, so the
+ * panel falls back to `ensureMaestro` when that chat is gone.
  */
 import type { EnvironmentId, ScopedThreadRef } from "@kcode/contracts";
 import { create } from "zustand";
@@ -19,7 +20,7 @@ export interface MaestroStore {
   readonly dockState: MaestroDockState;
   /** Environment whose Maestro conversation the panel is talking to. */
   readonly activeEnvironmentId: EnvironmentId | null;
-  /** Session cache of `ensureMaestro` results, keyed by environment. */
+  /** The last open chat per environment, remembered across reloads. */
   readonly threadRefByEnvironment: Readonly<Record<string, ScopedThreadRef>>;
 
   readonly applyDockAction: (action: MaestroDockAction) => void;
@@ -67,7 +68,15 @@ export const useMaestroStore = create<MaestroStore>()(
       partialize: (state) => ({
         dockState: state.dockState,
         activeEnvironmentId: state.activeEnvironmentId,
+        threadRefByEnvironment: state.threadRefByEnvironment,
       }),
+      migrate: (persistedState, version) => {
+        const persisted = (persistedState ?? {}) as Partial<MaestroStore>;
+        return {
+          ...persisted,
+          threadRefByEnvironment: version >= 2 ? (persisted.threadRefByEnvironment ?? {}) : {},
+        } as MaestroStore;
+      },
     },
   ),
 );

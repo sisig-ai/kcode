@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@kcode/contracts";
+import { EnvironmentId, MAESTRO_PROJECT_ID, ProjectId } from "@kcode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../../config.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as MaestroReadFileHandlers from "./handlers.ts";
@@ -27,10 +28,25 @@ const scope = (capabilities: ReadonlySet<McpInvocationContext.McpCapability>) =>
     client: undefined,
   }) as const;
 
-const makeHarness = (capabilities: ReadonlySet<McpInvocationContext.McpCapability>) => {
+const makeHarness = (
+  capabilities: ReadonlySet<McpInvocationContext.McpCapability>,
+  projectId: ProjectId = MAESTRO_PROJECT_ID,
+) => {
   const dependencies = Layer.mergeAll(
     ServerConfig.layerTest(process.cwd(), { prefix: "kcode-maestro-read-file-test-" }),
     Layer.succeed(McpInvocationContext.McpInvocationContext, scope(capabilities)),
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: () =>
+        Effect.succeed({
+          id: "thread",
+          projectId,
+          title: "Maestro",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          archivedAt: null,
+          deletedAt: null,
+        } as never),
+    }),
   ).pipe(Layer.provideMerge(NodeServices.layer));
   const toolkit = MaestroReadFileToolkit.pipe(
     Effect.provide(
@@ -95,6 +111,19 @@ it.effect("requires the orchestration capability", () => {
 
     expect(yield* harness.call(path.join(config.stateDir, "anything"))).toMatchObject({
       code: "capability_denied",
+    });
+  }).pipe(Effect.provide(harness.dependencies));
+});
+
+it.effect("refuses to read for a thread outside the Maestro project", () => {
+  const harness = makeHarness(new Set(["orchestration"]), ProjectId.make("some-project"));
+  return Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+
+    expect(yield* harness.call(path.join(config.stateDir, "anything"))).toMatchObject({
+      code: "capability_denied",
+      message: "This tool is only available to Maestro, in the Maestro project.",
     });
   }).pipe(Effect.provide(harness.dependencies));
 });

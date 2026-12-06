@@ -86,4 +86,18 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("keeps Maestro under Codex's entry cap and leaves pull-request linking out", () => {
+    const maestro = buildRuntimeInstructions({
+      harness: "Codex",
+      agentRole: "maestro",
+      model: "gpt-5.4",
+      modelName: "GPT-5.4",
+      reasoningEffort: "high",
+      agentFeedback: "auto",
+    });
+    assert.isBelow(new TextEncoder().encode(maestro).length, 4000);
+    assert.include(maestro, "<maestro>");
+    assert.notInclude(maestro, "<pull_request_linking>");
+  });
 });

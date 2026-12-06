@@ -1813,7 +1813,16 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:maestro-toggle",
-    searchTerms: ["maestro", "orchestrator", "agent", "puck", "panel", "spawn"],
+    searchTerms: [
+      "maestro",
+      "orchestrator",
+      "agent",
+      "puck",
+      "panel",
+      "spawn",
+      "chat",
+      "conversation",
+    ],
     title: gt`Toggle Maestro`,
     icon: <BotIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "maestro.toggle",

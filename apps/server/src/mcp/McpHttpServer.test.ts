@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DeviceId,
   EnvironmentId,
+  MAESTRO_PROJECT_ID,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PreviewTabId,
@@ -1574,7 +1575,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
 );
 
 it.effect(
-  "lists watch tools only to threads that are not delegated children, and forge tools only where the project has a forge",
+  "lists watch tools only to threads that are not delegated children, forge tools only where the project has a forge, and Maestro tools only in its project",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1598,11 +1599,16 @@ it.effect(
           ["parentToken", scopeFor("parentToken", false)],
           ["childToken", scopeFor("childToken", true)],
           ["noForgeToken", scopeFor("noForgeToken", false)],
+          ["maestroToken", scopeFor("maestroToken", false)],
         ]);
         const serverLayer = McpHttpServer.layerMcpTransport(
-          McpHttpServer.layerPullRequestsToolkit,
+          Layer.mergeAll(
+            McpHttpServer.layerPullRequestsToolkit,
+            McpHttpServer.layerMaestroToolkits,
+          ),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "kcode-mcp-maestro-" })),
           Layer.provide(
             Layer.mock(McpSessionRegistry.McpSessionRegistry)({
               resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -1622,7 +1628,10 @@ it.effect(
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: (threadId) =>
                   Effect.succeed({
-                    projectId: ProjectId.make(threadId.replace("thread-", "project-")),
+                    projectId:
+                      threadId === ThreadId.make("thread-maestroToken")
+                        ? MAESTRO_PROJECT_ID
+                        : ProjectId.make(threadId.replace("thread-", "project-")),
                   } as never),
               }),
               NodeServices.layer,
@@ -1692,6 +1701,17 @@ it.effect(
         expect(
           noForgeTools.filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_")),
         ).toEqual([]);
+
+        const maestroTools = yield* listedTools("maestroToken");
+        expect(maestroTools).toEqual(
+          expect.arrayContaining([
+            "maestro_read_file",
+            "maestro_memory_read",
+            "maestro_memory_write",
+            "maestro_memory_forget",
+          ]),
+        );
+        expect(parentTools.filter((name) => name.startsWith("maestro_"))).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -1933,6 +1953,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ["deferringToken", scopeFor("deferringToken")],
         ["proxyToken", scopeFor("proxyToken")],
         ["otherToken", scopeFor("otherToken")],
+        ["maestroToken", { ...scopeFor("maestroToken"), maestro: true }],
       ]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -1968,6 +1989,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
+        tool("maestro_memory_read", "Reads what Maestro saved."),
+        tool("kcode_environment_links", "Lists machines the user linked."),
         oversizedTool,
         smallBudgetTool,
         disabledTool,
@@ -1984,6 +2007,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
+              maestro_memory_read: reads,
+              kcode_environment_links: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -2025,6 +2050,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ),
         Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "kcode-mcp-proxy-test-" })),
+        Layer.provide(
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThreadShell: (threadId) =>
+              Effect.succeed({
+                projectId:
+                  threadId === ThreadId.make("thread-maestroToken")
+                    ? MAESTRO_PROJECT_ID
+                    : ProjectId.make("project"),
+              } as never),
+          }),
+        ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (token) => Effect.succeed(scopes.get(token)),
@@ -2108,14 +2144,24 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const deferring = yield* session("deferringToken", "deferred");
       const proxying = yield* session("proxyToken", "deferred-proxy");
       const other = yield* session("otherToken");
+      const maestro = yield* session("maestroToken", "deferred");
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      // A Maestro chat gets its persona's everyday tools up front, not behind tool search.
+      expect(yield* maestro.listed).toEqual([
+        "delegate_task",
+        "kcode_environment_links",
+        "maestro_memory_read",
+        "tool_search",
+      ]);
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",
         "device_list",
         "device_open",
         "device_screenshot",
+        "kcode_environment_links",
+        "maestro_memory_read",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",
@@ -2148,7 +2194,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
 
       expect(
-        (yield* proxying.call("tool_search", { query: "remind me tomorrow" })).result
+        (yield* proxying.call("tool_search", { query: "reminder tomorrow" })).result
           ?.structuredContent,
       ).toEqual({
         tools: [
@@ -2218,6 +2264,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_list",
         "device_open",
         "device_screenshot",
+        "kcode_environment_links",
+        "maestro_memory_read",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",

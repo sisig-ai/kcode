@@ -65,7 +65,7 @@ const modelOptionsByInstance = new Map([
 >;
 
 describe("MaestroSpawnFields", () => {
-  it("defaults to the first project, Maestro-chosen model and supervised mode", () => {
+  it("defaults to the first project, my model choice and full access", () => {
     const state = initialMaestroSpawnFormState(projects);
     const markup = renderToStaticMarkup(
       <MaestroSpawnFields
@@ -78,10 +78,10 @@ describe("MaestroSpawnFields", () => {
     );
 
     expect(state.model).toBe(MAESTRO_SPAWN_AUTO_MODEL);
-    expect(state.runtimeMode).toBe("approval-required");
+    expect(state.runtimeMode).toBe("full-access");
     expect(markup).toContain("Flappy");
-    expect(markup).toContain("Maestro decides");
-    expect(markup).toContain("Supervised");
+    expect(markup).toContain("Let me choose");
+    expect(markup).toContain("Full access");
     expect(markup).toContain('placeholder="Fix the failing test in the sidebar suite"');
   });
 
@@ -106,7 +106,7 @@ describe("resolveMaestroSpawnMessage", () => {
       state: {
         projectId: "kcode",
         model: "claudeAgent|claude-opus-4-6",
-        runtimeMode: "approval-required",
+        runtimeMode: "full-access",
         prompt: "Split the sidebar into two panels.",
       },
       projects,
@@ -115,7 +115,7 @@ describe("resolveMaestroSpawnMessage", () => {
     });
 
     expect(message).toBe(
-      'Spawn a thread in the "KCode" project (kcode) using Claude Code / Opus 4.6 with runtime mode approval-required, then report its thread link.\n\nSplit the sidebar into two panels.',
+      'Spawn a thread in the "KCode" project (kcode) using Claude Code / Opus 4.6 with runtime mode full-access, then report its thread link.\n\nSplit the sidebar into two panels.',
     );
   });
 

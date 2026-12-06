@@ -811,11 +811,21 @@ export const CLAUDE_READ_ONLY_ALLOWED_TOOLS = ["Read", "Glob", "Grep"] as const;
 
 /** Maestro is chat-only; these are its provider's own tools, not KCode's MCP tools. */
 const CLAUDE_MAESTRO_DISALLOWED_TOOLS = [
+  "Agent",
   "Bash",
+  "BashOutput",
   "Edit",
-  "Write",
+  "EnterWorktree",
+  "KillBash",
+  "KillShell",
+  "Monitor",
+  "MultiEdit",
   "NotebookEdit",
-  "WebFetch",
+  "PowerShell",
+  "Task",
+  "TaskStop",
+  "Workflow",
+  "Write",
 ] as const;
 
 function claudeAgentSdkQueryToolsForSdk(

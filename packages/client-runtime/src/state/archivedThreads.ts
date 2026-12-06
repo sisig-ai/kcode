@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MAESTRO_PROJECT_ID,
   type OrchestrationV2ArchivedShellSnapshot,
   type ScopedThreadRef,
 } from "@kcode/contracts";
@@ -43,6 +44,13 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
   );
 }
 
+function withoutMaestroChats(
+  snapshot: OrchestrationV2ArchivedShellSnapshot,
+): OrchestrationV2ArchivedShellSnapshot {
+  const threads = snapshot.threads.filter((thread) => thread.projectId !== MAESTRO_PROJECT_ID);
+  return threads.length === snapshot.threads.length ? snapshot : { ...snapshot, threads };
+}
+
 export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
   readonly getSnapshotAtom: (
     environmentId: EnvironmentId,
@@ -56,8 +64,11 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
   readonly liveThreadRefsAtom: Atom.Atom<ReadonlyArray<ScopedThreadRef>>;
   /** Whether any connected environment hides tags, including ones outside this archive's scope. */
   readonly anyEnvironmentHidingAtom: Atom.Atom<boolean>;
+  /** Maestro's own chats stay in the page only for its panel; every other list leaves them out. */
+  readonly includeMaestroChats?: boolean;
   readonly labelPrefix: string;
 }) {
+  const includeMaestroChats = options.includeMaestroChats === true;
   return Atom.family((environmentKey: string) =>
     Atom.make((get): ArchivedThreadSnapshotsState => {
       const snapshots: ArchivedSnapshotEntry[] = [];
@@ -71,7 +82,10 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
 
         const snapshot = AsyncResult.getOrElse(result, () => null);
         if (snapshot !== null) {
-          snapshots.push({ environmentId, snapshot });
+          snapshots.push({
+            environmentId,
+            snapshot: includeMaestroChats ? snapshot : withoutMaestroChats(snapshot),
+          });
         }
         // A page that has not arrived still counts, so its tags apply to children elsewhere.
         environments.push({

@@ -2,20 +2,30 @@
  * Maestro panel logic: dock state, width clamp, finder rows and agent prompts,
  * all testable without a DOM.
  */
-import type {
-  EnvironmentId,
-  OrchestrationV2RunStatus,
-  ScopedThreadRef,
-  ThreadId,
+import {
+  MAESTRO_PROJECT_ID,
+  MAESTRO_THREAD_TITLE,
+  isListedThreadLineage,
+  type EnvironmentId,
+  type OrchestrationV2RunStatus,
+  type ScopedThreadRef,
+  type ThreadId,
 } from "@kcode/contracts";
-import { msg, type Msg } from "gt-react";
+import type { EnvironmentConnectionPhase } from "@kcode/client-runtime/connection";
+import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
+import {
+  resolveThreadListStatus,
+  type ThreadListStatusInput,
+} from "@kcode/client-runtime/state/thread-status";
+import { msg, part, plural } from "gt-react";
+import { m, type MessageResolver } from "~/i18n/messages";
 
 /** Three-state dock persisted per window. */
 const MAESTRO_DOCK_STATES = ["hidden", "collapsed", "expanded"] as const;
 export type MaestroDockState = (typeof MAESTRO_DOCK_STATES)[number];
 
 export const MAESTRO_DOCK_STORAGE_KEY = "kcode:maestro:state";
-export const MAESTRO_DOCK_STORAGE_VERSION = 1;
+export const MAESTRO_DOCK_STORAGE_VERSION = 2;
 export const MAESTRO_PANEL_WIDTH_STORAGE_KEY = "kcode:maestro:width";
 
 export const MAESTRO_PANEL_DEFAULT_WIDTH = 400;
@@ -61,6 +71,76 @@ export function resolveMaestroPanelMaximumWidth(viewportWidth: number): number {
   );
 }
 
+export interface MaestroEnsureRequest<T> {
+  readonly key: string;
+  readonly result: Promise<T>;
+  /** The panel consumed this answer; a later run for the key must not replay it. */
+  applied: boolean;
+}
+
+/**
+ * Development StrictMode mounts the panel effect twice and cancels the first run, so its ensure
+ * answer would be thrown away. The second run adopts the request already in flight for the same
+ * key; a new environment or a retry changes the key and starts its own.
+ */
+export function adoptMaestroEnsure<T>(
+  current: MaestroEnsureRequest<T> | null,
+  key: string,
+  start: () => Promise<T>,
+): MaestroEnsureRequest<T> {
+  return current !== null && current.key === key
+    ? current
+    : { key, result: start(), applied: false };
+}
+
+/** Where an ensure failed, tagged with the connection that carried it. */
+export interface MaestroEnsureFailure {
+  readonly environmentId: EnvironmentId;
+  readonly generation: number;
+}
+
+export interface MaestroEnsureDecisionInput {
+  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef | null;
+  readonly connectionPhase: EnvironmentConnectionPhase | undefined;
+  readonly connectionGeneration: number;
+  readonly failure: MaestroEnsureFailure | null;
+  /** Bumped by the manual "Try again" button; a changed attempt starts a fresh ensure. */
+  readonly attempt: number;
+}
+
+export type MaestroEnsureDecision =
+  | { readonly kind: "ready" }
+  | { readonly kind: "wait" }
+  | { readonly kind: "error" }
+  | { readonly kind: "ensure"; readonly key: string };
+
+/**
+ * A cold page load mounts the panel before its environment is connected, so the ensure has to
+ * wait for a live connection instead of failing on it. A failure is retried once when the
+ * environment comes back on a newer connection generation.
+ */
+export function resolveMaestroEnsureDecision(
+  input: MaestroEnsureDecisionInput,
+): MaestroEnsureDecision {
+  if (input.threadRef !== null) return { kind: "ready" };
+  const failedGeneration =
+    input.failure?.environmentId === input.environmentId ? input.failure.generation : null;
+  if (
+    failedGeneration !== null &&
+    input.connectionPhase === "connected" &&
+    input.connectionGeneration > failedGeneration
+  ) {
+    return {
+      kind: "ensure",
+      key: `${input.environmentId}:reconnect:${input.connectionGeneration}`,
+    };
+  }
+  if (failedGeneration !== null) return { kind: "error" };
+  if (input.connectionPhase !== "connected") return { kind: "wait" };
+  return { kind: "ensure", key: `${input.environmentId}:${input.attempt}` };
+}
+
 export function resolveInitialMaestroPanelWidth(
   storedWidth: number | null,
   viewportWidth: number,
@@ -83,15 +163,175 @@ export function shouldShowMaestroRunningBadge(input: {
   return input.maestroTurnState === "running" || input.projectRunningThreadCount > 0;
 }
 
-/** Suggestion chips on the empty conversation. Clicking one fills the composer. */
-export const MAESTRO_SUGGESTIONS: ReadonlyArray<{
-  readonly id: string;
-  readonly text: string | Msg;
-}> = [
-  { id: "plan-refactor", text: msg("Plan a refactor across threads") },
-  { id: "fix-test", text: msg("Spawn a thread to fix the failing test") },
-  { id: "status", text: msg("What are my threads doing?") },
-];
+export interface MaestroChatEntry {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly updatedAt: string | null;
+  readonly running: boolean;
+}
+
+export interface MaestroChatGroups {
+  readonly recent: ReadonlyArray<MaestroChatEntry>;
+  readonly inactive: ReadonlyArray<MaestroChatEntry>;
+}
+
+/** A chat unused for this long moves under the Inactive group. */
+export const MAESTRO_CHAT_INACTIVE_AFTER_MS = 72 * 60 * 60 * 1000;
+
+function maestroChatUpdatedAtMs(entry: MaestroChatEntry): number {
+  if (entry.updatedAt === null) return 0;
+  const parsed = Date.parse(entry.updatedAt);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function sortMaestroChatsNewestFirst(
+  chats: ReadonlyArray<MaestroChatEntry>,
+): ReadonlyArray<MaestroChatEntry> {
+  return [...chats].sort((left, right) => {
+    const delta = maestroChatUpdatedAtMs(right) - maestroChatUpdatedAtMs(left);
+    return delta === 0 ? left.threadId.localeCompare(right.threadId) : delta;
+  });
+}
+
+export function groupMaestroChats(input: {
+  readonly chats: ReadonlyArray<MaestroChatEntry>;
+  readonly nowMs: number;
+}): MaestroChatGroups {
+  const recent: MaestroChatEntry[] = [];
+  const inactive: MaestroChatEntry[] = [];
+  for (const chat of sortMaestroChatsNewestFirst(input.chats)) {
+    const idleForMs = input.nowMs - maestroChatUpdatedAtMs(chat);
+    if (chat.running || idleForMs < MAESTRO_CHAT_INACTIVE_AFTER_MS) {
+      recent.push(chat);
+    } else {
+      inactive.push(chat);
+    }
+  }
+  return { recent, inactive };
+}
+
+/** The newest chat left after one is archived, or null when the archive empties the list. */
+export function selectNextMaestroConversation(
+  chats: ReadonlyArray<MaestroChatEntry>,
+  archivedThreadId: ThreadId,
+): ThreadId | null {
+  return (
+    sortMaestroChatsNewestFirst(chats.filter((chat) => chat.threadId !== archivedThreadId))[0]
+      ?.threadId ?? null
+  );
+}
+
+export function maestroChatIsAvailable(
+  chats: ReadonlyArray<MaestroChatEntry>,
+  threadId: ThreadId,
+): boolean {
+  return chats.some((chat) => chat.threadId === threadId);
+}
+
+export function resolveMaestroChatTitle(
+  title: string | null,
+  resolve: MessageResolver = m,
+): string {
+  const trimmed = title?.trim() ?? "";
+  if (trimmed.length === 0 || trimmed === MAESTRO_THREAD_TITLE) return resolve(msg("New chat"));
+  return trimmed;
+}
+
+export type MaestroStatusThread = ThreadListStatusInput &
+  Pick<EnvironmentThreadShell, "id" | "projectId" | "archivedAt" | "lineage">;
+
+export interface MaestroThreadStatusSummary {
+  readonly running: number;
+  readonly waitingOnYou: number;
+}
+
+/** Running and attention counts across the user's listed threads, Maestro's own chats excluded. */
+export function summarizeMaestroThreads(
+  threads: ReadonlyArray<MaestroStatusThread>,
+): MaestroThreadStatusSummary {
+  let running = 0;
+  let waitingOnYou = 0;
+  for (const thread of threads) {
+    if (thread.projectId === MAESTRO_PROJECT_ID || thread.archivedAt !== null) continue;
+    if (!isListedThreadLineage(thread.lineage)) continue;
+    const status = resolveThreadListStatus(thread);
+    if (status === "approval" || status === "input" || status === "request") {
+      waitingOnYou += 1;
+    } else if (status === "working" || status === "preparing") {
+      running += 1;
+    }
+  }
+  return { running, waitingOnYou };
+}
+
+export function buildMaestroStatusSentence(
+  status: MaestroThreadStatusSummary,
+  resolve: MessageResolver = m,
+): string {
+  if (status.running === 0 && status.waitingOnYou === 0) {
+    return resolve(msg("All quiet. What should we start?"));
+  }
+  if (status.running > 0 && status.waitingOnYou > 0) {
+    return resolve(
+      msg`${plural(
+        { running: status.running },
+        {
+          one: part`${{ running: status.running }} thread running`,
+          other: part`${{ running: status.running }} threads running`,
+        },
+      )}, ${{ waitingOnYou: status.waitingOnYou }} waiting on you.`,
+    );
+  }
+  if (status.running > 0) {
+    return resolve(
+      msg`${plural(
+        { running: status.running },
+        {
+          one: part`${{ running: status.running }} thread running`,
+          other: part`${{ running: status.running }} threads running`,
+        },
+      )}.`,
+    );
+  }
+  return resolve(
+    msg`${plural(
+      { waitingOnYou: status.waitingOnYou },
+      {
+        one: part`${{ waitingOnYou: status.waitingOnYou }} thread waiting on you`,
+        other: part`${{ waitingOnYou: status.waitingOnYou }} threads waiting on you`,
+      },
+    )}.`,
+  );
+}
+
+export function maestroGreeting(now: Date | number, resolve: MessageResolver = m): string {
+  const hour = (typeof now === "number" ? new Date(now) : now).getHours();
+  if (hour < 12) return resolve(msg("Morning."));
+  if (hour < 18) return resolve(msg("Afternoon."));
+  return resolve(msg("Evening."));
+}
+
+export type MaestroSuggestionId = "needs-you" | "running" | "start";
+
+export interface MaestroSuggestion {
+  readonly id: MaestroSuggestionId;
+  readonly text: string;
+}
+
+/** Up to three chips, chosen from what the user's threads are doing. */
+export function buildMaestroSuggestions(
+  status: MaestroThreadStatusSummary,
+): ReadonlyArray<MaestroSuggestion> {
+  const suggestions: MaestroSuggestion[] = [];
+  if (status.waitingOnYou > 0) {
+    suggestions.push({ id: "needs-you", text: msg("What needs me right now?") });
+  }
+  if (status.running > 0) {
+    suggestions.push({ id: "running", text: msg("How are my running threads doing?") });
+  }
+  suggestions.push({ id: "start", text: msg("Start a thread to…") });
+  return suggestions;
+}
 
 /**
  * Maestro is agent-mediated: the spawn dialog does not call a thread-creation
@@ -218,11 +458,4 @@ export function buildMaestroThreadFinderRows(input: {
       return leftUpdated < rightUpdated ? 1 : -1;
     })
     .slice(0, limit);
-}
-
-/** Label helpers shared by the header, finder and spawn dialog. */
-export function maestroThreadLabel(title: string): string {
-  const trimmed = title.trim();
-  // oxlint-disable-next-line kcode/no-untranslated-copy -- brand name stays English
-  return trimmed.length > 0 ? trimmed : "Maestro";
 }

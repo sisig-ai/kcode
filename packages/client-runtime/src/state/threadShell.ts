@@ -797,6 +797,23 @@ export function createEnvironmentThreadShellAtoms(input: {
     return refs;
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
+  // Maestro's chats belong to its panel and sheet alone, so every list of the user's
+  // threads drops them here, once. Point reads, threadShellsAtom and by-project reads
+  // stay complete, so code that resolves one thread still finds a Maestro chat.
+  let previousListedThreadRefs: ReadonlyArray<ScopedThreadRef> = [];
+  const listedThreadRefsAtom = Atom.make((get) => {
+    const next = get(threadRefsAtom).filter(
+      (ref) =>
+        get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId)?.projectId !==
+        MAESTRO_PROJECT_ID,
+    );
+    if (threadRefsEqual(previousListedThreadRefs, next)) {
+      return previousListedThreadRefs;
+    }
+    previousListedThreadRefs = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-listed-thread-refs"));
+
   let previousThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const threadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
@@ -853,17 +870,17 @@ export function createEnvironmentThreadShellAtoms(input: {
     ),
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
-  /** threadShellsAtom without the threads the tag filter hides, for pickers and palettes. */
+  /** The user's threads minus those the tag filter hides, for pickers and palettes. */
   let previousVisibleThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const visibleThreadShellsAtom = Atom.make((get) => {
-    const threads = get(threadShellsAtom);
     const hidden = get(hiddenThreadKeysAtom);
-    const next = threads.filter(
-      (thread) =>
-        thread.projectId !== MAESTRO_PROJECT_ID &&
-        (hidden.size === 0 ||
-          !hidden.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))),
-    );
+    const next: EnvironmentThreadShell[] = [];
+    for (const ref of get(listedThreadRefsAtom)) {
+      const key = threadKey(ref);
+      if (hidden.has(key)) continue;
+      const shell = get(threadShellAtomFamily(key));
+      if (shell !== null) next.push(shell);
+    }
     if (arrayElementsEqual(previousVisibleThreadShells, next)) return previousVisibleThreadShells;
     previousVisibleThreadShells = next;
     return next;
@@ -875,7 +892,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   const quietThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
     const hidden = get(hiddenThreadKeysAtom);
-    for (const ref of get(threadRefsAtom)) {
+    for (const ref of get(listedThreadRefsAtom)) {
       if (hidden.has(threadKey(ref))) continue;
       const shell = get(quietThreadShellAtomFamily(threadKey(ref)));
       if (shell !== null) next.push(shell);
@@ -922,19 +939,25 @@ export function createEnvironmentThreadShellAtoms(input: {
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
     const remote = get(remoteWorkAtom);
-    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
-      const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
-      const connectionPhase = get(input.connectionPhaseAtom(environmentId));
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
-        if (
-          thread.archivedAt !== null ||
-          isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
-          (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id })))
-        ) {
-          continue;
-        }
-        next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+    for (const ref of get(listedThreadRefsAtom)) {
+      const thread = get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId);
+      if (
+        thread === undefined ||
+        thread.archivedAt !== null ||
+        isShownUnderParent(ref, thread.lineage, underParent) ||
+        (hidden.size > 0 && hidden.has(threadKey(ref)))
+      ) {
+        continue;
       }
+      next.push(
+        scopedThread(
+          ref.environmentId,
+          thread,
+          get(pendingSubagentRequestsAtom(ref.environmentId)),
+          get(input.connectionPhaseAtom(ref.environmentId)),
+          remote,
+        ),
+      );
     }
     const movedCopies = movedThreadCopyKeys(next);
     if (movedCopies.size > 0) {

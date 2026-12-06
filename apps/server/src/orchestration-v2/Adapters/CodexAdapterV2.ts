@@ -916,6 +916,15 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+// Maestro is chat-only at the OS boundary: read-only, and no approval policy can card it.
+const CODEX_MAESTRO_TURN_DEFAULTS: ReturnType<typeof codexRuntimeModeTurnDefaults> = {
+  approvalPolicy: "never",
+  approvalsReviewer: "user",
+  sandboxPolicy: {
+    type: "readOnly",
+  },
+};
+
 const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2TurnStartParams__CyberAccessProgram);
 
 function codexCyberAccess(
@@ -961,11 +970,11 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
   }) {
-    // Maestro is chat-only at the OS boundary: never write, whatever the thread's stored mode.
+    // Maestro is chat-only at the OS boundary: never write and never card, whatever the thread's mode.
     const isMaestro = input.runtimePolicy.agentRole === "maestro";
-    const runtimeModeDefaults = codexRuntimeModeTurnDefaults(
-      isMaestro ? "approval-required" : input.runtimePolicy.runtimeMode,
-    );
+    const runtimeModeDefaults = isMaestro
+      ? CODEX_MAESTRO_TURN_DEFAULTS
+      : codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
     const approvalPolicy = isMaestro
       ? runtimeModeDefaults.approvalPolicy
       : input.runtimePolicy.approvalPolicy === undefined

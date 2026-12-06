@@ -1,0 +1,66 @@
+import { MAESTRO_PROJECT_ID, OrchestratorMcpFailure } from "@kcode/contracts";
+import * as Effect from "effect/Effect";
+
+import {
+  MaestroMemory,
+  type MaestroMemoryInputError,
+  type MaestroMemoryStoreError,
+} from "../../../maestro/MaestroMemory.ts";
+import * as ThreadAccess from "../../threadAccess.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import {
+  MaestroMemoryToolkit,
+  type MaestroMemoryForgetInput,
+  type MaestroMemoryReadInput,
+  type MaestroMemoryWriteInput,
+} from "./tools.ts";
+
+// Memory is Maestro's alone: its tools are useless, and confusing, in a normal project thread.
+const maestroThreadOnly = Effect.fnUntraced(function* () {
+  const caller = yield* ThreadAccess.readCaller();
+  if (caller.caller?.projectId !== MAESTRO_PROJECT_ID) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "This tool is only available to Maestro, in the Maestro project.",
+    });
+  }
+});
+
+const memoryFailure = (error: MaestroMemoryInputError | MaestroMemoryStoreError) =>
+  new OrchestratorMcpFailure({
+    code: error._tag === "MaestroMemoryInputError" ? "invalid_request" : "orchestration_error",
+    message: error.message,
+  });
+
+export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
+  maestro_memory_read: McpToolAccess.readsAsCaller((input: MaestroMemoryReadInput) =>
+    Effect.gen(function* () {
+      yield* maestroThreadOnly();
+      const memory = yield* MaestroMemory;
+      const entries = yield* memory
+        .read(input.query === undefined ? {} : { query: input.query })
+        .pipe(Effect.mapError(memoryFailure));
+      return { entries: [...entries], total: entries.length };
+    }),
+  ),
+  maestro_memory_write: McpToolAccess.actsAsCaller((input: MaestroMemoryWriteInput) =>
+    Effect.gen(function* () {
+      yield* maestroThreadOnly();
+      const memory = yield* MaestroMemory;
+      return yield* memory
+        .write({
+          key: input.key,
+          text: input.text,
+          ...(input.kind === undefined ? {} : { kind: input.kind }),
+        })
+        .pipe(Effect.mapError(memoryFailure));
+    }),
+  ),
+  maestro_memory_forget: McpToolAccess.actsAsCaller((input: MaestroMemoryForgetInput) =>
+    Effect.gen(function* () {
+      yield* maestroThreadOnly();
+      const memory = yield* MaestroMemory;
+      return yield* memory.forget({ key: input.key }).pipe(Effect.mapError(memoryFailure));
+    }),
+  ),
+});

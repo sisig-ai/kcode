@@ -16,10 +16,10 @@ export const MAESTRO_THREAD_TITLE = "Maestro";
 export const MAESTRO_WORKSPACE_DIRNAME = "maestro";
 
 /**
- * Runtime mode for Maestro conversations. `approval-required` keeps file edits
- * behind an approval card: Maestro orchestrates, it never edits.
+ * Runtime mode for Maestro conversations. `full-access` keeps Maestro's own MCP calls from
+ * asking for approval; the chat-only guarantee comes from each adapter's tool restrictions.
  */
-export const MAESTRO_RUNTIME_MODE = "approval-required" as const;
+export const MAESTRO_RUNTIME_MODE = "full-access" as const;
 
 /** Marks a thread's provider session as the orchestrator for adapters. */
 export const MAESTRO_AGENT_ROLE = "maestro" as const;

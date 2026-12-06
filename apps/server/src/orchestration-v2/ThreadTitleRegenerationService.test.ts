@@ -4,6 +4,8 @@ import {
   CommandId,
   type ChatAttachment,
   EventId,
+  MAESTRO_PROJECT_ID,
+  MAESTRO_THREAD_TITLE,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -75,9 +77,9 @@ function makeHarness(
   const layerProjectedProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
     get: (requestedProjectId) =>
       Effect.succeed(
-        requestedProjectId === projectId
+        requestedProjectId === projectId || requestedProjectId === MAESTRO_PROJECT_ID
           ? Option.some({
-              projectId,
+              projectId: requestedProjectId,
               title: "Project",
               workspaceRoot: "/repo",
               defaultModelSelection: modelSelection,
@@ -400,6 +402,55 @@ describe("ThreadTitleRegenerationService", () => {
             key,
           );
         }
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("titles a Maestro chat from its first message", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("thread:title:maestro");
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("command:title:maestro:create"),
+          threadId,
+          projectId: MAESTRO_PROJECT_ID,
+          title: MAESTRO_THREAD_TITLE,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+        });
+        const requestId = CommandId.make("command:title:maestro:message");
+        const seed = "Summarize today's pull requests";
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: requestId,
+          threadId,
+          messageId: MessageId.make("command:title:maestro:message:message"),
+          text: seed,
+          titleSeed: seed,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+
+        const settled = yield* threads.getThreadProjection(threadId);
+        assert.equal(settled.thread.title, seed);
+        assert.equal(
+          (yield* outbox.listByCommandId(requestId)).some(
+            (effect) => effect.request.type === "thread-title.generate",
+          ),
+          true,
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   );

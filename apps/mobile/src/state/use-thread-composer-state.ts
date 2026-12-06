@@ -227,16 +227,20 @@ export function useThreadDraftForThread(input: {
 
 export interface ThreadComposerStateInput {
   readonly workspaceMissing?: boolean;
+  /** Sends always use this mode instead of the draft's or thread's; Maestro never asks for access. */
+  readonly forcedRuntimeMode?: RuntimeMode;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
-  readonly startSideChat: (
+  readonly startSideChat?: (
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ) => Promise<boolean>;
 }
 
+const noSideChat = async () => false;
+
 const NO_SIDE_CHAT: ThreadComposerStateInput = {
-  startSideChat: async () => false,
+  startSideChat: noSideChat,
 };
 
 export function useThreadComposerState(input: ThreadComposerStateInput) {
@@ -261,6 +265,7 @@ function useThreadComposerStateForSelection(
   selection: ThreadSelectionState,
   input: ThreadComposerStateInput,
 ) {
+  const startSideChat = input.startSideChat ?? noSideChat;
   const {
     selectedThread: selectedThreadShell,
     selectedThreadCreation,
@@ -390,7 +395,11 @@ function useThreadComposerStateForSelection(
       : modelSelection,
     serverConfig?.providers ?? [],
   );
-  const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
+  const runtimeMode =
+    input.forcedRuntimeMode ??
+    threadDraftSettings.runtimeMode ??
+    selectedThread?.runtimeMode ??
+    null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
@@ -764,7 +773,7 @@ function useThreadComposerStateForSelection(
             }),
           );
           if (prepared.status !== "ready") return false;
-          return input.startSideChat(
+          return startSideChat(
             { environmentId: thread.environmentId, threadId: thread.id },
             {
               ...serializeComposerMessageForServer(
@@ -778,7 +787,7 @@ function useThreadComposerStateForSelection(
               titleSeed: deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
             },
             {
-              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+              runtimeMode: input.forcedRuntimeMode ?? draft.runtimeMode ?? thread.runtimeMode,
               modelSelection,
             },
           );
@@ -940,7 +949,7 @@ function useThreadComposerStateForSelection(
       attachments,
       context: draft.context,
       modelSelection,
-      runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+      runtimeMode: input.forcedRuntimeMode ?? draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
@@ -1043,7 +1052,7 @@ function useThreadComposerStateForSelection(
       restoreToDraft: false,
       attachments: [],
       modelSelection,
-      runtimeMode: thread.runtimeMode,
+      runtimeMode: input.forcedRuntimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
     });

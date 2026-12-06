@@ -5,7 +5,11 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@kcode/provider-core/server/runtimeInstructions";
+import { KCODE_ORCHESTRATION_INSTRUCTIONS } from "@kcode/provider-core/server/orchestrationInstructions";
+import {
+  MAESTRO_SYSTEM_PROMPT,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@kcode/provider-core/server/runtimeInstructions";
 
 import {
   PI_KCODE_MCP_EXTENSION_SOURCE,
@@ -56,7 +60,7 @@ async function loadHooks(
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await NodeVM.runInNewContext(`${source}\nkcodeMcpExtension(pi)`, {
     process: {
       env: toolPolicy ? { KCODE_PI_RUNTIME_MODE: toolPolicy.mode } : {},
       argv,
@@ -96,7 +100,31 @@ describe("Pi orchestration prompt section", () => {
       assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
       assert.include(result!.systemPrompt, "orchestrator_capabilities");
       assert.include(result!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
+      assert.equal(
+        result!.systemPrompt,
+        `${event.systemPrompt}\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
+      );
     }
+  });
+
+  it("uses the Maestro persona instead of the pull-request block", async () => {
+    const bridge = await loadMcpBridge({ agentRole: "maestro" });
+    const hook = bridge.handlers.get("before_agent_start")!;
+    const appended = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+    assert.equal(
+      appended!.systemPrompt,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${MAESTRO_SYSTEM_PROMPT}`,
+    );
+    assert.notInclude(appended!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
+
+    const sections: Record<string, string> = {};
+    const sectioned = await hook(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isUndefined(sectioned);
+    assert.include(sections.kcode_code_orchestration!, MAESTRO_SYSTEM_PROMPT);
+    assert.notInclude(sections.kcode_code_orchestration!, PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
 
   it("sets the guidance section on Pi builds with prompt sections", async () => {
@@ -449,6 +477,30 @@ describe("Pi MCP tool schemas", () => {
 });
 
 describe("Pi tool discovery permissions", () => {
+  it("blocks shell and file-mutating tools for Maestro even in full access", async () => {
+    const bridge = await loadMcpBridge({ runtimeMode: "full-access", agentRole: "maestro" });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { ui: { confirm: (title: string) => Promise<boolean> } },
+    ) => Promise<{ block: true; reason: string } | undefined>;
+    const ctx = {
+      ui: {
+        confirm: async () => {
+          throw new Error("Maestro tool calls must not ask for approval.");
+        },
+      },
+    };
+    for (const toolName of ["bash", "powershell", "edit", "write", "subagent"]) {
+      const result = await hook({ toolName, input: {} }, ctx);
+      assert.equal(result?.block, true);
+      assert.include(result!.reason, "Maestro has no shell");
+    }
+    assert.isUndefined(await hook({ toolName: "read", input: {} }, ctx));
+    assert.isUndefined(
+      await hook({ toolName: "mcp__kcode__orchestrator_capabilities", input: {} }, ctx),
+    );
+  });
+
   it("auto-accepts only built-in edits with a verified workspace destination", async () => {
     const cwd = NodePath.resolve("fixture-workspace");
     const existing = NodePath.join(cwd, "existing file.ts");
@@ -572,7 +624,7 @@ describe("Pi tool discovery permissions", () => {
         "async function",
       ),
     );
-    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    await NodeVM.runInNewContext(`${source}\nkcodeMcpExtension(pi)`, {
       process: { env: { KCODE_PI_RUNTIME_MODE: "approval-required" } },
       pi: {
         on: (name: string, handler: ToolCallHook) => {
@@ -648,7 +700,7 @@ async function loadRequestHook() {
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await NodeVM.runInNewContext(`${source}\nkcodeMcpExtension(pi)`, {
     process: { env: {} },
     pi: {
       on: (name: string, handler: RequestHook) => handlers.set(name, handler),

@@ -1,8 +1,13 @@
-import { T, useMessages } from "gt-react";
-import { memo } from "react";
+import { useMessages } from "gt-react";
+import { memo, useState } from "react";
 
 import { MaestroMonogram } from "./MaestroMonogram";
-import { MAESTRO_SUGGESTIONS } from "./maestro.logic";
+import {
+  buildMaestroStatusSentence,
+  buildMaestroSuggestions,
+  maestroGreeting,
+  type MaestroThreadStatusSummary,
+} from "./maestro.logic";
 
 /**
  * First-run surface for a fresh Maestro conversation. It floats over the empty
@@ -10,13 +15,18 @@ import { MAESTRO_SUGGESTIONS } from "./maestro.logic";
  * always is and a chip only has to write into it.
  */
 export const MaestroEmptyState = memo(function MaestroEmptyState({
+  status,
   onPickSuggestion,
   disabled = false,
 }: {
+  readonly status: MaestroThreadStatusSummary;
   readonly onPickSuggestion: (text: string) => void;
   readonly disabled?: boolean;
 }) {
   const messages = useMessages();
+  const [nowMs] = useState(() => Date.now());
+  const suggestions = buildMaestroSuggestions(status);
+
   return (
     <div
       className="pointer-events-none absolute inset-x-0 top-0 bottom-32 z-10 flex flex-col items-center justify-center gap-3 px-4"
@@ -24,15 +34,15 @@ export const MaestroEmptyState = memo(function MaestroEmptyState({
     >
       <MaestroMonogram className="size-10 rounded-md" />
       <div className="space-y-1 text-center">
-        <h2 className="font-semibold text-sm text-foreground">
-          <T>Maestro</T>
+        <h2 className="font-semibold text-base text-foreground">
+          {maestroGreeting(nowMs, messages)}
         </h2>
         <p className="text-muted-foreground text-xs">
-          <T>Plans, spawns and steers threads. It reads your work; it never edits files itself.</T>
+          {buildMaestroStatusSentence(status, messages)}
         </p>
       </div>
       <ul className="pointer-events-auto flex w-full max-w-72 flex-col gap-1.5">
-        {MAESTRO_SUGGESTIONS.map((suggestion) => (
+        {suggestions.map((suggestion) => (
           <li key={suggestion.id}>
             <button
               type="button"

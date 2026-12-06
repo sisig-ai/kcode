@@ -238,6 +238,8 @@ export interface MessagesTimelineHistoryControls {
 }
 
 interface MessagesTimelineProps {
+  /** "panel" is Maestro's narrow assistant view: tighter rhythm, compact bubbles. */
+  presentation?: "page" | "panel";
   pendingApprovals?: ReadonlyArray<PendingApproval>;
   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
@@ -371,6 +373,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 }
 
 const ConversationTimeline = memo(function ConversationTimeline({
+  presentation = "page",
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
@@ -453,6 +456,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const gt = useGT();
+  const isPanelPresentation = presentation === "panel";
+  // Maestro's popover supplies its own greeting over the chat, so the page placeholder would collide.
+  const suppressEmptyPlaceholder = hideEmptyPlaceholder || isPanelPresentation;
   const canvas = use(ChatCanvasTimelineContext);
   const previewEndInset = canvas?.previewEndInset;
   const contentInsetEndAdjustment =
@@ -587,7 +593,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       previousRunId !== undefined
     ) {
       if (latestRun.runId === previousRunId) {
-        if (observedLatestRun.status === "running" && latestRun.status === "interrupted") {
+        if (
+          !isPanelPresentation &&
+          observedLatestRun.status === "running" &&
+          latestRun.status === "interrupted"
+        ) {
           setExpandedRunIds((existing) => new Set(existing).add(latestRun.runId));
         }
       } else {
@@ -1092,6 +1102,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .map((approval) => [approval.requestId, approval]),
   );
   const sharedState: TimelineRowSharedState = {
+    presentation,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,
@@ -1416,7 +1427,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <div
           className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
-          style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
+          style={{ paddingBottom: suppressEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
           {footerStatus === null ? null : (
             <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-0">
@@ -1424,7 +1435,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               {footerStatus}
             </div>
           )}
-          {hideEmptyPlaceholder ? null : (
+          {suppressEmptyPlaceholder ? null : (
             <p className="text-sm text-muted-foreground">
               <T>Send a message to start the conversation.</T>
             </p>
@@ -1497,6 +1508,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               showsHorizontalScrollIndicator={false}
               className={cn(
                 "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
+                isPanelPresentation && "px-2",
                 topFadeEnabled && "topbar-scroll-fade",
               )}
               ListHeaderComponent={listHeader}
@@ -1668,6 +1680,8 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const ctx = use(TimelineRowCtx);
+  const isPanelPresentation = ctx.presentation === "panel";
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1698,8 +1712,12 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "sent-message" ||
                   row.kind === "mcp-app" ||
                   row.kind === "viewed-images"
-                ? "pb-2"
-                : "pb-4",
+                ? isPanelPresentation
+                  ? "pb-1.5"
+                  : "pb-2"
+                : isPanelPresentation
+                  ? "pb-2.5"
+                  : "pb-4",
         (row.kind === "message" && row.message.role === "assistant") ||
           row.kind === "assistant-meta"
           ? "group/assistant"

@@ -1,4 +1,4 @@
-import { trimUnescapedCliArgEdges } from "@kcode/contracts";
+import { trimUnescapedCliArgEdges, type AgentRole } from "@kcode/contracts";
 import { tokenizeCliArgs } from "@kcode/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,6 +9,7 @@ import {
   PI_KCODE_MCP_EXTENSION_SOURCE,
   KCODE_MCP_BEARER_ENV,
   KCODE_MCP_URL_ENV,
+  KCODE_PI_AGENT_ROLE_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
   KCODE_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -263,6 +264,7 @@ export function buildPiRpcLaunch(input: {
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  readonly agentRole?: AgentRole | undefined;
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -301,6 +303,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[KCODE_MCP_URL_ENV];
   delete environment[KCODE_MCP_BEARER_ENV];
   delete environment[KCODE_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[KCODE_PI_AGENT_ROLE_ENV];
 
   return {
     args,
@@ -308,6 +311,9 @@ export function buildPiRpcLaunch(input: {
       ...environment,
       ...(hasKCodeExtension && input.extensionPath !== undefined
         ? { [KCODE_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
+        : {}),
+      ...(hasKCodeExtension && input.agentRole !== undefined
+        ? { [KCODE_PI_AGENT_ROLE_ENV]: input.agentRole }
         : {}),
       ...(hasKCodeExtension && input.runtimeMode !== undefined
         ? {

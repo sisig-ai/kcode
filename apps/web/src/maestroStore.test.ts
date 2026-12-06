@@ -1,7 +1,10 @@
 import type { EnvironmentId, ThreadId } from "@kcode/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { MAESTRO_DOCK_STORAGE_KEY } from "./components/maestro/maestro.logic";
+import {
+  MAESTRO_DOCK_STORAGE_KEY,
+  MAESTRO_DOCK_STORAGE_VERSION,
+} from "./components/maestro/maestro.logic";
 
 function createLocalStorageStub(): Storage {
   const store = new Map<string, string>();
@@ -78,17 +81,40 @@ describe("maestro dock store", () => {
     expect(second.useMaestroStore.getState().activeEnvironmentId).toBe(env);
   });
 
-  it("keeps the ensureMaestro cache in memory only", async () => {
+  it("remembers the last open chat per environment across reloads", async () => {
     const localStorage = stubBrowserStorage();
-    const { useMaestroStore } = await import("./maestroStore");
+    const first = await import("./maestroStore");
     const ref = { environmentId: env, threadId: "thread-maestro" as ThreadId };
 
-    useMaestroStore.getState().setThreadRef(ref);
-    expect(useMaestroStore.getState().threadRefByEnvironment[env]).toEqual(ref);
-    expect(localStorage.getItem(MAESTRO_DOCK_STORAGE_KEY) ?? "").not.toContain("thread-maestro");
+    first.useMaestroStore.getState().setThreadRef(ref);
+    expect(first.useMaestroStore.getState().threadRefByEnvironment[env]).toEqual(ref);
 
-    useMaestroStore.getState().clearThreadRef(env);
-    expect(useMaestroStore.getState().threadRefByEnvironment[env]).toBeUndefined();
+    const persisted = JSON.parse(localStorage.getItem(MAESTRO_DOCK_STORAGE_KEY) ?? "{}");
+    expect(persisted.version).toBe(MAESTRO_DOCK_STORAGE_VERSION);
+    expect(persisted.state.threadRefByEnvironment[env]).toEqual(ref);
+
+    vi.resetModules();
+    const second = await import("./maestroStore");
+    expect(second.useMaestroStore.getState().threadRefByEnvironment[env]).toEqual(ref);
+
+    second.useMaestroStore.getState().clearThreadRef(env);
+    expect(second.useMaestroStore.getState().threadRefByEnvironment[env]).toBeUndefined();
+  });
+
+  it("migrates a stored v1 dock state without a chat cache", async () => {
+    const localStorage = stubBrowserStorage();
+    localStorage.setItem(
+      MAESTRO_DOCK_STORAGE_KEY,
+      JSON.stringify({
+        state: { dockState: "expanded", activeEnvironmentId: env },
+        version: 1,
+      }),
+    );
+    const { useMaestroStore } = await import("./maestroStore");
+
+    expect(useMaestroStore.getState().dockState).toBe("expanded");
+    expect(useMaestroStore.getState().activeEnvironmentId).toBe(env);
+    expect(useMaestroStore.getState().threadRefByEnvironment).toEqual({});
   });
 
   it("exposes imperative toggles for the keybinding and command palette", async () => {

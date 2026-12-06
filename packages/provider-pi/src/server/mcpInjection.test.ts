@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@kcode/contracts";
 import {
   KCODE_MCP_BEARER_ENV,
   KCODE_MCP_URL_ENV,
+  KCODE_PI_AGENT_ROLE_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
   KCODE_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -96,6 +97,23 @@ describe("pi KCode MCP injection", () => {
     assert.equal(
       permissionOnly.env[KCODE_PI_MCP_EXTENSION_PATH_ENV],
       "/tmp/cache/pi-kcode-mcp-extension.ts",
+    );
+  });
+
+  it("passes the agent role to the extension and never inherits one", () => {
+    const extensionPath = "/tmp/cache/pi-kcode-mcp-extension.ts";
+    const launch = (environment: NodeJS.ProcessEnv, role: "maestro" | undefined) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment,
+        mcpSession: undefined,
+        extensionPath,
+        ...(role === undefined ? {} : { agentRole: role }),
+      });
+    assert.equal(launch({}, "maestro").env[KCODE_PI_AGENT_ROLE_ENV], "maestro");
+    assert.isUndefined(launch({}, undefined).env[KCODE_PI_AGENT_ROLE_ENV]);
+    assert.isUndefined(
+      launch({ [KCODE_PI_AGENT_ROLE_ENV]: "maestro" }, undefined).env[KCODE_PI_AGENT_ROLE_ENV],
     );
   });
 

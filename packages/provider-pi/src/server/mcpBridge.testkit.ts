@@ -62,6 +62,7 @@ export async function loadMcpBridge(
     readonly activatesOnRegistration?: boolean;
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
+    readonly agentRole?: string;
     readonly inputSchema?: Record<string, unknown>;
   } = {},
 ) {
@@ -100,13 +101,14 @@ export async function loadMcpBridge(
       "async function",
     ),
   );
-  await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+  await NodeVM.runInNewContext(`${source}\nkcodeMcpExtension(pi)`, {
     process: {
       env: {
         KCODE_MCP_URL: "http://fixture.invalid/mcp",
         KCODE_MCP_BEARER_TOKEN: "fixture-token",
         KCODE_PI_MCP_EXTENSION_PATH: "/fixture/pi-kcode-extension.ts",
         KCODE_PI_RUNTIME_MODE: options.runtimeMode,
+        KCODE_PI_AGENT_ROLE: options.agentRole,
       },
     },
     AbortSignal,

@@ -1,22 +1,41 @@
-import type { EnvironmentId, ThreadId } from "@kcode/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import {
+  MAESTRO_PROJECT_ID,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@kcode/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  MAESTRO_CHAT_INACTIVE_AFTER_MS,
   MAESTRO_PANEL_DEFAULT_WIDTH,
   MAESTRO_PANEL_MAX_WIDTH,
   MAESTRO_PANEL_MIN_WIDTH,
+  adoptMaestroEnsure,
+  buildMaestroStatusSentence,
+  buildMaestroSuggestions,
   buildMaestroThreadFinderRows,
   composeMaestroSpawnMessage,
   composeMaestroSteerMessage,
+  groupMaestroChats,
+  maestroChatIsAvailable,
+  maestroGreeting,
   readMaestroDockState,
   resolveInitialMaestroPanelWidth,
+  resolveMaestroChatTitle,
   resolveMaestroDockState,
+  resolveMaestroEnsureDecision,
   resolveMaestroPanelMaximumWidth,
+  selectNextMaestroConversation,
   shouldShowMaestroRunningBadge,
+  summarizeMaestroThreads,
+  type MaestroChatEntry,
+  type MaestroStatusThread,
 } from "./maestro.logic";
 
 const env = "env-local" as EnvironmentId;
 const thread = (id: string) => id as ThreadId;
+const project = "project" as ProjectId;
 
 describe("maestro dock state machine", () => {
   it("starts as the collapsed pill and toggles straight to the panel", () => {
@@ -169,5 +188,259 @@ describe("maestro thread finder rows", () => {
 
   it("honours the row limit", () => {
     expect(buildMaestroThreadFinderRows({ source, limit: 1 })).toHaveLength(1);
+  });
+});
+
+const chat = (id: string, hoursAgo: number, running = false): MaestroChatEntry => ({
+  threadId: thread(id),
+  title: id,
+  updatedAt: new Date(Date.parse("2026-03-10T12:00:00Z") - hoursAgo * 3_600_000).toISOString(),
+  running,
+});
+
+describe("maestro chats", () => {
+  it("groups recent and inactive chats by age, newest first, and keeps running chats recent", () => {
+    const groups = groupMaestroChats({
+      chats: [
+        chat("recent", 1),
+        chat("inactive", 73),
+        chat("edge", 72),
+        chat("long-run", 100, true),
+      ],
+      nowMs: Date.parse("2026-03-10T12:00:00Z"),
+    });
+
+    expect(MAESTRO_CHAT_INACTIVE_AFTER_MS).toBe(72 * 60 * 60 * 1000);
+    expect(groups.recent.map((entry) => entry.threadId)).toEqual([
+      thread("recent"),
+      thread("long-run"),
+    ]);
+    expect(groups.inactive.map((entry) => entry.threadId)).toEqual([
+      thread("edge"),
+      thread("inactive"),
+    ]);
+  });
+
+  it("falls back to the next newest chat after an archive, or null when none is left", () => {
+    const chats = [chat("newest", 1), chat("older", 2), chat("oldest", 3)];
+
+    expect(selectNextMaestroConversation(chats, thread("newest"))).toBe(thread("older"));
+    expect(selectNextMaestroConversation([chat("only", 1)], thread("only"))).toBeNull();
+    expect(maestroChatIsAvailable(chats, thread("older"))).toBe(true);
+    expect(maestroChatIsAvailable(chats, thread("missing"))).toBe(false);
+  });
+
+  it("names the default title as a friendly new chat", () => {
+    expect(resolveMaestroChatTitle(null)).toBe("New chat");
+    expect(resolveMaestroChatTitle("Maestro")).toBe("New chat");
+    expect(resolveMaestroChatTitle("Fix the sidebar")).toBe("Fix the sidebar");
+  });
+});
+
+function statusThread(
+  id: string,
+  overrides: Partial<Omit<MaestroStatusThread, "id">> = {},
+): MaestroStatusThread {
+  return {
+    id: thread(id),
+    projectId: project,
+    archivedAt: null,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: thread(id),
+    },
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime: null,
+    blockedOnThreadWait: false,
+    connectionPhase: "connected",
+    remoteWorking: false,
+    ...overrides,
+  };
+}
+
+describe("maestro thread status", () => {
+  it("counts listed user threads and leaves out Maestro chats, subagents and archives", () => {
+    expect(
+      summarizeMaestroThreads([
+        statusThread("run-1", { remoteWorking: true }),
+        statusThread("run-2", { remoteWorking: true }),
+        statusThread("needs", { hasPendingUserInput: true }),
+        statusThread("maestro", { projectId: MAESTRO_PROJECT_ID, remoteWorking: true }),
+        statusThread("subagent", {
+          lineage: {
+            parentThreadId: thread("run-1"),
+            relationshipToParent: "subagent",
+            rootThreadId: thread("run-1"),
+          },
+          remoteWorking: true,
+        }),
+        statusThread("archived", {
+          archivedAt: "2026-03-01T00:00:00Z",
+          remoteWorking: true,
+        }),
+      ]),
+    ).toEqual({ running: 2, waitingOnYou: 1 });
+  });
+
+  it("turns the counts into one sentence", () => {
+    expect(buildMaestroStatusSentence({ running: 3, waitingOnYou: 1 })).toBe(
+      "3 threads running, 1 waiting on you.",
+    );
+    expect(buildMaestroStatusSentence({ running: 1, waitingOnYou: 0 })).toBe("1 thread running.");
+    expect(buildMaestroStatusSentence({ running: 0, waitingOnYou: 2 })).toBe(
+      "2 threads waiting on you.",
+    );
+    expect(buildMaestroStatusSentence({ running: 0, waitingOnYou: 0 })).toBe(
+      "All quiet. What should we start?",
+    );
+  });
+
+  it("picks up to three contextual suggestions", () => {
+    expect(
+      buildMaestroSuggestions({ running: 2, waitingOnYou: 1 }).map((entry) => entry.text),
+    ).toEqual([
+      "What needs me right now?",
+      "How are my running threads doing?",
+      "Start a thread to…",
+    ]);
+    expect(buildMaestroSuggestions({ running: 0, waitingOnYou: 0 })).toHaveLength(1);
+    expect(buildMaestroSuggestions({ running: 0, waitingOnYou: 1 })).toHaveLength(2);
+  });
+
+  it("greets by the time of day", () => {
+    const atHour = (hour: number) => new Date(2026, 0, 1, hour);
+    expect(maestroGreeting(atHour(8))).toBe("Morning.");
+    expect(maestroGreeting(atHour(13))).toBe("Afternoon.");
+    expect(maestroGreeting(atHour(20))).toBe("Evening.");
+  });
+});
+
+describe("maestro ensure decision", () => {
+  const decision = (overrides: Partial<Parameters<typeof resolveMaestroEnsureDecision>[0]> = {}) =>
+    resolveMaestroEnsureDecision({
+      environmentId: env,
+      threadRef: null,
+      connectionPhase: "connecting",
+      connectionGeneration: 0,
+      failure: null,
+      attempt: 0,
+      ...overrides,
+    });
+
+  it("waits for the environment to connect instead of failing a cold start", () => {
+    expect(decision()).toEqual({ kind: "wait" });
+  });
+
+  it("ensures once the environment is connected", () => {
+    expect(decision({ connectionPhase: "connected", connectionGeneration: 1 })).toEqual({
+      kind: "ensure",
+      key: `${env}:0`,
+    });
+  });
+
+  it("shows the error when the ensure fails on the current connection", () => {
+    expect(
+      decision({
+        connectionPhase: "connected",
+        connectionGeneration: 3,
+        failure: { environmentId: env, generation: 3 },
+      }),
+    ).toEqual({ kind: "error" });
+    expect(
+      decision({
+        connectionPhase: "reconnecting",
+        connectionGeneration: 3,
+        failure: { environmentId: env, generation: 3 },
+      }),
+    ).toEqual({ kind: "error" });
+  });
+
+  it("retries once the environment reconnects on a newer generation", () => {
+    expect(
+      decision({
+        connectionPhase: "connected",
+        connectionGeneration: 4,
+        failure: { environmentId: env, generation: 3 },
+      }),
+    ).toEqual({ kind: "ensure", key: `${env}:reconnect:4` });
+  });
+
+  it("keeps the error while a newer generation has not connected yet", () => {
+    expect(
+      decision({
+        connectionPhase: "connecting",
+        connectionGeneration: 4,
+        failure: { environmentId: env, generation: 3 },
+      }),
+    ).toEqual({ kind: "error" });
+  });
+
+  it("ignores a failure recorded under another environment", () => {
+    expect(
+      decision({
+        connectionPhase: "connected",
+        connectionGeneration: 2,
+        failure: { environmentId: "env-other" as EnvironmentId, generation: 1 },
+      }),
+    ).toEqual({ kind: "ensure", key: `${env}:0` });
+  });
+
+  it("starts a fresh key for a manual retry", () => {
+    expect(decision({ connectionPhase: "connected", connectionGeneration: 2, attempt: 1 })).toEqual(
+      { kind: "ensure", key: `${env}:1` },
+    );
+  });
+
+  it("leaves an already chosen chat alone", () => {
+    expect(
+      decision({
+        threadRef: { environmentId: env, threadId: thread("chat") },
+        connectionPhase: "connected",
+        connectionGeneration: 5,
+        failure: { environmentId: env, generation: 3 },
+      }),
+    ).toEqual({ kind: "ready" });
+  });
+});
+
+describe("maestro ensure request", () => {
+  it("adopts the in-flight request across StrictMode's second mount", async () => {
+    const start = vi.fn(() => Promise.resolve("thread-1"));
+    const first = adoptMaestroEnsure(null, "env:0", start);
+    const second = adoptMaestroEnsure(first, "env:0", start);
+
+    expect(second).toBe(first);
+    expect(second.applied).toBe(false);
+    expect(start).toHaveBeenCalledTimes(1);
+    await expect(second.result).resolves.toBe("thread-1");
+  });
+
+  it("keeps the consumed answer from being replayed", () => {
+    const start = vi.fn(() => Promise.resolve("thread-1"));
+    const request = adoptMaestroEnsure(null, "env:0", start);
+    request.applied = true;
+
+    expect(adoptMaestroEnsure(request, "env:0", start)).toBe(request);
+    expect(adoptMaestroEnsure(request, "env:0", start).applied).toBe(true);
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a fresh request for a new environment or retry", () => {
+    const start = vi.fn(() => Promise.resolve("thread"));
+    const first = adoptMaestroEnsure(null, "env:0", start);
+    expect(first.key).toBe("env:0");
+    expect(start).toHaveBeenCalledTimes(1);
+
+    const otherEnvironment = adoptMaestroEnsure(first, "env-2:0", start);
+    expect(otherEnvironment.key).toBe("env-2:0");
+    expect(start).toHaveBeenCalledTimes(2);
+
+    const retried = adoptMaestroEnsure(otherEnvironment, "env-2:1", start);
+    expect(retried.key).toBe("env-2:1");
+    expect(start).toHaveBeenCalledTimes(3);
   });
 });

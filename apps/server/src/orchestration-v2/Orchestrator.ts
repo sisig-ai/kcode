@@ -32,6 +32,8 @@ import {
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  MAESTRO_PROJECT_ID,
+  MAESTRO_THREAD_TITLE,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -811,6 +813,8 @@ function hasTitleSetBeforeFirstMessage(
 ): boolean {
   if (thread.titleRenamed === true) return true;
   const title = thread.title.trim();
+  // Maestro chats start with this server-chosen name; the first message should title them.
+  if (thread.projectId === MAESTRO_PROJECT_ID && title === MAESTRO_THREAD_TITLE) return false;
   return (
     thread.forkedFrom === null &&
     thread.lineage.sideChat !== true &&

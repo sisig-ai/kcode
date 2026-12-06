@@ -1,11 +1,11 @@
-import { OrchestratorMcpFailure } from "@kcode/contracts";
+import { MAESTRO_PROJECT_ID, OrchestratorMcpFailure } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as NodeOS from "node:os";
 
 import * as ServerConfig from "../../../config.ts";
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ThreadAccess from "../../threadAccess.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   MAESTRO_READ_FILE_LIMIT_BYTES,
@@ -33,11 +33,11 @@ const isWithin = (path: Path.Path, root: string, target: string): boolean => {
 export const layer = McpToolAccess.toLayer(MaestroReadFileToolkit, {
   maestro_read_file: McpToolAccess.reads((input: MaestroReadFileInput) =>
     Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      if (!scope.capabilities.has("orchestration")) {
+      const caller = yield* ThreadAccess.readCaller();
+      if (caller.caller?.projectId !== MAESTRO_PROJECT_ID) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: "This credential cannot read files for Maestro.",
+          message: "This tool is only available to Maestro, in the Maestro project.",
         });
       }
       const config = yield* ServerConfig.ServerConfig;

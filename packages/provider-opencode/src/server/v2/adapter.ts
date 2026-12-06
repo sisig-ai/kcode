@@ -451,9 +451,8 @@ export const MAESTRO_PERMISSION_RULES: ReadonlyArray<Rule> = [
   rule("patch", "deny"),
   rule("apply_patch", "deny"),
   rule("todowrite", "deny"),
-  rule("webfetch", "deny"),
-  rule("websearch", "deny"),
-  rule("codesearch", "deny"),
+  // A subagent session keeps these rules, but denying the tool keeps Maestro itself chat-only.
+  rule("task", "deny"),
   rule("read", "allow"),
   rule("grep", "allow"),
   rule("glob", "allow"),

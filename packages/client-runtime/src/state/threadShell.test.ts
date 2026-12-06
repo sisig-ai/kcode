@@ -115,7 +115,7 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("hides Maestro's conversations from visible lists but keeps point reads complete", () => {
+  it("hides Maestro's conversations from every list of the user's threads but keeps single-thread reads", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     try {
       const maestroThread = {
@@ -133,10 +133,25 @@ describe("v2 thread shell lists", () => {
       expect(registry.get(threads.visibleThreadShellsAtom).map((thread) => thread.id)).toEqual([
         ordinaryThread.id,
       ]);
+      expect(registry.get(threads.quietThreadShellsAtom).map((thread) => thread.id)).toEqual([
+        ordinaryThread.id,
+      ]);
+      expect(registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id)).toEqual([
+        ordinaryThread.id,
+      ]);
       expect(registry.get(threads.threadShellsAtom).map((thread) => thread.id)).toEqual([
         maestroThread.id,
         ordinaryThread.id,
       ]);
+      expect(
+        registry
+          .get(
+            threads.threadShellsForProjectRefsAtom([
+              { environmentId, projectId: MAESTRO_PROJECT_ID },
+            ]),
+          )
+          .map((thread) => thread.id),
+      ).toEqual([maestroThread.id]);
       expect(
         registry.get(threads.threadShellAtom({ environmentId, threadId: maestroThread.id }))
           ?.source,

@@ -18,27 +18,43 @@ function archivedSnapshotAtom(environmentId: EnvironmentId) {
   });
 }
 
-const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
+const archivedThreadsOptions = {
   getSnapshotAtom: archivedSnapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   liveThreadRefsAtom: environmentThreadShells.threadRefsAtom,
   anyEnvironmentHidingAtom: environmentThreadShells.anyEnvironmentHidingAtom,
+};
+
+const archivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
+  ...archivedThreadsOptions,
   labelPrefix: "web:archived-thread-snapshots",
+});
+
+// Maestro's panel lists its archived chats beside the live ones; no other surface does.
+const maestroArchivedSnapshotsAtom = createArchivedThreadSnapshotsAtomFamily({
+  ...archivedThreadsOptions,
+  includeMaestroChats: true,
+  labelPrefix: "web:maestro-archived-thread-snapshots",
 });
 
 export function refreshArchivedThreadsForEnvironment(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));
 }
 
-export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
+export function useArchivedThreadSnapshots(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  options?: { readonly includeMaestroChats?: boolean },
+): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;
   readonly isLoading: boolean;
   readonly refresh: () => void;
 } {
   const environmentKey = makeArchivedThreadsEnvironmentKey(environmentIds);
-  const result = useAtomValue(archivedSnapshotsAtom(environmentKey));
+  const snapshotsAtom =
+    options?.includeMaestroChats === true ? maestroArchivedSnapshotsAtom : archivedSnapshotsAtom;
+  const result = useAtomValue(snapshotsAtom(environmentKey));
   const refresh = () => {
     for (const environmentId of environmentIds) {
       appAtomRegistry.refresh(archivedSnapshotAtom(environmentId));

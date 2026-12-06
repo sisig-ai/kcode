@@ -179,7 +179,9 @@ it.effect("agent context matches the committed budget", () =>
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                // Only Maestro's own chats list these.
+                enabledWhen !== McpInvocationContext.visibleToMaestroOnly
               );
             })
             .map(({ tool }) => ({

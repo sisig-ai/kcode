@@ -195,6 +195,8 @@ export interface ThreadComposerProps {
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
+  /** The Maestro sheet: hides the runtime-mode setting, but keeps the model picker. */
+  readonly hideRuntimeSettings?: boolean;
   readonly onHeightChange?: (height: number) => void;
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
@@ -292,6 +294,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
               draftKey: composerDraftKey,
+              ...(props.hideRuntimeSettings ? { hideRuntimeSettings: true } : {}),
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },

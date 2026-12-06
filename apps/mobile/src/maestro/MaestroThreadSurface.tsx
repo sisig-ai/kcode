@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  MAESTRO_RUNTIME_MODE,
   type ScopedThreadRef,
 } from "@kcode/contracts";
 import { threadErrorText } from "@kcode/client-runtime/state/threads";
@@ -45,7 +46,7 @@ export function MaestroThreadSurface(props: { readonly conversation: MaestroConv
     [props.conversation.environmentId, props.conversation.threadId],
   );
   const selection = useThreadSelectionForRef(ref);
-  const composer = useThreadComposerStateFor(ref);
+  const composer = useThreadComposerStateFor(ref, { forcedRuntimeMode: MAESTRO_RUNTIME_MODE });
   const pendingRequests = useThreadPendingRequestsFor(selection.selectedThreadDetailRef);
   const requests = useThreadRequestsFor(selection.selectedThread, pendingRequests);
   const navigation = useNavigation();
@@ -146,7 +147,7 @@ export function MaestroThreadSurface(props: { readonly conversation: MaestroConv
   const selectedThreadWithDraftSettings = {
     ...selectedThread,
     modelSelection: composer.modelSelection ?? selectedThread.modelSelection,
-    runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
+    runtimeMode: MAESTRO_RUNTIME_MODE,
     interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
   };
   const contentPresentation = projectThreadContentPresentation({
@@ -160,6 +161,7 @@ export function MaestroThreadSurface(props: { readonly conversation: MaestroConv
   return (
     <View className="flex-1 bg-screen">
       <ThreadDetailScreen
+        hideRuntimeSettings
         selectedThread={selectedThreadWithDraftSettings}
         selectedThreadDetailRef={selection.selectedThreadDetailRef}
         canOperateThread={canOperateThread}

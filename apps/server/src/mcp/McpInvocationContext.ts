@@ -169,6 +169,8 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge KCode reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
+  /** True when the calling thread is in the Maestro project; `/mcp` reads it per request. */
+  readonly maestro?: boolean;
   /** Set from `kcode-tool-exposure` when an ACP client defers optional KCode MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -271,6 +273,17 @@ export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge !== false;
+};
+
+/**
+ * `McpSchema.EnabledWhen` for Maestro's own tools, which no other thread pays for. A request with
+ * no scope at all is discovery, which is not a Maestro thread, so they stay unlisted. Discovery
+ * only: the handlers refuse other callers too.
+ */
+export const visibleToMaestroOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.maestro === true;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

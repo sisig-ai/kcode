@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   MAESTRO_PROJECT_ID,
+  MAESTRO_RUNTIME_MODE,
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -188,24 +189,37 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 
-  it.effect("pins a Maestro thread to approval-required with the maestro agent role", () =>
+  it.effect("pins a Maestro thread to full access with the maestro agent role", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
       const resolved = yield* policy.resolve({
         thread: makeThread({
-          now: yield* DateTime.now,
+          now,
+          worktreePath: null,
+          // Old Maestro conversations are stored as approval-required.
+          runtimeMode: "approval-required",
+          projectId: MAESTRO_PROJECT_ID,
+        }),
+        modelSelection,
+      });
+
+      assert.equal(resolved.runtimeMode, MAESTRO_RUNTIME_MODE);
+      assert.equal(resolved.agentRole, "maestro");
+
+      const storedFullAccess = yield* policy.resolve({
+        thread: makeThread({
+          now,
           worktreePath: null,
           runtimeMode: "full-access",
           projectId: MAESTRO_PROJECT_ID,
         }),
         modelSelection,
       });
-
-      assert.equal(resolved.runtimeMode, "approval-required");
-      assert.equal(resolved.agentRole, "maestro");
+      assert.equal(storedFullAccess.runtimeMode, MAESTRO_RUNTIME_MODE);
 
       const ordinary = yield* policy.resolve({
-        thread: makeThread({ now: yield* DateTime.now, worktreePath: null }),
+        thread: makeThread({ now, worktreePath: null }),
         modelSelection,
       });
       assert.isUndefined(ordinary.agentRole);
@@ -274,6 +288,18 @@ it.layer(
       const allowed = yield* resolve("auto-accept-edits");
       assert.equal(allowed.runtimeMode, "auto-accept-edits");
       assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
+
+      // Maestro has no mode choice, and its adapters keep it chat-only whatever the ceiling.
+      const maestro = yield* policy.resolve({
+        thread: makeThread({
+          now,
+          worktreePath: "/work",
+          runtimeMode: "full-access",
+          projectId: MAESTRO_PROJECT_ID,
+        }),
+        modelSelection,
+      });
+      assert.equal(maestro.runtimeMode, MAESTRO_RUNTIME_MODE);
     }),
   );
 });

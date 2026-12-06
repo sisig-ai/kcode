@@ -57,6 +57,12 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
     requested: requestedEnvironmentId === null ? null : EnvironmentId.make(requestedEnvironmentId),
     environments,
   });
+  const environmentConnected =
+    environmentId !== null &&
+    environments.some(
+      (environment) =>
+        environment.environmentId === environmentId && environment.connectionState === "connected",
+    );
   const conversation = environmentId === null ? null : (conversations[environmentId] ?? null);
   const conversationShell = useThreadShell(maestroConversationRef(conversation));
   const serverConfig = useEnvironmentServerConfig(environmentId);
@@ -71,7 +77,7 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- opens the durable Maestro thread while the sheet is mounted
   useEffect(() => {
-    if (environmentId === null) return;
+    if (environmentId === null || !environmentConnected) return;
     if (conversation !== null && conversationShell !== null) return;
     if (ensuredEnvironmentRef.current === environmentId) return;
     ensuredEnvironmentRef.current = environmentId;
@@ -101,7 +107,7 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
     return () => {
       cancelled = true;
     };
-  }, [conversation, conversationShell, ensureMaestro, environmentId, gt]);
+  }, [conversation, conversationShell, ensureMaestro, environmentConnected, environmentId, gt]);
 
   const environmentLabel = useMemo(
     () =>

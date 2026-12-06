@@ -22,6 +22,7 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   DeviceToolError,
+  MAESTRO_PROJECT_ID,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
@@ -103,6 +104,9 @@ import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import { MaestroReadFileToolkit } from "./toolkits/maestroReadFile/tools.ts";
 import * as MaestroReadFileHandlers from "./toolkits/maestroReadFile/handlers.ts";
+import { MaestroMemoryToolkit } from "./toolkits/maestroMemory/tools.ts";
+import * as MaestroMemoryHandlers from "./toolkits/maestroMemory/handlers.ts";
+import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -356,6 +360,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
+  // Threads never change projects, so the first request for each thread pays for the read.
+  const maestroOfThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.minutes(1),
+    lookup: (threadId: ThreadId): Effect.Effect<boolean> =>
+      Option.isNone(projections)
+        ? Effect.succeed(false)
+        : projections.value.getThreadShell(threadId).pipe(
+            Effect.map((thread) => thread?.projectId === MAESTRO_PROJECT_ID),
+            Effect.orElseSucceed(() => false),
+          ),
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -401,6 +417,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const maestro =
+      limited.thread === undefined
+        ? undefined
+        : yield* Cache.get(maestroOfThread, limited.thread.threadId);
     return {
       ...limited,
       linkedEnvironments,
@@ -408,6 +428,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       origin,
       ...(forge === undefined ? {} : { forge }),
+      ...(maestro === undefined ? {} : { maestro }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1415,6 +1436,17 @@ const layerMaestroReadFileToolkit = toolkitRegistration(
   MaestroReadFileHandlers.layer,
 );
 
+const layerMaestroMemoryToolkit = toolkitRegistration(
+  MaestroMemoryToolkit,
+  MaestroMemoryHandlers.layer,
+).pipe(Layer.provide(MaestroMemory.layer));
+
+/** Maestro's own tools, listed only inside its project (`visibleToMaestroOnly`). */
+export const layerMaestroToolkits = Layer.mergeAll(
+  layerMaestroReadFileToolkit,
+  layerMaestroMemoryToolkit,
+);
+
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -1474,7 +1506,7 @@ export const layerTools = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
-  layerMaestroReadFileToolkit,
+  layerMaestroToolkits,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
@@ -1656,13 +1688,15 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
-      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const scope = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+      );
+      const providerSessionId = scope?.thread?.providerSessionId;
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       if (mode === undefined || providerSessionId === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
-      return exposure.isListed(providerSessionId, target, mode);
+      return exposure.isListed(providerSessionId, target, mode, scope?.maestro === true);
     });
   }),
   { global: true },

@@ -1,0 +1,129 @@
+/** The tools Maestro uses to keep short facts across chats. */
+import { OrchestratorMcpFailure, TrimmedNonEmptyString } from "@kcode/contracts";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+
+import {
+  MAESTRO_MEMORY_MAX_ENTRIES,
+  MaestroMemory,
+  MaestroMemoryEntry,
+  MaestroMemoryKind,
+} from "../../../maestro/MaestroMemory.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const dependencies = [
+  McpInvocationContext.McpInvocationContext,
+  MaestroMemory,
+  ThreadManagementService.ThreadManagementService,
+];
+
+export const MaestroMemoryReadInput = Schema.Struct({
+  query: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+      description: "Only entries whose key or text contains this text, ignoring case.",
+    }),
+  ),
+});
+export type MaestroMemoryReadInput = typeof MaestroMemoryReadInput.Type;
+
+export const MaestroMemoryWriteInput = Schema.Struct({
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
+    description: "Short slug that identifies the fact; writing the same key replaces it.",
+  }),
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(600)).annotate({
+    description: "The fact to remember, under 600 characters.",
+  }),
+  kind: Schema.optional(MaestroMemoryKind).annotate({
+    description: "One of preference, project, thread, or fact. Defaults to fact.",
+  }),
+});
+export type MaestroMemoryWriteInput = typeof MaestroMemoryWriteInput.Type;
+
+export const MaestroMemoryForgetInput = Schema.Struct({
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
+    description: "The key of the fact to delete.",
+  }),
+});
+export type MaestroMemoryForgetInput = typeof MaestroMemoryForgetInput.Type;
+
+export const MaestroMemoryReadResult = Schema.Struct({
+  entries: Schema.Array(MaestroMemoryEntry),
+  total: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(0),
+    Schema.isLessThanOrEqualTo(MAESTRO_MEMORY_MAX_ENTRIES),
+  ),
+});
+export type MaestroMemoryReadResult = typeof MaestroMemoryReadResult.Type;
+
+export const MaestroMemoryWriteResult = Schema.Struct({
+  entry: MaestroMemoryEntry,
+  total: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(0),
+    Schema.isLessThanOrEqualTo(MAESTRO_MEMORY_MAX_ENTRIES),
+  ),
+});
+export type MaestroMemoryWriteResult = typeof MaestroMemoryWriteResult.Type;
+
+export const MaestroMemoryForgetResult = Schema.Struct({
+  removed: Schema.Boolean,
+  total: Schema.Int.check(
+    Schema.isGreaterThanOrEqualTo(0),
+    Schema.isLessThanOrEqualTo(MAESTRO_MEMORY_MAX_ENTRIES),
+  ),
+});
+export type MaestroMemoryForgetResult = typeof MaestroMemoryForgetResult.Type;
+
+const MaestroMemoryReadTool = Tool.make("maestro_memory_read", {
+  description:
+    "Read Maestro's long-term memory: short facts saved in earlier chats (preferences, project nicknames, threads worth tracking). Call it at the start of every chat. `query` filters by text. Example: {query:'default model'}.",
+  parameters: MaestroMemoryReadInput,
+  success: MaestroMemoryReadResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Read Maestro's memory")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
+
+const MaestroMemoryWriteTool = Tool.make("maestro_memory_write", {
+  description:
+    "Save or replace one durable fact in Maestro's memory, keyed by a short slug. One fact per key, under 600 characters. Example: {key:'pref-default-model', kind:'preference', text:'Use Sonnet for small fixes unless told otherwise.'}.",
+  parameters: MaestroMemoryWriteInput,
+  success: MaestroMemoryWriteResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Save a Maestro memory")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
+
+const MaestroMemoryForgetTool = Tool.make("maestro_memory_forget", {
+  description:
+    "Delete one fact from Maestro's memory by key, when it is wrong or no longer useful. Example: {key:'pref-default-model'}.",
+  parameters: MaestroMemoryForgetInput,
+  success: MaestroMemoryForgetResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Forget a Maestro memory")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
+
+export const MaestroMemoryToolkit = Toolkit.make(
+  MaestroMemoryReadTool,
+  MaestroMemoryWriteTool,
+  MaestroMemoryForgetTool,
+);
