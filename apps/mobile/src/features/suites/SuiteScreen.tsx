@@ -100,6 +100,11 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
       environmentId: String(suite.environmentId),
       suiteId: String(suite.id),
     });
+  const openCommitments = () =>
+    navigation.navigate("SuiteCommitments", {
+      environmentId: String(suite.environmentId),
+      suiteId: String(suite.id),
+    });
 
   return (
     <View className="flex-1 bg-screen">
@@ -119,6 +124,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
                 onOpenThreads: openThreads,
                 onOpenArtifacts: openArtifacts,
                 onOpenMemories: openMemories,
+                onOpenCommitments: openCommitments,
                 onSetColor: (color) => void applyUpdate({ color }),
                 onSetArchived: (next) => void applyUpdate({ archived: next }),
               },
