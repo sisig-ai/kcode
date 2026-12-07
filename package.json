@@ -1,7 +1,7 @@
 {
   "name": "@kcode/monorepo",
+  "version": "0.1.15",
   "private": true,
-  "version": "0.1.14",
   "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent",
