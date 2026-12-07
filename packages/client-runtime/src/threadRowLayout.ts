@@ -105,13 +105,13 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
   };
 }
 
-/** Mobile's thread list keeps its two-line look until someone edits the layout. */
+// Two lines: project, environment, provider and status, then the title. A pull request keeps
+// the first line when space allows and drops rather than adding a third line.
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
-  top: ["projectIcon", "title:wrap", "time"],
-  middle: [],
-  bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-  hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
-  keep: ["middle", "bottom"],
+  top: ["projectName", "environment:wide", "agents", "time", "spacer", "pullRequest"],
+  middle: ["title"],
+  bottom: [],
+  hidden: ["projectIcon", "branch:wide", "terminals", "subagents", "issues"],
 };
 
 export function resolveSidebarRowLayout(

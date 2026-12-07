@@ -35,6 +35,24 @@ describe("stored thread row layouts", () => {
     expect(DEFAULT_SIDEBAR_ROW_LAYOUT.bottom).toEqual([]);
   });
 
+  it("places mobile's project, environment, provider and status above the title", () => {
+    const mobile = resolveSidebarRowLayout({}, MOBILE_DEFAULT_STORED_LAYOUT);
+    expect(ids(mobile.top)).toEqual([
+      "projectName",
+      "environment",
+      "agents",
+      "time",
+      "spacer",
+      "pullRequest",
+    ]);
+    expect(ids(mobile.middle)).toEqual(["title"]);
+    expect(mobile.bottom).toEqual([]);
+    expect(mobile.hidden.map((token) => token.id)).toEqual(
+      expect.arrayContaining(["projectIcon", "branch", "terminals", "issues"]),
+    );
+    expect(mobile.keepLines).toEqual([]);
+  });
+
   it.each([
     {
       name: "unknown ids, junk, and bad forms",

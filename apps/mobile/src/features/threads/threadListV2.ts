@@ -72,6 +72,15 @@ export function resolveThreadListV2ProviderStack(
   return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];
 }
 
+/** The icon of the provider instance running a thread, when the list knows that provider. */
+export function resolveThreadListV2ProviderIconUrl(
+  thread: Pick<EnvironmentThreadShell, "modelSelection" | "runtime">,
+  providers: ReadonlyArray<ThreadListProvider> | undefined,
+): string | null | undefined {
+  const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  return providers?.find((candidate) => candidate.instanceId === instanceId)?.iconUrl;
+}
+
 export type ThreadListV2Status = ThreadListStatus;
 export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 

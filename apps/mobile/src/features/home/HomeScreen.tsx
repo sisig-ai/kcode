@@ -75,6 +75,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
+  ThreadListV2NestedRow,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -82,6 +83,9 @@ import {
   ThreadListV2SnoozedShelfHeader,
   ThreadListV2WorkingShelfHeader,
 } from "../threads/thread-list-v2-items";
+import { threadListNestedRowsByParent } from "../threads/nestedThreadRows";
+import { groupSidebarNestedThreads } from "@kcode/client-runtime/state/nested-threads";
+import { useDelegatedUnderParent } from "../../state/entities";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
@@ -424,6 +428,24 @@ export function HomeScreen(props: HomeScreenProps) {
   }
   const showMoreSettled = () =>
     setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const nestedThreadsByParent = groupSidebarNestedThreads(props.threads, delegatedUnderParent);
+  const [collapsedNestedParentKeys, setCollapsedNestedParentKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleNestedThreads = (thread: EnvironmentThreadShell) => {
+    const key = scopedThreadKey(thread.environmentId, thread.id);
+    setCollapsedNestedParentKeys((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
+  const nestedRowsByParent = threadListNestedRowsByParent({
+    threads: props.threads,
+    nestedThreadsByParent,
+    collapsedParentKeys: collapsedNestedParentKeys,
+  });
   const {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
@@ -474,6 +496,7 @@ export function HomeScreen(props: HomeScreenProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     queuedThreadKeys,
+    delegatedUnderParent,
     settledLimit: settledVisibleCount,
     now,
     pendingOrder,
@@ -612,10 +635,32 @@ export function HomeScreen(props: HomeScreenProps) {
     const thread = item.item.thread;
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
+    const nestedParentKey = scopedThreadKey(thread.environmentId, thread.id);
+    const nestedRows = nestedRowsByParent.get(nestedParentKey);
     return (
       <ThreadListV2Row
         rowLayout={rowLayout}
         pane={sidebarSurface ? "sidebar" : "screen"}
+        nestedChildCount={nestedThreadsByParent.get(nestedParentKey)?.length ?? 0}
+        nestedCollapsed={collapsedNestedParentKeys.has(nestedParentKey)}
+        onToggleNested={toggleNestedThreads}
+        nestedRows={nestedRows?.map((nested) => (
+          <ThreadListV2NestedRow
+            key={nested.key}
+            thread={nested.thread}
+            depth={nested.depth}
+            selected={
+              scopedThreadKey(nested.thread.environmentId, nested.thread.id) === selectedThreadKey
+            }
+            pane={sidebarSurface ? "sidebar" : "screen"}
+            providers={providersByEnvironmentId.get(nested.thread.environmentId)}
+            providerInstance={resolveProviderInstance(nested.thread)}
+            hasChildren={nested.hasChildren}
+            collapsed={nested.collapsed}
+            onToggleNested={toggleNestedThreads}
+            onSelectThread={selectThread}
+          />
+        ))}
         selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
         fullSwipeWidth={fullSwipeWidth}
         onNewThreadOnBranch={props.onNewThreadOnBranch}
@@ -712,6 +757,8 @@ export function HomeScreen(props: HomeScreenProps) {
     threadSearchMatchByKey,
     workingShelfEnabled,
     rowLayout,
+    collapsedNestedParentKeys,
+    nestedRowsByParent,
   };
 
   // A hidden list gets no layout, so it never reports its rows as laid out.

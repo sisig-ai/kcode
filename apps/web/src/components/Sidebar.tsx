@@ -201,13 +201,11 @@ import {
 } from "./threadActionMenu.logic";
 import {
   applySidebarThreadDrop,
-  groupSidebarNestedThreads,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
-  excludeSuiteMemberNestedThreads,
   excludeSuiteMemberThreads,
   ADD_PROJECT_SCOPE_ITEM_VALUE,
   filterSidebarProjectScopeItems,
@@ -235,6 +233,10 @@ import {
   type SidebarListItem,
   type SidebarSection,
 } from "./Sidebar.logic";
+import {
+  excludeSuiteMemberNestedThreads,
+  groupSidebarNestedThreads,
+} from "@kcode/client-runtime/state/nested-threads";
 import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,

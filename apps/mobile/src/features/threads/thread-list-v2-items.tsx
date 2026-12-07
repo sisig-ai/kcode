@@ -85,6 +85,7 @@ import {
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
   threadHasUnseenCompletion,
+  resolveThreadListV2ProviderIconUrl,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2ProviderStack,
@@ -867,6 +868,120 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+// A nested row sits one step in from its parent's leading edge per depth.
+const NESTED_THREAD_ROW_INDENT = 16;
+
+/** A live thread another thread started, one compact line under its parent. */
+export const ThreadListV2NestedRow = memo(function ThreadListV2NestedRow(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly depth: number;
+  readonly selected?: boolean;
+  readonly pane?: "screen" | "sidebar";
+  readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
+  readonly providerInstance: ThreadRowProviderInstance | null;
+  readonly hasChildren: boolean;
+  readonly collapsed: boolean;
+  readonly onToggleNested: (thread: EnvironmentThreadShell) => void;
+  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+}) {
+  const gt = useGT();
+  const { thread, providerInstance } = props;
+  const sidebarPane = props.pane === "sidebar";
+  const selected = props.selected === true;
+  const theme = useUniwindTheme();
+  const appearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
+  const providerNameLabel = providerInstance
+    ? providerInstanceNameLabel({
+        provider: providerInstance.driverKind,
+        iconUrl: resolveThreadListV2ProviderIconUrl(thread, props.providers),
+        displayName: providerInstance.displayName,
+        showBadge: providerInstance.showBadge,
+      })
+    : null;
+  const toggleLabel = props.collapsed
+    ? gt({ context: "nested threads, expands them" })`Show nested threads`
+    : gt({ context: "nested threads, collapses them" })`Hide nested threads`;
+  const toggleNested = () => props.onToggleNested(thread);
+  const toggle = props.hasChildren ? (
+    <Pressable
+      accessibilityLabel={toggleLabel}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: !props.collapsed }}
+      onLongPress={() => undefined}
+      onPress={toggleNested}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <SymbolView
+        name={props.collapsed ? "chevron.right" : "chevron.down"}
+        size={11}
+        tintColorClassName={appearance.tertiaryIconTintClassName}
+        type="monochrome"
+      />
+    </Pressable>
+  ) : null;
+  return (
+    <View
+      style={{
+        paddingLeft: Math.max(0, props.depth - 1) * NESTED_THREAD_ROW_INDENT,
+        paddingRight: Math.max(0, props.depth - 1) * NESTED_THREAD_ROW_INDENT,
+      }}
+    >
+      <RowPressable
+        accessibilityActions={
+          props.hasChildren ? [{ name: "toggleNested", label: toggleLabel }] : undefined
+        }
+        accessibilityHint={gt`Opens the thread`}
+        accessibilityLabel={
+          providerNameLabel === null
+            ? thread.title
+            : gt`${{ title: thread.title }}, ${{ provider: providerNameLabel }}`
+        }
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        className={cn("min-h-9 flex-row items-center gap-1.5 py-1", sidebarPane ? "px-3" : "px-5")}
+        interactionClassName={appearance.interactionClassName}
+        interactionOpacity={appearance.interactionOpacity}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "toggleNested") toggleNested();
+        }}
+        onPress={() => props.onSelectThread(thread)}
+        style={appearance.style}
+      >
+        <SymbolView
+          name="arrow.turn.down.right"
+          size={11}
+          tintColorClassName={appearance.tertiaryIconTintClassName}
+          type="monochrome"
+        />
+        {providerInstance ? (
+          <ProviderInstanceIcon
+            accentColor={providerInstance.accentColor}
+            displayName={providerInstance.displayName}
+            iconUrl={resolveThreadListV2ProviderIconUrl(thread, props.providers)}
+            provider={providerInstance.driverKind}
+            showBadge={providerInstance.showBadge}
+            size={14}
+            surfaceColor={appearance.providerIconSurfaceColor}
+          />
+        ) : null}
+        {toggle}
+        <Text
+          className={cn(
+            "min-w-0 flex-1 text-sm",
+            selected
+              ? selectedThreadRowColors.foregroundClassName
+              : appearance.mutedForegroundClassName,
+          )}
+          ellipsizeMode="tail"
+          numberOfLines={1}
+        >
+          {thread.title}
+        </Text>
+      </RowPressable>
+    </View>
+  );
+});
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
@@ -930,6 +1045,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly searchMatch?: EnvironmentThreadSearchMatch;
   readonly searchQuery?: string;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
+  /** The live threads this one started, drawn under its row. */
+  readonly nestedRows?: ReactNode;
+  /** How many live threads this one started; the chevron shows only above zero. */
+  readonly nestedChildCount?: number;
+  readonly nestedCollapsed?: boolean;
+  readonly onToggleNested?: (thread: EnvironmentThreadShell) => void;
   /** A sample row in the layout editor: no swipe actions, context menu, or live lookups. */
   readonly preview?: boolean;
 }) {
@@ -962,17 +1083,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
-  const { providerStack, providerIconUrl } = useMemo(() => {
-    const provider = props.providers?.find(
-      (candidate) =>
-        candidate.instanceId ===
-        (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
-    );
-    return {
+  const { providerStack, providerIconUrl } = useMemo(
+    () => ({
       providerStack: resolveThreadListV2ProviderStack(thread, props.providers),
-      providerIconUrl: provider?.iconUrl,
-    };
-  }, [thread, props.providers]);
+      providerIconUrl: resolveThreadListV2ProviderIconUrl(thread, props.providers),
+    }),
+    [thread, props.providers],
+  );
 
   const providerInstance = props.providerInstance;
   const providerNameLabel = providerInstance
@@ -1023,6 +1140,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
   const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
+  // A working thread shows how long it has run in place of the word; a start the client cannot
+  // read keeps the word. A goal keeps its label, as on the web sidebar.
+  const workingStartedAt =
+    status === "working" && thread.goal?.status !== "active"
+      ? resolveThreadWorkingStartedAt(thread)
+      : null;
+  const showsWorkingDuration =
+    workingStartedAt !== null && Number.isFinite(Date.parse(workingStartedAt));
   const { snoozeWakeLabelText } = props;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
@@ -1068,6 +1193,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       input: { threadId: thread.id, visitedAt: props.wokeAt },
     });
   }, [props.preview, props.wokeAt, thread.environmentId, thread.id, visitThread]);
+  const nestedChildCount = props.nestedChildCount ?? 0;
+  const nestedCollapsed = props.nestedCollapsed === true;
+  const onToggleNested = props.onToggleNested;
+  const nestedToggleLabel = nestedCollapsed
+    ? gt({ context: "nested threads, expands them" })`Show nested threads`
+    : gt({ context: "nested threads, collapses them" })`Hide nested threads`;
+  const hasNestedToggle =
+    nestedChildCount > 0 && onToggleNested !== undefined && variant === "card" && !props.preview;
   // VoiceOver cannot focus buttons inside the accessible row.
   const rowAccessibilityActions = useMemo(
     () => [
@@ -1081,8 +1214,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ? [{ name: "dismissWoke", label: gt`Dismiss Woke notification` }]
         : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
+      ...(hasNestedToggle ? [{ name: "toggleNested", label: nestedToggleLabel }] : []),
     ],
-    [gt, hostPressure, issueBadgeLabel, pendingSync, prBadgeLabel, props.preview, showsWoke],
+    [
+      gt,
+      hasNestedToggle,
+      hostPressure,
+      issueBadgeLabel,
+      nestedToggleLabel,
+      pendingSync,
+      prBadgeLabel,
+      props.preview,
+      showsWoke,
+    ],
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
@@ -1642,7 +1786,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(
+    props.hasQueuedMessages || pinnedRow || hostPressure || hasNestedToggle,
+  );
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
@@ -1662,6 +1808,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       topTrailing={
         hasTopTrailing ? (
           <>
+            {hasNestedToggle ? (
+              <Pressable
+                accessibilityLabel={nestedToggleLabel}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: !nestedCollapsed }}
+                onLongPress={() => undefined}
+                onPress={() => onToggleNested(thread)}
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+              >
+                <SymbolView
+                  name={nestedCollapsed ? "chevron.right" : "chevron.down"}
+                  size={11}
+                  tintColorClassName={
+                    selected
+                      ? selectedThreadRowColors.mutedIconTintClassName
+                      : rowAppearance.mutedIconTintClassName
+                  }
+                  type="monochrome"
+                />
+              </Pressable>
+            ) : null}
             {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
             {pinnedRow ? (
               <SymbolView
@@ -1695,6 +1862,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             selected={selected}
             value={{ kind: "woke", onDismiss: handleAcknowledgeWoke }}
           />
+        ) : showsWorkingDuration && statusEntry ? (
+          <Text
+            className={cn(
+              "text-xs font-kcode-bold",
+              selected ? selectedThreadRowColors.foregroundClassName : statusEntry.className,
+            )}
+          >
+            <ThreadListV2Duration
+              environmentId={thread.environmentId}
+              startedAt={workingStartedAt}
+              leadingSpace={false}
+            />
+          </Text>
         ) : statusEntry ? (
           <ThreadRowStatus
             environmentId={thread.environmentId}
@@ -1759,6 +1939,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
           if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
           if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+          if (event.nativeEvent.actionName === "toggleNested") onToggleNested?.(thread);
           if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
             showThreadHostPressureNote(hostPressure);
           }
@@ -1922,8 +2103,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
+  const nestedRows = variant === "card" ? props.nestedRows : undefined;
+
   if (props.preview || !canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return (
+      <View style={rowAppearance.swipeContainerStyle}>
+        {rowContent(() => {})}
+        {nestedRows}
+      </View>
+    );
 
   return (
     <View collapsable={false}>
@@ -1964,6 +2152,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           </Menu>
         )}
       </ThreadSwipeable>
+      {nestedRows}
     </View>
   );
 });

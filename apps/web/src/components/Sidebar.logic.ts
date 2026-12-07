@@ -5,7 +5,6 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@kcode/client-runtime/state/models";
-import { threadKey } from "@kcode/client-runtime/state/entities";
 import { isShownUnderParent } from "@kcode/client-runtime/state/threads";
 import { visibleSuites, type ScopedSuite } from "@kcode/client-runtime/state/suites";
 import {
@@ -29,8 +28,6 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import {
-  isCoordinatorProjectId,
-  isLiveSubagentShell,
   type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
@@ -1068,21 +1065,6 @@ export function excludeSuiteMemberThreads<
   );
 }
 
-/** The same rule for children: a member nests under its Suite, never under its own parent. */
-export function excludeSuiteMemberNestedThreads<
-  T extends Pick<SidebarThreadSummary, "id" | "environmentId">,
->(nested: ReadonlyMap<string, T[]>, memberKeys: ReadonlySet<string>): ReadonlyMap<string, T[]> {
-  if (memberKeys.size === 0) return nested;
-  const kept = new Map<string, T[]>();
-  for (const [parentKey, children] of nested) {
-    const shown = children.filter(
-      (child) => !memberKeys.has(scopedThreadKey(scopeThreadRef(child.environmentId, child.id))),
-    );
-    if (shown.length > 0) kept.set(parentKey, shown);
-  }
-  return kept;
-}
-
 /** A Suite row's persisted expansion key. */
 export function sidebarSuiteKey(suite: Pick<ScopedSuite, "environmentId" | "id">): string {
   return `${suite.environmentId}:${suite.id}`;
@@ -1180,58 +1162,6 @@ export function resolveAdjacentVisibleRow(input: {
   }
   const target = input.direction === "previous" ? boundary - 1 : boundary;
   return input.rowKeys[target] ?? null;
-}
-
-/**
- * The live threads another thread started, by that thread's row key, oldest first: its subagents
- * and the tasks a linked environment runs for it. The sidebar lists them under their parent.
- * Maestro's threads are left out, so they never nest.
- */
-export function groupSidebarNestedThreads<
-  T extends Pick<
-    SidebarThreadSummary,
-    | "id"
-    | "environmentId"
-    | "projectId"
-    | "archivedAt"
-    | "createdAt"
-    | "lineage"
-    | "delegatedFrom"
-    | "source"
-  >,
->(threads: readonly T[], delegatedUnderParent: ReadonlySet<string>): ReadonlyMap<string, T[]> {
-  const rowKey = (environmentId: EnvironmentId, threadId: T["id"]) =>
-    scopedThreadKey(scopeThreadRef(environmentId, threadId));
-  const projectByRowKey = new Map(
-    threads.map((thread) => [rowKey(thread.environmentId, thread.id), thread.projectId] as const),
-  );
-  const children = new Map<string, T[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || !isLiveSubagentShell(thread.source)) continue;
-    const delegatedFrom = thread.delegatedFrom ?? null;
-    const parentKey =
-      delegatedFrom !== null &&
-      delegatedUnderParent.has(
-        threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      )
-        ? rowKey(delegatedFrom.environmentId, delegatedFrom.threadId)
-        : thread.lineage.relationshipToParent === "subagent" &&
-            thread.lineage.parentThreadId !== null &&
-            thread.lineage.sideChat !== true &&
-            thread.lineage.workflowStep !== true
-          ? rowKey(thread.environmentId, thread.lineage.parentThreadId)
-          : null;
-    if (parentKey === null) continue;
-    const parentProjectId = projectByRowKey.get(parentKey);
-    if (parentProjectId === undefined || isCoordinatorProjectId(parentProjectId)) continue;
-    const siblings = children.get(parentKey);
-    if (siblings) siblings.push(thread);
-    else children.set(parentKey, [thread]);
-  }
-  for (const siblings of children.values()) {
-    siblings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  }
-  return children;
 }
 
 export function resolveWorkingStartedAt(
