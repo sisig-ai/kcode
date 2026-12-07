@@ -393,12 +393,12 @@ typedef enum GHOSTTY_ENUM_TYPED {
  * @ingroup render
  */
 typedef enum GHOSTTY_ENUM_TYPED {
-  /** Below the cell background colors. Kitty z-index below INKCode2_MIN / 2
+  /** Below the cell background colors. Kitty z-index below INT32_MIN / 2
    *  (-1,073,741,824). */
   GHOSTTY_IMAGE_LAYER_BELOW_BACKGROUND = 0,
 
   /** Above the cell background colors and below the text. Kitty z-index
-   *  from INKCode2_MIN / 2 up to -1. */
+   *  from INT32_MIN / 2 up to -1. */
   GHOSTTY_IMAGE_LAYER_BELOW_TEXT = 1,
 
   /** Above the text. Kitty z-index 0 and above. */

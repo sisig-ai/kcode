@@ -536,7 +536,7 @@ typedef struct {
   wasm_rt_funcref_t* data;
   /**
    * The maximum element count of this Table object. If there is no maximum,
-   * `max_size` is 0xffffffffu (i.e. UINKCode2_MAX).
+   * `max_size` is 0xffffffffu (i.e. UINT32_MAX).
    */
   uint32_t max_size;
   /** The current element count of the table. */
@@ -549,7 +549,7 @@ typedef struct {
   wasm_rt_externref_t* data;
   /**
    * The maximum element count of this Table object. If there is no maximum,
-   * `max_size` is 0xffffffffu (i.e. UINKCode2_MAX).
+   * `max_size` is 0xffffffffu (i.e. UINT32_MAX).
    */
   uint32_t max_size;
   /** The current element count of the table. */
@@ -658,14 +658,14 @@ void wasm_rt_allocate_memory(wasm_rt_memory_t*,
 /**
  * Grow a Memory object by `pages`, and return the previous page count. If
  * this new page count is greater than the maximum page count, the grow fails
- * and 0xffffffffu (UINKCode2_MAX) is returned instead.
+ * and 0xffffffffu (UINT32_MAX) is returned instead.
  *
  *  ```
  *    wasm_rt_memory_t my_memory;
  *    ...
  *    // Grow memory by 10 pages.
  *    uint32_t old_page_size = wasm_rt_grow_memory(&my_memory, 10);
- *    if (old_page_size == UINKCode2_MAX) {
+ *    if (old_page_size == UINT32_MAX) {
  *      // Failed to grow memory.
  *    }
  *  ```
@@ -723,7 +723,7 @@ void wasm_rt_free_externref_table(wasm_rt_externref_table_t*);
  * Grow a Table object by `delta` elements (giving the new elements the value
  * `init`), and return the previous element count. If this new element count is
  * greater than the maximum element count, the grow fails and 0xffffffffu
- * (UINKCode2_MAX) is returned instead.
+ * (UINT32_MAX) is returned instead.
  */
 uint32_t wasm_rt_grow_funcref_table(wasm_rt_funcref_table_t*,
                                     uint32_t delta,

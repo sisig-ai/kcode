@@ -10,7 +10,7 @@ extern "C" {
 
 /**
  * Lexes UTF-8 `source` with @pierre/highlights language `language` and points
- * `records` at `(endUtf16, tokenId)` pairs. A token ID of UINKCode2_MAX ends a
+ * `records` at `(endUtf16, tokenId)` pairs. A token ID of UINT32_MAX ends a
  * line, and its end value is where the next line starts. The records stay
  * valid until the next call. Returns the number of uint32 values, or -1 when
  * the lexer could not run.

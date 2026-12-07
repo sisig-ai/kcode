@@ -99,7 +99,7 @@ static uint32_t read_u32(const uint8_t* at) {
 int64_t kcode_highlights_tokenize(const uint8_t* source, size_t length, uint8_t language,
                                const uint32_t** records) {
   *records = NULL;
-  if (length > UINKCode2_MAX - WASM_DEFAULT_PAGE_SIZE * 2) return -1;
+  if (length > UINT32_MAX - WASM_DEFAULT_PAGE_SIZE * 2) return -1;
 
   if (instantiated && w2c_highlights_memory(&instance)->pages > RESET_AFTER_PAGES &&
       length <= WASM_DEFAULT_PAGE_SIZE) {

@@ -4557,7 +4557,7 @@ SIMDE_DISABLE_UNWANTED_DIAGNOSTICS
   #elif defined(fpclassify)
     #define simde_math_issubnormalf(v) (fpclassify(v) == FP_SUBNORMAL)
   #elif defined(SIMDE_IEEE754_STORAGE)
-    #define simde_math_issubnormalf(v) (((simde_float32_as_uint32(v) & UINKCode2_C(0x7F800000)) == UINKCode2_C(0)) && ((simde_float32_as_uint32(v) & UINKCode2_C(0x007FFFFF)) != UINKCode2_C(0)))
+    #define simde_math_issubnormalf(v) (((simde_float32_as_uint32(v) & UINT32_C(0x7F800000)) == UINT32_C(0)) && ((simde_float32_as_uint32(v) & UINT32_C(0x007FFFFF)) != UINT32_C(0)))
   #endif
 #endif
 
@@ -6052,7 +6052,7 @@ simde_math_adds_i32(int32_t a, int32_t b) {
     uint32_t b_ = HEDLEY_STATIC_CAST(uint32_t, b);
     uint32_t r_ = a_ + b_;
 
-    a_ = (a_ >> ((8 * sizeof(r_)) - 1)) + INKCode2_MAX;
+    a_ = (a_ >> ((8 * sizeof(r_)) - 1)) + INT32_MAX;
     if (HEDLEY_STATIC_CAST(int32_t, ((a_ ^ b_) | ~(b_ ^ r_))) >= 0) {
       r_ = a_;
     }
@@ -6178,7 +6178,7 @@ simde_math_subs_i32(int32_t a, int32_t b) {
     uint32_t b_ = HEDLEY_STATIC_CAST(uint32_t, b);
     uint32_t r_ = a_ - b_;
 
-    a_ = (a_ >> 31) + INKCode2_MAX;
+    a_ = (a_ >> 31) + INT32_MAX;
 
     if (HEDLEY_STATIC_CAST(int32_t, (a_ ^ b_) & (a_ ^ r_)) < 0) {
       r_ = a_;
@@ -7618,13 +7618,13 @@ HEDLEY_DIAGNOSTIC_POP
    types for simde_float32/float64 instead of just assuming float and
    double. */
 
-#if !defined(SIMDE_FLOAKCode2_TYPE)
-#  define SIMDE_FLOAKCode2_TYPE float
-#  define SIMDE_FLOAKCode2_C(value) value##f
+#if !defined(SIMDE_FLOAT32_TYPE)
+#  define SIMDE_FLOAT32_TYPE float
+#  define SIMDE_FLOAT32_C(value) value##f
 #else
-#  define SIMDE_FLOAKCode2_C(value) ((SIMDE_FLOAKCode2_TYPE) value)
+#  define SIMDE_FLOAT32_C(value) ((SIMDE_FLOAT32_TYPE) value)
 #endif
-typedef SIMDE_FLOAKCode2_TYPE simde_float32;
+typedef SIMDE_FLOAT32_TYPE simde_float32;
 
 #if !defined(SIMDE_FLOAT64_TYPE)
 #  define SIMDE_FLOAT64_TYPE double
@@ -8326,13 +8326,13 @@ SIMDE_DIAGNOSTIC_DISABLE_CPP98_COMPAT_PEDANTIC_
   #define SIMDE_BUILTIN_TYPE_16_ long long
 #endif
 
-#if (INKCode2_MAX == INT_MAX) && (INKCode2_MIN == INT_MIN)
+#if (INT32_MAX == INT_MAX) && (INT32_MIN == INT_MIN)
   #define SIMDE_BUILTIN_SUFFIX_32_
   #define SIMDE_BUILTIN_TYPE_32_ int
-#elif (INKCode2_MAX == LONG_MAX) && (INKCode2_MIN == LONG_MIN)
+#elif (INT32_MAX == LONG_MAX) && (INT32_MIN == LONG_MIN)
   #define SIMDE_BUILTIN_SUFFIX_32_ l
   #define SIMDE_BUILTIN_TYPE_32_ long
-#elif (INKCode2_MAX == LLONG_MAX) && (INKCode2_MIN == LLONG_MIN)
+#elif (INT32_MAX == LLONG_MAX) && (INT32_MIN == LLONG_MIN)
   #define SIMDE_BUILTIN_SUFFIX_32_ ll
   #define SIMDE_BUILTIN_TYPE_32_ long long
 #endif
@@ -10416,7 +10416,7 @@ simde_wasm_i32x4_eq (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i32) / sizeof(r_.i32[0])) ; i++) {
-        r_.i32[i] = (a_.i32[i] == b_.i32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.i32[i] == b_.i32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -10478,7 +10478,7 @@ simde_wasm_f32x4_eq (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.f32) / sizeof(r_.f32[0])) ; i++) {
-        r_.i32[i] = (a_.f32[i] == b_.f32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.f32[i] == b_.f32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -10598,7 +10598,7 @@ simde_wasm_i32x4_ne (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i32) / sizeof(r_.i32[0])) ; i++) {
-        r_.i32[i] = (a_.i32[i] != b_.i32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.i32[i] != b_.i32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -10658,7 +10658,7 @@ simde_wasm_f32x4_ne (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.f32) / sizeof(r_.f32[0])) ; i++) {
-        r_.i32[i] = (a_.f32[i] != b_.f32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.f32[i] != b_.f32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -10790,7 +10790,7 @@ simde_wasm_i32x4_lt (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i32) / sizeof(r_.i32[0])) ; i++) {
-        r_.i32[i] = (a_.i32[i] < b_.i32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.i32[i] < b_.i32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -10965,7 +10965,7 @@ simde_wasm_u32x4_lt (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.u32) / sizeof(r_.u32[0])) ; i++) {
-        r_.u32[i] = (a_.u32[i] < b_.u32[i]) ? ~UINKCode2_C(0) : UINKCode2_C(0);
+        r_.u32[i] = (a_.u32[i] < b_.u32[i]) ? ~UINT32_C(0) : UINT32_C(0);
       }
     #endif
 
@@ -10998,7 +10998,7 @@ simde_wasm_f32x4_lt (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.f32) / sizeof(r_.f32[0])) ; i++) {
-        r_.i32[i] = (a_.f32[i] < b_.f32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.f32[i] < b_.f32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -11157,7 +11157,7 @@ simde_wasm_f32x4_gt (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.f32) / sizeof(r_.f32[0])) ; i++) {
-        r_.i32[i] = (a_.f32[i] > b_.f32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.f32[i] > b_.f32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -11285,7 +11285,7 @@ simde_wasm_i32x4_le (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i32) / sizeof(r_.i32[0])) ; i++) {
-        r_.i32[i] = (a_.i32[i] <= b_.i32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.i32[i] <= b_.i32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -11403,7 +11403,7 @@ simde_wasm_u32x4_le (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.u32) / sizeof(r_.u32[0])) ; i++) {
-        r_.u32[i] = (a_.u32[i] <= b_.u32[i]) ? ~UINKCode2_C(0) : UINKCode2_C(0);
+        r_.u32[i] = (a_.u32[i] <= b_.u32[i]) ? ~UINT32_C(0) : UINT32_C(0);
       }
     #endif
 
@@ -11434,7 +11434,7 @@ simde_wasm_f32x4_le (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.f32) / sizeof(r_.f32[0])) ; i++) {
-        r_.i32[i] = (a_.f32[i] <= b_.f32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.f32[i] <= b_.f32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -11560,7 +11560,7 @@ simde_wasm_i32x4_ge (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i32) / sizeof(r_.i32[0])) ; i++) {
-        r_.i32[i] = (a_.i32[i] >= b_.i32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.i32[i] >= b_.i32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -11684,7 +11684,7 @@ simde_wasm_u32x4_ge (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.u32) / sizeof(r_.u32[0])) ; i++) {
-        r_.u32[i] = (a_.u32[i] >= b_.u32[i]) ? ~UINKCode2_C(0) : UINKCode2_C(0);
+        r_.u32[i] = (a_.u32[i] >= b_.u32[i]) ? ~UINT32_C(0) : UINT32_C(0);
       }
     #endif
 
@@ -11715,7 +11715,7 @@ simde_wasm_f32x4_ge (simde_v128_t a, simde_v128_t b) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.f32) / sizeof(r_.f32[0])) ; i++) {
-        r_.i32[i] = (a_.f32[i] >= b_.f32[i]) ? ~INKCode2_C(0) : INKCode2_C(0);
+        r_.i32[i] = (a_.f32[i] >= b_.f32[i]) ? ~INT32_C(0) : INT32_C(0);
       }
     #endif
 
@@ -11770,7 +11770,7 @@ simde_wasm_v128_not (simde_v128_t a) {
       r_;
 
     #if defined(SIMDE_X86_SSE2_NATIVE)
-      r_.sse_m128i = _mm_xor_si128(a_.sse_m128i, _mm_set1_epi32(~INKCode2_C(0)));
+      r_.sse_m128i = _mm_xor_si128(a_.sse_m128i, _mm_set1_epi32(~INT32_C(0)));
     #elif defined(SIMDE_ARM_NEON_A32V7_NATIVE)
       r_.neon_i32 = vmvnq_s32(a_.neon_i32);
     #elif defined(SIMDE_VECTOR_SUBSCRIPT)
@@ -12247,7 +12247,7 @@ simde_wasm_i32x4_abs (simde_v128_t a) {
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i32) / sizeof(r_.i32[0])) ; i++) {
-        r_.i32[i] = (a_.i32[i] < INKCode2_C(0)) ? -a_.i32[i] : a_.i32[i];
+        r_.i32[i] = (a_.i32[i] < INT32_C(0)) ? -a_.i32[i] : a_.i32[i];
       }
     #endif
 
@@ -12303,7 +12303,7 @@ simde_wasm_f32x4_abs (simde_v128_t a) {
       r_;
 
     #if defined(SIMDE_X86_SSE2_NATIVE)
-      r_.sse_m128i = _mm_andnot_si128(_mm_set1_epi32(HEDLEY_STATIC_CAST(int32_t, UINKCode2_C(1) << 31)), a_.sse_m128i);
+      r_.sse_m128i = _mm_andnot_si128(_mm_set1_epi32(HEDLEY_STATIC_CAST(int32_t, UINT32_C(1) << 31)), a_.sse_m128i);
     #elif defined(SIMDE_ARM_NEON_A32V7_NATIVE)
       r_.neon_f32 = vabsq_f32(a_.neon_f32);
     #elif defined(SIMDE_POWER_ALTIVEC_P6_NATIVE)
@@ -12493,7 +12493,7 @@ simde_wasm_f32x4_neg (simde_v128_t a) {
       r_;
 
     #if defined(SIMDE_X86_SSE2_NATIVE)
-      r_.sse_m128i = _mm_xor_si128(_mm_set1_epi32(HEDLEY_STATIC_CAST(int32_t, UINKCode2_C(1) << 31)), a_.sse_m128i);
+      r_.sse_m128i = _mm_xor_si128(_mm_set1_epi32(HEDLEY_STATIC_CAST(int32_t, UINT32_C(1) << 31)), a_.sse_m128i);
     #elif defined(SIMDE_ARM_NEON_A32V7_NATIVE)
       r_.neon_f32 = vnegq_f32(a_.neon_f32);
     #elif defined(SIMDE_POWER_ALTIVEC_P8_NATIVE)
@@ -12558,7 +12558,7 @@ simde_wasm_v128_any_true (simde_v128_t a) {
     simde_bool r = 0;
 
     #if defined(SIMDE_X86_SSE4_1_NATIVE)
-      r = !_mm_test_all_zeros(a_.sse_m128i, _mm_set1_epi32(~INKCode2_C(0)));
+      r = !_mm_test_all_zeros(a_.sse_m128i, _mm_set1_epi32(~INT32_C(0)));
     #elif defined(SIMDE_X86_SSE2_NATIVE)
       r = _mm_movemask_epi8(_mm_cmpeq_epi8(a_.sse_m128i, _mm_setzero_si128())) != 0xffff;
     #elif defined(SIMDE_ARM_NEON_A64V8_NATIVE)
@@ -12679,7 +12679,7 @@ simde_wasm_i32x4_all_true (simde_v128_t a) {
     simde_v128_private a_ = simde_v128_to_private(a);
 
     #if defined(SIMDE_X86_SSE4_1_NATIVE)
-      return _mm_test_all_zeros(_mm_cmpeq_epi32(a_.sse_m128i, _mm_setzero_si128()), _mm_set1_epi32(~INKCode2_C(0)));
+      return _mm_test_all_zeros(_mm_cmpeq_epi32(a_.sse_m128i, _mm_setzero_si128()), _mm_set1_epi32(~INT32_C(0)));
     #elif defined(SIMDE_X86_SSE2_NATIVE)
       return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(a_.sse_m128i, _mm_setzero_si128()))) == 0;
     #elif defined(SIMDE_ARM_NEON_A64V8_NATIVE)
@@ -12694,7 +12694,7 @@ simde_wasm_i32x4_all_true (simde_v128_t a) {
     #elif defined(SIMDE_POWER_ALTIVEC_P6_NATIVE)
       return HEDLEY_STATIC_CAST(simde_bool, vec_all_ne(a_.altivec_i32, vec_splats(HEDLEY_STATIC_CAST(signed int, 0))));
     #else
-      int32_t r = !INKCode2_C(0);
+      int32_t r = !INT32_C(0);
 
       SIMDE_VECTORIZE_REDUCTION(&:r)
       for (size_t i = 0 ; i < (sizeof(a_.i32) / sizeof(a_.i32[0])) ; i++) {
@@ -12718,13 +12718,13 @@ simde_wasm_i64x2_all_true (simde_v128_t a) {
     simde_v128_private a_ = simde_v128_to_private(a);
 
     #if defined(SIMDE_X86_SSE4_1_NATIVE)
-      return _mm_test_all_zeros(_mm_cmpeq_epi64(a_.sse_m128i, _mm_setzero_si128()), _mm_set1_epi32(~INKCode2_C(0)));
+      return _mm_test_all_zeros(_mm_cmpeq_epi64(a_.sse_m128i, _mm_setzero_si128()), _mm_set1_epi32(~INT32_C(0)));
     #elif defined(SIMDE_X86_SSE2_NATIVE)
       return _mm_movemask_pd(_mm_cmpeq_pd(a_.sse_m128d, _mm_setzero_pd())) == 0;
     #elif defined(SIMDE_POWER_ALTIVEC_P7_NATIVE)
       return HEDLEY_STATIC_CAST(simde_bool, vec_all_ne(a_.altivec_i64, HEDLEY_REINTERPRET_CAST(__typeof__(a_.altivec_i64), vec_splats(0))));
     #else
-      int64_t r = !INKCode2_C(0);
+      int64_t r = !INT32_C(0);
 
       SIMDE_VECTORIZE_REDUCTION(&:r)
       for (size_t i = 0 ; i < (sizeof(a_.i64) / sizeof(a_.i64[0])) ; i++) {
@@ -13651,7 +13651,7 @@ simde_wasm_i16x8_q15mulr_sat (simde_v128_t a, simde_v128_t b) {
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i16) / sizeof(r_.i16[0])) ; i++) {
         int32_t tmp = HEDLEY_STATIC_CAST(int32_t, a_.i16[i]) * HEDLEY_STATIC_CAST(int32_t, b_.i16[i]);
-        tmp += UINKCode2_C(0x4000);
+        tmp += UINT32_C(0x4000);
         tmp >>= 15;
         r_.i16[i] = (tmp < INT16_MIN) ? INT16_MIN : ((tmp > INT16_MAX) ? (INT16_MAX) : HEDLEY_STATIC_CAST(int16_t, tmp));
       }
@@ -13852,7 +13852,7 @@ simde_wasm_u32x4_min (simde_v128_t a, simde_v128_t b) {
     #if defined(SIMDE_X86_SSE4_1_NATIVE)
       r_.sse_m128i = _mm_min_epu32(a_.sse_m128i, b_.sse_m128i);
     #elif defined(SIMDE_X86_SSE2_NATIVE)
-      const __m128i i32_min = _mm_set1_epi32(INKCode2_MIN);
+      const __m128i i32_min = _mm_set1_epi32(INT32_MIN);
       const __m128i difference = _mm_sub_epi32(a_.sse_m128i, b_.sse_m128i);
       __m128i m =
         _mm_cmpeq_epi32(
@@ -13864,7 +13864,7 @@ simde_wasm_u32x4_min (simde_v128_t a, simde_v128_t b) {
                 _mm_xor_si128(difference, i32_min),
                 _mm_xor_si128(a_.sse_m128i, i32_min)
               ),
-              _mm_set1_epi32(~INKCode2_C(0))
+              _mm_set1_epi32(~INT32_C(0))
             )
           ),
           _mm_setzero_si128()
@@ -15341,8 +15341,8 @@ simde_wasm_f32x4_demote_f64x2_zero (simde_v128_t a) {
     #else
       r_.f32[0] = HEDLEY_STATIC_CAST(simde_float32, a_.f64[0]);
       r_.f32[1] = HEDLEY_STATIC_CAST(simde_float32, a_.f64[1]);
-      r_.f32[2] = SIMDE_FLOAKCode2_C(0.0);
-      r_.f32[3] = SIMDE_FLOAKCode2_C(0.0);
+      r_.f32[2] = SIMDE_FLOAT32_C(0.0);
+      r_.f32[3] = SIMDE_FLOAT32_C(0.0);
     #endif
 
     return simde_v128_from_private(r_);
@@ -16696,7 +16696,7 @@ simde_wasm_u32x4_extadd_pairwise_u16x8 (simde_v128_t a) {
       r_.sse_m128i =
         _mm_add_epi32(
           _mm_srli_epi32(a_.sse_m128i, 16),
-          _mm_and_si128(a_.sse_m128i, _mm_set1_epi32(INKCode2_C(0x0000ffff)))
+          _mm_and_si128(a_.sse_m128i, _mm_set1_epi32(INT32_C(0x0000ffff)))
         );
     #elif defined(SIMDE_POWER_ALTIVEC_P6_NATIVE)
       SIMDE_POWER_ALTIVEC_VECTOR(unsigned short) one = vec_splat_u16(1);
@@ -17242,22 +17242,22 @@ simde_wasm_i32x4_trunc_sat_f32x4 (simde_v128_t a) {
     #elif defined(SIMDE_CONVERT_VECTOR_) && defined(SIMDE_FAST_CONVERSION_RANGE)
       SIMDE_CONVERT_VECTOR_(r_.i32, a_.f32);
     #elif defined(SIMDE_X86_SSE2_NATIVE)
-      const __m128i i32_max_mask = _mm_castps_si128(_mm_cmpgt_ps(a_.sse_m128, _mm_set1_ps(SIMDE_FLOAKCode2_C(2147483520.0))));
-      const __m128 clamped = _mm_max_ps(a_.sse_m128, _mm_set1_ps(HEDLEY_STATIC_CAST(simde_float32, INKCode2_MIN)));
+      const __m128i i32_max_mask = _mm_castps_si128(_mm_cmpgt_ps(a_.sse_m128, _mm_set1_ps(SIMDE_FLOAT32_C(2147483520.0))));
+      const __m128 clamped = _mm_max_ps(a_.sse_m128, _mm_set1_ps(HEDLEY_STATIC_CAST(simde_float32, INT32_MIN)));
       r_.sse_m128i = _mm_cvttps_epi32(clamped);
       #if defined(SIMDE_X86_SSE4_1_NATIVE)
         r_.sse_m128i =
           _mm_castps_si128(
             _mm_blendv_ps(
               _mm_castsi128_ps(r_.sse_m128i),
-              _mm_castsi128_ps(_mm_set1_epi32(INKCode2_MAX)),
+              _mm_castsi128_ps(_mm_set1_epi32(INT32_MAX)),
               _mm_castsi128_ps(i32_max_mask)
             )
           );
       #else
         r_.sse_m128i =
           _mm_or_si128(
-            _mm_and_si128(i32_max_mask, _mm_set1_epi32(INKCode2_MAX)),
+            _mm_and_si128(i32_max_mask, _mm_set1_epi32(INT32_MAX)),
             _mm_andnot_si128(i32_max_mask, r_.sse_m128i)
           );
       #endif
@@ -17265,14 +17265,14 @@ simde_wasm_i32x4_trunc_sat_f32x4 (simde_v128_t a) {
     #elif defined(SIMDE_CONVERT_VECTOR_) && defined(SIMDE_IEEE754_STORAGE) && !defined(SIMDE_ARCH_POWER)
       SIMDE_CONVERT_VECTOR_(r_.i32, a_.f32);
 
-      const __typeof__(a_.f32) max_representable = { SIMDE_FLOAKCode2_C(2147483520.0), SIMDE_FLOAKCode2_C(2147483520.0), SIMDE_FLOAKCode2_C(2147483520.0), SIMDE_FLOAKCode2_C(2147483520.0) };
+      const __typeof__(a_.f32) max_representable = { SIMDE_FLOAT32_C(2147483520.0), SIMDE_FLOAT32_C(2147483520.0), SIMDE_FLOAT32_C(2147483520.0), SIMDE_FLOAT32_C(2147483520.0) };
       __typeof__(r_.i32) max_mask = HEDLEY_REINTERPRET_CAST(__typeof__(max_mask), a_.f32 > max_representable);
-      __typeof__(r_.i32) max_i32 = { INKCode2_MAX, INKCode2_MAX, INKCode2_MAX, INKCode2_MAX };
+      __typeof__(r_.i32) max_i32 = { INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX };
       r_.i32  = (max_i32 & max_mask) | (r_.i32 & ~max_mask);
 
-      const __typeof__(a_.f32) min_representable = { HEDLEY_STATIC_CAST(simde_float32, INKCode2_MIN), HEDLEY_STATIC_CAST(simde_float32, INKCode2_MIN), HEDLEY_STATIC_CAST(simde_float32, INKCode2_MIN), HEDLEY_STATIC_CAST(simde_float32, INKCode2_MIN) };
+      const __typeof__(a_.f32) min_representable = { HEDLEY_STATIC_CAST(simde_float32, INT32_MIN), HEDLEY_STATIC_CAST(simde_float32, INT32_MIN), HEDLEY_STATIC_CAST(simde_float32, INT32_MIN), HEDLEY_STATIC_CAST(simde_float32, INT32_MIN) };
       __typeof__(r_.i32) min_mask = HEDLEY_REINTERPRET_CAST(__typeof__(min_mask), a_.f32 < min_representable);
-      __typeof__(r_.i32) min_i32 = { INKCode2_MIN, INKCode2_MIN, INKCode2_MIN, INKCode2_MIN };
+      __typeof__(r_.i32) min_i32 = { INT32_MIN, INT32_MIN, INT32_MIN, INT32_MIN };
       r_.i32  = (min_i32 & min_mask) | (r_.i32 & ~min_mask);
 
       r_.i32 &= HEDLEY_REINTERPRET_CAST(__typeof__(r_.i32), a_.f32 == a_.f32);
@@ -17280,11 +17280,11 @@ simde_wasm_i32x4_trunc_sat_f32x4 (simde_v128_t a) {
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.i32) / sizeof(r_.i32[0])) ; i++) {
         if (simde_math_isnanf(a_.f32[i])) {
-          r_.i32[i] = INKCode2_C(0);
-        } else if (a_.f32[i] < HEDLEY_STATIC_CAST(simde_float32, INKCode2_MIN)) {
-          r_.i32[i] = INKCode2_MIN;
-        } else if (a_.f32[i] > HEDLEY_STATIC_CAST(simde_float32, INKCode2_MAX)) {
-          r_.i32[i] = INKCode2_MAX;
+          r_.i32[i] = INT32_C(0);
+        } else if (a_.f32[i] < HEDLEY_STATIC_CAST(simde_float32, INT32_MIN)) {
+          r_.i32[i] = INT32_MIN;
+        } else if (a_.f32[i] > HEDLEY_STATIC_CAST(simde_float32, INT32_MAX)) {
+          r_.i32[i] = INT32_MAX;
         } else {
           r_.i32[i] = HEDLEY_STATIC_CAST(int32_t, a_.f32[i]);
         }
@@ -17314,7 +17314,7 @@ simde_wasm_u32x4_trunc_sat_f32x4 (simde_v128_t a) {
       #if defined(SIMDE_X86_AVX512VL_NATIVE)
         r_.sse_m128i = _mm_cvttps_epu32(a_.sse_m128);
       #else
-        __m128 first_oob_high = _mm_set1_ps(SIMDE_FLOAKCode2_C(4294967296.0));
+        __m128 first_oob_high = _mm_set1_ps(SIMDE_FLOAT32_C(4294967296.0));
         __m128 neg_zero_if_too_high =
           _mm_castsi128_ps(
             _mm_slli_epi32(
@@ -17332,8 +17332,8 @@ simde_wasm_u32x4_trunc_sat_f32x4 (simde_v128_t a) {
       #endif
 
       #if !defined(SIMDE_FAST_CONVERSION_RANGE)
-        r_.sse_m128i = _mm_and_si128(r_.sse_m128i, _mm_castps_si128(_mm_cmpgt_ps(a_.sse_m128, _mm_set1_ps(SIMDE_FLOAKCode2_C(0.0)))));
-        r_.sse_m128i = _mm_or_si128 (r_.sse_m128i, _mm_castps_si128(_mm_cmpge_ps(a_.sse_m128, _mm_set1_ps(SIMDE_FLOAKCode2_C(4294967296.0)))));
+        r_.sse_m128i = _mm_and_si128(r_.sse_m128i, _mm_castps_si128(_mm_cmpgt_ps(a_.sse_m128, _mm_set1_ps(SIMDE_FLOAT32_C(0.0)))));
+        r_.sse_m128i = _mm_or_si128 (r_.sse_m128i, _mm_castps_si128(_mm_cmpge_ps(a_.sse_m128, _mm_set1_ps(SIMDE_FLOAT32_C(4294967296.0)))));
       #endif
 
       #if !defined(SIMDE_FAST_NANS)
@@ -17342,10 +17342,10 @@ simde_wasm_u32x4_trunc_sat_f32x4 (simde_v128_t a) {
     #elif defined(SIMDE_CONVERT_VECTOR_) && defined(SIMDE_IEEE754_STORAGE)
       SIMDE_CONVERT_VECTOR_(r_.u32, a_.f32);
 
-      const __typeof__(a_.f32) max_representable = { SIMDE_FLOAKCode2_C(4294967040.0), SIMDE_FLOAKCode2_C(4294967040.0), SIMDE_FLOAKCode2_C(4294967040.0), SIMDE_FLOAKCode2_C(4294967040.0) };
+      const __typeof__(a_.f32) max_representable = { SIMDE_FLOAT32_C(4294967040.0), SIMDE_FLOAT32_C(4294967040.0), SIMDE_FLOAT32_C(4294967040.0), SIMDE_FLOAT32_C(4294967040.0) };
       r_.u32 |= HEDLEY_REINTERPRET_CAST(__typeof__(r_.u32), a_.f32 > max_representable);
 
-      const __typeof__(a_.f32) min_representable = { SIMDE_FLOAKCode2_C(0.0), };
+      const __typeof__(a_.f32) min_representable = { SIMDE_FLOAT32_C(0.0), };
       r_.u32 &= HEDLEY_REINTERPRET_CAST(__typeof__(r_.u32), a_.f32 > min_representable);
 
       r_.u32 &= HEDLEY_REINTERPRET_CAST(__typeof__(r_.u32), a_.f32 == a_.f32);
@@ -17353,10 +17353,10 @@ simde_wasm_u32x4_trunc_sat_f32x4 (simde_v128_t a) {
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(r_.u32) / sizeof(r_.u32[0])) ; i++) {
         if (simde_math_isnan(a_.f32[i]) ||
-            a_.f32[i] < SIMDE_FLOAKCode2_C(0.0)) {
-          r_.u32[i] = UINKCode2_C(0);
-        } else if (a_.f32[i] > HEDLEY_STATIC_CAST(simde_float32, UINKCode2_MAX)) {
-          r_.u32[i] = UINKCode2_MAX;
+            a_.f32[i] < SIMDE_FLOAT32_C(0.0)) {
+          r_.u32[i] = UINT32_C(0);
+        } else if (a_.f32[i] > HEDLEY_STATIC_CAST(simde_float32, UINT32_MAX)) {
+          r_.u32[i] = UINT32_MAX;
         } else {
           r_.u32[i] = HEDLEY_STATIC_CAST(uint32_t, a_.f32[i]);
         }
@@ -17381,7 +17381,7 @@ simde_wasm_i32x4_trunc_sat_f64x2_zero (simde_v128_t a) {
       r_;
 
     #if defined(SIMDE_ARM_NEON_A64V8_NATIVE)
-      r_.neon_i32 = vcombine_s32(vqmovn_s64(vcvtq_s64_f64(a_.neon_f64)), vdup_n_s32(INKCode2_C(0)));
+      r_.neon_i32 = vcombine_s32(vqmovn_s64(vcvtq_s64_f64(a_.neon_f64)), vdup_n_s32(INT32_C(0)));
     #elif defined(SIMDE_POWER_ALTIVEC_P7_NATIVE)
       SIMDE_POWER_ALTIVEC_VECTOR(double) in_not_nan =
         vec_and(a_.altivec_f64, vec_cmpeq(a_.altivec_f64, a_.altivec_f64));
@@ -17411,11 +17411,11 @@ simde_wasm_i32x4_trunc_sat_f64x2_zero (simde_v128_t a) {
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(a_.f64) / sizeof(a_.f64[0])) ; i++) {
         if (simde_math_isnan(a_.f64[i])) {
-          r_.i32[i] = INKCode2_C(0);
-        } else if (a_.f64[i] < HEDLEY_STATIC_CAST(simde_float64, INKCode2_MIN)) {
-          r_.i32[i] = INKCode2_MIN;
-        } else if (a_.f64[i] > HEDLEY_STATIC_CAST(simde_float64, INKCode2_MAX)) {
-          r_.i32[i] = INKCode2_MAX;
+          r_.i32[i] = INT32_C(0);
+        } else if (a_.f64[i] < HEDLEY_STATIC_CAST(simde_float64, INT32_MIN)) {
+          r_.i32[i] = INT32_MIN;
+        } else if (a_.f64[i] > HEDLEY_STATIC_CAST(simde_float64, INT32_MAX)) {
+          r_.i32[i] = INT32_MAX;
         } else {
           r_.i32[i] = HEDLEY_STATIC_CAST(int32_t, a_.f64[i]);
         }
@@ -17442,15 +17442,15 @@ simde_wasm_u32x4_trunc_sat_f64x2_zero (simde_v128_t a) {
       r_;
 
     #if defined(SIMDE_ARM_NEON_A64V8_NATIVE)
-      r_.neon_u32 = vcombine_u32(vqmovn_u64(vcvtq_u64_f64(a_.neon_f64)), vdup_n_u32(UINKCode2_C(0)));
+      r_.neon_u32 = vcombine_u32(vqmovn_u64(vcvtq_u64_f64(a_.neon_f64)), vdup_n_u32(UINT32_C(0)));
     #else
       SIMDE_VECTORIZE
       for (size_t i = 0 ; i < (sizeof(a_.f64) / sizeof(a_.f64[0])) ; i++) {
         if (simde_math_isnanf(a_.f64[i]) ||
             a_.f64[i] < SIMDE_FLOAT64_C(0.0)) {
-          r_.u32[i] = UINKCode2_C(0);
-        } else if (a_.f64[i] > HEDLEY_STATIC_CAST(simde_float64, UINKCode2_MAX)) {
-          r_.u32[i] = UINKCode2_MAX;
+          r_.u32[i] = UINT32_C(0);
+        } else if (a_.f64[i] > HEDLEY_STATIC_CAST(simde_float64, UINT32_MAX)) {
+          r_.u32[i] = UINT32_MAX;
         } else {
           r_.u32[i] = HEDLEY_STATIC_CAST(uint32_t, a_.f64[i]);
         }
@@ -17599,7 +17599,7 @@ simde_wasm_f32x4_ceil (simde_v128_t a) {
     #elif defined(SIMDE_X86_SSE2_NATIVE)
       /* https://github.com/WebAssembly/simd/pull/232 */
       const __m128i input_as_i32 = _mm_cvttps_epi32(a_.sse_m128);
-      const __m128i i32_min = _mm_set1_epi32(INKCode2_MIN);
+      const __m128i i32_min = _mm_set1_epi32(INT32_MIN);
       const __m128i input_is_out_of_range = _mm_or_si128(_mm_cmpeq_epi32(input_as_i32, i32_min), i32_min);
       const __m128 truncated =
         _mm_or_ps(
@@ -17626,7 +17626,7 @@ simde_wasm_f32x4_ceil (simde_v128_t a) {
         _mm_or_ps(
           _mm_andnot_ps(
             trunc_is_ge_input,
-            _mm_add_ps(truncated, _mm_set1_ps(SIMDE_FLOAKCode2_C(1.0)))
+            _mm_add_ps(truncated, _mm_set1_ps(SIMDE_FLOAT32_C(1.0)))
           ),
           _mm_and_ps(trunc_is_ge_input, truncated)
         );
@@ -17718,7 +17718,7 @@ simde_wasm_f32x4_floor (simde_v128_t a) {
               a_.sse_m128,
               tmp
             ),
-            _mm_set1_ps(SIMDE_FLOAKCode2_C(1.0))
+            _mm_set1_ps(SIMDE_FLOAT32_C(1.0))
           )
         );
     #elif defined(SIMDE_ARM_NEON_A32V8_NATIVE)
@@ -17730,10 +17730,10 @@ simde_wasm_f32x4_floor (simde_v128_t a) {
         vbslq_f32(
           vbicq_u32(
             vcagtq_f32(
-              vreinterpretq_f32_u32(vdupq_n_u32(UINKCode2_C(0x4B000000))),
+              vreinterpretq_f32_u32(vdupq_n_u32(UINT32_C(0x4B000000))),
               a_.f32
             ),
-            vdupq_n_u32(UINKCode2_C(0x80000000))
+            vdupq_n_u32(UINT32_C(0x80000000))
           ),
           input_truncated,
           a_.f32);
@@ -17746,7 +17746,7 @@ simde_wasm_f32x4_floor (simde_v128_t a) {
                 tmp,
                 a_.f32
               ),
-              vdupq_n_u32(UINKCode2_C(0x3F800000))
+              vdupq_n_u32(UINT32_C(0x3F800000))
             )
           )
         );

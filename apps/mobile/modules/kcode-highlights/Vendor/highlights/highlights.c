@@ -18,7 +18,7 @@
 #endif
 
 #include "highlights.h"
-#define IS_SINGLE_UNSHARED_DEFAULKCode2_MEMORY 1
+#define IS_SINGLE_UNSHARED_DEFAULT32_MEMORY 1
 
 // Computes a pointer to an object of the given size in a little-endian memory.
 //
@@ -43,7 +43,7 @@
 
 // We can only use Segue for this module if it uses a single unshared,
 // default-page, 32-bit imported or exported memory.
-#if WASM_RT_USE_SEGUE && IS_SINGLE_UNSHARED_DEFAULKCode2_MEMORY
+#if WASM_RT_USE_SEGUE && IS_SINGLE_UNSHARED_DEFAULT32_MEMORY
 #define WASM_RT_USE_SEGUE_FOR_THIS_MODULE 1
 #else
 #define WASM_RT_USE_SEGUE_FOR_THIS_MODULE 0
@@ -54,7 +54,7 @@
 #endif
 
 #if WASM_RT_USE_LOCAL_MEMORY_BASE_SIZE && WASM_RT_USE_MMAP && \
-    IS_SINGLE_UNSHARED_DEFAULKCode2_MEMORY && !WABT_BIG_ENDIAN
+    IS_SINGLE_UNSHARED_DEFAULT32_MEMORY && !WABT_BIG_ENDIAN
 #define WASM_RT_USE_LOCAL_MEMORY_BASE_SIZE_FOR_THIS_MODULE 1
 #else
 #define WASM_RT_USE_LOCAL_MEMORY_BASE_SIZE_FOR_THIS_MODULE 0
@@ -179,21 +179,21 @@ static inline uint64_t checked_add_u64(uint64_t a, uint64_t b) {
 #define WASM_RT_CHECK_BASE(mem)
 #endif
 
-// MEMCHECK_DEFAULKCode2 is an "accelerated" MEMCHECK used only for
+// MEMCHECK_DEFAULT32 is an "accelerated" MEMCHECK used only for
 // default-page-size, 32-bit memories. It may do nothing at all
 // (if hardware bounds-checking is enabled via guard pages)
 // or it may do a slightly faster RANGE_CHECK.
 #if WASM_RT_MEMCHECK_GUARD_PAGES
-#define MEMCHECK_DEFAULKCode2(mem, local_memory_size, a, t) \
+#define MEMCHECK_DEFAULT32(mem, local_memory_size, a, t) \
   WASM_RT_CHECK_BASE(mem);
 #else
 #if WASM_RT_USE_LOCAL_MEMORY_BASE_SIZE_FOR_THIS_MODULE
-#define MEMCHECK_DEFAULKCode2(mem, local_memory_size, a, t)     \
+#define MEMCHECK_DEFAULT32(mem, local_memory_size, a, t)     \
   WASM_RT_CHECK_BASE(mem);                                   \
   if (UNLIKELY(a + (uint64_t)sizeof(t) > local_memory_size)) \
     TRAP(OOB);
 #else
-#define MEMCHECK_DEFAULKCode2(mem, local_memory_size, a, t) \
+#define MEMCHECK_DEFAULT32(mem, local_memory_size, a, t) \
   WASM_RT_CHECK_BASE(mem);                               \
   if (UNLIKELY(a + (uint64_t)sizeof(t) > mem->size))     \
     TRAP(OOB);
@@ -264,7 +264,7 @@ static inline void load_data(u8* dest, const u8* src, size_t n) {
       uint8_t* const wasm_rt_local_memory_base,                              \
       uint64_t wasm_rt_local_memory_size, wasm_rt##shared##memory_t* mem,    \
       u64 addr) {                                                            \
-    MEMCHECK_DEFAULKCode2(mem, wasm_rt_local_memory_size, addr, mem_type);      \
+    MEMCHECK_DEFAULT32(mem, wasm_rt_local_memory_size, addr, mem_type);      \
     ret_kw name##_unchecked(wasm_rt_local_memory_base, mem, addr);           \
   }                                                                          \
   static inline return_type name(uint8_t* const wasm_rt_local_memory_base,   \
@@ -280,7 +280,7 @@ static inline void load_data(u8* dest, const u8* src, size_t n) {
       uint8_t* const wasm_rt_local_memory_base,                            \
       uint64_t wasm_rt_local_memory_size, wasm_rt##shared##memory_t* mem,  \
       u64 addr, val_type1 val1) {                                          \
-    MEMCHECK_DEFAULKCode2(mem, wasm_rt_local_memory_size, addr, mem_type);    \
+    MEMCHECK_DEFAULT32(mem, wasm_rt_local_memory_size, addr, mem_type);    \
     ret_kw name##_unchecked(wasm_rt_local_memory_base, mem, addr, val1);   \
   }                                                                        \
   static inline return_type name(uint8_t* const wasm_rt_local_memory_base, \
@@ -297,7 +297,7 @@ static inline void load_data(u8* dest, const u8* src, size_t n) {
       uint8_t* const wasm_rt_local_memory_base,                                \
       uint64_t wasm_rt_local_memory_size, wasm_rt##shared##memory_t* mem,      \
       u64 addr, val_type1 val1, val_type2 val2) {                              \
-    MEMCHECK_DEFAULKCode2(mem, wasm_rt_local_memory_size, addr, mem_type);        \
+    MEMCHECK_DEFAULT32(mem, wasm_rt_local_memory_size, addr, mem_type);        \
     ret_kw name##_unchecked(wasm_rt_local_memory_base, mem, addr, val1, val2); \
   }                                                                            \
   static inline return_type name(uint8_t* const wasm_rt_local_memory_base,     \
@@ -444,9 +444,9 @@ POPCOUNT_DEFINE_PORTABLE(I64_POPCNT, u64)
    : (UNLIKELY((x) == min && (y) == -1)) ? 0                 \
                                          : (ut)((x) % (y)))
 
-#define I32_DIV_S(x, y) DIV_S(u32, INKCode2_MIN, (s32)x, (s32)y)
+#define I32_DIV_S(x, y) DIV_S(u32, INT32_MIN, (s32)x, (s32)y)
 #define I64_DIV_S(x, y) DIV_S(u64, INT64_MIN, (s64)x, (s64)y)
-#define I32_REM_S(x, y) REM_S(u32, INKCode2_MIN, (s32)x, (s32)y)
+#define I32_REM_S(x, y) REM_S(u32, INT32_MIN, (s32)x, (s32)y)
 #define I64_REM_S(x, y) REM_S(u64, INT64_MIN, (s64)x, (s64)y)
 
 #define DIVREM_U(op, x, y) \
@@ -485,7 +485,7 @@ POPCOUNT_DEFINE_PORTABLE(I64_POPCNT, u64)
                                                  : (ut)(st)(x))
 
 #define I32_TRUNC_S_F32(x) \
-  TRUNC_S(u32, s32, f32, (f32)INKCode2_MIN, >=, 2147483648.f, x)
+  TRUNC_S(u32, s32, f32, (f32)INT32_MIN, >=, 2147483648.f, x)
 #define I64_TRUNC_S_F32(x) \
   TRUNC_S(u64, s64, f32, (f32)INT64_MIN, >=, (f32)INT64_MAX, x)
 #define I32_TRUNC_S_F64(x) \
@@ -510,14 +510,14 @@ POPCOUNT_DEFINE_PORTABLE(I64_POPCNT, u64)
                                   : (ut)(st)(x))
 
 #define I32_TRUNC_SAT_S_F32(x)                                            \
-  TRUNC_SAT_S(u32, s32, f32, (f32)INKCode2_MIN, INKCode2_MIN, >=, 2147483648.f, \
-              INKCode2_MAX, x)
+  TRUNC_SAT_S(u32, s32, f32, (f32)INT32_MIN, INT32_MIN, >=, 2147483648.f, \
+              INT32_MAX, x)
 #define I64_TRUNC_SAT_S_F32(x)                                              \
   TRUNC_SAT_S(u64, s64, f32, (f32)INT64_MIN, INT64_MIN, >=, (f32)INT64_MAX, \
               INT64_MAX, x)
 #define I32_TRUNC_SAT_S_F64(x)                                        \
-  TRUNC_SAT_S(u32, s32, f64, -2147483649., INKCode2_MIN, >, 2147483648., \
-              INKCode2_MAX, x)
+  TRUNC_SAT_S(u32, s32, f64, -2147483649., INT32_MIN, >, 2147483648., \
+              INT32_MAX, x)
 #define I64_TRUNC_SAT_S_F64(x)                                              \
   TRUNC_SAT_S(u64, s64, f64, (f64)INT64_MIN, INT64_MIN, >=, (f64)INT64_MAX, \
               INT64_MAX, x)
@@ -529,10 +529,10 @@ POPCOUNT_DEFINE_PORTABLE(I64_POPCNT, u64)
                                    : (ut)(x))
 
 #define I32_TRUNC_SAT_U_F32(x) \
-  TRUNC_SAT_U(u32, f32, 4294967296.f, UINKCode2_MAX, x)
+  TRUNC_SAT_U(u32, f32, 4294967296.f, UINT32_MAX, x)
 #define I64_TRUNC_SAT_U_F32(x) \
   TRUNC_SAT_U(u64, f32, (f32)UINT64_MAX, UINT64_MAX, x)
-#define I32_TRUNC_SAT_U_F64(x) TRUNC_SAT_U(u32, f64, 4294967296., UINKCode2_MAX, x)
+#define I32_TRUNC_SAT_U_F64(x) TRUNC_SAT_U(u32, f64, 4294967296., UINT32_MAX, x)
 #define I64_TRUNC_SAT_U_F64(x) \
   TRUNC_SAT_U(u64, f64, (f64)UINT64_MAX, UINT64_MAX, x)
 
