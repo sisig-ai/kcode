@@ -11,6 +11,7 @@ import {
 } from "@kcode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { AsyncResult } from "effect/reactivity";
 
 import { act, render, type Screen } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
@@ -36,8 +37,10 @@ import { SidebarProvider } from "./ui/sidebar";
 
 const commands = vi.hoisted(() => ({
   updateSuite: vi.fn(async () => ({ _tag: "Success", value: {} })),
+  removeSuiteThread: vi.fn(async () => ({ _tag: "Success", value: {} })),
   other: vi.fn(async () => ({ _tag: "Success", value: {} })),
 }));
+const settleThreadCommand = vi.fn();
 
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
@@ -45,7 +48,9 @@ vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: { readonly label?: string }) =>
     command.label === "environment-data:suites:update-suite"
       ? commands.updateSuite
-      : commands.other,
+      : command.label === "environment-data:suites:remove-suite-thread"
+        ? commands.removeSuiteThread
+        : commands.other,
 }));
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
@@ -66,6 +71,10 @@ vi.mock(import("../state/suites"), async (original) => {
       ...actual.suiteCommands,
       createSuite: { ...actual.suiteCommands.createSuite, permissionAtom: () => allowed },
       updateSuite: { ...actual.suiteCommands.updateSuite, permissionAtom: () => allowed },
+      removeSuiteThread: {
+        ...actual.suiteCommands.removeSuiteThread,
+        permissionAtom: () => allowed,
+      },
     },
   };
 });
@@ -139,6 +148,19 @@ function scopedSuite(input: {
 
 const threadItem = (screen: Screen, id: string) =>
   screen.container.querySelector<HTMLElement>(`[data-thread-item$="${id}"]`);
+
+const settledMemberThreadIds = new Set<string>();
+
+async function openMemberContextMenu(screen: Screen, id: string) {
+  await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+  const row = threadItem(screen, id)?.querySelector<HTMLElement>("[data-sidebar-row]");
+  if (!row) throw new Error(`No Suite member row for ${id}`);
+  await act(async () => {
+    row.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    );
+  });
+}
 
 const suiteRowOf = (screen: Screen, title: string) =>
   screen
@@ -215,7 +237,12 @@ async function withSidebar(
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   commands.updateSuite.mockClear();
+  commands.removeSuiteThread.mockClear();
   commands.other.mockClear();
+  settleThreadCommand.mockReset();
+  settleThreadCommand.mockResolvedValue(AsyncResult.success(undefined));
+  settledMemberThreadIds.clear();
+  stack.defer(() => settledMemberThreadIds.clear());
   // The New Suite dialog outlives a render, and a modal hides the sidebar from role queries.
   stack.defer(() => setNewSuiteDialogOpen(false));
   setNewSuiteDialogOpen(false);
@@ -231,7 +258,15 @@ async function withSidebar(
   stack.defer(() => __setSuitesForTests(null));
   __setSuitesForTests(suites);
   vi.mocked(useProjects).mockReturnValue([web]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useQuietThreadShells).mockImplementation(() =>
+    settledMemberThreadIds.size === 0
+      ? threads
+      : threads.map((thread) =>
+          settledMemberThreadIds.has(thread.id)
+            ? { ...thread, settledOverride: "settled" as const }
+            : thread,
+        ),
+  );
   vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
   vi.mocked(useServerConfigs).mockReturnValue(
     new Map([
@@ -242,7 +277,7 @@ async function withSidebar(
     ]),
   );
   vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
-  vi.mocked(useOrchestrationCommand).mockReturnValue(vi.fn());
+  vi.mocked(useOrchestrationCommand).mockReturnValue(settleThreadCommand);
   const routeThreadRef = options.routeThreadRef ?? null;
   vi.mocked(useThreadRouteTarget).mockReturnValue(
     routeThreadRef === null ? null : { kind: "server", threadRef: routeThreadRef },
@@ -348,6 +383,56 @@ describe("sidebar Suites section", () => {
       expect(
         settled.compareDocumentPosition(rerenderedActive) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+    });
+  });
+
+  it("gives an expanded Suite's member the standard thread menu plus Remove from Suite", async () => {
+    await withSidebar(async (screen) => {
+      await openMemberContextMenu(screen, "thread-member-active");
+
+      await expect.element(page.getByRole("menuitem", { name: "Settle thread" })).toBeVisible();
+      await expect.element(page.getByRole("menuitem", { name: "Remove from Suite" })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+    });
+  });
+
+  it("settles a member from its expanded Suite menu and hides it while settled threads are hidden", async () => {
+    await withSidebar(async (screen) => {
+      await openMemberContextMenu(screen, "thread-member-active");
+      await userEvent.click(page.getByRole("menuitem", { name: "Settle thread" }));
+
+      await vi.waitFor(() =>
+        expect(settleThreadCommand).toHaveBeenCalledWith({
+          environmentId: localEnvironmentId,
+          input: { threadId: ThreadId.make("thread-member-active") },
+        }),
+      );
+
+      settledMemberThreadIds.add("thread-member-active");
+      // Re-expanding re-reads the shells, as the settings swap in the test above needs too.
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+      expect(threadItem(screen, "thread-member-active")).toBeNull();
+      await expect.element(screen.getByText("Older member thread", { exact: true })).toBeVisible();
+    });
+  });
+
+  it("removes a member from its expanded Suite menu", async () => {
+    await withSidebar(async (screen) => {
+      await openMemberContextMenu(screen, "thread-member-active");
+      await userEvent.click(page.getByRole("menuitem", { name: "Remove from Suite" }));
+
+      await vi.waitFor(() =>
+        expect(commands.removeSuiteThread).toHaveBeenCalledWith({
+          environmentId: localEnvironmentId,
+          input: {
+            suiteId: SuiteId.make("suite-active"),
+            environmentId: localEnvironmentId,
+            threadId: ThreadId.make("thread-member-active"),
+          },
+        }),
+      );
     });
   });
 

@@ -7,7 +7,7 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import { orderSuiteMembers, visibleSuites } from "@kcode/client-runtime/state/suites";
-import type { EnvironmentId, SuiteThread, SuiteUpdateInput } from "@kcode/contracts";
+import type { EnvironmentId, SuiteId, SuiteThread, SuiteUpdateInput } from "@kcode/contracts";
 import { SuiteColor } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
@@ -145,6 +145,7 @@ export function SidebarSuitesSection({
                   <SuiteMemberFallbackRow
                     key={key}
                     member={member}
+                    suiteId={suite.id}
                     suiteEnvironmentId={suite.environmentId}
                   />
                 ) : (
@@ -300,17 +301,62 @@ function SuiteRow({
 /** A member on a machine this client cannot read yet: its title is all the Suite stored. */
 function SuiteMemberFallbackRow({
   member,
+  suiteId,
   suiteEnvironmentId,
 }: {
   readonly member: SuiteThread;
+  readonly suiteId: SuiteId;
   readonly suiteEnvironmentId: EnvironmentId;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
+  const removeThread = useAtomCommand(suiteCommands.removeSuiteThread, { reportFailure: false });
+  const canRemove = useAtomValue(
+    suiteCommands.removeSuiteThread.permissionAtom(suiteEnvironmentId),
+  );
   const className =
     "flex h-7 w-full items-center truncate rounded-sm px-2.5 text-start text-sm text-secondary-label";
 
+  const handleContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const api = readLocalApi();
+    if (!api) return;
+    void (async () => {
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show(
+          [
+            {
+              id: "remove-from-suite",
+              label: gt`Remove from Suite`,
+              disabled: !canRemove,
+            },
+          ],
+          { x: event.clientX, y: event.clientY },
+          contextMenuSourceOf(event),
+        ),
+      );
+      if (clicked._tag === "Failure" || clicked.value === null) return;
+      const result = await removeThread({
+        environmentId: suiteEnvironmentId,
+        input: {
+          suiteId,
+          environmentId: member.environmentId,
+          threadId: member.threadId,
+        },
+      });
+      if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't remove that thread from this Suite.`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+      });
+    })();
+  };
+
   return (
-    <li className="list-none py-0.5 ps-5.5">
+    <li className="list-none py-0.5 ps-5.5" onContextMenu={handleContextMenu}>
       {member.environmentId === suiteEnvironmentId ? (
         <span className={className}>{member.title}</span>
       ) : (

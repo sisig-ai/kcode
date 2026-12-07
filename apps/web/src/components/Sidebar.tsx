@@ -69,6 +69,7 @@ import {
 } from "@kcode/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  type ContextMenuItem,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadId,
@@ -172,8 +173,9 @@ import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
-import { useSuites } from "../state/suites";
-import { suiteMemberThreadKeys } from "@kcode/client-runtime/state/suites";
+import { suiteCommands, useSuites } from "../state/suites";
+import { suiteMemberThreadKeys, suiteOfThreadKey } from "@kcode/client-runtime/state/suites";
+import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -198,6 +200,7 @@ import {
   canMarkLatestRunUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
+  type ThreadActionMenuId,
 } from "./threadActionMenu.logic";
 import {
   applySidebarThreadDrop,
@@ -1007,6 +1010,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const removeSuiteThread = useAtomCommand(suiteCommands.removeSuiteThread, {
+    reportFailure: false,
+  });
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -2945,8 +2951,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
+          // Suite members are hidden from the regular groups, so their shell lives here only.
+          memberThreadByKey.get(threadKey) ??
           searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
+        const threadSuite = suiteOfThreadKey(suites, threadKey);
+        const canRemoveFromSuite =
+          threadSuite !== undefined &&
+          appAtomRegistry.get(
+            suiteCommands.removeSuiteThread.permissionAtom(threadSuite.environmentId),
+          );
         const threadWorkspacePath =
           thread.worktreePath ??
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
@@ -2956,8 +2970,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
         const isRegeneratingTitle = thread.titleRegeneration != null;
-        const isSettled = settledThreadKeysRef.current.has(threadKey);
-        const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
+        const isSettled =
+          settledThreadKeysRef.current.has(threadKey) || thread.settledOverride === "settled";
+        const isSnoozed =
+          snoozedThreadKeysRef.current.has(threadKey) ||
+          effectiveSnoozed(thread, { now: new Date().toISOString() });
         const isPinned = thread.pinnedAt != null;
         const snoozePresets = resolveSnoozePresets(
           new Date(),
@@ -2972,57 +2989,86 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const threadMenuItems: ReadonlyArray<
+          ContextMenuItem<ThreadActionMenuId | "remove-from-suite">
+        > = [
+          ...buildThreadActionMenuItems({
+            canOperate: readEnvironmentScope(
+              threadRef.environmentId,
+              AuthOrchestrationOperateScope,
+            ),
+            canTriage: threadTriagePermitted(threadRef.environmentId),
+            branch: thread.branch ?? null,
+            // An archived project is not a filter choice.
+            projectFilter:
+              threadProjectGroup && !threadProjectGroup.archived
+                ? {
+                    label: threadProjectGroup.displayName,
+                    isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
+                  }
+                : null,
+            isPinned,
+            isSettled,
+            autoSettleEnabled: thread.autoSettleDisabledAt == null,
+            isSnoozed,
+            canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+            isRegeneratingTitle,
+            isRunning: !threadRuntimeCanArchive(thread.runtime),
+            hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+            canShareWithGuest: appAtomRegistry.get(canShareWithGuestAtom(threadRef.environmentId)),
+            canMoveWorkspace:
+              thread.lineage.relationshipToParent !== "subagent" &&
+              threadCanStartHandoff(thread.handoff) &&
+              readCanMoveThreadWorkspace(threadRef.environmentId),
+            canContinueElsewhere:
+              threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+            canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+            canRename: !fromSearch,
+            supports: {
+              settlement: configLoaded,
+              autoSettleOptOut: supportsAutoSettleOptOut,
+              snooze: configLoaded,
+              pinning: configLoaded,
+              titleRegeneration: configLoaded,
+            },
+            snoozePresets,
+          }),
+          ...(threadSuite === undefined
+            ? []
+            : [
+                {
+                  id: "remove-from-suite" as const,
+                  label: gt`Remove from Suite`,
+                  separatorBefore: true,
+                  disabled: !canRemoveFromSuite,
+                },
+              ]),
+        ];
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            buildThreadActionMenuItems({
-              canOperate: readEnvironmentScope(
-                threadRef.environmentId,
-                AuthOrchestrationOperateScope,
-              ),
-              canTriage: threadTriagePermitted(threadRef.environmentId),
-              branch: thread.branch ?? null,
-              // An archived project is not a filter choice.
-              projectFilter:
-                threadProjectGroup && !threadProjectGroup.archived
-                  ? {
-                      label: threadProjectGroup.displayName,
-                      isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
-                    }
-                  : null,
-              isPinned,
-              isSettled,
-              autoSettleEnabled: thread.autoSettleDisabledAt == null,
-              isSnoozed,
-              canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-              isRegeneratingTitle,
-              isRunning: !threadRuntimeCanArchive(thread.runtime),
-              hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
-              canShareWithGuest: appAtomRegistry.get(
-                canShareWithGuestAtom(threadRef.environmentId),
-              ),
-              canMoveWorkspace:
-                thread.lineage.relationshipToParent !== "subagent" &&
-                threadCanStartHandoff(thread.handoff) &&
-                readCanMoveThreadWorkspace(threadRef.environmentId),
-              canContinueElsewhere:
-                threadCanStartHandoff(thread.handoff) &&
-                readCanMoveThreads(threadRef.environmentId),
-              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-              canRename: !fromSearch,
-              supports: {
-                settlement: configLoaded,
-                autoSettleOptOut: supportsAutoSettleOptOut,
-                snooze: configLoaded,
-                pinning: configLoaded,
-                titleRegeneration: configLoaded,
-              },
-              snoozePresets,
-            }),
-            position,
-            source,
-          ),
+          api.contextMenu.show(threadMenuItems, position, source),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (clicked.value === "remove-from-suite") {
+          if (threadSuite === undefined || !canRemoveFromSuite) return;
+          const result = await removeSuiteThread({
+            environmentId: threadSuite.environmentId,
+            input: {
+              suiteId: threadSuite.id,
+              environmentId: threadRef.environmentId,
+              threadId: threadRef.threadId,
+            },
+          });
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            toastManager.add({
+              type: "error",
+              title: gt`Couldn't remove that thread from this Suite.`,
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                gt`Try again in a moment.`,
+            });
+          }
+          return;
+        }
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))
