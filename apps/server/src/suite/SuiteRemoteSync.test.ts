@@ -508,6 +508,70 @@ it.effect("a member's delete there removes the artifact here and clears the copy
   );
 });
 
+it.effect("a member's delete there does not remove an artifact this side edited since", () => {
+  const harness = makeHarness({ paused: true });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      const home = homeOf(suite.id);
+      yield* suites.writeArtifact({ suiteId: suite.id, name: "plan", content: "# Plan" });
+      // The copy the other machine had before this side moved on to revision 2.
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: environmentId,
+          suiteId: suite.id,
+          suiteTitle: "Alpha",
+          threadIds: [linkedThread],
+          artifacts: [{ name: "plan", revision: 1 }],
+          contents: [
+            {
+              name: "plan",
+              revision: 1,
+              content: "# Plan",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+      yield* mirror.delete({ home, name: "plan" });
+      yield* suites.writeArtifact({
+        suiteId: suite.id,
+        name: "plan",
+        content: "# Plan, here 2",
+      });
+      yield* harness.release();
+      yield* drain;
+
+      const stored = yield* suites.readArtifact({ suiteId: suite.id, name: "plan" });
+      assert.strictEqual(stored.revision, 2);
+      assert.strictEqual(stored.content, "# Plan, here 2");
+      assert.deepStrictEqual(
+        (yield* mirror.list(home)).map(({ name, revision }) => ({ name, revision })),
+        [{ name: "plan", revision: 2 }],
+        "the copy takes this side's text back instead of staying deleted",
+      );
+      assert.strictEqual((yield* mirror.read({ home, name: "plan" })).content, "# Plan, here 2");
+      assert.deepStrictEqual(
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: environmentId,
+            suiteId: suite.id,
+            suiteTitle: "Alpha",
+            threadIds: [linkedThread],
+            artifacts: [{ name: "plan", revision: 2 }],
+            waitMs: 0,
+          },
+          linkSessionId,
+        ),
+        { need: [], changed: [] },
+        "the copy is clean at this revision",
+      );
+    }),
+  );
+});
+
 it.effect("a member's edit there is not doubled into a conflict while the call is out", () => {
   const harness = makeHarness({ latencyMs: 2 });
   return harness.run(

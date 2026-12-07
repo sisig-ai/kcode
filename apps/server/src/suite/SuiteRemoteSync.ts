@@ -185,6 +185,19 @@ const make = Effect.gen(function* () {
     const push: Array<string> = [];
     for (const artifact of changed) {
       if (artifact.deleted) {
+        // A delete from a stale copy must not remove a newer edit home made after that copy.
+        const current = yield* suites
+          .readArtifact({ suiteId, name: artifact.name })
+          .pipe(Effect.option);
+        if (Option.isSome(current) && current.value.revision !== artifact.baseRevision) {
+          acks.push({
+            name: artifact.name,
+            revision: current.value.revision,
+            localSeq: artifact.localSeq,
+          });
+          push.push(artifact.name);
+          continue;
+        }
         yield* suites
           .deleteArtifact({ suiteId, name: artifact.name })
           .pipe(Effect.orElseSucceed(() => ({ removed: false })));
