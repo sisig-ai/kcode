@@ -43,8 +43,14 @@ import {
   SuiteListMemoriesInput,
   SuiteListMemoriesResult,
   SuiteReadArtifactInput,
+  SuiteCommitment,
   SuiteRemoveThreadInput,
+  SuiteUndoMemoryInput,
+  SuiteUndoMemoryResult,
+  SuiteUpdateCommitmentInput,
   SuiteUpdateInput,
+  SuiteWriteMemoryInput,
+  SuiteWriteMemoryResult,
   SuiteWriteArtifactInput,
   SuitesSnapshot,
 } from "./suite.ts";
@@ -591,6 +597,9 @@ export const WS_METHODS = {
   suitesDeleteArtifact: "suites.deleteArtifact",
   suitesListMemories: "suites.listMemories",
   suitesForgetMemory: "suites.forgetMemory",
+  suitesWriteMemory: "suites.writeMemory",
+  suitesUndoMemory: "suites.undoMemory",
+  suitesUpdateCommitment: "suites.updateCommitment",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -1891,6 +1900,24 @@ const WsSuitesForgetMemoryRpc = Rpc.make(WS_METHODS.suitesForgetMemory, {
   error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
 });
 
+const WsSuitesWriteMemoryRpc = Rpc.make(WS_METHODS.suitesWriteMemory, {
+  payload: SuiteWriteMemoryInput,
+  success: SuiteWriteMemoryResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesUndoMemoryRpc = Rpc.make(WS_METHODS.suitesUndoMemory, {
+  payload: SuiteUndoMemoryInput,
+  success: SuiteUndoMemoryResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesUpdateCommitmentRpc = Rpc.make(WS_METHODS.suitesUpdateCommitment, {
+  payload: SuiteUpdateCommitmentInput,
+  success: SuiteCommitment,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2798,6 +2825,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsSuitesDeleteArtifactRpc,
   WsSuitesListMemoriesRpc,
   WsSuitesForgetMemoryRpc,
+  WsSuitesWriteMemoryRpc,
+  WsSuitesUndoMemoryRpc,
+  WsSuitesUpdateCommitmentRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,

@@ -106,6 +106,13 @@ export const SuiteArtifact = Schema.Struct({
 });
 export type SuiteArtifact = typeof SuiteArtifact.Type;
 
+/**
+ * Who stands behind a memory entry: the user (`owner`), the Suite agent (`coordinator`), or another
+ * thread in the Suite (`member`). A member cannot replace an owner entry, only propose a change.
+ */
+export const SuiteMemoryOrigin = Schema.Literals(["owner", "coordinator", "member"]);
+export type SuiteMemoryOrigin = typeof SuiteMemoryOrigin.Type;
+
 /** One durable fact a Suite keeps across its threads. */
 export const SuiteMemoryEntry = Schema.Struct({
   key: MaestroMemoryKey,
@@ -114,8 +121,57 @@ export const SuiteMemoryEntry = Schema.Struct({
   updatedAt: Schema.String,
   /** The thread that last wrote the entry; absent from servers older than this field. */
   updatedByThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+  /** Absent from servers older than this field. */
+  origin: Schema.optionalKey(SuiteMemoryOrigin),
+  /** How many older versions the Suite's own machine keeps, for undo; only in the memory list. */
+  versions: Schema.optionalKey(Schema.Number),
 });
 export type SuiteMemoryEntry = typeof SuiteMemoryEntry.Type;
+
+export const SuiteCommitmentState = Schema.Literals([
+  "open",
+  "ready_for_review",
+  "waiting_user",
+  "done",
+  "dropped",
+]);
+export type SuiteCommitmentState = typeof SuiteCommitmentState.Type;
+
+export const SuiteCommitmentOwner = Schema.Literals(["user", "coordinator", "thread"]);
+export type SuiteCommitmentOwner = typeof SuiteCommitmentOwner.Type;
+
+/** How a commitment started: the Suite agent's tool, its launch or message to a thread, or the user. */
+export const SuiteCommitmentSource = Schema.Literals(["agent", "launch", "steer", "user_intent"]);
+export type SuiteCommitmentSource = typeof SuiteCommitmentSource.Type;
+
+export const SUITE_COMMITMENT_OUTCOME_MAX_LENGTH = 300;
+export const SUITE_COMMITMENT_TEXT_MAX_LENGTH = 1000;
+export const SUITE_COMMITMENT_MAX_OPEN = 100;
+
+/** One promised outcome the Suite tracks until it is done or dropped. Kept on the Suite's own machine. */
+export const SuiteCommitment = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  outcome: Schema.String,
+  doneWhen: Schema.String,
+  owner: SuiteCommitmentOwner,
+  threadEnvironmentId: Schema.NullOr(EnvironmentId),
+  threadId: Schema.NullOr(ThreadId),
+  runId: Schema.NullOr(Schema.String),
+  state: SuiteCommitmentState,
+  dueAt: Schema.NullOr(Schema.String),
+  retryAt: Schema.NullOr(Schema.String),
+  resolution: Schema.NullOr(Schema.String),
+  evidence: Schema.NullOr(Schema.String),
+  /** Keys of the owner decisions this commitment was briefed with. */
+  reliesOn: Schema.Array(MaestroMemoryKey),
+  /** Set when a decision it relies on changed after it opened; cleared by any update. */
+  flag: Schema.NullOr(Schema.String),
+  source: SuiteCommitmentSource,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  closedAt: Schema.NullOr(Schema.String),
+});
+export type SuiteCommitment = typeof SuiteCommitment.Type;
 
 export const Suite = Schema.Struct({
   id: SuiteId,
@@ -131,6 +187,8 @@ export const Suite = Schema.Struct({
   members: Schema.Array(SuiteThread),
   artifacts: Schema.Array(SuiteArtifactSummary),
   memoryCount: Schema.Number,
+  /** Every unclosed commitment and the newest closed ones; older servers send none. */
+  commitments: Schema.Array(SuiteCommitment).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type Suite = typeof Suite.Type;
 
@@ -208,6 +266,43 @@ export const SuiteForgetMemoryResult = Schema.Struct({
   total: Schema.Number,
 });
 export type SuiteForgetMemoryResult = typeof SuiteForgetMemoryResult.Type;
+
+export const SuiteUndoMemoryInput = Schema.Struct({
+  suiteId: SuiteId,
+  key: MaestroMemoryKey,
+});
+export type SuiteUndoMemoryInput = typeof SuiteUndoMemoryInput.Type;
+
+export const SuiteUndoMemoryResult = Schema.Struct({
+  entry: Schema.NullOr(SuiteMemoryEntry),
+});
+export type SuiteUndoMemoryResult = typeof SuiteUndoMemoryResult.Type;
+
+/** The user's own correction of a memory entry; it becomes an owner entry. */
+export const SuiteWriteMemoryInput = Schema.Struct({
+  suiteId: SuiteId,
+  key: MaestroMemoryKey,
+  text: MaestroMemoryText,
+  kind: Schema.optionalKey(MaestroMemoryKind),
+});
+export type SuiteWriteMemoryInput = typeof SuiteWriteMemoryInput.Type;
+
+export const SuiteWriteMemoryResult = Schema.Struct({
+  entry: SuiteMemoryEntry,
+  total: Schema.Number,
+});
+export type SuiteWriteMemoryResult = typeof SuiteWriteMemoryResult.Type;
+
+/** The user's change to a commitment from the UI: close, drop, or reopen it. */
+export const SuiteUpdateCommitmentInput = Schema.Struct({
+  suiteId: SuiteId,
+  commitmentId: TrimmedNonEmptyString,
+  state: SuiteCommitmentState,
+  resolution: Schema.optionalKey(
+    TrimmedString.check(Schema.isMaxLength(SUITE_COMMITMENT_TEXT_MAX_LENGTH)),
+  ),
+});
+export type SuiteUpdateCommitmentInput = typeof SuiteUpdateCommitmentInput.Type;
 
 export class SuiteError extends Schema.TaggedError<SuiteError>()("SuiteError", {
   message: TrimmedNonEmptyString,

@@ -26,7 +26,15 @@ import {
   type Suite,
   type SuiteArtifact,
   type SuiteArtifactSummary,
+  type SuiteCommitment,
+  type SuiteCommitmentOwner,
+  type SuiteCommitmentSource,
+  type SuiteCommitmentState,
+  SUITE_COMMITMENT_MAX_OPEN,
+  SUITE_COMMITMENT_OUTCOME_MAX_LENGTH,
+  SUITE_COMMITMENT_TEXT_MAX_LENGTH,
   type SuiteMemoryEntry,
+  type SuiteMemoryOrigin,
   type SuiteThread,
   type SuiteThreadSource,
   SuiteUpdateInput,
@@ -48,6 +56,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
+import {
+  COMMITMENT_COLUMNS,
+  type CommitmentRow,
+  DEFAULT_THREAD_DONE_WHEN,
+  encodeReliesOn,
+  evidenceGap,
+  outcomeOf,
+  toCommitment,
+} from "./commitments.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -88,6 +105,7 @@ export class SuiteStoreError extends Schema.TaggedError<SuiteStoreError>()("Suit
     "read-memory",
     "write-memory",
     "forget-memory",
+    "commitment",
     "read-artifact",
     "write-artifact",
     "delete-artifact",
@@ -144,8 +162,15 @@ export interface SuiteServiceShape {
     readonly threadId?: ThreadId;
     /** When the write was made, for one that arrives from a linked machine; now when omitted. */
     readonly updatedAt?: string;
+    /** Who stands behind it, when the caller knows better than the thread id (a linked machine). */
+    readonly origin?: SuiteMemoryOrigin;
   }) => Effect.Effect<
-    { readonly entry: SuiteMemoryEntry; readonly total: number },
+    {
+      readonly entry: SuiteMemoryEntry;
+      readonly total: number;
+      /** Set when a member's change to an owner entry was kept as a proposal instead. */
+      readonly proposalFor?: string;
+    },
     SuiteInputError | SuiteNotFoundError | SuiteStoreError
   >;
   readonly forgetMemory: (input: {
@@ -153,10 +178,90 @@ export interface SuiteServiceShape {
     readonly key: string;
     /** The thread that asked; absent when the user forgets from the UI. */
     readonly threadId?: ThreadId;
+    readonly origin?: SuiteMemoryOrigin;
   }) => Effect.Effect<
     { readonly removed: boolean; readonly total: number },
     SuiteInputError | SuiteNotFoundError | SuiteStoreError
   >;
+  /** Every entry with how many older versions it keeps, for the Memories tab. */
+  readonly listMemories: (
+    suiteId: SuiteId,
+  ) => Effect.Effect<ReadonlyArray<SuiteMemoryEntry>, SuiteNotFoundError | SuiteStoreError>;
+  /** Puts back the newest older version of an entry; the user's action from the Memories tab. */
+  readonly undoMemory: (input: {
+    readonly suiteId: SuiteId;
+    readonly key: string;
+  }) => Effect.Effect<
+    { readonly entry: SuiteMemoryEntry | null },
+    SuiteNotFoundError | SuiteStoreError
+  >;
+  readonly listCommitments: (input: {
+    readonly suiteId: SuiteId;
+    readonly includeClosed?: boolean;
+  }) => Effect.Effect<ReadonlyArray<SuiteCommitment>, SuiteNotFoundError | SuiteStoreError>;
+  readonly openCommitment: (input: {
+    readonly suiteId: SuiteId;
+    readonly outcome: string;
+    readonly doneWhen: string;
+    readonly owner: SuiteCommitmentOwner;
+    readonly source: SuiteCommitmentSource;
+    readonly thread?: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+    readonly dueAt?: string;
+    readonly retryAt?: string;
+    readonly reliesOn?: ReadonlyArray<string>;
+    /** What started it, so the same message never opens it twice. */
+    readonly sourceRef?: string;
+  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  readonly updateCommitment: (input: {
+    readonly suiteId: SuiteId;
+    readonly commitmentId: string;
+    readonly outcome?: string;
+    readonly doneWhen?: string;
+    readonly owner?: SuiteCommitmentOwner;
+    readonly state?: "open" | "ready_for_review" | "waiting_user";
+    readonly dueAt?: string | null;
+    readonly retryAt?: string | null;
+    readonly evidence?: string;
+  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  /**
+   * Done needs evidence that answers the done rule, unless the user closes it. Dropped needs a
+   * reason. Reopening is an update to `open` by the user.
+   */
+  readonly closeCommitment: (input: {
+    readonly suiteId: SuiteId;
+    readonly commitmentId: string;
+    readonly state: "done" | "dropped";
+    readonly resolution: string;
+    readonly evidence?: string;
+    readonly byUser?: boolean;
+  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  /** The user's change from the Commitments tab: done or dropped without the guard, or reopen. */
+  readonly setCommitmentStateByUser: (input: {
+    readonly suiteId: SuiteId;
+    readonly commitmentId: string;
+    readonly state: SuiteCommitmentState;
+    readonly resolution?: string;
+  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  /**
+   * The Suite agent launched or messaged a member thread: open its commitment, or move the open
+   * one back to work. Returns the commitment the thread now works on.
+   */
+  readonly noteThreadDispatch: (input: {
+    readonly suiteId: SuiteId;
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly message: string;
+    readonly kind: "launch" | "steer";
+    readonly reliesOn: ReadonlyArray<string>;
+  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  /** A member thread's report arrived: its open commitments wait for review or for the user. */
+  readonly noteThreadReport: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly runId: string;
+    readonly blocked: boolean;
+    readonly summary: string;
+  }) => Effect.Effect<ReadonlyArray<SuiteCommitment>, SuiteStoreError>;
   readonly listArtifacts: (
     suiteId: SuiteId,
   ) => Effect.Effect<ReadonlyArray<SuiteArtifactSummary>, SuiteNotFoundError | SuiteStoreError>;
@@ -239,6 +344,7 @@ interface MemoryRow {
   readonly key: string;
   readonly text: string;
   readonly kind: string;
+  readonly origin: string;
   readonly updatedAt: string;
   readonly updatedByThreadId: string | null;
 }
@@ -280,15 +386,27 @@ const isSuiteColor = Schema.is(SuiteColor);
 
 const toSuiteColor = (value: string): SuiteColor => (isSuiteColor(value) ? value : "blue");
 
+const toMemoryOrigin = (value: string): SuiteMemoryOrigin =>
+  value === "owner" || value === "member" ? value : "coordinator";
+
 const toMemoryEntry = (row: MemoryRow): SuiteMemoryEntry => ({
   key: row.key,
   text: row.text,
   kind: toMemoryKind(row.kind),
+  origin: toMemoryOrigin(row.origin),
   updatedAt: row.updatedAt,
   updatedByThreadId: row.updatedByThreadId === null ? null : ThreadId.make(row.updatedByThreadId),
 });
 
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+/** Older versions of a memory entry kept for undo, on the Suite's own machine only. */
+const SUITE_MEMORY_HISTORY_VERSIONS = 5;
+const PROPOSAL_SUFFIX = "-proposal";
+/** Closed commitments that still ride in the snapshot, newest first. */
+const SNAPSHOT_CLOSED_COMMITMENTS = 20;
+/** Closed commitments kept per Suite; older ones are removed when another closes. */
+const KEPT_CLOSED_COMMITMENTS = 200;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -344,6 +462,23 @@ const make = Effect.gen(function* () {
     return rows[0]?.count ?? 0;
   });
 
+  const loadSnapshotCommitments = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    const rows = yield* sql<CommitmentRow>`
+      SELECT * FROM (
+        SELECT ${sql.literal(COMMITMENT_COLUMNS)} FROM suite_commitments
+        WHERE suite_id = ${suiteId} AND state NOT IN ('done', 'dropped')
+      )
+      UNION ALL
+      SELECT * FROM (
+        SELECT ${sql.literal(COMMITMENT_COLUMNS)} FROM suite_commitments
+        WHERE suite_id = ${suiteId} AND state IN ('done', 'dropped')
+        ORDER BY closed_at DESC
+        LIMIT ${SNAPSHOT_CLOSED_COMMITMENTS}
+      )
+    `;
+    return rows.map(toCommitment);
+  });
+
   const toSuite = Effect.fnUntraced(function* (row: SuiteRow) {
     const suiteId = SuiteId.make(row.suiteId);
     return {
@@ -358,6 +493,7 @@ const make = Effect.gen(function* () {
       members: yield* loadMembers(suiteId),
       artifacts: yield* loadArtifactSummaries(suiteId),
       memoryCount: yield* countMemories(suiteId),
+      commitments: yield* loadSnapshotCommitments(suiteId),
     } satisfies Suite;
   });
 
@@ -690,33 +826,89 @@ const make = Effect.gen(function* () {
 
   const readAllMemories = (suiteId: SuiteId) =>
     sql<MemoryRow>`
-      SELECT key, text, kind, updated_at AS "updatedAt",
+      SELECT key, text, kind, origin, updated_at AS "updatedAt",
              updated_by_thread_id AS "updatedByThreadId"
       FROM suite_memories
       WHERE suite_id = ${suiteId}
       ORDER BY updated_at DESC, rowid DESC
     `.pipe(Effect.map((rows) => rows.map(toMemoryEntry)));
 
-  /**
-   * A preference the Suite agent saved is the user's decision. Another thread proposes a change
-   * under its own key instead of replacing or forgetting it; the user and the agent still can.
-   */
-  const refuseOverOwnerDecision = (
+  /** Who stands behind a write: the user from the UI, the Suite agent, or any other thread. */
+  const originOfWrite = (
     suite: Suite,
-    existing: SuiteMemoryEntry | undefined,
-    threadId: ThreadId | undefined,
-  ) =>
-    existing !== undefined &&
-    existing.kind === "preference" &&
-    existing.updatedByThreadId === suite.coordinatorThreadId &&
-    threadId !== undefined &&
-    threadId !== suite.coordinatorThreadId
-      ? Effect.fail(
-          new SuiteInputError({
-            reason: `"${existing.key}" is an owner decision. Do not replace it; propose a change under a new key, such as ${existing.key}-proposal.`,
-          }),
-        )
-      : Effect.void;
+    input: { readonly threadId?: ThreadId; readonly origin?: SuiteMemoryOrigin },
+    kind: MaestroMemoryKind,
+  ): SuiteMemoryOrigin => {
+    if (input.origin !== undefined) return input.origin;
+    if (input.threadId === undefined) return "owner";
+    if (input.threadId === suite.coordinatorThreadId)
+      return kind === "preference" ? "owner" : "coordinator";
+    return "member";
+  };
+
+  const keepHistory = Effect.fnUntraced(function* (suiteId: SuiteId, entry: SuiteMemoryEntry) {
+    yield* sql`
+      INSERT INTO suite_memory_history
+        (suite_id, key, text, kind, origin, updated_at, updated_by_thread_id, replaced_at)
+      VALUES (
+        ${suiteId}, ${entry.key}, ${entry.text}, ${entry.kind}, ${entry.origin ?? "coordinator"},
+        ${entry.updatedAt}, ${entry.updatedByThreadId ?? null}, ${yield* nowIso}
+      )
+    `;
+    yield* sql`
+      DELETE FROM suite_memory_history
+      WHERE suite_id = ${suiteId} AND key = ${entry.key} AND history_id NOT IN (
+        SELECT history_id FROM suite_memory_history
+        WHERE suite_id = ${suiteId} AND key = ${entry.key}
+        ORDER BY history_id DESC
+        LIMIT ${SUITE_MEMORY_HISTORY_VERSIONS}
+      )
+    `;
+  });
+
+  const forgottenAt = Effect.fnUntraced(function* (suiteId: SuiteId, key: string) {
+    const rows = yield* sql<{ readonly forgottenAt: string }>`
+      SELECT forgotten_at AS "forgottenAt" FROM suite_memory_tombstones
+      WHERE suite_id = ${suiteId} AND key = ${key}
+    `;
+    return rows[0]?.forgottenAt;
+  });
+
+  /** Open commitments briefed with a decision that just changed say so, until they are updated. */
+  const flagCommitmentsRelyingOn = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    key: string,
+    change: "corrected" | "forgotten",
+  ) {
+    const at = yield* nowIso;
+    const flagged = yield* sql<IdRow>`
+      UPDATE suite_commitments
+      SET flag = ${`The decision "${key}" was ${change} on ${at.slice(0, 10)} after this was briefed. Check the work still matches it.`},
+          updated_at = ${at}
+      WHERE suite_id = ${suiteId}
+        AND state NOT IN ('done', 'dropped')
+        AND EXISTS (SELECT 1 FROM json_each(relies_on) WHERE json_each.value = ${key})
+      RETURNING commitment_id AS "id"
+    `;
+    return flagged.length;
+  });
+
+  const proposalKey = (key: string) =>
+    `${key.slice(0, 64 - PROPOSAL_SUFFIX.length)}${PROPOSAL_SUFFIX}`;
+
+  const upsertMemory = Effect.fnUntraced(function* (suiteId: SuiteId, entry: SuiteMemoryEntry) {
+    yield* sql`
+      INSERT INTO suite_memories
+        (suite_id, key, text, kind, origin, updated_at, updated_by_thread_id)
+      VALUES (
+        ${suiteId}, ${entry.key}, ${entry.text}, ${entry.kind}, ${entry.origin ?? "coordinator"},
+        ${entry.updatedAt}, ${entry.updatedByThreadId ?? null}
+      )
+      ON CONFLICT (suite_id, key) DO UPDATE
+        SET text = excluded.text, kind = excluded.kind, origin = excluded.origin,
+            updated_at = excluded.updated_at, updated_by_thread_id = excluded.updated_by_thread_id
+    `;
+  });
 
   const readMemories: SuiteServiceShape["readMemories"] = Effect.fn("SuiteService.readMemories")(
     function* (input) {
@@ -733,6 +925,19 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const listMemories: SuiteServiceShape["listMemories"] = Effect.fn("SuiteService.listMemories")(
+    function* (suiteId) {
+      const entries = yield* readMemories({ suiteId });
+      const counts = yield* sql<{ readonly key: string; readonly count: number }>`
+        SELECT key, COUNT(*) AS "count" FROM suite_memory_history
+        WHERE suite_id = ${suiteId}
+        GROUP BY key
+      `.pipe(Effect.mapError(storeError("read-memory")));
+      const versions = new Map(counts.map((row) => [row.key, row.count]));
+      return entries.map((entry) => ({ ...entry, versions: versions.get(entry.key) ?? 0 }));
+    },
+  );
+
   const writeMemory: SuiteServiceShape["writeMemory"] = Effect.fn("SuiteService.writeMemory")(
     function* (input) {
       const suite = yield* get(input.suiteId);
@@ -741,41 +946,59 @@ const make = Effect.gen(function* () {
         text: input.text.trim(),
         kind: input.kind ?? "fact",
       }).pipe(Effect.mapError(() => new SuiteInputError({ reason: SUITE_MEMORY_INPUT_REASON })));
+      const origin = originOfWrite(suite, input, decoded.kind);
 
       return yield* memoryPermit.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* readAllMemories(input.suiteId).pipe(
             Effect.mapError(storeError("write-memory")),
           );
+          // A write from a linked machine made before a forget must not bring the fact back.
+          if (input.updatedAt !== undefined) {
+            const forgotten = yield* forgottenAt(input.suiteId, decoded.key).pipe(
+              Effect.mapError(storeError("write-memory")),
+            );
+            if (forgotten !== undefined && input.updatedAt <= forgotten) {
+              return yield* new SuiteInputError({
+                reason: `"${decoded.key}" was forgotten after this change was made.`,
+              });
+            }
+          }
           const existing = current.find((entry) => entry.key === decoded.key);
-          yield* refuseOverOwnerDecision(suite, existing, input.threadId);
+          // A member's change to the user's decision waits as a proposal for the agent or the user.
+          const proposal = existing?.origin === "owner" && origin === "member";
+          const key = proposal ? proposalKey(decoded.key) : decoded.key;
+          const replaced = proposal ? current.find((entry) => entry.key === key) : existing;
           // Nothing is evicted: a new key waits until someone forgets one.
-          if (existing === undefined && current.length >= SUITE_MEMORY_MAX_ENTRIES) {
+          if (replaced === undefined && current.length >= SUITE_MEMORY_MAX_ENTRIES) {
             return yield* new SuiteInputError({
               reason: memoryFullReason("Suite", SUITE_MEMORY_MAX_ENTRIES, current),
             });
           }
           const entry = {
-            ...decoded,
+            key,
+            text: decoded.text,
+            kind: proposal ? "fact" : decoded.kind,
+            origin,
             updatedAt: input.updatedAt ?? (yield* nowIso),
             updatedByThreadId: input.threadId ?? null,
           } satisfies SuiteMemoryEntry;
-          yield* sql`
-            INSERT INTO suite_memories
-              (suite_id, key, text, kind, updated_at, updated_by_thread_id)
-            VALUES (
-              ${input.suiteId}, ${entry.key}, ${entry.text}, ${entry.kind}, ${entry.updatedAt},
-              ${entry.updatedByThreadId}
-            )
-            ON CONFLICT (suite_id, key) DO UPDATE
-              SET text = excluded.text, kind = excluded.kind, updated_at = excluded.updated_at,
-                  updated_by_thread_id = excluded.updated_by_thread_id
-          `.pipe(Effect.mapError(storeError("write-memory")));
+          yield* Effect.gen(function* () {
+            if (replaced !== undefined) yield* keepHistory(input.suiteId, replaced);
+            yield* upsertMemory(input.suiteId, entry);
+            yield* sql`
+              DELETE FROM suite_memory_tombstones
+              WHERE suite_id = ${input.suiteId} AND key = ${key}
+            `;
+            if (!proposal && existing !== undefined && existing.text !== entry.text) {
+              yield* flagCommitmentsRelyingOn(input.suiteId, key, "corrected");
+            }
+          }).pipe(sql.withTransaction, Effect.mapError(storeError("write-memory")));
           const total = yield* countMemories(input.suiteId).pipe(
             Effect.mapError(storeError("write-memory")),
           );
           yield* publish;
-          return { entry, total };
+          return proposal ? { entry, total, proposalFor: decoded.key } : { entry, total };
         }),
       );
     },
@@ -785,30 +1008,407 @@ const make = Effect.gen(function* () {
     function* (input) {
       const suite = yield* get(input.suiteId);
       const key = input.key.trim().toLowerCase();
+      const origin = originOfWrite(suite, input, "fact");
       return yield* memoryPermit.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* readAllMemories(input.suiteId).pipe(
             Effect.mapError(storeError("forget-memory")),
           );
-          yield* refuseOverOwnerDecision(
-            suite,
-            current.find((entry) => entry.key === key),
-            input.threadId,
-          );
-          const removed = yield* sql<{ readonly key: string }>`
-            DELETE FROM suite_memories
-            WHERE suite_id = ${input.suiteId} AND key = ${key}
-            RETURNING key
-          `.pipe(Effect.mapError(storeError("forget-memory")));
+          const existing = current.find((entry) => entry.key === key);
+          if (existing?.origin === "owner" && origin === "member") {
+            return yield* new SuiteInputError({
+              reason: `"${key}" is the user's decision, so a thread cannot forget it. Propose the change instead: write the reason under the key ${proposalKey(key)}.`,
+            });
+          }
+          const at = yield* nowIso;
+          const removed = yield* Effect.gen(function* () {
+            const rows = yield* sql<{ readonly key: string }>`
+              DELETE FROM suite_memories
+              WHERE suite_id = ${input.suiteId} AND key = ${key}
+              RETURNING key
+            `;
+            yield* sql`
+              DELETE FROM suite_memory_history WHERE suite_id = ${input.suiteId} AND key = ${key}
+            `;
+            yield* sql`
+              INSERT INTO suite_memory_tombstones (suite_id, key, forgotten_at)
+              VALUES (${input.suiteId}, ${key}, ${at})
+              ON CONFLICT (suite_id, key) DO UPDATE SET forgotten_at = excluded.forgotten_at
+            `;
+            if (rows.length > 0) yield* flagCommitmentsRelyingOn(input.suiteId, key, "forgotten");
+            return rows.length > 0;
+          }).pipe(sql.withTransaction, Effect.mapError(storeError("forget-memory")));
           const total = yield* countMemories(input.suiteId).pipe(
             Effect.mapError(storeError("forget-memory")),
           );
-          if (removed.length > 0) yield* publish;
-          return { removed: removed.length > 0, total };
+          if (removed) yield* publish;
+          return { removed, total };
         }),
       );
     },
   );
+
+  const undoMemory: SuiteServiceShape["undoMemory"] = Effect.fn("SuiteService.undoMemory")(
+    function* (input) {
+      yield* get(input.suiteId).pipe(Effect.asVoid);
+      const key = input.key.trim().toLowerCase();
+      return yield* memoryPermit.withPermits(1)(
+        Effect.gen(function* () {
+          const restored = yield* Effect.gen(function* () {
+            const rows = yield* sql<MemoryRow & { readonly historyId: number }>`
+              SELECT history_id AS "historyId", key, text, kind, origin, updated_at AS "updatedAt",
+                     updated_by_thread_id AS "updatedByThreadId"
+              FROM suite_memory_history
+              WHERE suite_id = ${input.suiteId} AND key = ${key}
+              ORDER BY history_id DESC
+              LIMIT 1
+            `;
+            const previous = rows[0];
+            if (previous === undefined) return null;
+            const entry = toMemoryEntry(previous);
+            yield* upsertMemory(input.suiteId, entry);
+            yield* sql`DELETE FROM suite_memory_history WHERE history_id = ${previous.historyId}`;
+            yield* flagCommitmentsRelyingOn(input.suiteId, key, "corrected");
+            return entry;
+          }).pipe(sql.withTransaction, Effect.mapError(storeError("write-memory")));
+          if (restored !== null) yield* publish;
+          return { entry: restored };
+        }),
+      );
+    },
+  );
+
+  const commitmentPermit = yield* Semaphore.make(1);
+
+  const readCommitment = Effect.fnUntraced(function* (suiteId: SuiteId, commitmentId: string) {
+    const rows = yield* sql<CommitmentRow>`
+      SELECT ${sql.literal(COMMITMENT_COLUMNS)} FROM suite_commitments
+      WHERE suite_id = ${suiteId} AND commitment_id = ${commitmentId}
+    `.pipe(Effect.mapError(storeError("commitment")));
+    const row = rows[0];
+    if (row === undefined) {
+      return yield* new SuiteInputError({
+        reason: `No commitment "${commitmentId}" in this Suite. Call suite_commitment_list for the ids.`,
+      });
+    }
+    return toCommitment(row);
+  });
+
+  const commitmentText = (value: string, label: string, maxLength: number) => {
+    const trimmed = value.trim();
+    return trimmed.length === 0 || trimmed.length > maxLength
+      ? Effect.fail(
+          new SuiteInputError({
+            reason: `A commitment needs ${label} of 1-${maxLength} characters.`,
+          }),
+        )
+      : Effect.succeed(trimmed);
+  };
+
+  const listCommitments: SuiteServiceShape["listCommitments"] = Effect.fn(
+    "SuiteService.listCommitments",
+  )(function* (input) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const rows = yield* (
+      input.includeClosed === true
+        ? sql<CommitmentRow>`
+            SELECT ${sql.literal(COMMITMENT_COLUMNS)} FROM suite_commitments
+            WHERE suite_id = ${input.suiteId}
+            ORDER BY (state IN ('done', 'dropped')), COALESCE(due_at, '9999'), created_at
+          `
+        : sql<CommitmentRow>`
+            SELECT ${sql.literal(COMMITMENT_COLUMNS)} FROM suite_commitments
+            WHERE suite_id = ${input.suiteId} AND state NOT IN ('done', 'dropped')
+            ORDER BY COALESCE(due_at, '9999'), created_at
+          `
+    ).pipe(Effect.mapError(storeError("commitment")));
+    return rows.map(toCommitment);
+  });
+
+  const insertCommitment = Effect.fnUntraced(function* (
+    input: Parameters<SuiteServiceShape["openCommitment"]>[0],
+  ) {
+    const outcome = yield* commitmentText(
+      input.outcome,
+      "an outcome",
+      SUITE_COMMITMENT_OUTCOME_MAX_LENGTH,
+    );
+    const doneWhen = yield* commitmentText(
+      input.doneWhen,
+      "a done rule",
+      SUITE_COMMITMENT_TEXT_MAX_LENGTH,
+    );
+    if (input.sourceRef !== undefined) {
+      const existing = yield* sql<CommitmentRow>`
+        SELECT ${sql.literal(COMMITMENT_COLUMNS)} FROM suite_commitments
+        WHERE suite_id = ${input.suiteId} AND source_ref = ${input.sourceRef}
+      `.pipe(Effect.mapError(storeError("commitment")));
+      if (existing[0] !== undefined) return toCommitment(existing[0]);
+    }
+    const open = yield* sql<CountRow>`
+      SELECT COUNT(*) AS "count" FROM suite_commitments
+      WHERE suite_id = ${input.suiteId} AND state NOT IN ('done', 'dropped')
+    `.pipe(Effect.mapError(storeError("commitment")));
+    if ((open[0]?.count ?? 0) >= SUITE_COMMITMENT_MAX_OPEN) {
+      return yield* new SuiteInputError({
+        reason: `This Suite has ${SUITE_COMMITMENT_MAX_OPEN} open commitments. Close or drop one first.`,
+      });
+    }
+    const at = yield* nowIso;
+    const commitment = {
+      id: yield* randomUuidV4,
+      outcome,
+      doneWhen,
+      owner: input.owner,
+      threadEnvironmentId: input.thread?.environmentId ?? null,
+      threadId: input.thread?.threadId ?? null,
+      runId: null,
+      state: "open",
+      dueAt: input.dueAt ?? null,
+      retryAt: input.retryAt ?? null,
+      resolution: null,
+      evidence: null,
+      reliesOn: [...new Set(input.reliesOn ?? [])],
+      flag: null,
+      source: input.source,
+      createdAt: at,
+      updatedAt: at,
+      closedAt: null,
+    } satisfies SuiteCommitment;
+    yield* sql`
+      INSERT INTO suite_commitments (
+        commitment_id, suite_id, outcome, done_when, owner, thread_environment_id, thread_id,
+        state, due_at, retry_at, relies_on, source, source_ref, created_at, updated_at
+      ) VALUES (
+        ${commitment.id}, ${input.suiteId}, ${outcome}, ${doneWhen}, ${commitment.owner},
+        ${commitment.threadEnvironmentId}, ${commitment.threadId}, 'open', ${commitment.dueAt},
+        ${commitment.retryAt}, ${encodeReliesOn(commitment.reliesOn)}, ${commitment.source},
+        ${input.sourceRef ?? null}, ${at}, ${at}
+      )
+    `.pipe(Effect.mapError(storeError("commitment")));
+    return commitment;
+  });
+
+  const openCommitment: SuiteServiceShape["openCommitment"] = Effect.fn(
+    "SuiteService.openCommitment",
+  )(function* (input) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const commitment = yield* commitmentPermit.withPermits(1)(insertCommitment(input));
+    yield* publish;
+    return commitment;
+  });
+
+  const updateCommitment: SuiteServiceShape["updateCommitment"] = Effect.fn(
+    "SuiteService.updateCommitment",
+  )(function* (input) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const updated = yield* commitmentPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* readCommitment(input.suiteId, input.commitmentId);
+        const outcome =
+          input.outcome === undefined
+            ? current.outcome
+            : yield* commitmentText(
+                input.outcome,
+                "an outcome",
+                SUITE_COMMITMENT_OUTCOME_MAX_LENGTH,
+              );
+        const doneWhen =
+          input.doneWhen === undefined
+            ? current.doneWhen
+            : yield* commitmentText(
+                input.doneWhen,
+                "a done rule",
+                SUITE_COMMITMENT_TEXT_MAX_LENGTH,
+              );
+        const evidence =
+          input.evidence === undefined
+            ? current.evidence
+            : yield* commitmentText(input.evidence, "evidence", SUITE_COMMITMENT_TEXT_MAX_LENGTH);
+        const next = {
+          ...current,
+          outcome,
+          doneWhen,
+          evidence,
+          owner: input.owner ?? current.owner,
+          state: input.state ?? current.state,
+          dueAt: input.dueAt === undefined ? current.dueAt : input.dueAt,
+          retryAt: input.retryAt === undefined ? current.retryAt : input.retryAt,
+          resolution: input.state === undefined ? current.resolution : null,
+          closedAt: input.state === undefined ? current.closedAt : null,
+          // Whoever updates it has looked at it again, so the stale-decision flag is answered.
+          flag: null,
+          updatedAt: yield* nowIso,
+        } satisfies SuiteCommitment;
+        yield* sql`
+          UPDATE suite_commitments
+          SET outcome = ${next.outcome}, done_when = ${next.doneWhen}, evidence = ${next.evidence},
+              owner = ${next.owner}, state = ${next.state}, due_at = ${next.dueAt},
+              retry_at = ${next.retryAt}, resolution = ${next.resolution},
+              closed_at = ${next.closedAt}, flag = NULL, updated_at = ${next.updatedAt}
+          WHERE suite_id = ${input.suiteId} AND commitment_id = ${current.id}
+        `.pipe(Effect.mapError(storeError("commitment")));
+        return next;
+      }),
+    );
+    yield* publish;
+    return updated;
+  });
+
+  const writeClose = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    current: SuiteCommitment,
+    state: "done" | "dropped",
+    resolution: string,
+    evidence: string | null,
+  ) {
+    const at = yield* nowIso;
+    const next = {
+      ...current,
+      state,
+      resolution,
+      evidence,
+      flag: null,
+      updatedAt: at,
+      closedAt: at,
+    } satisfies SuiteCommitment;
+    yield* Effect.gen(function* () {
+      yield* sql`
+        UPDATE suite_commitments
+        SET state = ${state}, resolution = ${resolution}, evidence = ${evidence}, flag = NULL,
+            updated_at = ${at}, closed_at = ${at}
+        WHERE suite_id = ${suiteId} AND commitment_id = ${current.id}
+      `;
+      yield* sql`
+        DELETE FROM suite_commitments
+        WHERE suite_id = ${suiteId} AND state IN ('done', 'dropped') AND commitment_id NOT IN (
+          SELECT commitment_id FROM suite_commitments
+          WHERE suite_id = ${suiteId} AND state IN ('done', 'dropped')
+          ORDER BY closed_at DESC
+          LIMIT ${KEPT_CLOSED_COMMITMENTS}
+        )
+      `;
+    }).pipe(sql.withTransaction, Effect.mapError(storeError("commitment")));
+    return next;
+  });
+
+  const closeCommitment: SuiteServiceShape["closeCommitment"] = Effect.fn(
+    "SuiteService.closeCommitment",
+  )(function* (input) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const closed = yield* commitmentPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* readCommitment(input.suiteId, input.commitmentId);
+        const resolution = yield* commitmentText(
+          input.resolution,
+          "a resolution",
+          SUITE_COMMITMENT_TEXT_MAX_LENGTH,
+        );
+        const evidence = input.evidence?.trim() || current.evidence || "";
+        if (input.state === "done" && input.byUser !== true) {
+          const gap = evidenceGap(current.doneWhen, input.evidence?.trim() ?? "");
+          if (gap !== undefined) return yield* new SuiteInputError({ reason: gap });
+        }
+        return yield* writeClose(
+          input.suiteId,
+          current,
+          input.state,
+          resolution,
+          evidence === "" ? null : evidence.slice(0, SUITE_COMMITMENT_TEXT_MAX_LENGTH),
+        );
+      }),
+    );
+    yield* publish;
+    return closed;
+  });
+
+  const setCommitmentStateByUser: SuiteServiceShape["setCommitmentStateByUser"] = Effect.fn(
+    "SuiteService.setCommitmentStateByUser",
+  )(function* (input) {
+    if (input.state === "done" || input.state === "dropped") {
+      return yield* closeCommitment({
+        suiteId: input.suiteId,
+        commitmentId: input.commitmentId,
+        state: input.state,
+        resolution:
+          input.resolution?.trim() ||
+          (input.state === "done" ? "Closed by the user." : "Dropped by the user."),
+        byUser: true,
+      });
+    }
+    return yield* updateCommitment({
+      suiteId: input.suiteId,
+      commitmentId: input.commitmentId,
+      state: input.state,
+    });
+  });
+
+  const noteThreadDispatch: SuiteServiceShape["noteThreadDispatch"] = Effect.fn(
+    "SuiteService.noteThreadDispatch",
+  )(function* (input) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const commitment = yield* commitmentPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const rows = yield* sql<CommitmentRow>`
+          SELECT ${sql.literal(COMMITMENT_COLUMNS)} FROM suite_commitments
+          WHERE suite_id = ${input.suiteId} AND thread_id = ${input.threadId}
+            AND state NOT IN ('done', 'dropped')
+          ORDER BY created_at DESC
+          LIMIT 1
+        `.pipe(Effect.mapError(storeError("commitment")));
+        const current = rows[0] === undefined ? undefined : toCommitment(rows[0]);
+        if (current === undefined) {
+          return yield* insertCommitment({
+            suiteId: input.suiteId,
+            outcome: outcomeOf(input.message, SUITE_COMMITMENT_OUTCOME_MAX_LENGTH) || "Thread work",
+            doneWhen: DEFAULT_THREAD_DONE_WHEN,
+            owner: "thread",
+            source: input.kind,
+            thread: { environmentId: input.environmentId, threadId: input.threadId },
+            reliesOn: input.reliesOn,
+          });
+        }
+        const at = yield* nowIso;
+        const reliesOn = [...new Set([...current.reliesOn, ...input.reliesOn])];
+        yield* sql`
+          UPDATE suite_commitments
+          SET state = 'open', run_id = NULL, relies_on = ${encodeReliesOn(reliesOn)},
+              updated_at = ${at}
+          WHERE commitment_id = ${current.id}
+        `.pipe(Effect.mapError(storeError("commitment")));
+        return {
+          ...current,
+          state: "open",
+          runId: null,
+          reliesOn,
+          updatedAt: at,
+        } satisfies SuiteCommitment;
+      }),
+    );
+    yield* publish;
+    return commitment;
+  });
+
+  const noteThreadReport: SuiteServiceShape["noteThreadReport"] = Effect.fn(
+    "SuiteService.noteThreadReport",
+  )(function* (input) {
+    const environmentId = yield* environment.getEnvironmentId;
+    const at = yield* nowIso;
+    const state = input.blocked ? "waiting_user" : "ready_for_review";
+    const evidence = input.summary.slice(0, SUITE_COMMITMENT_TEXT_MAX_LENGTH);
+    const rows = yield* commitmentPermit.withPermits(1)(
+      sql<CommitmentRow>`
+        UPDATE suite_commitments
+        SET state = ${state}, run_id = ${input.runId}, evidence = ${evidence}, updated_at = ${at}
+        WHERE thread_id = ${input.threadId}
+          AND COALESCE(thread_environment_id, ${environmentId}) = ${input.environmentId}
+          AND state IN ('open', 'ready_for_review', 'waiting_user')
+        RETURNING ${sql.literal(COMMITMENT_COLUMNS)}
+      `.pipe(Effect.mapError(storeError("commitment"))),
+    );
+    if (rows.length > 0) yield* publish;
+    return rows.map(toCommitment);
+  });
 
   const listArtifacts: SuiteServiceShape["listArtifacts"] = Effect.fn("SuiteService.listArtifacts")(
     function* (suiteId) {
@@ -930,6 +1530,15 @@ const make = Effect.gen(function* () {
     readMemories,
     writeMemory,
     forgetMemory,
+    listMemories,
+    undoMemory,
+    listCommitments,
+    openCommitment,
+    updateCommitment,
+    closeCommitment,
+    setCommitmentStateByUser,
+    noteThreadDispatch,
+    noteThreadReport,
     listArtifacts,
     readArtifact,
     writeArtifact,

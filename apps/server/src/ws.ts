@@ -3348,12 +3348,21 @@ export const layerWsRpc = (
         [WS_METHODS.suitesDeleteArtifact]: (input) =>
           suiteService.deleteArtifact(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.suitesListMemories]: (input) =>
-          suiteService.readMemories(input).pipe(
+          suiteService.listMemories(input.suiteId).pipe(
             Effect.map((entries) => ({ entries: [...entries] })),
             Effect.mapError(toSuiteRpcError),
           ),
         [WS_METHODS.suitesForgetMemory]: (input) =>
           suiteService.forgetMemory(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWriteMemory]: (input) =>
+          suiteService.writeMemory(input).pipe(
+            Effect.map(({ entry, total }) => ({ entry, total })),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesUndoMemory]: (input) =>
+          suiteService.undoMemory(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesUpdateCommitment]: (input) =>
+          suiteService.setCommitmentStateByUser(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>

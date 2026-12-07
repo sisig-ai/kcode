@@ -194,6 +194,18 @@ export function createSuiteEnvironmentAtoms<R, E>(
         label: "environment-data:suites:forget-suite-memory",
         tag: WS_METHODS.suitesForgetMemory,
       }),
+      writeSuiteMemory: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:write-suite-memory",
+        tag: WS_METHODS.suitesWriteMemory,
+      }),
+      undoSuiteMemory: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:undo-suite-memory",
+        tag: WS_METHODS.suitesUndoMemory,
+      }),
+      updateSuiteCommitment: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:update-suite-commitment",
+        tag: WS_METHODS.suitesUpdateCommitment,
+      }),
     },
   };
 }

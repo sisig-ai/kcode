@@ -773,24 +773,25 @@ it.effect("a member thread proposes instead of replacing the Suite agent's prefe
         threadId: alpha.coordinatorThreadId,
       });
 
-      const overwrite = yield* service
-        .writeMemory({
-          suiteId: alpha.id,
-          key: "merge-policy",
-          text: "Merge any day.",
-          threadId: member,
-        })
-        .pipe(Effect.flip);
-      assert.equal(
-        overwrite._tag === "SuiteInputError" ? overwrite.reason : overwrite._tag,
-        '"merge-policy" is an owner decision. Do not replace it; propose a change under a new key, such as merge-policy-proposal.',
-      );
+      const overwrite = yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "merge-policy",
+        text: "Merge any day.",
+        threadId: member,
+      });
+      assert.equal(overwrite.proposalFor, "merge-policy");
+      assert.equal(overwrite.entry.key, "merge-policy-proposal");
+      assert.equal(overwrite.entry.origin, "member");
       const forget = yield* service
         .forgetMemory({ suiteId: alpha.id, key: "merge-policy", threadId: member })
         .pipe(Effect.flip);
       assert.equal(forget._tag, "SuiteInputError");
       const kept = yield* service.readMemories({ suiteId: alpha.id, query: "merge-policy" });
-      assert.equal(kept[0]?.text, "Never merge on Fridays.");
+      assert.equal(
+        kept.find((entry) => entry.key === "merge-policy")?.text,
+        "Never merge on Fridays.",
+      );
+      assert.equal(kept.find((entry) => entry.key === "merge-policy")?.origin, "owner");
 
       // A proposal under its own key is fine, and the agent and the user keep full control.
       yield* service.writeMemory({
