@@ -349,6 +349,58 @@ it.effect("updating a Suite refuses an unknown color", () => {
   );
 });
 
+it.effect("defaults a new Suite to no icon and stores an explicit one", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const defaulted = yield* service.create({ title: "Default icon" });
+      assert.equal(defaulted.icon, null);
+
+      const iconed = yield* service.create({ title: "Iconed", icon: "rocket" });
+      assert.equal(iconed.icon, "rocket");
+      assert.equal((yield* service.get(iconed.id)).icon, "rocket");
+    }),
+  );
+});
+
+it.effect(
+  "updating a Suite's icon sets it, leaves it when omitted, and clears it with null",
+  () => {
+    const harness = makeHarness();
+    const suites = makeLayer(harness);
+    return suites.run(
+      Effect.fnUntraced(function* (service) {
+        const suite = yield* service.create({ title: "Reicon" });
+        const iconed = yield* service.update({ suiteId: suite.id, icon: "flask-conical" });
+        assert.equal(iconed.icon, "flask-conical");
+
+        const renamed = yield* service.update({ suiteId: suite.id, title: "Reiconed" });
+        assert.equal(renamed.icon, "flask-conical");
+
+        const cleared = yield* service.update({ suiteId: suite.id, icon: null });
+        assert.equal(cleared.icon, null);
+        assert.equal((yield* service.get(suite.id)).icon, null);
+      }),
+    );
+  },
+);
+
+it.effect("updating a Suite refuses an unknown icon", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Refuse icon", icon: "bug" });
+      const error = yield* service
+        .update({ suiteId: suite.id, icon: "not-an-icon" as never })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "SuiteInputError");
+      assert.equal((yield* service.get(suite.id)).icon, "bug");
+    }),
+  );
+});
+
 it.effect("archiving keeps the Suite listed, and unarchiving clears the flag", () => {
   const harness = makeHarness();
   const suites = makeLayer(harness);

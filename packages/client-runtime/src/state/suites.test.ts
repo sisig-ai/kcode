@@ -133,6 +133,7 @@ function makeSuite(input: {
     goal: "",
     instructions: "",
     color: "blue",
+    icon: null,
     coordinatorThreadId: ThreadId.make(`${input.id}-coordinator`),
     createdAt: input.createdAt ?? "2026-01-01T00:00:00.000Z",
     archivedAt: input.archivedAt ?? null,

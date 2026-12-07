@@ -335,6 +335,7 @@ interface SuiteRow {
   readonly goal: string;
   readonly instructions: string;
   readonly color: string;
+  readonly icon: string | null;
   readonly coordinatorThreadId: string;
   readonly createdAt: string;
   readonly archivedAt: string | null;
@@ -673,6 +674,7 @@ const make = Effect.gen(function* () {
       goal: row.goal,
       instructions: row.instructions,
       color: toSuiteColor(row.color),
+      icon: row.icon,
       coordinatorThreadId: ThreadId.make(row.coordinatorThreadId),
       createdAt: row.createdAt,
       archivedAt: row.archivedAt,
@@ -691,7 +693,7 @@ const make = Effect.gen(function* () {
 
   const loadAllSuites = Effect.gen(function* () {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, instructions, color,
+      SELECT suite_id AS "suiteId", title, goal, instructions, color, icon,
              coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt",
              autonomy_enabled AS "autonomyEnabled", autonomy_paused AS "autonomyPaused",
@@ -708,7 +710,7 @@ const make = Effect.gen(function* () {
 
   const readSuite = Effect.fnUntraced(function* (suiteId: SuiteId) {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, instructions, color,
+      SELECT suite_id AS "suiteId", title, goal, instructions, color, icon,
              coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt",
              autonomy_enabled AS "autonomyEnabled", autonomy_paused AS "autonomyPaused",
@@ -837,10 +839,10 @@ const make = Effect.gen(function* () {
         const createdAt = yield* nowIso;
         yield* sql`
           INSERT INTO suites
-            (suite_id, title, goal, color, coordinator_thread_id, created_at, archived_at)
+            (suite_id, title, goal, color, icon, coordinator_thread_id, created_at, archived_at)
           VALUES
             (${suiteId}, ${decoded.title}, ${decoded.goal ?? ""}, ${decoded.color ?? "blue"},
-             ${threadId}, ${createdAt}, NULL)
+             ${decoded.icon ?? null}, ${threadId}, ${createdAt}, NULL)
         `.pipe(Effect.mapError(storeError("create")));
 
         yield* publish;
@@ -871,6 +873,7 @@ const make = Effect.gen(function* () {
     const goal = decoded.goal ?? current.goal;
     const instructions = decoded.instructions ?? current.instructions;
     const color = decoded.color ?? current.color;
+    const icon = decoded.icon === undefined ? current.icon : decoded.icon;
     const archivedAt =
       decoded.archived === undefined
         ? current.archivedAt
@@ -900,13 +903,14 @@ const make = Effect.gen(function* () {
       goal !== current.goal ||
       instructions !== current.instructions ||
       color !== current.color ||
+      icon !== current.icon ||
       archivedAt !== current.archivedAt
     ) {
       changes.push(
         sql`
           UPDATE suites
           SET title = ${title}, goal = ${goal}, instructions = ${instructions}, color = ${color},
-              archived_at = ${archivedAt}
+              icon = ${icon}, archived_at = ${archivedAt}
           WHERE suite_id = ${current.id}
         `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
       );

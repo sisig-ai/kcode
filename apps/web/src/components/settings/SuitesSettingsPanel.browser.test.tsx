@@ -137,6 +137,7 @@ function suite(overrides: Partial<ScopedSuite>): ScopedSuite {
     goal: "Ship the thing",
     instructions: "",
     color: "blue",
+    icon: null,
     coordinatorThreadId: ThreadId.make("thread-1"),
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: null,

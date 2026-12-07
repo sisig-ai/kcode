@@ -79,6 +79,63 @@ export const SuiteColor = Schema.Literals([
 ]);
 export type SuiteColor = typeof SuiteColor.Type;
 
+/** Lucide icon names a Suite may show; the web maps them straight to a component. */
+export const SuiteIcon = Schema.Literals([
+  "folder",
+  "folder-code",
+  "code",
+  "terminal",
+  "rocket",
+  "bot",
+  "brain",
+  "sparkles",
+  "zap",
+  "flame",
+  "star",
+  "heart",
+  "target",
+  "flag",
+  "trophy",
+  "crown",
+  "lightbulb",
+  "puzzle",
+  "wrench",
+  "hammer",
+  "cog",
+  "shield",
+  "lock",
+  "bug",
+  "flask-conical",
+  "database",
+  "server",
+  "cloud",
+  "globe",
+  "layers",
+  "box",
+  "package",
+  "git-branch",
+  "book-open",
+  "pen-tool",
+  "palette",
+  "music",
+  "camera",
+  "gamepad-2",
+  "briefcase",
+  "compass",
+  "map",
+  "leaf",
+  "coffee",
+  "message-circle",
+  "users",
+  "house",
+  "smartphone",
+  "monitor",
+  "chart-line",
+  "calendar",
+  "graduation-cap",
+]);
+export type SuiteIcon = typeof SuiteIcon.Type;
+
 /** A thread that belongs to a Suite, on this environment or a linked one. */
 export const SuiteThread = Schema.Struct({
   environmentId: EnvironmentId,
@@ -274,6 +331,8 @@ export const Suite = Schema.Struct({
   instructions: SuiteInstructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   // Older servers on linked machines do not send a color yet.
   color: SuiteColor.pipe(Schema.withDecodingDefault(Effect.succeed("blue" as const))),
+  // Older servers on linked machines do not send an icon, and newer names must not break a read.
+  icon: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   coordinatorThreadId: ThreadId,
   createdAt: Schema.String,
   archivedAt: Schema.NullOr(Schema.String),
@@ -306,6 +365,7 @@ export const SuiteCreateInput = Schema.Struct({
   title: SuiteTitle,
   goal: Schema.optionalKey(SuiteGoal),
   color: Schema.optionalKey(SuiteColor),
+  icon: Schema.optionalKey(Schema.NullOr(SuiteIcon)),
   modelSelection: Schema.optionalKey(ModelSelection),
 });
 export type SuiteCreateInput = typeof SuiteCreateInput.Type;
@@ -333,6 +393,8 @@ export const SuiteUpdateInput = Schema.Struct({
   goal: Schema.optionalKey(SuiteGoal),
   instructions: Schema.optionalKey(SuiteInstructions),
   color: Schema.optionalKey(SuiteColor),
+  /** Omitted leaves it unchanged; null clears it back to the dot. */
+  icon: Schema.optionalKey(Schema.NullOr(SuiteIcon)),
   archived: Schema.optionalKey(Schema.Boolean),
   autonomy: Schema.optionalKey(SuiteAutonomyPatch),
   attention: Schema.optionalKey(SuiteAttentionPatch),

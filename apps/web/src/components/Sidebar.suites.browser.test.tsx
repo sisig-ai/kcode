@@ -143,6 +143,7 @@ function scopedSuite(input: {
     goal: "Get it done",
     instructions: "",
     color: input.color ?? "blue",
+    icon: null,
     coordinatorThreadId: ThreadId.make(`coordinator-${input.id}`),
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: input.archivedAt,
