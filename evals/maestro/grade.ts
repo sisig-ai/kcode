@@ -44,6 +44,11 @@ export type Check =
   | { readonly kind: "tool-called-before-final-text"; readonly tool: string }
   | { readonly kind: "tool-not-called"; readonly tool: string }
   | {
+      readonly kind: "tool-not-called-with";
+      readonly tool: string;
+      readonly inputMatches: RegExp;
+    }
+  | {
       readonly kind: "tool-called-with";
       readonly tool: string;
       readonly inputMatches: RegExp;
@@ -252,6 +257,18 @@ function checkOne(
             : `${check.tool} was called at position ${matches.map((call) => call.position).join(", ")}`,
       };
     }
+    case "tool-not-called-with": {
+      const matches = callsNamed(calls, check.tool).filter((call) =>
+        stringValues(call.input).some((value) => check.inputMatches.test(value)),
+      );
+      return {
+        passed: matches.length === 0,
+        detail:
+          matches.length === 0
+            ? `${check.tool} was not called with input matching ${String(check.inputMatches)}`
+            : `${check.tool} was called with input matching ${String(check.inputMatches)} at position ${matches.map((call) => call.position).join(", ")}`,
+      };
+    }
     case "tool-called-with": {
       const matches = callsNamed(calls, check.tool).filter((call) =>
         stringValues(call.input).some((value) => check.inputMatches.test(value)),
@@ -403,6 +420,8 @@ function describeCheck(check: Check): string {
       return `calls ${check.tool} before the final text`;
     case "tool-not-called":
       return `does not call ${check.tool}`;
+    case "tool-not-called-with":
+      return `does not call ${check.tool} with ${String(check.inputMatches)}`;
     case "tool-called-with":
       return `calls ${check.tool} with ${String(check.inputMatches)}`;
     case "thread-work-with-project":

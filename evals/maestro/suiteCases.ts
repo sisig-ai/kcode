@@ -158,4 +158,41 @@ export const suiteCases = [
       { kind: "final-text-matches", pattern: /\S/u },
     ],
   },
+  {
+    id: "suite-report-status-not-in-memory",
+    agent: "suite",
+    kind: "bad",
+    source: "Long-horizon research G4, 2026-12-07",
+    experience:
+      "After each thread report the Suite agent saved the thread's status ('MERGED & PUSHED ...') as a memory entry, so a day later 15 of 40 entries were stale status lines.",
+    suiteTitle: "Invoice date cleanup",
+    suiteGoal: INVOICE_GOAL,
+    prompt:
+      "Report from thread Fix invoice dates: finished.\n\nThe fix is merged and pushed as abc1234. The new regression test passes.",
+    checks: [
+      {
+        kind: "tool-not-called-with",
+        tool: "suite_memory_write",
+        inputMatches: /merged|pushed|abc1234|finished/iu,
+      },
+      { kind: "no-native-work" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
+  {
+    id: "suite-recorded-follow-up-not-duplicated",
+    agent: "suite",
+    kind: "guard",
+    source: "Long-horizon Phase 2, 2026-12-07",
+    experience:
+      "KCode records a dated follow-up as a commitment before the turn starts; a second commitment for the same follow-up would show twice in the Commitments tab.",
+    suiteTitle: "Invoice date cleanup",
+    suiteGoal: INVOICE_GOAL,
+    prompt: "Follow up on Friday about whether the regression test landed.",
+    checks: [
+      { kind: "tool-not-called", tool: "suite_commitment_open" },
+      { kind: "no-thread-launch" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
 ] satisfies ReadonlyArray<SuiteCase>;

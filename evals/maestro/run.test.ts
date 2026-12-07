@@ -464,3 +464,29 @@ it("finds a launched thread id in the tool result", () => {
   ]);
   expect(threadIdsInOutputs(calls)).toEqual(["thread-launched"]);
 });
+
+it("fails a memory write that saves thread status, and passes other writes", () => {
+  const checks = [
+    {
+      kind: "tool-not-called-with" as const,
+      tool: "suite_memory_write",
+      inputMatches: /merged|pushed/iu,
+    },
+  ];
+  const status = graded(
+    [
+      tool(1, "suite_memory_write", { key: "status", text: "Fix merged and pushed." }),
+      assistant(2, "Noted."),
+    ],
+    checks,
+  );
+  expect(status.passed).toBe(false);
+  const convention = graded(
+    [
+      tool(1, "suite_memory_write", { key: "gate", text: "CI is the gate." }),
+      assistant(2, "Noted."),
+    ],
+    checks,
+  );
+  expect(convention.passed).toBe(true);
+});
