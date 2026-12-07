@@ -23683,6 +23683,38 @@
   "87900f0370e5f804": "Usunąć artefakt?",
   "aba29e77e52bca46": "Usuń",
   "97adda4c2a748675": "Wczytywanie",
+  "6c06a9fe954ff536": "Otwarte",
+  "26ea1bc60a71e117": "Czeka na ciebie",
+  "35d5156516b0ecf4": "Gotowe",
+  "470d0af37d815e3a": "Porzucone",
+  "9d7b732d6f4888e3": "Nie udało się zaktualizować tego zobowiązania.",
+  "15304ae937d1273e": "Nie udało się zapisać tej poprawki.",
+  "fe4c3630862f9d81": ["Popraw ", ["key"]],
+  "298e3416213c1329": ["Poprawka dla ", ["key"]],
+  "610cfc293e617560": "Zobowiązania",
+  "52512fefe5672261": "Nie ma jeszcze zobowiązań. Agent Suite zapisuje tu, co obiecał.",
+  "f475960e2be33758": "Nic nie jest otwarte. Wszystkie zobowiązania są gotowe lub porzucone.",
+  "987796c2241442d7": "Zamknięto",
+  "89a029aa46de4000": [
+    "Gotowe, gdy: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "14428dedc7113386": [
+    "Termin: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "912195e3f2d8c029": "Opiera się na:",
+  "e3eb49358fdfe35f": "Zapomnieć to wspomnienie?",
+  "813b80a5f5f5b855": "Zapomnij",
+  "182049c015041be2": "Otwórz ponownie",
+  "d196bbded33998b4": "Oznacz jako gotowe",
+  "c9279c7c59fe6067": "Porzuć",
   "bb0a08928fbe30cc": "Nie udało się zapisać tego Suite.",
   "607a37826dbda5d8": "Nie udało się zarchiwizować tego Suite.",
   "820de86643da0b8e": "Nie udało się przywrócić tego Suite z archiwum.",
@@ -23696,9 +23728,14 @@
   "5994ddc9a8ec0940": "Zarchiwizuj Suite",
   "d4b3fe97dd0501a8": "Instrukcje",
   "5bb127ba772dc239": "Agent Suite czyta je w każdej turze. Fakty, których się uczy, zostają w Memories.",
+  "a1cf5e07cfeb4e0b": "Agent Suite",
+  "856fcb645de59b5b": "Nie udało się cofnąć tej zmiany.",
+  "1ce80527564916b0": [["author"], " · ", ["date"]],
+  "a2dc58c522d01dd7": ["Cofnij ", ["key"]],
   "eba0952029b22fe8": "Wspomnienia",
   "15c6f82f70449e82": "Nie udało się wczytać wspomnień tego Suite.",
   "0617ea1153b86181": "Nie ma jeszcze wspomnień. Agent Suite zapisuje tu decyzje i fakty.",
+  "44c0ac01a345c1e0": "Propozycja",
   "8be3d1bba1284d40": "Usuń z Suite",
   "7de6cc7b1fe0d9e6": "Wątki",
   "52cc5249f32e4775": "Nie ma jeszcze wątków. Poproś agenta Suite o rozpoczęcie lub przejęcie wątku.",

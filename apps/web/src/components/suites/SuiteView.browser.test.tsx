@@ -25,6 +25,9 @@ const state = vi.hoisted(() => ({
   deleteSuiteArtifact: vi.fn(),
   listSuiteMemories: vi.fn(),
   forgetSuiteMemory: vi.fn(),
+  writeSuiteMemory: vi.fn(),
+  undoSuiteMemory: vi.fn(),
+  updateSuiteCommitment: vi.fn(),
   chatViewProps: null as unknown,
 }));
 
@@ -46,6 +49,9 @@ vi.mock(import("../../state/suites"), async () => {
       deleteSuiteArtifact: command(),
       listSuiteMemories: command(),
       forgetSuiteMemory: command(),
+      writeSuiteMemory: command(),
+      undoSuiteMemory: command(),
+      updateSuiteCommitment: command(),
     } as never,
   };
 });
@@ -60,6 +66,9 @@ vi.mock(import("../../state/use-atom-command"), async () => {
     [suiteCommands.deleteSuiteArtifact, state.deleteSuiteArtifact],
     [suiteCommands.listSuiteMemories, state.listSuiteMemories],
     [suiteCommands.forgetSuiteMemory, state.forgetSuiteMemory],
+    [suiteCommands.writeSuiteMemory, state.writeSuiteMemory],
+    [suiteCommands.undoSuiteMemory, state.undoSuiteMemory],
+    [suiteCommands.updateSuiteCommitment, state.updateSuiteCommitment],
   ]);
   return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
 });
@@ -112,6 +121,72 @@ const MEMORIES = [
     text: "Everything happens in the monorepo worktree.",
     kind: "fact" as const,
     updatedAt: "2026-02-01T00:00:00.000Z",
+    updatedByThreadId: ThreadId.make(COORDINATOR_THREAD_ID),
+    origin: "coordinator" as const,
+    versions: 2,
+  },
+];
+
+const COMMITMENTS = [
+  {
+    id: "commitment-review",
+    outcome: "Beta build is on the desktop channel",
+    doneWhen: "The signed build installs from the beta channel.",
+    owner: "coordinator" as const,
+    threadEnvironmentId: environmentId,
+    threadId: ThreadId.make(COORDINATOR_THREAD_ID),
+    runId: null,
+    state: "ready_for_review" as const,
+    dueAt: "2026-02-10T09:00:00.000Z",
+    retryAt: null,
+    resolution: null,
+    evidence: "Build 4021 is on the beta channel.",
+    reliesOn: ["workspace"],
+    flag: null,
+    source: "agent" as const,
+    createdAt: "2026-02-01T00:00:00.000Z",
+    updatedAt: "2026-02-02T00:00:00.000Z",
+    closedAt: null,
+  },
+  {
+    id: "commitment-decision",
+    outcome: "Release notes need a decision",
+    doneWhen: "You pick the release date.",
+    owner: "user" as const,
+    threadEnvironmentId: null,
+    threadId: null,
+    runId: null,
+    state: "waiting_user" as const,
+    dueAt: null,
+    retryAt: null,
+    resolution: null,
+    evidence: null,
+    reliesOn: [],
+    flag: "workspace changed after this opened",
+    source: "user_intent" as const,
+    createdAt: "2026-02-03T00:00:00.000Z",
+    updatedAt: "2026-02-03T00:00:00.000Z",
+    closedAt: null,
+  },
+  {
+    id: "commitment-done",
+    outcome: "Onboarding doc written",
+    doneWhen: "docs/onboarding.md exists.",
+    owner: "coordinator" as const,
+    threadEnvironmentId: null,
+    threadId: null,
+    runId: null,
+    state: "done" as const,
+    dueAt: null,
+    retryAt: null,
+    resolution: "Wrote it with the Suite agent.",
+    evidence: null,
+    reliesOn: [],
+    flag: null,
+    source: "agent" as const,
+    createdAt: "2026-01-20T00:00:00.000Z",
+    updatedAt: "2026-01-25T00:00:00.000Z",
+    closedAt: "2026-01-25T00:00:00.000Z",
   },
 ];
 
@@ -136,6 +211,7 @@ function makeSuite(overrides: Partial<ScopedSuite> = {}): ScopedSuite {
     ],
     artifacts: ARTIFACTS,
     memoryCount: 1,
+    commitments: [],
     environmentId,
     ...overrides,
   };
@@ -181,6 +257,20 @@ function reset(
   state.deleteSuiteArtifact.mockResolvedValue(AsyncResult.success({ removed: true }));
   state.listSuiteMemories.mockResolvedValue(AsyncResult.success({ entries: MEMORIES }));
   state.forgetSuiteMemory.mockResolvedValue(AsyncResult.success({ removed: true, total: 0 }));
+  state.writeSuiteMemory.mockImplementation(async ({ input }) =>
+    AsyncResult.success({
+      entry: { ...MEMORIES[0]!, key: input.key, text: input.text },
+      total: 1,
+    }),
+  );
+  state.undoSuiteMemory.mockResolvedValue(AsyncResult.success({ entry: MEMORIES[0] }));
+  state.updateSuiteCommitment.mockImplementation(async ({ input }) =>
+    AsyncResult.success({
+      ...COMMITMENTS[0]!,
+      id: input.commitmentId,
+      state: input.state,
+    }),
+  );
 }
 
 async function mountSuite(
@@ -343,6 +433,42 @@ it("lists memories and forgets one", async () => {
   expect(state.forgetSuiteMemory).toHaveBeenCalledWith({
     environmentId,
     input: { suiteId, key: "workspace" },
+  });
+});
+
+it("lists commitments with the open ones first and marks one done", async () => {
+  await using screen = await mountSuite({ commitments: COMMITMENTS });
+
+  expect(screen.getByRole("button", { name: /Commitments/ }).element().textContent).toContain("2");
+  await userEvent.click(screen.getByRole("button", { name: /Commitments/ }));
+  expect(state.listSuiteMemories).toHaveBeenCalledWith({ environmentId, input: { suiteId } });
+
+  await expect.element(screen.getByText("Beta build is on the desktop channel")).toBeVisible();
+  await expect.element(screen.getByText("Ready for review")).toBeVisible();
+  await expect.element(screen.getByText("Release notes need a decision")).toBeVisible();
+  await expect.element(screen.getByText("Waiting on you")).toBeVisible();
+  await expect.element(screen.getByText("workspace changed after this opened")).toBeVisible();
+  await expect.element(screen.getByText("Closed")).toBeVisible();
+  await expect.element(screen.getByText("Onboarding doc written")).toBeVisible();
+
+  const rows = [...screen.container.querySelectorAll("[data-suite-commitment]")];
+  expect(rows[0]?.textContent).toContain("Release notes need a decision");
+
+  // The decision the review waits on is one Correct away, right on the row.
+  await expect.element(screen.getByRole("button", { name: "Correct workspace" })).toBeVisible();
+
+  const reviewRow = screen
+    .getByText("Beta build is on the desktop channel")
+    .element()
+    .closest("li")!;
+  const markDone = [...reviewRow.querySelectorAll("button")].find(
+    (button) => button.textContent === "Mark done",
+  )!;
+  await userEvent.click(markDone);
+
+  expect(state.updateSuiteCommitment).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, commitmentId: "commitment-review", state: "done" },
   });
 });
 

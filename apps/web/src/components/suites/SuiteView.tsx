@@ -19,11 +19,12 @@ import {
   useSuiteSnapshotReceived,
 } from "../../state/suites";
 import { SuiteArtifactsPanel } from "./SuiteArtifactsPanel";
+import { isClosedCommitment, SuiteCommitmentsPanel } from "./SuiteCommitmentsPanel";
 import { SuiteHeader } from "./SuiteHeader";
 import { SuiteMemoriesPanel } from "./SuiteMemoriesPanel";
 import { SuiteThreadsPanel, useVisibleSuiteMembers } from "./SuiteThreadsPanel";
 
-type SuiteTab = "artifacts" | "memories" | "threads";
+type SuiteTab = "artifacts" | "commitments" | "memories" | "threads";
 
 const SUGGESTIONS = [
   msg("Plan the work for this goal and write the plan to an Artifact"),
@@ -143,6 +144,8 @@ function SuiteContent({
           >
             {tab === "artifacts" ? (
               <SuiteArtifactsPanel environmentId={environmentId} suite={suite} />
+            ) : tab === "commitments" ? (
+              <SuiteCommitmentsPanel environmentId={environmentId} suite={suite} />
             ) : tab === "memories" ? (
               <SuiteMemoriesPanel environmentId={environmentId} suite={suite} />
             ) : (
@@ -155,7 +158,7 @@ function SuiteContent({
   );
 }
 
-/** The Artifacts / Memories / Threads switch; the header keeps it off the Maestro button. */
+/** The Artifacts / Commitments / Memories / Threads switch; the header keeps it off the Maestro button. */
 function SuiteDetailsTabs({
   suite,
   tab,
@@ -167,6 +170,9 @@ function SuiteDetailsTabs({
 }) {
   const gt = useGT();
   const visibleMemberCount = useVisibleSuiteMembers(suite).length;
+  const openCommitmentCount = suite.commitments.filter(
+    (commitment) => !isClosedCommitment(commitment),
+  ).length;
   return (
     <ToggleGroup
       aria-label={gt`Suite details`}
@@ -174,7 +180,12 @@ function SuiteDetailsTabs({
       value={[tab]}
       onValueChange={(next) => {
         const value = next[0];
-        if (value === "artifacts" || value === "memories" || value === "threads") {
+        if (
+          value === "artifacts" ||
+          value === "commitments" ||
+          value === "memories" ||
+          value === "threads"
+        ) {
           onTabChange(value);
         }
       }}
@@ -182,6 +193,10 @@ function SuiteDetailsTabs({
       <Toggle value="artifacts">
         <T>Artifacts</T>
         <span className="text-muted-foreground text-xs">{suite.artifacts.length}</span>
+      </Toggle>
+      <Toggle value="commitments">
+        <T>Commitments</T>
+        <span className="text-muted-foreground text-xs">{openCommitmentCount}</span>
       </Toggle>
       <Toggle value="memories">
         <T>Memories</T>

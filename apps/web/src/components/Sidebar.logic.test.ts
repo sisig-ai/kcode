@@ -907,6 +907,7 @@ describe("excludeSuiteMemberThreads", () => {
     })),
     artifacts: [],
     memoryCount: 0,
+    commitments: [],
     environmentId: local,
   });
 
@@ -1011,6 +1012,7 @@ describe("Suite rows in search and traversal", () => {
     })),
     artifacts: [],
     memoryCount: 0,
+    commitments: [],
     environmentId: localEnvironmentId,
   });
   const activeSuite = suite({

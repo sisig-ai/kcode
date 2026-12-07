@@ -22162,6 +22162,38 @@
   "87900f0370e5f804": "Supprimer l’artefact ?",
   "aba29e77e52bca46": "Supprimer",
   "97adda4c2a748675": "Chargement",
+  "6c06a9fe954ff536": "Ouvert",
+  "26ea1bc60a71e117": "En attente de votre réponse",
+  "35d5156516b0ecf4": "Terminé",
+  "470d0af37d815e3a": "Abandonné",
+  "9d7b732d6f4888e3": "Impossible de mettre à jour cet engagement.",
+  "15304ae937d1273e": "Impossible d’enregistrer cette correction.",
+  "fe4c3630862f9d81": ["Corriger ", ["key"]],
+  "298e3416213c1329": ["Correction de ", ["key"]],
+  "610cfc293e617560": "Engagements",
+  "52512fefe5672261": "Aucun engagement pour l’instant. L’agent Suite note ici ce qu’il promet.",
+  "f475960e2be33758": "Rien n’est ouvert. Chaque engagement est terminé ou abandonné.",
+  "987796c2241442d7": "Fermé",
+  "89a029aa46de4000": [
+    "Terminé quand : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "14428dedc7113386": [
+    "Échéance ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "912195e3f2d8c029": "S’appuie sur :",
+  "e3eb49358fdfe35f": "Oublier ce souvenir ?",
+  "813b80a5f5f5b855": "Oublier",
+  "182049c015041be2": "Rouvrir",
+  "d196bbded33998b4": "Marquer comme terminé",
+  "c9279c7c59fe6067": "Abandonner",
   "bb0a08928fbe30cc": "Impossible d’enregistrer cette Suite.",
   "607a37826dbda5d8": "Impossible d’archiver cette Suite.",
   "820de86643da0b8e": "Impossible de désarchiver cette Suite.",
@@ -22175,9 +22207,14 @@
   "5994ddc9a8ec0940": "Archiver la Suite",
   "d4b3fe97dd0501a8": "Instructions",
   "5bb127ba772dc239": "L'agent de la Suite les lit à chaque tour. Ce qu'il apprend reste dans Memories.",
+  "a1cf5e07cfeb4e0b": "Agent Suite",
+  "856fcb645de59b5b": "Impossible d’annuler cette modification.",
+  "1ce80527564916b0": [["author"], " · ", ["date"]],
+  "a2dc58c522d01dd7": ["Annuler ", ["key"]],
   "eba0952029b22fe8": "Souvenirs",
   "15c6f82f70449e82": "Impossible de charger les souvenirs de cette Suite.",
   "0617ea1153b86181": "Aucun souvenir pour l’instant. L’agent Suite enregistre ici décisions et faits.",
+  "44c0ac01a345c1e0": "Proposition",
   "8be3d1bba1284d40": "Retirer de la Suite",
   "7de6cc7b1fe0d9e6": "Fils",
   "52cc5249f32e4775": "Aucun fil pour l’instant. Demandez à l’agent Suite d’en lancer un ou d’en reprendre un.",

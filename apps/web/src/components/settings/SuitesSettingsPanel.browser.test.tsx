@@ -141,6 +141,7 @@ function suite(overrides: Partial<ScopedSuite>): ScopedSuite {
     members: [],
     artifacts: [],
     memoryCount: 0,
+    commitments: [],
     ...overrides,
   };
 }

@@ -154,6 +154,7 @@ function scopedSuite(input: {
     })),
     artifacts: [],
     memoryCount: 0,
+    commitments: [],
     environmentId: localEnvironmentId,
   };
 }

@@ -21788,6 +21788,38 @@
   "87900f0370e5f804": "Delete artifact?",
   "aba29e77e52bca46": "Delete",
   "97adda4c2a748675": "Loading",
+  "6c06a9fe954ff536": "Open",
+  "26ea1bc60a71e117": "Waiting on you",
+  "35d5156516b0ecf4": "Done",
+  "470d0af37d815e3a": "Dropped",
+  "9d7b732d6f4888e3": "Couldn't update that commitment.",
+  "15304ae937d1273e": "Couldn't save that correction.",
+  "fe4c3630862f9d81": ["Correct ", ["key"]],
+  "298e3416213c1329": ["Correction for ", ["key"]],
+  "610cfc293e617560": "Commitments",
+  "52512fefe5672261": "No commitments yet. The Suite agent tracks what it promised here.",
+  "f475960e2be33758": "Nothing is open. Every commitment here is done or dropped.",
+  "987796c2241442d7": "Closed",
+  "89a029aa46de4000": [
+    "Done when: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "14428dedc7113386": [
+    "Due ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "912195e3f2d8c029": "Relies on:",
+  "e3eb49358fdfe35f": "Forget this memory?",
+  "813b80a5f5f5b855": "Forget",
+  "182049c015041be2": "Reopen",
+  "d196bbded33998b4": "Mark done",
+  "c9279c7c59fe6067": "Drop",
   "bb0a08928fbe30cc": "I couldn't save this Suite.",
   "607a37826dbda5d8": "Couldn't archive this Suite.",
   "820de86643da0b8e": "Couldn't unarchive this Suite.",
@@ -21801,9 +21833,14 @@
   "5994ddc9a8ec0940": "Archive suite",
   "d4b3fe97dd0501a8": "Instructions",
   "5bb127ba772dc239": "The Suite's agent reads these in every turn. Facts it learns stay in Memories.",
+  "a1cf5e07cfeb4e0b": "Suite agent",
+  "856fcb645de59b5b": "Couldn't undo that change.",
+  "1ce80527564916b0": [["author"], " · ", ["date"]],
+  "a2dc58c522d01dd7": ["Undo ", ["key"]],
   "eba0952029b22fe8": "Memories",
   "15c6f82f70449e82": "I couldn't load this Suite's memories.",
   "0617ea1153b86181": "No memories yet. The Suite agent saves decisions and facts here.",
+  "44c0ac01a345c1e0": "Proposal",
   "8be3d1bba1284d40": "Remove from suite",
   "7de6cc7b1fe0d9e6": "Threads",
   "52cc5249f32e4775": "No threads yet. Ask the Suite agent to start one or to take one in.",

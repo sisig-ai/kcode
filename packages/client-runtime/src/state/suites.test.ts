@@ -137,6 +137,7 @@ function makeSuite(input: {
     members: input.members ?? [],
     artifacts: [],
     memoryCount: 0,
+    commitments: [],
   };
 }
 

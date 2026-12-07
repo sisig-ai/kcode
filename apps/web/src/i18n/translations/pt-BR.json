@@ -22066,6 +22066,38 @@
   "87900f0370e5f804": "Excluir artefato?",
   "aba29e77e52bca46": "Excluir",
   "97adda4c2a748675": "Carregando",
+  "6c06a9fe954ff536": "Aberto",
+  "26ea1bc60a71e117": "Esperando por você",
+  "35d5156516b0ecf4": "Concluído",
+  "470d0af37d815e3a": "Descartado",
+  "9d7b732d6f4888e3": "Não foi possível atualizar esse compromisso.",
+  "15304ae937d1273e": "Não foi possível salvar essa correção.",
+  "fe4c3630862f9d81": ["Corrigir ", ["key"]],
+  "298e3416213c1329": ["Correção de ", ["key"]],
+  "610cfc293e617560": "Compromissos",
+  "52512fefe5672261": "Nenhum compromisso ainda. O agente Suite registra aqui o que prometeu.",
+  "f475960e2be33758": "Nada está aberto. Todos os compromissos estão concluídos ou descartados.",
+  "987796c2241442d7": "Fechado",
+  "89a029aa46de4000": [
+    "Concluído quando: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "14428dedc7113386": [
+    "Prazo ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "912195e3f2d8c029": "Baseia-se em:",
+  "e3eb49358fdfe35f": "Esquecer esta memória?",
+  "813b80a5f5f5b855": "Esquecer",
+  "182049c015041be2": "Reabrir",
+  "d196bbded33998b4": "Marcar como concluído",
+  "c9279c7c59fe6067": "Descartar",
   "bb0a08928fbe30cc": "Não foi possível salvar esta Suite.",
   "607a37826dbda5d8": "Não foi possível arquivar esta Suite.",
   "820de86643da0b8e": "Não foi possível desarquivar esta Suite.",
@@ -22079,9 +22111,14 @@
   "5994ddc9a8ec0940": "Arquivar Suite",
   "d4b3fe97dd0501a8": "Instruções",
   "5bb127ba772dc239": "O agente do Suite lê isto em todo turno. Os fatos que ele aprende ficam em Memories.",
+  "a1cf5e07cfeb4e0b": "Agente Suite",
+  "856fcb645de59b5b": "Não foi possível desfazer essa alteração.",
+  "1ce80527564916b0": [["author"], " · ", ["date"]],
+  "a2dc58c522d01dd7": ["Desfazer ", ["key"]],
   "eba0952029b22fe8": "Memórias",
   "15c6f82f70449e82": "Não foi possível carregar as memórias desta Suite.",
   "0617ea1153b86181": "Nenhuma memória ainda. O agente Suite salva decisões e fatos aqui.",
+  "44c0ac01a345c1e0": "Proposta",
   "8be3d1bba1284d40": "Remover da Suite",
   "7de6cc7b1fe0d9e6": "Threads",
   "52cc5249f32e4775": "Nenhuma thread ainda. Peça ao agente Suite para iniciar uma ou adotar uma.",
