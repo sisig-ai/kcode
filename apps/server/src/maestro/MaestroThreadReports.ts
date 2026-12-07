@@ -46,6 +46,8 @@ import { latestConversationOf } from "./MaestroService.ts";
 import { RemoteCoordinatorOutbox } from "./RemoteCoordinatorOutbox.ts";
 
 const REPORT_BODY_MAX_CHARS = 4_000;
+// A finished run with no answer of its own says so, rather than repeat an earlier run's text.
+const NO_FINAL_MESSAGE = "No final message.";
 
 type CoordinatorKind = "maestro" | "suite";
 
@@ -350,6 +352,7 @@ const make = Effect.gen(function* () {
     signal: string,
     message: string,
     owner: Owner,
+    identity?: { readonly runId: RunId; readonly sourceMessageId?: MessageId },
   ) {
     const kind = owner.kind === "remote" ? owner.role : owner.kind;
     const prefix = kind === "maestro" ? "maestro" : "suite";
@@ -381,7 +384,11 @@ const make = Effect.gen(function* () {
             updatedAt: now,
             type: "dynamic_tool",
             toolName: `kcode.${kind === "maestro" ? KCODE_MAESTRO_SEND_TOOL : KCODE_SUITE_SEND_TOOL}`,
-            input: suiteTitle === null ? { message } : { message, suite: suiteTitle },
+            input: {
+              message,
+              ...(suiteTitle === null ? {} : { suite: suiteTitle }),
+              ...identity,
+            },
           },
         },
       ],
@@ -395,6 +402,8 @@ const make = Effect.gen(function* () {
     readonly status: string;
     readonly body: string | null;
     readonly next?: string;
+    /** Which run and message the report speaks for, kept on the member thread's report row. */
+    readonly identity?: { readonly runId: RunId; readonly sourceMessageId?: MessageId };
   }) {
     const owner = yield* ownerOf(input.thread, input.run);
     if (owner === null) return;
@@ -419,7 +428,14 @@ const make = Effect.gen(function* () {
         text,
         dedupeKey: key,
       });
-      yield* recordReport(input.thread.id, input.run.id, input.signal, message, owner);
+      yield* recordReport(
+        input.thread.id,
+        input.run.id,
+        input.signal,
+        message,
+        owner,
+        input.identity,
+      );
       return;
     }
     const target = yield* targetOf(owner);
@@ -431,15 +447,53 @@ const make = Effect.gen(function* () {
       return;
     }
     yield* deliver({ thread: input.thread, target, key, text, kind: owner.kind });
-    yield* recordReport(input.thread.id, input.run.id, input.signal, message, owner);
+    yield* recordReport(
+      input.thread.id,
+      input.run.id,
+      input.signal,
+      message,
+      owner,
+      input.identity,
+    );
   });
 
-  const lastAssistantText = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+  /**
+   * The run's answer: its root agent's last assistant message by item position. A note the provider
+   * sent apart from the answer, a commentary line, or a subagent's message can land later and is
+   * not the answer. Timestamps cannot order them: a provider batch writes them at one instant.
+   */
+  const finalAnswerOf = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const { turnItems } = yield* projections.getThreadRecords(run.threadId, ["turnItems"], {
+      turnItemRunId: run.id,
+    });
+    const answers = turnItems
+      .filter(
+        (item) =>
+          item.type === "assistant_message" &&
+          item.delivery !== "async" &&
+          (run.rootNodeId === null || item.nodeId === null || item.nodeId === run.rootNodeId),
+      )
+      .toSorted((left, right) => left.ordinal - right.ordinal);
+    const answer =
+      answers.findLast(
+        (item) => item.type === "assistant_message" && item.phase !== "commentary",
+      ) ?? answers.at(-1);
+    if (answer?.type === "assistant_message") {
+      const text =
+        answer.textOmitted === true
+          ? ((yield* projections.getThreadRecords(run.threadId, ["messages"], {
+              messageIds: [answer.messageId],
+            })).messages[0]?.text ?? answer.text)
+          : answer.text;
+      return { text, messageId: answer.messageId };
+    }
+    // Messages written without items: the last one of this run, never an earlier run's.
     const { messages } = yield* projections.getThreadRecords(run.threadId, ["messages"], {
       messageRunIds: [run.id],
       messageRoles: ["assistant"],
     });
-    return messages.at(-1)?.text ?? null;
+    const last = messages.at(-1);
+    return last === undefined ? null : { text: last.text, messageId: last.id };
   });
 
   const lastErrorText = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
@@ -462,21 +516,26 @@ const make = Effect.gen(function* () {
     ) {
       return;
     }
-    const answer = yield* lastAssistantText(run);
+    const answer = yield* finalAnswerOf(run);
+    const identity = {
+      runId: run.id,
+      ...(answer === null ? {} : { sourceMessageId: answer.messageId }),
+    };
     yield* report({
       thread,
       run,
       signal: "end",
+      identity,
       ...(status === "completed"
-        ? { status: "finished.", body: answer }
+        ? { status: "finished.", body: answer?.text ?? NO_FINAL_MESSAGE }
         : status === "failed"
           ? {
               status: "blocked. The run failed and the thread cannot continue by itself.",
-              body: (yield* lastErrorText(run)) ?? answer,
+              body: (yield* lastErrorText(run)) ?? answer?.text ?? null,
             }
           : {
               status: "blocked. The run was interrupted before it finished.",
-              body: answer,
+              body: answer?.text ?? null,
             }),
     });
   });

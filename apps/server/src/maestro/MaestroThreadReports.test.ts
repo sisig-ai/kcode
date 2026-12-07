@@ -379,8 +379,9 @@ const harness = Effect.gen(function* () {
 
   const shell = (threadId: ThreadId) => projections.getThreadShell(threadId);
 
-  const answer = (run: OrchestrationV2Run, text: string) =>
-    eventSink.write({
+  const answer = Effect.fnUntraced(function* (run: OrchestrationV2Run, text: string) {
+    const messageId = MessageId.make(next("answer"));
+    yield* eventSink.write({
       events: [
         {
           id: EventId.make(next("event")),
@@ -389,7 +390,7 @@ const harness = Effect.gen(function* () {
           runId: run.id,
           occurredAt: now,
           payload: {
-            id: MessageId.make(next("answer")),
+            id: messageId,
             threadId: run.threadId,
             runId: run.id,
             nodeId: null,
@@ -405,6 +406,71 @@ const harness = Effect.gen(function* () {
         },
       ],
     });
+    return messageId;
+  });
+
+  /** An assistant message with its turn item, as a provider writes both in one batch. */
+  const answerItem = Effect.fnUntraced(function* (
+    run: OrchestrationV2Run,
+    text: string,
+    extra: { readonly delivery?: "async" } = {},
+    messageId: MessageId = MessageId.make(next("answer")),
+  ) {
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(next("event")),
+          type: "message.updated",
+          threadId: run.threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            id: messageId,
+            threadId: run.threadId,
+            runId: run.id,
+            nodeId: null,
+            role: "assistant",
+            text,
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "provider",
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: EventId.make(next("event")),
+          type: "turn-item.updated",
+          threadId: run.threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(next("item")),
+            threadId: run.threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "assistant_message",
+            messageId,
+            text,
+            streaming: false,
+            ...extra,
+          },
+        },
+      ],
+    });
+    return messageId;
+  });
 
   /** Ends the run, as the provider would, and lets the service react. */
   const endTurn = Effect.fnUntraced(function* (
@@ -543,6 +609,7 @@ const harness = Effect.gen(function* () {
     release,
     shell,
     answer,
+    answerItem,
     endTurn,
     request,
     reportsIn,
@@ -557,7 +624,7 @@ it.effect("reports a finished turn that Maestro started, once, and no turn a use
     const t = yield* harness;
     yield* t.createThread(worker);
     const run = yield* t.startTurn(worker, maestroChat);
-    yield* t.answer(run, "The login bug is fixed.");
+    const answered = yield* t.answer(run, "The login bug is fixed.");
     const ended = yield* t.endTurn(run);
     yield* t.reports.handle(ended);
 
@@ -573,6 +640,8 @@ it.effect("reports a finished turn that Maestro started, once, and no turn a use
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
       message: "finished.\n\nThe login bug is fixed.",
+      runId: run.id,
+      sourceMessageId: answered,
     });
 
     // Rule (b) follows the message that starts each turn.
@@ -580,6 +649,66 @@ it.effect("reports a finished turn that Maestro started, once, and no turn a use
     yield* t.endTurn(userRun);
     assert.equal((yield* t.reportsIn(maestroChat)).length, 1);
     assert.isFalse(yield* t.reports.reportsToMaestro(worker));
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("reports the run's final answer, not an interim message written at the same time", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createThread(worker);
+    const run = yield* t.startTurn(worker, maestroChat);
+    yield* t.answerItem(run, "Looking at the login form now.", {}, MessageId.make("message:b"));
+    const final = yield* t.answerItem(
+      run,
+      "The login bug is fixed.",
+      {},
+      MessageId.make("message:c"),
+    );
+    // A note the provider sends apart from the answer can land after it, in the same run.
+    yield* t.answerItem(
+      run,
+      "Still running the last test file.",
+      { delivery: "async" },
+      MessageId.make("message:d"),
+    );
+    yield* t.endTurn(run);
+
+    const sent = yield* t.reportsIn(maestroChat);
+    assert.equal(sent.length, 1);
+    assert.equal(
+      sent[0]!.text,
+      "Report from thread [Fix the login bug](kcode-thread://v2/environment/thread:worker): finished.\n\nThe login bug is fixed.",
+    );
+    const rows = yield* t.messagingRows(worker);
+    assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
+      message: "finished.\n\nThe login bug is fixed.",
+      runId: run.id,
+      sourceMessageId: final,
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("says a finished run left no final message instead of sending older text", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createThread(worker, { createdBy: "agent" });
+    const first = yield* t.startTurn(worker, maestroChat);
+    yield* t.answerItem(first, "The first run's answer.");
+    yield* t.endTurn(first);
+    const second = yield* t.startTurn(worker, maestroChat);
+    yield* t.endTurn(second);
+
+    const sent = yield* t.reportsIn(maestroChat);
+    assert.equal(sent.length, 2);
+    assert.equal(
+      sent[1]!.text,
+      "Report from thread [Fix the login bug](kcode-thread://v2/environment/thread:worker): finished.\n\nNo final message.",
+    );
+    const rows = yield* t.messagingRows(worker);
+    assert.deepEqual(rows[1]!.type === "dynamic_tool" && rows[1]!.input, {
+      message: "finished.\n\nNo final message.",
+      runId: second.id,
+    });
   }).pipe(Effect.provide(makeLayer())),
 );
 
@@ -846,7 +975,7 @@ it.effect("reports a finished turn a Suite agent started to that Suite agent onl
     yield* t.createSuiteAgent(suiteChat, suiteTitle);
     yield* t.createThread(worker);
     const run = yield* t.startTurn(worker, suiteChat);
-    yield* t.answer(run, "The release is out.");
+    const answered = yield* t.answer(run, "The release is out.");
     yield* t.endTurn(run);
 
     const sent = yield* t.reportsIn(suiteChat);
@@ -860,6 +989,8 @@ it.effect("reports a finished turn a Suite agent started to that Suite agent onl
     assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
       message: "finished.\n\nThe release is out.",
       suite: suiteTitle,
+      runId: run.id,
+      sourceMessageId: answered,
     });
 
     assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
@@ -1099,7 +1230,7 @@ it.effect("queues a linked Suite agent's finished report here instead of deliver
     yield* t.markWaiting(run);
     assert.deepEqual((yield* t.outbox.waitAfter(environmentA, 0, 0)).reports, []);
 
-    yield* t.answer(run, "The release is out.");
+    const answered = yield* t.answer(run, "The release is out.");
     yield* t.endTurn(run);
 
     const page = yield* t.outbox.waitAfter(environmentA, 0, 0);
@@ -1121,6 +1252,8 @@ it.effect("queues a linked Suite agent's finished report here instead of deliver
     assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
       message: "finished.\n\nThe release is out.",
       suite: suiteTitle,
+      runId: run.id,
+      sourceMessageId: answered,
     });
   }).pipe(Effect.provide(makeLayer())),
 );
