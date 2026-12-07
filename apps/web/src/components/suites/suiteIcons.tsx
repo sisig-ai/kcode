@@ -1,7 +1,6 @@
 import { SuiteIcon, type SuiteColor } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-/* oxlint-disable kcode/no-sparkles-icon -- Suites can pick any icon the contract allows; sparkles here is the user's choice, not an AI label on a control. */
 import {
   BookOpenIcon,
   BotIcon,
@@ -25,6 +24,7 @@ import {
   FolderCodeIcon,
   FolderIcon,
   Gamepad2Icon,
+  GemIcon,
   GitBranchIcon,
   GlobeIcon,
   GraduationCapIcon,
@@ -47,7 +47,6 @@ import {
   ServerIcon,
   ShieldIcon,
   SmartphoneIcon,
-  SparklesIcon,
   StarIcon,
   TargetIcon,
   TerminalIcon,
@@ -56,7 +55,6 @@ import {
   WrenchIcon,
   ZapIcon,
 } from "lucide-react";
-/* oxlint-enable kcode/no-sparkles-icon */
 import type { LucideIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
@@ -72,7 +70,7 @@ const SUITE_ICON_COMPONENTS: Record<SuiteIcon, LucideIcon> = {
   rocket: RocketIcon,
   bot: BotIcon,
   brain: BrainIcon,
-  sparkles: SparklesIcon,
+  gem: GemIcon,
   zap: ZapIcon,
   flame: FlameIcon,
   star: StarIcon,

@@ -6,7 +6,7 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, SuiteId, type SuiteColor } from "@kcode/contracts";
+import { EnvironmentId, SuiteId, type SuiteColor, type SuiteIcon } from "@kcode/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -16,11 +16,10 @@ import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { cn } from "../../lib/cn";
 import { MaestroThreadSurface } from "../../maestro/MaestroThreadSurface";
 import { suiteCommands, useSuite, useSuiteSnapshotReceived } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { suiteColorDotClassName } from "./suiteColors";
+import { SuiteMark } from "./suiteIcons";
 import { suiteMenuItems } from "./suite-menu-items";
 
 export function SuiteScreen({
@@ -73,6 +72,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
   const applyUpdate = async (input: {
     readonly archived?: boolean;
     readonly color?: SuiteColor;
+    readonly icon?: SuiteIcon | null;
   }) => {
     const result = await updateSuite({
       environmentId: suite.environmentId,
@@ -116,12 +116,19 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
       suiteId: String(suite.id),
     });
 
+  const openIcon = () =>
+    navigation.navigate("SuiteIcon", {
+      environmentId: String(suite.environmentId),
+      suiteId: String(suite.id),
+    });
+
   const autonomyStatus = !suite.autonomy.enabled
     ? gt`Background: off`
     : suite.autonomy.paused
       ? gt`Background: paused`
       : gt`Background: on · ${{ turns: suite.autonomy.turnsToday }} of ${{ limit: suite.autonomy.dailyLimit }} today`;
   const needsYouCount = suite.needsYou.length;
+
 
   return (
     <View className="flex-1 bg-screen">
@@ -144,6 +151,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
                 onOpenMemories: openMemories,
                 onOpenCommitments: openCommitments,
                 onOpenAutonomy: openAutonomy,
+                onOpenIcon: openIcon,
                 onSetColor: (color) => void applyUpdate({ color }),
                 onSetArchived: (next) => void applyUpdate({ archived: next }),
               },
@@ -154,9 +162,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
       />
       <View className="gap-1 px-4 pt-3 pb-2">
         <View className="flex-row items-center gap-2">
-          <View
-            className={cn("size-2.5 shrink-0 rounded-full", suiteColorDotClassName(suite.color))}
-          />
+          <SuiteMark suite={suite} size={16} dotClassName="size-2.5" />
           <Text
             className="min-w-0 flex-1 font-kcode-bold text-base text-foreground"
             numberOfLines={1}

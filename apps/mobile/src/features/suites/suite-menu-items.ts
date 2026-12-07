@@ -14,11 +14,13 @@ export interface SuiteMenuActions {
   readonly onOpenMemories: () => void;
   readonly onOpenCommitments: () => void;
   readonly onOpenAutonomy: () => void;
+  readonly onOpenIcon: () => void;
   readonly onSetColor: (color: SuiteColor) => void;
   readonly onSetArchived: (archived: boolean) => void;
 }
 
 const COLOR_MENU_TITLE = msg({ context: "menu that picks a Suite's colour" })`Color`;
+const ICON_MENU_TITLE = msg({ context: "menu that picks a Suite's icon" })`Icon…`;
 const ARCHIVE_LABEL = msg({ context: "verb, hide a Suite from the list" })`Archive suite`;
 const UNARCHIVE_LABEL = msg({ context: "verb, show an archived Suite again" })`Unarchive suite`;
 
@@ -79,6 +81,12 @@ export function suiteMenuItems(
         disabled: !actions.canUpdate,
         onPress: () => actions.onSetColor(option.value),
       })),
+    },
+    {
+      id: "icon",
+      title: resolve(ICON_MENU_TITLE),
+      icon: "square.grid.2x2",
+      onPress: actions.onOpenIcon,
     },
     {
       id: archived ? "unarchive" : "archive",

@@ -88,7 +88,7 @@ export const SuiteIcon = Schema.Literals([
   "rocket",
   "bot",
   "brain",
-  "sparkles",
+  "gem",
   "zap",
   "flame",
   "star",

@@ -7,7 +7,7 @@ import {
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId, SuiteColor } from "@kcode/contracts";
+import type { EnvironmentId, SuiteColor, SuiteIcon } from "@kcode/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
@@ -22,7 +22,7 @@ import {
 import { cn } from "../../lib/cn";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { suiteColorDotClassName } from "./suiteColors";
+import { SuiteMark } from "./suiteIcons";
 import { suiteRowMenuItems } from "./suite-menu-items";
 import { useSuitePreferences } from "./use-suite-preferences";
 
@@ -146,6 +146,7 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
   const applyUpdate = async (input: {
     readonly archived?: boolean;
     readonly color?: SuiteColor;
+    readonly icon?: SuiteIcon | null;
   }) => {
     const result = await updateSuite({
       environmentId: suite.environmentId,
@@ -158,6 +159,18 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
     );
   };
 
+  const openSuite = () =>
+    navigation.navigate("Suite", {
+      environmentId: String(suite.environmentId),
+      suiteId: String(suite.id),
+    });
+
+  const openIcon = () =>
+    navigation.navigate("SuiteIcon", {
+      environmentId: String(suite.environmentId),
+      suiteId: String(suite.id),
+    });
+
   const menuItems = suiteRowMenuItems(
     suite,
     {
@@ -168,17 +181,12 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
       onOpenMemories: () => undefined,
       onOpenCommitments: () => undefined,
       onOpenAutonomy: () => undefined,
+      onOpenIcon: openIcon,
       onSetColor: (color) => void applyUpdate({ color }),
       onSetArchived: (next) => void applyUpdate({ archived: next }),
     },
     m,
   );
-
-  const openSuite = () =>
-    navigation.navigate("Suite", {
-      environmentId: String(suite.environmentId),
-      suiteId: String(suite.id),
-    });
 
   return (
     <Menu
@@ -198,7 +206,7 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
         )}
         onPress={openSuite}
       >
-        <View className={cn("size-2 shrink-0 rounded-full", suiteColorDotClassName(suite.color))} />
+        <SuiteMark suite={suite} size={14} dotClassName="size-2" />
         <Text className="min-w-0 flex-1 text-sm text-foreground" numberOfLines={1}>
           {suite.title}
         </Text>
