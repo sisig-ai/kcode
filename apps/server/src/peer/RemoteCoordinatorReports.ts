@@ -33,8 +33,11 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 const WAIT_TIMEOUT_MS = 25_000;
 /** How often the linked environments are listed, so a new or removed link is followed. */
 const LINKS_INTERVAL = Duration.seconds(60);
-/** A linked environment that stops answering is retried, backing off to this. */
-const RETRY_MAX_BACKOFF = Duration.minutes(5);
+/**
+ * A linked environment that stops answering is retried, backing off to this: one that comes back is
+ * read again within 30 seconds, and its threads' explicit sends are refused until then.
+ */
+const RETRY_MAX_BACKOFF = Duration.seconds(30);
 
 /** How a follower retries a failed wait; tests step it by hand. */
 export const CoordinatorRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
