@@ -48,6 +48,8 @@ import { RemoteCoordinatorOutbox } from "./RemoteCoordinatorOutbox.ts";
 const REPORT_BODY_MAX_CHARS = 4_000;
 // A finished run with no answer of its own says so, rather than repeat an earlier run's text.
 const NO_FINAL_MESSAGE = "No final message.";
+/** The status word of a report whose run finished; every other report says the thread is blocked. */
+export const FINISHED_STATUS = "finished.";
 
 type CoordinatorKind = "maestro" | "suite";
 
@@ -447,6 +449,21 @@ const make = Effect.gen(function* () {
       return;
     }
     yield* deliver({ thread: input.thread, target, key, text, kind: owner.kind });
+    if (owner.kind === "suite") {
+      yield* suites
+        .noteThreadReport({
+          environmentId,
+          threadId: input.thread.id,
+          runId: input.run.id,
+          blocked: input.status !== FINISHED_STATUS,
+          summary: message,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("moving a Suite commitment on a report failed", { cause }),
+          ),
+        );
+    }
     yield* recordReport(
       input.thread.id,
       input.run.id,
@@ -504,8 +521,16 @@ const make = Effect.gen(function* () {
     return error?.type === "error" ? error.failure.message : null;
   });
 
-  const reportRunEnd = Effect.fnUntraced(function* (run: OrchestrationV2Run, status: RunEnd) {
+  const reportRunEnd = Effect.fnUntraced(function* (ended: OrchestrationV2Run, endStatus: RunEnd) {
     // A queued message that was cancelled never became a turn.
+    if (endStatus === "cancelled" && ended.startedAt === null) return;
+    // Bookkeeping writes `run.updated` again for a run that already ended, after the thread moved
+    // on. A report speaks for the thread's newest run, so a superseded run reports that one instead.
+    const latest = yield* currentRunOf(ended.threadId);
+    const superseded = latest !== undefined && latest.ordinal > ended.ordinal;
+    if (superseded && !isRunEnd(latest.status)) return;
+    const run = superseded ? latest : ended;
+    const status = superseded && isRunEnd(latest.status) ? latest.status : endStatus;
     if (status === "cancelled" && run.startedAt === null) return;
     if (yield* engine.restartContinuationPending(run)) return;
     const thread = yield* projections.getThreadShell(run.threadId);
@@ -527,7 +552,7 @@ const make = Effect.gen(function* () {
       signal: "end",
       identity,
       ...(status === "completed"
-        ? { status: "finished.", body: answer?.text ?? NO_FINAL_MESSAGE }
+        ? { status: FINISHED_STATUS, body: answer?.text ?? NO_FINAL_MESSAGE }
         : status === "failed"
           ? {
               status: "blocked. The run failed and the thread cannot continue by itself.",

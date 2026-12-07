@@ -23,7 +23,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import { withMemberBriefing } from "../suite/memberBriefing.ts";
+import { briefMemberDispatch } from "../suite/memberBriefing.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
@@ -500,9 +500,14 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         // Here and on a linked machine alike, a Suite agent's message carries the member briefing.
-        const params = yield* withMemberBriefing(tool.name, scope, unbriefed);
+        const briefed = yield* briefMemberDispatch(tool.name, scope, unbriefed);
+        const params = briefed.params;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
-        if (target === undefined) return yield* here(params);
+        if (target === undefined) {
+          return yield* here(params).pipe(
+            Effect.tap((result) => briefed.record(result, scope.environmentId)),
+          );
+        }
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
@@ -526,7 +531,9 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
           environmentId,
           ...(suiteOrigin === undefined ? {} : { suite: suiteOrigin }),
         });
-        return forwarded === undefined ? result : yield* forwarded(params, target, result);
+        const answer = forwarded === undefined ? result : yield* forwarded(params, target, result);
+        if (environmentId !== undefined) yield* briefed.record(answer, environmentId);
+        return answer;
       });
   }
   // The MCP result of a declared failure is its message, so its code is noted here for agent feedback.

@@ -969,6 +969,48 @@ it.effect.each([
 const suiteChat = ThreadId.make("thread:suite-agent");
 const suiteTitle = "Ship the release";
 
+it.effect("reports the thread's latest run when a late update re-emits the run before it", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    const first = yield* t.startTurn(worker, suiteChat);
+    yield* t.answer(first, "Waiting for the delegate to finish.");
+    const firstHold = yield* t.hold(first);
+    yield* t.endTurn(first);
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
+
+    // The delegate finishes, and its wake continues the same turn as a second run.
+    yield* t.release(firstHold);
+    const wakeMessageId = MessageId.make("message:wake:late");
+    yield* t.openDelivery(first, wakeMessageId);
+    const continuation = yield* t.startWakeTurn(
+      worker,
+      delegatedCompletionWake(first.id),
+      wakeMessageId,
+    );
+    const answered = yield* t.answer(continuation, "The release is out.");
+    const continuationHold = yield* t.hold(continuation);
+    yield* t.endTurn(continuation);
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
+    yield* t.release(continuationHold);
+
+    // Recording the delivered completion writes the already finished run's own update again.
+    yield* t.endTurn(first);
+
+    const sent = yield* t.reportsIn(suiteChat);
+    assert.equal(sent.length, 1);
+    assert.include(sent[0]!.text, "The release is out.");
+    assert.notInclude(sent[0]!.text, "Waiting for the delegate");
+    const rows = yield* t.suiteRows(worker);
+    assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
+      message: "finished.\n\nThe release is out.",
+      suite: suiteTitle,
+      runId: continuation.id,
+      sourceMessageId: answered,
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
 it.effect("reports a finished turn a Suite agent started to that Suite agent only", () =>
   Effect.gen(function* () {
     const t = yield* harness;

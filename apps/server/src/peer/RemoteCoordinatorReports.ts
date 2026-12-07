@@ -21,7 +21,11 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { maestroReportTarget, suiteReportTarget } from "../maestro/MaestroThreadReports.ts";
+import {
+  FINISHED_STATUS,
+  maestroReportTarget,
+  suiteReportTarget,
+} from "../maestro/MaestroThreadReports.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -98,11 +102,16 @@ const make = Effect.gen(function* () {
       return;
     }
     const key = `${environmentId}:${report.dedupeKey}`;
+    const messageId = MessageId.make(`message:remote-coordinator-report:${key}`);
+    // A restart replays every queued report, so only a report not delivered yet moves a commitment.
+    const delivered =
+      (yield* projections.getThreadRecords(target, ["messages"], { messageIds: [messageId] }))
+        .messages.length > 0;
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:remote-coordinator-report:${key}`),
       threadId: target,
-      messageId: MessageId.make(`message:remote-coordinator-report:${key}`),
+      messageId,
       text: report.text,
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
@@ -114,6 +123,21 @@ const make = Effect.gen(function* () {
         title: report.threadTitle,
       },
     });
+    if (!delivered && report.coordinatorRole === "suite" && report.kind === "report") {
+      yield* suites
+        .noteThreadReport({
+          environmentId,
+          threadId: report.threadId,
+          runId: report.dedupeKey,
+          blocked: !report.text.includes(`: ${FINISHED_STATUS}`),
+          summary: report.text,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("moving a Suite commitment on a linked report failed", { cause }),
+          ),
+        );
+    }
   });
 
   /** Collects one environment's queued rows, waiting there until there are some. */
