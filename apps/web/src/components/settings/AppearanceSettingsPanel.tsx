@@ -10,6 +10,8 @@ import {
   type EnvironmentIdentificationMode,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
+  MAX_SIDEBAR_GLASS_OPACITY,
+  MIN_SIDEBAR_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
@@ -140,6 +142,13 @@ export function AppearanceSettingsPanel() {
     "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
   } as CSSProperties;
+  const sidebarGlassOpacityRatio =
+    (settings.sidebarGlassOpacity - MIN_SIDEBAR_GLASS_OPACITY) /
+    (MAX_SIDEBAR_GLASS_OPACITY - MIN_SIDEBAR_GLASS_OPACITY);
+  const sidebarGlassOpacitySliderStyle = {
+    "--settings-slider-progress": `${sidebarGlassOpacityRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - sidebarGlassOpacityRatio}rem`,
+  } as CSSProperties;
   const appearanceContrastRatio =
     (settings.appearanceContrast - MIN_APPEARANCE_CONTRAST) /
     (MAX_APPEARANCE_CONTRAST - MIN_APPEARANCE_CONTRAST);
@@ -265,6 +274,54 @@ export function AppearanceSettingsPanel() {
                 style={glassOpacitySliderStyle}
                 type="range"
                 value={settings.glassOpacity}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("setting-sidebar-glass-opacity")}
+          description={gt`Lower values make the sidebar glass clearer. 100% makes it solid.`}
+          resetAction={
+            settings.sidebarGlassOpacity !== DEFAULT_UNIFIED_SETTINGS.sidebarGlassOpacity ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sidebar opacity to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarGlassOpacity: DEFAULT_UNIFIED_SETTINGS.sidebarGlassOpacity,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full items-center gap-3 sm:w-52">
+              <output
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                htmlFor="sidebar-glass-opacity"
+              >
+                {settings.sidebarGlassOpacity}%
+              </output>
+              <input
+                aria-label={gt`Sidebar opacity`}
+                className="settings-slider min-w-0 flex-1"
+                id="sidebar-glass-opacity"
+                max={MAX_SIDEBAR_GLASS_OPACITY}
+                min={MIN_SIDEBAR_GLASS_OPACITY}
+                onChange={(event) => {
+                  const sidebarGlassOpacity = Number(event.currentTarget.value);
+                  if (
+                    Number.isInteger(sidebarGlassOpacity) &&
+                    sidebarGlassOpacity >= MIN_SIDEBAR_GLASS_OPACITY &&
+                    sidebarGlassOpacity <= MAX_SIDEBAR_GLASS_OPACITY
+                  ) {
+                    updateSettings({ sidebarGlassOpacity });
+                  }
+                }}
+                step={5}
+                style={sidebarGlassOpacitySliderStyle}
+                type="range"
+                value={settings.sidebarGlassOpacity}
               />
             </div>
           }

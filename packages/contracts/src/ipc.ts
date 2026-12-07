@@ -1212,6 +1212,11 @@ export interface DesktopBridge {
   pickProjectFavicon: (initialPath?: string) => Promise<string | null>;
   pickThemeFiles: () => Promise<readonly PickedThemeFile[] | null>;
   setTheme: (theme: DesktopTheme) => Promise<void>;
+  /**
+   * Puts the macOS sidebar material behind the main window's page, or removes it. Resolves true
+   * while the material is on; the page must then leave its background clear behind the sidebar.
+   */
+  setSidebarVibrancy: (enabled: boolean) => Promise<boolean>;
   showContextMenu: <T extends string>(
     items: readonly ContextMenuItem<T>[],
     position?: { x: number; y: number },

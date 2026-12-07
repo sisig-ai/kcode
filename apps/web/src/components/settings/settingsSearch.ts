@@ -481,6 +481,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
   },
   {
+    // Prefixed because the slider control already owns the `sidebar-glass-opacity` id.
+    id: "setting-sidebar-glass-opacity",
+    title: msg("Sidebar opacity"),
+    to: "/settings/appearance",
+    searchTerms: [msg("liquid glass transparent transparency translucent solid vibrancy")],
+  },
+  {
     id: "diff-color-scheme",
     title: msg("Diff colors"),
     to: "/settings/diffs",

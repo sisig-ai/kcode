@@ -156,6 +156,18 @@ export const GlassOpacity = Schema.Int.check(
 export type GlassOpacity = typeof GlassOpacity.Type;
 const DEFAULT_GLASS_OPACITY: GlassOpacity = 80;
 
+/** How solid the left sidebar is; 100 turns its glass off. */
+export const MIN_SIDEBAR_GLASS_OPACITY = 20;
+export const MAX_SIDEBAR_GLASS_OPACITY = 100;
+export const SidebarGlassOpacity = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_SIDEBAR_GLASS_OPACITY,
+    maximum: MAX_SIDEBAR_GLASS_OPACITY,
+  }),
+);
+export type SidebarGlassOpacity = typeof SidebarGlassOpacity.Type;
+const DEFAULT_SIDEBAR_GLASS_OPACITY: SidebarGlassOpacity = 80;
+
 export const MIN_APPEARANCE_CONTRAST = 50;
 export const MAX_APPEARANCE_CONTRAST = 200;
 export const AppearanceContrast = Schema.Int.check(
@@ -503,6 +515,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
+  ),
+  sidebarGlassOpacity: SidebarGlassOpacity.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_GLASS_OPACITY)),
   ),
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
@@ -2228,6 +2243,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
+  sidebarGlassOpacity: Schema.optionalKey(SidebarGlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),

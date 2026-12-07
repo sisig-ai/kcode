@@ -61,6 +61,7 @@ import { environmentProjects } from "./state/projects";
 import { primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
+import { applySidebarGlass } from "./lib/sidebarGlass";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { m } from "./i18n/messages";
 import { startI18n } from "./i18n/runtime";
@@ -105,6 +106,9 @@ function startClientAppearance(): void {
       } else {
         root.style.removeProperty("--glass-blur");
       }
+    }
+    if (previous?.sidebarGlassOpacity !== settings.sidebarGlassOpacity) {
+      applySidebarGlass(root, settings.sidebarGlassOpacity);
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||

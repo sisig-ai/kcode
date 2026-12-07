@@ -515,6 +515,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Contrast`]
       : []),
     ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? [gt`Glass opacity`] : []),
+    ...(settings.sidebarGlassOpacity !== DEFAULT_UNIFIED_SETTINGS.sidebarGlassOpacity
+      ? [gt`Sidebar opacity`]
+      : []),
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
       ? [gt`Diff colors`]
       : []),

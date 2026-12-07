@@ -50,6 +50,7 @@ const clientSettings: ClientSettings = {
   panelAnimationDurationMs: 0,
   proactivePanelsEnabled: true,
   showSkillsInSlashMenu: false,
+  sidebarGlassOpacity: 80,
   persistComposerContextStrip: true,
   providerModelPreferences: {},
   sidebarProjectGroupingMode: "repository_path",

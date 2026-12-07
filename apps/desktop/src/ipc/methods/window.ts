@@ -43,6 +43,7 @@ import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import { setWindowSidebarVibrancy } from "../../window/sidebarVibrancy.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
@@ -342,6 +343,30 @@ export const setTheme = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.setTheme")(function* (theme) {
     const electronTheme = yield* ElectronTheme.ElectronTheme;
     yield* electronTheme.setSource(theme);
+  }),
+});
+
+export const setSidebarVibrancy = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_SIDEBAR_VIBRANCY_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.setSidebarVibrancy")(function* (enabled, event) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (environment.platform !== "darwin") return false;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const window = yield* electronWindow.main;
+    if (
+      event === undefined ||
+      Option.isNone(window) ||
+      window.value.isDestroyed() ||
+      window.value.webContents.id !== event.sender.id
+    ) {
+      return false;
+    }
+    const electronTheme = yield* ElectronTheme.ElectronTheme;
+    const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+    setWindowSidebarVibrancy(window.value, enabled, shouldUseDarkColors ? "#000000" : "#ffffff");
+    return enabled;
   }),
 });
 

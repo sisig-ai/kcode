@@ -1294,6 +1294,72 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(kcode-mo
   }
 }
 
+/* Liquid Glass sidebar (Appearance > Sidebar opacity below 100%). The sidebar colour thins out
+   over a backdrop: the native macOS material on desktop (`.sidebar-vibrancy`), and a still
+   theme-tinted wash everywhere else. No backdrop-filter: nothing in the page sits behind it. */
+[data-sidebar-glass] [data-app-sidebar][data-slot="sidebar-container"] {
+  --sidebar-glass-sheen: rgb(255 255 255 / 60%);
+  --sidebar-glass-rim: rgb(255 255 255 / 85%);
+  --sidebar-glass-tint: 16%;
+
+  @variant dark {
+    --sidebar-glass-sheen: rgb(255 255 255 / 7%);
+    --sidebar-glass-rim: rgb(255 255 255 / 11%);
+    --sidebar-glass-tint: 30%;
+  }
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        130% 55% at 0% 0%,
+        color-mix(in srgb, var(--primary) var(--sidebar-glass-tint), transparent),
+        transparent 72%
+      ),
+      radial-gradient(
+        110% 45% at 100% 100%,
+        color-mix(in srgb, var(--info) var(--sidebar-glass-tint), transparent),
+        transparent 72%
+      ),
+      var(--app-chrome-background);
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(to bottom, var(--sidebar-glass-sheen), transparent 7rem);
+    box-shadow:
+      inset 0 1px 0 0 var(--sidebar-glass-rim),
+      inset -1px 0 0 0 var(--sidebar-glass-rim);
+    mix-blend-mode: soft-light;
+  }
+
+  > [data-slot="sidebar-inner"] {
+    background-color: color-mix(
+      in srgb,
+      var(--sidebar) var(--sidebar-glass-opacity, 100%),
+      transparent
+    );
+  }
+}
+
+.sidebar-vibrancy:has([data-app-sidebar][data-slot="sidebar-container"]) {
+  &,
+  body {
+    background-color: transparent;
+  }
+
+  [data-app-sidebar][data-slot="sidebar-container"]::before {
+    display: none;
+  }
+}
+
 /* Keep both sidebar implementations (default and legacy) on the same quiet
    zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
    surfaces. */
