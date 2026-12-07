@@ -127,6 +127,7 @@ function makeSuite(input: {
     id: SuiteId.make(input.id),
     title: input.title,
     goal: "",
+    instructions: "",
     color: "blue",
     coordinatorThreadId: ThreadId.make(`${input.id}-coordinator`),
     createdAt: input.createdAt ?? "2026-01-01T00:00:00.000Z",

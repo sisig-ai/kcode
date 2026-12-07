@@ -181,7 +181,8 @@ export class SuiteService extends Context.Service<SuiteService, SuiteServiceShap
   "kcode/suite/SuiteService",
 ) {}
 
-const SUITE_INPUT_REASON = "A Suite needs a title of 1-80 characters and a goal of at most 2000.";
+const SUITE_INPUT_REASON =
+  "A Suite needs a title of 1-80 characters, a goal of at most 2000, and instructions of at most 3000.";
 export const SUITE_MEMORY_INPUT_REASON =
   "A Suite memory needs a key of 1-64 characters and text of 1-600 characters.";
 const SUITE_ARTIFACT_NAME_REASON = `An artifact needs a name of 1-${SUITE_ARTIFACT_NAME_MAX_LENGTH} characters.`;
@@ -203,6 +204,7 @@ interface SuiteRow {
   readonly suiteId: string;
   readonly title: string;
   readonly goal: string;
+  readonly instructions: string;
   readonly color: string;
   readonly coordinatorThreadId: string;
   readonly createdAt: string;
@@ -339,6 +341,7 @@ const make = Effect.gen(function* () {
       id: suiteId,
       title: row.title,
       goal: row.goal,
+      instructions: row.instructions,
       color: toSuiteColor(row.color),
       coordinatorThreadId: ThreadId.make(row.coordinatorThreadId),
       createdAt: row.createdAt,
@@ -351,7 +354,7 @@ const make = Effect.gen(function* () {
 
   const loadAllSuites = Effect.gen(function* () {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, color,
+      SELECT suite_id AS "suiteId", title, goal, instructions, color,
              coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt"
       FROM suites
@@ -362,7 +365,7 @@ const make = Effect.gen(function* () {
 
   const readSuite = Effect.fnUntraced(function* (suiteId: SuiteId) {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, color,
+      SELECT suite_id AS "suiteId", title, goal, instructions, color,
              coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt"
       FROM suites
@@ -505,6 +508,7 @@ const make = Effect.gen(function* () {
     const current = yield* get(decoded.suiteId);
     const title = decoded.title ?? current.title;
     const goal = decoded.goal ?? current.goal;
+    const instructions = decoded.instructions ?? current.instructions;
     const color = decoded.color ?? current.color;
     const archivedAt =
       decoded.archived === undefined
@@ -515,6 +519,7 @@ const make = Effect.gen(function* () {
     if (
       title === current.title &&
       goal === current.goal &&
+      instructions === current.instructions &&
       color === current.color &&
       archivedAt === current.archivedAt
     ) {
@@ -523,7 +528,8 @@ const make = Effect.gen(function* () {
 
     yield* sql`
       UPDATE suites
-      SET title = ${title}, goal = ${goal}, color = ${color}, archived_at = ${archivedAt}
+      SET title = ${title}, goal = ${goal}, instructions = ${instructions}, color = ${color},
+          archived_at = ${archivedAt}
       WHERE suite_id = ${input.suiteId}
     `.pipe(Effect.mapError(storeError("update")));
 

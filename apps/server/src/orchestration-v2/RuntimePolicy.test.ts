@@ -286,7 +286,7 @@ it.layer(layerTaskFolderPolicy)("RuntimePolicyV2 in a task folder", (it) => {
   );
 });
 
-const suiteGoal = { text: "Cut 1.0" };
+const suiteGoal = { text: "Cut 1.0", instructions: "" };
 const layerSuiteInstructions = Layer.merge(
   layerWithPolicy(),
   // A Suite row is an optional lookup, so this test provides it beside the policy, not inside it.
@@ -296,6 +296,7 @@ const layerSuiteInstructions = Layer.merge(
         id: SuiteId.make("suite:runtime-policy"),
         title: "Ship the release",
         goal: threadId === ThreadId.make("thread:runtime-policy") ? suiteGoal.text : "",
+        instructions: suiteGoal.instructions,
       } as never),
   }),
 );
@@ -324,8 +325,21 @@ it.layer(layerSuiteInstructions)("RuntimePolicyV2 for a Suite agent", (it) => {
       });
       assert.equal(
         withoutGoal.maestroInstructions,
-        "<suite>\nTitle: Ship the release\nGoal: No goal written yet. Ask the user for it, then save it with suite_memory_write.\n</suite>",
+        "<suite>\nTitle: Ship the release\nGoal: No goal written yet. Ask the user for it, then save it with suite_goal_update.\n</suite>",
       );
+
+      // The user's standing instructions ride in the same block, after the goal.
+      suiteGoal.text = "Cut 1.0";
+      suiteGoal.instructions = "Never merge on Fridays.";
+      const withInstructions = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null, projectId: SUITES_PROJECT_ID }),
+        modelSelection,
+      });
+      assert.equal(
+        withInstructions.maestroInstructions,
+        "<suite>\nTitle: Ship the release\nGoal: Cut 1.0\nInstructions from the user (follow them unless they conflict with the rules above):\nNever merge on Fridays.\n</suite>",
+      );
+      suiteGoal.instructions = "";
     }),
   );
 });

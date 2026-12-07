@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   buildMaestroUserInstructions,
   buildRuntimeInstructions,
+  buildSuiteBlock,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SUITE_SYSTEM_PROMPT,
 } from "./runtimeInstructions.ts";
@@ -141,6 +142,37 @@ describe("buildRuntimeInstructions", () => {
       runtimePolicy: { ...base, maestroInstructions: suiteBlock },
     });
     assert.notInclude(regular, suiteBlock);
+  });
+
+  it("fits a full Suite block under the entry budget, trimming the user's instructions first", () => {
+    const bytes = (value: string) => new TextEncoder().encode(value).length;
+    const full = buildSuiteBlock({
+      title: "t".repeat(80),
+      goal: "g".repeat(2000),
+      instructions: "i".repeat(3000),
+    });
+    assert.isAtMost(bytes(full), 3600);
+    assert.isTrue(full.endsWith("…\n</suite>"));
+    assert.include(full, `Goal: ${"g".repeat(2000)}`);
+
+    // With a short goal, the full 3,000 characters fit.
+    const typical = buildSuiteBlock({
+      title: "t".repeat(80),
+      goal: "g".repeat(300),
+      instructions: "i".repeat(3000),
+    });
+    assert.isAtMost(bytes(typical), 3600);
+    assert.include(typical, `${"i".repeat(3000)}\n</suite>`);
+
+    // Multi-byte text is cut on a character, never inside one.
+    const wide = buildSuiteBlock({ title: "t", goal: "g", instructions: "é".repeat(3000) });
+    assert.isAtMost(bytes(wide), 3600);
+    assert.notInclude(wide, "\uFFFD");
+
+    assert.equal(
+      buildSuiteBlock({ title: "Alpha", goal: "", instructions: "  " }),
+      "<suite>\nTitle: Alpha\nGoal: No goal written yet. Ask the user for it, then save it with suite_goal_update.\n</suite>",
+    );
   });
 
   it("adds the user's Maestro instructions as their own section", () => {

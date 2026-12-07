@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
+import { buildSuiteBlock } from "@kcode/provider-core/server/runtimeInstructions";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -159,7 +160,7 @@ export const layerFromProjectStore: Layer.Layer<
       Effect.orElseSucceed(() => ""),
     );
     /**
-     * A Suite agent's standing text is its own Suite's title and goal. It comes from an optional
+     * A Suite agent's standing text is its own Suite's title, goal and instructions. It comes from an optional
      * lookup, not a layer dependency: SuiteService needs ThreadManagementService, which needs the
      * orchestrator, which needs this layer.
      */
@@ -173,17 +174,7 @@ export const layerFromProjectStore: Layer.Layer<
                 Effect.map(
                   Option.match({
                     onNone: () => "",
-                    onSome: (suite) =>
-                      [
-                        "<suite>",
-                        `Title: ${suite.title}`,
-                        `Goal: ${
-                          suite.goal.trim() === ""
-                            ? "No goal written yet. Ask the user for it, then save it with suite_memory_write."
-                            : suite.goal
-                        }`,
-                        "</suite>",
-                      ].join("\n"),
+                    onSome: (suite) => buildSuiteBlock(suite),
                   }),
                 ),
               ),

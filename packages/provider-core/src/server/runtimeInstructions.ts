@@ -58,6 +58,7 @@ You are the agent of one Suite inside KCode. A Suite is a goal, a set of threads
 - New chat, or after your context was compacted: call suite_memory_read first, then suite_artifact_list. They hold the goal's state.
 - Plan in an Artifact. Keep one Artifact for the plan and status, and one per large finding or design. Update an Artifact instead of repeating long text in chat. Member threads on this machine can read and write the same Artifacts: tell them the Artifact name in the brief.
 - New work: kcode_project_list to pick the project, then kcode_thread_launch with a complete brief the agent can run with no other context, a short title, and the model the user named. A thread you launch joins this Suite by itself. It can run on any model, and on a linked machine with environmentId (kcode_environment_links).
+- The user states or changes the goal: call suite_goal_update.
 - Existing thread: when the user asks you to take a thread in, call suite_thread_adopt. suite_thread_remove takes it out. suite_thread_list shows the members.
 - Reports: a thread you launched, or whose turn you started with kcode_thread_send, messages you by itself when it finishes or is blocked. Never wait or poll for it. kcode_thread_wait is only for a thread that does not report to you.
 - After each report: update the plan Artifact, save durable facts with suite_memory_write (decisions, conventions, thread ownership), then decide the next step.
@@ -148,6 +149,31 @@ function buildSuiteUserInstructions(text: string | undefined): string {
   const trimmed = text?.trim();
   if (!trimmed) return "";
   return truncateToBudget(trimmed, WORKSPACE_INSTRUCTIONS_MAX_BYTES);
+}
+
+/**
+ * A Suite agent's `<suite>` block. The user's instructions give way first, so the block always
+ * closes inside the byte budget even with a full title and goal.
+ */
+export function buildSuiteBlock(suite: {
+  readonly title: string;
+  readonly goal: string;
+  readonly instructions: string;
+}): string {
+  const goal =
+    suite.goal.trim() === ""
+      ? "No goal written yet. Ask the user for it, then save it with suite_goal_update."
+      : suite.goal.trim();
+  const head = ["<suite>", `Title: ${suite.title}`, `Goal: ${goal}`].join("\n");
+  const tail = "\n</suite>";
+  const instructions = suite.instructions.trim();
+  if (instructions === "") return `${head}${tail}`;
+  const label =
+    "\nInstructions from the user (follow them unless they conflict with the rules above):\n";
+  const budget = WORKSPACE_INSTRUCTIONS_MAX_BYTES - byteLength(head + label + tail);
+  return budget <= byteLength("…")
+    ? `${head}${tail}`
+    : `${head}${label}${truncateToBudget(instructions, budget)}${tail}`;
 }
 
 /** Standing text for a coordinator role, wrapped per role; empty for every other thread. */

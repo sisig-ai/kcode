@@ -41,6 +41,7 @@ export const SUITE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "suite_thread_list",
   "suite_thread_adopt",
   "suite_thread_remove",
+  "suite_goal_update",
   "suite_artifact_list",
   "suite_artifact_read",
   "suite_artifact_write",

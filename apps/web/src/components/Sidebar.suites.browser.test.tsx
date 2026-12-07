@@ -139,6 +139,7 @@ function scopedSuite(input: {
     id: SuiteId.make(input.id),
     title: input.title,
     goal: "Get it done",
+    instructions: "",
     color: input.color ?? "blue",
     coordinatorThreadId: ThreadId.make(`coordinator-${input.id}`),
     createdAt: "2026-01-01T00:00:00.000Z",

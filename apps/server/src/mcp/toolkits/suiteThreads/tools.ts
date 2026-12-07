@@ -1,8 +1,9 @@
-/** The tools a Suite agent keeps its set of member threads with. */
+/** The tools a Suite agent keeps its set of member threads and its goal with. */
 import {
   EnvironmentId,
   OrchestratorMcpFailure,
   SUITE_TITLE_MAX_LENGTH,
+  SuiteGoal,
   SuiteThreadSource,
   ThreadId,
   TrimmedNonEmptyString,
@@ -118,8 +119,33 @@ const SuiteThreadRemoveTool = Tool.make("suite_thread_remove", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
 
+export const SuiteGoalUpdateInput = Schema.Struct({
+  goal: SuiteGoal.annotate({ description: "The Suite's whole new goal, at most 2000 characters." }),
+});
+export type SuiteGoalUpdateInput = typeof SuiteGoalUpdateInput.Type;
+
+export const SuiteGoalUpdateResult = Schema.Struct({ goal: SuiteGoal });
+export type SuiteGoalUpdateResult = typeof SuiteGoalUpdateResult.Type;
+
+const SuiteGoalUpdateTool = Tool.make("suite_goal_update", {
+  description:
+    "Replace this Suite's goal when the user states or changes it. The goal shows in the Suite header and in your instructions. Example: {goal:'Ship 1.0 by the 14th; the changelog is the gate.'}.",
+  parameters: SuiteGoalUpdateInput,
+  success: SuiteGoalUpdateResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Update this Suite's goal")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+
 export const SuiteThreadsToolkit = Toolkit.make(
   SuiteThreadListTool,
   SuiteThreadAdoptTool,
   SuiteThreadRemoveTool,
+  SuiteGoalUpdateTool,
 );

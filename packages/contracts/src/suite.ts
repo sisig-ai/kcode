@@ -35,6 +35,7 @@ export const isCoordinatorProjectId = (projectId: ProjectId | string | null | un
 
 export const SUITE_TITLE_MAX_LENGTH = 80;
 export const SUITE_GOAL_MAX_LENGTH = 2000;
+const SUITE_INSTRUCTIONS_MAX_LENGTH = 3000;
 export const SUITE_ARTIFACT_NAME_MAX_LENGTH = 80;
 export const SUITE_ARTIFACT_CONTENT_MAX_LENGTH = 200_000;
 export const SUITE_ARTIFACT_MAX_COUNT = 100;
@@ -45,6 +46,11 @@ export type SuiteTitle = typeof SuiteTitle.Type;
 
 export const SuiteGoal = TrimmedString.check(Schema.isMaxLength(SUITE_GOAL_MAX_LENGTH));
 export type SuiteGoal = typeof SuiteGoal.Type;
+
+export const SuiteInstructions = TrimmedString.check(
+  Schema.isMaxLength(SUITE_INSTRUCTIONS_MAX_LENGTH),
+);
+export type SuiteInstructions = typeof SuiteInstructions.Type;
 
 export const SuiteArtifactName = TrimmedNonEmptyString.check(
   Schema.isMaxLength(SUITE_ARTIFACT_NAME_MAX_LENGTH),
@@ -113,6 +119,8 @@ export const Suite = Schema.Struct({
   id: SuiteId,
   title: SuiteTitle,
   goal: SuiteGoal,
+  // Older servers on linked machines do not send instructions yet.
+  instructions: SuiteInstructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   // Older servers on linked machines do not send a color yet.
   color: SuiteColor.pipe(Schema.withDecodingDefault(Effect.succeed("blue" as const))),
   coordinatorThreadId: ThreadId,
@@ -141,6 +149,7 @@ export const SuiteUpdateInput = Schema.Struct({
   suiteId: SuiteId,
   title: Schema.optionalKey(SuiteTitle),
   goal: Schema.optionalKey(SuiteGoal),
+  instructions: Schema.optionalKey(SuiteInstructions),
   color: Schema.optionalKey(SuiteColor),
   archived: Schema.optionalKey(Schema.Boolean),
 });

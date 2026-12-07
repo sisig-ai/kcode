@@ -731,6 +731,7 @@ it.effect("a thread already in another Suite is refused, and an outside caller i
         ["suite_thread_list", {}],
         ["suite_thread_adopt", { threadId: ThreadId.make("thread:worker") }],
         ["suite_thread_remove", { threadId: ThreadId.make("thread:worker") }],
+        ["suite_goal_update", { goal: "Take over" }],
       ] as const) {
         expect(yield* invoke(threads, ThreadId.make("thread:outside"), name, params)).toMatchObject(
           {
@@ -739,6 +740,42 @@ it.effect("a thread already in another Suite is refused, and an outside caller i
           },
         );
       }
+    }),
+  );
+});
+
+it.effect("a Suite agent replaces its own Suite's goal, and a member cannot", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: ThreadId.make("thread:worker"),
+        projectId: ProjectId.make("project:one"),
+        title: "Worker",
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, threads }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      const beta = yield* suites.create({ title: "Beta", goal: "Stay" });
+      yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", {
+        threadId: ThreadId.make("thread:worker"),
+      });
+
+      expect(
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_goal_update", {
+          goal: "Ship 1.0 by the 14th",
+        }),
+      ).toEqual({ goal: "Ship 1.0 by the 14th" });
+      expect((yield* suites.get(alpha.id)).goal).toBe("Ship 1.0 by the 14th");
+      expect((yield* suites.get(beta.id)).goal).toBe("Stay");
+
+      expect(
+        yield* invoke(threads, ThreadId.make("thread:worker"), "suite_goal_update", {
+          goal: "Something else",
+        }),
+      ).toMatchObject({ code: "capability_denied" });
+      expect((yield* suites.get(alpha.id)).goal).toBe("Ship 1.0 by the 14th");
     }),
   );
 });

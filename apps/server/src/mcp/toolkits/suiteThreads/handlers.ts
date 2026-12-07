@@ -16,6 +16,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { suiteAgentOnly, suiteFailure } from "../suite/access.ts";
 import {
   SuiteThreadsToolkit,
+  type SuiteGoalUpdateInput,
   type SuiteThreadAdoptInput,
   type SuiteThreadRemoveInput,
   type SuiteThreadView,
@@ -119,6 +120,16 @@ export const layer = McpToolAccess.toLayer(SuiteThreadsToolkit, {
         })
         .pipe(Effect.mapError(suiteFailure));
       return { removed: removed.removed };
+    }),
+  ),
+  suite_goal_update: McpToolAccess.actsAsCaller((input: SuiteGoalUpdateInput) =>
+    Effect.gen(function* () {
+      const suites = yield* SuiteService.SuiteService;
+      const suite = yield* suiteAgentOnly();
+      const updated = yield* suites
+        .update({ suiteId: suite.id, goal: input.goal })
+        .pipe(Effect.mapError(suiteFailure));
+      return { goal: updated.goal };
     }),
   ),
 });
