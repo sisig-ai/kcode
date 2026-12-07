@@ -1767,7 +1767,7 @@ it.effect(
         expect(yield* listedTools("suiteOwnedToken")).toContain("kcode_suite_send");
         expect(yield* listedTools("suiteOwnedToken")).not.toContain("kcode_maestro_send");
 
-        // A Suite agent gets its own tools; a member thread gets the artifacts its Suite shares.
+        // A Suite agent gets its own tools; a member thread reads the Suite's memory and shares its artifacts.
         const suiteAgentTools = yield* listedTools("suiteAgentToken");
         expect(suiteAgentTools).toEqual(
           expect.arrayContaining([
@@ -1788,6 +1788,7 @@ it.effect(
         expect(suiteAgentTools).not.toContain("kcode_suite_send");
         const suiteMemberTools = yield* listedTools("suiteMemberToken");
         expect(suiteMemberTools.filter((name) => name.startsWith("suite_"))).toEqual([
+          "suite_memory_read",
           "suite_artifact_list",
           "suite_artifact_read",
           "suite_artifact_write",

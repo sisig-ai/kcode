@@ -1,4 +1,4 @@
-/** The tools a Suite agent keeps short facts with, one memory per Suite. */
+/** The tools that keep a Suite's short facts, one memory per Suite: every thread reads, its agent writes. */
 import {
   MaestroMemoryEntry,
   MaestroMemoryKind,
@@ -69,7 +69,7 @@ export type SuiteMemoryForgetResult = typeof SuiteMemoryForgetResult.Type;
 
 const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   description:
-    "Read this Suite's long-term memory: short facts saved in earlier turns (the goal's details, decisions, threads worth tracking). Call it at the start of every turn, after compaction most of all. This is this Suite's memory; separate from Maestro's memory and from other Suites. `query` filters by text. Example: {query:'release'}.",
+    "Read this Suite's long-term memory: short facts saved in earlier turns (the goal's details, decisions, threads worth tracking). Call it at the start of every turn, after compaction most of all. This is this Suite's memory; separate from Maestro's memory and from other Suites. Every thread in the Suite can read it; only the Suite agent changes it. `query` filters by text. Example: {query:'release'}.",
   parameters: SuiteMemoryReadInput,
   success: SuiteMemoryReadResult,
   failure: OrchestratorMcpFailure,
@@ -81,7 +81,7 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
 
 const SuiteMemoryWriteTool = Tool.make("suite_memory_write", {
   description:

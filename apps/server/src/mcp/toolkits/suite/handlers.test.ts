@@ -308,7 +308,7 @@ it.effect("a Suite agent keeps its memory to its own Suite", () => {
   );
 });
 
-it.effect("a member thread and an outside thread cannot use a Suite's memory tools", () => {
+it.effect("a member thread reads its Suite's memory, and only the agent writes it", () => {
   const harness = makeHarness({
     threads: [
       {
@@ -325,26 +325,58 @@ it.effect("a member thread and an outside thread cannot use a Suite's memory too
   });
   return harness.run(
     Effect.fnUntraced(function* ({ suites, memory }) {
-      const alpha = yield* suites.create({ title: "Alpha" });
+      const alpha = yield* suites.create({ title: "Alpha", goal: "Ship 1.0" });
       yield* suites.addThread({
         suiteId: alpha.id,
         threadId: ThreadId.make("thread:member"),
         title: "One",
         source: "adopted",
       });
+      yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_write", {
+        key: "goal-gate",
+        text: "The changelog is the gate.",
+        kind: "project",
+      });
 
-      for (const threadId of [ThreadId.make("thread:member"), ThreadId.make("thread:outside")]) {
-        for (const [name, params] of [
-          ["suite_memory_read", {}],
-          ["suite_memory_write", { key: "fact-one", text: "One." }],
-          ["suite_memory_forget", { key: "fact-one" }],
-        ] as const) {
-          expect(yield* invoke(memory, threadId, name, params)).toMatchObject({
-            code: "capability_denied",
-            message: "This tool is only available to a Suite agent.",
-          });
-        }
+      expect(
+        yield* invoke(memory, ThreadId.make("thread:member"), "suite_memory_read", {}),
+      ).toEqual({
+        suite: { title: "Alpha", goal: "Ship 1.0" },
+        entries: [
+          {
+            key: "goal-gate",
+            text: "The changelog is the gate.",
+            kind: "project",
+            updatedAt: expect.any(String),
+          },
+        ],
+      });
+
+      for (const [name, params] of [
+        ["suite_memory_write", { key: "fact-one", text: "One." }],
+        ["suite_memory_forget", { key: "fact-one" }],
+      ] as const) {
+        expect(yield* invoke(memory, ThreadId.make("thread:member"), name, params)).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to a Suite agent.",
+        });
       }
+
+      expect(
+        yield* invoke(memory, ThreadId.make("thread:outside"), "suite_memory_read", {}),
+      ).toMatchObject({
+        code: "capability_denied",
+        message: "This tool is only available to threads in a Suite.",
+      });
+      expect(
+        yield* invoke(memory, ThreadId.make("thread:outside"), "suite_memory_write", {
+          key: "fact-one",
+          text: "One.",
+        }),
+      ).toMatchObject({
+        code: "capability_denied",
+        message: "This tool is only available to a Suite agent.",
+      });
     }),
   );
 });

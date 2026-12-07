@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { suiteAgentOnly, suiteFailure } from "../suite/access.ts";
+import { suiteAgentOnly, suiteFailure, suiteThreadOnly } from "../suite/access.ts";
 import {
   SuiteMemoryToolkit,
   type SuiteMemoryForgetInput,
@@ -13,7 +13,7 @@ import {
 export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
   suite_memory_read: McpToolAccess.readsAsCaller((input: SuiteMemoryReadInput) =>
     Effect.gen(function* () {
-      const suite = yield* suiteAgentOnly();
+      const suite = yield* suiteThreadOnly();
       const suites = yield* SuiteService.SuiteService;
       const entries = yield* suites
         .readMemories({
