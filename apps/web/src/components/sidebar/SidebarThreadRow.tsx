@@ -559,7 +559,7 @@ type SortableThreadRowBag = Pick<
 
 const NESTED_ROW_INDENT_REM = 1.375;
 const NESTED_ROW_LINE_HEIGHT_REM = 1.75;
-/** The nested line inside its list item's py-0.5, for the row's content-visibility hint. */
+/** The nested line inside its list item's py-0.5: the item's rendered height. */
 export const NESTED_ROW_HEIGHT_REM = NESTED_ROW_LINE_HEIGHT_REM + 0.25;
 
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
@@ -1563,7 +1563,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-thread-item={threadKey}
         {...(fileDropHandlers ?? {})}
         className="relative list-none py-0.5 [content-visibility:auto]"
-        style={{ ...nestedIndent, containIntrinsicSize: `auto ${NESTED_ROW_HEIGHT_REM}rem` }}
+        style={{
+          ...nestedIndent,
+          // The hint sizes the content box; the item's py-0.5 adds its own padding.
+          containIntrinsicSize: `auto ${NESTED_ROW_LINE_HEIGHT_REM}rem`,
+        }}
       >
         {nestedMarker}
         <ThreadHoverCardTrigger
