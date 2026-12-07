@@ -18,6 +18,7 @@ import {
   AuthSessionId,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
+  CommandId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   EnvironmentId,
@@ -188,6 +189,7 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
+import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -2014,6 +2016,131 @@ it.effect(
         exit: "Success",
         recorded: [{ projectId, ...approval }],
       });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(layerConfigSources),
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+          Layer.mock(ServerBrowser.ServerBrowser)({}),
+        ),
+      ),
+    ),
+);
+
+const layerProjectMutationWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
+  normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
+  resolveRelativePathWithinRoot: ({ workspaceRoot, relativePath }) =>
+    Effect.succeed({ absolutePath: `${workspaceRoot}/${relativePath}`, relativePath }),
+});
+
+const layerProjectMutationMetadata = Layer.merge(
+  Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+    resolve: (workspaceRoot) =>
+      Effect.succeed({
+        canonicalKey: `github.com/kcode/${workspaceRoot.split("/").at(-1)}`,
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: `git@github.com:kcode/${workspaceRoot.split("/").at(-1)}.git`,
+        },
+        rootPath: workspaceRoot,
+      }),
+  }),
+  Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+    invalidate: () => Effect.void,
+    resolvePath: (workspaceRoot) => Effect.succeed(`${workspaceRoot}/favicon.svg`),
+  }),
+);
+
+// Narrow the client to the one RPC under test; the full group's types are costly.
+const projectsMutateRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof WS_METHODS.projectsMutate
+    > => tag !== WS_METHODS.projectsMutate,
+  ),
+);
+
+it.effect(
+  "adding a folder that is already a project names the folder instead of failing generically",
+  () =>
+    Effect.gen(function* () {
+      const scopes = [AuthOrchestrationOperateScope];
+      const workspaceRoot = "/work/already-added";
+      const firstProjectId = ProjectId.make("project:already-added");
+      const secondProjectId = ProjectId.make("project:already-added-again");
+      const sql = yield* SqlClient.SqlClient;
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.succeed(ServerRuntimeStartup.ServerRuntimeStartup, {
+          awaitCommandReady: Effect.void,
+          markHttpListening: Effect.void,
+          enqueueCommand: (effect) => effect,
+        }),
+        RuntimeLayer.layerProjectService.pipe(
+          Layer.provideMerge(ProjectEnrichment.layer),
+          Layer.provideMerge(layerProjectMutationWorkspacePaths),
+          Layer.provideMerge(layerProjectMutationMetadata),
+          Layer.provideMerge(ServerSettings.layerTest()),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(SqlClient.SqlClient, sql),
+              ServerConfigModule.layerTest(process.cwd(), {
+                prefix: "ws-project-mutation-test-",
+              }),
+              NodeCrypto.layer,
+            ).pipe(Layer.provide(NodeServices.layer)),
+          ),
+        ),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      );
+      const serverBrowser = yield* ServerBrowser.ServerBrowser;
+      const rpcLayer = layerWsRpc(
+        {
+          sessionId: AuthSessionId.make("project-mutation-test"),
+          subject: "project-mutation-test",
+          method: "browser-session-cookie",
+          scopes,
+        },
+        serverBrowser,
+        () => Effect.void,
+        { secretReferences: true },
+      ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+      yield* Effect.gen(function* () {
+        const client = yield* RpcTest.makeClient(projectsMutateRpcs);
+
+        const created = yield* client[WS_METHODS.projectsMutate]({
+          type: "project.create",
+          commandId: CommandId.make("command:already-added:first"),
+          projectId: firstProjectId,
+          title: "Already added",
+          workspaceRoot,
+        });
+        assert.equal(created.id, firstProjectId);
+
+        const failure = yield* client[WS_METHODS.projectsMutate]({
+          type: "project.create",
+          commandId: CommandId.make("command:already-added:second"),
+          projectId: secondProjectId,
+          title: "Already added again",
+          workspaceRoot,
+        }).pipe(Effect.flip);
+        if (failure._tag !== "ProjectMutationError") return yield* Effect.die(failure);
+        assert.equal(failure.message, `${workspaceRoot} is already added as a project.`);
+        assert.notInclude(failure.message, firstProjectId);
+      }).pipe(Effect.provide(rpcLayer));
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
