@@ -41,7 +41,7 @@ import {
 } from "@kcode/client-runtime/state/thread-status";
 import {
   createThreadNotificationGate,
-  isQuietSuiteFailure,
+  holdsSuiteFailureAlert,
   isSnoozedForNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
@@ -141,10 +141,11 @@ export function startThreadNotifications(
     kind: ThreadNotificationKind,
   ) => {
     const { thread, status } = state;
-    // A Suite's quiet hours keep its failures silent, while approvals and questions still arrive.
+    // A Suite's quiet hours and attention setting keep its failures silent, while approvals and
+    // questions still arrive.
     if (
       status === "failed" &&
-      isQuietSuiteFailure({
+      holdsSuiteFailureAlert({
         suites: registry.get(suitesValueAtom),
         environmentId,
         threadId: thread.id,

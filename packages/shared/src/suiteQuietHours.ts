@@ -1,8 +1,11 @@
 /**
- * A Suite's quiet hours. The server's sweep starts no background turn inside them, and the
- * clients keep a Suite's failures silent inside them. Shared and pure: both sides judge the same
- * window, so a failure that would wake nobody is also the failure that never rings.
+ * A Suite's quiet hours and its attention setting. The server's sweep starts no background turn
+ * inside them, and every surface keeps a Suite's failures silent inside them or when the Suite does
+ * not notify about failures. Shared and pure: both sides judge the same window and setting, so a
+ * failure that would wake nobody is also the failure that never rings.
  */
+
+import type { SuiteAttention, SuiteNeedsYouKind } from "@kcode/contracts";
 
 export interface SuiteQuietHours {
   readonly start: string;
@@ -49,4 +52,18 @@ export const isInQuietHours = (quietHours: SuiteQuietHours | null, nowMs: number
   const now = wallClockMinutes(nowMs, quietHours.timeZone);
   if (now === null) return false;
   return start < end ? now >= start && now < end : now >= start || now < end;
+};
+
+/**
+ * What reaches a person at once: approvals and failures, and a failure never inside quiet hours.
+ * Every other decision waits in "Needs you".
+ */
+export const shouldNotify = (
+  kind: SuiteNeedsYouKind,
+  attention: SuiteAttention,
+  quiet: boolean,
+): boolean => {
+  if (kind === "approval") return attention.notifyApprovals;
+  if (kind === "failed") return attention.notifyFailures && !quiet;
+  return false;
 };

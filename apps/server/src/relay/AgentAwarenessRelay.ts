@@ -20,6 +20,7 @@ import {
   turnItemCanChangeUserWait,
 } from "@kcode/shared/agentAwareness";
 import { turnItemUpdateCanEndBackgroundWork } from "@kcode/shared/orchestrationV2PendingBackgroundWork";
+import { isInQuietHours, shouldNotify } from "@kcode/shared/suiteQuietHours";
 import { makeDrainableWorker } from "@kcode/shared/DrainableWorker";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@kcode/shared/relayJwt";
 import * as Cause from "effect/Cause";
@@ -52,6 +53,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import { forkParked } from "../serverActivation.ts";
 
 export class AgentAwarenessRelay extends Context.Service<
@@ -429,6 +431,7 @@ export const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const suites = yield* SuiteService.SuiteService;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const scope = yield* Effect.scope;
@@ -502,6 +505,28 @@ export const make = Effect.gen(function* () {
     heldCompletions.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
   });
+
+  // A Suite's quiet hours and attention setting keep its failures off the phone; approvals and
+  // questions still ring at once. A lookup failure must never hold a real alert back.
+  const readSuiteHoldsFailureAlert = Effect.fnUntraced(function* (failedThreadId: ThreadId) {
+    const found = yield* suites.suiteOfThread({ threadId: failedThreadId });
+    if (Option.isNone(found)) return false;
+    const nowMs = (yield* DateTime.now).epochMilliseconds;
+    return !shouldNotify(
+      "failed",
+      found.value.suite.attention,
+      isInQuietHours(found.value.suite.autonomy.quietHours, nowMs),
+    );
+  });
+  const suiteHoldsFailureAlert = (failedThreadId: ThreadId) =>
+    readSuiteHoldsFailureAlert(failedThreadId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("agent activity Suite failure check failed", {
+          failedThreadId,
+          error,
+        }).pipe(Effect.as(false)),
+      ),
+    );
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
@@ -712,9 +737,10 @@ export const make = Effect.gen(function* () {
       childAlert?.requestId === childRequestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state;
+    const heldBySuite = state?.phase === "failed" && (yield* suiteHoldsFailureAlert(threadId));
     yield* publishState({
       projectId: snapshot.projectId,
-      state,
+      state: heldBySuite ? null : state,
       reason: snapshot.reason,
     });
     if (state !== null && childRequestId !== undefined) {

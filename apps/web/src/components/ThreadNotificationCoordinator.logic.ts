@@ -2,7 +2,8 @@ import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@kcode/client-runtime/state/thread-settled";
-import { isInQuietHours, type SuiteQuietHours } from "@kcode/shared/suiteQuietHours";
+import type { SuiteAttention } from "@kcode/contracts";
+import { isInQuietHours, shouldNotify, type SuiteQuietHours } from "@kcode/shared/suiteQuietHours";
 
 export type ThreadNotificationKind = "input" | "completion";
 
@@ -22,7 +23,7 @@ export interface ThreadNotificationObservation {
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
 
-/** A Suite, as the quiet-hours check needs it. */
+/** A Suite, as the failure-notification check needs it. */
 export interface SuiteQuietWindow {
   readonly environmentId: string;
   readonly coordinatorThreadId: string;
@@ -31,6 +32,7 @@ export interface SuiteQuietWindow {
     readonly threadId: string;
   }>;
   readonly autonomy: { readonly quietHours: SuiteQuietHours | null };
+  readonly attention: SuiteAttention;
 }
 
 /** Members also live on linked environments, so the environment is part of the match. */
@@ -51,16 +53,20 @@ function suiteOfThread(
 
 /**
  * Background work is quiet: a Suite's members and its own agent stay silent about failures inside
- * its quiet hours. Approvals and questions are asked either way, so only failures ask this.
+ * its quiet hours, or when the Suite does not notify about failures at all. Approvals and questions
+ * are asked either way, so only failures ask this. Matches the push relay's suite rule.
  */
-export function isQuietSuiteFailure(input: {
+export function holdsSuiteFailureAlert(input: {
   readonly suites: ReadonlyArray<SuiteQuietWindow>;
   readonly environmentId: string;
   readonly threadId: string;
   readonly now: number;
 }): boolean {
   const suite = suiteOfThread(input.suites, input);
-  return suite !== undefined && isInQuietHours(suite.autonomy.quietHours, input.now);
+  return (
+    suite !== undefined &&
+    !shouldNotify("failed", suite.attention, isInQuietHours(suite.autonomy.quietHours, input.now))
+  );
 }
 
 /**

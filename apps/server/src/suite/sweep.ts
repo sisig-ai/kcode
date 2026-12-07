@@ -1,9 +1,10 @@
 import * as DateTime from "effect/DateTime";
 
-import { isInQuietHours } from "@kcode/shared/suiteQuietHours";
+import { isInQuietHours, shouldNotify } from "@kcode/shared/suiteQuietHours";
 
-// The clients judge the same window, so it lives in shared and is re-exported here.
-export { isInQuietHours };
+// The clients judge the same window and attention setting, so they live in shared and are
+// re-exported here.
+export { isInQuietHours, shouldNotify };
 
 /**
  * The Suite background sweep decides when the server may wake a Suite agent without a user
@@ -342,14 +343,4 @@ export const needsYouDrafts = (input: {
     deduped.push(draft);
   }
   return deduped.sort(bySince);
-};
-
-export const shouldNotify = (
-  kind: NeedsYouDraft["kind"],
-  attention: { notifyApprovals: boolean; notifyFailures: boolean },
-  quiet: boolean,
-): boolean => {
-  if (kind === "approval") return attention.notifyApprovals;
-  if (kind === "failed") return attention.notifyFailures && !quiet;
-  return false;
 };

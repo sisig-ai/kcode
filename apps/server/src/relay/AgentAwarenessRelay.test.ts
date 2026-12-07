@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  DEFAULT_SUITE_ATTENTION,
+  DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
   EventId,
   NodeId,
@@ -10,6 +12,8 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  type Suite,
+  SuiteId,
   ThreadId,
   TurnItemId,
 } from "@kcode/contracts";
@@ -18,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -37,6 +42,7 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -90,6 +96,41 @@ function shell(overrides: Partial<OrchestrationV2ThreadShell> = {}): Orchestrati
 }
 
 const CHILD_THREAD_ID = ThreadId.make("relay-child-thread");
+
+// 23:20 in Manila: inside a 22:00-07:00 window, outside a 09:00-17:00 one.
+const SUITE_FAILURE_NOW = Date.parse("2026-01-15T15:20:00.000Z");
+const suiteQuietWindow = { start: "22:00", end: "07:00", timeZone: "Asia/Manila" };
+const suiteAwakeWindow = { start: "09:00", end: "17:00", timeZone: "Asia/Manila" };
+
+function suiteFixture(overrides: Partial<Suite> = {}): Suite {
+  return {
+    id: SuiteId.make("relay-suite"),
+    title: "Invoice dates",
+    goal: "Invoice dates are right in every time zone.",
+    instructions: "",
+    color: "blue",
+    coordinatorThreadId: THREAD_ID,
+    createdAt: NOW,
+    archivedAt: null,
+    members: [],
+    artifacts: [],
+    memoryCount: 0,
+    commitments: [],
+    autonomy: { ...DEFAULT_SUITE_AUTONOMY },
+    authority: "conservative",
+    attention: { ...DEFAULT_SUITE_ATTENTION },
+    activity: [],
+    needsYou: [],
+    ...overrides,
+  };
+}
+
+function failedShell(): OrchestrationV2ThreadShell {
+  return shell({
+    status: "failed",
+    latestRunCompletedAt: DateTime.makeUnsafe("2026-01-15T15:20:30.000Z"),
+  });
+}
 
 function waitingChild(
   overrides: Partial<OrchestrationV2ThreadShell> = {},
@@ -167,6 +208,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly suiteOfThread?: (threadId: ThreadId) => Option.Option<Suite>;
   } = {},
 ) {
   const values = new Map<string, Uint8Array>(
@@ -308,7 +350,20 @@ const makeTestRelay = Effect.fnUntraced(function* (
     deletedAt: null,
   };
   const relay = yield* AgentAwarenessRelay.make.pipe(
-    Effect.provide(EnvironmentKeys.layer),
+    Effect.provide(
+      Layer.merge(
+        EnvironmentKeys.layer,
+        Layer.mock(SuiteService.SuiteService)({
+          suiteOfThread: (input) =>
+            Effect.succeed(
+              Option.map(
+                options.suiteOfThread?.(input.threadId) ?? Option.none<Suite>(),
+                (suite) => ({ suite, agent: false }),
+              ),
+            ),
+        }),
+      ),
+    ),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
     Effect.provideService(ServerEnvironment.ServerEnvironment, {
@@ -638,6 +693,85 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.state ?? null, null);
     }),
   );
+
+  describe("Suite failure alerts", () => {
+    const publishFailed = (suite: Suite | null) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(SUITE_FAILURE_NOW);
+        const { relay, currentShell, publications } = yield* makeTestRelay({
+          suiteOfThread: (threadId) =>
+            threadId === THREAD_ID && suite !== null ? Option.some(suite) : Option.none(),
+        });
+        yield* Ref.set(currentShell, failedShell());
+        yield* relay.publishThread(THREAD_ID);
+        return publications;
+      });
+    const quietSuite = suiteFixture({
+      autonomy: { ...DEFAULT_SUITE_AUTONOMY, quietHours: suiteQuietWindow },
+    });
+
+    it.effect("holds a Suite failure inside quiet hours", () =>
+      Effect.gen(function* () {
+        const publications = yield* publishFailed(quietSuite);
+        assert.equal(publications.length, 1);
+        assert.equal(publications[0]?.state, null);
+      }),
+    );
+
+    it.effect("publishes a Suite failure outside quiet hours", () =>
+      Effect.gen(function* () {
+        const publications = yield* publishFailed(
+          suiteFixture({ autonomy: { ...DEFAULT_SUITE_AUTONOMY, quietHours: suiteAwakeWindow } }),
+        );
+        assert.equal(publications.length, 1);
+        assert.equal(publications[0]?.state?.phase, "failed");
+      }),
+    );
+
+    it.effect("publishes a Suite approval inside quiet hours", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(SUITE_FAILURE_NOW);
+        const { relay, currentShell, publications } = yield* makeTestRelay({
+          suiteOfThread: () => Option.some(quietSuite),
+        });
+        yield* Ref.set(
+          currentShell,
+          shell({
+            status: "waiting",
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("suite-approval"),
+              kind: "command",
+              createdAt: DateTime.makeUnsafe("2026-01-15T15:19:00.000Z"),
+            },
+          }),
+        );
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+        assert.equal(publications[0]?.state?.phase, "waiting_for_approval");
+      }),
+    );
+
+    it.effect("holds a Suite failure when the Suite does not notify about failures", () =>
+      Effect.gen(function* () {
+        const publications = yield* publishFailed(
+          suiteFixture({
+            autonomy: { ...DEFAULT_SUITE_AUTONOMY, quietHours: suiteAwakeWindow },
+            attention: { notifyApprovals: true, notifyFailures: false },
+          }),
+        );
+        assert.equal(publications.length, 1);
+        assert.equal(publications[0]?.state, null);
+      }),
+    );
+
+    it.effect("publishes a failure from a thread in no Suite", () =>
+      Effect.gen(function* () {
+        const publications = yield* publishFailed(null);
+        assert.equal(publications.length, 1);
+        assert.equal(publications[0]?.state?.phase, "failed");
+      }),
+    );
+  });
 });
 
 it.effect("catches up after startup without polling after success", () =>
