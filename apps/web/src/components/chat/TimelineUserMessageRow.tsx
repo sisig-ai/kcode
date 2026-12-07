@@ -99,6 +99,7 @@ import {
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
+import { BACKGROUND_OUTCOME_LABELS } from "../suites/suiteBackgroundOutcome";
 import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
@@ -466,21 +467,35 @@ export function FoldedMessageHeader(props: {
   fitLabel?: boolean;
   summary: string;
   expanded: boolean;
+  /** Draws the header as a notice: warning asks for attention, danger reports a failure. */
+  tone?: "warning" | "danger" | undefined;
   onToggle: () => void;
 }) {
   const Icon = props.icon;
+  const ink =
+    props.tone === "danger"
+      ? "text-destructive"
+      : props.tone === "warning"
+        ? "text-warning-foreground"
+        : "text-muted-foreground";
   return (
     <button
       type="button"
       aria-expanded={props.expanded}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+      className={cn(
+        "flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
+        props.tone === "danger" && "bg-destructive/8",
+        props.tone === "warning" && "bg-warning-surface",
+      )}
     >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+      <Icon className={cn("size-4 shrink-0 stroke-2", ink)} />
       <span
         className={cn(
-          "shrink-0 text-muted-foreground",
+          "shrink-0",
+          ink,
+          props.tone !== undefined && "font-medium",
           props.fitLabel !== true && "max-w-1/2 truncate",
         )}
       >
@@ -490,7 +505,8 @@ export function FoldedMessageHeader(props: {
       <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
       <ChevronDownIcon
         className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
+          "size-3.5 shrink-0 transition-transform",
+          ink,
           props.expanded && "rotate-180",
         )}
       />
@@ -556,8 +572,22 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
-  const [expanded, setExpanded] = useState(false);
-  const revealFoldRef = findRevealRef(() => setExpanded(true));
+  const isWakeMessage = isSuiteWakeMessageId(row.message.id);
+  const wakeFold = row.wakeFold;
+  // A background check's run folds from the timeline, so its header and the run share one toggle.
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const expanded = wakeFold?.expanded ?? localExpanded;
+  const toggleFold = () => {
+    if (wakeFold !== undefined) {
+      ctx.onToggleTurnFold(wakeFold.runId);
+      return;
+    }
+    setLocalExpanded((value) => !value);
+  };
+  const revealFold = () => {
+    if (!expanded) toggleFold();
+  };
+  const revealFoldRef = findRevealRef(revealFold);
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
   // Maestro's chats live on Maestro's own surface, so they are named by their author and not
   // by the auto-generated chat title they happen to carry.
@@ -565,8 +595,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const senderTitle = maestroSender
     ? undefined
     : senderShell?.title.trim() || row.message.linkedSender?.title.trim();
-  const senderLabel = isSuiteWakeMessageId(row.message.id)
-    ? gt`Background check`
+  const wakeOutcomeLabel =
+    wakeFold?.outcome == null ? null : m(BACKGROUND_OUTCOME_LABELS[wakeFold.outcome]);
+  const senderLabel = isWakeMessage
+    ? wakeOutcomeLabel === null
+      ? gt`Background check`
+      : gt`Background check · ${{ outcome: wakeOutcomeLabel }}`
     : maestroSender
       ? gt`Maestro`
       : senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
@@ -690,6 +724,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ),
       ).trim()
     : "";
+  // The server's own one-line verdict reads better than the wake prompt's first line.
+  const headerSummary = wakeFold?.summary ?? foldSummary;
   const mediaCopyRecords = mediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);
@@ -1044,9 +1080,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             icon={MessagesSquareIcon}
             label={senderLabel}
             fitLabel={!senderTitle}
-            summary={foldSummary}
+            summary={headerSummary}
             expanded={expanded}
-            onToggle={() => setExpanded((value) => !value)}
+            tone={wakeFold?.failed ? "danger" : wakeFold?.highlighted ? "warning" : undefined}
+            onToggle={toggleFold}
           />
         ) : null}
         {/* Find reads the DOM, so a folded message stays mounted but hidden while find is open. */}

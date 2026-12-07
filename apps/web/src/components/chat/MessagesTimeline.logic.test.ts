@@ -1429,6 +1429,204 @@ describe("coordinator compact traces", () => {
     );
     expect(deriveMessagesTimelineRows(input).some((row) => row.kind === "work-live")).toBe(true);
   });
+
+  describe("Suite background checks", () => {
+    const wakeRunId = RunId.make("wake-run");
+    const wakeMessageId = "message:suite-wake:wake-run";
+    const at = (second: number) => `2026-01-01T00:00:0${second}Z`;
+    const promptEntry: TimelineEntry = {
+      id: `entry-${wakeMessageId}`,
+      kind: "message",
+      createdAt: at(0),
+      message: {
+        id: wakeMessageId as never,
+        role: "user",
+        text: "Background check: a commitment came due.\n\nNothing to do about it yet.",
+        runId: wakeRunId,
+        createdAt: at(0),
+        updatedAt: at(0),
+        streaming: false,
+      },
+    };
+    const toolEntry: TimelineEntry = {
+      id: "work-entry-1",
+      kind: "work",
+      createdAt: at(2),
+      entry: {
+        id: "work-1",
+        createdAt: at(2),
+        runId: wakeRunId,
+        label: "Read the inbox",
+        tone: "tool",
+        itemType: "command_execution",
+      },
+    };
+    const replyEntry: TimelineEntry = {
+      id: "assistant-reply-entry",
+      kind: "message",
+      createdAt: at(5),
+      message: {
+        id: "assistant-reply" as never,
+        role: "assistant",
+        text: "Nothing left to check.",
+        runId: wakeRunId,
+        createdAt: at(5),
+        updatedAt: at(6),
+        streaming: false,
+      },
+    };
+    const rowIds = (input: Partial<Parameters<typeof deriveMessagesTimelineRows>[0]>) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [promptEntry, toolEntry, replyEntry],
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        ...input,
+      });
+    const wakeRowOf = (rows: MessagesTimelineRow[]) => {
+      const row = rows.find(
+        (candidate): candidate is Extract<MessagesTimelineRow, { kind: "message" }> =>
+          candidate.kind === "message" && candidate.message.role === "user",
+      );
+      if (row === undefined) throw new Error("missing wake row");
+      return row;
+    };
+
+    it("folds the whole run behind the wake row", () => {
+      const rows = rowIds({});
+
+      expect(rows.map((row) => row.id)).toEqual([promptEntry.id]);
+      expect(rows.some((row) => row.kind === "turn-fold")).toBe(false);
+      expect(wakeRowOf(rows).wakeFold).toEqual({
+        runId: wakeRunId,
+        expanded: false,
+        highlighted: false,
+        failed: false,
+        outcome: null,
+        summary: null,
+      });
+    });
+
+    it("shows the work and the reply once the wake row is expanded", () => {
+      const rows = rowIds({ expandedRunIds: new Set([wakeRunId]) });
+
+      expect(rows.map((row) => row.id)).toEqual([promptEntry.id, toolEntry.id, replyEntry.id]);
+      expect(wakeRowOf(rows).wakeFold?.expanded).toBe(true);
+    });
+
+    it("keeps the reply of a check that needs you while folding its work", () => {
+      const rows = rowIds({
+        wakeOutcomes: new Map([
+          [wakeMessageId, { outcome: "needs_user", summary: "It asked which commit to drop." }],
+        ]),
+      });
+
+      expect(rows.map((row) => row.id)).toEqual([promptEntry.id, replyEntry.id]);
+      expect(wakeRowOf(rows).wakeFold).toEqual({
+        runId: wakeRunId,
+        expanded: false,
+        highlighted: true,
+        failed: false,
+        outcome: "needs_user",
+        summary: "It asked which commit to drop.",
+      });
+    });
+
+    it("highlights a wake run that failed and keeps its reply", () => {
+      const failedTool: TimelineEntry = {
+        id: "error-entry",
+        kind: "work",
+        createdAt: at(3),
+        entry: {
+          id: "error-1",
+          createdAt: at(3),
+          runId: wakeRunId,
+          label: "Provider failed",
+          tone: "error",
+          itemType: "error",
+          toolLifecycleStatus: "failed",
+          projectedItem: {
+            item: {
+              id: "error-1",
+              type: "error",
+              runId: wakeRunId,
+              status: "failed",
+              parentItemId: null,
+              failure: {
+                class: "provider_error",
+                message: "The provider stopped this turn.",
+                code: null,
+                retryable: true,
+              },
+            },
+          } as never,
+        },
+      };
+      const rows = rowIds({ timelineEntries: [promptEntry, failedTool, replyEntry] });
+
+      expect(rows.map((row) => row.id)).toEqual([promptEntry.id, "error-entry", replyEntry.id]);
+      expect(wakeRowOf(rows).wakeFold?.highlighted).toBe(true);
+      expect(wakeRowOf(rows).wakeFold?.failed).toBe(true);
+    });
+
+    it("folds a check you stopped as soon as it stops", () => {
+      const stopped: TimelineEntry = {
+        id: "stop-event",
+        kind: "event",
+        createdAt: at(4),
+        projectedItem: {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: "thread-1",
+          sourceItemId: "item-stop",
+          item: {
+            id: "item-stop",
+            threadId: "thread-1",
+            runId: wakeRunId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: null,
+            completedAt: null,
+            updatedAt: {},
+            type: "run_interrupt_request",
+            message: "Stopped",
+          },
+        } as never,
+      };
+      const rows = rowIds({
+        timelineEntries: [promptEntry, toolEntry, stopped],
+        latestRun: { runId: wakeRunId } as never,
+        wakeOutcomes: new Map([
+          [wakeMessageId, { outcome: "nothing", summary: "You stopped this background check." }],
+        ]),
+      });
+
+      expect(rows.map((row) => row.id)).toEqual([promptEntry.id]);
+      expect(wakeRowOf(rows).wakeFold?.summary).toBe("You stopped this background check.");
+    });
+
+    it("leaves a turn that a person started folded as before", () => {
+      const normalPrompt: TimelineEntry = {
+        ...promptEntry,
+        id: "entry-user-1",
+        message: { ...promptEntry.message, id: "user-1" as never, text: "Check the inbox" },
+      };
+      const rows = rowIds({ timelineEntries: [normalPrompt, toolEntry, replyEntry] });
+
+      expect(rows.map((row) => row.id)).toEqual([
+        normalPrompt.id,
+        `turn-fold:${wakeRunId}`,
+        replyEntry.id,
+      ]);
+      expect(wakeRowOf(rows).wakeFold).toBeUndefined();
+    });
+  });
 });
 
 describe("v2 run and attempt history", () => {

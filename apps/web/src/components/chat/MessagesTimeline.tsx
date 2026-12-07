@@ -150,6 +150,7 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+import { useSuiteWakeOutcomes } from "./useSuiteWakeOutcomes";
 import { useClientSettings } from "../../hooks/useSettings";
 
 function timelineListStateFor(identity: string): {
@@ -624,6 +625,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  const wakeOutcomes = useSuiteWakeOutcomes();
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId({
@@ -635,6 +637,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         toolCallVisibility,
         revealedMessageId,
         compactTraces,
+        wakeOutcomes,
       })
     : null;
   const activeFindRunId =
@@ -681,6 +684,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         toolCallVisibility,
         revealedMessageId,
         compactTraces,
+        wakeOutcomes,
       })
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
@@ -744,6 +748,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
     compactTraces,
+    wakeOutcomes,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();

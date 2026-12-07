@@ -64,6 +64,7 @@ import {
   type RunAttemptId,
   type RuntimeRequestId,
   RunId,
+  type SuiteBackgroundOutcome,
   type ThreadId,
   type TurnItemId,
 } from "@kcode/contracts";
@@ -72,6 +73,7 @@ import type { ThreadHistoryGapSeam } from "@kcode/client-runtime/state/threads";
 import type { ToolCallVisibility } from "@kcode/contracts/settings";
 import { resolveKCodeMcpToolDefinition } from "@kcode/shared/kcodeMcpToolPresentation";
 import { compactDynamicToolOutput } from "@kcode/shared/toolOutput";
+import { isSuiteWakeMessageId } from "@kcode/shared/suiteWakeMessage";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@kcode/shared/htmlRender";
 import { mcpAppReferencesEqual, type McpAppReference } from "@kcode/shared/mcpApp";
 import { formatDuration } from "@kcode/shared/orchestrationTimingCopy";
@@ -672,6 +674,8 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** A Suite wake prompt: its row is the only control for the run it started. */
+      wakeFold?: SuiteWakeFold;
     }
   | {
       kind: "assistant-meta";
@@ -803,6 +807,57 @@ interface TurnFold {
   /** Every entry in the segment, including the cards a fold never hides. */
   entryIds: ReadonlySet<string>;
   label: string;
+}
+
+/** What the Suite recorded for one background check, keyed by its wake message id. */
+export interface SuiteWakeOutcome {
+  readonly outcome: SuiteBackgroundOutcome | null;
+  readonly summary: string | null;
+}
+
+/**
+ * A Suite wake message folds its whole run behind its own header, so the row
+ * carries the run's disposition instead of a separate Worked-for row.
+ */
+export interface SuiteWakeFold {
+  readonly runId: RunId;
+  readonly expanded: boolean;
+  readonly highlighted: boolean;
+  readonly failed: boolean;
+  /** Null when the server has not recorded the check, so the row shows no outcome. */
+  readonly outcome: SuiteBackgroundOutcome | "running" | null;
+  readonly summary: string | null;
+}
+
+interface WakeRun {
+  readonly highlighted: boolean;
+  readonly failed: boolean;
+  readonly outcome: SuiteWakeFold["outcome"];
+  readonly summary: string | null;
+}
+
+/** The runs a Suite wake prompt started, with what the check found. */
+function deriveWakeRuns(input: {
+  timelineEntries: ReadonlyArray<TimelineEntry>;
+  failedRunIds: ReadonlySet<RunId>;
+  wakeOutcomes: ReadonlyMap<string, SuiteWakeOutcome> | undefined;
+}): ReadonlyMap<RunId, WakeRun> {
+  const wakeRuns = new Map<RunId, WakeRun>();
+  for (const entry of input.timelineEntries) {
+    if (entry.kind !== "message" || entry.message.role !== "user") continue;
+    if (!isSuiteWakeMessageId(entry.message.id)) continue;
+    const runId = entry.message.runId ?? null;
+    if (runId === null) continue;
+    const record = input.wakeOutcomes?.get(entry.message.id);
+    const failed = input.failedRunIds.has(runId);
+    wakeRuns.set(runId, {
+      failed,
+      highlighted: failed || record?.outcome === "needs_user",
+      outcome: record === undefined ? null : (record.outcome ?? "running"),
+      summary: record?.summary?.trim() || null,
+    });
+  }
+  return wakeRuns;
 }
 
 interface SupersededAttemptFold {
@@ -1282,6 +1337,8 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  /** Suite wake runs fold whole, whatever the shared rules keep visible. */
+  wakeRuns: ReadonlyMap<RunId, WakeRun>;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1299,10 +1356,13 @@ function deriveTurnFolds(input: {
 
   const foldsByAnchorEntryId = new Map<string, TurnFold>();
   for (const [runId, group] of groupsByRunId) {
+    const wake = input.wakeRuns.get(runId) ?? null;
     if (
-      input.unfoldedRunIds.has(runId) ||
-      // A stopped run stays itemized only until a newer run starts.
-      (interruptedRunIds.has(runId) &&
+      (wake === null && input.unfoldedRunIds.has(runId)) ||
+      // A stopped run stays itemized only until a newer run starts. A stopped Suite
+      // check folds at once: its record already says it was stopped.
+      (wake === null &&
+        interruptedRunIds.has(runId) &&
         (input.latestRun === null || input.latestRun.runId === runId)) ||
       (group.runless && group.entries.some((entry) => timelineEntryFailedItem(entry) !== null)) ||
       (input.runlessWorkActive && runId === runlessKey)
@@ -1322,8 +1382,11 @@ function deriveTurnFolds(input: {
       : group.entries.length;
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
+    // A highlighted check keeps the reply that says what it needs; a clean one folds
+    // its answer too, leaving the wake header as the whole turn.
+    const keepReplyVisible = wake !== null && wake.highlighted;
     for (const [index, entry] of group.entries.entries()) {
-      if (entry === terminalEntry) {
+      if (entry === terminalEntry && wake === null) {
         continue;
       }
       const isCompaction = timelineEntryIsCompaction(entry);
@@ -1331,14 +1394,22 @@ function deriveTurnFolds(input: {
         entry.kind === "work" &&
         entry.entry.toolLifecycleStatus !== "inProgress" &&
         !workEntryDisplayIndicatesToolFailure(entry.entry);
-      if (!isCompaction && index > terminalEntryIndex && !isFoldableTrailingActivity) {
+      if (
+        wake === null &&
+        !isCompaction &&
+        index > terminalEntryIndex &&
+        !isFoldableTrailingActivity
+      ) {
         continue;
       }
       if (
-        entry.id === visibleCompactionId ||
+        (wake === null && entry.id === visibleCompactionId) ||
         timelineEntryIsPersistentResourceCard(entry) ||
+        // A failed check's own error row says why, so the highlighted header is not alone.
+        (wake !== null && timelineEntryFailedItem(entry) !== null) ||
         input.liveSubagentEntryIds.has(entry.id) ||
-        input.retainedAssistantReplyEntryIds.has(entry.id)
+        (wake === null && input.retainedAssistantReplyEntryIds.has(entry.id)) ||
+        (keepReplyVisible && entry.kind === "message" && entry.message.role === "assistant")
       ) {
         continue;
       }
@@ -1751,6 +1822,7 @@ function deriveTimelineTurnFolds(
     | "toolCallVisibility"
     | "revealedMessageId"
     | "compactTraces"
+    | "wakeOutcomes"
   >,
 ) {
   if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
@@ -1773,6 +1845,7 @@ function deriveTimelineTurnFolds(
       ...retainedAssistantReplyEntryIds(timelineEntries),
       ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries),
     ]),
+    wakeRuns: deriveWakeRuns({ timelineEntries, failedRunIds, wakeOutcomes: input.wakeOutcomes }),
     resolve: m,
   });
 }
@@ -1802,6 +1875,8 @@ export function deriveMessagesTimelineRows(
     revealedMessageId?: MessageId | null;
     /** Coordinator chats hide the running turn's traces behind one live activity row. */
     compactTraces?: boolean;
+    /** Suite background check records, keyed by the id of the message that woke the run. */
+    wakeOutcomes?: ReadonlyMap<string, SuiteWakeOutcome>;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
@@ -1855,6 +1930,11 @@ export function deriveMessagesTimelineRows(
     isWorking: input.isWorking,
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
+  const wakeRuns = deriveWakeRuns({
+    timelineEntries,
+    failedRunIds,
+    wakeOutcomes: input.wakeOutcomes,
+  });
   const foldsByAnchorEntryId =
     input.toolCallVisibility === "zen"
       ? new Map<string, TurnFold>()
@@ -1869,6 +1949,7 @@ export function deriveMessagesTimelineRows(
             ...retainedAssistantReplyIds,
             ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries),
           ]),
+          wakeRuns,
           resolve,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
@@ -2122,7 +2203,8 @@ export function deriveMessagesTimelineRows(
     }
 
     const turnFold = foldsByAnchorEntryId.get(timelineEntry.id);
-    if (turnFold) {
+    // A wake message's own header is the fold control, so its run emits no Worked-for row.
+    if (turnFold && !wakeRuns.has(turnFold.runId)) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
         const entry = timelineEntryById.get(entryId);
@@ -2508,6 +2590,12 @@ export function deriveMessagesTimelineRows(
       terminalAssistantMessageIds.has(timelineEntry.message.id) &&
       !assistantResponseStillInProgress;
 
+    const wakeRunId =
+      timelineEntry.message.role === "user" && isSuiteWakeMessageId(timelineEntry.message.id)
+        ? (timelineEntry.message.runId ?? null)
+        : null;
+    const wakeRun = wakeRunId === null ? null : (wakeRuns.get(wakeRunId) ?? null);
+
     nextRows.push({
       kind: "message",
       id: timelineEntry.id,
@@ -2516,6 +2604,18 @@ export function deriveMessagesTimelineRows(
       ...(timelineEntry.projectedItem === undefined
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
+      ...(wakeRun === null || wakeRunId === null
+        ? {}
+        : {
+            wakeFold: {
+              runId: wakeRunId,
+              expanded: input.expandedRunIds?.has(wakeRunId) ?? false,
+              highlighted: wakeRun.highlighted,
+              failed: wakeRun.failed,
+              outcome: wakeRun.outcome,
+              summary: wakeRun.summary,
+            } satisfies SuiteWakeFold,
+          }),
       showAssistantMeta,
       suppressEmptyResponse:
         timelineEntry.message.role === "assistant" &&
@@ -2763,6 +2863,7 @@ export function timelineTurnFoldRunIdsByEntryId(
     | "toolCallVisibility"
     | "revealedMessageId"
     | "compactTraces"
+    | "wakeOutcomes"
   >,
 ): ReadonlyMap<string, RunId> {
   const byEntryId = new Map<string, RunId>();
@@ -3144,10 +3245,24 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        sameSuiteWakeFold(a.wakeFold, bm.wakeFold)
       );
     }
   }
+}
+
+function sameSuiteWakeFold(a: SuiteWakeFold | undefined, b: SuiteWakeFold | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return (
+    a.runId === b.runId &&
+    a.expanded === b.expanded &&
+    a.highlighted === b.highlighted &&
+    a.failed === b.failed &&
+    a.outcome === b.outcome &&
+    a.summary === b.summary
+  );
 }
 
 export function handoffRunsSignature(runs: ReadonlyArray<HandoffTimelineRun>): string {
@@ -3170,6 +3285,7 @@ export function sameRowsInput(
     const next = right[key];
     if (Object.is(previous, next)) continue;
     if (previous instanceof Set && next instanceof Set && shallow(previous, next)) continue;
+    if (previous instanceof Map && next instanceof Map && shallow(previous, next)) continue;
     return false;
   }
   return Object.keys(left).length === Object.keys(right).length;

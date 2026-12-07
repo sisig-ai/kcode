@@ -1358,22 +1358,33 @@ describe("MessagesTimeline agent messages", () => {
 
   it("folds a Suite background check into one line labelled Background check", async () => {
     setup();
+    const runId = RunId.make("turn-1");
     await using screen = await renderTimeline([
       message(
         "Background check: a commitment came due.\n\nNothing to do about it yet.",
-        { createdBy: "agent", creationSource: "server" },
+        { createdBy: "agent", creationSource: "server", runId },
         "message:suite-wake:turn-1",
       ),
+      work("work-entry-1", {
+        runId,
+        label: "Read the inbox",
+        tone: "tool",
+        itemType: "command_execution",
+      }),
+      message("Nothing left to check.", { role: "assistant", runId }, "assistant-reply"),
     ]);
 
     const header = screen.button(/^Background check/);
     expect(header.textContent).toContain("a commitment came due.");
     expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.text()).not.toContain("Nothing left to check.");
     expect(screen.text()).not.toContain("Nothing to do about it yet.");
     expect(screen.text()).not.toContain("Sent by KCode");
 
     await click(header);
     expect(screen.text()).toContain("Nothing to do about it yet.");
+    expect(screen.text()).toContain("Nothing left to check.");
+    expect(screen.text()).toContain("Read the inbox");
     expect(header.getAttribute("aria-expanded")).toBe("true");
   });
 

@@ -5,7 +5,6 @@ import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import type {
   EnvironmentId,
   SuiteActivity,
-  SuiteBackgroundOutcome,
   SuiteNeedsYouItem,
   SuiteNeedsYouKind,
 } from "@kcode/contracts";
@@ -32,6 +31,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { SuitePanelHeader } from "./SuitePanelHeader";
+import { BACKGROUND_OUTCOME_LABELS } from "./suiteBackgroundOutcome";
 
 const NEEDS_YOU_KIND_ICONS: Record<SuiteNeedsYouKind, LucideIcon> = {
   approval: ShieldQuestionIcon,
@@ -58,13 +58,6 @@ const NEEDS_YOU_KIND_VARIANTS: Record<
   waiting_user: "warning",
   failed: "error",
   needs_user: "secondary",
-};
-
-const BACKGROUND_OUTCOME_LABELS: Record<SuiteBackgroundOutcome | "running", string | Msg> = {
-  nothing: msg("Nothing to do"),
-  acted: msg("Acted"),
-  needs_user: msg({ context: "background check outcome" })`Needs you`,
-  running: msg("Running"),
 };
 
 export function SuiteNeedsYouPanel({
