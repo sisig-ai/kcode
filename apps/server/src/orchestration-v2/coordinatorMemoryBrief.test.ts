@@ -111,8 +111,7 @@ it.effect(
   () => {
     const opened: Array<unknown> = [];
     const suites = Layer.mock(SuiteService.SuiteService)({
-      suiteOfCoordinator: () =>
-        Effect.succeed(Option.some({ id: SuiteId.make("suite:one") } as never)),
+      suiteOfCoordinator: () => Effect.succeedSome({ id: SuiteId.make("suite:one") } as never),
       openCommitment: (input) => {
         opened.push(input);
         return Effect.succeed({ id: "commitment-9", dueAt: input.dueAt ?? null } as never);

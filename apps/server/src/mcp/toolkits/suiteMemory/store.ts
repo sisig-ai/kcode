@@ -84,7 +84,7 @@ export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(functi
                   .pipe(Effect.mapError(suiteFailure)),
               }
             : {}),
-        } satisfies SuiteMemoryStore,
+        } satisfies SuiteMemoryStore as SuiteMemoryStore,
       };
     }
 
@@ -108,7 +108,7 @@ export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(functi
             mirrors
               .forgetMemory({ home: mirror, key, threadId })
               .pipe(Effect.mapError(suiteFailure)),
-        } satisfies SuiteMemoryStore,
+        } satisfies SuiteMemoryStore as SuiteMemoryStore,
       };
     }
   }

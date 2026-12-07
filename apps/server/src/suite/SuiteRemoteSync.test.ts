@@ -1045,8 +1045,10 @@ it.effect("a member's change to the Suite agent's preference waits here as a pro
       yield* drain;
 
       const stored = yield* suites.readMemories({ suiteId: suite.id });
-      const entry = (entries: ReadonlyArray<{ readonly key: string }>, key: string) =>
-        entries.find((candidate) => candidate.key === key);
+      const entry = <Entry extends { readonly key: string }>(
+        entries: ReadonlyArray<Entry>,
+        key: string,
+      ) => entries.find((candidate) => candidate.key === key);
       assert.deepStrictEqual(
         entry(stored, "merge-policy"),
         {
@@ -1054,7 +1056,7 @@ it.effect("a member's change to the Suite agent's preference waits here as a pro
           text: "Never merge on Fridays.",
           kind: "preference",
           origin: "owner",
-          updatedAt: entry(stored, "merge-policy")?.updatedAt,
+          updatedAt: entry(stored, "merge-policy")?.updatedAt ?? "",
           updatedByThreadId: suite.coordinatorThreadId,
         },
         "the user's decision is unchanged",
@@ -1066,7 +1068,7 @@ it.effect("a member's change to the Suite agent's preference waits here as a pro
           text: "Merge any day.",
           kind: "fact",
           origin: "member",
-          updatedAt: entry(stored, "merge-policy-proposal")?.updatedAt,
+          updatedAt: entry(stored, "merge-policy-proposal")?.updatedAt ?? "",
           updatedByThreadId: linkedThread,
         },
         "the member's change waits under the proposal key",

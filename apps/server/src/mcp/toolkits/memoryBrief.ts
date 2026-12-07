@@ -11,7 +11,10 @@ interface BriefEntry {
 }
 
 /** The user's own decision: an owner entry, or a preference from before entries had an origin. */
-export const isOwnerEntry = (entry: Pick<BriefEntry, "kind" | "origin">): boolean =>
+export const isOwnerEntry = (entry: {
+  readonly kind: string;
+  readonly origin?: string | undefined;
+}): boolean =>
   entry.origin === undefined ? entry.kind === "preference" : entry.origin === "owner";
 
 const isProposal = (entry: BriefEntry) => entry.key.endsWith("-proposal");

@@ -166,14 +166,17 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
         const facts = threads.find((thread) => thread.id === threadId);
         return facts === undefined ? null : shellOf(facts);
       }),
-    getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<ThreadId> }) =>
-      Effect.sync(() => ({
-        threads: (options?.threadIds ?? []).flatMap((threadId) => {
-          const facts = threads.find((thread) => thread.id === threadId);
-          return facts === undefined ? [] : [shellOf(facts)];
-        }),
-        archivedThreads: [],
-      })),
+    getShellSnapshot: (options) =>
+      Effect.sync(
+        () =>
+          ({
+            threads: (options?.threadIds ?? []).flatMap((threadId) => {
+              const facts = threads.find((thread) => thread.id === threadId);
+              return facts === undefined ? [] : [shellOf(facts)];
+            }),
+            archivedThreads: [],
+          }) as never,
+      ),
   });
   const workspacePaths = Layer.mock(WorkspacePaths.WorkspacePaths)({
     normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
