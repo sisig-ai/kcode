@@ -19,6 +19,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -165,6 +167,18 @@ const makeLayer = (
   return {
     run: <A, E>(body: (service: SuiteService.SuiteService["Service"]) => Effect.Effect<A, E>) =>
       Effect.gen(function* () {
+        yield* runMigrations();
+        const suites = yield* SuiteService.SuiteService;
+        return yield* body(suites);
+      }).pipe(Effect.provide(Layer.merge(database, service))),
+    /** Seeds rows an older build wrote, then upgrades to the current schema and runs `body`. */
+    upgrade: <A, E>(
+      seed: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
+      body: (service: SuiteService.SuiteService["Service"]) => Effect.Effect<A, E>,
+    ) =>
+      Effect.gen(function* () {
+        yield* runMigrations({ toMigrationInclusive: 135 });
+        yield* seed;
         yield* runMigrations();
         const suites = yield* SuiteService.SuiteService;
         return yield* body(suites);
@@ -737,6 +751,72 @@ it.effect("a member thread proposes instead of replacing the Suite agent's prefe
       assert.isTrue(
         (yield* service.forgetMemory({ suiteId: alpha.id, key: "merge-policy" })).removed,
       );
+    }),
+  );
+});
+
+it.effect("a Suite from before Phase 1 upgrades with every memory and artifact intact", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  const suiteId = SuiteId.make("suite:old");
+  const coordinator = ThreadId.make("thread:old-agent");
+  return suites.upgrade(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO suites (suite_id, title, goal, color, coordinator_thread_id, created_at, archived_at)
+        VALUES (${suiteId}, 'Project KCode', 'Ship it', 'teal', ${coordinator}, '2026-12-06T00:00:00.000Z', NULL)
+      `;
+      // An older build could leave more entries than the limit; none may be lost.
+      for (let index = 0; index < 205; index += 1) {
+        yield* sql`
+          INSERT INTO suite_memories (suite_id, key, text, kind, updated_at, updated_by_thread_id)
+          VALUES (
+            ${suiteId}, ${`key-${index}`}, ${`Fact ${index}.`},
+            ${index === 0 ? "preference" : "fact"},
+            ${`2026-12-06T00:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000Z`},
+            ${index === 0 ? coordinator : null}
+          )
+        `;
+      }
+      yield* sql`
+        INSERT INTO suite_artifacts
+          (suite_id, name, content, revision, updated_at, updated_by_thread_id)
+        VALUES (${suiteId}, 'plan.md', '# Plan', 3, '2026-12-06T00:00:00.000Z', NULL)
+      `;
+    }),
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.get(suiteId);
+      assert.equal(suite.title, "Project KCode");
+      assert.equal(suite.goal, "Ship it");
+      assert.equal(suite.instructions, "");
+      assert.equal(suite.memoryCount, 205);
+      assert.deepEqual(
+        suite.artifacts.map(({ name, revision }) => ({ name, revision })),
+        [{ name: "plan.md", revision: 3 }],
+      );
+      assert.lengthOf(yield* service.readMemories({ suiteId }), 205);
+
+      // Existing keys still update and new keys are refused, with nothing evicted.
+      yield* service.writeMemory({ suiteId, key: "key-7", text: "Updated after the upgrade." });
+      const refused = yield* service
+        .writeMemory({ suiteId, key: "brand-new", text: "One more." })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "SuiteInputError");
+      assert.lengthOf(yield* service.readMemories({ suiteId }), 205);
+      // The old agent's preference is still the owner's decision.
+      const overwrite = yield* service
+        .writeMemory({
+          suiteId,
+          key: "key-0",
+          text: "Changed.",
+          threadId: ThreadId.make("thread:m"),
+        })
+        .pipe(Effect.flip);
+      assert.equal(overwrite._tag, "SuiteInputError");
+
+      const updated = yield* service.update({ suiteId, instructions: "Never merge on Fridays." });
+      assert.equal(updated.instructions, "Never merge on Fridays.");
     }),
   );
 });
