@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { readView } from "../memoryBrief.ts";
+import { commitmentBriefLines, MEMORY_BRIEF_BUDGET_CHARS, readView } from "../memoryBrief.ts";
 import { memoryStoreOfCaller } from "./store.ts";
 import {
   SuiteMemoryToolkit,
@@ -15,17 +15,34 @@ export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
     Effect.gen(function* () {
       const { store } = yield* memoryStoreOfCaller();
       const memory = yield* store.read(input.query);
-      return { suite: memory.suite, ...readView(input, memory.entries) };
+      const brief = input.query === undefined && input.all !== true;
+      const openCommitments =
+        brief && store.openCommitments !== undefined
+          ? commitmentBriefLines(yield* store.openCommitments)
+          : [];
+      const reserved = openCommitments.reduce((sum, line) => sum + line.length, 0);
+      return {
+        suite: memory.suite,
+        ...readView(input, memory.entries, MEMORY_BRIEF_BUDGET_CHARS - reserved),
+        ...(openCommitments.length === 0 ? {} : { openCommitments: [...openCommitments] }),
+      };
     }),
   ),
   suite_memory_write: McpToolAccess.actsAsCaller((input: SuiteMemoryWriteInput) =>
     Effect.gen(function* () {
       const { store } = yield* memoryStoreOfCaller();
-      return yield* store.write({
+      const { entry, total, proposalFor } = yield* store.write({
         key: input.key,
         text: input.text,
         ...(input.kind === undefined ? {} : { kind: input.kind }),
       });
+      return proposalFor === undefined
+        ? { entry, total }
+        : {
+            entry,
+            total,
+            note: `"${proposalFor}" is the user's decision, so your change was saved as the proposal "${entry.key}" for the Suite agent or the user to accept.`,
+          };
     }),
   ),
   suite_memory_forget: McpToolAccess.actsAsCaller((input: SuiteMemoryForgetInput) =>

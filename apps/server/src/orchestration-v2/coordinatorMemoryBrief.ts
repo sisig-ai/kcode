@@ -9,12 +9,19 @@ import {
   SUITES_PROJECT_ID,
   type ThreadId,
 } from "@kcode/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { MaestroMemory } from "../maestro/MaestroMemory.ts";
-import { buildMemoryBrief, renderMemoryBriefText } from "../mcp/toolkits/memoryBrief.ts";
+import {
+  buildMemoryBrief,
+  commitmentBriefLines,
+  MEMORY_BRIEF_BUDGET_CHARS,
+  renderMemoryBriefText,
+} from "../mcp/toolkits/memoryBrief.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
+import { followUpIntentOf } from "../suite/userIntent.ts";
 
 /** The run before this one that reached its provider, whose items show whether it compacted. */
 export const previousStartedRun = <Run extends Pick<OrchestrationV2Run, "ordinal" | "startedAt">>(
@@ -53,9 +60,54 @@ export const coordinatorMemoryBrief = Effect.fn("coordinatorMemoryBrief")(functi
     const suite = yield* suites.value.suiteOfCoordinator(input.threadId);
     if (Option.isNone(suite)) return "";
     const entries = yield* suites.value.readMemories({ suiteId: suite.value.id });
-    return entries.length === 0
-      ? ""
-      : wrap("this Suite's", renderMemoryBriefText(buildMemoryBrief(entries)));
+    const commitments = commitmentBriefLines(
+      yield* suites.value.listCommitments({ suiteId: suite.value.id }),
+    );
+    if (entries.length === 0 && commitments.length === 0) return "";
+    const commitmentChars = commitments.reduce((sum, line) => sum + line.length, 0);
+    return wrap(
+      "this Suite's",
+      renderMemoryBriefText(
+        buildMemoryBrief(entries, MEMORY_BRIEF_BUDGET_CHARS - commitmentChars),
+        commitments,
+      ),
+    );
   }
   return "";
+});
+
+/**
+ * A follow-up the user asks a Suite agent for in plain words becomes a commitment before the turn
+ * starts, so it shows in the Commitments tab at once; the note tells the agent it is recorded.
+ * The message id keeps a retried turn from opening it twice.
+ */
+export const suiteUserFollowUp = Effect.fn("suiteUserFollowUp")(function* (input: {
+  readonly projectId: string;
+  readonly threadId: ThreadId;
+  readonly messageId: string;
+  readonly text: string;
+  readonly fromUser: boolean;
+}) {
+  if (input.projectId !== SUITES_PROJECT_ID || !input.fromUser) return "";
+  const now = yield* DateTime.nowInCurrentZone.pipe(DateTime.withCurrentZoneLocal);
+  const intent = followUpIntentOf(input.text, now);
+  if (intent === undefined) return "";
+  const suites = yield* Effect.serviceOption(SuiteService.SuiteService);
+  if (Option.isNone(suites)) return "";
+  const suite = yield* suites.value.suiteOfCoordinator(input.threadId);
+  if (Option.isNone(suite)) return "";
+  const commitment = yield* suites.value.openCommitment({
+    suiteId: suite.value.id,
+    outcome: intent.outcome,
+    doneWhen: "The follow-up is done and the user has its result.",
+    owner: "coordinator",
+    source: "user_intent",
+    ...(intent.dueAt === undefined ? {} : { dueAt: intent.dueAt }),
+    sourceRef: `message:${input.messageId}`,
+  });
+  return [
+    "<suite_commitment_recorded>",
+    `KCode recorded the user's follow-up as commitment ${commitment.id}${commitment.dueAt === null ? "" : `, due ${commitment.dueAt}`}. Adjust it with suite_commitment_update if the date or the outcome is wrong, and close it with suite_commitment_close when it is done.`,
+    "</suite_commitment_recorded>",
+  ].join("\n");
 });

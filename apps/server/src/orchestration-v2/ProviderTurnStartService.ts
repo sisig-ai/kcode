@@ -59,7 +59,11 @@ import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
-import { coordinatorMemoryBrief, previousStartedRun } from "./coordinatorMemoryBrief.ts";
+import {
+  coordinatorMemoryBrief,
+  previousStartedRun,
+  suiteUserFollowUp,
+} from "./coordinatorMemoryBrief.ts";
 import { localSenderRole } from "./senderRole.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -2345,8 +2349,29 @@ export const layer: Layer.Layer<
                 ),
               ),
             );
+      const followUpNote =
+        slashCommand || manualResume
+          ? ""
+          : yield* suiteUserFollowUp({
+              projectId: projection.thread.projectId,
+              threadId: projection.thread.id,
+              messageId: providerMessage.id,
+              text: providerMessage.text,
+              fromUser:
+                providerMessage.createdBy === "user" &&
+                providerMessage.senderThreadId === undefined &&
+                providerMessage.linkedSender === undefined,
+            }).pipe(
+              // A follow-up that cannot be recorded only costs the record, never the turn.
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to record a Suite follow-up", { cause }).pipe(
+                  Effect.as(""),
+                ),
+              ),
+            );
       const carriesPendingContext =
         memoryBrief !== "" ||
+        followUpNote !== "" ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
@@ -2595,6 +2620,7 @@ export const layer: Layer.Layer<
             sideChatContext,
             restartNote,
             compact || turnInput.resume === true ? "" : memoryBrief,
+            compact || turnInput.resume === true ? "" : followUpNote,
           ]
             .filter((part) => part !== "")
             .join("\n\n");

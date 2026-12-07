@@ -70,10 +70,16 @@ export const SuiteMemoryReadResult = Schema.Struct({
   /** How many entries the brief left out; absent on a search or a page. */
   omitted: Schema.optional(Schema.Int),
   note: Schema.optional(Schema.String),
+  /** The Suite agent's open commitments, after the user's decisions; only in the brief. */
+  openCommitments: Schema.optional(Schema.Array(Schema.String)),
 });
 export type SuiteMemoryReadResult = typeof SuiteMemoryReadResult.Type;
 
-export const SuiteMemoryWriteResult = Schema.Struct({ entry: SuiteMemoryEntry, total });
+export const SuiteMemoryWriteResult = Schema.Struct({
+  entry: SuiteMemoryEntry,
+  total,
+  note: Schema.optional(Schema.String),
+});
 export type SuiteMemoryWriteResult = typeof SuiteMemoryWriteResult.Type;
 
 export const SuiteMemoryForgetResult = Schema.Struct({ removed: Schema.Boolean, total });
@@ -97,7 +103,7 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
 
 const SuiteMemoryWriteTool = Tool.make("suite_memory_write", {
   description:
-    "Save or replace one durable fact in this Suite's memory, keyed by a short slug. One fact per key, under 600 characters. Every thread in the Suite shares this memory and the last write to a key wins, so read first and keep keys specific. Separate from Maestro's memory and from other Suites. Example: {key:'goal-release-date', kind:'project', text:'1.0 ships on the 14th; the changelog is the gate.'}.",
+    "Save or replace one durable fact in this Suite's memory, keyed by a short slug. One fact per key, under 600 characters. Every thread in the Suite shares this memory and the last write to a key wins, except that only the Suite agent or the user can change the user's decisions: another thread's change to one is saved as a proposal. Read first and keep keys specific. Never save task or thread status here. Example: {key:'goal-release-date', kind:'project', text:'1.0 ships on the 14th; the changelog is the gate.'}.",
   parameters: SuiteMemoryWriteInput,
   success: SuiteMemoryWriteResult,
   failure: OrchestratorMcpFailure,

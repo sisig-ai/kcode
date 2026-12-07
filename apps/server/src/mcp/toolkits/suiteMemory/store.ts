@@ -6,6 +6,7 @@ import {
   type MaestroMemoryKind,
   OrchestratorMcpFailure,
   type Suite,
+  type SuiteCommitment,
   type SuiteMemoryEntry,
 } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
@@ -29,12 +30,14 @@ export interface SuiteMemoryStore {
     readonly text: string;
     readonly kind?: MaestroMemoryKind;
   }) => Effect.Effect<
-    { readonly entry: SuiteMemoryEntry; readonly total: number },
+    { readonly entry: SuiteMemoryEntry; readonly total: number; readonly proposalFor?: string },
     OrchestratorMcpFailure
   >;
   readonly forget: (
     key: string,
   ) => Effect.Effect<{ readonly removed: boolean; readonly total: number }, OrchestratorMcpFailure>;
+  /** The Suite's open commitments, for its agent's brief; absent for a member thread. */
+  readonly openCommitments?: Effect.Effect<ReadonlyArray<SuiteCommitment>, OrchestratorMcpFailure>;
 }
 
 const NO_SUITE = new OrchestratorMcpFailure({
@@ -53,7 +56,7 @@ export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(functi
       .suiteOfThread({ threadId })
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isSome(home)) {
-      const { suite } = home.value;
+      const { suite, agent } = home.value;
       return {
         store: {
           read: (query) =>
@@ -74,6 +77,13 @@ export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(functi
             suites
               .forgetMemory({ suiteId: suite.id, key, threadId })
               .pipe(Effect.mapError(suiteFailure)),
+          ...(agent
+            ? {
+                openCommitments: suites
+                  .listCommitments({ suiteId: suite.id })
+                  .pipe(Effect.mapError(suiteFailure)),
+              }
+            : {}),
         } satisfies SuiteMemoryStore,
       };
     }
