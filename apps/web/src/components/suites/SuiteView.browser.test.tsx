@@ -236,6 +236,30 @@ it("shows the Suite title, goal, and tab counts", async () => {
   await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
 });
 
+it("edits the Suite's standing instructions beside its title and goal", async () => {
+  await using screen = await mountSuite({ instructions: "Never merge on Fridays." });
+
+  await userEvent.click(screen.getByRole("button", { name: "Suite actions" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Edit suite" }));
+  const editor = screen.getByRole("textbox", { name: "Instructions" });
+  await expect.element(editor).toHaveValue("Never merge on Fridays.");
+  await userEvent.clear(editor);
+  await userEvent.fill(editor, "  Ask before any release.  ");
+  // The test viewport is shorter than the dialog, so the button is clicked directly.
+  (screen.getByRole("button", { name: "Save" }).element() as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(state.updateSuite).toHaveBeenCalled());
+
+  expect(state.updateSuite).toHaveBeenCalledWith({
+    environmentId,
+    input: {
+      suiteId,
+      title: "Ship the beta",
+      goal: "Ship the Suites beta to the desktop app",
+      instructions: "Ask before any release.",
+    },
+  });
+});
+
 it("gives the Suite agent's chat the model picker without the permissions control", async () => {
   await using screen = await mountSuite();
 

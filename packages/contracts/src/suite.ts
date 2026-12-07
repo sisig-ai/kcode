@@ -35,7 +35,7 @@ export const isCoordinatorProjectId = (projectId: ProjectId | string | null | un
 
 export const SUITE_TITLE_MAX_LENGTH = 80;
 export const SUITE_GOAL_MAX_LENGTH = 2000;
-const SUITE_INSTRUCTIONS_MAX_LENGTH = 3000;
+export const SUITE_INSTRUCTIONS_MAX_LENGTH = 3000;
 export const SUITE_ARTIFACT_NAME_MAX_LENGTH = 80;
 export const SUITE_ARTIFACT_CONTENT_MAX_LENGTH = 200_000;
 export const SUITE_ARTIFACT_MAX_COUNT = 100;

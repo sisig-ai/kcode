@@ -3,6 +3,7 @@ import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import {
   SUITE_GOAL_MAX_LENGTH,
+  SUITE_INSTRUCTIONS_MAX_LENGTH,
   SUITE_TITLE_MAX_LENGTH,
   type EnvironmentId,
 } from "@kcode/contracts";
@@ -159,6 +160,7 @@ function SuiteEditDialog({
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
   const [title, setTitle] = useState(suite.title);
   const [goal, setGoal] = useState(suite.goal);
+  const [instructions, setInstructions] = useState(suite.instructions);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const trimmedTitle = title.trim();
@@ -169,7 +171,12 @@ function SuiteEditDialog({
     setBusy(true);
     const result = await updateSuite({
       environmentId,
-      input: { suiteId: suite.id, title: trimmedTitle, goal: goal.trim() },
+      input: {
+        suiteId: suite.id,
+        title: trimmedTitle,
+        goal: goal.trim(),
+        instructions: instructions.trim(),
+      },
     });
     setBusy(false);
     if (result._tag === "Success") {
@@ -212,6 +219,23 @@ function SuiteEditDialog({
               onChange={(event) => setGoal(event.target.value)}
             />
           </label>
+          <div className="flex flex-col gap-1.5">
+            <label className="flex flex-col gap-1.5">
+              <span className="font-medium text-sm text-foreground">
+                <T>Instructions</T>
+              </span>
+              <Textarea
+                value={instructions}
+                rows={6}
+                maxLength={SUITE_INSTRUCTIONS_MAX_LENGTH}
+                placeholder={gt`Rules this Suite's agent always follows, such as "Never merge on Fridays."`}
+                onChange={(event) => setInstructions(event.target.value)}
+              />
+            </label>
+            <p className="text-muted-foreground text-xs">
+              <T>The Suite's agent reads these in every turn. Facts it learns stay in Memories.</T>
+            </p>
+          </div>
           {failure !== null ? <p className="text-destructive text-xs">{failure}</p> : null}
         </DialogPanel>
         <DialogFooter>
