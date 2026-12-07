@@ -690,6 +690,67 @@ it.effect("a background turn records its structured outcome", () => {
   );
 });
 
+it.effect("a stopped background turn settles as stopped and frees the next wake", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.fnUntraced(function* ({ suites, sweep, sql, harness }) {
+      const member = ThreadId.make("thread:stopped");
+      const suite = yield* seedSuite(suites, {
+        title: "Stopped",
+        members: [{ threadId: member, title: "Stopped member" }],
+      });
+      harness.shells.set(
+        member,
+        shell({
+          id: member,
+          pendingRequest: {
+            id: "request:stopped",
+            kind: "approval",
+            createdAtMs: START_MS - 20 * MINUTE_MS,
+          },
+        }),
+      );
+
+      yield* sweep.sweep;
+      const command = dispatches(harness).find(
+        (candidate) => candidate.threadId === suite.coordinatorThreadId,
+      );
+      assert.isDefined(command);
+      harness.runs.set(command!.messageId, [
+        runRecord({ messageId: command!.messageId, status: "interrupted" }),
+      ]);
+
+      yield* TestClock.adjust("15 minutes");
+      yield* sweep.sweep;
+
+      const turns = yield* sql<{
+        readonly outcome: string | null;
+        readonly summary: string | null;
+        readonly checkedJson: string;
+      }>`
+        SELECT outcome, summary, checked_json AS "checkedJson"
+        FROM suite_background_turns
+        WHERE suite_id = ${suite.id}
+      `;
+      assert.deepEqual(
+        turns.map((turn) => [turn.outcome, turn.summary, turn.checkedJson]),
+        [["nothing", "You stopped this background check.", "[]"]],
+      );
+      const needsYou = yield* sql<{ readonly itemId: string }>`
+        SELECT item_id AS "itemId" FROM suite_needs_you
+        WHERE suite_id = ${suite.id} AND kind = 'needs_user'
+      `;
+      assert.lengthOf(needsYou, 0);
+
+      // Nothing is outstanding, so a condition that comes due wakes the Suite again.
+      yield* openDue(suites, suite, "Pick a release date", yield* nowMs);
+      yield* TestClock.adjust("1 minute");
+      yield* sweep.sweep;
+      assert.lengthOf(dispatches(harness), 2);
+    }),
+  );
+});
+
 it.effect("the wake never interrupts an active turn", () => {
   const test = makeTest();
   return test.run(

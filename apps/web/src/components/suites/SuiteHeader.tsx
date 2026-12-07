@@ -35,6 +35,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SuiteAutonomyDialog } from "./SuiteAutonomyDialog";
+import { SuiteBackgroundCheckControl } from "./SuiteBackgroundCheckControl";
 
 export function SuiteHeader({
   environmentId,
@@ -164,6 +165,7 @@ export function SuiteHeader({
             {autonomyStatus}
           </span>
         </SharedTooltipTrigger>
+        <SuiteBackgroundCheckControl environmentId={environmentId} suite={suite} />
         {autonomy.enabled ? (
           <Button
             variant="ghost"

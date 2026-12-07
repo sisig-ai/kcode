@@ -35,6 +35,9 @@ const state = vi.hoisted(() => ({
   undoSuiteMemory: vi.fn(),
   updateSuiteCommitment: vi.fn(),
   dismissSuiteNeedsYou: vi.fn(),
+  interruptTurn: vi.fn(),
+  canOperate: true,
+  runs: [] as ReadonlyArray<unknown>,
   chatViewProps: null as unknown,
 }));
 
@@ -109,6 +112,17 @@ vi.mock(import("../../state/entities"), () => ({
     ref !== null && String(ref.threadId) === "suite-coordinator"
       ? { id: ref.threadId, title: "Suite agent", itemCount: state.itemCount, latestRun: null }
       : null) as never,
+  useQuietThreadProjection: ((ref: { readonly threadId: string } | null) =>
+    ref !== null && String(ref.threadId) === COORDINATOR_THREAD_ID
+      ? { environmentId, projection: { runs: state.runs } }
+      : null) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => {
+  const actual = await original();
+  return { ...actual, useEnvironmentScope: (() => state.canOperate) as never };
+});
+vi.mock(import("../../state/use-orchestration-command"), () => ({
+  useOrchestrationCommand: (() => state.interruptTurn) as never,
 }));
 
 import { SuiteView } from "./SuiteView";
@@ -312,6 +326,8 @@ function reset(
     readonly missing?: boolean;
     readonly received?: boolean;
     readonly unreachable?: boolean;
+    readonly runs?: ReadonlyArray<unknown>;
+    readonly canOperate?: boolean;
   } = {},
 ) {
   vi.clearAllMocks();
@@ -320,6 +336,9 @@ function reset(
   state.received = options.received ?? true;
   state.unreachable = options.unreachable ?? false;
   state.itemCount = 4;
+  state.runs = options.runs ?? [];
+  state.canOperate = options.canOperate ?? true;
+  state.interruptTurn.mockResolvedValue(AsyncResult.success({ sequence: 1 }));
   state.updateSuite.mockImplementation(async ({ input }) =>
     AsyncResult.success({ ...makeSuite(), ...input }),
   );
@@ -360,6 +379,8 @@ async function mountSuite(
     readonly missing?: boolean;
     readonly received?: boolean;
     readonly unreachable?: boolean;
+    readonly runs?: ReadonlyArray<unknown>;
+    readonly canOperate?: boolean;
   } = {},
 ) {
   reset(overrides, options);
@@ -680,4 +701,44 @@ it("marks an archived Suite and offers to unarchive it", async () => {
     environmentId,
     input: { suiteId, archived: false },
   });
+});
+
+const BACKGROUND_CHECK_RUN = {
+  id: "run:background-check",
+  userMessageId: "message:suite-wake:turn-2",
+  status: "running",
+};
+
+it("stops the run behind the background check", async () => {
+  await using screen = await mountSuite({}, { runs: [BACKGROUND_CHECK_RUN] });
+
+  const stop = screen.getByRole("button", { name: "Stop background check" });
+  await expect.element(stop).toBeVisible();
+  await userEvent.click(stop);
+
+  await vi.waitFor(() =>
+    expect(state.interruptTurn).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        threadId: ThreadId.make(COORDINATOR_THREAD_ID),
+        runId: "run:background-check",
+        holdQueue: false,
+      },
+    }),
+  );
+});
+
+it("offers no Stop while nothing is running in the background", async () => {
+  await using screen = await mountSuite();
+
+  expect(screen.container.querySelector("[data-suite-background-check]")).toBeNull();
+});
+
+it("shows the running check but no usable Stop without the operate scope", async () => {
+  await using screen = await mountSuite({}, { runs: [BACKGROUND_CHECK_RUN], canOperate: false });
+
+  await expect.element(screen.getByText("Checking…")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Stop background check" }))
+    .toBeDisabled();
 });

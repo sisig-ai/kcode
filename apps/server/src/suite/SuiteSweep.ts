@@ -587,6 +587,13 @@ const terminalOutcome = (run: OrchestrationV2Run) => {
       checked: [],
     };
   }
+  if (run.status === "interrupted") {
+    return {
+      outcome: "nothing" as const,
+      summary: "You stopped this background check.",
+      checked: [],
+    };
+  }
   return {
     outcome: "acted" as const,
     summary: "Finished without reporting an outcome.",
