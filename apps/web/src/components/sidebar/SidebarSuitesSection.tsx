@@ -104,6 +104,14 @@ export function SidebarSuitesSection({
             >
               <T>Show archived suites</T>
             </MenuCheckboxItem>
+            <MenuCheckboxItem
+              checked={showSettled}
+              onCheckedChange={(next) => {
+                void updateClientSettings({ showSettledSuiteThreads: next === true });
+              }}
+            >
+              <T>Show settled threads in a suite</T>
+            </MenuCheckboxItem>
           </MenuPopup>
         </Menu>
       </li>

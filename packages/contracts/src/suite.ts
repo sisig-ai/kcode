@@ -86,6 +86,8 @@ export const SuiteThread = Schema.Struct({
   title: Schema.String,
   source: SuiteThreadSource,
   addedAt: Schema.String,
+  /** True when the member's thread is settled on the server that owns it; absent otherwise. */
+  settled: Schema.optionalKey(Schema.Boolean),
 });
 export type SuiteThread = typeof SuiteThread.Type;
 

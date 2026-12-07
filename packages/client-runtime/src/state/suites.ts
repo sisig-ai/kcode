@@ -81,7 +81,9 @@ export function orderSuiteMembers<T extends SuiteMemberShell>(
   for (const member of members) {
     const key = scopedThreadKey(scopeThreadRef(member.environmentId, member.threadId));
     const shell = threadByKey.get(key);
-    if (shell?.settledOverride === "settled" && !options.showSettled) continue;
+    const settled =
+      shell === undefined ? member.settled === true : shell.settledOverride === "settled";
+    if (settled && !options.showSettled) continue;
     const addedMs = toSortableTimestamp(member.addedAt) ?? Number.NEGATIVE_INFINITY;
     const activity = shell === undefined ? null : resolveThreadActivityTimestamp(shell);
     const activityMs = toSortableTimestamp(activity ?? undefined) ?? addedMs;

@@ -150,6 +150,7 @@ function scopedSuite(input: {
       title: `Member ${member.threadId}`,
       source: "launched",
       addedAt: "2026-01-02T00:00:00.000Z",
+      ...(member.settled === true ? { settled: true } : {}),
     })),
     artifacts: [],
     memoryCount: 0,
@@ -200,6 +201,8 @@ async function withSidebar(
           latestUserMessageAt: "2026-01-05T00:00:00.000Z",
           settled: true,
         },
+        // Settled on the server, but its shell is older than the loaded page of 25.
+        { threadId: "thread-member-settled-unloaded", settled: true },
       ],
       color: "teal",
     }),
@@ -404,6 +407,34 @@ describe("sidebar Suites section", () => {
       expect(
         settled.compareDocumentPosition(rerenderedActive) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+    });
+  });
+
+  it("shows a Suite options checkbox for settled threads and saves the setting", async () => {
+    await withSidebar(async (screen) => {
+      await userEvent.click(screen.getByRole("button", { name: "Suite options" }));
+
+      const item = page.getByRole("menuitemcheckbox", {
+        name: "Show settled threads in a suite",
+      });
+      await expect.element(item).toBeVisible();
+      await userEvent.click(item);
+      await vi.waitFor(() => expect(getClientSettings().showSettledSuiteThreads).toBe(true));
+    });
+  });
+
+  it("hides a settled member whose shell has not loaded", async () => {
+    await withSidebar(async (screen) => {
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+      expect(screen.container.textContent).not.toContain("Member thread-member-settled-unloaded");
+
+      __setClientSettingsForTests({ ...getClientSettings(), showSettledSuiteThreads: true });
+      // The test settings helper swaps the snapshot without notifying, so remount the rows.
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+      await expect.element(screen.getByText("Member thread-member-settled-unloaded")).toBeVisible();
     });
   });
 

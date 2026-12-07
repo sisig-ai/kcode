@@ -220,6 +220,7 @@ interface MemberRow {
   readonly title: string;
   readonly source: string;
   readonly addedAt: string;
+  readonly settled: number | null;
 }
 
 interface ArtifactSummaryRow {
@@ -256,6 +257,7 @@ const toSuiteThread = (row: MemberRow): SuiteThread => ({
   title: row.title,
   source: row.source === "adopted" ? "adopted" : "launched",
   addedAt: row.addedAt,
+  ...(row.settled === 1 ? { settled: true } : {}),
 });
 
 const toArtifactSummary = (row: ArtifactSummaryRow): SuiteArtifactSummary => ({
@@ -310,12 +312,16 @@ const make = Effect.gen(function* () {
     new SuiteStoreError({ operation, cause });
 
   const loadMembers = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    const localEnvironmentId = yield* environment.getEnvironmentId;
     const rows = yield* sql<MemberRow>`
-      SELECT environment_id AS "environmentId", thread_id AS "threadId", title, source,
-             added_at AS "addedAt"
-      FROM suite_threads
-      WHERE suite_id = ${suiteId}
-      ORDER BY added_at, rowid
+      SELECT st.environment_id AS "environmentId", st.thread_id AS "threadId", st.title,
+             st.source, st.added_at AS "addedAt",
+             json_extract(t.payload_json, '$.settledOverride') = 'settled' AS "settled"
+      FROM suite_threads AS st
+      LEFT JOIN orchestration_v2_projection_threads AS t
+        ON t.thread_id = st.thread_id AND st.environment_id = ${localEnvironmentId}
+      WHERE st.suite_id = ${suiteId}
+      ORDER BY st.added_at, st.rowid
     `;
     return rows.map(toSuiteThread);
   });

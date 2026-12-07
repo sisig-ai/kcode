@@ -165,7 +165,9 @@ const makeLayer = (
     Layer.provide(NodeServices.layer),
   );
   return {
-    run: <A, E>(body: (service: SuiteService.SuiteService["Service"]) => Effect.Effect<A, E>) =>
+    run: <A, E, R>(
+      body: (service: SuiteService.SuiteService["Service"]) => Effect.Effect<A, E, R>,
+    ) =>
       Effect.gen(function* () {
         yield* runMigrations();
         const suites = yield* SuiteService.SuiteService;
@@ -611,6 +613,62 @@ it.effect("two adds of one thread race to one Suite with a plain refusal", () =>
         suite.members.filter((member) => member.threadId === threadId),
       );
       assert.lengthOf(members, 1);
+    }),
+  );
+});
+
+it.effect("marks a member settled only on its own environment", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  const remoteEnvironment = EnvironmentId.make("environment-linked");
+  const settledThread = ThreadId.make("thread:settled");
+  const activeThread = ThreadId.make("thread:active");
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Settled roll call" });
+      for (const threadId of [settledThread, activeThread]) {
+        yield* service.addThread({
+          suiteId: suite.id,
+          threadId,
+          title: String(threadId),
+          source: "launched",
+        });
+      }
+      // The same thread id under a linked environment must not borrow this server's flag.
+      yield* service.addThread({
+        suiteId: suite.id,
+        environmentId: remoteEnvironment,
+        threadId: settledThread,
+        title: "Remote settled id",
+        source: "launched",
+      });
+
+      const sql = yield* SqlClient.SqlClient;
+      for (const [threadId, settledOverride] of [
+        [settledThread, "settled"],
+        [activeThread, null],
+      ] as const) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) VALUES (
+            ${threadId}, 'project-1', ${threadId}, 'codex', 'full-access', 'default',
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+            ${JSON.stringify({ settledOverride })}
+          )
+        `;
+      }
+
+      const loaded = yield* service.get(suite.id);
+      const memberOf = (owner: EnvironmentId, threadId: ThreadId) =>
+        loaded.members.find(
+          (member) => member.environmentId === owner && member.threadId === threadId,
+        );
+
+      assert.equal(memberOf(environmentId, settledThread)?.settled, true);
+      assert.isFalse("settled" in (memberOf(environmentId, activeThread) ?? {}));
+      assert.isFalse("settled" in (memberOf(remoteEnvironment, settledThread) ?? {}));
     }),
   );
 });

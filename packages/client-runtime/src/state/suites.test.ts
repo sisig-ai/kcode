@@ -77,6 +77,7 @@ function member(
   owner: EnvironmentId,
   threadId: string,
   addedAt = "2026-01-01T00:00:00.000Z",
+  settled = false,
 ): SuiteThread {
   return {
     environmentId: owner,
@@ -84,6 +85,7 @@ function member(
     title: threadId,
     source: "launched",
     addedAt,
+    ...(settled ? { settled: true } : {}),
   };
 }
 
@@ -377,6 +379,20 @@ describe("orderSuiteMembers", () => {
     const unloaded = member(remoteEnvironmentId, "unloaded");
 
     expect(orderSuiteMembers([unloaded], new Map(), { showSettled: false })).toEqual([unloaded]);
+  });
+
+  it("uses the member's settled flag when its shell has not loaded", () => {
+    const settled = member(remoteEnvironmentId, "settled", undefined, true);
+
+    expect(orderSuiteMembers([settled], new Map(), { showSettled: false })).toEqual([]);
+    expect(orderSuiteMembers([settled], new Map(), { showSettled: true })).toEqual([settled]);
+  });
+
+  it("lets a loaded shell override a stale settled flag on the member", () => {
+    const reopened = member(environmentId, "reopened", undefined, true);
+    const memberShells = memberShellMap([[reopened, shell({ settledOverride: "active" })]]);
+
+    expect(orderSuiteMembers([reopened], memberShells, { showSettled: false })).toEqual([reopened]);
   });
 });
 

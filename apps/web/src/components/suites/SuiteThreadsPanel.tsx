@@ -21,6 +21,21 @@ import { toastManager } from "../ui/toast";
 import { ThreadRowLeadingStatus } from "../ThreadStatusIndicators";
 import { SuitePanelHeader } from "./SuitePanelHeader";
 
+export function useVisibleSuiteMembers(suite: ScopedSuite): ReadonlyArray<SuiteThread> {
+  const showSettled = useClientSettings((settings) => settings.showSettledSuiteThreads);
+  const allThreads = useQuietThreadShells();
+  return orderSuiteMembers(
+    suite.members,
+    new Map(
+      allThreads.map((thread) => [
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        thread,
+      ]),
+    ),
+    { showSettled },
+  );
+}
+
 export function SuiteThreadsPanel({
   environmentId,
   suite,
@@ -32,18 +47,7 @@ export function SuiteThreadsPanel({
   const m = useMessages();
   const removeThread = useAtomCommand(suiteCommands.removeSuiteThread, { reportFailure: false });
   const canRemove = useAtomValue(suiteCommands.removeSuiteThread.permissionAtom(environmentId));
-  const showSettled = useClientSettings((settings) => settings.showSettledSuiteThreads);
-  const allThreads = useQuietThreadShells();
-  const members = orderSuiteMembers(
-    suite.members,
-    new Map(
-      allThreads.map((thread) => [
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-        thread,
-      ]),
-    ),
-    { showSettled },
-  );
+  const members = useVisibleSuiteMembers(suite);
 
   const remove = async (member: SuiteThread) => {
     const result = await removeThread({

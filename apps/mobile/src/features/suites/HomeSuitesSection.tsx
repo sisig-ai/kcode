@@ -34,7 +34,14 @@ export function HomeSuitesSection(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
-  const { sectionExpanded, showArchived, toggleSection, setShowArchived } = useSuitePreferences();
+  const {
+    sectionExpanded,
+    showArchived,
+    showSettled,
+    toggleSection,
+    setShowArchived,
+    setShowSettled,
+  } = useSuitePreferences();
   const visible = visibleSuites(props.suites, { showArchived });
   const canCreate = useAtomValue(suiteCommands.createSuite.permissionAtom(props.environmentId));
 
@@ -90,8 +97,16 @@ export function HomeSuitesSection(props: {
               title: gt`Show archived suites`,
               state: showArchived ? "on" : "off",
             },
+            {
+              id: "show-settled-suite-threads",
+              title: gt`Show settled threads in a suite`,
+              state: showSettled ? "on" : "off",
+            },
           ]}
-          onPressAction={() => setShowArchived(!showArchived)}
+          onPressAction={({ nativeEvent }) => {
+            if (nativeEvent.event === "show-archived-suites") setShowArchived(!showArchived);
+            if (nativeEvent.event === "show-settled-suite-threads") setShowSettled(!showSettled);
+          }}
         >
           <View
             pointerEvents="none"

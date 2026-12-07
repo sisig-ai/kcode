@@ -21,7 +21,7 @@ import {
 import { SuiteArtifactsPanel } from "./SuiteArtifactsPanel";
 import { SuiteHeader } from "./SuiteHeader";
 import { SuiteMemoriesPanel } from "./SuiteMemoriesPanel";
-import { SuiteThreadsPanel } from "./SuiteThreadsPanel";
+import { SuiteThreadsPanel, useVisibleSuiteMembers } from "./SuiteThreadsPanel";
 
 type SuiteTab = "artifacts" | "memories" | "threads";
 
@@ -166,6 +166,7 @@ function SuiteDetailsTabs({
   readonly onTabChange: (tab: SuiteTab) => void;
 }) {
   const gt = useGT();
+  const visibleMemberCount = useVisibleSuiteMembers(suite).length;
   return (
     <ToggleGroup
       aria-label={gt`Suite details`}
@@ -188,7 +189,7 @@ function SuiteDetailsTabs({
       </Toggle>
       <Toggle value="threads">
         <T>Threads</T>
-        <span className="text-muted-foreground text-xs">{suite.members.length}</span>
+        <span className="text-muted-foreground text-xs">{visibleMemberCount}</span>
       </Toggle>
     </ToggleGroup>
   );
