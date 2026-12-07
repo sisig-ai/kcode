@@ -226,6 +226,8 @@ export interface SuiteMirrorShape {
   readonly forgetMemory: (input: {
     readonly home: SuiteMirrorHome;
     readonly key: string;
+    /** The member thread that asked, so the Suite's own machine judges the delete by its author. */
+    readonly threadId?: ThreadId;
   }) => Effect.Effect<
     { readonly removed: boolean; readonly total: number },
     SuiteService.SuiteInputError | SuiteMirrorStoreError
@@ -655,7 +657,8 @@ const make = Effect.gen(function* () {
       // A tombstone stays until the Suite's own environment acknowledges the delete.
       yield* sql`
         UPDATE suite_mirror_memories
-        SET deleted = 1, dirty = 1, local_seq = local_seq + 1, updated_at = ${yield* nowIso}
+        SET deleted = 1, dirty = 1, local_seq = local_seq + 1, updated_at = ${yield* nowIso},
+            updated_by_thread_id = ${input.threadId ?? null}
         WHERE home_environment_id = ${input.home.homeEnvironmentId}
           AND suite_id = ${input.home.suiteId}
           AND link_session_id = ${input.home.linkSessionId}

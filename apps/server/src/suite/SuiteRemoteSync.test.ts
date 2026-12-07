@@ -1062,6 +1062,32 @@ it.effect.each([{ noRefusals: false }, { noRefusals: true }])(
   },
 );
 
+it.effect("a member there cannot forget the Suite agent's preference either", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      const home = homeOf(suite.id);
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "merge-policy",
+        text: "Never merge on Fridays.",
+        kind: "preference",
+        threadId: suite.coordinatorThreadId,
+      });
+      yield* drain;
+
+      yield* mirror.forgetMemory({ home, key: "merge-policy", threadId: linkedThread });
+      yield* drain;
+
+      const kept = (entries: ReadonlyArray<{ readonly key: string }>) =>
+        entries.some(({ key }) => key === "merge-policy");
+      assert.isTrue(kept(yield* suites.readMemories({ suiteId: suite.id })));
+      assert.isTrue(kept((yield* mirror.readMemories({ home })).entries));
+    }),
+  );
+});
+
 it.effect("a member there is refused a new key once the Suite's memory is full", () => {
   const harness = makeHarness();
   return harness.run(
