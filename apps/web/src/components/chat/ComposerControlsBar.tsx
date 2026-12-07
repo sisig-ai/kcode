@@ -42,6 +42,8 @@ const MODEL_TRIGGER_STATES = "data-popup-open:bg-accent data-popup-open:text-for
 
 export function ComposerControlsBar(props: {
   environmentId: EnvironmentId;
+  /** Drops the mode block and overflow menu, leaving just the model picker and its effort. */
+  modelPickerOnly?: boolean;
   workspaceCwd: string | null;
   routeKind: ChatComposerProps["routeKind"];
   routeThreadRef: ChatComposerProps["routeThreadRef"];
@@ -90,6 +92,7 @@ export function ComposerControlsBar(props: {
 }) {
   const {
     environmentId,
+    modelPickerOnly = false,
     routeKind,
     routeThreadRef,
     draftId,
@@ -222,15 +225,21 @@ export function ComposerControlsBar(props: {
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}
       triggerShortcuts={
-        pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
+        !modelPickerOnly && pickerOwnsModeShortcut
+          ? "composer.effort composer.mode"
+          : "composer.effort"
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
       footer={
         <ComposerPickerFooter
           traits={traitsInput}
-          runtimeMode={compatibleRuntimeMode}
-          runtimeModeOptions={compatibleRuntimeModeOptions}
-          onRuntimeModeChange={handleRuntimeModeChange}
+          {...(modelPickerOnly
+            ? {}
+            : {
+                runtimeMode: compatibleRuntimeMode,
+                runtimeModeOptions: compatibleRuntimeModeOptions,
+                onRuntimeModeChange: handleRuntimeModeChange,
+              })}
         />
       }
       terminalOpen={terminalOpen}
@@ -248,22 +257,28 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
-  return showProviderUnavailable ? (
-    <ComposerControl
-      type="button"
-      disabled={!providerSetupInstanceId}
-      onClick={() => {
-        if (providerSetupInstanceId) {
-          onOpenProviderSetup(providerSetupInstanceId);
-        }
-      }}
-      data-chat-provider-unavailable="true"
-      className="shrink-0"
-    >
-      <CircleAlertIcon className="size-4" />
-      {providerSetupInstanceId ? gt`Open provider settings` : gt`No provider available`}
-    </ComposerControl>
-  ) : (
+  if (showProviderUnavailable) {
+    return (
+      <ComposerControl
+        type="button"
+        disabled={!providerSetupInstanceId}
+        onClick={() => {
+          if (providerSetupInstanceId) {
+            onOpenProviderSetup(providerSetupInstanceId);
+          }
+        }}
+        data-chat-provider-unavailable="true"
+        className="shrink-0"
+      >
+        <CircleAlertIcon className="size-4" />
+        {providerSetupInstanceId ? gt`Open provider settings` : gt`No provider available`}
+      </ComposerControl>
+    );
+  }
+  if (modelPickerOnly) {
+    return composerModelPicker;
+  }
+  return (
     <>
       {composerModelPicker}
 

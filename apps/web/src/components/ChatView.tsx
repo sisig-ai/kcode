@@ -481,6 +481,8 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** Docked chrome renders the chat without page-level shortcuts or its context strip. */
       presentation?: "page" | "panel";
+      /** In a panel, keeps the model picker in the composer instead of dropping the controls. */
+      panelModelPicker?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
       routeKind: "server";
@@ -493,6 +495,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       presentation?: "page" | "panel";
+      panelModelPicker?: boolean;
       embedded?: never;
       routeKind: "draft";
       draftId: DraftId;
@@ -574,6 +577,7 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     presentation = "page",
+    panelModelPicker = false,
     embedded: parentPanel,
   } = props;
   const isPanelPresentation = presentation === "panel";
@@ -4126,6 +4130,7 @@ export default function ChatView(props: ChatViewProps) {
                             {!composerMounted ? null : (
                               <ChatComposer
                                 presentation={isPanelPresentation ? "panel" : "page"}
+                                panelModelPicker={panelModelPicker}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

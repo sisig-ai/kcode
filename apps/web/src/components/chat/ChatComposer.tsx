@@ -420,6 +420,8 @@ export interface ChatComposerHandle {
 export interface ChatComposerProps {
   /** "panel" is Maestro's assistant view: no runtime-mode, model or branch controls. */
   presentation?: "page" | "panel";
+  /** In a panel, keeps the model picker and its effort in the footer without the mode controls. */
+  panelModelPicker?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -580,6 +582,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const m = useMessages();
   const {
     presentation = "page",
+    panelModelPicker = false,
     composerDraftTarget,
     environmentId,
     canOperateThread,
@@ -2834,57 +2837,59 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
-  const composerControls = isPanelPresentation ? null : (
-    <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
-      <ComposerControlsBar
-        environmentId={environmentId}
-        workspaceCwd={gitCwd}
-        routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
-        routeThreadRef={routeThreadRef}
-        draftId={typeof composerDraftTarget === "string" ? composerDraftTarget : draftId}
-        selectedProvider={selectedProvider}
-        selectedInstanceId={selectedInstanceId}
-        selectedModel={selectedModel}
-        selectedProviderModels={selectedProviderModels}
-        composerModelOptions={composerModelOptions}
-        reportedModelSelection={reportedModelSelection}
-        promptUltrathink={promptUltrathink}
-        onPromptEdit={editPromptFromTraitsStable}
-        compatibleRuntimeMode={compatibleRuntimeMode}
-        defaultRuntimeMode={props.defaultRuntimeMode}
-        compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
-        handleRuntimeModeChange={handleRuntimeModeChange}
-        composerControlsCollapsed={composerControlsCollapsed}
-        effortDisplay={settings.effortDisplay}
-        permissionsShownInStrip={props.permissionsShownInStrip}
-        composerControlsHidden={composerMenusClosed}
-        restingHiddenBlockCount={restingHiddenBlockCount}
-        iconOnlyBlockCount={iconOnlyBlockCount}
-        showProviderUnavailable={showProviderUnavailable}
-        providerSetupInstanceId={providerSetupInstanceId}
-        onOpenProviderSetup={onOpenProviderSetup}
-        providerCatalogPending={providerCatalogPending}
-        isSendBusy={isSendBusy}
-        multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
-        multipleModelSelections={multipleModelSelections}
-        onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
-        selectedModelSelection={selectedModelSelection}
-        onProviderModelSelect={onProviderModelSelect}
-        activeThreadModelSelection={activeThreadModelSelection}
-        selectedModelForPickerWithCustomFallback={selectedModelForPickerWithCustomFallback}
-        lockedProvider={lockedProvider}
-        lockedContinuationGroupKey={lockedContinuationGroupKey}
-        providerInstanceEntries={providerInstanceEntries}
-        keybindings={keybindings}
-        modelOptionsByInstance={modelOptionsByInstance}
-        terminalOpen={terminalOpen}
-        modelPickerOpen={isComposerModelPickerOpen}
-        onModelPickerOpenChange={setIsComposerModelPickerOpen}
-        modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
-        getModelDisabledReason={getModelDisabledReason}
-      />
-    </RuntimeModeLimitsTargetContext>
-  );
+  const composerControls =
+    isPanelPresentation && !panelModelPicker ? null : (
+      <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
+        <ComposerControlsBar
+          environmentId={environmentId}
+          modelPickerOnly={isPanelPresentation}
+          workspaceCwd={gitCwd}
+          routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
+          routeThreadRef={routeThreadRef}
+          draftId={typeof composerDraftTarget === "string" ? composerDraftTarget : draftId}
+          selectedProvider={selectedProvider}
+          selectedInstanceId={selectedInstanceId}
+          selectedModel={selectedModel}
+          selectedProviderModels={selectedProviderModels}
+          composerModelOptions={composerModelOptions}
+          reportedModelSelection={reportedModelSelection}
+          promptUltrathink={promptUltrathink}
+          onPromptEdit={editPromptFromTraitsStable}
+          compatibleRuntimeMode={compatibleRuntimeMode}
+          defaultRuntimeMode={props.defaultRuntimeMode}
+          compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
+          handleRuntimeModeChange={handleRuntimeModeChange}
+          composerControlsCollapsed={composerControlsCollapsed}
+          effortDisplay={settings.effortDisplay}
+          permissionsShownInStrip={props.permissionsShownInStrip}
+          composerControlsHidden={composerMenusClosed}
+          restingHiddenBlockCount={restingHiddenBlockCount}
+          iconOnlyBlockCount={iconOnlyBlockCount}
+          showProviderUnavailable={showProviderUnavailable}
+          providerSetupInstanceId={providerSetupInstanceId}
+          onOpenProviderSetup={onOpenProviderSetup}
+          providerCatalogPending={providerCatalogPending}
+          isSendBusy={isSendBusy}
+          multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
+          multipleModelSelections={multipleModelSelections}
+          onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
+          selectedModelSelection={selectedModelSelection}
+          onProviderModelSelect={onProviderModelSelect}
+          activeThreadModelSelection={activeThreadModelSelection}
+          selectedModelForPickerWithCustomFallback={selectedModelForPickerWithCustomFallback}
+          lockedProvider={lockedProvider}
+          lockedContinuationGroupKey={lockedContinuationGroupKey}
+          providerInstanceEntries={providerInstanceEntries}
+          keybindings={keybindings}
+          modelOptionsByInstance={modelOptionsByInstance}
+          terminalOpen={terminalOpen}
+          modelPickerOpen={isComposerModelPickerOpen}
+          onModelPickerOpenChange={setIsComposerModelPickerOpen}
+          modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
+          getModelDisabledReason={getModelDisabledReason}
+        />
+      </RuntimeModeLimitsTargetContext>
+    );
   // An open question owns the space above the composer. Only a machine problem,
   // which is why an answer could not go through, stays beside it.
   const replyTo = composerDraft?.replyTo ?? null;

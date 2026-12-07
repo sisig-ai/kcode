@@ -251,7 +251,15 @@ describe("CodexAdapterV2 runtime policy", () => {
         hasKCodeMcp: true,
       });
 
-      assert.equal(params.approvalPolicy, "never");
+      assert.deepEqual(params.approvalPolicy, {
+        granular: {
+          mcp_elicitations: true,
+          request_permissions: false,
+          rules: false,
+          sandbox_approval: false,
+          skill_approval: false,
+        },
+      });
       assert.deepEqual(params.sandboxPolicy, { type: "readOnly" });
       const runtime = params.additionalContext?.["kcode_code_runtime"]?.value ?? "";
       assert.include(runtime, "You are Maestro");
@@ -275,7 +283,15 @@ describe("CodexAdapterV2 runtime policy", () => {
         hasKCodeMcp: true,
       });
 
-      assert.equal(params.approvalPolicy, "never");
+      assert.deepEqual(params.approvalPolicy, {
+        granular: {
+          mcp_elicitations: true,
+          request_permissions: false,
+          rules: false,
+          sandbox_approval: false,
+          skill_approval: false,
+        },
+      });
       assert.deepEqual(params.sandboxPolicy, { type: "readOnly" });
       const runtime = params.additionalContext?.["kcode_code_runtime"]?.value ?? "";
       assert.include(runtime, "<suite_agent>");
@@ -2197,6 +2213,94 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ["completed"],
         );
       }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("declines a coordinator's command approval instead of asking the person", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "coordinator-command-approval-thread";
+      const nativeTurnId = "coordinator-command-approval-turn";
+      const prompt = "Clean node_modules.";
+      const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "coordinator-command-approval",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt,
+              turnPolicy: { sandboxPolicy: { type: "readOnly" } },
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                id: 0,
+                method: "item/commandExecution/requestApproval",
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  itemId: "exec-rm",
+                  command: "/bin/bash -lc 'rm -rf ./node_modules'",
+                  startedAtMs: 0,
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { id: 0, result: { decision: "decline" } },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pending, event.runtimeRequest)
+            : Effect.void,
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("coordinator-command-approval-attempt"),
+        text: prompt,
+      });
+      yield* harness.runtime.startTurn({
+        ...turnInput,
+        runtimePolicy: {
+          ...turnInput.runtimePolicy,
+          runtimeMode: "full-access",
+          agentRole: "suite",
+        },
+      });
+      const request = yield* Effect.raceFirst(
+        harness.firstTerminal.pipe(Effect.as(undefined)),
+        Queue.take(pending),
+      );
+      assert.isUndefined(request, "A coordinator must not card a command approval");
+      assert.deepEqual(
+        harness.terminalEvents().map((event) => event.status),
+        ["completed"],
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(

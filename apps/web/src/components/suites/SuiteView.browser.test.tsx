@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   deleteSuiteArtifact: vi.fn(),
   listSuiteMemories: vi.fn(),
   forgetSuiteMemory: vi.fn(),
+  chatViewProps: null as unknown,
 }));
 
 vi.mock(import("../../state/suites"), async () => {
@@ -65,7 +66,10 @@ vi.mock(import("../../state/use-atom-command"), async () => {
 
 // The Suite agent's own chat and the sidebar's status indicators have their own tests.
 vi.mock(import("../ChatView"), () => ({
-  default: (() => <div data-testid="suite-chat">Suite chat</div>) as never,
+  default: ((props: unknown) => {
+    state.chatViewProps = props;
+    return <div data-testid="suite-chat">Suite chat</div>;
+  }) as never,
 }));
 vi.mock(import("../ThreadStatusIndicators"), () => ({
   ThreadRowLeadingStatus: (() => null) as never,
@@ -153,6 +157,7 @@ function reset(
 ) {
   vi.clearAllMocks();
   state.suite = options.missing ? null : makeSuite(overrides);
+  state.chatViewProps = null;
   state.received = options.received ?? true;
   state.unreachable = options.unreachable ?? false;
   state.itemCount = 4;
@@ -226,6 +231,16 @@ it("shows the Suite title, goal, and tab counts", async () => {
       .contains(screen.getByRole("button", { name: /Threads/ }).element()),
   ).toBe(true);
   await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
+});
+
+it("gives the Suite agent's chat the model picker without the permissions control", async () => {
+  await using screen = await mountSuite();
+
+  await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
+  expect(state.chatViewProps).toMatchObject({
+    presentation: "panel",
+    panelModelPicker: true,
+  });
 });
 
 it("opens an artifact, renders it, and saves an edit at the loaded revision", async () => {

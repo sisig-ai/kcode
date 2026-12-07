@@ -2,19 +2,56 @@ import { DEFAULT_CLIENT_SETTINGS, DEFAULT_UNIFIED_SETTINGS } from "@kcode/contra
 import {
   EnvironmentId,
   MAESTRO_PROJECT_ID,
+  ProviderInstanceId,
   SUITES_PROJECT_ID,
   ThreadId,
   type ProjectId,
   type ServerProvider,
 } from "@kcode/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@kcode/shared/keybindings";
-import { expect, it } from "vite-plus/test";
+import { createModelCapabilities } from "@kcode/shared/model";
+import type { AtomCommandResult } from "@kcode/client-runtime/state/runtime";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID } from "../../../test/fakeEnvironment";
 import { render, type Screen } from "../../../test/render";
 import { type ChatComposerProps, ChatComposer } from "./ChatComposer";
+
+const mocks = vi.hoisted(() => ({
+  setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
+}));
+
+// Kept alive so a shell set before the controls mount is still there when a pick saves.
+const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
+
+vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => {
+  const [actual, { threadEnvironment }] = await Promise.all([
+    importOriginal(),
+    import("../../state/threads"),
+  ]);
+  return {
+    ...actual,
+    useOrchestrationCommand: ((command: unknown) =>
+      command === threadEnvironment.setModelSelection
+        ? (value: unknown) => mocks.setModelSelection?.(value)
+        : () => {}) as never,
+  };
+});
+
+vi.mock(import("../../state/threads"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentThreadShells: {
+      ...actual.environmentThreadShells,
+      threadShellAtom: ((ref: { readonly threadId: string }) => shellAtom(ref.threadId)) as never,
+    },
+  };
+});
 
 const threadRef = {
   environmentId: EnvironmentId.make("environment-render"),
@@ -32,11 +69,15 @@ const provider = {
 
 function composerProps(
   presentation: "page" | "panel",
-  activeProjectId = PROJECT_ID,
+  options: {
+    readonly activeProjectId?: ProjectId;
+    readonly routeThreadRef?: typeof threadRef;
+    readonly providerStatuses?: ChatComposerProps["providerStatuses"];
+  } = {},
 ): ChatComposerProps {
   return {
     presentation,
-    composerDraftTarget: threadRef,
+    composerDraftTarget: options.routeThreadRef ?? threadRef,
     environmentId: ENVIRONMENT_ID,
     canOperateThread: true,
     attachmentUploadsCapabilityKnown: true,
@@ -44,7 +85,7 @@ function composerProps(
     supportsQuestionAttachments: true,
     maxFileAttachmentBytes: null,
     routeKind: "server",
-    routeThreadRef: threadRef,
+    routeThreadRef: options.routeThreadRef ?? threadRef,
     draftId: null,
     multipleModelSelections: null,
     supportsMultipleModels: false,
@@ -76,12 +117,12 @@ function composerProps(
     runtimeMode: "full-access",
     defaultRuntimeMode: "approval-required",
     lockedProvider: null,
-    providerStatuses: [provider],
+    providerStatuses: options.providerStatuses ?? [provider],
     providerCatalogKnown: true,
     activeProjectDefaultModelSelection: null,
     activeThreadModelSelection: null,
     reportedModelSelection: null,
-    activeProjectId,
+    activeProjectId: options.activeProjectId ?? PROJECT_ID,
     projectName: "render",
     compactThreadUnavailable: true,
     compactDisabled: true,
@@ -138,13 +179,29 @@ function composerProps(
 function Composer({
   presentation,
   activeProjectId,
+  routeThreadRef,
+  providerStatuses,
+  panelModelPicker,
+  onProviderModelSelect = noop,
 }: {
   presentation: "page" | "panel";
   activeProjectId?: ProjectId;
+  routeThreadRef?: typeof threadRef;
+  providerStatuses?: ChatComposerProps["providerStatuses"];
+  panelModelPicker?: boolean;
+  onProviderModelSelect?: ChatComposerProps["onProviderModelSelect"];
 }) {
   return (
     <AppAtomRegistryProvider>
-      <ChatComposer {...composerProps(presentation, activeProjectId)} />
+      <ChatComposer
+        {...composerProps(presentation, {
+          ...(activeProjectId === undefined ? {} : { activeProjectId }),
+          ...(routeThreadRef === undefined ? {} : { routeThreadRef }),
+          ...(providerStatuses === undefined ? {} : { providerStatuses }),
+        })}
+        {...(panelModelPicker === undefined ? {} : { panelModelPicker })}
+        onProviderModelSelect={onProviderModelSelect}
+      />
     </AppAtomRegistryProvider>
   );
 }
@@ -160,6 +217,114 @@ it("hides the runtime-mode control in the panel presentation", async () => {
   await expect
     .element(screen.getByRole("button", { name: "Permissions: Full access" }))
     .not.toBeInTheDocument();
+});
+
+it("keeps the model picker, without permissions, in a panel that asks for it", async () => {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await using screen = await render(<Composer presentation="panel" panelModelPicker />);
+
+  await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+  const trigger = screen.getByRole("button", { name: /GPT-5\.4/ });
+  await expect.element(trigger).toBeVisible();
+  expect(trigger.element().getAttribute("data-composer-shortcut")).toBe("composer.effort");
+
+  await userEvent.click(trigger);
+  await expect.element(page.getByRole("option", { name: /GPT-5\.5/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Permissions: Full access" }))
+    .not.toBeInTheDocument();
+});
+
+it("picks a model from the panel model picker", async () => {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const onProviderModelSelect = vi.fn();
+  await using screen = await render(
+    <Composer
+      presentation="panel"
+      panelModelPicker
+      onProviderModelSelect={onProviderModelSelect}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /GPT-5\.4/ }));
+  await userEvent.click(page.getByRole("option", { name: /GPT-5\.5/ }));
+
+  expect(onProviderModelSelect).toHaveBeenCalledWith(ProviderInstanceId.make("codex"), "gpt-5.5");
+});
+
+it("dispatches the thread model selection when the panel effort changes", async () => {
+  const setModelSelection = vi.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>(
+    async () => AsyncResult.success(undefined),
+  );
+  mocks.setModelSelection = setModelSelection as never;
+  const effortThreadRef = {
+    environmentId: ENVIRONMENT_ID,
+    threadId: ThreadId.make("thread-presentation-effort"),
+  };
+  appAtomRegistry.set(shellAtom(effortThreadRef.threadId), {
+    id: effortThreadRef.threadId,
+    environmentId: effortThreadRef.environmentId,
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+  });
+  const effortProvider = {
+    ...provider,
+    models: [
+      {
+        slug: "gpt-5.4",
+        name: "GPT-5.4",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning effort",
+              type: "select",
+              options: [
+                { id: "low", label: "Low", isDefault: true },
+                { id: "high", label: "High" },
+              ],
+              currentValue: "low",
+            },
+          ],
+        }),
+      },
+      ...provider.models.slice(1),
+    ],
+  } as unknown as ServerProvider;
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await using screen = await render(
+    <Composer
+      presentation="panel"
+      panelModelPicker
+      routeThreadRef={effortThreadRef}
+      providerStatuses={[effortProvider]}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /GPT-5\.4/ }));
+  await userEvent.click(page.getByRole("radio", { name: "High" }));
+
+  await vi.waitFor(() => expect(setModelSelection).toHaveBeenCalled());
+  expect(setModelSelection.mock.calls[0]?.[0]).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    input: {
+      threadId: effortThreadRef.threadId,
+      modelSelection: {
+        instanceId: "codex",
+        model: "gpt-5.4",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+    },
+  });
 });
 
 it("keeps the runtime-mode control on the page", async () => {

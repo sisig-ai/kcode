@@ -917,9 +917,10 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
-// A coordinator is chat-only at the OS boundary: read-only, and no approval policy can card it.
+// A coordinator is chat-only at the OS boundary: read-only, with Full access's MCP prompt policy
+// so its MCP calls reach KCode while the approval handlers decline its commands.
 const CODEX_COORDINATOR_TURN_DEFAULTS: ReturnType<typeof codexRuntimeModeTurnDefaults> = {
-  approvalPolicy: "never",
+  approvalPolicy: codexRuntimeModeTurnDefaults("full-access").approvalPolicy,
   approvalsReviewer: "user",
   sandboxPolicy: {
     type: "readOnly",
@@ -6649,6 +6650,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 `No active Codex turn context for approval turn ${payload.turnId}.`,
                 payload,
               );
+            }
+            // A coordinator never cards the person and cannot write, so Codex's ask is declined.
+            if (isCoordinatorRole(context.input.runtimePolicy.agentRole)) {
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
             // KCode's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.

@@ -36,7 +36,7 @@ Turn on **Show archived suites** (the ⋯ menu in the Suites header, or **Settin
 
 ## Models
 
-**Settings → Suites** sets the default model for Suite agents and the default model for the threads they start. Leave either unset to inherit the normal defaults; a model named in a request still wins.
+**Settings → Suites** sets the default model for Suite agents and the default model for the threads they start. Leave either unset to inherit the normal defaults; a model named in a request still wins. To change one Suite agent's model or effort, use the picker in the Suite chat's composer; the change applies from its next turn.
 
 ## Limits
 

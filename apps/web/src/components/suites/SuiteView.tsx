@@ -120,6 +120,7 @@ function SuiteContent({
                   threadId={suite.coordinatorThreadId}
                   routeKind="server"
                   presentation="panel"
+                  panelModelPicker
                   reserveTitleBarControlInset={false}
                 />
                 {!hasMessages && !running ? (
