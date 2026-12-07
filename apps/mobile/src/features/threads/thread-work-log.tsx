@@ -978,9 +978,28 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     readShell?.title.trim() ||
     (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
     readTarget?.title;
+  // A sent message reads by the send's outcome, as on web; an unknown state keeps the live wording.
+  const readSendStatus: "inProgress" | "completed" | "failed" | "declined" | "stopped" =
+    row.status === "failure"
+      ? "failed"
+      : row.lifecycleStatus === "completed"
+        ? "completed"
+        : row.lifecycleStatus === "declined"
+          ? "declined"
+          : row.lifecycleStatus === "stopped"
+            ? "stopped"
+            : "inProgress";
   const readLabel =
     readTitle && readTarget?.tool === "kcode_thread_send"
-      ? gt`Messaging ${{ title: readTitle }}`
+      ? readSendStatus === "failed"
+        ? gt`Failed to message ${{ title: readTitle }}`
+        : readSendStatus === "completed"
+          ? gt`Messaged ${{ title: readTitle }}`
+          : readSendStatus === "declined"
+            ? gt`Declined to message ${{ title: readTitle }}`
+            : readSendStatus === "stopped"
+              ? gt`Stopped messaging ${{ title: readTitle }}`
+              : gt`Messaging ${{ title: readTitle }}`
       : readTitle;
 
   const canSignInToMcp = useAtomValue(

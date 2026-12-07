@@ -88,7 +88,10 @@ import {
   ThreadListV2WorkingShelfHeader,
 } from "../threads/thread-list-v2-items";
 import { threadListNestedRowsByParent } from "../threads/nestedThreadRows";
-import { groupSidebarNestedThreads } from "@kcode/client-runtime/state/nested-threads";
+import {
+  groupSidebarNestedThreads,
+  excludeSuiteMemberNestedThreads,
+} from "@kcode/client-runtime/state/nested-threads";
 import { useDelegatedUnderParent } from "../../state/entities";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
@@ -448,7 +451,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const showMoreSettled = () =>
     setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
   const delegatedUnderParent = useDelegatedUnderParent();
-  const nestedThreadsByParent = groupSidebarNestedThreads(props.threads, delegatedUnderParent);
+  // Grouped from every thread so a Suite member's own subagents still nest under it.
+  const nestedThreadsByParent = excludeSuiteMemberNestedThreads(
+    groupSidebarNestedThreads(props.threads, delegatedUnderParent),
+    suiteMemberKeys,
+  );
   const [collapsedNestedParentKeys, setCollapsedNestedParentKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
