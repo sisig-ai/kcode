@@ -85,6 +85,11 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
     );
   };
 
+  const openNeedsYou = () =>
+    navigation.navigate("SuiteNeedsYou", {
+      environmentId: String(suite.environmentId),
+      suiteId: String(suite.id),
+    });
   const openThreads = () =>
     navigation.navigate("SuiteThreads", {
       environmentId: String(suite.environmentId),
@@ -105,6 +110,18 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
       environmentId: String(suite.environmentId),
       suiteId: String(suite.id),
     });
+  const openAutonomy = () =>
+    navigation.navigate("SuiteAutonomy", {
+      environmentId: String(suite.environmentId),
+      suiteId: String(suite.id),
+    });
+
+  const autonomyStatus = !suite.autonomy.enabled
+    ? gt`Background: off`
+    : suite.autonomy.paused
+      ? gt`Background: paused`
+      : gt`Background: on · ${{ turns: suite.autonomy.turnsToday }} of ${{ limit: suite.autonomy.dailyLimit }} today`;
+  const needsYouCount = suite.needsYou.length;
 
   return (
     <View className="flex-1 bg-screen">
@@ -121,10 +138,12 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
               suite,
               {
                 canUpdate,
+                onOpenNeedsYou: openNeedsYou,
                 onOpenThreads: openThreads,
                 onOpenArtifacts: openArtifacts,
                 onOpenMemories: openMemories,
                 onOpenCommitments: openCommitments,
+                onOpenAutonomy: openAutonomy,
                 onSetColor: (color) => void applyUpdate({ color }),
                 onSetArchived: (next) => void applyUpdate({ archived: next }),
               },
@@ -165,6 +184,22 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
             </Text>
           </Pressable>
         )}
+        <View className="flex-row flex-wrap items-center gap-x-3">
+          <Text className="text-xs text-foreground-muted">{autonomyStatus}</Text>
+          {needsYouCount === 0 ? null : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityHint={gt`Opens what this Suite is waiting on you for.`}
+              hitSlop={8}
+              className="active:opacity-60"
+              onPress={openNeedsYou}
+            >
+              <Text className="text-xs text-primary-text">
+                {gt`Needs you: ${{ count: needsYouCount }}`}
+              </Text>
+            </Pressable>
+          )}
+        </View>
       </View>
       <MaestroThreadSurface
         key={`${suite.environmentId}:${suite.coordinatorThreadId}`}

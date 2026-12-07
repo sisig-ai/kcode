@@ -8,10 +8,12 @@ import { SUITE_COLOR_OPTIONS } from "./suiteColors";
 
 export interface SuiteMenuActions {
   readonly canUpdate: boolean;
+  readonly onOpenNeedsYou: () => void;
   readonly onOpenThreads: () => void;
   readonly onOpenArtifacts: () => void;
   readonly onOpenMemories: () => void;
   readonly onOpenCommitments: () => void;
+  readonly onOpenAutonomy: () => void;
   readonly onSetColor: (color: SuiteColor) => void;
   readonly onSetArchived: (archived: boolean) => void;
 }
@@ -26,7 +28,16 @@ export function suiteMenuItems(
   resolve: MessageResolver,
 ): AppBarMenuItem[] {
   const archived = suite.archivedAt !== null;
+  const needsYouCount = suite.needsYou.length;
   return [
+    {
+      id: "needs-you",
+      title: resolve(
+        needsYouCount === 0 ? msg`Needs you` : msg`Needs you (${{ count: needsYouCount }})`,
+      ),
+      icon: "bell.badge",
+      onPress: actions.onOpenNeedsYou,
+    },
     {
       id: "threads",
       title: resolve(msg`Threads`),
@@ -52,6 +63,12 @@ export function suiteMenuItems(
       onPress: actions.onOpenCommitments,
     },
     {
+      id: "autonomy",
+      title: resolve(msg`Autonomy`),
+      icon: "bolt.horizontal.circle",
+      onPress: actions.onOpenAutonomy,
+    },
+    {
       id: "color",
       title: resolve(COLOR_MENU_TITLE),
       icon: "paintbrush",
@@ -73,7 +90,7 @@ export function suiteMenuItems(
   ];
 }
 
-/** The row menu drops the Threads, Artifacts, Memories and Commitments entries, which are the Suite screen's own. */
+/** The row menu drops the entries the Suite screen lists itself. */
 export function suiteRowMenuItems(
   suite: ScopedSuite,
   actions: SuiteMenuActions,
@@ -81,9 +98,11 @@ export function suiteRowMenuItems(
 ): AppBarMenuItem[] {
   return suiteMenuItems(suite, actions, resolve).filter(
     (item) =>
+      item.id !== "needs-you" &&
       item.id !== "threads" &&
       item.id !== "artifacts" &&
       item.id !== "memories" &&
-      item.id !== "commitments",
+      item.id !== "commitments" &&
+      item.id !== "autonomy",
   );
 }

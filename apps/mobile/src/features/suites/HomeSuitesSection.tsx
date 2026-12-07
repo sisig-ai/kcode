@@ -162,10 +162,12 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
     suite,
     {
       canUpdate,
+      onOpenNeedsYou: () => undefined,
       onOpenThreads: () => undefined,
       onOpenArtifacts: () => undefined,
       onOpenMemories: () => undefined,
       onOpenCommitments: () => undefined,
+      onOpenAutonomy: () => undefined,
       onSetColor: (color) => void applyUpdate({ color }),
       onSetArchived: (next) => void applyUpdate({ archived: next }),
     },
