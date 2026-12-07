@@ -177,9 +177,10 @@ const makeLayer = (
     upgrade: <A, E>(
       seed: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
       body: (service: SuiteService.SuiteService["Service"]) => Effect.Effect<A, E>,
+      fromMigration = 135,
     ) =>
       Effect.gen(function* () {
-        yield* runMigrations({ toMigrationInclusive: 135 });
+        yield* runMigrations({ toMigrationInclusive: fromMigration });
         yield* seed;
         yield* runMigrations();
         const suites = yield* SuiteService.SuiteService;
@@ -1077,6 +1078,305 @@ it.effect("reports a missing Suite instead of inventing one", () => {
 
       const coordinator = yield* service.suiteOfCoordinator(ThreadId.make("thread-outside"));
       assert.isTrue(Option.isNone(coordinator));
+    }),
+  );
+});
+
+it.effect(
+  "a Suite from before Phase 2 upgrades with every memory, artifact and member intact",
+  () => {
+    const harness = makeHarness();
+    const suites = makeLayer(harness);
+    const suiteId = SuiteId.make("suite:phase-1");
+    const coordinator = ThreadId.make("thread:phase-1-agent");
+    const member = ThreadId.make("thread:phase-1-member");
+    return suites.upgrade(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+        INSERT INTO suites
+          (suite_id, title, goal, color, coordinator_thread_id, created_at, archived_at, instructions)
+        VALUES (${suiteId}, 'Project KCode', 'Ship it', 'teal', ${coordinator},
+                '2026-12-06T00:00:00.000Z', NULL, 'Never merge on Fridays.')
+      `;
+        yield* sql`
+        INSERT INTO suite_threads (suite_id, environment_id, thread_id, title, source, added_at)
+        VALUES (${suiteId}, ${environmentId}, ${member}, 'Fix the login bug', 'launched',
+                '2026-12-06T00:00:00.000Z')
+      `;
+        yield* sql`
+        INSERT INTO suite_memories (suite_id, key, text, kind, updated_at, updated_by_thread_id)
+        VALUES
+          (${suiteId}, 'merge-policy', 'Never merge on Fridays.', 'preference', '2026-12-06T00:00:00.000Z', ${coordinator}),
+          (${suiteId}, 'gate', 'The changelog is the gate.', 'project', '2026-12-06T00:00:01.000Z', ${member}),
+          (${suiteId}, 'status-login', 'Login fix merged.', 'thread', '2026-12-06T00:00:02.000Z', ${coordinator})
+      `;
+        yield* sql`
+        INSERT INTO suite_artifacts
+          (suite_id, name, content, revision, updated_at, updated_by_thread_id)
+        VALUES (${suiteId}, 'plan.md', '# Plan', 3, '2026-12-06T00:00:00.000Z', ${coordinator})
+      `;
+      }),
+      Effect.fnUntraced(function* (service) {
+        // Everything the old build kept is still there, unchanged.
+        const suite = yield* service.get(suiteId);
+        assert.equal(suite.title, "Project KCode");
+        assert.equal(suite.goal, "Ship it");
+        assert.equal(suite.instructions, "Never merge on Fridays.");
+        assert.deepEqual(
+          suite.members.map(({ threadId, title }) => ({ threadId, title })),
+          [{ threadId: member, title: "Fix the login bug" }],
+        );
+        assert.deepEqual(
+          suite.artifacts.map(({ name, revision }) => ({ name, revision })),
+          [{ name: "plan.md", revision: 3 }],
+        );
+        assert.deepEqual(
+          (yield* service.readArtifact({ suiteId, name: "plan.md" })).content,
+          "# Plan",
+        );
+        assert.deepEqual(suite.commitments, []);
+        const memories = yield* service.readMemories({ suiteId });
+        assert.deepEqual(
+          memories
+            .map(({ key, text, origin, updatedByThreadId }) => ({
+              key,
+              text,
+              origin,
+              updatedByThreadId,
+            }))
+            .toSorted((left, right) => left.key.localeCompare(right.key)),
+          [
+            {
+              key: "gate",
+              text: "The changelog is the gate.",
+              origin: "coordinator",
+              updatedByThreadId: member,
+            },
+            {
+              key: "merge-policy",
+              text: "Never merge on Fridays.",
+              origin: "owner",
+              updatedByThreadId: coordinator,
+            },
+            {
+              key: "status-login",
+              text: "Login fix merged.",
+              origin: "coordinator",
+              updatedByThreadId: coordinator,
+            },
+          ],
+        );
+
+        // Phase 2 works on the upgraded Suite with no manual step.
+        const proposal = yield* service.writeMemory({
+          suiteId,
+          key: "merge-policy",
+          text: "Merge any day.",
+          threadId: member,
+        });
+        assert.equal(proposal.entry.key, "merge-policy-proposal");
+        const commitment = yield* service.noteThreadDispatch({
+          suiteId,
+          environmentId,
+          threadId: member,
+          message: "Add a regression test for the login bug.",
+          kind: "steer",
+          reliesOn: ["merge-policy"],
+        });
+        assert.equal(commitment.state, "open");
+        assert.lengthOf((yield* service.get(suiteId)).commitments, 1);
+        yield* service.writeMemory({ suiteId, key: "gate", text: "CI is the gate." });
+        assert.equal(
+          (yield* service.listMemories(suiteId)).find((entry) => entry.key === "gate")?.versions,
+          1,
+        );
+      }),
+      136,
+    );
+  },
+);
+
+it.effect(
+  "an entry keeps five older versions for undo, and forget leaves nothing to bring back",
+  () => {
+    const harness = makeHarness();
+    const suites = makeLayer(harness);
+    return suites.run(
+      Effect.fnUntraced(function* (service) {
+        const alpha = yield* service.create({ title: "Alpha" });
+        for (let index = 1; index <= 7; index += 1) {
+          yield* service.writeMemory({ suiteId: alpha.id, key: "gate", text: `Gate ${index}.` });
+        }
+        const listed = yield* service.listMemories(alpha.id);
+        assert.equal(listed[0]?.versions, 5);
+        assert.equal(listed[0]?.origin, "owner");
+
+        const undone = yield* service.undoMemory({ suiteId: alpha.id, key: "gate" });
+        assert.equal(undone.entry?.text, "Gate 6.");
+        assert.equal((yield* service.listMemories(alpha.id))[0]?.versions, 4);
+
+        yield* service.forgetMemory({ suiteId: alpha.id, key: "gate" });
+        assert.deepEqual(yield* service.undoMemory({ suiteId: alpha.id, key: "gate" }), {
+          entry: null,
+        });
+        // A linked machine's write made before the forget cannot bring the fact back.
+        const late = yield* service
+          .writeMemory({
+            suiteId: alpha.id,
+            key: "gate",
+            text: "Gate 6.",
+            threadId: ThreadId.make("thread:linked"),
+            updatedAt: "1969-01-01T00:00:00.000Z",
+          })
+          .pipe(Effect.flip);
+        assert.equal(late._tag, "SuiteInputError");
+        assert.deepEqual(yield* service.readMemories({ suiteId: alpha.id }), []);
+        // A new write after the forget is a new fact.
+        yield* service.writeMemory({ suiteId: alpha.id, key: "gate", text: "A new gate." });
+        assert.equal((yield* service.listMemories(alpha.id))[0]?.versions, 0);
+      }),
+    );
+  },
+);
+
+it.effect("commitments open, move with the thread's reports, and close only on evidence", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      const member = ThreadId.make("thread:member");
+      yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "merge-policy",
+        text: "Never merge on Fridays.",
+        kind: "preference",
+        threadId: alpha.coordinatorThreadId,
+      });
+      const launched = yield* service.noteThreadDispatch({
+        suiteId: alpha.id,
+        environmentId,
+        threadId: member,
+        message: "Fix the flaky login test.\nMore detail follows.",
+        kind: "launch",
+        reliesOn: ["merge-policy"],
+      });
+      assert.deepInclude(launched, {
+        outcome: "Fix the flaky login test.",
+        owner: "thread",
+        state: "open",
+        source: "launch",
+        threadId: member,
+      });
+      yield* service.updateCommitment({
+        suiteId: alpha.id,
+        commitmentId: launched.id,
+        doneWhen: "The login tests pass in CI.",
+      });
+
+      // The report moves it to review; a steer moves the same commitment back to work.
+      const [reviewed] = yield* service.noteThreadReport({
+        environmentId,
+        threadId: member,
+        runId: "run:1",
+        blocked: false,
+        summary: "finished. Tests still fail on CI.",
+      });
+      assert.equal(reviewed?.state, "ready_for_review");
+      const steered = yield* service.noteThreadDispatch({
+        suiteId: alpha.id,
+        environmentId,
+        threadId: member,
+        message: "The tests still fail; fix them.",
+        kind: "steer",
+        reliesOn: [],
+      });
+      assert.equal(steered.id, launched.id);
+      assert.equal(steered.state, "open");
+      const [blocked] = yield* service.noteThreadReport({
+        environmentId,
+        threadId: member,
+        runId: "run:2",
+        blocked: true,
+        summary: "blocked. It waits for an approval.",
+      });
+      assert.equal(blocked?.state, "waiting_user");
+
+      // Correcting a decision it was briefed with flags it.
+      yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "merge-policy",
+        text: "Docs may merge on Fridays.",
+      });
+      const flagged = (yield* service.get(alpha.id)).commitments[0];
+      assert.include(flagged?.flag ?? "", '"merge-policy" was corrected');
+
+      // A report that says the check still fails does not close "tests pass".
+      const refused = yield* service
+        .closeCommitment({
+          suiteId: alpha.id,
+          commitmentId: launched.id,
+          state: "done",
+          resolution: "Done.",
+          evidence: "Tests still fail on CI.",
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "SuiteInputError");
+      const missing = yield* service
+        .closeCommitment({
+          suiteId: alpha.id,
+          commitmentId: launched.id,
+          state: "done",
+          resolution: "Done.",
+        })
+        .pipe(Effect.flip);
+      assert.equal(missing._tag, "SuiteInputError");
+      const closed = yield* service.closeCommitment({
+        suiteId: alpha.id,
+        commitmentId: launched.id,
+        state: "done",
+        resolution: "Fixed.",
+        evidence: "All 12 login tests passed in CI run 88.",
+      });
+      assert.equal(closed.state, "done");
+      assert.equal(closed.flag, null);
+      assert.deepEqual(yield* service.listCommitments({ suiteId: alpha.id }), []);
+
+      // The user can reopen it, and close it without evidence.
+      const reopened = yield* service.setCommitmentStateByUser({
+        suiteId: alpha.id,
+        commitmentId: launched.id,
+        state: "open",
+      });
+      assert.equal(reopened.state, "open");
+      assert.equal(reopened.closedAt, null);
+      const dropped = yield* service.setCommitmentStateByUser({
+        suiteId: alpha.id,
+        commitmentId: launched.id,
+        state: "dropped",
+      });
+      assert.equal(dropped.resolution, "Dropped by the user.");
+      assert.equal((yield* service.get(alpha.id)).commitments[0]?.state, "dropped");
+
+      // The same user message never opens two commitments.
+      const first = yield* service.openCommitment({
+        suiteId: alpha.id,
+        outcome: "Follow up on Friday.",
+        doneWhen: "The follow-up is done.",
+        owner: "coordinator",
+        source: "user_intent",
+        sourceRef: "message:1",
+      });
+      const again = yield* service.openCommitment({
+        suiteId: alpha.id,
+        outcome: "Follow up on Friday.",
+        doneWhen: "The follow-up is done.",
+        owner: "coordinator",
+        source: "user_intent",
+        sourceRef: "message:1",
+      });
+      assert.equal(again.id, first.id);
     }),
   );
 });
