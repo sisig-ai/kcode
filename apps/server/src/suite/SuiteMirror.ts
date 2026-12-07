@@ -222,7 +222,7 @@ export interface SuiteMirrorShape {
     readonly kind?: MaestroMemoryKind;
     readonly threadId?: ThreadId;
   }) => Effect.Effect<
-    { readonly entry: SuiteMemoryEntry; readonly total: number },
+    { readonly entry: SuiteMemoryEntry; readonly total: number; readonly proposalFor?: string },
     SuiteService.SuiteInputError | SuiteMirrorStoreError
   >;
   readonly forgetMemory: (input: {
@@ -652,7 +652,8 @@ const make = Effect.gen(function* () {
         Effect.mapError(storeError("memory")),
       );
       const total = yield* countMemories(input.home).pipe(Effect.mapError(storeError("memory")));
-      return { entry: toMemoryEntry(Option.getOrThrow(written)), total };
+      const entry = toMemoryEntry(Option.getOrThrow(written));
+      return proposal ? { entry, total, proposalFor: decoded.key } : { entry, total };
     },
   );
 

@@ -166,7 +166,7 @@ function SuiteMemoryRow({
   const [correcting, setCorrecting] = useState(false);
   const [correction, setCorrection] = useState("");
   const [saving, setSaving] = useState(false);
-  const origin = entry.origin ?? "owner";
+  const origin = entry.origin ?? (entry.kind === "preference" ? "owner" : "coordinator");
   const authorRef =
     origin === "owner" || entry.updatedByThreadId === undefined || entry.updatedByThreadId === null
       ? null

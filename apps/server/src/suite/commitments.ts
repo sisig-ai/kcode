@@ -122,7 +122,7 @@ const stemsOf = (text: string): ReadonlySet<string> =>
 
 // "0 failed" and "no errors" are good news, so a count of zero or "no" before the word clears it.
 const FAILURE_PATTERN =
-  /(?<!\b(?:0|no|zero|without)\s)\b(still|not yet|fails?|failed|failing|broken|blocked|unable|cannot|can't|couldn't|doesn't|didn't|isn't|aren't|wasn't|won't|errors?|regress(?:ed|ion)?)\b/i;
+  /(?<!\b(?:0|no|zero|without)\s)\b(still|not|fails?|failed|failing|broken|blocked|unable|cannot|\w+n't|errors?|regress(?:ed|ion)?)\b/i;
 
 /**
  * Why `evidence` does not show `doneWhen` was met, or undefined when it does. Evidence must name

@@ -1214,7 +1214,13 @@ it.effect(
 
         const undone = yield* service.undoMemory({ suiteId: alpha.id, key: "gate" });
         assert.equal(undone.entry?.text, "Gate 6.");
-        assert.equal((yield* service.listMemories(alpha.id))[0]?.versions, 4);
+        // The replaced text is kept, so undo walks back through every version and loses none.
+        assert.equal((yield* service.listMemories(alpha.id))[0]?.versions, 5);
+        const walked: Array<string | undefined> = [];
+        for (let step = 0; step < 5; step += 1) {
+          walked.push((yield* service.undoMemory({ suiteId: alpha.id, key: "gate" })).entry?.text);
+        }
+        assert.deepEqual(walked, ["Gate 5.", "Gate 4.", "Gate 3.", "Gate 2.", "Gate 7."]);
 
         yield* service.forgetMemory({ suiteId: alpha.id, key: "gate" });
         assert.deepEqual(yield* service.undoMemory({ suiteId: alpha.id, key: "gate" }), {

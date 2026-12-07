@@ -448,8 +448,15 @@ const make = Effect.gen(function* () {
       });
       return;
     }
+    // A late update can report the same run again; only a new report moves a commitment.
+    const delivered =
+      (yield* projections.getThreadRecords(target, ["messages"], {
+        messageIds: [
+          MessageId.make(`message:${owner.kind === "maestro" ? "maestro" : "suite"}-report:${key}`),
+        ],
+      })).messages.length > 0;
     yield* deliver({ thread: input.thread, target, key, text, kind: owner.kind });
-    if (owner.kind === "suite") {
+    if (owner.kind === "suite" && !delivered) {
       yield* suites
         .noteThreadReport({
           environmentId,

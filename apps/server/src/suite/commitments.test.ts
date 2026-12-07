@@ -12,6 +12,12 @@ describe("evidenceGap", () => {
   it("refuses evidence that reports a failure, misses the rule, or is empty", () => {
     assert.include(evidenceGap("Tests pass", "Tests still fail on CI.") ?? "", "reports a problem");
     assert.include(evidenceGap("Tests pass", "2 tests failed.") ?? "", "reports a problem");
+    assert.include(
+      evidenceGap("Tests pass", "The tests don't pass yet.") ?? "",
+      "reports a problem",
+    );
+    assert.include(evidenceGap("Tests pass", "The tests do not pass.") ?? "", "reports a problem");
+    assert.include(evidenceGap("The bug is fixed", "Not fixed yet.") ?? "", "reports a problem");
     assert.include(evidenceGap("Tests pass", "The docs are updated.") ?? "", "does not mention");
     assert.include(evidenceGap("Tests pass", "  ") ?? "", "needs evidence");
   });

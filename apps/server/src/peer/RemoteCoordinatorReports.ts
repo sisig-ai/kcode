@@ -129,7 +129,7 @@ const make = Effect.gen(function* () {
           environmentId,
           threadId: report.threadId,
           runId: report.dedupeKey,
-          blocked: !report.text.includes(`: ${FINISHED_STATUS}`),
+          blocked: !report.text.split("\n\n", 1)[0]!.endsWith(`: ${FINISHED_STATUS}`),
           summary: report.text,
         })
         .pipe(

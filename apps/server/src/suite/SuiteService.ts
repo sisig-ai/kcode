@@ -406,7 +406,9 @@ const PROPOSAL_SUFFIX = "-proposal";
 
 /** Where a member's change to an owner entry waits for the user or the Suite agent. */
 export const proposalKeyOf = (key: string) =>
-  `${key.slice(0, 64 - PROPOSAL_SUFFIX.length)}${PROPOSAL_SUFFIX}`;
+  key.endsWith(PROPOSAL_SUFFIX)
+    ? `${key.slice(0, 62)}-2`
+    : `${key.slice(0, 64 - PROPOSAL_SUFFIX.length)}${PROPOSAL_SUFFIX}`;
 
 /** Why a member's forget of an owner entry was refused, on either machine. */
 export const ownerForgetRefusal = (key: string) =>
@@ -1072,8 +1074,23 @@ const make = Effect.gen(function* () {
             const previous = rows[0];
             if (previous === undefined) return null;
             const entry = toMemoryEntry(previous);
-            yield* upsertMemory(input.suiteId, entry);
+            const current = (yield* readAllMemories(input.suiteId)).find(
+              (candidate) => candidate.key === key,
+            );
             yield* sql`DELETE FROM suite_memory_history WHERE history_id = ${previous.historyId}`;
+            // The replaced text goes to the oldest end, so undo walks back and nothing is lost.
+            if (current !== undefined) {
+              yield* sql`
+                INSERT INTO suite_memory_history
+                  (history_id, suite_id, key, text, kind, origin, updated_at, updated_by_thread_id,
+                   replaced_at)
+                SELECT COALESCE(MIN(history_id), 1) - 1, ${input.suiteId}, ${key}, ${current.text},
+                       ${current.kind}, ${current.origin ?? "coordinator"}, ${current.updatedAt},
+                       ${current.updatedByThreadId ?? null}, ${yield* nowIso}
+                FROM suite_memory_history
+              `;
+            }
+            yield* upsertMemory(input.suiteId, entry);
             yield* flagCommitmentsRelyingOn(input.suiteId, key, "corrected");
             return entry;
           }).pipe(sql.withTransaction, Effect.mapError(storeError("write-memory")));
@@ -1409,6 +1426,7 @@ const make = Effect.gen(function* () {
         WHERE thread_id = ${input.threadId}
           AND COALESCE(thread_environment_id, ${environmentId}) = ${input.environmentId}
           AND state IN ('open', 'ready_for_review', 'waiting_user')
+          AND COALESCE(run_id, '') != ${input.runId}
         RETURNING ${sql.literal(COMMITMENT_COLUMNS)}
       `.pipe(Effect.mapError(storeError("commitment"))),
     );

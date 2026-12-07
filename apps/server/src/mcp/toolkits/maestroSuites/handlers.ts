@@ -40,11 +40,6 @@ const CLOSED_COMMITMENT_STATES: ReadonlySet<SuiteCommitment["state"]> = new Set(
   "dropped",
 ]);
 
-const unreadableChats = new OrchestratorMcpFailure({
-  code: "orchestration_error",
-  message: "The Suites' chats could not be read.",
-});
-
 /**
  * A Suite's status from the values it is made of: its unclosed commitments, the pending requests of
  * the chats this machine can read, and how many of its members live on linked machines.
@@ -102,9 +97,16 @@ const statusesOf = Effect.fnUntraced(function* (listed: ReadonlyArray<Suite>) {
   const pendingKinds = new Map<ThreadId, PendingRequestKind | null>();
   if (threadIds.length > 0) {
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    // Status is extra: a chat read that fails leaves the counts at zero, never the list unread.
     const snapshot = yield* threads
       .getShellSnapshot({ threadIds })
-      .pipe(Effect.mapError(() => unreadableChats));
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Reading the Suites' chats for their status failed", { cause }).pipe(
+            Effect.as({ threads: [], archivedThreads: [] }),
+          ),
+        ),
+      );
     for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
       pendingKinds.set(shell.id, shell.pendingRuntimeRequest?.kind ?? null);
     }
