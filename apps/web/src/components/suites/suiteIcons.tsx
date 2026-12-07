@@ -172,13 +172,13 @@ export function SuiteIconGrid({
 }) {
   const gt = useGT();
   const optionClassName =
-    "flex aspect-square items-center justify-center rounded-md border border-transparent outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+    "flex size-8 items-center justify-center rounded-md border border-transparent outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
   return (
     <div className="flex flex-col gap-1.5">
       <div className="font-medium text-sm text-foreground">
         <T>Icon</T>
       </div>
-      <div className="grid grid-cols-8 gap-1" role="group" aria-label={gt`Icon`}>
+      <div className="flex flex-wrap gap-1" role="group" aria-label={gt`Icon`}>
         <button
           type="button"
           aria-label={gt`Dot (default)`}
