@@ -94,7 +94,7 @@ export function SuiteHeader({
 
   return (
     <WorkspacePageHeader electron={isElectron} className="relative gap-2 bg-background">
-      <div className="flex min-w-0 flex-1 flex-col justify-center">
+      <div className="flex min-w-40 flex-1 flex-col justify-center">
         <div className="flex min-w-0 items-center gap-2">
           <h1 className="min-w-0 truncate font-medium text-sm text-foreground">{suite.title}</h1>
           {archived ? (
@@ -129,7 +129,7 @@ export function SuiteHeader({
 
       <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
         <span
-          className="hidden shrink-0 text-muted-foreground text-xs @min-[1024px]/suite:inline"
+          className="hidden shrink-0 text-muted-foreground text-xs @min-[1280px]/suite:inline"
           data-suite-autonomy-status
         >
           {autonomyStatus}
