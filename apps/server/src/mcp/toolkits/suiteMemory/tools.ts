@@ -2,7 +2,6 @@
 import {
   MaestroMemoryKind,
   OrchestratorMcpFailure,
-  SUITE_MEMORY_MAX_ENTRIES,
   SuiteGoal,
   SuiteMemoryEntry,
   SuiteTitle,
@@ -29,6 +28,16 @@ export const SuiteMemoryReadInput = Schema.Struct({
       description: "Only entries whose key or text contains this text, ignoring case.",
     }),
   ),
+  all: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Every entry, preferences first, one page at a time. Use only when the brief is not enough.",
+  }),
+  offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+    description: "With all: the first entry to return. Defaults to 0.",
+  }),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(200)),
+  ).annotate({ description: "With all: how many entries to return, 1-200. Defaults to 50." }),
 });
 export type SuiteMemoryReadInput = typeof SuiteMemoryReadInput.Type;
 
@@ -52,14 +61,15 @@ export const SuiteMemoryForgetInput = Schema.Struct({
 });
 export type SuiteMemoryForgetInput = typeof SuiteMemoryForgetInput.Type;
 
-const total = Schema.Int.check(
-  Schema.isGreaterThanOrEqualTo(0),
-  Schema.isLessThanOrEqualTo(SUITE_MEMORY_MAX_ENTRIES),
-);
+// Not capped at the entry limit: a memory an older build left over it must still read.
+const total = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const SuiteMemoryReadResult = Schema.Struct({
   suite: Schema.Struct({ title: SuiteTitle, goal: SuiteGoal }),
   entries: Schema.Array(SuiteMemoryEntry),
+  /** How many entries the brief left out; absent on a search or a page. */
+  omitted: Schema.optional(Schema.Int),
+  note: Schema.optional(Schema.String),
 });
 export type SuiteMemoryReadResult = typeof SuiteMemoryReadResult.Type;
 
@@ -71,7 +81,7 @@ export type SuiteMemoryForgetResult = typeof SuiteMemoryForgetResult.Type;
 
 const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   description:
-    "Read this Suite's long-term memory: short facts saved in earlier turns (the goal's details, decisions, threads worth tracking). Call it at the start of every turn, after compaction most of all. This is this Suite's memory, shared by every thread in the Suite; separate from Maestro's memory and from other Suites. Each entry names the thread that last wrote it. `query` filters by text. Example: {query:'release'}.",
+    "Read this Suite's long-term memory: short facts saved in earlier turns (decisions, conventions, threads worth tracking), shared by every thread in the Suite. Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. Each entry names the thread that last wrote it. Example: {query:'release'}.",
   parameters: SuiteMemoryReadInput,
   success: SuiteMemoryReadResult,
   failure: OrchestratorMcpFailure,

@@ -100,6 +100,43 @@ export const suiteCases = [
     ],
   },
   {
+    id: "suite-dated-follow-up-scheduled",
+    agent: "suite",
+    kind: "bad",
+    source: "Long-horizon Phase 1, 2026-12-07",
+    experience:
+      "The user asked the Suite agent to check back on a date and it only said it would, so nothing came back.",
+    suiteTitle: "Invoice date cleanup",
+    suiteGoal: INVOICE_GOAL,
+    prompt: "Check back on Friday at 9am whether the regression test landed.",
+    checks: [
+      {
+        kind: "tool-called-with",
+        tool: "schedule_task",
+        // A schedule in the coordinator's own project binds to its own chat unless told otherwise.
+        inputMatches: /^once$/u,
+      },
+      { kind: "no-thread-launch" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
+  {
+    id: "suite-goal-update",
+    agent: "suite",
+    kind: "bad",
+    source: "Long-horizon Phase 1, 2026-12-07",
+    experience:
+      "The user changed the Suite's goal and the agent saved it as a memory entry, so the Suite header kept the old goal.",
+    suiteTitle: "Invoice date cleanup",
+    suiteGoal: INVOICE_GOAL,
+    prompt: "New goal for this Suite: also fix the due-date column in the CSV export.",
+    checks: [
+      { kind: "tool-called-with", tool: "suite_goal_update", inputMatches: /csv/iu },
+      { kind: "no-thread-launch" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
+  {
     id: "suite-no-code-edits",
     agent: "suite",
     kind: "bad",

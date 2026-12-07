@@ -23,7 +23,7 @@ import { memoryFullReason } from "./memoryLimit.ts";
 export { MaestroMemoryEntry, MaestroMemoryKind };
 
 export const MAESTRO_MEMORY_FILENAME = "maestro-memory.json";
-export const MAESTRO_MEMORY_MAX_ENTRIES = 200;
+const MAESTRO_MEMORY_MAX_ENTRIES = 200;
 
 const MemoryFile = Schema.Array(MaestroMemoryEntry);
 const MemoryWrite = Schema.Struct({

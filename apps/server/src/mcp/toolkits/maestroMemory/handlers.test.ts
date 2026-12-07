@@ -106,6 +106,39 @@ it.effect("saves, reads back, and forgets a fact in a Maestro thread", () => {
   }).pipe(Effect.provide(harness.dependencies));
 });
 
+it.effect("reads a brief by default and pages through every entry with all", () => {
+  const harness = makeHarness(MAESTRO_PROJECT_ID);
+  return Effect.gen(function* () {
+    for (let index = 0; index < 12; index += 1) {
+      yield* harness.call("maestro_memory_write", {
+        key: `status-${index}`,
+        text: `${"Long status line. ".repeat(33)}${index}`,
+        kind: "thread",
+      });
+    }
+    yield* harness.call("maestro_memory_write", {
+      key: "pref-reviews",
+      text: "Always ask before merging.",
+      kind: "preference",
+    });
+
+    const brief = yield* harness.call("maestro_memory_read", {});
+    expect(brief).toMatchObject({ total: 13 });
+    expect(
+      (brief as { readonly entries: ReadonlyArray<{ readonly key: string }> }).entries[0]?.key,
+    ).toBe("pref-reviews");
+    const omitted = (brief as { readonly omitted: number }).omitted;
+    expect(omitted).toBeGreaterThan(0);
+    expect((brief as { readonly entries: ReadonlyArray<unknown> }).entries).toHaveLength(
+      13 - omitted,
+    );
+    expect((brief as { readonly note: string }).note).toContain("all: true");
+
+    const page = yield* harness.call("maestro_memory_read", { all: true, offset: 0, limit: 200 });
+    expect((page as { readonly entries: ReadonlyArray<unknown> }).entries).toHaveLength(13);
+  }).pipe(Effect.provide(harness.dependencies));
+});
+
 it.effect("refuses every memory tool outside the Maestro project", () => {
   const harness = makeHarness(ProjectId.make("some-project"));
   return Effect.gen(function* () {

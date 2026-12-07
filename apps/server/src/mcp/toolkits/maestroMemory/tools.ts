@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import {
-  MAESTRO_MEMORY_MAX_ENTRIES,
   MaestroMemory,
   MaestroMemoryEntry,
   MaestroMemoryKind,
@@ -24,6 +23,16 @@ export const MaestroMemoryReadInput = Schema.Struct({
       description: "Only entries whose key or text contains this text, ignoring case.",
     }),
   ),
+  all: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Every entry, preferences first, one page at a time. Use only when the brief is not enough.",
+  }),
+  offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+    description: "With all: the first entry to return. Defaults to 0.",
+  }),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(200)),
+  ).annotate({ description: "With all: how many entries to return, 1-200. Defaults to 50." }),
 });
 export type MaestroMemoryReadInput = typeof MaestroMemoryReadInput.Type;
 
@@ -47,36 +56,33 @@ export const MaestroMemoryForgetInput = Schema.Struct({
 });
 export type MaestroMemoryForgetInput = typeof MaestroMemoryForgetInput.Type;
 
+// Not capped at the entry limit: a memory an older build left over it must still read.
+const total = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
 export const MaestroMemoryReadResult = Schema.Struct({
   entries: Schema.Array(MaestroMemoryEntry),
-  total: Schema.Int.check(
-    Schema.isGreaterThanOrEqualTo(0),
-    Schema.isLessThanOrEqualTo(MAESTRO_MEMORY_MAX_ENTRIES),
-  ),
+  total,
+  /** How many entries the brief left out; absent on a search or a page. */
+  omitted: Schema.optional(Schema.Int),
+  note: Schema.optional(Schema.String),
 });
 export type MaestroMemoryReadResult = typeof MaestroMemoryReadResult.Type;
 
 export const MaestroMemoryWriteResult = Schema.Struct({
   entry: MaestroMemoryEntry,
-  total: Schema.Int.check(
-    Schema.isGreaterThanOrEqualTo(0),
-    Schema.isLessThanOrEqualTo(MAESTRO_MEMORY_MAX_ENTRIES),
-  ),
+  total,
 });
 export type MaestroMemoryWriteResult = typeof MaestroMemoryWriteResult.Type;
 
 export const MaestroMemoryForgetResult = Schema.Struct({
   removed: Schema.Boolean,
-  total: Schema.Int.check(
-    Schema.isGreaterThanOrEqualTo(0),
-    Schema.isLessThanOrEqualTo(MAESTRO_MEMORY_MAX_ENTRIES),
-  ),
+  total,
 });
 export type MaestroMemoryForgetResult = typeof MaestroMemoryForgetResult.Type;
 
 const MaestroMemoryReadTool = Tool.make("maestro_memory_read", {
   description:
-    "Read Maestro's long-term memory: short facts saved in earlier chats (preferences, project nicknames, threads worth tracking). Call it at the start of every chat. `query` filters by text. Example: {query:'default model'}.",
+    "Read Maestro's long-term memory: short facts saved in earlier chats (preferences, project nicknames, threads worth tracking). Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. Example: {query:'default model'}.",
   parameters: MaestroMemoryReadInput,
   success: MaestroMemoryReadResult,
   failure: OrchestratorMcpFailure,

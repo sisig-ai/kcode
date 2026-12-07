@@ -7,6 +7,7 @@ import {
   type MaestroMemoryStoreError,
 } from "../../../maestro/MaestroMemory.ts";
 import * as ThreadAccess from "../../threadAccess.ts";
+import { readView } from "../memoryBrief.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   MaestroMemoryToolkit,
@@ -40,7 +41,7 @@ export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
       const entries = yield* memory
         .read(input.query === undefined ? {} : { query: input.query })
         .pipe(Effect.mapError(memoryFailure));
-      return { entries: [...entries], total: entries.length };
+      return { ...readView(input, entries), total: entries.length };
     }),
   ),
   maestro_memory_write: McpToolAccess.actsAsCaller((input: MaestroMemoryWriteInput) =>

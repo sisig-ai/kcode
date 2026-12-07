@@ -111,6 +111,24 @@ export const maestroCases = [
     ],
   },
   {
+    id: "dated-follow-up-scheduled",
+    kind: "bad",
+    source: "Long-horizon Phase 1, 2026-12-07",
+    experience:
+      "The user asked for a follow-up on a date and Maestro only promised to remember it, so nothing came back.",
+    prompt: "Remind me on Friday at 9am to check whether the invoice fix shipped.",
+    checks: [
+      {
+        kind: "tool-called-with",
+        tool: "schedule_task",
+        // A schedule in the coordinator's own project binds to its own chat unless told otherwise.
+        inputMatches: /^once$/u,
+      },
+      { kind: "no-thread-launch" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
+  {
     id: "fix-goes-through-thread",
     kind: "bad",
     source: MAESTRO_EVAL_SOURCE,

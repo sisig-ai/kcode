@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { readView } from "../memoryBrief.ts";
 import { memoryStoreOfCaller } from "./store.ts";
 import {
   SuiteMemoryToolkit,
@@ -14,7 +15,7 @@ export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
     Effect.gen(function* () {
       const { store } = yield* memoryStoreOfCaller();
       const memory = yield* store.read(input.query);
-      return { suite: memory.suite, entries: [...memory.entries] };
+      return { suite: memory.suite, ...readView(input, memory.entries) };
     }),
   ),
   suite_memory_write: McpToolAccess.actsAsCaller((input: SuiteMemoryWriteInput) =>
