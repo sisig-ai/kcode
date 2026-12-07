@@ -23,7 +23,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
@@ -75,6 +75,7 @@ export function SuiteAutonomyScreen({
 function SuiteAutonomySettings(props: { readonly suite: ScopedSuite }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const { suite } = props;
   const environmentId = suite.environmentId;
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
@@ -224,7 +225,7 @@ function SuiteAutonomySettings(props: { readonly suite: ScopedSuite }) {
             <Text className="text-xs text-foreground-muted">{quietHours.timeZone}</Text>
           </View>
         )}
-        <ListRowLayout
+        <ListRow
           icon="robot"
           label={gt`Background model`}
           description={
@@ -232,14 +233,14 @@ function SuiteAutonomySettings(props: { readonly suite: ScopedSuite }) {
               ? gt`Suite chat's model`
               : formatModelSlugName(backgroundModel.model)
           }
+          disabled={!canEdit}
+          onPress={() =>
+            navigation.navigate("SuiteBackgroundModelPicker", {
+              environmentId: String(suite.environmentId),
+              suiteId: String(suite.id),
+            })
+          }
         />
-        {backgroundModel === null ? null : (
-          <ListActionRow
-            label={gt`Use the Suite chat's model`}
-            disabled={!canEdit}
-            onPress={() => saveAutonomy({ backgroundModelSelection: null })}
-          />
-        )}
       </ListSection>
 
       <ListSection

@@ -90,6 +90,7 @@ import { SuiteMemoriesScreen } from "./features/suites/SuiteMemoriesScreen";
 import { SuiteCommitmentsScreen } from "./features/suites/SuiteCommitmentsScreen";
 import { SuiteNeedsYouScreen } from "./features/suites/SuiteNeedsYouScreen";
 import { SuiteAutonomyScreen } from "./features/suites/SuiteAutonomyScreen";
+import { SuiteBackgroundModelPickerScreen } from "./features/suites/SuiteBackgroundModelPickerScreen";
 import { SuiteArtifactScreen } from "./features/suites/SuiteArtifactScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
@@ -209,6 +210,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SuiteCommitments: msg("Commitments"),
   SuiteNeedsYou: msg("Needs you"),
   SuiteAutonomy: msg("Autonomy"),
+  SuiteBackgroundModelPicker: msg("Background model"),
   SuiteArtifact: msg("Artifact"),
   NewSuite: msg("New Suite"),
   SettingsProviderAccounts: msg("Providers"),
@@ -678,6 +680,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     SuiteAutonomy: createNativeStackScreen({
       screen: SuiteAutonomyScreen,
       linking: `${SUITE_LINKING_PREFIX}/autonomy`,
+      options: pageRoute(),
+    }),
+    SuiteBackgroundModelPicker: createNativeStackScreen({
+      screen: SuiteBackgroundModelPickerScreen,
+      linking: `${SUITE_LINKING_PREFIX}/autonomy/model`,
       options: pageRoute(),
     }),
     SuiteArtifact: createNativeStackScreen({

@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@kcode/client-runtime/environment";
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
@@ -13,6 +14,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, XIcon } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 
+import { useQuietThreadShell } from "../../state/entities";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -156,7 +158,20 @@ export function SuiteAutonomyDialog({
 
   const backgroundSelection = autonomy.backgroundModelSelection;
   const catalog = useMaestroProviderCatalog(environmentId);
-  const shownSelection = backgroundSelection ?? catalog.defaultSelection;
+  // The server ignores a background model from another provider, so only the chat's own is offered.
+  const chatShell = useQuietThreadShell(scopeThreadRef(environmentId, suite.coordinatorThreadId));
+  const chatInstanceId = chatShell?.providerInstanceId ?? null;
+  const chatEntry =
+    chatInstanceId === null
+      ? null
+      : (catalog.entries.find((entry) => entry.instanceId === chatInstanceId) ?? null);
+  const instanceEntries = chatEntry === null ? catalog.entries : [chatEntry];
+  const shownSelection =
+    chatEntry === null
+      ? (backgroundSelection ?? catalog.defaultSelection)
+      : backgroundSelection?.instanceId === chatEntry.instanceId
+        ? backgroundSelection
+        : (chatShell?.modelSelection ?? null);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -285,8 +300,8 @@ export function SuiteAutonomyDialog({
                     disabled={!canUpdate || !autonomy.enabled}
                     activeInstanceId={shownSelection.instanceId}
                     model={shownSelection.model}
-                    lockedProvider={null}
-                    instanceEntries={catalog.entries}
+                    lockedProvider={chatEntry?.driverKind ?? null}
+                    instanceEntries={instanceEntries}
                     modelOptionsByInstance={catalog.modelOptionsByInstance}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                     triggerAriaLabel={gt`Background model`}
