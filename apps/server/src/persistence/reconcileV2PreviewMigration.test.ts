@@ -114,6 +114,7 @@ describe("V2 preview upgrade", () => {
         [133, "SuiteColor"],
         [134, "SuiteMemoryAuthor"],
         [135, "SuiteMirrorMemory"],
+        [136, "SuiteInstructions"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

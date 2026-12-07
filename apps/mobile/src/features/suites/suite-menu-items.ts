@@ -10,6 +10,7 @@ export interface SuiteMenuActions {
   readonly canUpdate: boolean;
   readonly onOpenThreads: () => void;
   readonly onOpenArtifacts: () => void;
+  readonly onOpenMemories: () => void;
   readonly onSetColor: (color: SuiteColor) => void;
   readonly onSetArchived: (archived: boolean) => void;
 }
@@ -38,6 +39,12 @@ export function suiteMenuItems(
       onPress: actions.onOpenArtifacts,
     },
     {
+      id: "memories",
+      title: resolve(msg`Memories`),
+      icon: "brain",
+      onPress: actions.onOpenMemories,
+    },
+    {
       id: "color",
       title: resolve(COLOR_MENU_TITLE),
       icon: "paintbrush",
@@ -59,13 +66,13 @@ export function suiteMenuItems(
   ];
 }
 
-/** The row menu drops the Threads and Artifacts entries, which are the Suite screen's own. */
+/** The row menu drops the Threads, Artifacts and Memories entries, which are the Suite screen's own. */
 export function suiteRowMenuItems(
   suite: ScopedSuite,
   actions: SuiteMenuActions,
   resolve: MessageResolver,
 ): AppBarMenuItem[] {
   return suiteMenuItems(suite, actions, resolve).filter(
-    (item) => item.id !== "threads" && item.id !== "artifacts",
+    (item) => item.id !== "threads" && item.id !== "artifacts" && item.id !== "memories",
   );
 }

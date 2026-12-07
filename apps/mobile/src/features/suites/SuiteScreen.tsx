@@ -95,6 +95,11 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
       environmentId: String(suite.environmentId),
       suiteId: String(suite.id),
     });
+  const openMemories = () =>
+    navigation.navigate("SuiteMemories", {
+      environmentId: String(suite.environmentId),
+      suiteId: String(suite.id),
+    });
 
   return (
     <View className="flex-1 bg-screen">
@@ -113,6 +118,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
                 canUpdate,
                 onOpenThreads: openThreads,
                 onOpenArtifacts: openArtifacts,
+                onOpenMemories: openMemories,
                 onSetColor: (color) => void applyUpdate({ color }),
                 onSetArchived: (next) => void applyUpdate({ archived: next }),
               },

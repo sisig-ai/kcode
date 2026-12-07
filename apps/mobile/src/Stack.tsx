@@ -86,6 +86,7 @@ import { NewSuiteSheet } from "./features/suites/NewSuiteSheet";
 import { SuiteScreen } from "./features/suites/SuiteScreen";
 import { SuiteThreadsScreen } from "./features/suites/SuiteThreadsScreen";
 import { SuiteArtifactsScreen } from "./features/suites/SuiteArtifactsScreen";
+import { SuiteMemoriesScreen } from "./features/suites/SuiteMemoriesScreen";
 import { SuiteArtifactScreen } from "./features/suites/SuiteArtifactScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
@@ -201,6 +202,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Suite: msg("Suite"),
   SuiteThreads: msg("Threads"),
   SuiteArtifacts: msg("Artifacts"),
+  SuiteMemories: msg("Memories"),
   SuiteArtifact: msg("Artifact"),
   NewSuite: msg("New Suite"),
   SettingsProviderAccounts: msg("Providers"),
@@ -650,6 +652,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     SuiteArtifacts: createNativeStackScreen({
       screen: SuiteArtifactsScreen,
       linking: `${SUITE_LINKING_PREFIX}/artifacts`,
+      options: pageRoute(),
+    }),
+    SuiteMemories: createNativeStackScreen({
+      screen: SuiteMemoriesScreen,
+      linking: `${SUITE_LINKING_PREFIX}/memories`,
       options: pageRoute(),
     }),
     SuiteArtifact: createNativeStackScreen({
