@@ -560,6 +560,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.showSettledSuiteThreads !== DEFAULT_UNIFIED_SETTINGS.showSettledSuiteThreads
       ? [gt`Settled Suite threads`]
       : []),
+    ...(settings.showMaestroTraces !== DEFAULT_UNIFIED_SETTINGS.showMaestroTraces
+      ? [gt`Maestro thinking and tool calls`]
+      : []),
+    ...(settings.showSuiteTraces !== DEFAULT_UNIFIED_SETTINGS.showSuiteTraces
+      ? [gt`Suite thinking and tool calls`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -759,6 +765,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       showArchivedSuites: DEFAULT_UNIFIED_SETTINGS.showArchivedSuites,
       showSettledSuiteThreads: DEFAULT_UNIFIED_SETTINGS.showSettledSuiteThreads,
+      showMaestroTraces: DEFAULT_UNIFIED_SETTINGS.showMaestroTraces,
+      showSuiteTraces: DEFAULT_UNIFIED_SETTINGS.showSuiteTraces,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,

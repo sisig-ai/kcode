@@ -66,6 +66,8 @@ const clientSettings: ClientSettings = {
   sidebarRowLayout: {},
   sidebarWorkingShelfEnabled: false,
   showArchivedSuites: false,
+  showMaestroTraces: false,
+  showSuiteTraces: false,
   loadBalancingEnabled: false,
   loadBalancingWeights: { "environment-1": 75, "environment-2": 0 },
   pullRequestMergeMethodOverrides: {},

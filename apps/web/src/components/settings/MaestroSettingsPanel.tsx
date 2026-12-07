@@ -5,6 +5,7 @@ import {
   type MaestroMemoryKind,
   type ModelSelection,
 } from "@kcode/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@kcode/contracts/settings";
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import { createModelSelection, pickModelSelection } from "@kcode/shared/model";
@@ -21,10 +22,12 @@ import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { useClientSettings } from "../../hooks/useSettings";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
@@ -36,10 +39,12 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
+  useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
@@ -58,12 +63,15 @@ type MemoriesState =
 export function MaestroSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
+  const setting = useSearchableSetting();
   const { target, targets } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const canWriteSettings = useScopedSettingsWriteAllowed();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
+  const showMaestroTraces = useClientSettings((current) => current.showMaestroTraces);
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
@@ -334,6 +342,33 @@ export function MaestroSettingsPanel() {
       <SettingsSection id="maestro-model-settings" title={gt`Model`}>
         {modelRow}
         {launchModelRow}
+      </SettingsSection>
+
+      <SettingsSection id="maestro-chat-settings" title={gt`Chat`}>
+        <SettingsRow
+          {...setting("maestro-show-traces")}
+          description={gt`Show Maestro's full thinking and tool calls. When off, Maestro chats show a short status while working and a summary when done.`}
+          resetAction={
+            showMaestroTraces !== DEFAULT_CLIENT_SETTINGS.showMaestroTraces ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Maestro trace display to default`}
+                onClick={() =>
+                  updateSettings({
+                    showMaestroTraces: DEFAULT_CLIENT_SETTINGS.showMaestroTraces,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={showMaestroTraces}
+              disabled={!canWriteSettings}
+              onCheckedChange={(checked) => updateSettings({ showMaestroTraces: Boolean(checked) })}
+              aria-label={gt`Show Maestro thinking and tool calls`}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="maestro-instructions-settings" title={gt`Instructions`}>

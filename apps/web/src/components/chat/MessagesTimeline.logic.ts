@@ -1660,6 +1660,15 @@ function runningSubagentsAtRunTail(entries: ReadonlyArray<TimelineEntry>, runId:
   return running;
 }
 
+function runningRunTailIsToolWork(
+  entries: ReadonlyArray<TimelineEntry>,
+  runId: RunId | null,
+): boolean {
+  if (runId === null) return false;
+  const last = entries.findLast((entry) => timelineEntryRunId(entry) === runId);
+  return last?.kind === "work" && last.entry.itemType !== "reasoning";
+}
+
 function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
@@ -1670,6 +1679,7 @@ function timelineRowEntries(
     | "latestRun"
     | "runningRunId"
     | "pendingApprovalRequestIds"
+    | "compactTraces"
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
@@ -1706,7 +1716,28 @@ function timelineRowEntries(
         entry.kind !== "work" || !workEntryHiddenByToolCallVisibility(entry.entry, visibility),
     );
   }
+  shown = withoutRunningRunTraceRows(shown, input);
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
+}
+
+function withoutRunningRunTraceRows(
+  entries: ReadonlyArray<TimelineEntry>,
+  input: Pick<
+    MessagesTimelineRowsInput,
+    "isWorking" | "latestRun" | "runningRunId" | "pendingApprovalRequestIds" | "compactTraces"
+  >,
+): ReadonlyArray<TimelineEntry> {
+  if (input.compactTraces !== true || !input.isWorking || input.latestRun?.turnEnded === true) {
+    return entries;
+  }
+  const runId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
+  if (runId === null) return entries;
+  return entries.filter(
+    (entry) =>
+      timelineEntryRunId(entry) !== runId ||
+      entry.kind === "message" ||
+      workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds),
+  );
 }
 
 function deriveTimelineTurnFolds(
@@ -1719,6 +1750,7 @@ function deriveTimelineTurnFolds(
     | "runningRunId"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "compactTraces"
   >,
 ) {
   if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
@@ -1768,6 +1800,8 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    /** Coordinator chats hide the running turn's traces behind one live activity row. */
+    compactTraces?: boolean;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
@@ -2597,11 +2631,18 @@ export function deriveMessagesTimelineRows(
         unsettledRunId === null
           ? 0
           : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
+      const working =
+        input.compactTraces === true &&
+        runningRunTailIsToolWork(input.timelineEntries, unsettledRunId);
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: input.activeTurnStartedAt ?? null,
-        ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
+        ...(waitingOn > 0
+          ? { label: waitingOnSubagentsLabel(waitingOn, resolve) }
+          : working
+            ? { label: resolve(msg("Working")) }
+            : {}),
       });
     }
   }
@@ -2721,6 +2762,7 @@ export function timelineTurnFoldRunIdsByEntryId(
     | "runningRunId"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "compactTraces"
   >,
 ): ReadonlyMap<string, RunId> {
   const byEntryId = new Map<string, RunId>();

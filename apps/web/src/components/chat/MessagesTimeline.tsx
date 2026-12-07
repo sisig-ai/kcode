@@ -240,6 +240,8 @@ export interface MessagesTimelineHistoryControls {
 interface MessagesTimelineProps {
   /** "panel" is Maestro's narrow assistant view: tighter rhythm, compact bubbles. */
   presentation?: "page" | "panel";
+  /** Hide the running turn's thinking and tool-call traces behind one live status row. */
+  compactTraces?: boolean;
   /** The assistant's author name; absent keeps "Maestro" (panel) or "KCode" (page). */
   assistantAuthorName?: string | null;
   pendingApprovals?: ReadonlyArray<PendingApproval>;
@@ -376,6 +378,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
 
 const ConversationTimeline = memo(function ConversationTimeline({
   presentation = "page",
+  compactTraces = false,
   assistantAuthorName = null,
   pendingApprovals = EMPTY_PENDING_APPROVALS,
   heldApprovalRequestIds,
@@ -631,6 +634,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         runlessWorkActive,
         toolCallVisibility,
         revealedMessageId,
+        compactTraces,
       })
     : null;
   const activeFindRunId =
@@ -676,6 +680,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         runlessWorkActive,
         toolCallVisibility,
         revealedMessageId,
+        compactTraces,
       })
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
@@ -738,6 +743,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
+    compactTraces,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();
@@ -1314,6 +1320,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isWorking,
     runlessWorkActive,
     toolCallVisibility,
+    compactTraces,
     rows,
     contentInsetEndAdjustment,
   });

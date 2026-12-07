@@ -251,6 +251,16 @@ it("toggles settled Suite threads visibility on the client setting", async () =>
   expect(state.update.mock.calls.map(([patch]) => patch.showSettledSuiteThreads)).toEqual([true]);
 });
 
+it("toggles Suite trace display on the client setting", async () => {
+  setup();
+  await using screen = await render(panel());
+
+  const toggle = screen.getByRole("switch", { name: "Show Suite thinking and tool calls" });
+  await expect.element(toggle).not.toBeChecked();
+  await userEvent.click(toggle);
+  expect(state.update.mock.calls.map(([patch]) => patch.showSuiteTraces)).toEqual([true]);
+});
+
 it("lists active before archived Suites and archives or unarchives the right one", async () => {
   setup();
   await using screen = await render(panel());

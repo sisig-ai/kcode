@@ -384,6 +384,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("maestro standing instructions prompt agents file custom rules context")],
   },
   {
+    id: "maestro-show-traces",
+    title: msg("Show thinking and tool calls"),
+    to: "/settings/maestro",
+    searchTerms: [
+      msg("maestro thinking reasoning tool calls traces show hide working summary activity"),
+    ],
+  },
+  {
     id: "maestro-memories",
     title: msg("Maestro memories"),
     to: "/settings/maestro",
@@ -418,6 +426,14 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Show settled threads in a suite"),
     to: "/settings/suites",
     searchTerms: [msg("suite settled threads hidden sidebar show list")],
+  },
+  {
+    id: "suites-show-traces",
+    title: msg("Show thinking and tool calls"),
+    to: "/settings/suites",
+    searchTerms: [
+      msg("suite agent thinking reasoning tool calls traces show hide working summary activity"),
+    ],
   },
   {
     id: "suites-list",

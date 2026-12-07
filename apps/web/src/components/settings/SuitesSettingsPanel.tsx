@@ -141,6 +141,7 @@ export function SuitesSettingsPanel() {
   const providersByEnvironment = useEnvironmentProviders();
   const showArchivedSuites = useClientSettings((current) => current.showArchivedSuites);
   const showSettledSuiteThreads = useClientSettings((current) => current.showSettledSuiteThreads);
+  const showSuiteTraces = useClientSettings((current) => current.showSuiteTraces);
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
@@ -364,6 +365,31 @@ export function SuitesSettingsPanel() {
       <SettingsSection id="suites-model-settings" title={gt`Models`}>
         {modelRow}
         {launchModelRow}
+      </SettingsSection>
+
+      <SettingsSection id="suites-chat-settings" title={gt`Chat`}>
+        <SettingsRow
+          {...setting("suites-show-traces")}
+          description={gt`Show Suite agents' full thinking and tool calls. When off, Suite chats show a short status while working and a summary when done.`}
+          resetAction={
+            showSuiteTraces !== DEFAULT_CLIENT_SETTINGS.showSuiteTraces ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Suite trace display to default`}
+                onClick={() =>
+                  updateSettings({ showSuiteTraces: DEFAULT_CLIENT_SETTINGS.showSuiteTraces })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={showSuiteTraces}
+              disabled={!canWriteSettings}
+              onCheckedChange={(checked) => updateSettings({ showSuiteTraces: Boolean(checked) })}
+              aria-label={gt`Show Suite thinking and tool calls`}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="suites-sidebar-settings" title={gt`Sidebar`}>

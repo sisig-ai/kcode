@@ -1226,6 +1226,211 @@ describe("deriveMessagesTimelineRows", () => {
   });
 });
 
+describe("coordinator compact traces", () => {
+  const runningRun = {
+    runId: "turn-1" as never,
+    status: "running" as const,
+    startedAt: "2026-01-01T00:00:00Z",
+    completedAt: null,
+  };
+  const userEntry: TimelineEntry = {
+    id: "user-entry",
+    kind: "message",
+    createdAt: "2026-01-01T00:00:00Z",
+    message: {
+      id: "user" as never,
+      role: "user",
+      text: "Take over the queue",
+      runId: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      streaming: false,
+    },
+  };
+  const reasoningEntry: TimelineEntry = {
+    id: "reasoning-entry",
+    kind: "work",
+    createdAt: "2026-01-01T00:00:01Z",
+    entry: {
+      id: "reasoning",
+      createdAt: "2026-01-01T00:00:01Z",
+      runId: "turn-1" as never,
+      label: "Thinking",
+      detail: "Considering the options",
+      itemType: "reasoning",
+      tone: "tool",
+      toolLifecycleStatus: "inProgress",
+    },
+  };
+  const commandEntry: TimelineEntry = {
+    id: "command-entry",
+    kind: "work",
+    createdAt: "2026-01-01T00:00:02Z",
+    entry: {
+      id: "command",
+      createdAt: "2026-01-01T00:00:02Z",
+      runId: "turn-1" as never,
+      label: "Running rg",
+      command: "rg compact",
+      requestKind: "command",
+      tone: "tool",
+      toolLifecycleStatus: "inProgress",
+    },
+  };
+  const settledEntries: TimelineEntry[] = [
+    userEntry,
+    {
+      id: "work-entry",
+      kind: "work",
+      createdAt: "2026-01-01T00:00:02Z",
+      entry: {
+        id: "work",
+        createdAt: "2026-01-01T00:00:02Z",
+        runId: "turn-1" as never,
+        label: "Ran command",
+        tone: "tool",
+      },
+    },
+    {
+      id: "reply-entry",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:05Z",
+      message: {
+        id: "reply" as never,
+        role: "assistant",
+        text: "Done.",
+        runId: "turn-1" as never,
+        createdAt: "2026-01-01T00:00:05Z",
+        updatedAt: "2026-01-01T00:00:06Z",
+        streaming: false,
+      },
+    },
+  ];
+  const baseInput = {
+    latestRun: runningRun,
+    isWorking: true,
+    activeTurnStartedAt: "2026-01-01T00:00:00Z",
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  };
+
+  it("hides a running run's reasoning and keeps one Thinking row", () => {
+    const rows = deriveMessagesTimelineRows({
+      ...baseInput,
+      timelineEntries: [userEntry, reasoningEntry],
+      compactTraces: true,
+    });
+
+    expect(
+      rows.some(
+        (row) => row.kind === "work" || row.kind === "work-live" || row.kind === "work-toggle",
+      ),
+    ).toBe(false);
+    const thinkingRows = rows.filter((row) => row.kind === "thinking");
+    expect(thinkingRows).toHaveLength(1);
+    expect(thinkingRows[0]).toMatchObject({ id: "live-activity-row" });
+    expect(thinkingRows[0]).not.toHaveProperty("label");
+  });
+
+  it("labels the compact live row Working while a tool is in flight", () => {
+    const rows = deriveMessagesTimelineRows({
+      ...baseInput,
+      timelineEntries: [userEntry, commandEntry],
+      compactTraces: true,
+    });
+
+    expect(rows.filter((row) => row.kind === "thinking")).toHaveLength(1);
+    expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
+      id: "live-activity-row",
+      label: "Working",
+    });
+    expect(rows.some((row) => row.kind === "work-live")).toBe(false);
+  });
+
+  it("keeps a pending approval row while hiding the rest of the running traces", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source = fixture.visibleTurnItems[0]!;
+    const common = {
+      ...source.item,
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      status: "waiting" as const,
+    };
+    const requestId = RuntimeRequestId.make("approval-request");
+    const item: OrchestrationV2ProjectedTurnItem["item"] = {
+      ...common,
+      id: TurnItemId.make("approval"),
+      type: "approval_request",
+      requestId,
+      requestKind: "command",
+      prompt: "Allow pwd?",
+    };
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [{ ...source, item, position: 0, sourceItemId: item.id }],
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      pendingApprovalRequestIds: new Set([requestId]),
+      latestRun: {
+        runId: fixture.runId,
+        status: "running",
+        startedAt: fixture.time(0),
+        completedAt: null,
+      },
+      isWorking: true,
+      activeTurnStartedAt: fixture.time(0),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      compactTraces: true,
+    });
+
+    expect(
+      rows.some(
+        (row) =>
+          row.kind === "work" &&
+          row.groupedEntries.some((entry) => entry.projectedItem?.item.type === "approval_request"),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps a completed run's turn fold identical", () => {
+    const settledInput = {
+      ...baseInput,
+      timelineEntries: settledEntries,
+      latestRun: {
+        ...runningRun,
+        status: "completed" as const,
+        completedAt: "2026-01-01T00:00:10Z",
+        turnEnded: true,
+      },
+      isWorking: false,
+    };
+    const plain = deriveMessagesTimelineRows(settledInput);
+    const compact = deriveMessagesTimelineRows({ ...settledInput, compactTraces: true });
+
+    expect(compact).toEqual(plain);
+    expect(plain.some((row) => row.kind === "turn-fold")).toBe(true);
+  });
+
+  it("leaves a regular thread's running rows unchanged when compact is absent", () => {
+    const input = {
+      ...baseInput,
+      timelineEntries: [userEntry, reasoningEntry],
+    };
+
+    expect(deriveMessagesTimelineRows({ ...input, compactTraces: false })).toEqual(
+      deriveMessagesTimelineRows(input),
+    );
+    expect(deriveMessagesTimelineRows(input).some((row) => row.kind === "work-live")).toBe(true);
+  });
+});
+
 describe("v2 run and attempt history", () => {
   it("folds settled-turn commentary and work behind a Worked-for row", () => {
     const timelineEntries = [
