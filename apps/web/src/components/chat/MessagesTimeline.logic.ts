@@ -836,6 +836,17 @@ interface WakeRun {
   readonly summary: string | null;
 }
 
+/** Whether a Suite wake prompt started this run. */
+export function isSuiteWakeRun(entries: ReadonlyArray<TimelineEntry>, runId: RunId): boolean {
+  return entries.some(
+    (entry) =>
+      entry.kind === "message" &&
+      entry.message.role === "user" &&
+      entry.message.runId === runId &&
+      isSuiteWakeMessageId(entry.message.id),
+  );
+}
+
 /** The runs a Suite wake prompt started, with what the check found. */
 function deriveWakeRuns(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -1358,7 +1369,8 @@ function deriveTurnFolds(input: {
   for (const [runId, group] of groupsByRunId) {
     const wake = input.wakeRuns.get(runId) ?? null;
     if (
-      (wake === null && input.unfoldedRunIds.has(runId)) ||
+      // A live check stays open; only a failed one folds behind its highlighted header.
+      (input.unfoldedRunIds.has(runId) && (wake === null || !wake.failed)) ||
       // A stopped run stays itemized only until a newer run starts. A stopped Suite
       // check folds at once: its record already says it was stopped.
       (wake === null &&

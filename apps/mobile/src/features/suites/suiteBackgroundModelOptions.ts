@@ -15,7 +15,5 @@ export function suiteBackgroundModelOptions(
 
 /** The default row means "the Suite chat's model", which the server stores as null. */
 export function suiteBackgroundModelSelection(option: ModelOption | null): ModelSelection | null {
-  return option === null
-    ? null
-    : { instanceId: option.selection.instanceId, model: option.selection.model };
+  return option?.selection ?? null;
 }

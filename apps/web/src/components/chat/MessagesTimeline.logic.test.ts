@@ -1569,6 +1569,14 @@ describe("coordinator compact traces", () => {
       expect(wakeRowOf(rows).wakeFold?.failed).toBe(true);
     });
 
+    it("keeps a check open while it runs, between its replies too", () => {
+      const rows = rowIds({ isWorking: true, runningRunId: wakeRunId });
+
+      expect(rows.map((row) => row.id)).toEqual(
+        expect.arrayContaining([promptEntry.id, toolEntry.id, replyEntry.id]),
+      );
+    });
+
     it("folds a check you stopped as soon as it stops", () => {
       const stopped: TimelineEntry = {
         id: "stop-event",

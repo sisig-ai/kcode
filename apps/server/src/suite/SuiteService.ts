@@ -408,7 +408,7 @@ interface CountRow {
 }
 
 interface MemoryFactsRow extends CountRow {
-  readonly maxUpdatedAt: string;
+  readonly updatedSum: number;
   readonly historySum: number;
 }
 
@@ -586,17 +586,17 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The Suite's memory count and a stamp that moves on every write, undo and forget. Undo restores
-   * an older version and puts the replaced one at an id below the oldest, so a highest id alone
-   * would not move; the sum does, at either end.
+   * The Suite's memory count and a stamp that moves on every write, undo and forget. Undo puts an
+   * older version back with its older date, and its replaced version at an id below the oldest, so
+   * neither a newest date nor a history sum alone always moves; summed dates and ids together do.
    */
   const readMemoryFacts = Effect.fnUntraced(function* (suiteId: SuiteId) {
     const rows = yield* sql<MemoryFactsRow>`
       SELECT
         (SELECT COUNT(*) FROM suite_memories WHERE suite_id = ${suiteId}) AS "count",
         COALESCE(
-          (SELECT MAX(updated_at) FROM suite_memories WHERE suite_id = ${suiteId}), ''
-        ) AS "maxUpdatedAt",
+          (SELECT SUM(julianday(updated_at)) FROM suite_memories WHERE suite_id = ${suiteId}), 0
+        ) AS "updatedSum",
         COALESCE(
           (SELECT SUM(history_id) FROM suite_memory_history WHERE suite_id = ${suiteId}), 0
         ) AS "historySum"
@@ -605,7 +605,7 @@ const make = Effect.gen(function* () {
     const count = row?.count ?? 0;
     return {
       count,
-      stamp: `${count}:${row?.maxUpdatedAt ?? ""}:${row?.historySum ?? 0}`,
+      stamp: `${count}:${row?.updatedSum ?? 0}:${row?.historySum ?? 0}`,
     };
   });
 

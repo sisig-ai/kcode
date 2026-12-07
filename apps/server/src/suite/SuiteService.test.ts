@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -788,6 +789,32 @@ it.effect("the Suite's memory stamp moves on an edit, an undo, and a forget", ()
       const forgotten = yield* service.get(alpha.id);
       assert.equal(forgotten.memoryCount, 0);
       assert.notEqual(forgotten.memoryStamp, undone.memoryStamp);
+    }),
+  );
+});
+
+it.effect("the memory stamp moves when an undo restores an entry that is not the newest", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      for (const [key, text] of [
+        ["a", "A one."],
+        ["b", "B one."],
+        ["a", "A two."],
+        ["b", "B two."],
+      ] as const) {
+        yield* TestClock.adjust("1 second");
+        yield* service.writeMemory({ suiteId: alpha.id, key, text });
+      }
+      const before = yield* service.get(alpha.id);
+
+      // The newest date stays with "b" and the history ids sum the same after this undo.
+      yield* service.undoMemory({ suiteId: alpha.id, key: "a" });
+      const after = yield* service.get(alpha.id);
+      assert.equal(after.memoryCount, before.memoryCount);
+      assert.notEqual(after.memoryStamp, before.memoryStamp);
     }),
   );
 });

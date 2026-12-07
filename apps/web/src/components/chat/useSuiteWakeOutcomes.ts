@@ -5,6 +5,18 @@ import { Atom } from "effect/reactivity";
 import { suitesValueAtom } from "../../state/suites";
 import type { SuiteWakeOutcome } from "./MessagesTimeline.logic";
 
+function sameWakeOutcomes(
+  previous: ReadonlyMap<string, SuiteWakeOutcome>,
+  next: ReadonlyMap<string, SuiteWakeOutcome>,
+): boolean {
+  if (previous.size !== next.size) return false;
+  for (const [messageId, outcome] of next) {
+    const earlier = previous.get(messageId);
+    if (earlier?.outcome !== outcome.outcome || earlier.summary !== outcome.summary) return false;
+  }
+  return true;
+}
+
 /**
  * What the server recorded for each background check, keyed by its wake message
  * id. An empty map off a Suite, so the timeline reads it as any other optional
@@ -22,7 +34,7 @@ const suiteWakeOutcomesAtom = Atom.make((get): ReadonlyMap<string, SuiteWakeOutc
     }
   }
   return byMessageId;
-}).pipe(Atom.withLabel("web-suite-wake-outcomes"));
+}).pipe(Atom.withEquality(sameWakeOutcomes), Atom.withLabel("web-suite-wake-outcomes"));
 
 /** Stable while the Suites snapshot is, so it does not re-derive every timeline row. */
 export function useSuiteWakeOutcomes(): ReadonlyMap<string, SuiteWakeOutcome> {

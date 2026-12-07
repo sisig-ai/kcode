@@ -93,6 +93,7 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  isSuiteWakeRun,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -603,7 +604,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
         if (
           !isPanelPresentation &&
           observedLatestRun.status === "running" &&
-          latestRun.status === "interrupted"
+          latestRun.status === "interrupted" &&
+          !isSuiteWakeRun(timelineEntries, latestRun.runId)
         ) {
           setExpandedRunIds((existing) => new Set(existing).add(latestRun.runId));
         }
