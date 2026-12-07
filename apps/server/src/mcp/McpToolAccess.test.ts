@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
+  SuiteId,
   ThreadId,
 } from "@kcode/contracts";
 import * as Cause from "effect/Cause";
@@ -501,3 +502,103 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     );
   }),
 );
+
+const suiteThreadId = ThreadId.make("thread:suite-agent");
+const suiteAgent: McpInvocationContext.McpInvocationScope = {
+  ...threadCaller(suiteThreadId),
+  suite: { suiteId: SuiteId.make("suite:release"), agent: true, title: "Release" },
+};
+const linkedSuiteAgent: McpInvocationContext.McpInvocationScope = {
+  ...fullAccessLinkedClient,
+  client: {
+    ...fullAccessLinkedClient.client!,
+    senderThread: {
+      environmentId: EnvironmentId.make("environment-suite"),
+      threadId: suiteThreadId,
+      title: "Release",
+      agentRole: "suite",
+    },
+  },
+};
+
+const authorityProbe = {
+  ...probe,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    verdict: Schema.optional(Schema.String),
+    auto: Schema.optional(Schema.Boolean),
+  }),
+};
+const AuthorityToolkit = Toolkit.make(
+  Tool.make("pull_request_merge", authorityProbe),
+  Tool.make("pull_request_create", authorityProbe),
+  Tool.make("pull_request_review", authorityProbe),
+  Tool.make("kcode_thread_launch", authorityProbe),
+);
+const recording = (calls: Array<string>, tool: string) =>
+  McpToolAccess.reads(() =>
+    Effect.sync(() => {
+      calls.push(tool);
+      return { ran: "ran" };
+    }),
+  );
+const authorityServer = (calls: Array<string>) =>
+  McpHttpServer.toolkitRegistration(
+    AuthorityToolkit,
+    McpToolAccess.toLayer(AuthorityToolkit, {
+      pull_request_merge: recording(calls, "pull_request_merge"),
+      pull_request_create: recording(calls, "pull_request_create"),
+      pull_request_review: recording(calls, "pull_request_review"),
+      kcode_thread_launch: recording(calls, "kcode_thread_launch"),
+    }),
+  ).pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+      }),
+    ),
+  );
+
+// The gate reads the tool call and the caller, never the Suite's memory or instructions.
+it.effect("authority gate refuses merge even when Suite memory says it may", () => {
+  const calls: Array<string> = [];
+  return call("pull_request_merge", suiteAgent, { auto: true }).pipe(
+    Effect.map((outcome) => expect(outcome).toBe("capability_denied")),
+    Effect.tap(() => Effect.sync(() => expect(calls).toEqual([]))),
+    Effect.provide(authorityServer(calls)),
+  );
+});
+
+it.effect("authority gate matches a linked Suite agent's sender role", () => {
+  const calls: Array<string> = [];
+  return call("pull_request_create", linkedSuiteAgent, { environmentId: box }).pipe(
+    Effect.map((outcome) => expect(outcome).toBe("capability_denied")),
+    Effect.tap(() => Effect.sync(() => expect(calls).toEqual([]))),
+    Effect.provide(authorityServer(calls)),
+  );
+});
+
+it.effect("a caller that is not a Suite agent is not blocked by the authority gate", () => {
+  const calls: Array<string> = [];
+  return call("pull_request_merge", supervised, {}).pipe(
+    Effect.map((outcome) => expect(outcome).toBe("ran")),
+    Effect.tap(() => Effect.sync(() => expect(calls).toEqual(["pull_request_merge"]))),
+    Effect.provide(authorityServer(calls)),
+  );
+});
+
+it.effect("a Suite agent still launches threads and comments on a review", () => {
+  const calls: Array<string> = [];
+  const allow = (tool: string, args: Record<string, unknown>) =>
+    call(tool, suiteAgent, args).pipe(Effect.map((outcome) => expect(outcome).toBe("ran")));
+  return Effect.all([
+    allow("kcode_thread_launch", {}),
+    allow("pull_request_review", { verdict: "comment" }),
+  ]).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => expect(calls).toEqual(["kcode_thread_launch", "pull_request_review"])),
+    ),
+    Effect.provide(authorityServer(calls)),
+  );
+});

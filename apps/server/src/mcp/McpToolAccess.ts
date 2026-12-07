@@ -23,6 +23,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import { suiteAuthorityMessage, suiteAuthorityRefusal } from "../suite/authority.ts";
 import { briefMemberDispatch } from "../suite/memberBriefing.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ToolFailures from "./ToolFailures.ts";
@@ -456,6 +457,24 @@ const THREAD_ONLY = new Set<unknown>([
 ]);
 
 /**
+ * A Suite agent's authority is fixed: it may coordinate and answer, never approve, merge, or
+ * push. A call it sends from a linked machine carries the role, not a local thread scope.
+ */
+const guardSuiteAuthority = Effect.fnUntraced(function* (tool: string, params: unknown) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const suiteAgentCaller =
+    scope.suite?.agent === true ||
+    (scope.client?.linked === true && scope.client.senderThread?.agentRole === "suite");
+  if (!suiteAgentCaller) return;
+  const action = suiteAuthorityRefusal(tool, params);
+  if (action === null) return;
+  return yield* new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message: suiteAuthorityMessage(action),
+  });
+});
+
+/**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
  * environment, which checks the rest. The handler here never sees
@@ -539,9 +558,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   // The MCP result of a declared failure is its message, so its code is noted here for agent feedback.
   for (const [name, handle] of Object.entries(handlers)) {
     handlers[name] = (params: unknown) =>
-      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
-      ).pipe(
+      guardSuiteAuthority(name, params).pipe(
+        Effect.andThen(
+          (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
+            params,
+          ),
+        ),
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;
