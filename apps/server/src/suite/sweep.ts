@@ -22,7 +22,9 @@ export const SWEEP_REQUEST_WAIT_MS = 10 * 60_000;
 export const SWEEP_STALL_MS = 30 * 60_000;
 export const isoAt = (ms: number): string => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
-export const encodeStringList = (values: ReadonlyArray<string>): string => JSON.stringify(values);
+export const encodeJsonValue = (value: unknown): string => JSON.stringify(value);
+
+export const encodeStringList = (values: ReadonlyArray<string>): string => encodeJsonValue(values);
 
 export const SWEEP_DAY_MS = 24 * 60 * 60_000;
 

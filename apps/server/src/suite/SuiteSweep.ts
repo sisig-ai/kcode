@@ -2,17 +2,21 @@ import {
   CommandId,
   type EnvironmentId,
   MessageId,
+  ModelSelection,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type Suite,
 } from "@kcode/contracts";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
+import { modelSelectionsEqual } from "@kcode/shared/model";
 import { SUITE_WAKE_MESSAGE_ID_PREFIX } from "@kcode/shared/suiteWakeMessage";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -25,6 +29,7 @@ import {
   SUITE_TURN_OUTCOME_SCHEMA,
   SWEEP_DAY_MS,
   commitmentConditions,
+  encodeJsonValue,
   encodeStringList,
   isoAt,
   decodeTurnOutcome,
@@ -40,7 +45,11 @@ import {
 } from "./sweep.ts";
 
 /** The scheduler ticks every 5 s; a Suite's conditions do not need a faster pass than this. */
-const SUITE_SWEEP_INTERVAL_MS = 15_000;
+const SUITE_SWEEP_INTERVAL_MS = 30_000;
+/** A wake's run is among the chat's newest runs. */
+const WAKE_RUN_LOOKBACK = 20;
+const MAX_WAKE_REASONS = 20;
+const WAKE_RETRY_MAX_MS = 60 * 60_000;
 
 const CONDITION_RETENTION_MS = 7 * 24 * 60 * 60_000;
 /** A wake whose run never appeared is over; nothing will report an outcome for it. */
@@ -53,6 +62,8 @@ const TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set
   "interrupted",
   "rolled_back",
 ]);
+
+const decodeModelSelectionJson = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
 
 export interface SuiteSweepShape {
   /** One full pass over every Suite that is not archived. */
@@ -76,6 +87,7 @@ interface OutstandingTurnRow {
   readonly turnId: string;
   readonly messageId: string;
   readonly dispatchedAt: string;
+  readonly restoreModelSelectionJson: string | null;
 }
 
 interface NeedsYouRow {
@@ -100,6 +112,9 @@ const make = Effect.gen(function* () {
   const startedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
   const firstPass = yield* Ref.make(true);
   const lastPassMs = yield* Ref.make(0);
+  const wakeRetries = yield* Ref.make(
+    new Map<string, { readonly failures: number; readonly retryAtMs: number }>(),
+  );
 
   const loadConditions = Effect.fnUntraced(function* (suiteId: Suite["id"]) {
     return yield* sql<ConditionRow>`
@@ -205,6 +220,40 @@ const make = Effect.gen(function* () {
     }).pipe(sql.withTransaction);
   });
 
+  /**
+   * Puts back the model the chat had before a background turn borrowed it. The user's own pick made
+   * meanwhile wins, so a chat that moved on is left alone.
+   */
+  const restoreModelSelection = Effect.fnUntraced(function* (input: {
+    readonly suite: Suite;
+    readonly turnId: string;
+    readonly restoreJson: string | null;
+  }) {
+    if (input.restoreJson === null) return;
+    const restore = Option.getOrNull(decodeModelSelectionJson(input.restoreJson));
+    if (restore === null) return;
+    const background = input.suite.autonomy.backgroundModelSelection;
+    if (background === null) return;
+    const shell = yield* projections.getThreadShell(input.suite.coordinatorThreadId);
+    if (shell === null || !modelSelectionsEqual(shell.modelSelection, background)) return;
+    yield* orchestrator
+      .dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`server:suite-wake-restore:${input.turnId}`),
+        threadId: input.suite.coordinatorThreadId,
+        modelSelection: restore,
+      })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("SuiteSweep.model-restore-failed", {
+            suiteId: input.suite.id,
+            turnId: input.turnId,
+            cause,
+          }),
+        ),
+      );
+  });
+
   /** Writes the outcome the run reported, if its run has finished. */
   const recordOutstandingTurn = Effect.fnUntraced(function* (input: {
     readonly suite: Suite;
@@ -215,9 +264,11 @@ const make = Effect.gen(function* () {
     const { runs } = yield* projections.getThreadRecords(
       input.suite.coordinatorThreadId,
       ["runs"],
-      { scheduledRunMessageId: MessageId.make(input.outstanding.messageId) },
+      {
+        latestRunLimit: WAKE_RUN_LOOKBACK,
+      },
     );
-    const run = runs[0];
+    const run = runs.find((candidate) => candidate.userMessageId === input.outstanding.messageId);
     const recorded =
       run === undefined
         ? input.nowMs - Date.parse(input.outstanding.dispatchedAt) > TURN_START_GRACE_MS
@@ -235,19 +286,46 @@ const make = Effect.gen(function* () {
           checked_json = ${encodeStringList(recorded.checked)}, recorded_at = ${input.nowIso}
       WHERE turn_id = ${input.outstanding.turnId}
     `;
+    yield* restoreModelSelection({
+      suite: input.suite,
+      turnId: input.outstanding.turnId,
+      restoreJson: input.outstanding.restoreModelSelectionJson,
+    });
     return true;
+  });
+
+  /**
+   * The Suite's background model runs the wake turn only. A dispatch keeps it on the chat, so the
+   * turn also records the model to put back. The chat's provider is the user's: never switch it.
+   */
+  const wakeModelSelection = Effect.fnUntraced(function* (suite: Suite) {
+    const background = suite.autonomy.backgroundModelSelection;
+    if (background === null) return null;
+    const shell = yield* projections.getThreadShell(suite.coordinatorThreadId);
+    if (shell === null) return null;
+    if (background.instanceId !== shell.providerInstanceId) return null;
+    if (modelSelectionsEqual(background, shell.modelSelection)) return null;
+    return { modelSelection: background, restoreJson: encodeJsonValue(shell.modelSelection) };
   });
 
   const dispatchWake = Effect.fnUntraced(function* (input: {
     readonly suite: Suite;
     readonly pending: ReadonlyArray<ConditionRow>;
     readonly catchUp: boolean;
+    readonly nowMs: number;
     readonly nowIso: string;
   }) {
     const turnId = yield* randomUuidV4;
     const messageId = `${SUITE_WAKE_MESSAGE_ID_PREFIX}${turnId}`;
-    const reasons = input.pending.map((row) => row.label);
-    const modelSelection = input.suite.autonomy.backgroundModelSelection;
+    const labels = input.pending.map((row) => row.label);
+    const reasons =
+      labels.length <= MAX_WAKE_REASONS
+        ? labels
+        : [
+            ...labels.slice(0, MAX_WAKE_REASONS),
+            `${labels.length - MAX_WAKE_REASONS} more items are due.`,
+          ];
+    const wake = yield* wakeModelSelection(input.suite);
     const dispatched = yield* orchestrator
       .dispatch({
         type: "message.dispatch",
@@ -260,7 +338,7 @@ const make = Effect.gen(function* () {
         createdBy: "agent",
         creationSource: "server",
         outputSchema: SUITE_TURN_OUTCOME_SCHEMA,
-        ...(modelSelection === null ? {} : { modelSelection }),
+        ...(wake === null ? {} : { modelSelection: wake.modelSelection }),
       })
       .pipe(
         Effect.as(true),
@@ -271,15 +349,29 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.as(false)),
         ),
       );
-    // A failed dispatch leaves every condition pending, so the next pass retries it.
-    if (!dispatched) return false;
+    // A failed dispatch leaves every condition pending; retries back off so a chat that is gone
+    // does not log on every pass.
+    if (!dispatched) {
+      yield* Ref.update(wakeRetries, (retries) => {
+        const failures = (retries.get(input.suite.id)?.failures ?? 0) + 1;
+        const delayMs = Math.min(WAKE_RETRY_MAX_MS, SUITE_SWEEP_INTERVAL_MS * 2 ** failures);
+        return new Map(retries).set(input.suite.id, { failures, retryAtMs: input.nowMs + delayMs });
+      });
+      return false;
+    }
+    yield* Ref.update(wakeRetries, (retries) => {
+      const next = new Map(retries);
+      next.delete(input.suite.id);
+      return next;
+    });
     yield* Effect.gen(function* () {
       yield* sql`
         INSERT INTO suite_background_turns
-          (turn_id, suite_id, message_id, reasons_json, catch_up, dispatched_at)
+          (turn_id, suite_id, message_id, reasons_json, catch_up, dispatched_at,
+           restore_model_selection_json)
         VALUES (
           ${turnId}, ${input.suite.id}, ${messageId}, ${encodeStringList(reasons)},
-          ${input.catchUp ? 1 : 0}, ${input.nowIso}
+          ${input.catchUp ? 1 : 0}, ${input.nowIso}, ${wake === null ? null : wake.restoreJson}
         )
       `;
       yield* sql`
@@ -390,7 +482,8 @@ const make = Effect.gen(function* () {
     });
 
     const outstandingRows = yield* sql<OutstandingTurnRow>`
-      SELECT turn_id AS "turnId", message_id AS "messageId", dispatched_at AS "dispatchedAt"
+      SELECT turn_id AS "turnId", message_id AS "messageId", dispatched_at AS "dispatchedAt",
+             restore_model_selection_json AS "restoreModelSelectionJson"
       FROM suite_background_turns
       WHERE suite_id = ${suite.id} AND outcome IS NULL
       ORDER BY dispatched_at DESC, rowid DESC
@@ -421,14 +514,17 @@ const make = Effect.gen(function* () {
       pendingCount: pending.length,
       nowMs,
     });
+    const retryAtMs = (yield* Ref.get(wakeRetries)).get(suite.id)?.retryAtMs ?? 0;
     const woken =
       blocker === null &&
+      retryAtMs <= nowMs &&
       (yield* dispatchWake({
         suite,
         pending,
         catchUp:
           input.catchUpOnFirstPass &&
           pending.some((row) => Date.parse(row.firstSeenAt) < startedAtMs),
+        nowMs,
         nowIso,
       }));
 

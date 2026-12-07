@@ -46,11 +46,15 @@ const modelSelection: ModelSelection = {
 };
 
 type DispatchCommand = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+type ModelSetCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.model-selection.set" }
+>;
 
 interface Harness {
   readonly projects: Array<{ readonly projectId: ProjectId; readonly deletedAt: string | null }>;
   readonly createdProjects: Array<{ readonly projectId: ProjectId; readonly title: string }>;
-  readonly dispatched: Array<DispatchCommand>;
+  readonly dispatched: Array<OrchestrationV2Command>;
   readonly shells: Map<string, OrchestrationV2ThreadShell>;
   readonly runs: Map<string, ReadonlyArray<OrchestrationV2Run>>;
 }
@@ -66,6 +70,8 @@ const iso = isoAt;
 
 const shell = (input: {
   readonly id: ThreadId;
+  readonly providerInstanceId?: ProviderInstanceId;
+  readonly modelSelection?: ModelSelection;
   readonly updatedAtMs?: number;
   readonly title?: string;
   readonly status?: string;
@@ -88,6 +94,8 @@ const shell = (input: {
   ({
     id: input.id,
     title: input.title ?? "Member",
+    providerInstanceId: input.providerInstanceId ?? modelSelection.instanceId,
+    modelSelection: input.modelSelection ?? modelSelection,
     status: input.status ?? "idle",
     activeRunId: input.activeRunId ?? null,
     latestRunId: input.latestRunId ?? null,
@@ -198,13 +206,11 @@ const makeTest = () => {
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: ((threadId: ThreadId) =>
             Effect.succeed(harness.shells.get(String(threadId)) ?? null)) as never,
-          getThreadRecords: ((
-            _threadId: ThreadId,
-            _fields: ReadonlyArray<string>,
-            filter?: { readonly scheduledRunMessageId?: MessageId },
-          ) =>
+          getThreadRecords: (() =>
             Effect.succeed({
-              runs: harness.runs.get(String(filter?.scheduledRunMessageId ?? "")) ?? [],
+              runs: [...harness.runs.entries()].flatMap(([messageId, runs]) =>
+                runs.map((run) => ({ ...run, userMessageId: messageId })),
+              ),
             })) as never,
         }),
       ),
@@ -212,7 +218,7 @@ const makeTest = () => {
         Layer.mock(Orchestrator.OrchestratorV2)({
           dispatch: ((command: OrchestrationV2Command) =>
             Effect.sync(() => {
-              harness.dispatched.push(command as DispatchCommand);
+              harness.dispatched.push(command);
               return { sequence: harness.dispatched.length };
             })) as never,
         }),
@@ -298,7 +304,15 @@ const seedSuite = (
     return yield* suites.get(suite.id);
   });
 
-const dispatches = (harness: Harness) => harness.dispatched;
+const dispatches = (harness: Harness): DispatchCommand[] =>
+  harness.dispatched.filter(
+    (command): command is DispatchCommand => command.type === "message.dispatch",
+  );
+
+const modelSets = (harness: Harness): ModelSetCommand[] =>
+  harness.dispatched.filter(
+    (command): command is ModelSetCommand => command.type === "thread.model-selection.set",
+  );
 
 it.effect("seven idle days dispatch no background turn", () => {
   const test = makeTest();
@@ -710,6 +724,206 @@ it.effect("the wake never interrupts an active turn", () => {
       assert.equal(wake?.creationSource, "server");
       assert.isTrue(String(wake?.messageId).startsWith("message:suite-wake:"));
       assert.isTrue(String(wake?.commandId).startsWith("server:suite-wake:"));
+    }),
+  );
+});
+
+const backgroundModel: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4-mini",
+};
+
+const seedWakeFor = (
+  suites: SuiteService.SuiteService["Service"],
+  harness: Harness,
+  input: {
+    readonly title: string;
+    readonly member: ThreadId;
+    readonly backgroundModelSelection: ModelSelection;
+  },
+) =>
+  Effect.gen(function* () {
+    const suite = yield* seedSuite(suites, {
+      title: input.title,
+      members: [{ threadId: input.member, title: `${input.title} member` }],
+    });
+    yield* suites.update({
+      suiteId: suite.id,
+      autonomy: { backgroundModelSelection: input.backgroundModelSelection },
+    });
+    harness.shells.set(
+      input.member,
+      shell({
+        id: input.member,
+        pendingRequest: {
+          id: `request:${input.title}`,
+          kind: "approval",
+          createdAtMs: START_MS - 20 * MINUTE_MS,
+        },
+      }),
+    );
+    return suite;
+  });
+
+it.effect(
+  "a background model of the same provider is used for the turn and the chat's model comes back",
+  () => {
+    const test = makeTest();
+    return test.run(
+      Effect.fnUntraced(function* ({ suites, sweep, harness }) {
+        const member = ThreadId.make("thread:background-model");
+        const suite = yield* seedWakeFor(suites, harness, {
+          title: "Background model",
+          member,
+          backgroundModelSelection: backgroundModel,
+        });
+        harness.shells.set(
+          suite.coordinatorThreadId,
+          shell({
+            id: suite.coordinatorThreadId,
+            modelSelection,
+            providerInstanceId: modelSelection.instanceId,
+          }),
+        );
+
+        yield* sweep.sweep;
+
+        assert.lengthOf(dispatches(harness), 1);
+        const wake = dispatches(harness)[0] as DispatchCommand;
+        assert.deepEqual(wake.modelSelection, backgroundModel);
+        assert.lengthOf(modelSets(harness), 0);
+
+        // The orchestrator adopts the dispatched model on the chat, so the shell now runs it.
+        harness.shells.set(
+          suite.coordinatorThreadId,
+          shell({
+            id: suite.coordinatorThreadId,
+            modelSelection: backgroundModel,
+            providerInstanceId: backgroundModel.instanceId,
+          }),
+        );
+
+        harness.runs.set(wake.messageId, [
+          runRecord({
+            messageId: wake.messageId,
+            status: "completed",
+            output: { outcome: "acted", summary: "Handled it.", checked: [] },
+          }),
+        ]);
+        yield* TestClock.adjust("15 minutes");
+        yield* sweep.sweep;
+
+        const restores = modelSets(harness);
+        assert.lengthOf(restores, 1);
+        assert.deepEqual(restores[0]?.modelSelection, {
+          instanceId: modelSelection.instanceId,
+          model: modelSelection.model,
+        });
+        assert.equal(String(restores[0]?.threadId), String(suite.coordinatorThreadId));
+        const turnId = wake.messageId.slice("message:suite-wake:".length);
+        assert.equal(String(restores[0]?.commandId), `server:suite-wake-restore:${turnId}`);
+
+        for (let step = 0; step < 4; step++) {
+          yield* TestClock.adjust("15 minutes");
+          yield* sweep.sweep;
+        }
+        assert.lengthOf(modelSets(harness), 1);
+      }),
+    );
+  },
+);
+
+it.effect("a background model of another provider is never used", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.fnUntraced(function* ({ suites, sweep, harness }) {
+      const member = ThreadId.make("thread:other-provider");
+      const suite = yield* seedWakeFor(suites, harness, {
+        title: "Other provider",
+        member,
+        backgroundModelSelection: {
+          instanceId: ProviderInstanceId.make("claude"),
+          model: "opus",
+        },
+      });
+      harness.shells.set(
+        suite.coordinatorThreadId,
+        shell({
+          id: suite.coordinatorThreadId,
+          modelSelection,
+          providerInstanceId: modelSelection.instanceId,
+        }),
+      );
+
+      yield* sweep.sweep;
+
+      assert.lengthOf(dispatches(harness), 1);
+      const wake = dispatches(harness)[0] as DispatchCommand;
+      assert.isUndefined(wake.modelSelection);
+
+      harness.runs.set(wake.messageId, [
+        runRecord({
+          messageId: wake.messageId,
+          status: "completed",
+          output: { outcome: "nothing", summary: "All quiet.", checked: [] },
+        }),
+      ]);
+      yield* TestClock.adjust("15 minutes");
+      yield* sweep.sweep;
+
+      assert.lengthOf(modelSets(harness), 0);
+    }),
+  );
+});
+
+it.effect("no restore when the chat's model is no longer the background model", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.fnUntraced(function* ({ suites, sweep, harness }) {
+      const member = ThreadId.make("thread:model-picked");
+      const suite = yield* seedWakeFor(suites, harness, {
+        title: "Model picked",
+        member,
+        backgroundModelSelection: backgroundModel,
+      });
+      harness.shells.set(
+        suite.coordinatorThreadId,
+        shell({
+          id: suite.coordinatorThreadId,
+          modelSelection,
+          providerInstanceId: modelSelection.instanceId,
+        }),
+      );
+
+      yield* sweep.sweep;
+
+      assert.lengthOf(dispatches(harness), 1);
+      const wake = dispatches(harness)[0] as DispatchCommand;
+      assert.deepEqual(wake.modelSelection, backgroundModel);
+
+      const picked: ModelSelection = {
+        instanceId: modelSelection.instanceId,
+        model: "gpt-5.2",
+      };
+      harness.shells.set(
+        suite.coordinatorThreadId,
+        shell({
+          id: suite.coordinatorThreadId,
+          modelSelection: picked,
+          providerInstanceId: picked.instanceId,
+        }),
+      );
+      harness.runs.set(wake.messageId, [
+        runRecord({
+          messageId: wake.messageId,
+          status: "completed",
+          output: { outcome: "acted", summary: "Handled it.", checked: [] },
+        }),
+      ]);
+      yield* TestClock.adjust("15 minutes");
+      yield* sweep.sweep;
+
+      assert.lengthOf(modelSets(harness), 0);
     }),
   );
 });

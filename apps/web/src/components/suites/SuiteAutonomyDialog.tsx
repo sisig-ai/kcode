@@ -142,9 +142,14 @@ export function SuiteAutonomyDialog({
 
   const quietHoursTimeZone = clientTimeZone();
 
-  const commitQuietHours = (patch: { readonly start?: string; readonly end?: string }) => {
+  // Both edges save together and the drafts stay, so a second edit before the snapshot catches up
+  // never sends the other edge's old value.
+  const commitQuietHours = () => {
     if (quietHours === null) return;
-    saveAutonomy({ quietHours: { ...quietHours, ...patch } });
+    const start = draftStart !== null && isClockTime(draftStart) ? draftStart : quietHours.start;
+    const end = draftEnd !== null && isClockTime(draftEnd) ? draftEnd : quietHours.end;
+    if (start === quietHours.start && end === quietHours.end) return;
+    saveAutonomy({ quietHours: { ...quietHours, start, end } });
   };
 
   const dailyLimit = draftLimit ?? autonomy.dailyLimit;
@@ -206,14 +211,8 @@ export function SuiteAutonomyDialog({
                     value={draftStart ?? quietHours.start}
                     disabled={!canUpdate || !autonomy.enabled}
                     aria-label={gt`Quiet hours start`}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value;
-                      setDraftStart(value);
-                      if (isClockTime(value) && value !== quietHours.start) {
-                        commitQuietHours({ start: value });
-                      }
-                    }}
-                    onBlur={() => setDraftStart(null)}
+                    onChange={(event) => setDraftStart(event.currentTarget.value)}
+                    onBlur={commitQuietHours}
                   />
                   <span className="text-muted-foreground text-sm">
                     <T>to</T>
@@ -224,14 +223,8 @@ export function SuiteAutonomyDialog({
                     value={draftEnd ?? quietHours.end}
                     disabled={!canUpdate || !autonomy.enabled}
                     aria-label={gt`Quiet hours end`}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value;
-                      setDraftEnd(value);
-                      if (isClockTime(value) && value !== quietHours.end) {
-                        commitQuietHours({ end: value });
-                      }
-                    }}
-                    onBlur={() => setDraftEnd(null)}
+                    onChange={(event) => setDraftEnd(event.currentTarget.value)}
+                    onBlur={commitQuietHours}
                   />
                 </div>
                 <p className="text-muted-foreground text-xs">{quietHours.timeZone}</p>
