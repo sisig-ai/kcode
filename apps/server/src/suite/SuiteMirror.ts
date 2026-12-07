@@ -21,6 +21,7 @@ import {
   SuiteMemoryEntry,
   ThreadId,
   TrimmedNonEmptyString,
+  SUITE_MEMORY_MAX_ENTRIES,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -35,6 +36,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { memoryFullReason } from "../maestro/memoryLimit.ts";
 import * as SuiteService from "./SuiteService.ts";
 
 /** A call carries at most this much artifact text back, and the rest comes with the next one. */
@@ -95,6 +97,11 @@ export const SuiteSyncMemoryAck = Schema.Struct({
   key: MaestroMemoryKey,
   /** This local change's number here, so an acknowledgement only clears the one it saw. */
   localSeq: Schema.Number,
+  /**
+   * Why the Suite's own environment refused the change for good; absent when it was stored. Only
+   * sent to a build that answers with `memoryRefusals`, because an older one rejects the argument.
+   */
+  refused: Schema.optional(Schema.String),
 });
 export type SuiteSyncMemoryAck = typeof SuiteSyncMemoryAck.Type;
 
@@ -140,6 +147,8 @@ export const SuiteSyncResult = Schema.Struct({
   /** What the copy here holds, or null when the Suite's own environment never sent it. */
   memoryStamp: Schema.optional(Schema.NullOr(Schema.String)),
   memoryChanged: Schema.optional(Schema.Array(SuiteSyncMemoryChanged)),
+  /** True from a build that understands a refused memory acknowledgement. */
+  memoryRefusals: Schema.optional(Schema.Boolean),
 });
 export type SuiteSyncResult = typeof SuiteSyncResult.Type;
 
@@ -593,6 +602,16 @@ const make = Effect.gen(function* () {
       );
       yield* requireSharedMemory(input.home);
 
+      const live = (yield* loadMemoryRows(input.home).pipe(
+        Effect.mapError(storeError("memory")),
+      )).filter((row) => row.deleted === 0);
+      // The same limit as the Suite's own machine, so a new key is refused here, not lost there.
+      if (!live.some((row) => row.key === decoded.key) && live.length >= SUITE_MEMORY_MAX_ENTRIES) {
+        return yield* new SuiteService.SuiteInputError({
+          reason: memoryFullReason("Suite", SUITE_MEMORY_MAX_ENTRIES, live),
+        });
+      }
+
       const updatedAt = yield* nowIso;
       yield* sql`
         INSERT INTO suite_mirror_memories
@@ -863,6 +882,14 @@ const make = Effect.gen(function* () {
       }
 
       for (const ack of input.memory?.acks ?? []) {
+        if (ack.refused !== undefined) {
+          // The home's snapshot in this same call puts back what it holds for this key.
+          yield* Effect.logWarning("the Suite's own environment refused a memory change", {
+            suiteId: home.suiteId,
+            key: ack.key,
+            reason: ack.refused,
+          });
+        }
         // Only the change the home side saw goes: a local change made after it keeps its dirty flag.
         yield* sql`
           DELETE FROM suite_mirror_memories
@@ -937,6 +964,7 @@ const make = Effect.gen(function* () {
         changed: first.changed,
         memoryStamp: memory.memoryStamp,
         ...(memory.memoryChanged === undefined ? {} : { memoryChanged: memory.memoryChanged }),
+        memoryRefusals: true,
       });
       const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, input.waitMs ?? 0));
       // Nothing to hold for while the home side still has artifacts to push: it answers in one call.
@@ -960,6 +988,7 @@ const make = Effect.gen(function* () {
         ...(afterMemory.memoryChanged === undefined
           ? {}
           : { memoryChanged: afterMemory.memoryChanged }),
+        memoryRefusals: true,
       };
     },
     Effect.mapError(storeError("sync")),

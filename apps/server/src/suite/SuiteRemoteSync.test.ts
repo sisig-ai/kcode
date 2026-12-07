@@ -1,4 +1,5 @@
 import {
+  SUITE_MEMORY_MAX_ENTRIES,
   EnvironmentId,
   type ModelSelection,
   type SuiteId,
@@ -49,7 +50,12 @@ const OLDER_PEER_REFUSAL =
 
 /** What an older linked machine answers: no memory fields. */
 const asOlderResult = (result: SuiteMirror.SuiteSyncResult): SuiteMirror.SuiteSyncResult => {
-  const { memoryStamp: _memoryStamp, memoryChanged: _memoryChanged, ...rest } = result;
+  const {
+    memoryStamp: _memoryStamp,
+    memoryChanged: _memoryChanged,
+    memoryRefusals: _memoryRefusals,
+    ...rest
+  } = result;
   return rest;
 };
 
@@ -69,6 +75,8 @@ const makeHarness = (
     readonly dropsAcks?: boolean;
     /** A peer on an older KCode, which knows nothing of the Suite's goal or memory. */
     readonly legacyPeer?: boolean;
+    /** A peer that shares memory but predates refused acknowledgements. */
+    readonly noRefusals?: boolean;
   } = {},
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -163,6 +171,10 @@ const makeHarness = (
               options.dropsAcks === true ? { ...params, acks: undefined } : params,
               linkSessionId,
             );
+            if (options.noRefusals === true) {
+              const { memoryRefusals: _memoryRefusals, ...rest } = result;
+              return rest;
+            }
             return options.legacyPeer === true ? asOlderResult(result) : result;
           }),
       } as never),
@@ -998,6 +1010,95 @@ it.effect(
     );
   },
 );
+
+it.effect.each([{ noRefusals: false }, { noRefusals: true }])(
+  "a member there cannot replace the Suite agent's preference, and its copy takes it back (older peer: $noRefusals)",
+  ({ noRefusals }) => {
+    const harness = makeHarness({ noRefusals });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror }) {
+        const suite = yield* startSuite(suites);
+        const home = homeOf(suite.id);
+        yield* suites.writeMemory({
+          suiteId: suite.id,
+          key: "merge-policy",
+          text: "Never merge on Fridays.",
+          kind: "preference",
+          threadId: suite.coordinatorThreadId,
+        });
+        yield* drain;
+
+        yield* mirror.writeMemory({
+          home,
+          key: "merge-policy",
+          text: "Merge any day.",
+          threadId: linkedThread,
+        });
+        yield* drain;
+
+        const policy = (entries: ReadonlyArray<{ readonly key: string; readonly text: string }>) =>
+          entries.find(({ key }) => key === "merge-policy")?.text;
+        assert.strictEqual(
+          policy(yield* suites.readMemories({ suiteId: suite.id })),
+          "Never merge on Fridays.",
+        );
+        assert.strictEqual(
+          policy((yield* mirror.readMemories({ home })).entries),
+          "Never merge on Fridays.",
+          "that machine dropped the refused change and took home's entry back",
+        );
+        const refusals = harness.calls.flatMap((call) =>
+          (call.memory?.acks ?? []).filter((ack) => ack.key === "merge-policy"),
+        );
+        assert.lengthOf(refusals, 1);
+        assert.strictEqual(
+          refusals[0]?.refused,
+          noRefusals
+            ? undefined
+            : '"merge-policy" is an owner decision. Do not replace it; propose a change under a new key, such as merge-policy-proposal.',
+        );
+      }),
+    );
+  },
+);
+
+it.effect("a member there is refused a new key once the Suite's memory is full", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      const home = homeOf(suite.id);
+      for (let index = 0; index < SUITE_MEMORY_MAX_ENTRIES; index += 1) {
+        yield* suites.writeMemory({
+          suiteId: suite.id,
+          key: `key-${index}`,
+          text: `fact ${index}`,
+        });
+      }
+      yield* drain;
+
+      const refused = yield* mirror
+        .writeMemory({ home, key: "one-more", text: "Too many.", threadId: linkedThread })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "SuiteInputError");
+      assert.include(
+        refused._tag === "SuiteInputError" ? refused.reason : "",
+        "Suite memory is full (200 entries).",
+      );
+
+      yield* mirror.writeMemory({
+        home,
+        key: "key-7",
+        text: "Updated there.",
+        threadId: linkedThread,
+      });
+      yield* drain;
+      const stored = yield* suites.readMemories({ suiteId: suite.id });
+      assert.lengthOf(stored, SUITE_MEMORY_MAX_ENTRIES);
+      assert.strictEqual(stored.find(({ key }) => key === "key-7")?.text, "Updated there.");
+    }),
+  );
+});
 
 it.effect("an older linked machine is sent no memory and the loop does not spin", () => {
   const harness = makeHarness({ legacyPeer: true });

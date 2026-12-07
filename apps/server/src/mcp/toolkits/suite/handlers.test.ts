@@ -1004,6 +1004,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         need: [],
         changed: [],
         memoryStamp: null,
+        memoryRefusals: true,
       });
 
       // Another link naming the same home and Suite works in its own empty copy.
@@ -1011,6 +1012,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         need: ["plan.md"],
         changed: [],
         memoryStamp: null,
+        memoryRefusals: true,
       });
       // Its acknowledgement deletes nothing of the first link's copy.
       expect(
@@ -1019,14 +1021,14 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
           artifacts: [],
           acks: [{ name: "plan.md", revision: null, localSeq: 0 }],
         }),
-      ).toEqual({ need: [], changed: [], memoryStamp: null });
+      ).toEqual({ need: [], changed: [], memoryStamp: null, memoryRefusals: true });
       // And what it pushes lands in its own copy too.
       expect(
         yield* invokeAs(sync, second, "kcode_suite_sync", {
           ...pushed,
           contents: [{ ...pushed.contents[0]!, content: "# Theirs" }],
         }),
-      ).toEqual({ need: [], changed: [], memoryStamp: null });
+      ).toEqual({ need: [], changed: [], memoryStamp: null, memoryRefusals: true });
 
       const read = (link: string) =>
         mirror.read({ home: { ...input, linkSessionId: link }, name: "plan.md" });
@@ -1201,6 +1203,7 @@ it.effect("kcode_suite_sync is only for a linked environment", () => {
         need: ["plan.md"],
         changed: [],
         memoryStamp: null,
+        memoryRefusals: true,
       });
     }),
   );

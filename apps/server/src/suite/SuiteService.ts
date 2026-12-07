@@ -47,6 +47,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { memoryFullReason } from "../maestro/memoryLimit.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -150,9 +151,11 @@ export interface SuiteServiceShape {
   readonly forgetMemory: (input: {
     readonly suiteId: SuiteId;
     readonly key: string;
+    /** The thread that asked; absent when the user forgets from the UI. */
+    readonly threadId?: ThreadId;
   }) => Effect.Effect<
     { readonly removed: boolean; readonly total: number },
-    SuiteNotFoundError | SuiteStoreError
+    SuiteInputError | SuiteNotFoundError | SuiteStoreError
   >;
   readonly listArtifacts: (
     suiteId: SuiteId,
@@ -679,17 +682,42 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const readAllMemories = (suiteId: SuiteId) =>
+    sql<MemoryRow>`
+      SELECT key, text, kind, updated_at AS "updatedAt",
+             updated_by_thread_id AS "updatedByThreadId"
+      FROM suite_memories
+      WHERE suite_id = ${suiteId}
+      ORDER BY updated_at DESC, rowid DESC
+    `.pipe(Effect.map((rows) => rows.map(toMemoryEntry)));
+
+  /**
+   * A preference the Suite agent saved is the user's decision. Another thread proposes a change
+   * under its own key instead of replacing or forgetting it; the user and the agent still can.
+   */
+  const refuseOverOwnerDecision = (
+    suite: Suite,
+    existing: SuiteMemoryEntry | undefined,
+    threadId: ThreadId | undefined,
+  ) =>
+    existing !== undefined &&
+    existing.kind === "preference" &&
+    existing.updatedByThreadId === suite.coordinatorThreadId &&
+    threadId !== undefined &&
+    threadId !== suite.coordinatorThreadId
+      ? Effect.fail(
+          new SuiteInputError({
+            reason: `"${existing.key}" is an owner decision. Do not replace it; propose a change under a new key, such as ${existing.key}-proposal.`,
+          }),
+        )
+      : Effect.void;
+
   const readMemories: SuiteServiceShape["readMemories"] = Effect.fn("SuiteService.readMemories")(
     function* (input) {
       yield* get(input.suiteId).pipe(Effect.asVoid);
-      const rows = yield* sql<MemoryRow>`
-        SELECT key, text, kind, updated_at AS "updatedAt",
-               updated_by_thread_id AS "updatedByThreadId"
-        FROM suite_memories
-        WHERE suite_id = ${input.suiteId}
-        ORDER BY updated_at DESC, rowid DESC
-      `.pipe(Effect.mapError(storeError("read-memory")));
-      const entries = rows.map(toMemoryEntry);
+      const entries = yield* readAllMemories(input.suiteId).pipe(
+        Effect.mapError(storeError("read-memory")),
+      );
       const query = input.query?.trim().toLowerCase();
       if (query === undefined || query.length === 0) return entries;
       return entries.filter(
@@ -701,7 +729,7 @@ const make = Effect.gen(function* () {
 
   const writeMemory: SuiteServiceShape["writeMemory"] = Effect.fn("SuiteService.writeMemory")(
     function* (input) {
-      yield* get(input.suiteId).pipe(Effect.asVoid);
+      const suite = yield* get(input.suiteId);
       const decoded = yield* decodeMemoryWrite({
         key: input.key.trim().toLowerCase(),
         text: input.text.trim(),
@@ -710,6 +738,17 @@ const make = Effect.gen(function* () {
 
       return yield* memoryPermit.withPermits(1)(
         Effect.gen(function* () {
+          const current = yield* readAllMemories(input.suiteId).pipe(
+            Effect.mapError(storeError("write-memory")),
+          );
+          const existing = current.find((entry) => entry.key === decoded.key);
+          yield* refuseOverOwnerDecision(suite, existing, input.threadId);
+          // Nothing is evicted: a new key waits until someone forgets one.
+          if (existing === undefined && current.length >= SUITE_MEMORY_MAX_ENTRIES) {
+            return yield* new SuiteInputError({
+              reason: memoryFullReason("Suite", SUITE_MEMORY_MAX_ENTRIES, current),
+            });
+          }
           const entry = {
             ...decoded,
             updatedAt: input.updatedAt ?? (yield* nowIso),
@@ -726,16 +765,6 @@ const make = Effect.gen(function* () {
               SET text = excluded.text, kind = excluded.kind, updated_at = excluded.updated_at,
                   updated_by_thread_id = excluded.updated_by_thread_id
           `.pipe(Effect.mapError(storeError("write-memory")));
-          yield* sql`
-            DELETE FROM suite_memories
-            WHERE suite_id = ${input.suiteId}
-              AND key NOT IN (
-                SELECT key FROM suite_memories
-                WHERE suite_id = ${input.suiteId}
-                ORDER BY updated_at DESC, rowid DESC
-                LIMIT ${SUITE_MEMORY_MAX_ENTRIES}
-              )
-          `.pipe(Effect.mapError(storeError("write-memory")));
           const total = yield* countMemories(input.suiteId).pipe(
             Effect.mapError(storeError("write-memory")),
           );
@@ -748,12 +777,21 @@ const make = Effect.gen(function* () {
 
   const forgetMemory: SuiteServiceShape["forgetMemory"] = Effect.fn("SuiteService.forgetMemory")(
     function* (input) {
-      yield* get(input.suiteId).pipe(Effect.asVoid);
+      const suite = yield* get(input.suiteId);
+      const key = input.key.trim().toLowerCase();
       return yield* memoryPermit.withPermits(1)(
         Effect.gen(function* () {
+          const current = yield* readAllMemories(input.suiteId).pipe(
+            Effect.mapError(storeError("forget-memory")),
+          );
+          yield* refuseOverOwnerDecision(
+            suite,
+            current.find((entry) => entry.key === key),
+            input.threadId,
+          );
           const removed = yield* sql<{ readonly key: string }>`
             DELETE FROM suite_memories
-            WHERE suite_id = ${input.suiteId} AND key = ${input.key.trim().toLowerCase()}
+            WHERE suite_id = ${input.suiteId} AND key = ${key}
             RETURNING key
           `.pipe(Effect.mapError(storeError("forget-memory")));
           const total = yield* countMemories(input.suiteId).pipe(

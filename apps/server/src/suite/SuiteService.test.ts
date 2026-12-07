@@ -601,7 +601,7 @@ it.effect("two adds of one thread race to one Suite with a plain refusal", () =>
   );
 });
 
-it.effect("memory is per Suite, forget is scoped, and the cap evicts the oldest", () => {
+it.effect("memory is per Suite, forget is scoped, and a full memory refuses only new keys", () => {
   const harness = makeHarness();
   const suites = makeLayer(harness);
   return suites.run(
@@ -649,19 +649,94 @@ it.effect("memory is per Suite, forget is scoped, and the cap evicts the oldest"
 
       const created = yield* service.create({ title: "Capped" });
       yield* Effect.forEach(
-        Array.from({ length: SUITE_MEMORY_MAX_ENTRIES + 1 }, (_, index) => index),
+        Array.from({ length: SUITE_MEMORY_MAX_ENTRIES }, (_, index) => index),
         (index) =>
-          service.writeMemory({ suiteId: created.id, key: `key-${index}`, text: `fact ${index}` }),
+          service.writeMemory({
+            suiteId: created.id,
+            key: `key-${index}`,
+            text: `fact ${index}`,
+            kind: index === 0 ? "preference" : "fact",
+            updatedAt: `2026-01-01T00:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000Z`,
+          }),
         { discard: true },
       );
+      // Nothing is evicted: a new key is refused, naming the oldest entries that are not preferences.
+      const refused = yield* service
+        .writeMemory({ suiteId: created.id, key: "one-more", text: "Too many." })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "SuiteInputError");
+      assert.equal(
+        refused._tag === "SuiteInputError" ? refused.reason : "",
+        "Suite memory is full (200 entries). Forget an entry or update an existing key instead. Oldest entries that are not preferences: key-1, key-2, key-3, key-4, key-5.",
+      );
+      const updated = yield* service.writeMemory({
+        suiteId: created.id,
+        key: "key-0",
+        text: "An update still fits.",
+      });
+      assert.equal(updated.total, SUITE_MEMORY_MAX_ENTRIES);
       const capped = yield* service.readMemories({ suiteId: created.id });
       assert.lengthOf(capped, SUITE_MEMORY_MAX_ENTRIES);
-      assert.isUndefined(capped.find((entry) => entry.key === "key-0"));
-      assert.isDefined(capped.find((entry) => entry.key === `key-${SUITE_MEMORY_MAX_ENTRIES}`));
+      assert.isDefined(capped.find((entry) => entry.key === "key-1"));
 
       const forgotten = yield* service.forgetMemory({ suiteId: created.id, key: "KEY-1" });
       assert.isTrue(forgotten.removed);
       assert.equal(forgotten.total, SUITE_MEMORY_MAX_ENTRIES - 1);
+    }),
+  );
+});
+
+it.effect("a member thread proposes instead of replacing the Suite agent's preference", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      const member = ThreadId.make("thread:member");
+      yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "merge-policy",
+        text: "Never merge on Fridays.",
+        kind: "preference",
+        threadId: alpha.coordinatorThreadId,
+      });
+
+      const overwrite = yield* service
+        .writeMemory({
+          suiteId: alpha.id,
+          key: "merge-policy",
+          text: "Merge any day.",
+          threadId: member,
+        })
+        .pipe(Effect.flip);
+      assert.equal(
+        overwrite._tag === "SuiteInputError" ? overwrite.reason : overwrite._tag,
+        '"merge-policy" is an owner decision. Do not replace it; propose a change under a new key, such as merge-policy-proposal.',
+      );
+      const forget = yield* service
+        .forgetMemory({ suiteId: alpha.id, key: "merge-policy", threadId: member })
+        .pipe(Effect.flip);
+      assert.equal(forget._tag, "SuiteInputError");
+      const kept = yield* service.readMemories({ suiteId: alpha.id, query: "merge-policy" });
+      assert.equal(kept[0]?.text, "Never merge on Fridays.");
+
+      // A proposal under its own key is fine, and the agent and the user keep full control.
+      yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "merge-policy-proposal",
+        text: "Allow Friday merges for docs.",
+        threadId: member,
+      });
+      yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "merge-policy",
+        text: "Docs may merge on Fridays.",
+        kind: "preference",
+        threadId: alpha.coordinatorThreadId,
+      });
+      assert.isTrue(
+        (yield* service.forgetMemory({ suiteId: alpha.id, key: "merge-policy" })).removed,
+      );
     }),
   );
 });

@@ -75,19 +75,46 @@ it.effect("forgets an entry and reports whether it removed one", () =>
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("drops the least recently updated entries at the cap", () =>
+it.effect("keeps a full memory from an older version and refuses only a new key", () =>
   Effect.gen(function* () {
-    const memory = yield* MaestroMemory.MaestroMemory;
-    for (let index = 0; index <= MaestroMemory.MAESTRO_MEMORY_MAX_ENTRIES; index += 1) {
-      yield* memory.write({ key: `fact-${index}`, text: `Fact ${index}.` });
-    }
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = yield* memoryFile;
+    yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+    // An older build could leave more than the limit behind; every entry must survive the upgrade.
+    const seeded = Array.from({ length: 205 }, (_, index) => ({
+      key: `fact-${index}`,
+      text: `Fact ${index}.`,
+      kind: index < 2 ? "preference" : "fact",
+      updatedAt: `2026-01-01T${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00.000Z`,
+    }));
+    yield* fileSystem.writeFileString(file, JSON.stringify(seeded));
 
-    const entries = yield* memory.read();
-    expect(entries).toHaveLength(MaestroMemory.MAESTRO_MEMORY_MAX_ENTRIES);
-    expect(entries.some((entry) => entry.key === "fact-0")).toBe(false);
-    expect(
-      entries.some((entry) => entry.key === `fact-${MaestroMemory.MAESTRO_MEMORY_MAX_ENTRIES}`),
-    ).toBe(true);
+    const memory = yield* MaestroMemory.MaestroMemory;
+    const refused = yield* memory
+      .write({ key: "brand-new", text: "One too many." })
+      .pipe(Effect.flip);
+    assert.equal(refused._tag, "MaestroMemoryInputError");
+    assert.equal(
+      refused.message,
+      "Maestro memory is full (200 entries). Forget an entry or update an existing key instead. Oldest entries that are not preferences: fact-2, fact-3, fact-4, fact-5, fact-6.",
+    );
+
+    const updated = yield* memory.write({
+      key: "fact-0",
+      text: "Still allowed.",
+      kind: "preference",
+    });
+    assert.equal(updated.total, 205);
+    expect(yield* memory.read()).toHaveLength(205);
+
+    yield* memory.forget({ key: "fact-10" });
+    yield* memory.forget({ key: "fact-11" });
+    yield* memory.forget({ key: "fact-12" });
+    yield* memory.forget({ key: "fact-13" });
+    yield* memory.forget({ key: "fact-14" });
+    yield* memory.forget({ key: "fact-15" });
+    assert.equal((yield* memory.write({ key: "brand-new", text: "Room now." })).total, 200);
   }).pipe(Effect.provide(layer)),
 );
 

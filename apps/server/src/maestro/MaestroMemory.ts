@@ -18,6 +18,7 @@ import {
 } from "@kcode/contracts";
 import { writeFileStringAtomically } from "@kcode/shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
+import { memoryFullReason } from "./memoryLimit.ts";
 
 export { MaestroMemoryEntry, MaestroMemoryKind };
 
@@ -36,10 +37,12 @@ const decodeMemoryWrite = Schema.decodeUnknownEffect(MemoryWrite);
 
 export class MaestroMemoryInputError extends Schema.TaggedError<MaestroMemoryInputError>()(
   "MaestroMemoryInputError",
-  {},
+  { reason: Schema.optional(Schema.String) },
 ) {
   override get message(): string {
-    return "Maestro memory needs a key of 1-64 characters and text of 1-600 characters.";
+    return (
+      this.reason ?? "Maestro memory needs a key of 1-64 characters and text of 1-600 characters."
+    );
   }
 }
 
@@ -155,6 +158,13 @@ const make = Effect.gen(function* () {
       return yield* writePermit.withPermits(1)(
         Effect.gen(function* () {
           const existing = yield* load("write");
+          // Nothing is evicted: a new key waits until the user or Maestro forgets one.
+          const isNewKey = !existing.some((candidate) => candidate.key === decoded.key);
+          if (isNewKey && existing.length >= MAESTRO_MEMORY_MAX_ENTRIES) {
+            return yield* new MaestroMemoryInputError({
+              reason: memoryFullReason("Maestro", MAESTRO_MEMORY_MAX_ENTRIES, existing),
+            });
+          }
           const now = yield* DateTime.now;
           const entry = {
             ...decoded,
@@ -163,7 +173,7 @@ const make = Effect.gen(function* () {
           const next = newestFirst([
             entry,
             ...existing.filter((candidate) => candidate.key !== decoded.key),
-          ]).slice(0, MAESTRO_MEMORY_MAX_ENTRIES);
+          ]);
           yield* save(next);
           return { entry, total: next.length } as const;
         }),

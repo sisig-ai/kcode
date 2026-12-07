@@ -71,7 +71,9 @@ export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(functi
               .writeMemory({ suiteId: suite.id, ...input, threadId })
               .pipe(Effect.mapError(suiteFailure)),
           forget: (key) =>
-            suites.forgetMemory({ suiteId: suite.id, key }).pipe(Effect.mapError(suiteFailure)),
+            suites
+              .forgetMemory({ suiteId: suite.id, key, threadId })
+              .pipe(Effect.mapError(suiteFailure)),
         } satisfies SuiteMemoryStore,
       };
     }

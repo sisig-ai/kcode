@@ -61,6 +61,8 @@ type MemorySharing = "unknown" | "yes" | "no";
 
 interface PeerState {
   sharesMemory: MemorySharing;
+  /** Whether that machine's build reads a refused memory acknowledgement. */
+  readsRefusals: boolean;
 }
 
 type Push = {
@@ -353,12 +355,15 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Stores what a member thread there changed in the Suite's memory, and acknowledges every change
-   * so that machine stops offering it. The last write by write time wins, so an older write loses.
+   * Stores what a member thread there changed in the Suite's memory. A change stored, or one that
+   * lost to a newer write, is acknowledged. A refused one is acknowledged with its reason, so that
+   * machine stops offering it and takes home's entry back. A store failure is not acknowledged, so
+   * that machine offers the change again on a later call.
    */
   const applyMemoryChanged = Effect.fnUntraced(function* (
     suiteId: SuiteId,
     changed: ReadonlyArray<SuiteMirror.SuiteSyncMemoryChanged>,
+    readsRefusals: boolean,
   ) {
     const acks: Array<SuiteMirror.SuiteSyncMemoryAck> = [];
     if (changed.length === 0) return acks;
@@ -366,39 +371,53 @@ const make = Effect.gen(function* () {
     const here = new Map(current.map((entry) => [entry.key, entry]));
     for (const change of changed) {
       const existing = here.get(change.key);
-      if (change.deleted) {
-        if (existing !== undefined && existing.updatedAt <= change.updatedAt) {
-          yield* suites.forgetMemory({ suiteId, key: change.key }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("forgetting a Suite memory from a linked environment failed", {
+      const threadId =
+        change.updatedByThreadId === null ? {} : { threadId: change.updatedByThreadId };
+      const apply = change.deleted
+        ? existing !== undefined && existing.updatedAt <= change.updatedAt
+          ? suites.forgetMemory({ suiteId, key: change.key, ...threadId }).pipe(Effect.asVoid)
+          : Effect.void
+        : existing === undefined || existing.updatedAt < change.updatedAt
+          ? suites
+              .writeMemory({
                 suiteId,
                 key: change.key,
-                cause,
-              }),
-            ),
-          );
-        }
-      } else if (existing === undefined || existing.updatedAt < change.updatedAt) {
-        yield* suites
-          .writeMemory({
+                text: change.text,
+                kind: change.kind,
+                ...threadId,
+                updatedAt: change.updatedAt,
+              })
+              .pipe(Effect.asVoid)
+          : Effect.void;
+      const outcome = yield* apply.pipe(
+        Effect.as({ _tag: "accepted" } as const),
+        Effect.catchTags({
+          SuiteInputError: (error) =>
+            Effect.succeed({ _tag: "refused", reason: error.reason } as const),
+          SuiteNotFoundError: () =>
+            Effect.succeed({ _tag: "refused", reason: "That Suite no longer exists." } as const),
+        }),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("storing a Suite memory from a linked environment failed", {
             suiteId,
             key: change.key,
-            text: change.text,
-            kind: change.kind,
-            ...(change.updatedByThreadId === null ? {} : { threadId: change.updatedByThreadId }),
-            updatedAt: change.updatedAt,
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("storing a Suite memory from a linked environment failed", {
-                suiteId,
-                key: change.key,
-                cause,
-              }),
-            ),
-          );
+            cause,
+          }).pipe(Effect.as({ _tag: "retry" } as const)),
+        ),
+      );
+      if (outcome._tag === "retry") continue;
+      if (outcome._tag === "refused") {
+        yield* Effect.logInfo("refused a Suite memory change from a linked environment", {
+          suiteId,
+          key: change.key,
+          reason: outcome.reason,
+        });
       }
-      acks.push({ key: change.key, localSeq: change.localSeq });
+      acks.push({
+        key: change.key,
+        localSeq: change.localSeq,
+        ...(outcome._tag === "refused" && readsRefusals ? { refused: outcome.reason } : {}),
+      });
     }
     return acks;
   });
@@ -476,13 +495,14 @@ const make = Effect.gen(function* () {
     if (shares === "unknown") {
       peer.sharesMemory = result.memoryStamp === undefined ? "no" : "yes";
     }
+    peer.readsRefusals = result.memoryRefusals === true;
     const appliesMemory = peer.sharesMemory === "yes";
     // A peer that just said it shares memory must be offered the goal and stamp at once, not on a
     // hold that would only end after a change it has never been able to report.
     const probed = shares === "unknown" && appliesMemory;
     const applied = yield* applyChanged(suite.id, result.changed);
     const memoryAcks = appliesMemory
-      ? yield* applyMemoryChanged(suite.id, result.memoryChanged ?? [])
+      ? yield* applyMemoryChanged(suite.id, result.memoryChanged ?? [], peer.readsRefusals)
       : [];
     const contents = yield* contentsFor(suite.id, [...result.need, ...applied.push]);
     // An older linked machine is never answered with a stamp, so it is never sent the memory.
@@ -582,7 +602,7 @@ const make = Effect.gen(function* () {
     // An iteration that ends where the last one did is not retried at once: it would spin.
     let previous: string | null = null;
     // Which build that machine runs, kept for the life of this pair and asked again after a failure.
-    const peer: PeerState = { sharesMemory: "unknown" };
+    const peer: PeerState = { sharesMemory: "unknown", readsRefusals: false };
     while (true) {
       const step = yield* syncPair(suiteId, target, signals, peer).pipe(Effect.result);
       if (step._tag === "Failure") {

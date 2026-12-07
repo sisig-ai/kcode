@@ -200,7 +200,12 @@ it.effect("pushed contents land here, and a local write comes back dirty", () =>
           acks: [{ name: "plan.md", revision: 5, localSeq: changed.localSeq }],
         }),
       );
-      assert.deepStrictEqual(acknowledged, { need: [], changed: [], memoryStamp: null });
+      assert.deepStrictEqual(acknowledged, {
+        need: [],
+        changed: [],
+        memoryStamp: null,
+        memoryRefusals: true,
+      });
       const kept = yield* mirror.read({ home, name: "plan.md" });
       assert.strictEqual(kept.revision, 5);
       assert.strictEqual(kept.content, "# Plan\n\n1. Ship");
@@ -242,6 +247,7 @@ it.effect("an acknowledgement of an earlier edit leaves a later edit here, to be
         need: [],
         changed: [],
         memoryStamp: null,
+        memoryRefusals: true,
       });
     }),
   ),
@@ -351,6 +357,7 @@ it.effect("a local delete is a tombstone until the home side acknowledges it", (
         need: [],
         changed: [],
         memoryStamp: null,
+        memoryRefusals: true,
       });
     }),
   ),
@@ -426,6 +433,7 @@ it.effect("a held sync call answers empty once the time passes", () =>
         need: [],
         changed: [],
         memoryStamp: null,
+        memoryRefusals: true,
       });
     }),
   ),
@@ -467,6 +475,7 @@ it.effect("a stale mirror row of another environment is never touched", () =>
           need: [],
           changed: [],
           memoryStamp: null,
+          memoryRefusals: true,
         },
       );
       assert.deepStrictEqual(
@@ -800,6 +809,7 @@ it.effect("a dirty memory row never ends the hold of an older Suite's machine", 
         need: [],
         changed: [],
         memoryStamp: "stamp:one",
+        memoryRefusals: true,
       });
     }),
   ),
