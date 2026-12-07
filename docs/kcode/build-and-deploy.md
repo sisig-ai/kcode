@@ -29,7 +29,7 @@ A local build uses `productName` from `apps/desktop/package.json`, so it is name
 
 Install locally:
 
-`reinstall-mac-app.sh` does all of it: quits the app, mounts the DMG, replaces
+`reinstall-mac-app.sh` (local-only, not tracked in git) does all of it: quits the app, mounts the DMG, replaces
 the installed copy, strips quarantine, ad-hoc signs, and relaunches.
 
 It also updates the remote Linux server to the local git HEAD by default: it
