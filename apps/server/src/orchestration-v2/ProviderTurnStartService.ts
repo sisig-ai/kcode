@@ -59,11 +59,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
-import {
-  coordinatorMemoryBrief,
-  isNewProviderSession,
-  previousStartedRun,
-} from "./coordinatorMemoryBrief.ts";
+import { coordinatorMemoryBrief, previousStartedRun } from "./coordinatorMemoryBrief.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -400,6 +396,18 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2,
   ProviderTurnStartServiceV2Shape
 >()("kcode/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
+
+/** Whether the native session the turn starts in already holds one of this thread's turns. */
+const nativeSessionHasTurns = (context: {
+  readonly nativeInputRunIds: ReadonlySet<unknown>;
+  readonly legacyInputRunIds: ReadonlySet<unknown>;
+  readonly sameNativeThread: boolean;
+  readonly acceptedAttempts: ReadonlyArray<{ readonly nativeThreadId?: unknown }>;
+}): boolean =>
+  context.nativeInputRunIds.size > 0 ||
+  (context.legacyInputRunIds.size > 0 &&
+    context.sameNativeThread &&
+    !context.acceptedAttempts.some((source) => source.nativeThreadId !== undefined));
 
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
@@ -1452,32 +1460,6 @@ export const layer: Layer.Layer<
       ]
         .filter((part) => part !== "")
         .join("\n\n");
-      const memoryBrief =
-        slashCommand || !isCoordinatorProjectId(projection.thread.projectId)
-          ? ""
-          : yield* Effect.gen(function* () {
-              const newProviderSession = isNewProviderSession(run, projection.providerTurns);
-              const previousRun = previousStartedRun(run, projection.runs);
-              const previousRunCompacted =
-                !newProviderSession &&
-                previousRun !== undefined &&
-                (compactionMessageIds().has(previousRun.userMessageId) ||
-                  (yield* projectionStore.getTurnStartHistory(projection.thread.id, [
-                    previousRun.id,
-                  ])).some((item) => item.type === "compaction"));
-              if (!newProviderSession && !previousRunCompacted) return "";
-              return yield* coordinatorMemoryBrief({
-                projectId: projection.thread.projectId,
-                threadId: projection.thread.id,
-              });
-            }).pipe(
-              // A brief that cannot be read only costs the brief, never the turn.
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Failed to load a coordinator's memory brief", { cause }).pipe(
-                  Effect.as(""),
-                ),
-              ),
-            );
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
@@ -2332,17 +2314,37 @@ export const layer: Layer.Layer<
       }
       const now = yield* DateTime.now;
       const handoffContext = resumedHandoffContext ?? handoffContextForThread(loadedProviderThread);
-      const {
-        sameNativeThread,
-        handoffUsage,
-        deliveredItemIds,
-        acceptedAttempts,
-        nativeInputRunIds,
-        legacyInputRunIds,
-        budget,
-      } = handoffContext;
+      const { handoffUsage, deliveredItemIds, budget } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const memoryBrief =
+        slashCommand || manualResume || !isCoordinatorProjectId(projection.thread.projectId)
+          ? ""
+          : yield* Effect.gen(function* () {
+              // The native session holds no turn yet: new, replaced after a restart, or fresh.
+              const newNativeSession = !nativeSessionHasTurns(handoffContext);
+              const previousRun = previousStartedRun(run, projection.runs);
+              const previousRunCompacted =
+                !newNativeSession &&
+                previousRun !== undefined &&
+                (compactionMessageIds().has(previousRun.userMessageId) ||
+                  (yield* projectionStore.getTurnStartHistory(projection.thread.id, [
+                    previousRun.id,
+                  ])).some((item) => item.type === "compaction"));
+              if (!newNativeSession && !previousRunCompacted) return "";
+              return yield* coordinatorMemoryBrief({
+                projectId: projection.thread.projectId,
+                threadId: projection.thread.id,
+              });
+            }).pipe(
+              // A brief that cannot be read only costs the brief, never the turn.
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to load a coordinator's memory brief", { cause }).pipe(
+                  Effect.as(""),
+                ),
+              ),
+            );
       const carriesPendingContext =
+        memoryBrief !== "" ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
@@ -2836,11 +2838,7 @@ export const layer: Layer.Layer<
               .map((turn) => turn.ordinal),
           ) + 1,
         resume: manualResume && unsentResumeMessage === undefined,
-        nativeThreadHasTurns:
-          nativeInputRunIds.size > 0 ||
-          (legacyInputRunIds.size > 0 &&
-            sameNativeThread &&
-            !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
+        nativeThreadHasTurns: nativeSessionHasTurns(handoffContext),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,

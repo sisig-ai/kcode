@@ -2,7 +2,6 @@ import { assert, it } from "@effect/vitest";
 import {
   MAESTRO_PROJECT_ID,
   type OrchestrationV2Run,
-  ProviderThreadId,
   SuiteId,
   SUITES_PROJECT_ID,
   ThreadId,
@@ -13,26 +12,9 @@ import * as Option from "effect/Option";
 
 import { MaestroMemory } from "../maestro/MaestroMemory.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
-import {
-  coordinatorMemoryBrief,
-  isNewProviderSession,
-  previousStartedRun,
-} from "./coordinatorMemoryBrief.ts";
+import { coordinatorMemoryBrief, previousStartedRun } from "./coordinatorMemoryBrief.ts";
 
-const session = ProviderThreadId.make("provider-thread:one");
-const replaced = ProviderThreadId.make("provider-thread:two");
 const agent = ThreadId.make("thread:suite-agent");
-
-it("a provider thread with no finished turn is a new session", () => {
-  const turns = [{ providerThreadId: session, status: "completed" as const }];
-  assert.isFalse(isNewProviderSession({ providerThreadId: session }, turns));
-  assert.isTrue(isNewProviderSession({ providerThreadId: replaced }, turns));
-  assert.isTrue(
-    isNewProviderSession({ providerThreadId: session }, [
-      { providerThreadId: session, status: "failed" },
-    ]),
-  );
-});
 
 it("the previous run is the last one before this that reached its provider", () => {
   const runs = [

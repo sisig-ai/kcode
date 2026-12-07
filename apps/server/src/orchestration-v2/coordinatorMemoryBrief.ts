@@ -5,7 +5,6 @@
  */
 import {
   MAESTRO_PROJECT_ID,
-  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   SUITES_PROJECT_ID,
   type ThreadId,
@@ -16,15 +15,6 @@ import * as Option from "effect/Option";
 import { MaestroMemory } from "../maestro/MaestroMemory.ts";
 import { buildMemoryBrief, renderMemoryBriefText } from "../mcp/toolkits/memoryBrief.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
-
-/** No finished turn on the run's provider thread: a new or replaced session, or a fresh-session run. */
-export const isNewProviderSession = (
-  run: Pick<OrchestrationV2Run, "providerThreadId">,
-  providerTurns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "status">>,
-): boolean =>
-  !providerTurns.some(
-    (turn) => turn.providerThreadId === run.providerThreadId && turn.status === "completed",
-  );
 
 /** The run before this one that reached its provider, whose items show whether it compacted. */
 export const previousStartedRun = <Run extends Pick<OrchestrationV2Run, "ordinal" | "startedAt">>(
