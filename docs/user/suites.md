@@ -41,15 +41,16 @@ KCode's server checks every Suite on a timer and wakes the Suite agent only when
 - **Daily limit:** 12 background turns per Suite in any day, adjustable up to 48.
 - **Quiet hours:** background turns do not start inside them. Anything that came due waits and goes out in one wake when they end.
 - **Pause:** stops background turns until you resume. You can also turn autonomy off for that Suite entirely.
+- **Stop:** while a background turn runs, the Suite header shows a small spinner with **Stop**. Stop ends only that turn; later ones still run unless you pause.
 - **Background model:** a separate, usually cheaper model for background turns, from the same provider as the Suite chat. The chat goes back to its own model after each background turn. Left unset, or set to another provider, background turns use the Suite chat's model.
 
 Autonomy is on by default, and Suites you made before this feature get it the same way on upgrade; pause it or turn it off to stop it.
 
-A background turn ends with a record instead of a conversation: what the Suite checked, and whether it found nothing, handled something, or needs you. The check is folded into the Suite chat with that record on its activity line, so you can read it later without it crowding the conversation.
+A background turn ends with a record instead of a conversation: what the Suite checked, and whether it found nothing, handled something, or needs you. The whole check (its prompt, tools and reply) folds into one **Background check** line in the Suite chat, with that record on it, so you can open it later without it crowding the conversation. A check that needs you or failed is highlighted and keeps its reply in view.
 
 ### Needs you
 
-**Needs you** lists the decisions waiting on you, one item per decision: an approval, a thread's question, a thread stuck on you, a failed run, or a background turn that wants a decision. An item leaves when its decision resolves; the ones that only ask you to decide can be dismissed. Approvals notify you at once, even in quiet hours. Failures notify you outside quiet hours. Everything else waits quietly in the list.
+**Needs you** lists the decisions waiting on you, one item per decision: an approval, a thread's question, a thread stuck on you, a failed run, or a background turn that wants a decision. An item leaves when its decision resolves; the ones that only ask you to decide can be dismissed. Approvals notify you at once, even in quiet hours. Failures notify you outside quiet hours, on your phone too. Everything else waits quietly in the list.
 
 ### What a Suite may decide alone
 
