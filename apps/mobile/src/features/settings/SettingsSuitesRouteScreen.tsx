@@ -90,6 +90,7 @@ export function SettingsSuitesRouteScreen() {
                 setting="suiteModelSelection"
                 selection={suiteModel}
                 value={valueFor(suiteModel, mixed("suiteModelSelection"))}
+                defaultDescription={gt`Use the Suite default`}
               />
               <SettingsModelSelectionRow
                 icon="square.on.square"
@@ -100,6 +101,7 @@ export function SettingsSuitesRouteScreen() {
                 setting="suiteLaunchModelSelection"
                 selection={launchModel}
                 value={valueFor(launchModel, mixed("suiteLaunchModelSelection"))}
+                defaultDescription={gt`Use the Suite default`}
               />
             </>
           )}

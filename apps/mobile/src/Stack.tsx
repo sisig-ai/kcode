@@ -159,6 +159,7 @@ import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRoute
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
 import { SettingsSuitesRouteScreen } from "./features/settings/SettingsSuitesRouteScreen";
+import { SettingsMaestroRouteScreen } from "./features/settings/SettingsMaestroRouteScreen";
 import { SettingsModelPickerRouteScreen } from "./features/settings/SettingsModelSelectionRow";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
@@ -195,6 +196,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsSuites: msg("Suites"),
+  SettingsMaestro: msg("Maestro"),
   SettingsModelPicker: msg("Model"),
   Suite: msg("Suite"),
   SuiteThreads: msg("Threads"),
@@ -312,6 +314,11 @@ const SETTINGS_SCREENS = {
   SettingsSuites: createNativeStackScreen({
     screen: SettingsSuitesRouteScreen,
     linking: "settings/suites",
+    options: settingsPage(),
+  }),
+  SettingsMaestro: createNativeStackScreen({
+    screen: SettingsMaestroRouteScreen,
+    linking: "settings/maestro",
     options: settingsPage(),
   }),
   SettingsModelPicker: createNativeStackScreen({

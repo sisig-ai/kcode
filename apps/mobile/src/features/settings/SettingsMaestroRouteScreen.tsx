@@ -1,0 +1,342 @@
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  MAESTRO_INSTRUCTIONS_MAX_LENGTH,
+  type MaestroMemoryEntry,
+  type MaestroMemoryKind,
+} from "@kcode/contracts";
+import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
+import { msg, useGT, useMessages } from "gt-react-native";
+import { useEffect, useState } from "react";
+import { Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import * as Dialog from "../../components/ui/Dialog";
+import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { relativeTime } from "../../lib/time";
+import { useEnvironmentServerConfig } from "../../state/entities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsSection } from "./components/SettingsSection";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { resolveMobileSettingsTargets } from "./settings-scoped-server";
+import {
+  SettingsModelSelectionRow,
+  settingsModelSelectionLabel,
+} from "./SettingsModelSelectionRow";
+import { useSettingsWriter } from "./useSettingsWriter";
+
+const MEMORY_KIND_LABELS = {
+  preference: msg("Preference"),
+  project: msg("Project"),
+  thread: msg("Thread"),
+  fact: msg("Fact"),
+} satisfies Record<MaestroMemoryKind, string>;
+
+type MemoriesState =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | { readonly status: "ready"; readonly entries: ReadonlyArray<MaestroMemoryEntry> };
+
+export function SettingsMaestroRouteScreen() {
+  const gt = useGT();
+  const m = useMessages();
+  const insets = useSafeAreaInsets();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const projectSelected = selectedProjectKey !== null;
+  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  const targets = resolveMobileSettingsTargets(
+    selectedTargets,
+    projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
+  );
+  const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const reference = targets[0] ?? null;
+  const referenceEnvironmentId = reference?.environment.environmentId ?? null;
+  const config = useEnvironmentServerConfig(referenceEnvironmentId);
+  const canWrite =
+    !projectSelected &&
+    targets.length > 0 &&
+    targets.every((target) => writableEnvironments.has(target.environment.environmentId));
+  const targetEnvironmentIds = targets.map((target) => target.environment.environmentId);
+  const maestroModel = reference?.settings.maestroModelSelection ?? null;
+  const launchModel = reference?.settings.maestroLaunchModelSelection ?? null;
+  const instructions = reference?.settings.maestroInstructions ?? "";
+  const mixed = (key: "maestroModelSelection" | "maestroLaunchModelSelection") =>
+    reference !== null &&
+    targets.some((target) => target.settings[key] !== reference.settings[key]);
+  const mixedInstructions =
+    reference !== null &&
+    targets.some(
+      (target) => target.settings.maestroInstructions !== reference.settings.maestroInstructions,
+    );
+  const modelValue = (selection: typeof maestroModel, isMixed: boolean) =>
+    isMixed
+      ? gt({ context: "values differ across environments" })`Mixed`
+      : settingsModelSelectionLabel(config, selection, m);
+
+  const writeSettings = useSettingsWriter();
+  const saveInstructions = (value: string) =>
+    writeSettings(
+      targets,
+      targets.map((target) => ({
+        environmentId: target.environment.environmentId,
+        patch: { maestroInstructions: value },
+      })),
+    );
+
+  const memoriesEnvironmentId = targets.length === 1 ? targets[0]!.environment.environmentId : null;
+  const canForgetMemory = useEnvironmentScope(memoriesEnvironmentId, AuthOrchestrationOperateScope);
+  const listMemories = useAtomCommand(orchestrationEnvironment.listMaestroMemories, {
+    reportFailure: false,
+  });
+  const forgetMemory = useAtomCommand(orchestrationEnvironment.forgetMaestroMemory, {
+    reportFailure: false,
+  });
+  const [memories, setMemories] = useState<MemoriesState>({ status: "loading" });
+  const [memoriesScope, setMemoriesScope] = useState(memoriesEnvironmentId);
+  const [memoriesReload, setMemoriesReload] = useState(0);
+  if (memoriesScope !== memoriesEnvironmentId) {
+    setMemoriesScope(memoriesEnvironmentId);
+    setMemories({ status: "loading" });
+  }
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the selected environment's memories from the server
+  useEffect(() => {
+    if (memoriesEnvironmentId === null) return;
+    let cancelled = false;
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reloads only when the environment or the reload counter changes
+    void listMemories({ environmentId: memoriesEnvironmentId, input: {} }).then((result) => {
+      if (cancelled) return;
+      setMemories(
+        result._tag === "Success"
+          ? { status: "ready", entries: result.value.entries }
+          : { status: "error" },
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [memoriesEnvironmentId, memoriesReload]);
+
+  const forget = async (entry: MaestroMemoryEntry) => {
+    if (memoriesEnvironmentId === null) return;
+    const result = await forgetMemory({
+      environmentId: memoriesEnvironmentId,
+      input: { key: entry.key },
+    });
+    if (result._tag === "Success") {
+      setMemoriesReload((count) => count + 1);
+      return;
+    }
+    Dialog.alert(gt`Couldn't forget that memory.`, String(squashAtomCommandFailure(result)));
+  };
+
+  const confirmForget = (entry: MaestroMemoryEntry) => {
+    Dialog.confirm({
+      title: gt`Forget this memory?`,
+      message: gt`Maestro will no longer remember “${{ key: entry.key }}”.`,
+      confirmText: gt`Forget`,
+      destructive: true,
+      onConfirm: () => void forget(entry),
+    });
+  };
+
+  if (targets.length === 0) {
+    return (
+      <SettingsScreen title={gt`Maestro`} menus={[environmentMenu]}>
+        <Text className="px-5 pt-4 text-base text-foreground-muted">
+          {projectSelected
+            ? gt`Select an environment to change Maestro settings.`
+            : gt`Use the filter above to select a connected environment.`}
+        </Text>
+      </SettingsScreen>
+    );
+  }
+
+  return (
+    <SettingsScreen title={gt`Maestro`} menus={[environmentMenu]}>
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        className="flex-1"
+        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+      >
+        <SettingsSection
+          title={gt`Model`}
+          footer={
+            projectSelected
+              ? gt`Maestro settings belong to the whole environment. Clear the project filter to change them.`
+              : gt`A model named when a thread is launched still wins.`
+          }
+        >
+          {reference === null ? null : (
+            <>
+              <SettingsModelSelectionRow
+                icon="text.bubble"
+                label={gt`Maestro model`}
+                disabled={!canWrite}
+                environmentId={reference.environment.environmentId}
+                environmentIds={targetEnvironmentIds}
+                setting="maestroModelSelection"
+                selection={maestroModel}
+                value={modelValue(maestroModel, mixed("maestroModelSelection"))}
+                defaultDescription={gt`Use the default model`}
+              />
+              <SettingsModelSelectionRow
+                icon="square.on.square"
+                label={gt`Model for threads Maestro launches`}
+                disabled={!canWrite}
+                environmentId={reference.environment.environmentId}
+                environmentIds={targetEnvironmentIds}
+                setting="maestroLaunchModelSelection"
+                selection={launchModel}
+                value={modelValue(launchModel, mixed("maestroLaunchModelSelection"))}
+                defaultDescription={gt`Same as Maestro`}
+              />
+            </>
+          )}
+        </SettingsSection>
+        <SettingsSection title={gt`Instructions`}>
+          <MaestroInstructionsField
+            key={`${mixedInstructions}:${instructions}`}
+            value={instructions}
+            mixed={mixedInstructions}
+            disabled={!canWrite}
+            onSave={(value) => void saveInstructions(value)}
+          />
+        </SettingsSection>
+        <SettingsSection title={gt`Memories`}>
+          {memoriesEnvironmentId === null ? (
+            <SectionNotice
+              title={gt`One environment at a time`}
+              detail={gt`Select one environment to see its memories.`}
+            />
+          ) : memories.status === "loading" ? (
+            <SectionNotice title={gt`Loading`} detail={gt`Loading memories…`} />
+          ) : memories.status === "error" ? (
+            <SectionNotice
+              title={gt`Could not load`}
+              detail={gt`I couldn't load Maestro's memories.`}
+            />
+          ) : memories.entries.length === 0 ? (
+            <SectionNotice
+              title={gt`No memories yet`}
+              detail={gt`Maestro has no memories yet. It saves what it learns about your work as you chat.`}
+            />
+          ) : (
+            memories.entries.map((entry, index) => (
+              <MemoryRow
+                key={entry.key}
+                entry={entry}
+                separated={index > 0}
+                disabled={!canForgetMemory}
+                onForget={() => confirmForget(entry)}
+              />
+            ))
+          )}
+        </SettingsSection>
+      </ScrollView>
+    </SettingsScreen>
+  );
+}
+
+function MaestroInstructionsField(props: {
+  readonly value: string;
+  readonly mixed: boolean;
+  readonly disabled: boolean;
+  readonly onSave: (value: string) => void;
+}) {
+  const gt = useGT();
+  const [text, setText] = useState(props.mixed ? "" : props.value);
+  const [edited, setEdited] = useState(false);
+  const save = () => {
+    const value = text.trim();
+    if (edited && (props.mixed || value !== props.value)) props.onSave(value);
+  };
+  return (
+    <View className="gap-2 px-4 py-3">
+      <Text className="text-sm leading-normal text-foreground-muted">
+        {gt`Added to every Maestro chat, like an AGENTS.md file. Leave empty to add nothing.`}
+      </Text>
+      <AppTextInput
+        accessibilityLabel={gt`Maestro instructions`}
+        value={text}
+        onChangeText={(next) => {
+          setText(next);
+          setEdited(true);
+        }}
+        onEndEditing={save}
+        editable={!props.disabled}
+        multiline
+        maxLength={MAESTRO_INSTRUCTIONS_MAX_LENGTH}
+        placeholder={
+          props.mixed
+            ? gt`Mixed. Enter instructions for all selected environments.`
+            : gt`Always launch threads in a worktree. Keep replies short.`
+        }
+        className="min-h-24 rounded-xl px-3 py-2 text-base text-foreground"
+      />
+      <Text textRole="caption" className="self-end text-foreground-muted">
+        {gt`${{ count: text.length }} of ${{ max: MAESTRO_INSTRUCTIONS_MAX_LENGTH }} characters`}
+      </Text>
+    </View>
+  );
+}
+
+function SectionNotice(props: { readonly title: string; readonly detail: string }) {
+  return (
+    <View className="gap-0.5 px-4 py-3">
+      <Text className="text-base text-foreground">{props.title}</Text>
+      <Text className="text-sm leading-normal text-foreground-muted">{props.detail}</Text>
+    </View>
+  );
+}
+
+function MemoryRow(props: {
+  readonly entry: MaestroMemoryEntry;
+  readonly separated: boolean;
+  readonly disabled: boolean;
+  readonly onForget: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <View>
+      {props.separated ? <View className="ml-4 h-px bg-border-subtle" /> : null}
+      <View className="flex-row items-start gap-3 px-4 py-3">
+        <View className="min-w-0 flex-1 gap-1">
+          <View className="flex-row items-center gap-2">
+            <Text className="shrink font-kcode-medium text-base text-foreground" numberOfLines={1}>
+              {props.entry.key}
+            </Text>
+            <Text textRole="caption" className="shrink-0 text-foreground-muted">
+              {m(MEMORY_KIND_LABELS[props.entry.kind])}
+            </Text>
+          </View>
+          <Text className="text-sm leading-normal text-foreground-muted">{props.entry.text}</Text>
+          <Text textRole="caption" className="text-foreground-muted">
+            {relativeTime(props.entry.updatedAt, undefined, m)}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Forget ${{ key: props.entry.key }}`}
+          disabled={props.disabled}
+          hitSlop={8}
+          onPress={props.onForget}
+          className="active:opacity-70 disabled:opacity-40"
+        >
+          <SymbolView name="trash" size={16} tintColorClassName="accent-danger-foreground" />
+        </Pressable>
+      </View>
+    </View>
+  );
+}

@@ -26,6 +26,7 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
+import { MaestroMonogram } from "../../maestro/MaestroMonogram";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
@@ -268,6 +269,13 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
+        {
+          id: "SettingsMaestro",
+          leading: <MaestroMonogram size={20} />,
+          label: gt`Maestro`,
+          target: "SettingsMaestro",
+          disabled: noServerTargets,
+        },
         serverPage("SettingsSuites", "square.grid.2x2", gt`Suites`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
       ],

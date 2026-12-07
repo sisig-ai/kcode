@@ -15,15 +15,26 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 
-export type SettingsModelSelectionKey = "suiteModelSelection" | "suiteLaunchModelSelection";
+export type SettingsModelSelectionKey =
+  | "suiteModelSelection"
+  | "suiteLaunchModelSelection"
+  | "maestroModelSelection"
+  | "maestroLaunchModelSelection";
 
 export function settingsModelSelectionPatch(
   key: SettingsModelSelectionKey,
   value: ModelSelection | null,
 ) {
-  return key === "suiteModelSelection"
-    ? { suiteModelSelection: value }
-    : { suiteLaunchModelSelection: value };
+  switch (key) {
+    case "suiteModelSelection":
+      return { suiteModelSelection: value };
+    case "suiteLaunchModelSelection":
+      return { suiteLaunchModelSelection: value };
+    case "maestroModelSelection":
+      return { maestroModelSelection: value };
+    case "maestroLaunchModelSelection":
+      return { maestroLaunchModelSelection: value };
+  }
 }
 
 export function settingsModelSelectionLabel(
@@ -47,6 +58,7 @@ export function SettingsModelSelectionRow(props: {
   readonly setting: SettingsModelSelectionKey;
   readonly selection: ModelSelection | null;
   readonly value: string;
+  readonly defaultDescription?: string;
 }) {
   const navigation = useNavigation();
   return (
@@ -62,6 +74,7 @@ export function SettingsModelSelectionRow(props: {
           setting: props.setting,
           selection: props.selection,
           title: props.label,
+          defaultDescription: props.defaultDescription,
         })
       }
     />
@@ -76,6 +89,7 @@ export function SettingsModelPickerRouteScreen({
   readonly setting: SettingsModelSelectionKey;
   readonly selection: ModelSelection | null;
   readonly title: string;
+  readonly defaultDescription?: string;
 }>) {
   const gt = useGT();
   const m = useMessages();
@@ -84,7 +98,7 @@ export function SettingsModelPickerRouteScreen({
   const config = useEnvironmentServerConfig(environmentId);
   const models = buildModelOptions(config, route.params.selection, undefined, null);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "suite model setting update",
+    label: "model setting update",
     reportFailure: false,
   });
   const current = route.params.selection;
@@ -116,7 +130,9 @@ export function SettingsModelPickerRouteScreen({
     {
       key: "__default__",
       title: m(msg({ context: "default model" })`Default`),
-      subtitle: m(msg`Use the Suite default`),
+      subtitle:
+        route.params.defaultDescription ??
+        m(msg({ context: "default model" })`Use the default model`),
       selection: null,
     },
     ...models.map((model) => ({

@@ -189,6 +189,14 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`suite model`,
     msg({ context: "settings search keyword" })`archived suites`,
   ],
+  SettingsMaestro: [
+    msg({ context: "settings search keyword" })`maestro`,
+    msg({ context: "settings search keyword" })`maestro model`,
+    msg({ context: "settings search keyword" })`memories`,
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`standing instructions`,
+    msg({ context: "settings search keyword" })`forget memory`,
+  ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
