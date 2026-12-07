@@ -41,7 +41,7 @@ KCode's server checks every Suite on a timer and wakes the Suite agent only when
 - **Daily limit:** 12 background turns per Suite in any day, adjustable up to 48.
 - **Quiet hours:** background turns do not start inside them. Anything that came due waits and goes out in one wake when they end.
 - **Pause:** stops background turns until you resume. You can also turn autonomy off for that Suite entirely.
-- **Background model:** a separate, usually cheaper model for background turns. Left unset, they use the Suite chat's model.
+- **Background model:** a separate, usually cheaper model for background turns, from the same provider as the Suite chat. The chat goes back to its own model after each background turn. Left unset, or set to another provider, background turns use the Suite chat's model.
 
 Autonomy is on by default, and Suites you made before this feature get it the same way on upgrade; pause it or turn it off to stop it.
 
