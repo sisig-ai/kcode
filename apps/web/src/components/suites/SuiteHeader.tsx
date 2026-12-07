@@ -6,6 +6,7 @@ import {
   SUITE_INSTRUCTIONS_MAX_LENGTH,
   SUITE_TITLE_MAX_LENGTH,
   type EnvironmentId,
+  type SuiteIcon,
 } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -36,6 +37,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SuiteAutonomyDialog } from "./SuiteAutonomyDialog";
 import { SuiteBackgroundCheckControl } from "./SuiteBackgroundCheckControl";
+import { knownSuiteIcon, SuiteIconGrid, SuiteMark } from "./suiteIcons";
 
 export function SuiteHeader({
   environmentId,
@@ -109,6 +111,7 @@ export function SuiteHeader({
     >
       <div className="flex min-w-24 flex-1 flex-col justify-center">
         <div className="flex min-w-0 items-center gap-2">
+          <SuiteMark suite={suite} />
           <h1 className="min-w-0 truncate font-medium text-sm text-foreground">{suite.title}</h1>
           {archived ? (
             <Badge size="sm" variant="outline">
@@ -262,8 +265,10 @@ function SuiteEditDialog({
   const [title, setTitle] = useState(suite.title);
   const [goal, setGoal] = useState(suite.goal);
   const [instructions, setInstructions] = useState(suite.instructions);
+  const [icon, setIcon] = useState<SuiteIcon | null>(knownSuiteIcon(suite.icon));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const initialIcon = knownSuiteIcon(suite.icon);
   const trimmedTitle = title.trim();
   const canSave = trimmedTitle.length > 0 && !busy;
 
@@ -277,6 +282,7 @@ function SuiteEditDialog({
         title: trimmedTitle,
         goal: goal.trim(),
         instructions: instructions.trim(),
+        ...(icon !== initialIcon ? { icon } : {}),
       },
     });
     setBusy(false);
@@ -308,6 +314,7 @@ function SuiteEditDialog({
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
+          <SuiteIconGrid color={suite.color} value={icon} onChange={setIcon} />
           <label className="flex flex-col gap-1.5">
             <span className="font-medium text-sm text-foreground">
               <T>Goal</T>

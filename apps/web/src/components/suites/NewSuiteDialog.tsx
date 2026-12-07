@@ -7,6 +7,7 @@ import {
   SUITE_GOAL_MAX_LENGTH,
   SUITE_TITLE_MAX_LENGTH,
   type EnvironmentId,
+  type SuiteIcon,
 } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
@@ -29,6 +30,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import { SuiteIconGrid } from "./suiteIcons";
 
 export function NewSuiteDialog({
   open,
@@ -47,6 +49,7 @@ export function NewSuiteDialog({
   const canCreate = useAtomValue(suiteCommands.createSuite.permissionAtom(environmentId));
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
+  const [icon, setIcon] = useState<SuiteIcon | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -59,7 +62,7 @@ export function NewSuiteDialog({
     setError(null);
     const result = await createSuite({
       environmentId,
-      input: { title: trimmedTitle, goal: goal.trim() },
+      input: { title: trimmedTitle, goal: goal.trim(), ...(icon === null ? {} : { icon }) },
     });
     setPending(false);
     if (result._tag === "Failure") {
@@ -71,6 +74,7 @@ export function NewSuiteDialog({
     }
     setTitle("");
     setGoal("");
+    setIcon(null);
     onOpenChange(false);
     openSuite(router, { environmentId, id: result.value.id });
   };
@@ -111,6 +115,7 @@ export function NewSuiteDialog({
               onChange={(event) => setGoal(event.currentTarget.value)}
             />
           </div>
+          <SuiteIconGrid color="blue" value={icon} onChange={setIcon} />
           {error === null ? null : (
             <p role="alert" className="text-destructive-foreground text-sm">
               {error}

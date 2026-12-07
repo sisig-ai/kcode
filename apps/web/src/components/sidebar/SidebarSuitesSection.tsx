@@ -14,7 +14,7 @@ import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
-import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
@@ -29,12 +29,13 @@ import {
   sidebarSuiteKey as suiteKey,
   sidebarSuiteMemberKey as memberRowKey,
 } from "../Sidebar.logic";
+import { SuiteIconDialog, SuiteMark } from "../suites/suiteIcons";
 import { openNewSuiteDialog } from "../suites/newSuiteDialogState";
 import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
-import { SUITE_COLOR_OPTIONS, suiteSwatchClassName } from "./suiteColors";
+import { SUITE_COLOR_OPTIONS } from "./suiteColors";
 
 export const SIDEBAR_SUITES_EXPANDED_KEY = "kcode:sidebar:suites-expanded";
 export const SUITES_EXPANDED_SCHEMA = Schema.Array(Schema.String);
@@ -189,8 +190,9 @@ function SuiteRow({
     suite.members.some((member) => memberRowKey(member) === openThreadKey);
   const active = suiteRouteActive || containsOpenThread;
   const archived = suite.archivedAt !== null;
+  const [iconDialogOpen, setIconDialogOpen] = useState(false);
 
-  const applyUpdate = async (input: Pick<SuiteUpdateInput, "archived" | "color">) => {
+  const applyUpdate = async (input: Pick<SuiteUpdateInput, "archived" | "color" | "icon">) => {
     const result = await updateSuite({
       environmentId: suite.environmentId,
       input: { suiteId: suite.id, ...input },
@@ -225,6 +227,7 @@ function SuiteRow({
                 checked: suite.color === option.value,
               })),
             },
+            { id: "icon", label: gt`Icon…` },
           ],
           { x: event.clientX, y: event.clientY },
           contextMenuSourceOf(event),
@@ -233,6 +236,10 @@ function SuiteRow({
       if (clicked._tag === "Failure" || clicked.value === null) return;
       if (clicked.value === "archive" || clicked.value === "unarchive") {
         await applyUpdate({ archived: clicked.value === "archive" });
+        return;
+      }
+      if (clicked.value === "icon") {
+        setIconDialogOpen(true);
         return;
       }
       const color = clicked.value.startsWith("color:")
@@ -245,55 +252,60 @@ function SuiteRow({
   };
 
   return (
-    <li className="list-none" data-testid="sidebar-suite-row">
-      <div
-        className={cn(
-          "group/suite-row flex h-8 items-center gap-0.5 rounded-md pe-1",
-          archived && "opacity-60",
-          active &&
-            "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
-        )}
-        onContextMenu={handleContextMenu}
-      >
-        <button
-          type="button"
-          aria-current={active ? "page" : undefined}
-          onClick={() => openSuite(router, suite)}
+    <>
+      <li className="list-none" data-testid="sidebar-suite-row">
+        <div
           className={cn(
-            "flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm ps-2 text-start text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-            active
-              ? "text-sidebar-foreground"
-              : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover group-hover/suite-row:text-sidebar-foreground",
+            "group/suite-row flex h-8 items-center gap-0.5 rounded-md pe-1",
+            archived && "opacity-60",
+            active &&
+              "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
           )}
+          onContextMenu={handleContextMenu}
         >
-          <span
-            aria-hidden
-            data-testid="sidebar-suite-color-dot"
-            data-color={suite.color}
-            className={cn("size-2 shrink-0 rounded-full", suiteSwatchClassName(suite.color))}
-          />
-          <span className="min-w-0 truncate">{suite.title}</span>
-          {archived ? (
-            <span className="shrink-0 text-2xs font-normal text-sidebar-muted-foreground">
-              <T>Archived</T>
-            </span>
-          ) : null}
-        </button>
-        <Button
-          type="button"
-          size="icon-micro"
-          variant="ghost-muted"
-          aria-expanded={expanded}
-          aria-label={gt`Toggle ${{ title: suite.title }}`}
-          onClick={onToggle}
-        >
-          <ChevronDownIcon
-            aria-hidden
-            className={cn("size-3.5 transition-transform", !expanded && "-rotate-90")}
-          />
-        </Button>
-      </div>
-    </li>
+          <button
+            type="button"
+            aria-current={active ? "page" : undefined}
+            onClick={() => openSuite(router, suite)}
+            className={cn(
+              "flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm ps-2 text-start text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+              active
+                ? "text-sidebar-foreground"
+                : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover group-hover/suite-row:text-sidebar-foreground",
+            )}
+          >
+            <SuiteMark suite={suite} />
+            <span className="min-w-0 truncate">{suite.title}</span>
+            {archived ? (
+              <span className="shrink-0 text-2xs font-normal text-sidebar-muted-foreground">
+                <T>Archived</T>
+              </span>
+            ) : null}
+          </button>
+          <Button
+            type="button"
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            aria-label={gt`Toggle ${{ title: suite.title }}`}
+            onClick={onToggle}
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3.5 transition-transform", !expanded && "-rotate-90")}
+            />
+          </Button>
+        </div>
+      </li>
+      {iconDialogOpen ? (
+        <SuiteIconDialog
+          suite={suite}
+          open
+          onOpenChange={setIconDialogOpen}
+          onSelect={(icon) => void applyUpdate({ icon })}
+        />
+      ) : null}
+    </>
   );
 }
 

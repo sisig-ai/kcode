@@ -13,3 +13,10 @@ export function suiteSwatchClassName(color: SuiteColor): string {
     SUITE_COLOR_OPTIONS.find((option) => option.value === color)?.swatchClassName ?? "bg-blue-500"
   );
 }
+
+export function suiteIconTextClassName(color: SuiteColor): string {
+  return (
+    SUITE_COLOR_OPTIONS.find((option) => option.value === color)?.className ??
+    "text-blue-600 dark:text-blue-400"
+  );
+}

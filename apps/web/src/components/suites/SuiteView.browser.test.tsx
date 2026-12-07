@@ -430,6 +430,18 @@ it("shows the Suite title, goal, and tab counts", async () => {
   await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
 });
 
+it("shows the Suite's icon in the header", async () => {
+  await using screen = await mountSuite({ icon: "rocket" });
+
+  const header = screen.container.querySelector("header")!;
+  const icon = header.querySelector<HTMLElement>('[data-testid="suite-icon"]')!;
+  expect(icon.getAttribute("data-icon")).toBe("rocket");
+  expect(icon.getAttribute("data-color")).toBe("blue");
+  expect(icon.getAttribute("class")).toContain("text-blue-600");
+  expect(header.querySelector('[data-testid="sidebar-suite-color-dot"]')).toBeNull();
+  await expect.element(screen.getByText("Ship the beta")).toBeVisible();
+});
+
 it("edits the Suite's standing instructions beside its title and goal", async () => {
   await using screen = await mountSuite({ instructions: "Never merge on Fridays." });
 

@@ -39,7 +39,12 @@ import { SIDEBAR_SUITES_EXPANDED_KEY } from "./sidebar/SidebarSuitesSection";
 import { SidebarProvider } from "./ui/sidebar";
 
 const commands = vi.hoisted(() => ({
-  updateSuite: vi.fn(async () => ({ _tag: "Success", value: {} })),
+  updateSuite: vi.fn(
+    async (_args: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly suiteId: SuiteId } & Record<string, unknown>;
+    }) => ({ _tag: "Success", value: {} }),
+  ),
   removeSuiteThread: vi.fn(async () => ({ _tag: "Success", value: {} })),
   other: vi.fn(async () => ({ _tag: "Success", value: {} })),
 }));
@@ -136,6 +141,7 @@ function scopedSuite(input: {
     readonly settled?: boolean;
   }>;
   readonly color?: SuiteColor;
+  readonly icon?: string;
 }): ScopedSuite {
   return {
     id: SuiteId.make(input.id),
@@ -143,7 +149,7 @@ function scopedSuite(input: {
     goal: "Get it done",
     instructions: "",
     color: input.color ?? "blue",
-    icon: null,
+    icon: input.icon ?? null,
     coordinatorThreadId: ThreadId.make(`coordinator-${input.id}`),
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: input.archivedAt,
@@ -192,7 +198,7 @@ const suiteRowOf = (screen: Screen, title: string) =>
 async function withSidebar(
   testBody: (screen: Screen) => Promise<void>,
   path = "/",
-  options: { readonly routeThreadRef?: ScopedThreadRef } = {},
+  options: { readonly routeThreadRef?: ScopedThreadRef; readonly suiteIcon?: string } = {},
 ): Promise<void> {
   using stack = new DisposableStack();
   const web = project("web");
@@ -214,6 +220,7 @@ async function withSidebar(
         { threadId: "thread-member-settled-unloaded", settled: true },
       ],
       color: "teal",
+      ...(options.suiteIcon === undefined ? {} : { icon: options.suiteIcon }),
     }),
     scopedSuite({
       id: "suite-archived",
@@ -270,6 +277,13 @@ async function withSidebar(
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
   commands.updateSuite.mockClear();
+  // Suites arrive from the server, so echo a successful update back into the seeded snapshot.
+  commands.updateSuite.mockImplementation(async ({ input }) => {
+    __setSuitesForTests(
+      suites.map((suite) => (suite.id === input.suiteId ? { ...suite, ...input } : suite)),
+    );
+    return { _tag: "Success", value: {} };
+  });
   commands.removeSuiteThread.mockClear();
   commands.other.mockClear();
   settleThreadCommand.mockReset();
@@ -521,6 +535,89 @@ describe("sidebar Suites section", () => {
         expect(commands.updateSuite).toHaveBeenCalledWith({
           environmentId: localEnvironmentId,
           input: { suiteId: SuiteId.make("suite-active"), color: "purple" },
+        }),
+      );
+    });
+  });
+
+  it("shows a Suite's icon instead of the dot and recolors it with the Suite", async () => {
+    await withSidebar(
+      async (screen) => {
+        const row = suiteRowOf(screen, "Ship billing")!;
+        const icon = row.querySelector<HTMLElement>('[data-testid="suite-icon"]')!;
+        expect(icon.getAttribute("data-icon")).toBe("rocket");
+        expect(icon.getAttribute("data-color")).toBe("teal");
+        expect(icon.getAttribute("class")).toContain("text-teal-600");
+        expect(row.querySelector('[data-testid="sidebar-suite-color-dot"]')).toBeNull();
+
+        await act(async () => {
+          icon.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: 10,
+              clientY: 10,
+            }),
+          );
+        });
+        await userEvent.click(page.getByRole("menuitem", { name: "Color" }));
+        await userEvent.click(page.getByRole("menuitemradio", { name: "Purple" }));
+
+        await vi.waitFor(() => {
+          const recolored = suiteRowOf(screen, "Ship billing")!.querySelector<HTMLElement>(
+            '[data-testid="suite-icon"]',
+          )!;
+          expect(recolored.getAttribute("data-color")).toBe("purple");
+          expect(recolored.getAttribute("class")).toContain("text-purple-600");
+        });
+      },
+      "/",
+      { suiteIcon: "rocket" },
+    );
+  });
+
+  it("changes a Suite's icon from its context menu and clears it back to the dot", async () => {
+    await withSidebar(async (screen) => {
+      const openMenu = async () => {
+        const mark = suiteRowOf(screen, "Ship billing")!.querySelector<HTMLElement>(
+          '[data-testid="suite-icon"], [data-testid="sidebar-suite-color-dot"]',
+        )!;
+        await act(async () => {
+          mark.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              clientX: 10,
+              clientY: 10,
+            }),
+          );
+        });
+      };
+
+      await openMenu();
+      await userEvent.click(page.getByRole("menuitem", { name: "Icon…" }));
+      await expect.element(page.getByText("Suite icon", { exact: true })).toBeVisible();
+      await userEvent.click(page.getByRole("button", { name: "Rocket" }));
+      await vi.waitFor(() =>
+        expect(commands.updateSuite).toHaveBeenCalledWith({
+          environmentId: localEnvironmentId,
+          input: { suiteId: SuiteId.make("suite-active"), icon: "rocket" },
+        }),
+      );
+      await vi.waitFor(() =>
+        expect(
+          suiteRowOf(screen, "Ship billing")!.querySelector('[data-testid="suite-icon"]'),
+        ).not.toBeNull(),
+      );
+
+      commands.updateSuite.mockClear();
+      await openMenu();
+      await userEvent.click(page.getByRole("menuitem", { name: "Icon…" }));
+      await userEvent.click(page.getByRole("button", { name: "Dot (default)" }));
+      await vi.waitFor(() =>
+        expect(commands.updateSuite).toHaveBeenCalledWith({
+          environmentId: localEnvironmentId,
+          input: { suiteId: SuiteId.make("suite-active"), icon: null },
         }),
       );
     });
