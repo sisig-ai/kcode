@@ -391,12 +391,13 @@ it("shows the Suite title, goal, and tab counts", async () => {
   expect(screen.getByRole("button", { name: /Artifacts/ }).element().textContent).toContain("2");
   expect(screen.getByRole("button", { name: /Memories/ }).element().textContent).toContain("1");
   expect(screen.getByRole("button", { name: /Threads/ }).element().textContent).toContain("1");
-  // The tab strip sits in the header, clear of the floating Maestro button over the panel.
+  // The tab strip is the pane's own top bar, and a zero count shows no number.
   expect(
     screen.container
-      .querySelector("header")!
+      .querySelector("[data-suite-details]")!
       .contains(screen.getByRole("button", { name: /Threads/ }).element()),
   ).toBe(true);
+  expect(screen.getByRole("button", { name: /Needs you/ }).element().textContent).toBe("Needs you");
   await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
 });
 

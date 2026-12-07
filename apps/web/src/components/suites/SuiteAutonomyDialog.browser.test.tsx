@@ -120,13 +120,12 @@ async function mountHeader(overrides: Partial<ScopedSuite> = {}) {
   container.style.height = "900px";
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <div className="@container/suite">
+      <div className="@container/suite-main">
         <SuiteHeader
           environmentId={environmentId}
           suite={suite}
-          detailsOpen={false}
+          detailsOpen={null}
           onToggleDetails={() => {}}
-          detailsTabs={null}
         />
       </div>
     </RegistryContext.Provider>,

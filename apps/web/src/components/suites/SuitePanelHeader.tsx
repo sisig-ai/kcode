@@ -13,7 +13,7 @@ export function SuitePanelHeader({
 }) {
   return (
     <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 border-b border-border/60 py-2 pr-14 pl-3">
-      <span className="min-w-0 truncate font-medium text-muted-foreground text-xs">{title}</span>
+      <h2 className="min-w-0 truncate font-medium text-foreground text-sm">{title}</h2>
       {action}
     </div>
   );

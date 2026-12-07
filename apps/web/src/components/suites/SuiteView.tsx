@@ -3,12 +3,24 @@ import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import type { EnvironmentId, SuiteId } from "@kcode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import {
+  BellIcon,
+  BrainIcon,
+  FileTextIcon,
+  ListChecksIcon,
+  type LucideIcon,
+  MessagesSquareIcon,
+} from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import ChatView from "../ChatView";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -81,34 +93,31 @@ function SuiteContent({
 }) {
   const gt = useGT();
   const [tab, setTab] = useState<SuiteTab>(suite.needsYou.length > 0 ? "needs-you" : "artifacts");
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  // null follows the width: the pane is inline on a wide Suite and a closed sheet on a narrow one.
+  const [detailsOpen, setDetailsOpen] = useState<boolean | null>(null);
+  const detailsRef = useRef<HTMLElement>(null);
   const threadRef = scopeThreadRef(environmentId, suite.coordinatorThreadId);
   const shell = useQuietThreadShell(threadRef);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const hasMessages = (shell?.itemCount ?? 0) > 0;
   const running = shell?.latestRun?.status === "running";
-  // The tab strip lives in the header, clear of the Maestro button; picking a tab opens the
-  // details sheet where it is an overlay.
-  const selectTab = (next: SuiteTab) => {
-    setTab(next);
-    setDetailsOpen(true);
-  };
 
   return (
     <SidebarInset
       {...workspaceAreaProps("suite", 1, gt`Suite`)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="@container/suite flex min-h-0 flex-1 flex-col">
-        <SuiteHeader
-          environmentId={environmentId}
-          suite={suite}
-          detailsOpen={detailsOpen}
-          onToggleDetails={() => setDetailsOpen((open) => !open)}
-          detailsTabs={<SuiteDetailsTabs suite={suite} tab={tab} onTabChange={selectTab} />}
-        />
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-suite-conversation="">
+      <div className="@container/suite relative flex min-h-0 flex-1 overflow-hidden">
+        <div className="@container/suite-main flex min-h-0 min-w-0 flex-1 flex-col">
+          <SuiteHeader
+            environmentId={environmentId}
+            suite={suite}
+            detailsOpen={detailsOpen}
+            onToggleDetails={() =>
+              setDetailsOpen(detailsRef.current?.getClientRects().length === 0)
+            }
+          />
+          <div className="relative flex min-h-0 flex-1 flex-col" data-suite-conversation="">
             {shell === null ? (
               <div className="flex flex-col gap-3 p-6" aria-busy>
                 <Skeleton className="h-4 w-2/3" />
@@ -134,34 +143,44 @@ function SuiteContent({
               </>
             )}
           </div>
-
-          <aside
-            className={[
-              "flex min-h-0 w-[380px] shrink-0 flex-col border-l border-border/60 bg-background",
-              "@max-[899px]/suite:absolute @max-[899px]/suite:inset-y-0 @max-[899px]/suite:right-0 @max-[899px]/suite:z-20 @max-[899px]/suite:w-full @max-[899px]/suite:max-w-96 @max-[899px]/suite:shadow-lg",
-              detailsOpen ? "flex" : "hidden @min-[900px]/suite:flex",
-            ].join(" ")}
-            data-suite-details=""
-          >
-            {tab === "needs-you" ? (
-              <SuiteNeedsYouPanel environmentId={environmentId} suite={suite} />
-            ) : tab === "artifacts" ? (
-              <SuiteArtifactsPanel environmentId={environmentId} suite={suite} />
-            ) : tab === "commitments" ? (
-              <SuiteCommitmentsPanel environmentId={environmentId} suite={suite} />
-            ) : tab === "memories" ? (
-              <SuiteMemoriesPanel environmentId={environmentId} suite={suite} />
-            ) : (
-              <SuiteThreadsPanel environmentId={environmentId} suite={suite} />
-            )}
-          </aside>
         </div>
+
+        <aside
+          ref={detailsRef}
+          className={cn(
+            "min-h-0 w-[380px] shrink-0 flex-col border-l border-border/60 bg-background",
+            "@max-[899px]/suite:absolute @max-[899px]/suite:top-(--workspace-topbar-height) @max-[899px]/suite:right-0 @max-[899px]/suite:bottom-0 @max-[899px]/suite:z-20 @max-[899px]/suite:w-full @max-[899px]/suite:max-w-96 @max-[899px]/suite:shadow-lg",
+            detailsOpen === null
+              ? "hidden @min-[900px]/suite:flex"
+              : detailsOpen
+                ? "flex"
+                : "hidden",
+          )}
+          data-suite-details=""
+        >
+          <SuiteDetailsTabs suite={suite} tab={tab} onTabChange={setTab} />
+          {tab === "needs-you" ? (
+            <SuiteNeedsYouPanel environmentId={environmentId} suite={suite} />
+          ) : tab === "artifacts" ? (
+            <SuiteArtifactsPanel environmentId={environmentId} suite={suite} />
+          ) : tab === "commitments" ? (
+            <SuiteCommitmentsPanel environmentId={environmentId} suite={suite} />
+          ) : tab === "memories" ? (
+            <SuiteMemoriesPanel environmentId={environmentId} suite={suite} />
+          ) : (
+            <SuiteThreadsPanel environmentId={environmentId} suite={suite} />
+          )}
+        </aside>
       </div>
     </SidebarInset>
   );
 }
 
-/** The Needs you / Artifacts / Commitments / Memories / Threads switch; the header keeps it off the Maestro button. */
+/**
+ * The pane's own tab bar, level with the Suite header. Icons keep all five tabs inside the pane
+ * width; the panel title under it names the open one. Where the pane is a sheet, the floating
+ * Maestro button sits over this strip's right end.
+ */
 function SuiteDetailsTabs({
   suite,
   tab,
@@ -177,44 +196,94 @@ function SuiteDetailsTabs({
     (commitment) => !isClosedCommitment(commitment),
   ).length;
   return (
-    <ToggleGroup
-      aria-label={gt`Suite details`}
-      variant="segmented"
-      value={[tab]}
-      onValueChange={(next) => {
-        const value = next[0];
-        if (
-          value === "needs-you" ||
-          value === "artifacts" ||
-          value === "commitments" ||
-          value === "memories" ||
-          value === "threads"
-        ) {
-          onTabChange(value);
-        }
-      }}
+    <div
+      className={cn(
+        "flex h-(--workspace-topbar-height) shrink-0 items-center px-3 @max-[899px]/suite:pr-14",
+        isElectron &&
+          "@min-[900px]/suite:[-webkit-app-region:drag] @min-[900px]/suite:wco:pr-(--workspace-native-controls-inset)",
+      )}
+      data-suite-details-tabs=""
     >
-      <Toggle value="needs-you">
-        <T>Needs you</T>
-        <span className="text-muted-foreground text-xs">{suite.needsYou.length}</span>
-      </Toggle>
-      <Toggle value="artifacts">
-        <T>Artifacts</T>
-        <span className="text-muted-foreground text-xs">{suite.artifacts.length}</span>
-      </Toggle>
-      <Toggle value="commitments">
-        <T>Commitments</T>
-        <span className="text-muted-foreground text-xs">{openCommitmentCount}</span>
-      </Toggle>
-      <Toggle value="memories">
-        <T>Memories</T>
-        <span className="text-muted-foreground text-xs">{suite.memoryCount}</span>
-      </Toggle>
-      <Toggle value="threads">
-        <T>Threads</T>
-        <span className="text-muted-foreground text-xs">{visibleMemberCount}</span>
-      </Toggle>
-    </ToggleGroup>
+      <div className="[-webkit-app-region:no-drag]">
+        <ToggleGroup
+          aria-label={gt`Suite details`}
+          variant="segmented"
+          value={[tab]}
+          onValueChange={(next) => {
+            const value = next[0];
+            if (
+              value === "needs-you" ||
+              value === "artifacts" ||
+              value === "commitments" ||
+              value === "memories" ||
+              value === "threads"
+            ) {
+              onTabChange(value);
+            }
+          }}
+        >
+          <SuiteDetailsTab
+            value="needs-you"
+            icon={BellIcon}
+            label={<T>Needs you</T>}
+            count={suite.needsYou.length}
+            attention
+          />
+          <SuiteDetailsTab
+            value="artifacts"
+            icon={FileTextIcon}
+            label={<T>Artifacts</T>}
+            count={suite.artifacts.length}
+          />
+          <SuiteDetailsTab
+            value="commitments"
+            icon={ListChecksIcon}
+            label={<T>Commitments</T>}
+            count={openCommitmentCount}
+          />
+          <SuiteDetailsTab
+            value="memories"
+            icon={BrainIcon}
+            label={<T>Memories</T>}
+            count={suite.memoryCount}
+          />
+          <SuiteDetailsTab
+            value="threads"
+            icon={MessagesSquareIcon}
+            label={<T>Threads</T>}
+            count={visibleMemberCount}
+          />
+        </ToggleGroup>
+      </div>
+    </div>
+  );
+}
+
+function SuiteDetailsTab({
+  value,
+  icon: Icon,
+  label,
+  count,
+  attention = false,
+}: {
+  readonly value: SuiteTab;
+  readonly icon: LucideIcon;
+  readonly label: ReactNode;
+  readonly count: number;
+  readonly attention?: boolean;
+}) {
+  return (
+    <SharedTooltipTrigger render={<Toggle value={value} />} label={label} side="bottom">
+      <Icon />
+      <span className="sr-only">{label}</span>
+      {count === 0 ? null : attention ? (
+        <Badge size="sm" variant="warning">
+          {count}
+        </Badge>
+      ) : (
+        <span className="text-xs tabular-nums">{count}</span>
+      )}
+    </SharedTooltipTrigger>
   );
 }
 

@@ -10,9 +10,10 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { BotIcon, MoreHorizontalIcon, PanelRightIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { isElectron } from "~/env";
+import { cn } from "~/lib/utils";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -29,6 +30,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Separator } from "../ui/separator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
@@ -39,13 +41,12 @@ export function SuiteHeader({
   suite,
   detailsOpen,
   onToggleDetails,
-  detailsTabs,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
-  readonly detailsOpen: boolean;
+  /** null: the details pane follows the width (inline when wide, closed when narrow). */
+  readonly detailsOpen: boolean | null;
   readonly onToggleDetails: () => void;
-  readonly detailsTabs: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -93,8 +94,19 @@ export function SuiteHeader({
   };
 
   return (
-    <WorkspacePageHeader electron={isElectron} className="relative gap-2 bg-background">
-      <div className="flex min-w-40 flex-1 flex-col justify-center">
+    <WorkspacePageHeader
+      electron={isElectron}
+      reserveNativeControls={false}
+      className={cn(
+        "relative gap-3 bg-background",
+        // The details pane holds the window's top-right corner whenever it is inline.
+        isElectron &&
+          (detailsOpen === false
+            ? "wco:pr-(--workspace-native-controls-inset)"
+            : "@max-[899px]/suite:wco:pr-(--workspace-native-controls-inset)"),
+      )}
+    >
+      <div className="flex min-w-24 flex-1 flex-col justify-center">
         <div className="flex min-w-0 items-center gap-2">
           <h1 className="min-w-0 truncate font-medium text-sm text-foreground">{suite.title}</h1>
           {archived ? (
@@ -127,13 +139,31 @@ export function SuiteHeader({
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
-        <span
-          className="hidden shrink-0 text-muted-foreground text-xs @min-[1280px]/suite:inline"
-          data-suite-autonomy-status
+      <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+        <SharedTooltipTrigger
+          render={<div className="flex h-6 shrink-0 items-center gap-2 px-1.5" />}
+          label={autonomyStatus}
+          side="bottom"
         >
-          {autonomyStatus}
-        </span>
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              !autonomy.enabled
+                ? "bg-muted-foreground/40"
+                : autonomy.paused
+                  ? "bg-warning"
+                  : "bg-success",
+            )}
+            data-suite-autonomy-dot={!autonomy.enabled ? "off" : autonomy.paused ? "paused" : "on"}
+          />
+          <span
+            className="hidden text-muted-foreground text-xs tabular-nums @min-[680px]/suite-main:inline"
+            data-suite-autonomy-status
+          >
+            {autonomyStatus}
+          </span>
+        </SharedTooltipTrigger>
         {autonomy.enabled ? (
           <Button
             variant="ghost"
@@ -154,17 +184,28 @@ export function SuiteHeader({
           <BotIcon />
           <T>Autonomy</T>
         </Button>
-        {detailsTabs}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={gt`Details`}
-          aria-pressed={detailsOpen}
-          className="hidden @max-[899px]/suite:inline-flex"
-          onClick={onToggleDetails}
-        >
-          <PanelRightIcon />
-        </Button>
+        <Separator orientation="vertical" className="mx-1 h-4" />
+        <div className="relative flex">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={gt`Details`}
+            aria-expanded={detailsOpen ?? undefined}
+            onClick={onToggleDetails}
+          >
+            <PanelRightIcon />
+          </Button>
+          {suite.needsYou.length > 0 ? (
+            <span
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-background",
+                detailsOpen === null ? "@min-[900px]/suite:hidden" : detailsOpen ? "hidden" : null,
+              )}
+              data-suite-needs-you-cue=""
+            />
+          ) : null}
+        </div>
         <Menu>
           <MenuTrigger
             render={<Button variant="ghost" size="icon-sm" aria-label={gt`Suite actions`} />}
