@@ -107,7 +107,7 @@ export const suiteUserFollowUp = Effect.fn("suiteUserFollowUp")(function* (input
   });
   return [
     "<suite_commitment_recorded>",
-    `KCode recorded the user's follow-up as commitment ${commitment.id}${commitment.dueAt === null ? "" : `, due ${commitment.dueAt}`}. Adjust it with suite_commitment_update if the date or the outcome is wrong, and close it with suite_commitment_close when it is done.`,
+    `KCode recorded the user's follow-up as commitment ${commitment.id}${commitment.dueAt === null ? "" : `, due ${commitment.dueAt}`}. Do not open another commitment for it. Adjust it with suite_commitment_update if the date or the outcome is wrong, and close it with suite_commitment_close when it is done.`,
     "</suite_commitment_recorded>",
   ].join("\n");
 });
