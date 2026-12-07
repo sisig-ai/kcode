@@ -9,12 +9,14 @@ import {
   type OrchestrationV2ServerCommand,
   ProviderDriverKind,
   ProviderInstanceId,
+  SUITES_PROJECT_ID,
   ThreadId,
 } from "@kcode/contracts";
 import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -30,6 +32,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as RemoteCoordinatorReports from "./RemoteCoordinatorReports.ts";
@@ -91,12 +94,14 @@ const enqueueOnBox = (
     readonly text: string;
     readonly dedupeKey: string;
     readonly threadTitle?: string;
+    readonly coordinatorRole?: "maestro" | "suite";
+    readonly coordinatorThreadId?: ThreadId;
   },
 ) =>
   Context.get(boxServices, RemoteCoordinatorOutbox.RemoteCoordinatorOutbox).enqueue({
     originEnvironmentId: laptop.environmentId,
-    coordinatorThreadId: maestroChat,
-    coordinatorRole: "maestro",
+    coordinatorThreadId: row.coordinatorThreadId ?? maestroChat,
+    coordinatorRole: row.coordinatorRole ?? "maestro",
     threadId: boxWorker,
     threadTitle: row.threadTitle ?? "Box worker",
     kind: row.kind,
@@ -116,11 +121,12 @@ const steppedRetries = Effect.gen(function* () {
 
 type Linking = Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>;
 
-/** The laptop: a real orchestrator with an active Maestro chat, and this follower. */
+/** The laptop: a real orchestrator with active coordinator chats, and this follower. */
 const makeLaptop = (
   database: Context.Context<SqlClient.SqlClient>,
   linking: Linking,
   retries: Effect.Success<typeof steppedRetries>["schedule"],
+  suiteCoordinators: ReadonlyMap<ThreadId, { readonly archivedAt: string | null }> = new Map(),
 ) =>
   Effect.gen(function* () {
     const base = yield* Layer.build(
@@ -152,6 +158,14 @@ const makeLaptop = (
           Layer.mergeAll(
             Layer.succeed(Orchestrator.OrchestratorV2, recorded),
             Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
+            Layer.mock(SuiteService.SuiteService)({
+              suiteOfCoordinator: (threadId: ThreadId) =>
+                Effect.succeed(
+                  Option.map(Option.fromUndefinedOr(suiteCoordinators.get(threadId)), (suite) => ({
+                    ...suite,
+                  })) as never,
+                ),
+            }),
           ),
         ),
         Layer.provide(Layer.succeedContext(linking)),
@@ -180,6 +194,27 @@ const makeMaestroChat = (orchestrator: Orchestrator.OrchestratorV2["Service"]) =
     worktreePath: null,
     createdBy: "user",
     creationSource: "web",
+  });
+
+const suiteChat = ThreadId.make("thread:suite-chat");
+
+const makeSuiteChat = (
+  orchestrator: Orchestrator.OrchestratorV2["Service"],
+  threadId: ThreadId = suiteChat,
+) =>
+  orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`command:create:${threadId}`),
+    threadId,
+    projectId: SUITES_PROJECT_ID,
+    title: "Ship the release",
+    modelSelection,
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "system",
+    creationSource: "server",
   });
 
 const messagesIn = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, threadId: ThreadId) =>
@@ -335,6 +370,172 @@ it.effect("delivers a message the box's thread sent Maestro the same way", () =>
         text,
       });
       expect(yield* messagesIn(a, maestroChat)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("delivers a report the box queued for a Suite agent chat on the laptop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const boxServices = yield* makeBox();
+      const b = yield* serveBox(boxServices);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const retries = yield* steppedRetries;
+      const a = yield* makeLaptop(
+        database,
+        linking,
+        retries.schedule,
+        new Map([[suiteChat, { archivedAt: null }]]),
+      );
+      yield* link(linking, b);
+      yield* makeSuiteChat(a.orchestrator);
+
+      const text = `Report from thread [Box worker](kcode-thread://v2/${box.environmentId}/${boxWorker}): finished.`;
+      yield* enqueueOnBox(boxServices, {
+        kind: "report",
+        dedupeKey: "worker:run:end",
+        text,
+        coordinatorRole: "suite",
+        coordinatorThreadId: suiteChat,
+      });
+      yield* a.reports.start();
+
+      expect(yield* Queue.take(a.commands)).toMatchObject({
+        type: "message.dispatch",
+        commandId: `server:remote-coordinator-report:${box.environmentId}:worker:run:end`,
+        messageId: `message:remote-coordinator-report:${box.environmentId}:worker:run:end`,
+        threadId: suiteChat,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        linkedSender: {
+          environmentId: box.environmentId,
+          threadId: boxWorker,
+          title: "Box worker",
+        },
+        text,
+      });
+      const [message] = yield* messagesIn(a, suiteChat);
+      expect(message).toMatchObject({
+        text,
+        createdBy: "agent",
+        creationSource: "server",
+        linkedSender: {
+          environmentId: box.environmentId,
+          threadId: boxWorker,
+          title: "Box worker",
+        },
+      });
+      expect(message?.senderThreadId).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("delivers a message the box's thread sent its Suite agent the same way", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const boxServices = yield* makeBox();
+      const b = yield* serveBox(boxServices);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const retries = yield* steppedRetries;
+      const a = yield* makeLaptop(
+        database,
+        linking,
+        retries.schedule,
+        new Map([[suiteChat, { archivedAt: null }]]),
+      );
+      yield* link(linking, b);
+      yield* makeSuiteChat(a.orchestrator);
+      const text = `Message from thread [Box worker](kcode-thread://v2/${box.environmentId}/${boxWorker}): I need the API key.`;
+      yield* enqueueOnBox(boxServices, {
+        kind: "message",
+        dedupeKey: `${boxWorker}:message:uuid`,
+        text,
+        coordinatorRole: "suite",
+        coordinatorThreadId: suiteChat,
+      });
+      yield* a.reports.start();
+      expect(yield* Queue.take(a.commands)).toMatchObject({
+        type: "message.dispatch",
+        commandId: `server:remote-coordinator-report:${box.environmentId}:${boxWorker}:message:uuid`,
+        threadId: suiteChat,
+        dispatchMode: { type: "queue_after_active" },
+        linkedSender: { environmentId: box.environmentId, threadId: boxWorker },
+        text,
+      });
+      expect(yield* messagesIn(a, suiteChat)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("skips a Suite report whose Suite or chat is archived, unknown or deleted", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const boxServices = yield* makeBox();
+      const b = yield* serveBox(boxServices);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const retries = yield* steppedRetries;
+      const archivedChat = ThreadId.make("thread:suite-chat-archived");
+      const unknownChat = ThreadId.make("thread:suite-chat-unknown");
+      const deletedChat = ThreadId.make("thread:suite-chat-deleted");
+      const a = yield* makeLaptop(
+        database,
+        linking,
+        retries.schedule,
+        new Map([
+          [suiteChat, { archivedAt: "2026-01-01T00:00:00.000Z" }],
+          [archivedChat, { archivedAt: null }],
+          [deletedChat, { archivedAt: null }],
+        ]),
+      );
+      yield* link(linking, b);
+      yield* makeSuiteChat(a.orchestrator);
+      yield* makeSuiteChat(a.orchestrator, archivedChat);
+      yield* makeSuiteChat(a.orchestrator, unknownChat);
+      yield* makeSuiteChat(a.orchestrator, deletedChat);
+      yield* a.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("command:archive:suite-chat-archived"),
+        threadId: archivedChat,
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:delete:suite-chat-deleted"),
+        threadId: deletedChat,
+      });
+      yield* makeMaestroChat(a.orchestrator);
+
+      for (const [index, coordinatorThreadId] of [
+        suiteChat,
+        unknownChat,
+        archivedChat,
+        deletedChat,
+      ].entries()) {
+        yield* enqueueOnBox(boxServices, {
+          kind: "report",
+          dedupeKey: `skipped:${index}`,
+          text: "Report from thread Box worker: skipped.",
+          coordinatorRole: "suite",
+          coordinatorThreadId,
+        });
+      }
+      const text = `Report from thread [Box worker](kcode-thread://v2/${box.environmentId}/${boxWorker}): finished.`;
+      yield* enqueueOnBox(boxServices, { kind: "report", dedupeKey: "worker:run:end", text });
+      yield* a.reports.start();
+
+      // The skipped rows move the cursor on, so the Maestro report after them is delivered.
+      expect(yield* Queue.take(a.commands)).toMatchObject({
+        type: "message.dispatch",
+        threadId: maestroChat,
+        text,
+      });
+      expect(yield* messagesIn(a, suiteChat)).toHaveLength(0);
+      expect(yield* messagesIn(a, unknownChat)).toHaveLength(0);
+      expect(yield* messagesIn(a, archivedChat)).toHaveLength(0);
+      expect(yield* messagesIn(a, deletedChat)).toHaveLength(0);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

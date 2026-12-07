@@ -11,6 +11,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  SUITES_PROJECT_ID,
   ThreadId,
 } from "@kcode/contracts";
 import { expect, it } from "@effect/vitest";
@@ -339,12 +340,17 @@ const makeLaptop = Effect.gen(function* () {
                     ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
                     projectId: MAESTRO_PROJECT_ID,
                   }
-                : liveThreadShell(
-                    threadId,
-                    threadId === ThreadId.make("thread:laptop-plan")
-                      ? { runtimeMode: "full-access", interactionMode: "plan" }
-                      : { runtimeMode: "full-access" },
-                  ),
+                : threadId === ThreadId.make("thread:laptop-suite")
+                  ? {
+                      ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+                      projectId: SUITES_PROJECT_ID,
+                    }
+                  : liveThreadShell(
+                      threadId,
+                      threadId === ThreadId.make("thread:laptop-plan")
+                        ? { runtimeMode: "full-access", interactionMode: "plan" }
+                        : { runtimeMode: "full-access" },
+                    ),
           ),
         getProjectThreadRecords: ({ threadId }) =>
           Effect.succeed({
@@ -509,6 +515,21 @@ it.effect("an agent here works on a linked environment's threads within its own 
         threadId: "thread:laptop-maestro",
         title: "thread:laptop-maestro",
         agentRole: "maestro",
+      });
+
+      // A Suite agent's own thread says so too, so the box queues its reports for this laptop's Suite agent.
+      const fromSuite = yield* a.call("thread:laptop-suite", "kcode_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Keep going there.",
+        clientRequestId: "send-3",
+      });
+      expect(fromSuite.isError).toBe(false);
+      expect((yield* Ref.get(seen)).sends[2]?.linkedSender).toEqual({
+        environmentId: laptop.environmentId,
+        threadId: "thread:laptop-suite",
+        title: "thread:laptop-suite",
+        agentRole: "suite",
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

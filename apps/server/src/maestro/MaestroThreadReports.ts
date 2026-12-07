@@ -64,6 +64,8 @@ type Owner =
       readonly environmentId: EnvironmentId;
       readonly coordinatorThreadId: ThreadId;
       readonly role: AgentRole;
+      /** A linked Suite agent's title, which the row on the member thread names. */
+      readonly suiteTitle: string | null;
     };
 
 /** What a thread agent's message did: delivered, not its to send, or its Maestro is away. */
@@ -92,6 +94,26 @@ export const maestroReportTarget = Effect.fnUntraced(function* (threadId: Thread
     projectId: MAESTRO_PROJECT_ID,
   });
   return Option.getOrNull(Option.map(latestConversationOf(threads), (thread) => thread.id));
+});
+
+/**
+ * Where a Suite report goes: that chat while its Suite exists and neither it nor the chat
+ * was archived or deleted, else none.
+ */
+export const suiteReportTarget = Effect.fnUntraced(function* (threadId: ThreadId | null) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const suites = yield* SuiteService.SuiteService;
+  const thread = threadId === null ? null : yield* projections.getThreadShell(threadId);
+  if (
+    thread === null ||
+    thread.projectId !== SUITES_PROJECT_ID ||
+    thread.archivedAt !== null ||
+    thread.deletedAt !== null
+  ) {
+    return null;
+  }
+  const suite = yield* suites.suiteOfCoordinator(thread.id);
+  return Option.isSome(suite) && suite.value.archivedAt === null ? thread.id : null;
 });
 
 export class MaestroThreadReports extends Context.Service<
@@ -154,6 +176,7 @@ const make = Effect.gen(function* () {
           environmentId: linked.environmentId,
           coordinatorThreadId: linked.threadId,
           role: linked.agentRole,
+          suiteTitle: linked.agentRole === "suite" ? linked.title : null,
         } satisfies Owner,
       };
     }
@@ -265,12 +288,17 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Where a report goes: a Suite agent's own chat while it is there, and an archived or deleted
+   * Where a report goes: a Suite agent's own chat while it is active, and an archived or deleted
    * Maestro chat hands its reports to the latest active one. A Suite agent chat has no successor.
    */
   const targetOf = Effect.fnUntraced(function* (owner: CoordinatorOwner) {
+    if (owner.kind === "suite") {
+      return yield* suiteReportTarget(owner.thread.id).pipe(
+        Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+        Effect.provideService(SuiteService.SuiteService, suites),
+      );
+    }
     if (owner.thread.archivedAt === null && owner.thread.deletedAt === null) return owner.thread.id;
-    if (owner.kind === "suite") return null;
     return yield* maestroReportTarget(owner.thread.id).pipe(
       Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
     );
@@ -325,6 +353,7 @@ const make = Effect.gen(function* () {
   ) {
     const kind = owner.kind === "remote" ? owner.role : owner.kind;
     const prefix = kind === "maestro" ? "maestro" : "suite";
+    const suiteTitle = owner.kind === "suite" || owner.kind === "remote" ? owner.suiteTitle : null;
     const now = yield* DateTime.now;
     yield* eventSink.write({
       events: [
@@ -352,10 +381,7 @@ const make = Effect.gen(function* () {
             updatedAt: now,
             type: "dynamic_tool",
             toolName: `kcode.${kind === "maestro" ? KCODE_MAESTRO_SEND_TOOL : KCODE_SUITE_SEND_TOOL}`,
-            input:
-              owner.kind === "suite" && owner.suiteTitle !== null
-                ? { message, suite: owner.suiteTitle }
-                : { message },
+            input: suiteTitle === null ? { message } : { message, suite: suiteTitle },
           },
         },
       ],

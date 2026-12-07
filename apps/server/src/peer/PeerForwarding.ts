@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  MAESTRO_AGENT_ROLE,
   MAESTRO_PROJECT_ID,
   OrchestratorMcpFailure,
   type OrchestratorMcpEnvironmentLinksResult,
@@ -11,6 +12,8 @@ import {
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
   RuntimeMode,
+  SUITE_AGENT_ROLE,
+  SUITES_PROJECT_ID,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -189,6 +192,12 @@ const make = Effect.gen(function* () {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);
     }
     // So a message sent there names the thread that sent it, even to a client that cannot reach here.
+    const agentRole =
+      caller?.projectId === MAESTRO_PROJECT_ID
+        ? MAESTRO_AGENT_ROLE
+        : caller?.projectId === SUITES_PROJECT_ID
+          ? SUITE_AGENT_ROLE
+          : undefined;
     const sender =
       caller === undefined
         ? undefined
@@ -196,7 +205,7 @@ const make = Effect.gen(function* () {
             environmentId: scope.environmentId,
             threadId: caller.id,
             title: caller.title,
-            ...(caller.projectId === MAESTRO_PROJECT_ID ? { agentRole: "maestro" as const } : {}),
+            ...(agentRole === undefined ? {} : { agentRole }),
           };
     return yield* peers.call({
       environmentId,

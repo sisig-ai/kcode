@@ -1,7 +1,7 @@
 /**
  * Reports and messages threads on linked environments queued for this
- * environment's Maestro chats. The link is one way, so this environment polls
- * each linked environment for what was queued for it.
+ * environment's Maestro and Suite agent chats. The link is one way, so this
+ * environment polls each linked environment for what was queued for it.
  */
 import {
   CommandId,
@@ -21,10 +21,11 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { maestroReportTarget } from "../maestro/MaestroThreadReports.ts";
+import { maestroReportTarget, suiteReportTarget } from "../maestro/MaestroThreadReports.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
@@ -50,7 +51,7 @@ export const CoordinatorRetrySchedule = Context.Reference<Schedule.Schedule<unkn
 
 /**
  * Collects what threads on linked environments queued for this environment's
- * Maestro chats, and delivers it to the chat as the agent's own message.
+ * coordinator chats, and delivers it to the chat as the agent's own message.
  */
 export class RemoteCoordinatorReports extends Context.Service<
   RemoteCoordinatorReports,
@@ -65,23 +66,29 @@ const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const suites = yield* SuiteService.SuiteService;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
 
-  /** One queued report, as the Maestro chat's own message. A replayed key writes nothing new. */
+  /** One queued report, as the coordinator chat's own message. A replayed key writes nothing new. */
   const deliver = Effect.fn("RemoteCoordinatorReports.deliver")(function* (
     environmentId: EnvironmentId,
     report: RemoteCoordinatorReport,
   ) {
-    if (report.coordinatorRole !== "maestro") return;
-    const target = yield* maestroReportTarget(report.coordinatorThreadId).pipe(
-      Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
-    );
+    const target =
+      report.coordinatorRole === "maestro"
+        ? yield* maestroReportTarget(report.coordinatorThreadId).pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+          )
+        : yield* suiteReportTarget(report.coordinatorThreadId).pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+            Effect.provideService(SuiteService.SuiteService, suites),
+          );
     if (target === null) {
-      yield* Effect.logDebug("no active Maestro chat for a report from a linked environment", {
+      yield* Effect.logDebug("no active coordinator chat for a report from a linked environment", {
         environmentId,
         threadId: report.threadId,
       });

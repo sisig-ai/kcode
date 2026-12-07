@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  type AgentRole,
   CommandId,
   EnvironmentId,
   EventId,
@@ -86,6 +87,7 @@ const makeLayer = () => {
         Effect.succeed(
           Option.map(Option.fromUndefinedOr(suiteAgents.get(threadId)), (title) => ({
             title,
+            archivedAt: null,
           })) as never,
         ),
     }),
@@ -229,7 +231,7 @@ const harness = Effect.gen(function* () {
       readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly title: string;
-      readonly agentRole?: "maestro";
+      readonly agentRole?: AgentRole;
     },
   ) {
     const messageId = MessageId.make(next("message"));
@@ -1077,5 +1079,73 @@ it.effect("refuses a message to a linked Maestro that is not polling, then queue
     assert.include(page.reports[0]!.text, "Message from thread [Fix the login bug]");
     assert.include(page.reports[0]!.text, "Half done");
     assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+const suiteOnA = ThreadId.make("thread:suite-a");
+const linkedSuiteSender = {
+  environmentId: environmentA,
+  threadId: suiteOnA,
+  title: suiteTitle,
+  agentRole: "suite",
+} as const;
+
+it.effect("queues a linked Suite agent's finished report here instead of delivering it", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    const run = yield* t.startLinkedTurn(worker, linkedSuiteSender);
+    yield* t.markWaiting(run);
+    assert.deepEqual((yield* t.outbox.waitAfter(environmentA, 0, 0)).reports, []);
+
+    yield* t.answer(run, "The release is out.");
+    yield* t.endTurn(run);
+
+    const page = yield* t.outbox.waitAfter(environmentA, 0, 0);
+    assert.equal(page.reports.length, 1);
+    const [row] = page.reports;
+    assert.equal(row!.kind, "report");
+    assert.equal(row!.coordinatorThreadId, suiteOnA);
+    assert.equal(row!.coordinatorRole, "suite");
+    assert.equal(row!.threadId, worker);
+    assert.include(row!.text, "kcode-thread://v2/environment/thread:worker");
+    assert.include(row!.text, "The release is out.");
+    assert.equal(page.cursor, row!.id);
+    // The local Suite chat and Maestro hear nothing, and the thread shows the Suite it messaged.
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+    assert.equal(yield* t.reports.ownerKindOf(worker), "suite");
+    const rows = yield* t.suiteRows(worker);
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
+      message: "finished.\n\nThe release is out.",
+      suite: suiteTitle,
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("queues a message for a linked Suite agent there, once it polls", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    yield* t.startLinkedTurn(worker, linkedSuiteSender);
+
+    assert.deepEqual(yield* t.reports.send(worker, "Half done"), {
+      status: "unreachable",
+      environmentId: environmentA,
+    });
+    yield* t.outbox.waitAfter(environmentA, 0, 0);
+    assert.equal((yield* t.reports.send(worker, "Half done")).status, "sent");
+
+    const page = yield* t.outbox.waitAfter(environmentA, 0, 0);
+    assert.equal(page.reports.length, 1);
+    assert.equal(page.reports[0]!.kind, "message");
+    assert.equal(page.reports[0]!.coordinatorThreadId, suiteOnA);
+    assert.equal(page.reports[0]!.coordinatorRole, "suite");
+    assert.include(page.reports[0]!.text, "Message from thread [Fix the login bug]");
+    assert.include(page.reports[0]!.text, "Half done");
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
   }).pipe(Effect.provide(makeLayer())),
 );
