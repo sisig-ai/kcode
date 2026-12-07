@@ -89,7 +89,11 @@ that the Suite's server syncs ([SuiteMirror.ts](../../apps/server/src/suite/Suit
 [SuiteRemoteSync.ts](../../apps/server/src/suite/SuiteRemoteSync.ts)): the mirror holds the Suite's
 goal, its Artifacts and its memory, so those tools keep working there while the Suite's own machine is
 asleep. A mirror edit reaches the Suite at the next sync; simultaneous edits can leave a conflict copy
-for an Artifact, while memory resolves by write time, the later write winning. A linked machine with no
+for an Artifact, while memory resolves by write time, the later write winning, with two exceptions the
+home enforces: a member's change to an `owner` entry is kept as a `<key>-proposal` entry, and a write
+older than a forget's tombstone is refused, so a late sync cannot bring a forgotten fact back. Memory
+history and commitments stay on the Suite's machine and are never mirrored; a member gets the parts it
+needs inside the `<suite_briefing>` the Suite agent's message carries. A linked machine with no
 memory copy, because its Suite's machine is older or has not connected yet, refuses the memory tools
 rather than answering from nothing.
 

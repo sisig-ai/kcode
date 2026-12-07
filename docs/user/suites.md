@@ -26,7 +26,13 @@ Artifacts are the Suite's shared record: markdown documents every thread in the 
 
 Every save is a revision. If two threads edit one Artifact at the same time the second save is refused instead of silently overwriting, so agents merge rather than lose text.
 
-The **Memories** tab shows the short facts the Suite's threads saved about this Suite, the Suite agent's included. You can forget one, and every thread stops using it.
+The **Memories** tab shows the short facts the Suite's threads saved about this Suite, with who stands behind each one: **You**, the **Suite agent**, or a **Thread**. Your own decisions (and preferences the Suite agent saved for you) cannot be changed by a member thread; its change waits as a **Proposal** entry instead. **Correct** rewrites a fact as your own decision, **Undo** puts back one of its last five versions, and **Forget** removes it with its history so no thread brings it back.
+
+## Commitments
+
+The **Commitments** tab lists what the Suite promised to deliver and the rule that says when each is done. The Suite agent opens one each time it starts or steers a thread, and when you ask for a follow-up with a date ("follow up on Friday"). When the thread reports, the commitment waits for review; when the thread is blocked on you, it shows as **Waiting on you**. The agent closes one only with evidence that meets its done rule, so a report that says the tests still fail does not close "tests pass". You can mark one done, drop it, or reopen it yourself.
+
+A commitment lists the decisions it was briefed with. If you correct or forget one of them, the commitment is flagged so the agent checks the work still matches.
 
 ## Archive a Suite
 
