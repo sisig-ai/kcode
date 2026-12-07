@@ -31,8 +31,8 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 /** How long one wait on a linked environment holds before the follower asks again. */
 const WAIT_TIMEOUT_MS = 25_000;
-/** How often the linked environments are listed, so a new or removed link is followed. */
-const LINKS_INTERVAL = Duration.seconds(60);
+/** How often linked environments are listed, so a new or removed link is followed within 10 seconds; it reads stored links only. */
+const LINKS_INTERVAL = Duration.seconds(10);
 /**
  * A linked environment that stops answering is retried, backing off to this: one that comes back is
  * read again within 30 seconds, and its threads' explicit sends are refused until then.
@@ -155,7 +155,7 @@ const make = Effect.gen(function* () {
   const watchLinks = Effect.gen(function* () {
     const running = new Map<EnvironmentId, Fiber.Fiber<never, unknown>>();
     const sweep = Effect.gen(function* () {
-      const listed = yield* links.list;
+      const listed = yield* links.names;
       const present = new Set(listed.map((link) => link.environmentId));
       for (const [environmentId, fiber] of running) {
         if (present.has(environmentId)) continue;
