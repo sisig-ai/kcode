@@ -185,7 +185,13 @@ export function MaestroSheet(props: StaticScreenProps<MaestroSheetRouteParams>) 
         // Remount when the conversation switches so the feed and composer
         // reset instead of carrying the previous thread's scroll state.
         key={`${conversation.environmentId}:${conversation.threadId}`}
-        conversation={conversation}
+        environmentId={conversation.environmentId}
+        threadId={conversation.threadId}
+        labels={{
+          opening: gt`Opening Maestro…`,
+          unreachableTitle: gt`Maestro isn't reachable`,
+          unreachableDetail: gt`Reconnect this environment to open the Maestro conversation.`,
+        }}
       />
     );
   })();

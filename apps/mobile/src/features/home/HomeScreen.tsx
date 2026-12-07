@@ -4,6 +4,10 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
+import { useSuites } from "../../state/suites";
+import { suiteMemberThreadKeys } from "@kcode/client-runtime/state/suites";
+import { HomeSuitesSection } from "../suites/HomeSuitesSection";
+import { homeThreadsForList } from "./home-suite-threads";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
@@ -217,6 +221,21 @@ function renderHomeScrollView(props: ScrollViewProps) {
 
 export function HomeScreen(props: HomeScreenProps) {
   const gt = useGT();
+  const suites = useSuites();
+  const suiteMemberKeys = useMemo(() => suiteMemberThreadKeys(suites), [suites]);
+  const searching = props.searchQuery.trim().length > 0;
+  const listThreads = useMemo(
+    () => homeThreadsForList(props.threads, suiteMemberKeys, searching),
+    [props.threads, suiteMemberKeys, searching],
+  );
+  const connectedSuiteEnvironmentIds = props.environments
+    .filter((environment) => environment.connectionState === "connected")
+    .map((environment) => environment.environmentId);
+  const suiteEnvironmentId =
+    props.selectedEnvironmentId !== null &&
+    connectedSuiteEnvironmentIds.includes(props.selectedEnvironmentId)
+      ? props.selectedEnvironmentId
+      : (connectedSuiteEnvironmentIds[0] ?? null);
   const rowLayout = useThreadRowLayout();
   const m = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
@@ -481,7 +500,7 @@ export function HomeScreen(props: HomeScreenProps) {
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
-    threads: props.threads,
+    threads: listThreads,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -526,7 +545,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
-    threadListV2Layout.settledCount > 0;
+    threadListV2Layout.settledCount > 0 ||
+    suites.length > 0;
   const listPaddingBottom = Math.max(
     props.noticeClearance,
     Platform.OS === "ios"
@@ -827,6 +847,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      <HomeSuitesSection
+        environmentId={suiteEnvironmentId}
+        hasConnectedEnvironment={connectedSuiteEnvironmentIds.length > 0}
+        suites={suites}
+      />
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}

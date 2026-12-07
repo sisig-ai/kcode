@@ -82,6 +82,11 @@ import {
 } from "./features/threads/ThreadRouteScreen";
 // maestro: the orchestrator panel is a detached root route (see MaestroSheet).
 import { MaestroSheet } from "./maestro/MaestroSheet";
+import { NewSuiteSheet } from "./features/suites/NewSuiteSheet";
+import { SuiteScreen } from "./features/suites/SuiteScreen";
+import { SuiteThreadsScreen } from "./features/suites/SuiteThreadsScreen";
+import { SuiteArtifactsScreen } from "./features/suites/SuiteArtifactsScreen";
+import { SuiteArtifactScreen } from "./features/suites/SuiteArtifactScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -153,6 +158,8 @@ import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
+import { SettingsSuitesRouteScreen } from "./features/settings/SettingsSuitesRouteScreen";
+import { SettingsModelPickerRouteScreen } from "./features/settings/SettingsModelSelectionRow";
 import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
@@ -187,6 +194,13 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironmentAgentBehavior: msg("Threads"),
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
+  SettingsSuites: msg("Suites"),
+  SettingsModelPicker: msg("Model"),
+  Suite: msg("Suite"),
+  SuiteThreads: msg("Threads"),
+  SuiteArtifacts: msg("Artifacts"),
+  SuiteArtifact: msg("Artifact"),
+  NewSuite: msg("New Suite"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
@@ -293,6 +307,15 @@ const SETTINGS_SCREENS = {
   SettingsLabs: createNativeStackScreen({
     screen: SettingsLabsRouteScreen,
     linking: "settings/labs",
+    options: settingsPage(),
+  }),
+  SettingsSuites: createNativeStackScreen({
+    screen: SettingsSuitesRouteScreen,
+    linking: "settings/suites",
+    options: settingsPage(),
+  }),
+  SettingsModelPicker: createNativeStackScreen({
+    screen: SettingsModelPickerRouteScreen,
     options: settingsPage(),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
@@ -458,6 +481,7 @@ const SETTINGS_SCREENS = {
 
 // iOS 26 header morphing requires one UINavigationBar; nested stacks make the whole screen slide.
 const THREAD_LINKING_PREFIX = "threads/:environmentId/:threadId";
+const SUITE_LINKING_PREFIX = "suites/:environmentId/:suiteId";
 
 export function workspaceLocationFromState(state: NavigationState) {
   const routes = state.routes.filter((route) => !isWorkspaceOverlayRoute(route.name));
@@ -605,6 +629,29 @@ const RootStackConfig = createWorkspaceStackNavigator({
     MaestroSheet: createNativeStackScreen({
       screen: MaestroSheet,
       options: sheetRoute({ detent: 0.62, maxDetent: 1, header: "none", android: "card" }),
+    }),
+    Suite: createNativeStackScreen({
+      screen: SuiteScreen,
+      linking: "suites/:environmentId/:suiteId",
+      options: pageRoute({ duoMinimize: "never" }),
+    }),
+    SuiteThreads: createNativeStackScreen({
+      screen: SuiteThreadsScreen,
+      linking: `${SUITE_LINKING_PREFIX}/threads`,
+      options: pageRoute(),
+    }),
+    SuiteArtifacts: createNativeStackScreen({
+      screen: SuiteArtifactsScreen,
+      linking: `${SUITE_LINKING_PREFIX}/artifacts`,
+      options: pageRoute(),
+    }),
+    SuiteArtifact: createNativeStackScreen({
+      screen: SuiteArtifactScreen,
+      options: pageRoute(),
+    }),
+    NewSuite: createNativeStackScreen({
+      screen: NewSuiteSheet,
+      options: sheetRoute({ detent: 0.7, androidFit: true, android: "card" }),
     }),
     PullRequest: createNativeStackScreen({
       screen: PullRequestRouteScreen,

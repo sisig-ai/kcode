@@ -1,8 +1,9 @@
 import {
   AuthOrchestrationOperateScope,
-  EnvironmentId,
   MAESTRO_RUNTIME_MODE,
+  type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@kcode/contracts";
 import { threadErrorText } from "@kcode/client-runtime/state/threads";
 import { useNavigation } from "@react-navigation/native";
@@ -28,22 +29,27 @@ import { useThreadPendingRequestsFor } from "../state/use-thread-detail";
 import { useThreadComposerStateFor } from "../state/use-thread-composer-state";
 import { useThreadSelectionForRef } from "../state/use-thread-selection";
 import { useThreadRequestsFor } from "../state/use-selected-thread-requests";
-import type { MaestroConversation } from "./maestro-state";
+
+export interface CoordinatorThreadLabels {
+  readonly opening: string;
+  readonly unreachableTitle: string;
+  readonly unreachableDetail: string;
+}
 
 /**
- * The Maestro conversation with the thread screen's feed + composer, driven by
- * an explicit thread ref. Approvals and user input are handled here too.
+ * A coordinator conversation with the thread screen's feed + composer, driven by an explicit
+ * thread ref. Approvals and user input are handled here too.
  */
-export function MaestroThreadSurface(props: { readonly conversation: MaestroConversation }) {
-  const conversationEnvironmentId = EnvironmentId.make(props.conversation.environmentId);
-  // Rebuilt from the two ids so a fresh conversation object for the same thread
-  // does not resubscribe.
+export function MaestroThreadSurface(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly labels: CoordinatorThreadLabels;
+}) {
+  const environmentId = props.environmentId;
+  // Rebuilt from the two ids so a fresh object for the same thread does not resubscribe.
   const ref = useMemo<ScopedThreadRef>(
-    () => ({
-      environmentId: props.conversation.environmentId,
-      threadId: props.conversation.threadId,
-    }),
-    [props.conversation.environmentId, props.conversation.threadId],
+    () => ({ environmentId, threadId: props.threadId }),
+    [environmentId, props.threadId],
   );
   const selection = useThreadSelectionForRef(ref);
   const composer = useThreadComposerStateFor(ref, { forcedRuntimeMode: MAESTRO_RUNTIME_MODE });
@@ -126,17 +132,14 @@ export function MaestroThreadSurface(props: { readonly conversation: MaestroConv
     return (
       <View className="flex-1 bg-screen">
         {detailState.status === "empty" || detailState.status === "synchronizing" ? (
-          <LoadingScreen message={gt`Opening Maestro…`} messagePlacement="above-spinner" />
+          <LoadingScreen message={props.labels.opening} messagePlacement="above-spinner" />
         ) : (
           <View className="flex-1 justify-center px-6">
             <EmptyState
-              title={gt`Maestro isn't reachable`}
-              detail={
-                Option.getOrNull(detailState.error) ??
-                gt`Reconnect this environment to open the Maestro conversation.`
-              }
+              title={props.labels.unreachableTitle}
+              detail={Option.getOrNull(detailState.error) ?? props.labels.unreachableDetail}
               actionLabel={gt`Reconnect environment`}
-              onAction={() => onReconnectEnvironment(conversationEnvironmentId)}
+              onAction={() => onReconnectEnvironment(environmentId)}
             />
           </View>
         )}

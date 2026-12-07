@@ -183,6 +183,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`agent feedback`,
   ],
+  SettingsSuites: [
+    msg({ context: "settings search keyword" })`suite`,
+    msg({ context: "settings search keyword" })`suites`,
+    msg({ context: "settings search keyword" })`suite model`,
+    msg({ context: "settings search keyword" })`archived suites`,
+  ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,
