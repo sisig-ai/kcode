@@ -804,6 +804,20 @@ function projectFileFailureContext(
   }
 }
 
+function projectMutationFailureMessage(
+  cause: ProjectService.ProjectServiceError | ServerRuntimeStartup.ServerRuntimeStartupError,
+): string {
+  switch (cause._tag) {
+    case "ProjectNotEmptyError":
+    case "ProjectInvalidError":
+      return cause.message;
+    case "ProjectConflictError":
+      return `${cause.workspaceRoot} is already added as a project.`;
+    default:
+      return "Failed to mutate project.";
+  }
+}
+
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
@@ -3276,10 +3290,7 @@ export const layerWsRpc = (
               (cause) =>
                 new ProjectMutationError({
                   commandId: mutation.commandId,
-                  message:
-                    cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
-                      ? cause.message
-                      : "Failed to mutate project.",
+                  message: projectMutationFailureMessage(cause),
                   cause,
                 }),
             ),
