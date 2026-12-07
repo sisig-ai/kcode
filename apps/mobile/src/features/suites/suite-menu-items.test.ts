@@ -7,6 +7,7 @@ import { suiteMenuItems, suiteRowMenuItems } from "./suite-menu-items";
 const suite = {
   color: "blue",
   archivedAt: null,
+  needsYou: [],
 } as unknown as ScopedSuite;
 
 const actions = {
@@ -14,6 +15,9 @@ const actions = {
   onOpenThreads: () => undefined,
   onOpenArtifacts: () => undefined,
   onOpenMemories: () => undefined,
+  onOpenNeedsYou: () => undefined,
+  onOpenCommitments: () => undefined,
+  onOpenAutonomy: () => undefined,
   onOpenIcon: () => undefined,
   onSetColor: () => undefined,
   onSetArchived: () => undefined,

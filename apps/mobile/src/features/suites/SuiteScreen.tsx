@@ -129,7 +129,6 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
       : gt`Background: on · ${{ turns: suite.autonomy.turnsToday }} of ${{ limit: suite.autonomy.dailyLimit }} today`;
   const needsYouCount = suite.needsYou.length;
 
-
   return (
     <View className="flex-1 bg-screen">
       <AppBar

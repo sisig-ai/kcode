@@ -109,6 +109,7 @@ function suiteFixture(overrides: Partial<Suite> = {}): Suite {
     goal: "Invoice dates are right in every time zone.",
     instructions: "",
     color: "blue",
+    icon: null,
     coordinatorThreadId: THREAD_ID,
     createdAt: NOW,
     archivedAt: null,
