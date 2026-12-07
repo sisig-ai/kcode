@@ -140,6 +140,7 @@ export interface SuiteServiceShape {
     readonly key: string;
     readonly text: string;
     readonly kind?: MaestroMemoryKind;
+    readonly threadId?: ThreadId;
   }) => Effect.Effect<
     { readonly entry: SuiteMemoryEntry; readonly total: number },
     SuiteInputError | SuiteNotFoundError | SuiteStoreError
@@ -231,6 +232,7 @@ interface MemoryRow {
   readonly text: string;
   readonly kind: string;
   readonly updatedAt: string;
+  readonly updatedByThreadId: string | null;
 }
 
 interface CountRow {
@@ -274,6 +276,7 @@ const toMemoryEntry = (row: MemoryRow): SuiteMemoryEntry => ({
   text: row.text,
   kind: toMemoryKind(row.kind),
   updatedAt: row.updatedAt,
+  updatedByThreadId: row.updatedByThreadId === null ? null : ThreadId.make(row.updatedByThreadId),
 });
 
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -672,7 +675,8 @@ const make = Effect.gen(function* () {
     function* (input) {
       yield* get(input.suiteId).pipe(Effect.asVoid);
       const rows = yield* sql<MemoryRow>`
-        SELECT key, text, kind, updated_at AS "updatedAt"
+        SELECT key, text, kind, updated_at AS "updatedAt",
+               updated_by_thread_id AS "updatedByThreadId"
         FROM suite_memories
         WHERE suite_id = ${input.suiteId}
         ORDER BY updated_at DESC, rowid DESC
@@ -698,12 +702,21 @@ const make = Effect.gen(function* () {
 
       return yield* memoryPermit.withPermits(1)(
         Effect.gen(function* () {
-          const entry = { ...decoded, updatedAt: yield* nowIso } satisfies SuiteMemoryEntry;
+          const entry = {
+            ...decoded,
+            updatedAt: yield* nowIso,
+            updatedByThreadId: input.threadId ?? null,
+          } satisfies SuiteMemoryEntry;
           yield* sql`
-            INSERT INTO suite_memories (suite_id, key, text, kind, updated_at)
-            VALUES (${input.suiteId}, ${entry.key}, ${entry.text}, ${entry.kind}, ${entry.updatedAt})
+            INSERT INTO suite_memories
+              (suite_id, key, text, kind, updated_at, updated_by_thread_id)
+            VALUES (
+              ${input.suiteId}, ${entry.key}, ${entry.text}, ${entry.kind}, ${entry.updatedAt},
+              ${entry.updatedByThreadId}
+            )
             ON CONFLICT (suite_id, key) DO UPDATE
-              SET text = excluded.text, kind = excluded.kind, updated_at = excluded.updated_at
+              SET text = excluded.text, kind = excluded.kind, updated_at = excluded.updated_at,
+                  updated_by_thread_id = excluded.updated_by_thread_id
           `.pipe(Effect.mapError(storeError("write-memory")));
           yield* sql`
             DELETE FROM suite_memories

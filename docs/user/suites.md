@@ -26,7 +26,7 @@ Artifacts are the Suite's shared record: markdown documents every thread in the 
 
 Every save is a revision. If two threads edit one Artifact at the same time the second save is refused instead of silently overwriting, so agents merge rather than lose text.
 
-The **Memories** tab shows the short facts the Suite agent saved about this Suite. You can forget one, and the agent stops using it.
+The **Memories** tab shows the short facts the Suite's threads saved about this Suite, the Suite agent's included. You can forget one, and every thread stops using it.
 
 ## Archive a Suite
 

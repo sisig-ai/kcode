@@ -616,7 +616,28 @@ it.effect("memory is per Suite, forget is scoped, and the cap evicts the oldest"
       });
       assert.equal(written.entry.key, "deploy");
       assert.equal(written.entry.kind, "fact");
+      assert.equal(written.entry.updatedByThreadId, null);
       assert.equal(written.total, 1);
+
+      const authored = yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "goal-gate",
+        text: "The changelog is the gate.",
+        kind: "project",
+        threadId: alpha.coordinatorThreadId,
+      });
+      assert.equal(authored.entry.updatedByThreadId, alpha.coordinatorThreadId);
+      assert.equal(authored.total, 2);
+      const authoredRead = yield* service.readMemories({ suiteId: alpha.id, query: "changelog" });
+      assert.equal(authoredRead[0]?.updatedByThreadId, alpha.coordinatorThreadId);
+
+      // A write without a thread clears the author, because the last write wins.
+      const anonymousAgain = yield* service.writeMemory({
+        suiteId: alpha.id,
+        key: "goal-gate",
+        text: "The changelog is still the gate.",
+      });
+      assert.equal(anonymousAgain.entry.updatedByThreadId, null);
 
       const betaMemories = yield* service.readMemories({ suiteId: beta.id });
       assert.deepEqual(betaMemories, []);

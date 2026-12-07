@@ -1,8 +1,9 @@
 import * as Effect from "effect/Effect";
 
 import * as SuiteService from "../../../suite/SuiteService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { suiteAgentOnly, suiteFailure, suiteThreadOnly } from "../suite/access.ts";
+import { suiteFailure, suiteThreadOnly } from "../suite/access.ts";
 import {
   SuiteMemoryToolkit,
   type SuiteMemoryForgetInput,
@@ -29,7 +30,8 @@ export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
   ),
   suite_memory_write: McpToolAccess.actsAsCaller((input: SuiteMemoryWriteInput) =>
     Effect.gen(function* () {
-      const suite = yield* suiteAgentOnly();
+      const suite = yield* suiteThreadOnly();
+      const threadId = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
       const suites = yield* SuiteService.SuiteService;
       return yield* suites
         .writeMemory({
@@ -37,13 +39,14 @@ export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
           key: input.key,
           text: input.text,
           ...(input.kind === undefined ? {} : { kind: input.kind }),
+          ...(threadId === undefined ? {} : { threadId }),
         })
         .pipe(Effect.mapError(suiteFailure));
     }),
   ),
   suite_memory_forget: McpToolAccess.actsAsCaller((input: SuiteMemoryForgetInput) =>
     Effect.gen(function* () {
-      const suite = yield* suiteAgentOnly();
+      const suite = yield* suiteThreadOnly();
       const suites = yield* SuiteService.SuiteService;
       return yield* suites
         .forgetMemory({ suiteId: suite.id, key: input.key })

@@ -1,10 +1,10 @@
-/** The tools that keep a Suite's short facts, one memory per Suite: every thread reads, its agent writes. */
+/** The tools that keep a Suite's short facts, one memory per Suite: every thread in the Suite reads and writes. */
 import {
-  MaestroMemoryEntry,
   MaestroMemoryKind,
   OrchestratorMcpFailure,
   SUITE_MEMORY_MAX_ENTRIES,
   SuiteGoal,
+  SuiteMemoryEntry,
   SuiteTitle,
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
@@ -57,11 +57,11 @@ const total = Schema.Int.check(
 
 export const SuiteMemoryReadResult = Schema.Struct({
   suite: Schema.Struct({ title: SuiteTitle, goal: SuiteGoal }),
-  entries: Schema.Array(MaestroMemoryEntry),
+  entries: Schema.Array(SuiteMemoryEntry),
 });
 export type SuiteMemoryReadResult = typeof SuiteMemoryReadResult.Type;
 
-export const SuiteMemoryWriteResult = Schema.Struct({ entry: MaestroMemoryEntry, total });
+export const SuiteMemoryWriteResult = Schema.Struct({ entry: SuiteMemoryEntry, total });
 export type SuiteMemoryWriteResult = typeof SuiteMemoryWriteResult.Type;
 
 export const SuiteMemoryForgetResult = Schema.Struct({ removed: Schema.Boolean, total });
@@ -69,7 +69,7 @@ export type SuiteMemoryForgetResult = typeof SuiteMemoryForgetResult.Type;
 
 const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   description:
-    "Read this Suite's long-term memory: short facts saved in earlier turns (the goal's details, decisions, threads worth tracking). Call it at the start of every turn, after compaction most of all. This is this Suite's memory; separate from Maestro's memory and from other Suites. Every thread in the Suite can read it; only the Suite agent changes it. `query` filters by text. Example: {query:'release'}.",
+    "Read this Suite's long-term memory: short facts saved in earlier turns (the goal's details, decisions, threads worth tracking). Call it at the start of every turn, after compaction most of all. This is this Suite's memory, shared by every thread in the Suite; separate from Maestro's memory and from other Suites. Each entry names the thread that last wrote it. `query` filters by text. Example: {query:'release'}.",
   parameters: SuiteMemoryReadInput,
   success: SuiteMemoryReadResult,
   failure: OrchestratorMcpFailure,
@@ -85,7 +85,7 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
 
 const SuiteMemoryWriteTool = Tool.make("suite_memory_write", {
   description:
-    "Save or replace one durable fact in this Suite's memory, keyed by a short slug. One fact per key, under 600 characters. This is this Suite's memory; separate from Maestro's memory and from other Suites. Example: {key:'goal-release-date', kind:'project', text:'1.0 ships on the 14th; the changelog is the gate.'}.",
+    "Save or replace one durable fact in this Suite's memory, keyed by a short slug. One fact per key, under 600 characters. Every thread in the Suite shares this memory and the last write to a key wins, so read first and keep keys specific. Separate from Maestro's memory and from other Suites. Example: {key:'goal-release-date', kind:'project', text:'1.0 ships on the 14th; the changelog is the gate.'}.",
   parameters: SuiteMemoryWriteInput,
   success: SuiteMemoryWriteResult,
   failure: OrchestratorMcpFailure,
@@ -97,11 +97,11 @@ const SuiteMemoryWriteTool = Tool.make("suite_memory_write", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
 
 const SuiteMemoryForgetTool = Tool.make("suite_memory_forget", {
   description:
-    "Delete one fact from this Suite's memory by key, when it is wrong or no longer useful. Example: {key:'goal-release-date'}.",
+    "Delete one fact from this Suite's memory by key, when it is wrong or no longer useful. It is gone for every thread in the Suite. Example: {key:'goal-release-date'}.",
   parameters: SuiteMemoryForgetInput,
   success: SuiteMemoryForgetResult,
   failure: OrchestratorMcpFailure,
@@ -113,7 +113,7 @@ const SuiteMemoryForgetTool = Tool.make("suite_memory_forget", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
 
 export const SuiteMemoryToolkit = Toolkit.make(
   SuiteMemoryReadTool,

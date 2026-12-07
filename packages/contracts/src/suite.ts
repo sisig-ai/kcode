@@ -7,7 +7,12 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
-import { MAESTRO_PROJECT_ID, MaestroMemoryEntry, MaestroMemoryKey } from "./maestro.ts";
+import {
+  MAESTRO_PROJECT_ID,
+  MaestroMemoryKey,
+  MaestroMemoryKind,
+  MaestroMemoryText,
+} from "./maestro.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -93,7 +98,15 @@ export const SuiteArtifact = Schema.Struct({
 });
 export type SuiteArtifact = typeof SuiteArtifact.Type;
 
-export const SuiteMemoryEntry = MaestroMemoryEntry;
+/** One durable fact a Suite keeps across its threads. */
+export const SuiteMemoryEntry = Schema.Struct({
+  key: MaestroMemoryKey,
+  text: MaestroMemoryText,
+  kind: MaestroMemoryKind,
+  updatedAt: Schema.String,
+  /** The thread that last wrote the entry; absent from servers older than this field. */
+  updatedByThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+});
 export type SuiteMemoryEntry = typeof SuiteMemoryEntry.Type;
 
 export const Suite = Schema.Struct({

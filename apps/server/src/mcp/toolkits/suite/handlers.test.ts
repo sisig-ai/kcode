@@ -290,6 +290,7 @@ it.effect("a Suite agent keeps its memory to its own Suite", () => {
             text: "The changelog is the gate.",
             kind: "project",
             updatedAt: expect.any(String),
+            updatedByThreadId: alpha.coordinatorThreadId,
           },
         ],
       });
@@ -308,39 +309,44 @@ it.effect("a Suite agent keeps its memory to its own Suite", () => {
   );
 });
 
-it.effect("a member thread reads its Suite's memory, and only the agent writes it", () => {
+it.effect("every thread in a Suite shares its memory, and no other Suite's thread sees it", () => {
+  const alphaMember = ThreadId.make("thread:alpha-member");
+  const betaMember = ThreadId.make("thread:beta-member");
+  const outside = ThreadId.make("thread:outside");
   const harness = makeHarness({
     threads: [
-      {
-        id: ThreadId.make("thread:member"),
-        projectId: ProjectId.make("project:one"),
-        title: "One",
-      },
-      {
-        id: ThreadId.make("thread:outside"),
-        projectId: ProjectId.make("project:two"),
-        title: "Two",
-      },
+      { id: alphaMember, projectId: ProjectId.make("project:one"), title: "Alpha member" },
+      { id: betaMember, projectId: ProjectId.make("project:two"), title: "Beta member" },
+      { id: outside, projectId: ProjectId.make("project:three"), title: "Outside" },
     ],
   });
   return harness.run(
     Effect.fnUntraced(function* ({ suites, memory }) {
       const alpha = yield* suites.create({ title: "Alpha", goal: "Ship 1.0" });
+      const beta = yield* suites.create({ title: "Beta" });
       yield* suites.addThread({
         suiteId: alpha.id,
-        threadId: ThreadId.make("thread:member"),
-        title: "One",
+        threadId: alphaMember,
+        title: "Alpha member",
         source: "adopted",
       });
-      yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_write", {
-        key: "goal-gate",
-        text: "The changelog is the gate.",
-        kind: "project",
+      yield* suites.addThread({
+        suiteId: beta.id,
+        threadId: betaMember,
+        title: "Beta member",
+        source: "adopted",
       });
 
+      // A member thread writes, and the agent reads it back with its author.
       expect(
-        yield* invoke(memory, ThreadId.make("thread:member"), "suite_memory_read", {}),
-      ).toEqual({
+        yield* invoke(memory, alphaMember, "suite_memory_write", {
+          key: "goal-gate",
+          text: "The changelog is the gate.",
+          kind: "project",
+        }),
+      ).toMatchObject({ entry: { key: "goal-gate", updatedByThreadId: alphaMember }, total: 1 });
+
+      expect(yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_read", {})).toEqual({
         suite: { title: "Alpha", goal: "Ship 1.0" },
         entries: [
           {
@@ -348,35 +354,79 @@ it.effect("a member thread reads its Suite's memory, and only the agent writes i
             text: "The changelog is the gate.",
             kind: "project",
             updatedAt: expect.any(String),
+            updatedByThreadId: alphaMember,
           },
         ],
       });
 
+      // The agent writes a key, then the member overwrites it: the last write wins with its author.
+      yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_write", {
+        key: "goal-release-date",
+        text: "1.0 ships on the 14th.",
+        kind: "project",
+      });
+      expect(
+        yield* invoke(memory, alphaMember, "suite_memory_write", {
+          key: "goal-release-date",
+          text: "1.0 ships on the 21st.",
+          kind: "project",
+        }),
+      ).toMatchObject({
+        entry: {
+          key: "goal-release-date",
+          text: "1.0 ships on the 21st.",
+          updatedByThreadId: alphaMember,
+        },
+      });
+      expect(
+        yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_read", { query: "21st" }),
+      ).toMatchObject({
+        entries: [
+          {
+            key: "goal-release-date",
+            text: "1.0 ships on the 21st.",
+            updatedByThreadId: alphaMember,
+          },
+        ],
+      });
+
+      // A member thread forgets one of its Suite's facts.
+      expect(
+        yield* invoke(memory, alphaMember, "suite_memory_forget", { key: "goal-release-date" }),
+      ).toMatchObject({ removed: true, total: 1 });
+
+      // The same key in two Suites stays two different facts.
+      yield* invoke(memory, betaMember, "suite_memory_write", {
+        key: "goal-gate",
+        text: "Beta's own gate.",
+        kind: "project",
+      });
+      expect(
+        yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_read", { query: "gate" }),
+      ).toMatchObject({ entries: [{ text: "The changelog is the gate." }] });
+      expect(
+        yield* invoke(memory, betaMember, "suite_memory_read", { query: "gate" }),
+      ).toMatchObject({
+        entries: [{ key: "goal-gate", text: "Beta's own gate.", updatedByThreadId: betaMember }],
+      });
+
+      expect(
+        yield* invoke(memory, betaMember, "suite_memory_forget", { key: "goal-gate" }),
+      ).toMatchObject({ removed: true });
+      expect(
+        yield* invoke(memory, alphaMember, "suite_memory_read", { query: "gate" }),
+      ).toMatchObject({ entries: [{ text: "The changelog is the gate." }] });
+
       for (const [name, params] of [
+        ["suite_memory_read", {}],
         ["suite_memory_write", { key: "fact-one", text: "One." }],
         ["suite_memory_forget", { key: "fact-one" }],
       ] as const) {
-        expect(yield* invoke(memory, ThreadId.make("thread:member"), name, params)).toMatchObject({
+        expect(yield* invoke(memory, outside, name, params)).toMatchObject({
           code: "capability_denied",
-          message: "This tool is only available to a Suite agent.",
+          message: "This tool is only available to threads in a Suite.",
         });
       }
-
-      expect(
-        yield* invoke(memory, ThreadId.make("thread:outside"), "suite_memory_read", {}),
-      ).toMatchObject({
-        code: "capability_denied",
-        message: "This tool is only available to threads in a Suite.",
-      });
-      expect(
-        yield* invoke(memory, ThreadId.make("thread:outside"), "suite_memory_write", {
-          key: "fact-one",
-          text: "One.",
-        }),
-      ).toMatchObject({
-        code: "capability_denied",
-        message: "This tool is only available to a Suite agent.",
-      });
     }),
   );
 });
