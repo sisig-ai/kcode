@@ -83,6 +83,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.suitesWriteMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesUndoMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesUpdateCommitment]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesDismissNeedsYou]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetNpmRelease]: AuthOrchestrationReadScope,

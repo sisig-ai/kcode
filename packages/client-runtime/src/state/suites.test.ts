@@ -1,4 +1,6 @@
 import {
+  DEFAULT_SUITE_ATTENTION,
+  DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
   SuiteId,
   SuiteError,
@@ -138,6 +140,11 @@ function makeSuite(input: {
     artifacts: [],
     memoryCount: 0,
     commitments: [],
+    autonomy: DEFAULT_SUITE_AUTONOMY,
+    authority: "conservative",
+    attention: DEFAULT_SUITE_ATTENTION,
+    activity: [],
+    needsYou: [],
   };
 }
 

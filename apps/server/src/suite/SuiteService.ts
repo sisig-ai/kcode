@@ -10,8 +10,9 @@ import {
   MaestroMemoryKey,
   MaestroMemoryKind,
   MaestroMemoryText,
-  type ModelSelection,
+  ModelSelection,
   SUITE_ARTIFACT_MAX_COUNT,
+  SUITE_BACKGROUND_DAILY_LIMIT_MAX,
   SUITE_MEMORY_MAX_ENTRIES,
   SUITES_PROJECT_ID,
   SUITES_PROJECT_TITLE,
@@ -20,12 +21,22 @@ import {
   SUITE_ARTIFACT_NAME_MAX_LENGTH,
   SuiteArtifactContent,
   SuiteArtifactName,
+  type SuiteActivity,
+  type SuiteAutonomy,
+  SuiteAuthorityPreset,
+  SuiteBackgroundOutcome,
   SuiteColor,
   SuiteCreateInput,
+  type SuiteDismissNeedsYouInput,
+  type SuiteDismissNeedsYouResult,
   SuiteId,
+  type SuiteNeedsYouItem,
+  SuiteNeedsYouKind,
+  SuiteQuietHours,
   type Suite,
   type SuiteArtifact,
   type SuiteArtifactSummary,
+  type SuiteAttention,
   type SuiteCommitment,
   type SuiteCommitmentOwner,
   type SuiteCommitmentSource,
@@ -109,6 +120,7 @@ export class SuiteStoreError extends Schema.TaggedError<SuiteStoreError>()("Suit
     "read-artifact",
     "write-artifact",
     "delete-artifact",
+    "needs-you",
   ]),
   cause: Schema.Defect(),
 }) {}
@@ -242,6 +254,12 @@ export interface SuiteServiceShape {
     readonly state: SuiteCommitmentState;
     readonly resolution?: string;
   }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  /** The user closes one item a background turn left in "Needs you"; only those can be closed. */
+  readonly dismissNeedsYou: (
+    input: SuiteDismissNeedsYouInput,
+  ) => Effect.Effect<SuiteDismissNeedsYouResult, SuiteNotFoundError | SuiteStoreError>;
+  /** Publishes the current snapshot, after the sweep changed rows behind the service's back. */
+  readonly refresh: Effect.Effect<void, SuiteStoreError>;
   /**
    * The Suite agent launched or messaged a member thread: open its commitment, or move the open
    * one back to work. Returns the commitment the thread now works on.
@@ -295,6 +313,9 @@ export const SUITE_MEMORY_INPUT_REASON =
   "A Suite memory needs a key of 1-64 characters and text of 1-600 characters.";
 const SUITE_ARTIFACT_NAME_REASON = `An artifact needs a name of 1-${SUITE_ARTIFACT_NAME_MAX_LENGTH} characters.`;
 const SUITE_ARTIFACT_CONTENT_REASON = `An artifact can hold at most ${SUITE_ARTIFACT_CONTENT_MAX_LENGTH} characters.`;
+const SUITE_AUTONOMY_REASON = `A Suite's autonomy needs a whole daily limit from 1 to ${SUITE_BACKGROUND_DAILY_LIMIT_MAX}, a model selection or none, and quiet hours in 24-hour time.`;
+/** Background turns the snapshot carries; older ones stay in the table. */
+const SNAPSHOT_ACTIVITY = 20;
 
 const decodeSuiteCreate = Schema.decodeUnknownEffect(SuiteCreateInput);
 const decodeSuiteUpdate = Schema.decodeUnknownEffect(SuiteUpdateInput);
@@ -317,6 +338,39 @@ interface SuiteRow {
   readonly coordinatorThreadId: string;
   readonly createdAt: string;
   readonly archivedAt: string | null;
+  readonly autonomyEnabled: number;
+  readonly autonomyPaused: number;
+  readonly autonomyDailyLimit: number;
+  readonly quietHoursJson: string | null;
+  readonly backgroundModelSelectionJson: string | null;
+  readonly authorityPreset: string;
+  readonly notifyApprovals: number;
+  readonly notifyFailures: number;
+}
+
+interface ActivityRow {
+  readonly turnId: string;
+  readonly messageId: string;
+  readonly reasonsJson: string;
+  readonly catchUp: number;
+  readonly dispatchedAt: string;
+  readonly outcome: string | null;
+  readonly summary: string | null;
+  readonly checkedJson: string;
+  readonly recordedAt: string | null;
+}
+
+interface NeedsYouRow {
+  readonly itemId: string;
+  readonly kind: string;
+  readonly title: string;
+  readonly detail: string | null;
+  readonly threadEnvironmentId: string | null;
+  readonly threadId: string | null;
+  readonly commitmentId: string | null;
+  readonly activityId: string | null;
+  readonly since: string;
+  readonly notifiedAt: string | null;
 }
 
 interface MemberRow {
@@ -388,6 +442,66 @@ const toSuiteColor = (value: string): SuiteColor => (isSuiteColor(value) ? value
 
 export const toMemoryOrigin = (value: string): SuiteMemoryOrigin =>
   value === "owner" || value === "member" ? value : "coordinator";
+
+const isSuiteAuthorityPreset = Schema.is(SuiteAuthorityPreset);
+const isBackgroundOutcome = Schema.is(SuiteBackgroundOutcome);
+const isNeedsYouKind = Schema.is(SuiteNeedsYouKind);
+const decodeQuietHoursJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.NullOr(SuiteQuietHours)),
+);
+const decodeModelSelectionJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.NullOr(ModelSelection)),
+);
+const decodeStringArrayJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+
+const encodeJsonColumn = (value: object | null): string | null =>
+  value === null ? null : JSON.stringify(value);
+
+/** A stored JSON column: a bad value reads as absent rather than failing the whole snapshot. */
+const jsonColumn = <A>(value: string | null, decode: (value: string | null) => Option.Option<A>) =>
+  Option.getOrNull(decode(value));
+
+const toAutonomy = (row: SuiteRow, turnsToday: number): SuiteAutonomy => ({
+  enabled: row.autonomyEnabled === 1,
+  paused: row.autonomyPaused === 1,
+  dailyLimit: row.autonomyDailyLimit,
+  quietHours: jsonColumn(row.quietHoursJson, decodeQuietHoursJson),
+  backgroundModelSelection: jsonColumn(row.backgroundModelSelectionJson, decodeModelSelectionJson),
+  turnsToday,
+});
+
+const toAttention = (row: SuiteRow): SuiteAttention => ({
+  notifyApprovals: row.notifyApprovals === 1,
+  notifyFailures: row.notifyFailures === 1,
+});
+
+const toActivity = (row: ActivityRow): SuiteActivity => ({
+  id: row.turnId,
+  messageId: row.messageId,
+  reasons: Option.getOrElse(decodeStringArrayJson(row.reasonsJson), () => []),
+  catchUp: row.catchUp === 1,
+  dispatchedAt: row.dispatchedAt,
+  outcome: row.outcome !== null && isBackgroundOutcome(row.outcome) ? row.outcome : null,
+  summary: row.summary,
+  checked: Option.getOrElse(decodeStringArrayJson(row.checkedJson), () => []),
+  recordedAt: row.recordedAt,
+});
+
+const toNeedsYouItem = (row: NeedsYouRow): SuiteNeedsYouItem => ({
+  id: row.itemId,
+  kind: isNeedsYouKind(row.kind) ? row.kind : "needs_user",
+  title: row.title,
+  detail: row.detail,
+  threadEnvironmentId:
+    row.threadEnvironmentId === null ? null : EnvironmentId.make(row.threadEnvironmentId),
+  threadId: row.threadId === null ? null : ThreadId.make(row.threadId),
+  commitmentId: row.commitmentId,
+  activityId: row.activityId,
+  since: row.since,
+  notifiedAt: row.notifiedAt,
+});
 
 const toMemoryEntry = (row: MemoryRow): SuiteMemoryEntry => ({
   key: row.key,
@@ -490,6 +604,41 @@ const make = Effect.gen(function* () {
     return rows.map(toCommitment);
   });
 
+  const countTurnsToday = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    const rows = yield* sql<CountRow>`
+      SELECT COUNT(*) AS "count" FROM suite_background_turns
+      WHERE suite_id = ${suiteId}
+        AND dispatched_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-24 hours')
+    `;
+    return rows[0]?.count ?? 0;
+  });
+
+  const loadSnapshotActivity = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    const rows = yield* sql<ActivityRow>`
+      SELECT turn_id AS "turnId", message_id AS "messageId", reasons_json AS "reasonsJson",
+             catch_up AS "catchUp", dispatched_at AS "dispatchedAt", outcome, summary,
+             checked_json AS "checkedJson", recorded_at AS "recordedAt"
+      FROM suite_background_turns
+      WHERE suite_id = ${suiteId}
+      ORDER BY dispatched_at DESC, rowid DESC
+      LIMIT ${SNAPSHOT_ACTIVITY}
+    `;
+    return rows.map(toActivity);
+  });
+
+  const loadNeedsYou = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    const rows = yield* sql<NeedsYouRow>`
+      SELECT item_id AS "itemId", kind, title, detail,
+             thread_environment_id AS "threadEnvironmentId", thread_id AS "threadId",
+             commitment_id AS "commitmentId", activity_id AS "activityId", since,
+             notified_at AS "notifiedAt"
+      FROM suite_needs_you
+      WHERE suite_id = ${suiteId}
+      ORDER BY since, rowid
+    `;
+    return rows.map(toNeedsYouItem);
+  });
+
   const toSuite = Effect.fnUntraced(function* (row: SuiteRow) {
     const suiteId = SuiteId.make(row.suiteId);
     return {
@@ -505,6 +654,11 @@ const make = Effect.gen(function* () {
       artifacts: yield* loadArtifactSummaries(suiteId),
       memoryCount: yield* countMemories(suiteId),
       commitments: yield* loadSnapshotCommitments(suiteId),
+      autonomy: toAutonomy(row, yield* countTurnsToday(suiteId)),
+      authority: isSuiteAuthorityPreset(row.authorityPreset) ? row.authorityPreset : "conservative",
+      attention: toAttention(row),
+      activity: yield* loadSnapshotActivity(suiteId),
+      needsYou: yield* loadNeedsYou(suiteId),
     } satisfies Suite;
   });
 
@@ -512,7 +666,13 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<SuiteRow>`
       SELECT suite_id AS "suiteId", title, goal, instructions, color,
              coordinator_thread_id AS "coordinatorThreadId",
-             created_at AS "createdAt", archived_at AS "archivedAt"
+             created_at AS "createdAt", archived_at AS "archivedAt",
+             autonomy_enabled AS "autonomyEnabled", autonomy_paused AS "autonomyPaused",
+             autonomy_daily_limit AS "autonomyDailyLimit",
+             quiet_hours_json AS "quietHoursJson",
+             background_model_selection_json AS "backgroundModelSelectionJson",
+             authority_preset AS "authorityPreset", notify_approvals AS "notifyApprovals",
+             notify_failures AS "notifyFailures"
       FROM suites
       ORDER BY created_at DESC, rowid DESC
     `;
@@ -523,7 +683,13 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<SuiteRow>`
       SELECT suite_id AS "suiteId", title, goal, instructions, color,
              coordinator_thread_id AS "coordinatorThreadId",
-             created_at AS "createdAt", archived_at AS "archivedAt"
+             created_at AS "createdAt", archived_at AS "archivedAt",
+             autonomy_enabled AS "autonomyEnabled", autonomy_paused AS "autonomyPaused",
+             autonomy_daily_limit AS "autonomyDailyLimit",
+             quiet_hours_json AS "quietHoursJson",
+             background_model_selection_json AS "backgroundModelSelectionJson",
+             authority_preset AS "authorityPreset", notify_approvals AS "notifyApprovals",
+             notify_failures AS "notifyFailures"
       FROM suites
       WHERE suite_id = ${suiteId}
     `;
@@ -657,9 +823,21 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** A whole number of background turns a day, or the reason the patch is refused. */
+  const isDailyLimit = (value: number) =>
+    Number.isInteger(value) && value >= 1 && value <= SUITE_BACKGROUND_DAILY_LIMIT_MAX;
+
   const update: SuiteServiceShape["update"] = Effect.fn("SuiteService.update")(function* (input) {
+    const requestedLimit = input.autonomy?.dailyLimit;
+    if (requestedLimit !== undefined && !isDailyLimit(requestedLimit)) {
+      return yield* new SuiteInputError({ reason: SUITE_AUTONOMY_REASON });
+    }
+    const invalidReason =
+      input.autonomy !== undefined || input.attention !== undefined
+        ? SUITE_AUTONOMY_REASON
+        : SUITE_INPUT_REASON;
     const decoded = yield* decodeSuiteUpdate(input).pipe(
-      Effect.mapError(() => new SuiteInputError({ reason: SUITE_INPUT_REASON })),
+      Effect.mapError(() => new SuiteInputError({ reason: invalidReason })),
     );
     const current = yield* get(decoded.suiteId);
     const title = decoded.title ?? current.title;
@@ -672,22 +850,103 @@ const make = Effect.gen(function* () {
         : decoded.archived
           ? (current.archivedAt ?? (yield* nowIso))
           : null;
+    const autonomy = {
+      enabled: decoded.autonomy?.enabled ?? current.autonomy.enabled,
+      paused: decoded.autonomy?.paused ?? current.autonomy.paused,
+      dailyLimit: decoded.autonomy?.dailyLimit ?? current.autonomy.dailyLimit,
+      quietHours:
+        decoded.autonomy?.quietHours === undefined
+          ? current.autonomy.quietHours
+          : decoded.autonomy.quietHours,
+      backgroundModelSelection:
+        decoded.autonomy?.backgroundModelSelection === undefined
+          ? current.autonomy.backgroundModelSelection
+          : decoded.autonomy.backgroundModelSelection,
+    };
+    const attention = {
+      notifyApprovals: decoded.attention?.notifyApprovals ?? current.attention.notifyApprovals,
+      notifyFailures: decoded.attention?.notifyFailures ?? current.attention.notifyFailures,
+    };
+    const changes: Array<Effect.Effect<void, SuiteStoreError>> = [];
     if (
-      title === current.title &&
-      goal === current.goal &&
-      instructions === current.instructions &&
-      color === current.color &&
-      archivedAt === current.archivedAt
+      title !== current.title ||
+      goal !== current.goal ||
+      instructions !== current.instructions ||
+      color !== current.color ||
+      archivedAt !== current.archivedAt
     ) {
-      return current;
+      changes.push(
+        sql`
+          UPDATE suites
+          SET title = ${title}, goal = ${goal}, instructions = ${instructions}, color = ${color},
+              archived_at = ${archivedAt}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
     }
+    // Each column is written only when it changed, so a concurrent change to another one stays.
+    if (autonomy.enabled !== current.autonomy.enabled) {
+      changes.push(
+        sql`
+          UPDATE suites SET autonomy_enabled = ${autonomy.enabled ? 1 : 0}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
+    }
+    if (autonomy.paused !== current.autonomy.paused) {
+      changes.push(
+        sql`
+          UPDATE suites SET autonomy_paused = ${autonomy.paused ? 1 : 0}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
+    }
+    if (autonomy.dailyLimit !== current.autonomy.dailyLimit) {
+      changes.push(
+        sql`
+          UPDATE suites SET autonomy_daily_limit = ${autonomy.dailyLimit}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
+    }
+    if (encodeJsonColumn(autonomy.quietHours) !== encodeJsonColumn(current.autonomy.quietHours)) {
+      changes.push(
+        sql`
+          UPDATE suites SET quiet_hours_json = ${encodeJsonColumn(autonomy.quietHours)}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
+    }
+    if (
+      encodeJsonColumn(autonomy.backgroundModelSelection) !==
+      encodeJsonColumn(current.autonomy.backgroundModelSelection)
+    ) {
+      changes.push(
+        sql`
+          UPDATE suites SET background_model_selection_json = ${encodeJsonColumn(autonomy.backgroundModelSelection)}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
+    }
+    if (attention.notifyApprovals !== current.attention.notifyApprovals) {
+      changes.push(
+        sql`
+          UPDATE suites SET notify_approvals = ${attention.notifyApprovals ? 1 : 0}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
+    }
+    if (attention.notifyFailures !== current.attention.notifyFailures) {
+      changes.push(
+        sql`
+          UPDATE suites SET notify_failures = ${attention.notifyFailures ? 1 : 0}
+          WHERE suite_id = ${current.id}
+        `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
+      );
+    }
+    if (changes.length === 0) return current;
 
-    yield* sql`
-      UPDATE suites
-      SET title = ${title}, goal = ${goal}, instructions = ${instructions}, color = ${color},
-          archived_at = ${archivedAt}
-      WHERE suite_id = ${input.suiteId}
-    `.pipe(Effect.mapError(storeError("update")));
+    yield* Effect.forEach(changes, (change) => change, { discard: true });
 
     if (title !== current.title) {
       // A Suite whose agent chat was deleted still renames: the row is what a client reads.
@@ -1366,6 +1625,31 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const dismissNeedsYou: SuiteServiceShape["dismissNeedsYou"] = Effect.fn(
+    "SuiteService.dismissNeedsYou",
+  )(function* (input) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    // Every other kind goes away when its own source resolves, so only a turn's item is deleted.
+    const rows = yield* sql<{ readonly activityId: string | null }>`
+      DELETE FROM suite_needs_you
+      WHERE suite_id = ${input.suiteId} AND item_id = ${input.itemId} AND kind = 'needs_user'
+      RETURNING activity_id AS "activityId"
+    `.pipe(Effect.mapError(storeError("needs-you")));
+    const row = rows[0];
+    if (row === undefined) return { removed: false };
+    if (row.activityId !== null) {
+      // The turn is marked so the sweep does not raise the same item from its outcome again.
+      yield* sql`
+        UPDATE suite_background_turns SET dismissed_at = ${yield* nowIso}
+        WHERE suite_id = ${input.suiteId} AND turn_id = ${row.activityId}
+      `.pipe(Effect.mapError(storeError("needs-you")));
+    }
+    yield* publish;
+    return { removed: true };
+  });
+
+  const refresh: SuiteServiceShape["refresh"] = publish;
+
   const noteThreadDispatch: SuiteServiceShape["noteThreadDispatch"] = Effect.fn(
     "SuiteService.noteThreadDispatch",
   )(function* (input) {
@@ -1561,6 +1845,8 @@ const make = Effect.gen(function* () {
     updateCommitment,
     closeCommitment,
     setCommitmentStateByUser,
+    dismissNeedsYou,
+    refresh,
     noteThreadDispatch,
     noteThreadReport,
     listArtifacts,

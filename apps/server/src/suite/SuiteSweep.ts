@@ -1,0 +1,512 @@
+import {
+  CommandId,
+  type EnvironmentId,
+  MessageId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
+  type Suite,
+} from "@kcode/contracts";
+import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
+import * as SuiteService from "./SuiteService.ts";
+import {
+  SUITE_TURN_OUTCOME_SCHEMA,
+  SWEEP_DAY_MS,
+  commitmentConditions,
+  encodeStringList,
+  isoAt,
+  decodeTurnOutcome,
+  isInQuietHours,
+  needsYouDrafts,
+  pullRequestPrefix,
+  shouldNotify,
+  threadConditions,
+  wakeBlocker,
+  wakeMessage,
+  type NeedsYouDraft,
+  type SweepThread,
+} from "./sweep.ts";
+
+/** The scheduler ticks every 5 s; a Suite's conditions do not need a faster pass than this. */
+const SUITE_SWEEP_INTERVAL_MS = 15_000;
+
+const CONDITION_RETENTION_MS = 7 * 24 * 60 * 60_000;
+/** A wake whose run never appeared is over; nothing will report an outcome for it. */
+const TURN_START_GRACE_MS = 6 * 60 * 60_000;
+
+const TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
+
+export interface SuiteSweepShape {
+  /** One full pass over every Suite that is not archived. */
+  readonly sweep: Effect.Effect<void>;
+}
+
+export class SuiteSweep extends Context.Service<SuiteSweep, SuiteSweepShape>()(
+  "kcode/suite/SuiteSweep",
+) {}
+
+interface ConditionRow {
+  readonly conditionKey: string;
+  readonly kind: string;
+  readonly label: string;
+  readonly firstSeenAt: string;
+  readonly wokenAt: string | null;
+  readonly resolvedAt: string | null;
+}
+
+interface OutstandingTurnRow {
+  readonly turnId: string;
+  readonly messageId: string;
+  readonly dispatchedAt: string;
+}
+
+interface NeedsYouRow {
+  readonly itemId: string;
+  readonly kind: string;
+  readonly notifiedAt: string | null;
+}
+
+interface NeedsUserTurnRow {
+  readonly turnId: string;
+  readonly summary: string | null;
+  readonly recordedAt: string | null;
+}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const suites = yield* SuiteService.SuiteService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+
+  const startedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+  const firstPass = yield* Ref.make(true);
+  const lastPassMs = yield* Ref.make(0);
+
+  const loadConditions = Effect.fnUntraced(function* (suiteId: Suite["id"]) {
+    return yield* sql<ConditionRow>`
+      SELECT condition_key AS "conditionKey", kind, label,
+             first_seen_at AS "firstSeenAt", woken_at AS "wokenAt", resolved_at AS "resolvedAt"
+      FROM suite_wake_conditions
+      WHERE suite_id = ${suiteId}
+      ORDER BY rowid
+    `;
+  });
+
+  const loadNeedsYou = Effect.fnUntraced(function* (suiteId: Suite["id"]) {
+    return yield* sql<NeedsYouRow>`
+      SELECT item_id AS "itemId", kind, notified_at AS "notifiedAt"
+      FROM suite_needs_you
+      WHERE suite_id = ${suiteId}
+      ORDER BY rowid
+    `;
+  });
+
+  const loadThreads = Effect.fnUntraced(function* (
+    suite: Suite,
+    localEnvironmentId: EnvironmentId,
+  ) {
+    const threads: SweepThread[] = [];
+    for (const member of suite.members) {
+      if (member.environmentId !== localEnvironmentId) continue;
+      const shell = yield* projections.getThreadShell(member.threadId);
+      if (shell === null) continue;
+      threads.push(toSweepThread(member, shell));
+    }
+    return threads;
+  });
+
+  const toSweepThread = (
+    member: Suite["members"][number],
+    shell: OrchestrationV2ThreadShell,
+  ): SweepThread => ({
+    environmentId: member.environmentId,
+    threadId: member.threadId,
+    title: shell.title,
+    status: shell.status,
+    activeRunId: shell.activeRunId,
+    latestRunId: shell.latestRunId,
+    lastProgressAt: DateTime.formatIso(shell.updatedAt),
+    settled: shell.settledAt !== null || shell.settledOverride === "settled",
+    pendingRequest:
+      shell.pendingRuntimeRequest === null
+        ? null
+        : {
+            id: shell.pendingRuntimeRequest.id,
+            kind: shell.pendingRuntimeRequest.kind,
+            createdAt: DateTime.formatIso(shell.pendingRuntimeRequest.createdAt),
+          },
+    pullRequests: (shell.pullRequests ?? []).map((link) => ({
+      key: threadPullRequestKeyOf(link),
+      state: link.snapshot?.state ?? "unknown",
+    })),
+  });
+
+  const syncConditions = Effect.fnUntraced(function* (input: {
+    readonly suiteId: Suite["id"];
+    readonly conditions: ReturnType<typeof threadConditions>;
+    readonly nowMs: number;
+    readonly nowIso: string;
+  }) {
+    const existing = yield* loadConditions(input.suiteId);
+    const knownPrefixes = new Set(existing.map((row) => pullRequestPrefix(row.conditionKey)));
+    const currentKeys = new Set(input.conditions.map((condition) => condition.key));
+    yield* Effect.gen(function* () {
+      for (const condition of input.conditions) {
+        const prefix = pullRequestPrefix(condition.key);
+        // A pull request the Suite has never seen is a baseline, not a change worth a wake.
+        const baseline = condition.kind === "pull_request" && !knownPrefixes.has(prefix);
+        if (condition.kind === "pull_request") knownPrefixes.add(prefix);
+        yield* sql`
+          INSERT INTO suite_wake_conditions
+            (suite_id, condition_key, kind, label, first_seen_at, last_seen_at, woken_at, resolved_at)
+          VALUES (
+            ${input.suiteId}, ${condition.key}, ${condition.kind}, ${condition.label},
+            ${input.nowIso}, ${input.nowIso}, ${baseline ? input.nowIso : null}, NULL
+          )
+          ON CONFLICT (suite_id, condition_key) DO UPDATE SET
+            last_seen_at = excluded.last_seen_at,
+            label = excluded.label,
+            resolved_at = NULL
+        `;
+      }
+      for (const row of existing) {
+        if (row.resolvedAt !== null || currentKeys.has(row.conditionKey)) continue;
+        yield* sql`
+          UPDATE suite_wake_conditions
+          SET resolved_at = ${input.nowIso}
+          WHERE suite_id = ${input.suiteId} AND condition_key = ${row.conditionKey}
+        `;
+      }
+      yield* sql`
+        DELETE FROM suite_wake_conditions
+        WHERE suite_id = ${input.suiteId}
+          AND resolved_at IS NOT NULL
+          AND resolved_at < ${isoAt(input.nowMs - CONDITION_RETENTION_MS)}
+      `;
+    }).pipe(sql.withTransaction);
+  });
+
+  /** Writes the outcome the run reported, if its run has finished. */
+  const recordOutstandingTurn = Effect.fnUntraced(function* (input: {
+    readonly suite: Suite;
+    readonly outstanding: OutstandingTurnRow;
+    readonly nowMs: number;
+    readonly nowIso: string;
+  }) {
+    const { runs } = yield* projections.getThreadRecords(
+      input.suite.coordinatorThreadId,
+      ["runs"],
+      { scheduledRunMessageId: MessageId.make(input.outstanding.messageId) },
+    );
+    const run = runs[0];
+    const recorded =
+      run === undefined
+        ? input.nowMs - Date.parse(input.outstanding.dispatchedAt) > TURN_START_GRACE_MS
+          ? {
+              outcome: "nothing" as const,
+              summary: "The background check never started.",
+              checked: [],
+            }
+          : null
+        : terminalOutcome(run);
+    if (recorded === null) return false;
+    yield* sql`
+      UPDATE suite_background_turns
+      SET outcome = ${recorded.outcome}, summary = ${recorded.summary},
+          checked_json = ${encodeStringList(recorded.checked)}, recorded_at = ${input.nowIso}
+      WHERE turn_id = ${input.outstanding.turnId}
+    `;
+    return true;
+  });
+
+  const dispatchWake = Effect.fnUntraced(function* (input: {
+    readonly suite: Suite;
+    readonly pending: ReadonlyArray<ConditionRow>;
+    readonly catchUp: boolean;
+    readonly nowIso: string;
+  }) {
+    const turnId = yield* randomUuidV4;
+    const messageId = `message:suite-wake:${turnId}`;
+    const reasons = input.pending.map((row) => row.label);
+    const modelSelection = input.suite.autonomy.backgroundModelSelection;
+    const dispatched = yield* orchestrator
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:suite-wake:${turnId}`),
+        threadId: input.suite.coordinatorThreadId,
+        messageId: MessageId.make(messageId),
+        text: wakeMessage(reasons, input.catchUp),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        outputSchema: SUITE_TURN_OUTCOME_SCHEMA,
+        ...(modelSelection === null ? {} : { modelSelection }),
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("SuiteSweep.wake-failed", {
+            suiteId: input.suite.id,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+      );
+    // A failed dispatch leaves every condition pending, so the next pass retries it.
+    if (!dispatched) return false;
+    yield* Effect.gen(function* () {
+      yield* sql`
+        INSERT INTO suite_background_turns
+          (turn_id, suite_id, message_id, reasons_json, catch_up, dispatched_at)
+        VALUES (
+          ${turnId}, ${input.suite.id}, ${messageId}, ${encodeStringList(reasons)},
+          ${input.catchUp ? 1 : 0}, ${input.nowIso}
+        )
+      `;
+      yield* sql`
+        UPDATE suite_wake_conditions
+        SET woken_at = ${input.nowIso}
+        WHERE suite_id = ${input.suite.id} AND resolved_at IS NULL AND woken_at IS NULL
+      `;
+    }).pipe(sql.withTransaction);
+    return true;
+  });
+
+  const syncNeedsYou = Effect.fnUntraced(function* (input: {
+    readonly suite: Suite;
+    readonly threads: ReadonlyArray<SweepThread>;
+    readonly nowMs: number;
+    readonly nowIso: string;
+  }) {
+    const needsUserTurns = yield* sql<NeedsUserTurnRow>`
+      SELECT turn_id AS "turnId", summary, recorded_at AS "recordedAt"
+      FROM suite_background_turns
+      WHERE suite_id = ${input.suite.id}
+        AND outcome = 'needs_user'
+        AND dismissed_at IS NULL
+      ORDER BY recorded_at
+    `;
+    const drafts = needsYouDrafts({
+      threads: input.threads,
+      waitingCommitments: input.suite.commitments.filter(
+        (commitment) => commitment.state === "waiting_user",
+      ),
+      needsUserTurns: needsUserTurns.map((turn) => ({
+        id: turn.turnId,
+        summary: turn.summary,
+        recordedAt: turn.recordedAt ?? input.nowIso,
+      })),
+    });
+    const existing = yield* loadNeedsYou(input.suite.id);
+    const existingIds = new Set(existing.map((row) => row.itemId));
+    const draftIds = new Set(drafts.map((draft) => draft.id));
+    const membershipChanged =
+      drafts.some((draft) => !existingIds.has(draft.id)) ||
+      existing.some((row) => !draftIds.has(row.itemId));
+    const quiet = isInQuietHours(input.suite.autonomy.quietHours, input.nowMs);
+    const notified = yield* Effect.gen(function* () {
+      for (const row of existing) {
+        if (draftIds.has(row.itemId)) continue;
+        yield* sql`
+          DELETE FROM suite_needs_you
+          WHERE suite_id = ${input.suite.id} AND item_id = ${row.itemId}
+        `;
+      }
+      for (const draft of drafts) yield* upsertNeedsYou(input.suite.id, draft);
+      const rows = yield* loadNeedsYou(input.suite.id);
+      let count = 0;
+      for (const row of rows) {
+        if (row.notifiedAt !== null) continue;
+        if (!shouldNotify(row.kind as NeedsYouDraft["kind"], input.suite.attention, quiet))
+          continue;
+        yield* sql`
+          UPDATE suite_needs_you
+          SET notified_at = ${input.nowIso}
+          WHERE suite_id = ${input.suite.id} AND item_id = ${row.itemId}
+        `;
+        count += 1;
+      }
+      return count;
+    }).pipe(sql.withTransaction);
+    return membershipChanged || notified > 0;
+  });
+
+  const upsertNeedsYou = (suiteId: Suite["id"], draft: NeedsYouDraft) => sql`
+    INSERT INTO suite_needs_you
+      (suite_id, item_id, kind, title, detail, thread_environment_id, thread_id,
+       commitment_id, activity_id, since)
+    VALUES (
+      ${suiteId}, ${draft.id}, ${draft.kind}, ${draft.title}, ${draft.detail},
+      ${draft.threadEnvironmentId}, ${draft.threadId}, ${draft.commitmentId},
+      ${draft.activityId}, ${draft.since}
+    )
+    ON CONFLICT (suite_id, item_id) DO UPDATE SET
+      kind = excluded.kind,
+      title = excluded.title,
+      detail = excluded.detail,
+      thread_environment_id = excluded.thread_environment_id,
+      thread_id = excluded.thread_id,
+      commitment_id = excluded.commitment_id,
+      activity_id = excluded.activity_id,
+      since = excluded.since
+  `;
+
+  const sweepSuite = Effect.fnUntraced(function* (input: {
+    readonly suite: Suite;
+    readonly localEnvironmentId: EnvironmentId;
+    readonly nowMs: number;
+    readonly nowIso: string;
+    readonly catchUpOnFirstPass: boolean;
+  }) {
+    const { suite, nowMs, nowIso } = input;
+    const threads = yield* loadThreads(suite, input.localEnvironmentId);
+    yield* syncConditions({
+      suiteId: suite.id,
+      conditions: [
+        ...commitmentConditions(suite.commitments, nowMs),
+        ...threadConditions(threads, nowMs),
+      ],
+      nowMs,
+      nowIso,
+    });
+
+    const outstandingRows = yield* sql<OutstandingTurnRow>`
+      SELECT turn_id AS "turnId", message_id AS "messageId", dispatched_at AS "dispatchedAt"
+      FROM suite_background_turns
+      WHERE suite_id = ${suite.id} AND outcome IS NULL
+      ORDER BY dispatched_at DESC, rowid DESC
+      LIMIT 1
+    `;
+    const outstanding = outstandingRows[0] ?? null;
+    const turnRecorded =
+      outstanding === null
+        ? false
+        : yield* recordOutstandingTurn({ suite, outstanding, nowMs, nowIso });
+
+    const conditions = yield* loadConditions(suite.id);
+    const pending = conditions.filter((row) => row.resolvedAt === null && row.wokenAt === null);
+    const turnCountRows = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS "count"
+      FROM suite_background_turns
+      WHERE suite_id = ${suite.id}
+        AND dispatched_at >= ${isoAt(nowMs - SWEEP_DAY_MS)}
+    `;
+    const blocker = wakeBlocker({
+      archived: false,
+      enabled: suite.autonomy.enabled,
+      paused: suite.autonomy.paused,
+      dailyLimit: suite.autonomy.dailyLimit,
+      quietHours: suite.autonomy.quietHours,
+      outstandingTurn: outstanding !== null && !turnRecorded,
+      turnsInLastDay: turnCountRows[0]?.count ?? 0,
+      pendingCount: pending.length,
+      nowMs,
+    });
+    const woken =
+      blocker === null &&
+      (yield* dispatchWake({
+        suite,
+        pending,
+        catchUp:
+          input.catchUpOnFirstPass &&
+          pending.some((row) => Date.parse(row.firstSeenAt) < startedAtMs),
+        nowIso,
+      }));
+
+    const needsYouChanged = yield* syncNeedsYou({ suite, threads, nowMs, nowIso });
+    return turnRecorded || woken || needsYouChanged;
+  });
+
+  const sweep = Effect.fn("SuiteSweep.sweep")(function* () {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const previousPassMs = yield* Ref.get(lastPassMs);
+    if (previousPassMs !== 0 && nowMs - previousPassMs < SUITE_SWEEP_INTERVAL_MS) return;
+    yield* Ref.set(lastPassMs, nowMs);
+    const catchUpOnFirstPass = yield* Ref.get(firstPass);
+    const localEnvironmentId = yield* environment.getEnvironmentId;
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    const all = yield* suites.list.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("SuiteSweep.list-failed", { cause }).pipe(
+          Effect.as([] as ReadonlyArray<Suite>),
+        ),
+      ),
+    );
+    let changed = false;
+    for (const suite of all) {
+      if (suite.archivedAt !== null) continue;
+      const suiteChanged = yield* sweepSuite({
+        suite,
+        localEnvironmentId,
+        nowMs,
+        nowIso,
+        catchUpOnFirstPass,
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("SuiteSweep.suite-failed", { suiteId: suite.id, cause }).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+      if (suiteChanged) changed = true;
+    }
+    // Every read in the next pass sees what this one wrote, catch-up state included.
+    yield* Ref.set(firstPass, false);
+    if (!changed) return;
+    yield* suites.refresh.pipe(
+      Effect.catchCause((cause) => Effect.logWarning("SuiteSweep.publish-failed", { cause })),
+    );
+  });
+
+  return SuiteSweep.of({ sweep: sweep() });
+});
+
+const terminalOutcome = (run: OrchestrationV2Run) => {
+  if (!TERMINAL_RUN_STATUSES.has(run.status)) return null;
+  const decoded = decodeTurnOutcome(run.output?.value);
+  if (decoded !== null) return decoded;
+  if (run.status === "failed") {
+    return {
+      outcome: "needs_user" as const,
+      summary: "The background check failed.",
+      checked: [],
+    };
+  }
+  return {
+    outcome: "acted" as const,
+    summary: "Finished without reporting an outcome.",
+    checked: [],
+  };
+};
+
+/** The service alone, for tests and callers that drive passes themselves. */
+export const layerService = Layer.effect(SuiteSweep, make);
+
+/** The service, registered on the shared scheduler so it sweeps while the server runs. */
+export const layer = layerService.pipe(
+  Layer.tap((context) =>
+    Effect.gen(function* () {
+      const sweep = Context.get(context, SuiteSweep);
+      const scheduler = yield* Scheduler.Scheduler;
+      yield* scheduler.register("suite-sweep", sweep.sweep);
+    }),
+  ),
+);

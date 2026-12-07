@@ -173,6 +173,99 @@ export const SuiteCommitment = Schema.Struct({
 });
 export type SuiteCommitment = typeof SuiteCommitment.Type;
 
+const SUITE_BACKGROUND_DAILY_LIMIT_DEFAULT = 12;
+export const SUITE_BACKGROUND_DAILY_LIMIT_MAX = 48;
+
+/** "HH:MM" 24-hour wall time. */
+export const SuiteClockTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+export type SuiteClockTime = typeof SuiteClockTime.Type;
+
+/** Background turns do not start inside quiet hours; only approvals notify inside them. */
+export const SuiteQuietHours = Schema.Struct({
+  start: SuiteClockTime,
+  end: SuiteClockTime,
+  timeZone: TrimmedNonEmptyString,
+});
+export type SuiteQuietHours = typeof SuiteQuietHours.Type;
+
+/** What the Suite does on its own between user messages. */
+export const SuiteAutonomy = Schema.Struct({
+  enabled: Schema.Boolean,
+  paused: Schema.Boolean,
+  dailyLimit: Schema.Number,
+  quietHours: Schema.NullOr(SuiteQuietHours),
+  // Absent: the Suite's own chat model runs the background turn.
+  backgroundModelSelection: Schema.NullOr(ModelSelection),
+  // Background turns started in the last 24 hours, computed by the server.
+  turnsToday: Schema.Number,
+});
+export type SuiteAutonomy = typeof SuiteAutonomy.Type;
+export const DEFAULT_SUITE_AUTONOMY: SuiteAutonomy = {
+  enabled: true,
+  paused: false,
+  dailyLimit: SUITE_BACKGROUND_DAILY_LIMIT_DEFAULT,
+  quietHours: null,
+  backgroundModelSelection: null,
+  turnsToday: 0,
+};
+
+/** What a Suite may do with no question. One preset today. */
+export const SuiteAuthorityPreset = Schema.Literals(["conservative"]);
+export type SuiteAuthorityPreset = typeof SuiteAuthorityPreset.Type;
+
+/** What a Suite notifies about at once. Everything else waits in "Needs you". */
+export const SuiteAttention = Schema.Struct({
+  notifyApprovals: Schema.Boolean,
+  notifyFailures: Schema.Boolean,
+});
+export type SuiteAttention = typeof SuiteAttention.Type;
+export const DEFAULT_SUITE_ATTENTION: SuiteAttention = {
+  notifyApprovals: true,
+  notifyFailures: true,
+};
+
+export const SuiteBackgroundOutcome = Schema.Literals(["nothing", "acted", "needs_user"]);
+export type SuiteBackgroundOutcome = typeof SuiteBackgroundOutcome.Type;
+
+/** One background turn the server started, and what it found. */
+export const SuiteActivity = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  messageId: Schema.String,
+  reasons: Schema.Array(Schema.String),
+  catchUp: Schema.Boolean,
+  dispatchedAt: Schema.String,
+  outcome: Schema.NullOr(SuiteBackgroundOutcome),
+  summary: Schema.NullOr(Schema.String),
+  checked: Schema.Array(Schema.String),
+  recordedAt: Schema.NullOr(Schema.String),
+});
+export type SuiteActivity = typeof SuiteActivity.Type;
+
+export const SuiteNeedsYouKind = Schema.Literals([
+  "approval",
+  "question",
+  "waiting_user",
+  "failed",
+  "needs_user",
+]);
+export type SuiteNeedsYouKind = typeof SuiteNeedsYouKind.Type;
+
+/** One unresolved decision. `id` is the decision's own id, so it is never listed or notified twice. */
+export const SuiteNeedsYouItem = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: SuiteNeedsYouKind,
+  title: Schema.String,
+  detail: Schema.NullOr(Schema.String),
+  threadEnvironmentId: Schema.NullOr(EnvironmentId),
+  threadId: Schema.NullOr(ThreadId),
+  commitmentId: Schema.NullOr(Schema.String),
+  activityId: Schema.NullOr(Schema.String),
+  since: Schema.String,
+  // Set once, when the server decided to notify.
+  notifiedAt: Schema.NullOr(Schema.String),
+});
+export type SuiteNeedsYouItem = typeof SuiteNeedsYouItem.Type;
+
 export const Suite = Schema.Struct({
   id: SuiteId,
   title: SuiteTitle,
@@ -189,6 +282,16 @@ export const Suite = Schema.Struct({
   memoryCount: Schema.Number,
   /** Every unclosed commitment and the newest closed ones; older servers send none. */
   commitments: Schema.Array(SuiteCommitment).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  autonomy: SuiteAutonomy.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_SUITE_AUTONOMY))),
+  authority: SuiteAuthorityPreset.pipe(
+    Schema.withDecodingDefault(Effect.succeed("conservative" as const)),
+  ),
+  attention: SuiteAttention.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SUITE_ATTENTION)),
+  ),
+  /** The newest background turns the server started; older servers send none. */
+  activity: Schema.Array(SuiteActivity).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  needsYou: Schema.Array(SuiteNeedsYouItem).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type Suite = typeof Suite.Type;
 
@@ -205,6 +308,23 @@ export const SuiteCreateInput = Schema.Struct({
 });
 export type SuiteCreateInput = typeof SuiteCreateInput.Type;
 
+export const SuiteAutonomyPatch = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  paused: Schema.optionalKey(Schema.Boolean),
+  dailyLimit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: SUITE_BACKGROUND_DAILY_LIMIT_MAX })),
+  ),
+  quietHours: Schema.optionalKey(Schema.NullOr(SuiteQuietHours)),
+  backgroundModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+});
+export type SuiteAutonomyPatch = typeof SuiteAutonomyPatch.Type;
+
+export const SuiteAttentionPatch = Schema.Struct({
+  notifyApprovals: Schema.optionalKey(Schema.Boolean),
+  notifyFailures: Schema.optionalKey(Schema.Boolean),
+});
+export type SuiteAttentionPatch = typeof SuiteAttentionPatch.Type;
+
 export const SuiteUpdateInput = Schema.Struct({
   suiteId: SuiteId,
   title: Schema.optionalKey(SuiteTitle),
@@ -212,6 +332,8 @@ export const SuiteUpdateInput = Schema.Struct({
   instructions: Schema.optionalKey(SuiteInstructions),
   color: Schema.optionalKey(SuiteColor),
   archived: Schema.optionalKey(Schema.Boolean),
+  autonomy: Schema.optionalKey(SuiteAutonomyPatch),
+  attention: Schema.optionalKey(SuiteAttentionPatch),
 });
 export type SuiteUpdateInput = typeof SuiteUpdateInput.Type;
 
@@ -303,6 +425,17 @@ export const SuiteUpdateCommitmentInput = Schema.Struct({
   ),
 });
 export type SuiteUpdateCommitmentInput = typeof SuiteUpdateCommitmentInput.Type;
+
+export const SuiteDismissNeedsYouInput = Schema.Struct({
+  suiteId: SuiteId,
+  itemId: TrimmedNonEmptyString,
+});
+export type SuiteDismissNeedsYouInput = typeof SuiteDismissNeedsYouInput.Type;
+
+export const SuiteDismissNeedsYouResult = Schema.Struct({
+  removed: Schema.Boolean,
+});
+export type SuiteDismissNeedsYouResult = typeof SuiteDismissNeedsYouResult.Type;
 
 export class SuiteError extends Schema.TaggedError<SuiteError>()("SuiteError", {
   message: TrimmedNonEmptyString,

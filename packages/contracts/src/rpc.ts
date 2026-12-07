@@ -37,6 +37,8 @@ import {
   SuiteCreateInput,
   SuiteDeleteArtifactInput,
   SuiteDeleteArtifactResult,
+  SuiteDismissNeedsYouInput,
+  SuiteDismissNeedsYouResult,
   SuiteError,
   SuiteForgetMemoryInput,
   SuiteForgetMemoryResult,
@@ -600,6 +602,7 @@ export const WS_METHODS = {
   suitesWriteMemory: "suites.writeMemory",
   suitesUndoMemory: "suites.undoMemory",
   suitesUpdateCommitment: "suites.updateCommitment",
+  suitesDismissNeedsYou: "suites.dismissNeedsYou",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -1918,6 +1921,12 @@ const WsSuitesUpdateCommitmentRpc = Rpc.make(WS_METHODS.suitesUpdateCommitment, 
   error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
 });
 
+const WsSuitesDismissNeedsYouRpc = Rpc.make(WS_METHODS.suitesDismissNeedsYou, {
+  payload: SuiteDismissNeedsYouInput,
+  success: SuiteDismissNeedsYouResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2828,6 +2837,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSuitesWriteMemoryRpc,
   WsSuitesUndoMemoryRpc,
   WsSuitesUpdateCommitmentRpc,
+  WsSuitesDismissNeedsYouRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,

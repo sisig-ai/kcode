@@ -70,6 +70,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.suitesWriteMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesUndoMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesUpdateCommitment]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesDismissNeedsYou]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,

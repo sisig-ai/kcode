@@ -51,6 +51,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.suitesWriteMemory]: "orchestration",
   [WS_METHODS.suitesUndoMemory]: "orchestration",
   [WS_METHODS.suitesUpdateCommitment]: "orchestration",
+  [WS_METHODS.suitesDismissNeedsYou]: "orchestration",
   [WS_METHODS.serverProbe]: "server",
   [WS_METHODS.serverGetConfig]: "server",
   [WS_METHODS.serverGetNpmRelease]: "server",

@@ -14,6 +14,7 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -1383,6 +1384,202 @@ it.effect("commitments open, move with the thread's reports, and close only on e
         sourceRef: "message:1",
       });
       assert.equal(again.id, first.id);
+    }),
+  );
+});
+
+it.effect("a new Suite starts with the default autonomy, authority and attention", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Defaults" });
+      assert.deepEqual(suite.autonomy, {
+        enabled: true,
+        paused: false,
+        dailyLimit: 12,
+        quietHours: null,
+        backgroundModelSelection: null,
+        turnsToday: 0,
+      });
+      assert.equal(suite.authority, "conservative");
+      assert.deepEqual(suite.attention, { notifyApprovals: true, notifyFailures: true });
+      assert.deepEqual(suite.activity, []);
+      assert.deepEqual(suite.needsYou, []);
+    }),
+  );
+});
+
+it.effect("autonomy and attention round-trip, and read the turns the server started", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const sql = yield* SqlClient.SqlClient;
+      const suite = yield* service.create({ title: "Autonomous" });
+      const quietHours = { start: "22:00", end: "07:00", timeZone: "Asia/Shanghai" };
+      const backgroundModelSelection: ModelSelection = {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-opus",
+      };
+      const updated = yield* service.update({
+        suiteId: suite.id,
+        autonomy: {
+          enabled: false,
+          paused: true,
+          dailyLimit: 3,
+          quietHours,
+          backgroundModelSelection,
+        },
+        attention: { notifyFailures: false },
+      });
+      assert.deepEqual(updated.autonomy, {
+        enabled: false,
+        paused: true,
+        dailyLimit: 3,
+        quietHours,
+        backgroundModelSelection,
+        turnsToday: 0,
+      });
+      assert.deepEqual(updated.attention, { notifyApprovals: true, notifyFailures: false });
+
+      // A patch that changes nothing writes nothing and returns the Suite unchanged.
+      const same = yield* service.update({ suiteId: suite.id, autonomy: { dailyLimit: 3 } });
+      assert.deepEqual(same.autonomy, updated.autonomy);
+
+      const cleared = yield* service.update({
+        suiteId: suite.id,
+        autonomy: { quietHours: null, backgroundModelSelection: null },
+      });
+      assert.equal(cleared.autonomy.quietHours, null);
+      assert.equal(cleared.autonomy.backgroundModelSelection, null);
+      assert.equal(cleared.autonomy.dailyLimit, 3);
+
+      // The wall clock, as the sweep and the server's own "last 24 hours" window read it.
+      const now = DateTime.nowUnsafe();
+      const nowIso = DateTime.formatIso(now);
+      const older = DateTime.formatIso(DateTime.subtract(now, { hours: 25 }));
+      yield* sql`
+        INSERT INTO suite_background_turns
+          (turn_id, suite_id, message_id, reasons_json, catch_up, dispatched_at, outcome, summary,
+           checked_json, recorded_at)
+        VALUES
+          ('turn-new', ${suite.id}, 'message:suite-wake:turn-new', '["commitment","failure"]', 1,
+           ${nowIso}, 'needs_user', 'Which branch?', '["CI","threads"]', ${nowIso}),
+          ('turn-old', ${suite.id}, 'message:suite-wake:turn-old', '[]', 0, ${older}, 'nothing',
+           'Nothing to do.', '[]', ${nowIso})
+      `;
+      yield* service.refresh;
+
+      const read = yield* service.get(suite.id);
+      assert.equal(read.autonomy.turnsToday, 1);
+      assert.deepEqual(
+        read.activity.map(({ id, reasons, catchUp, outcome, summary, checked }) => ({
+          id,
+          reasons,
+          catchUp,
+          outcome,
+          summary,
+          checked,
+        })),
+        [
+          {
+            id: "turn-new",
+            reasons: ["commitment", "failure"],
+            catchUp: true,
+            outcome: "needs_user",
+            summary: "Which branch?",
+            checked: ["CI", "threads"],
+          },
+          {
+            id: "turn-old",
+            reasons: [],
+            catchUp: false,
+            outcome: "nothing",
+            summary: "Nothing to do.",
+            checked: [],
+          },
+        ],
+      );
+    }),
+  );
+});
+
+it.effect("a daily limit outside one to forty-eight is refused", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Limits" });
+      for (const dailyLimit of [0, 49, 2.5]) {
+        const error = yield* service
+          .update({ suiteId: suite.id, autonomy: { dailyLimit } })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "SuiteInputError");
+      }
+      assert.equal((yield* service.get(suite.id)).autonomy.dailyLimit, 12);
+      const accepted = yield* service.update({ suiteId: suite.id, autonomy: { dailyLimit: 1 } });
+      assert.equal(accepted.autonomy.dailyLimit, 1);
+    }),
+  );
+});
+
+it.effect("dismissing a needs-you item removes only a background turn's own item", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const sql = yield* SqlClient.SqlClient;
+      const suite = yield* service.create({ title: "Needs me" });
+      yield* sql`
+        INSERT INTO suite_background_turns
+          (turn_id, suite_id, message_id, reasons_json, dispatched_at, outcome, summary)
+        VALUES ('turn-1', ${suite.id}, 'message:suite-wake:turn-1', '["question"]',
+                '2026-01-01T00:00:00.000Z', 'needs_user', 'Which branch?')
+      `;
+      yield* sql`
+        INSERT INTO suite_needs_you (suite_id, item_id, kind, title, activity_id, since)
+        VALUES
+          (${suite.id}, 'turn:turn-1', 'needs_user', 'Which branch?', 'turn-1',
+           '2026-01-01T00:00:00.000Z'),
+          (${suite.id}, 'approval:request-1', 'approval', 'Approve the merge', NULL,
+           '2026-01-01T00:00:01.000Z')
+      `;
+      assert.deepEqual(
+        (yield* service.get(suite.id)).needsYou.map(({ id, kind }) => ({ id, kind })),
+        [
+          { id: "turn:turn-1", kind: "needs_user" },
+          { id: "approval:request-1", kind: "approval" },
+        ],
+      );
+
+      // Anything that resolves on its own cannot be dismissed, so it stays listed.
+      const refused = yield* service.dismissNeedsYou({
+        suiteId: suite.id,
+        itemId: "approval:request-1",
+      });
+      assert.equal(refused.removed, false);
+      assert.equal((yield* service.get(suite.id)).needsYou.length, 2);
+
+      const dismissed = yield* service.dismissNeedsYou({
+        suiteId: suite.id,
+        itemId: "turn:turn-1",
+      });
+      assert.equal(dismissed.removed, true);
+      assert.deepEqual(
+        (yield* service.get(suite.id)).needsYou.map((item) => item.id),
+        ["approval:request-1"],
+      );
+      const [turn] = yield* sql<{ readonly dismissedAt: string | null }>`
+        SELECT dismissed_at AS "dismissedAt" FROM suite_background_turns
+        WHERE turn_id = 'turn-1'
+      `;
+      assert.isNotNull(turn?.dismissedAt);
+      const again = yield* service.dismissNeedsYou({
+        suiteId: suite.id,
+        itemId: "turn:turn-1",
+      });
+      assert.equal(again.removed, false);
     }),
   );
 });

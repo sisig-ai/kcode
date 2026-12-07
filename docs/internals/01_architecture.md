@@ -91,11 +91,21 @@ goal, its Artifacts and its memory, so those tools keep working there while the 
 asleep. A mirror edit reaches the Suite at the next sync; simultaneous edits can leave a conflict copy
 for an Artifact, while memory resolves by write time, the later write winning, with two exceptions the
 home enforces: a member's change to an `owner` entry is kept as a `<key>-proposal` entry, and a write
-older than a forget's tombstone is refused, so a late sync cannot bring a forgotten fact back. Memory
+older than a forget's tombstone is refused, so a late sync cannot bring a forgotten fact back.
+Memory
 history and commitments stay on the Suite's machine and are never mirrored; a member gets the parts it
-needs inside the `<suite_briefing>` the Suite agent's message carries. A linked machine with no
-memory copy, because its Suite's machine is older or has not connected yet, refuses the memory tools
-rather than answering from nothing.
+needs inside the `<suite_briefing>` the Suite agent's message carries. A linked machine with no memory
+copy, because its Suite's machine is older or has not connected yet, refuses the memory tools rather
+than answering from nothing.
+
+Background autonomy adds a second way into a Suite chat. Its constraints are the ones a maintainer gets
+wrong: the sweep decides from SQLite alone and spends no model call unless it dispatches a wake; wakes
+coalesce per condition key in `suite_wake_conditions`, so a condition wakes once, a restart cannot repeat
+it, and downtime produces at most one catch-up wake; a background turn's result is the run's structured
+output, submitted through `kcode_submit_output` and never parsed from reply text; the authority gate in
+[McpToolAccess.routed](../../apps/server/src/mcp/McpToolAccess.ts) also matches a linked call's sender
+role, because a remote call carries no local thread scope. The autonomy tables are home-only and never
+synced to linked machines.
 
 ## Desktop process isolation
 

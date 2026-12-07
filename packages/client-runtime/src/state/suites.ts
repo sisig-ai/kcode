@@ -206,6 +206,10 @@ export function createSuiteEnvironmentAtoms<R, E>(
         label: "environment-data:suites:update-suite-commitment",
         tag: WS_METHODS.suitesUpdateCommitment,
       }),
+      dismissSuiteNeedsYou: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:dismiss-suite-needs-you",
+        tag: WS_METHODS.suitesDismissNeedsYou,
+      }),
     },
   };
 }

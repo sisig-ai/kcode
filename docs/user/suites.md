@@ -34,6 +34,27 @@ The **Commitments** tab lists what the Suite promised to deliver and the rule th
 
 A commitment lists the decisions it was briefed with. If you correct or forget one of them, the commitment is flagged so the agent checks the work still matches.
 
+## Working in the background
+
+KCode's server checks every Suite on a timer and wakes the Suite agent only when there is work: a commitment past its due time, a member thread waiting on you for ten minutes, a member thread that stopped making progress, or a member pull request that changed state. A Suite with nothing to do costs no model calls.
+
+- **Daily limit:** 12 background turns per Suite in any day, adjustable up to 48.
+- **Quiet hours:** background turns do not start inside them. Anything that came due waits and goes out in one wake when they end.
+- **Pause:** stops background turns until you resume. You can also turn autonomy off for that Suite entirely.
+- **Background model:** a separate, usually cheaper model for background turns. Left unset, they use the Suite chat's model.
+
+Autonomy is on by default, and Suites you made before this feature get it the same way on upgrade; pause it or turn it off to stop it.
+
+A background turn ends with a record instead of a conversation: what the Suite checked, and whether it found nothing, handled something, or needs you. The check is folded into the Suite chat with that record on its activity line, so you can read it later without it crowding the conversation.
+
+### Needs you
+
+**Needs you** lists the decisions waiting on you, one item per decision: an approval, a thread's question, a thread stuck on you, a failed run, or a background turn that wants a decision. An item leaves when its decision resolves; the ones that only ask you to decide can be dismissed. Approvals notify you at once, even in quiet hours. Failures notify you outside quiet hours. Everything else waits quietly in the list.
+
+### What a Suite may decide alone
+
+A Suite agent may launch threads, steer them, and answer a member thread's question inside the goal. It may never approve a request, merge, or push: the server refuses those calls for a Suite however its memory or instructions are written. Anything that needs one of them waits in **Needs you** for you.
+
 ## Archive a Suite
 
 Archive from the Suite's ⋯ menu or by right-clicking its sidebar row. Archiving hides the Suite and its threads from the sidebar without archiving the threads themselves, so nothing is lost.

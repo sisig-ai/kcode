@@ -25,6 +25,7 @@ import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as MaestroService from "../maestro/MaestroService.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
+import * as SuiteSweep from "../suite/SuiteSweep.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -488,6 +489,11 @@ export const layerProduction = Layer.mergeAll(
         layerThreadManagementProvided,
         layerOrchestratorProvided,
       ),
+    ),
+  ),
+  SuiteSweep.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(ProjectionStore.layer, layerSuiteProvided, layerOrchestratorProvided),
     ),
   ),
   layerProviderContinuationWorkerProvided,

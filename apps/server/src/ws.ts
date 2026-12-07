@@ -3363,6 +3363,8 @@ export const layerWsRpc = (
           suiteService.undoMemory(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.suitesUpdateCommitment]: (input) =>
           suiteService.setCommitmentStateByUser(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesDismissNeedsYou]: (input) =>
+          suiteService.dismissNeedsYou(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>
