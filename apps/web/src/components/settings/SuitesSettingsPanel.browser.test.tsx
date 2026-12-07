@@ -128,6 +128,7 @@ function suite(overrides: Partial<ScopedSuite>): ScopedSuite {
     id: SuiteId.make("suite-1"),
     title: "Active suite",
     goal: "Ship the thing",
+    color: "blue",
     coordinatorThreadId: ThreadId.make("thread-1"),
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: null,

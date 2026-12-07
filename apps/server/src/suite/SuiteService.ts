@@ -20,6 +20,7 @@ import {
   SUITE_ARTIFACT_NAME_MAX_LENGTH,
   SuiteArtifactContent,
   SuiteArtifactName,
+  SuiteColor,
   SuiteCreateInput,
   SuiteId,
   type Suite,
@@ -199,6 +200,7 @@ interface SuiteRow {
   readonly suiteId: string;
   readonly title: string;
   readonly goal: string;
+  readonly color: string;
   readonly coordinatorThreadId: string;
   readonly createdAt: string;
   readonly archivedAt: string | null;
@@ -262,6 +264,10 @@ const toArtifact = (row: ArtifactRow): SuiteArtifact => ({
 
 const toMemoryKind = (value: string): MaestroMemoryKind =>
   value === "preference" || value === "project" || value === "thread" ? value : "fact";
+
+const isSuiteColor = Schema.is(SuiteColor);
+
+const toSuiteColor = (value: string): SuiteColor => (isSuiteColor(value) ? value : "blue");
 
 const toMemoryEntry = (row: MemoryRow): SuiteMemoryEntry => ({
   key: row.key,
@@ -328,6 +334,7 @@ const make = Effect.gen(function* () {
       id: suiteId,
       title: row.title,
       goal: row.goal,
+      color: toSuiteColor(row.color),
       coordinatorThreadId: ThreadId.make(row.coordinatorThreadId),
       createdAt: row.createdAt,
       archivedAt: row.archivedAt,
@@ -339,7 +346,8 @@ const make = Effect.gen(function* () {
 
   const loadAllSuites = Effect.gen(function* () {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, coordinator_thread_id AS "coordinatorThreadId",
+      SELECT suite_id AS "suiteId", title, goal, color,
+             coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt"
       FROM suites
       ORDER BY created_at DESC, rowid DESC
@@ -349,7 +357,8 @@ const make = Effect.gen(function* () {
 
   const readSuite = Effect.fnUntraced(function* (suiteId: SuiteId) {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, coordinator_thread_id AS "coordinatorThreadId",
+      SELECT suite_id AS "suiteId", title, goal, color,
+             coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt"
       FROM suites
       WHERE suite_id = ${suiteId}
@@ -471,9 +480,10 @@ const make = Effect.gen(function* () {
         const createdAt = yield* nowIso;
         yield* sql`
           INSERT INTO suites
-            (suite_id, title, goal, coordinator_thread_id, created_at, archived_at)
+            (suite_id, title, goal, color, coordinator_thread_id, created_at, archived_at)
           VALUES
-            (${suiteId}, ${decoded.title}, ${decoded.goal ?? ""}, ${threadId}, ${createdAt}, NULL)
+            (${suiteId}, ${decoded.title}, ${decoded.goal ?? ""}, ${decoded.color ?? "blue"},
+             ${threadId}, ${createdAt}, NULL)
         `.pipe(Effect.mapError(storeError("create")));
 
         yield* publish;
@@ -490,19 +500,25 @@ const make = Effect.gen(function* () {
     const current = yield* get(decoded.suiteId);
     const title = decoded.title ?? current.title;
     const goal = decoded.goal ?? current.goal;
+    const color = decoded.color ?? current.color;
     const archivedAt =
       decoded.archived === undefined
         ? current.archivedAt
         : decoded.archived
           ? (current.archivedAt ?? (yield* nowIso))
           : null;
-    if (title === current.title && goal === current.goal && archivedAt === current.archivedAt) {
+    if (
+      title === current.title &&
+      goal === current.goal &&
+      color === current.color &&
+      archivedAt === current.archivedAt
+    ) {
       return current;
     }
 
     yield* sql`
       UPDATE suites
-      SET title = ${title}, goal = ${goal}, archived_at = ${archivedAt}
+      SET title = ${title}, goal = ${goal}, color = ${color}, archived_at = ${archivedAt}
       WHERE suite_id = ${input.suiteId}
     `.pipe(Effect.mapError(storeError("update")));
 

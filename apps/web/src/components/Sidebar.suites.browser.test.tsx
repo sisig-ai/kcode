@@ -1,7 +1,7 @@
 import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
 import { scopeProjectRef, scopeThreadRef } from "@kcode/client-runtime/environment";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
-import type { ScopedThreadRef } from "@kcode/contracts";
+import type { ScopedThreadRef, SuiteColor } from "@kcode/contracts";
 import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
@@ -12,7 +12,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render, type Screen } from "../../test/render";
+import { act, render, type Screen } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { makeThreadFixture } from "../test-fixtures";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
@@ -34,8 +34,19 @@ import Sidebar from "./Sidebar";
 import { SIDEBAR_SUITES_EXPANDED_KEY } from "./sidebar/SidebarSuitesSection";
 import { SidebarProvider } from "./ui/sidebar";
 
+const commands = vi.hoisted(() => ({
+  updateSuite: vi.fn(async () => ({ _tag: "Success", value: {} })),
+  other: vi.fn(async () => ({ _tag: "Success", value: {} })),
+}));
+
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/use-atom-command", () => ({
+  useAtomCommand: (command: { readonly label?: string }) =>
+    command.label === "environment-data:suites:update-suite"
+      ? commands.updateSuite
+      : commands.other,
+}));
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useNowSecond", { spy: true });
@@ -99,11 +110,13 @@ function scopedSuite(input: {
   readonly title: string;
   readonly archivedAt: string | null;
   readonly memberThreadIds: ReadonlyArray<string>;
+  readonly color?: SuiteColor;
 }): ScopedSuite {
   return {
     id: SuiteId.make(input.id),
     title: input.title,
     goal: "Get it done",
+    color: input.color ?? "blue",
     coordinatorThreadId: ThreadId.make(`coordinator-${input.id}`),
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: input.archivedAt,
@@ -142,6 +155,7 @@ async function withSidebar(
       title: "Ship billing",
       archivedAt: null,
       memberThreadIds: ["thread-member-active"],
+      color: "teal",
     }),
     scopedSuite({
       id: "suite-archived",
@@ -172,6 +186,8 @@ async function withSidebar(
   ];
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
+  commands.updateSuite.mockClear();
+  commands.other.mockClear();
   // The New Suite dialog outlives a render, and a modal hides the sidebar from role queries.
   stack.defer(() => setNewSuiteDialogOpen(false));
   setNewSuiteDialogOpen(false);
@@ -281,6 +297,35 @@ describe("sidebar Suites section", () => {
 
       await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
       expect(threadItem(screen, "thread-member-active")).toBeNull();
+    });
+  });
+
+  it("shows a Suite's color dot and changes the color from its context menu", async () => {
+    await withSidebar(async (screen) => {
+      const row = suiteRowOf(screen, "Ship billing")!;
+      const dot = row.querySelector<HTMLElement>('[data-testid="sidebar-suite-color-dot"]')!;
+      expect(dot.getAttribute("data-color")).toBe("teal");
+      expect(dot.className).toContain("bg-teal-500");
+
+      await act(async () => {
+        dot.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 10,
+            clientY: 10,
+          }),
+        );
+      });
+      await userEvent.click(page.getByRole("menuitem", { name: "Color" }));
+      await userEvent.click(page.getByRole("menuitemradio", { name: "Purple" }));
+
+      await vi.waitFor(() =>
+        expect(commands.updateSuite).toHaveBeenCalledWith({
+          environmentId: localEnvironmentId,
+          input: { suiteId: SuiteId.make("suite-active"), color: "purple" },
+        }),
+      );
     });
   });
 

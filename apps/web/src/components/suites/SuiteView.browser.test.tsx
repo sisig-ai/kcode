@@ -119,6 +119,7 @@ function makeSuite(overrides: Partial<ScopedSuite> = {}): ScopedSuite {
     id: suiteId,
     title: "Ship the beta",
     goal: "Ship the Suites beta to the desktop app",
+    color: "blue",
     coordinatorThreadId: ThreadId.make(COORDINATOR_THREAD_ID),
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: null,

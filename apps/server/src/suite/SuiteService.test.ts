@@ -284,6 +284,52 @@ it.effect("fails with a plain reason when no provider can run a Suite", () => {
   );
 });
 
+it.effect("defaults a new Suite to blue and stores an explicit color", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const defaulted = yield* service.create({ title: "Default color" });
+      assert.equal(defaulted.color, "blue");
+
+      const colored = yield* service.create({ title: "Colored", color: "amber" });
+      assert.equal(colored.color, "amber");
+      assert.equal((yield* service.get(colored.id)).color, "amber");
+    }),
+  );
+});
+
+it.effect("updating a Suite's color changes it and leaves it when omitted", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Recolor" });
+      const recolored = yield* service.update({ suiteId: suite.id, color: "teal" });
+      assert.equal(recolored.color, "teal");
+
+      const renamed = yield* service.update({ suiteId: suite.id, title: "Recolored" });
+      assert.equal(renamed.color, "teal");
+      assert.equal((yield* service.get(suite.id)).color, "teal");
+    }),
+  );
+});
+
+it.effect("updating a Suite refuses an unknown color", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Refuse color" });
+      const error = yield* service
+        .update({ suiteId: suite.id, color: "chartreuse" as never })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "SuiteInputError");
+      assert.equal((yield* service.get(suite.id)).color, "blue");
+    }),
+  );
+});
+
 it.effect("archiving keeps the Suite listed, and unarchiving clears the flag", () => {
   const harness = makeHarness();
   const suites = makeLayer(harness);

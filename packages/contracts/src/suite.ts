@@ -9,6 +9,7 @@ import {
 } from "./baseSchemas.ts";
 import { MAESTRO_PROJECT_ID, MaestroMemoryEntry, MaestroMemoryKey } from "./maestro.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /** Reserved project id that hosts every Suite agent on this environment. */
@@ -53,6 +54,20 @@ export type SuiteArtifactContent = typeof SuiteArtifactContent.Type;
 export const SuiteThreadSource = Schema.Literals(["launched", "adopted"]);
 export type SuiteThreadSource = typeof SuiteThreadSource.Type;
 
+/** A deliberate subset of `ProjectIconColor`, so the web reuses the project swatch classes. */
+export const SuiteColor = Schema.Literals([
+  "blue",
+  "purple",
+  "pink",
+  "red",
+  "orange",
+  "amber",
+  "green",
+  "teal",
+  "gray",
+]);
+export type SuiteColor = typeof SuiteColor.Type;
+
 /** A thread that belongs to a Suite, on this environment or a linked one. */
 export const SuiteThread = Schema.Struct({
   environmentId: EnvironmentId,
@@ -85,6 +100,8 @@ export const Suite = Schema.Struct({
   id: SuiteId,
   title: SuiteTitle,
   goal: SuiteGoal,
+  // Older servers on linked machines do not send a color yet.
+  color: SuiteColor.pipe(Schema.withDecodingDefault(Effect.succeed("blue" as const))),
   coordinatorThreadId: ThreadId,
   createdAt: Schema.String,
   archivedAt: Schema.NullOr(Schema.String),
@@ -102,6 +119,7 @@ export type SuitesSnapshot = typeof SuitesSnapshot.Type;
 export const SuiteCreateInput = Schema.Struct({
   title: SuiteTitle,
   goal: Schema.optionalKey(SuiteGoal),
+  color: Schema.optionalKey(SuiteColor),
   modelSelection: Schema.optionalKey(ModelSelection),
 });
 export type SuiteCreateInput = typeof SuiteCreateInput.Type;
@@ -110,6 +128,7 @@ export const SuiteUpdateInput = Schema.Struct({
   suiteId: SuiteId,
   title: Schema.optionalKey(SuiteTitle),
   goal: Schema.optionalKey(SuiteGoal),
+  color: Schema.optionalKey(SuiteColor),
   archived: Schema.optionalKey(Schema.Boolean),
 });
 export type SuiteUpdateInput = typeof SuiteUpdateInput.Type;

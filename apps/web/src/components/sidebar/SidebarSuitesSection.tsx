@@ -7,11 +7,12 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import { visibleSuites } from "@kcode/client-runtime/state/suites";
-import type { EnvironmentId, SuiteThread } from "@kcode/contracts";
+import type { EnvironmentId, SuiteThread, SuiteUpdateInput } from "@kcode/contracts";
+import { SuiteColor } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
@@ -21,6 +22,7 @@ import { m } from "../../i18n/messages";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
+import { PROJECT_ICON_COLORS } from "../../projectIconColors";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isSuiteRoutePathname, openSuite } from "../../suiteRoutes";
@@ -37,6 +39,17 @@ import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 export const SIDEBAR_SUITES_EXPANDED_KEY = "kcode:sidebar:suites-expanded";
 export const SUITES_EXPANDED_SCHEMA = Schema.Array(Schema.String);
 export const NO_EXPANDED_SUITES: ReadonlyArray<string> = [];
+
+/** The Suite palette, in `SuiteColor` order, borrowing the project swatch classes. */
+const SUITE_COLOR_OPTIONS = SuiteColor.literals.flatMap((value) => {
+  const option = PROJECT_ICON_COLORS.find((candidate) => candidate.value === value);
+  return option === undefined ? [] : [{ ...option, value }];
+});
+
+const suiteSwatchClassName = (color: SuiteColor): string =>
+  SUITE_COLOR_OPTIONS.find((option) => option.value === color)?.swatchClassName ?? "bg-blue-500";
+
+const isSuiteColor = Schema.is(SuiteColor);
 
 export function SidebarSuitesSection({
   environmentId,
@@ -154,6 +167,7 @@ function SuiteRow({
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const router = useRouter();
   const canUpdate = useAtomValue(suiteCommands.updateSuite.permissionAtom(suite.environmentId));
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
@@ -168,10 +182,10 @@ function SuiteRow({
   const active = suiteRouteActive || containsOpenThread;
   const archived = suite.archivedAt !== null;
 
-  const setArchived = async (nextArchived: boolean) => {
+  const applyUpdate = async (input: Pick<SuiteUpdateInput, "archived" | "color">) => {
     const result = await updateSuite({
       environmentId: suite.environmentId,
-      input: { suiteId: suite.id, archived: nextArchived },
+      input: { suiteId: suite.id, ...input },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add({
@@ -194,13 +208,31 @@ function SuiteRow({
             archived
               ? { id: "unarchive", label: gt`Unarchive suite` }
               : { id: "archive", label: gt`Archive suite`, icon: "archive" as const },
+            {
+              id: "color",
+              label: gt`Color`,
+              children: SUITE_COLOR_OPTIONS.map((option) => ({
+                id: `color:${option.value}`,
+                label: messages(option.label),
+                checked: suite.color === option.value,
+              })),
+            },
           ],
           { x: event.clientX, y: event.clientY },
           contextMenuSourceOf(event),
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
-      await setArchived(clicked.value === "archive");
+      if (clicked.value === "archive" || clicked.value === "unarchive") {
+        await applyUpdate({ archived: clicked.value === "archive" });
+        return;
+      }
+      const color = clicked.value.startsWith("color:")
+        ? clicked.value.slice("color:".length)
+        : undefined;
+      if (color !== undefined && isSuiteColor(color)) {
+        await applyUpdate({ color });
+      }
     })();
   };
 
@@ -226,6 +258,12 @@ function SuiteRow({
               : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover group-hover/suite-row:text-sidebar-foreground",
           )}
         >
+          <span
+            aria-hidden
+            data-testid="sidebar-suite-color-dot"
+            data-color={suite.color}
+            className={cn("size-2 shrink-0 rounded-full", suiteSwatchClassName(suite.color))}
+          />
           <span className="min-w-0 truncate">{suite.title}</span>
           {archived ? (
             <span className="shrink-0 text-2xs font-normal text-sidebar-muted-foreground">
