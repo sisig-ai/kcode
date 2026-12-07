@@ -141,6 +141,8 @@ export interface SuiteServiceShape {
     readonly text: string;
     readonly kind?: MaestroMemoryKind;
     readonly threadId?: ThreadId;
+    /** When the write was made, for one that arrives from a linked machine; now when omitted. */
+    readonly updatedAt?: string;
   }) => Effect.Effect<
     { readonly entry: SuiteMemoryEntry; readonly total: number },
     SuiteInputError | SuiteNotFoundError | SuiteStoreError
@@ -180,7 +182,7 @@ export class SuiteService extends Context.Service<SuiteService, SuiteServiceShap
 ) {}
 
 const SUITE_INPUT_REASON = "A Suite needs a title of 1-80 characters and a goal of at most 2000.";
-const SUITE_MEMORY_INPUT_REASON =
+export const SUITE_MEMORY_INPUT_REASON =
   "A Suite memory needs a key of 1-64 characters and text of 1-600 characters.";
 const SUITE_ARTIFACT_NAME_REASON = `An artifact needs a name of 1-${SUITE_ARTIFACT_NAME_MAX_LENGTH} characters.`;
 const SUITE_ARTIFACT_CONTENT_REASON = `An artifact can hold at most ${SUITE_ARTIFACT_CONTENT_MAX_LENGTH} characters.`;
@@ -189,7 +191,7 @@ const decodeSuiteCreate = Schema.decodeUnknownEffect(SuiteCreateInput);
 const decodeSuiteUpdate = Schema.decodeUnknownEffect(SuiteUpdateInput);
 const decodeArtifactName = Schema.decodeUnknownEffect(SuiteArtifactName);
 const decodeArtifactContent = Schema.decodeUnknownEffect(SuiteArtifactContent);
-const decodeMemoryWrite = Schema.decodeUnknownEffect(
+export const decodeMemoryWrite = Schema.decodeUnknownEffect(
   Schema.Struct({
     key: MaestroMemoryKey,
     text: MaestroMemoryText,
@@ -264,7 +266,7 @@ const toArtifact = (row: ArtifactRow): SuiteArtifact => ({
   content: row.content,
 });
 
-const toMemoryKind = (value: string): MaestroMemoryKind =>
+export const toMemoryKind = (value: string): MaestroMemoryKind =>
   value === "preference" || value === "project" || value === "thread" ? value : "fact";
 
 const isSuiteColor = Schema.is(SuiteColor);
@@ -704,7 +706,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const entry = {
             ...decoded,
-            updatedAt: yield* nowIso,
+            updatedAt: input.updatedAt ?? (yield* nowIso),
             updatedByThreadId: input.threadId ?? null,
           } satisfies SuiteMemoryEntry;
           yield* sql`

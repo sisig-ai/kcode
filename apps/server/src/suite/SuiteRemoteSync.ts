@@ -1,7 +1,7 @@
 /**
- * Drives each linked environment's copy of a Suite's artifacts: one loop per (active Suite, linked
- * environment with members) pushes it and holds the call open, and stores what changed there. A
- * failure is retried, never fatal.
+ * Drives each linked environment's copy of a Suite's artifacts, goal and memory: one loop per
+ * (active Suite, linked environment with members) pushes it and holds the call open, and stores what
+ * changed there. A failure is retried, never fatal.
  */
 import {
   type EnvironmentId,
@@ -9,8 +9,11 @@ import {
   SUITE_ARTIFACT_NAME_MAX_LENGTH,
   type Suite,
   type SuiteId,
+  type SuiteMemoryEntry,
   type SuitesSnapshot,
 } from "@kcode/contracts";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the memory already in hand.
+import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -50,9 +53,23 @@ const CONFLICT_COPY_LIMIT = 9;
 
 type Signal = "changed" | "final";
 
+/**
+ * Whether a linked machine has shown it understands the goal and memory arguments. An older build
+ * rejects them outright, so they are only sent once its answer carried a memory stamp.
+ */
+type MemorySharing = "unknown" | "yes" | "no";
+
+interface PeerState {
+  sharesMemory: MemorySharing;
+}
+
 type Push = {
   readonly acks: ReadonlyArray<SuiteMirror.SuiteSyncAck>;
   readonly contents: ReadonlyArray<SuiteMirror.SuiteSyncContent>;
+  readonly memory?: {
+    readonly entries: ReadonlyArray<SuiteMemoryEntry>;
+    readonly acks: ReadonlyArray<SuiteMirror.SuiteSyncMemoryAck>;
+  };
 };
 
 const EMPTY_PUSH: Push = { acks: [], contents: [] };
@@ -60,6 +77,32 @@ const EMPTY_PUSH: Push = { acks: [], contents: [] };
 /** What the other machine handed back, so an iteration that changes nothing can be told apart. */
 const signatureOf = (changed: ReadonlyArray<SuiteMirror.SuiteSyncChanged>) =>
   changed.length === 0 ? "" : JSON.stringify(changed.map(({ name, localSeq }) => [name, localSeq]));
+
+/** The same, for the memory the other machine handed back. */
+const memorySignatureOf = (
+  stamp: string | null,
+  changed: ReadonlyArray<SuiteMirror.SuiteSyncMemoryChanged>,
+) => JSON.stringify([stamp, changed.map(({ key, localSeq }) => [key, localSeq])]);
+
+/**
+ * A short stable stamp of the Suite's whole memory, so both sides can tell whether the copy holds
+ * what the Suite holds without sending the text when nothing changed.
+ */
+const memoryStampOf = (entries: ReadonlyArray<SuiteMemoryEntry>) => {
+  const sorted = [...entries].sort((left, right) =>
+    left.key < right.key ? -1 : left.key > right.key ? 1 : 0,
+  );
+  const text = JSON.stringify(
+    sorted.map((entry) => [
+      entry.key,
+      entry.text,
+      entry.kind,
+      entry.updatedAt,
+      entry.updatedByThreadId ?? null,
+    ]),
+  );
+  return NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+};
 
 type Exchange =
   | { readonly kind: "signal"; readonly signal: Signal }
@@ -85,13 +128,15 @@ export class SuiteRemoteSync extends Context.Service<
 const pairKey = (suiteId: SuiteId, target: EnvironmentId) => `${suiteId}:${target}`;
 
 /** What a loop pushes, so an unchanged Suite does not wake one up. */
-const fingerprintOf = (suite: Suite, target: EnvironmentId) =>
+const fingerprintOf = (suite: Suite, target: EnvironmentId, memoryStamp: string) =>
   JSON.stringify([
     suite.title,
+    suite.goal,
     suite.members
       .filter((member) => member.environmentId === target)
       .map(({ threadId }) => threadId),
     suite.artifacts.map((artifact) => [artifact.name, artifact.revision]),
+    memoryStamp,
   ]);
 
 /**
@@ -159,6 +204,8 @@ const make = Effect.gen(function* () {
     target: EnvironmentId,
     push: Push,
     waitMs: number,
+    stamp: string,
+    includeMemory: boolean,
   ): SuiteMirror.SuiteSyncInput => ({
     homeEnvironmentId: environmentId,
     suiteId: suite.id,
@@ -167,9 +214,34 @@ const make = Effect.gen(function* () {
       .filter((member) => member.environmentId === target)
       .map(({ threadId }) => threadId),
     artifacts: suite.artifacts.map(({ name, revision }) => ({ name, revision })),
+    // An older linked machine rejects these arguments, so they only go to one that understands them.
+    ...(includeMemory
+      ? {
+          suiteGoal: suite.goal,
+          // Pushed entries carry their own stamp, so a write made since they were read is not masked.
+          memory:
+            push.memory === undefined
+              ? { stamp }
+              : {
+                  stamp: memoryStampOf(push.memory.entries),
+                  entries: [...push.memory.entries],
+                  acks: [...push.memory.acks],
+                },
+        }
+      : {}),
     waitMs,
     ...(push.contents.length === 0 ? {} : { contents: [...push.contents] }),
     ...(push.acks.length === 0 ? {} : { acks: [...push.acks] }),
+  });
+
+  /** A Suite that is gone has no memory to hand over, so it reads as an empty one here. */
+  const readMemoriesOrEmpty = (suiteId: SuiteId) =>
+    suites
+      .readMemories({ suiteId })
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<SuiteMemoryEntry> => []));
+
+  const memoryStampFor = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    return memoryStampOf(yield* readMemoriesOrEmpty(suiteId));
   });
 
   /**
@@ -280,6 +352,57 @@ const make = Effect.gen(function* () {
     return { acks, push };
   });
 
+  /**
+   * Stores what a member thread there changed in the Suite's memory, and acknowledges every change
+   * so that machine stops offering it. The last write by write time wins, so an older write loses.
+   */
+  const applyMemoryChanged = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    changed: ReadonlyArray<SuiteMirror.SuiteSyncMemoryChanged>,
+  ) {
+    const acks: Array<SuiteMirror.SuiteSyncMemoryAck> = [];
+    if (changed.length === 0) return acks;
+    const current = yield* readMemoriesOrEmpty(suiteId);
+    const here = new Map(current.map((entry) => [entry.key, entry]));
+    for (const change of changed) {
+      const existing = here.get(change.key);
+      if (change.deleted) {
+        if (existing !== undefined && existing.updatedAt <= change.updatedAt) {
+          yield* suites.forgetMemory({ suiteId, key: change.key }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("forgetting a Suite memory from a linked environment failed", {
+                suiteId,
+                key: change.key,
+                cause,
+              }),
+            ),
+          );
+        }
+      } else if (existing === undefined || existing.updatedAt < change.updatedAt) {
+        yield* suites
+          .writeMemory({
+            suiteId,
+            key: change.key,
+            text: change.text,
+            kind: change.kind,
+            ...(change.updatedByThreadId === null ? {} : { threadId: change.updatedByThreadId }),
+            updatedAt: change.updatedAt,
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("storing a Suite memory from a linked environment failed", {
+                suiteId,
+                key: change.key,
+                cause,
+              }),
+            ),
+          );
+      }
+      acks.push({ key: change.key, localSeq: change.localSeq });
+    }
+    return acks;
+  });
+
   const contentsFor = Effect.fnUntraced(function* (suiteId: SuiteId, need: ReadonlyArray<string>) {
     const contents: Array<SuiteMirror.SuiteSyncContent> = [];
     let budget = CONTENT_PUSH_BUDGET;
@@ -326,24 +449,73 @@ const make = Effect.gen(function* () {
     push: Push,
     hold: boolean,
     signals: Queue.Queue<Signal>,
+    peer: PeerState,
   ): Effect.fn.Return<Exchange, SuiteService.SuiteStoreError | OrchestratorMcpFailure> {
+    const stamp = yield* memoryStampFor(suite.id);
+    const shares = peer.sharesMemory;
+    // A peer that has not said whether it shares memory is asked at once, without the arguments an
+    // older build rejects, so the answer says which build it is.
+    const holding = hold && shares !== "unknown";
     const call = () =>
-      callPeer(suite.id, target, inputFor(suite, target, push, hold ? SYNC_WAIT_MS : 0));
+      callPeer(
+        suite.id,
+        target,
+        inputFor(suite, target, push, holding ? SYNC_WAIT_MS : 0, stamp, shares === "yes"),
+      );
     // Only a hold is worth interrupting. A follow-up call answers at once, and cancelling it would
     // drop the acknowledgements and the contents it carries, which then never reach the copy there.
-    const answered = hold
+    const answered = holding
       ? yield* Effect.raceFirst(
           call().pipe(Effect.map((result) => ({ _tag: "result", result }) as const)),
           Queue.take(signals).pipe(Effect.map((signal) => ({ _tag: "signal", signal }) as const)),
         )
       : yield* call().pipe(Effect.map((result) => ({ _tag: "result", result }) as const));
     if (answered._tag === "signal") return { kind: "signal", signal: answered.signal };
-    const applied = yield* applyChanged(suite.id, answered.result.changed);
-    const contents = yield* contentsFor(suite.id, [...answered.result.need, ...applied.push]);
+    const result = answered.result;
+    // Only a build that knows the memory arguments answers with a stamp, null or a string.
+    if (shares === "unknown") {
+      peer.sharesMemory = result.memoryStamp === undefined ? "no" : "yes";
+    }
+    const appliesMemory = peer.sharesMemory === "yes";
+    // A peer that just said it shares memory must be offered the goal and stamp at once, not on a
+    // hold that would only end after a change it has never been able to report.
+    const probed = shares === "unknown" && appliesMemory;
+    const applied = yield* applyChanged(suite.id, result.changed);
+    const memoryAcks = appliesMemory
+      ? yield* applyMemoryChanged(suite.id, result.memoryChanged ?? [])
+      : [];
+    const contents = yield* contentsFor(suite.id, [...result.need, ...applied.push]);
+    // An older linked machine is never answered with a stamp, so it is never sent the memory.
+    const memoryStamp = result.memoryStamp;
+    const pushMemory =
+      appliesMemory &&
+      (probed ||
+        memoryStamp === undefined ||
+        memoryStamp === null ||
+        memoryStamp !== stamp ||
+        memoryAcks.length > 0);
+    const memorySignature = pushMemory
+      ? memorySignatureOf(memoryStamp ?? null, result.memoryChanged ?? [])
+      : "";
+    const artifactSignature = signatureOf(result.changed);
     return {
       kind: "pushed",
-      push: { acks: applied.acks, contents },
-      signature: signatureOf(answered.result.changed),
+      push: {
+        acks: applied.acks,
+        contents,
+        ...(pushMemory
+          ? {
+              memory: {
+                entries: yield* readMemoriesOrEmpty(suite.id),
+                acks: memoryAcks,
+              },
+            }
+          : {}),
+      },
+      signature:
+        artifactSignature === "" && memorySignature === ""
+          ? ""
+          : `${artifactSignature}|${memorySignature}`,
     };
   });
 
@@ -356,6 +528,7 @@ const make = Effect.gen(function* () {
     suiteId: SuiteId,
     target: EnvironmentId,
     signals: Queue.Queue<Signal>,
+    peer: PeerState,
   ): Effect.fn.Return<PairRun, SuiteService.SuiteStoreError | OrchestratorMcpFailure> {
     const suite = yield* suites
       .get(suiteId)
@@ -366,11 +539,18 @@ const make = Effect.gen(function* () {
     let hold = true;
     let previous = "";
     while (true) {
-      const step = yield* exchange(suite, target, push, hold, signals);
+      const step = yield* exchange(suite, target, push, hold, signals, peer);
       if (step.kind === "signal") {
         if (step.signal === "changed") return { outcome: "again", signature: previous } as const;
         yield* callPeer(suite.id, target, {
-          ...inputFor(suite, target, EMPTY_PUSH, 0),
+          ...inputFor(
+            suite,
+            target,
+            EMPTY_PUSH,
+            0,
+            yield* memoryStampFor(suite.id),
+            peer.sharesMemory === "yes",
+          ),
           threadIds: [],
         }).pipe(Effect.ignore);
         return { outcome: "done", signature: previous } as const;
@@ -382,7 +562,11 @@ const make = Effect.gen(function* () {
       }
       previous = step.signature;
       hold = false;
-      if (step.push.acks.length === 0 && step.push.contents.length === 0) {
+      if (
+        step.push.acks.length === 0 &&
+        step.push.contents.length === 0 &&
+        step.push.memory === undefined
+      ) {
         return { outcome: "again", signature: step.signature } as const;
       }
       push = step.push;
@@ -397,8 +581,10 @@ const make = Effect.gen(function* () {
     let warned = false;
     // An iteration that ends where the last one did is not retried at once: it would spin.
     let previous: string | null = null;
+    // Which build that machine runs, kept for the life of this pair and asked again after a failure.
+    const peer: PeerState = { sharesMemory: "unknown" };
     while (true) {
-      const step = yield* syncPair(suiteId, target, signals).pipe(Effect.result);
+      const step = yield* syncPair(suiteId, target, signals, peer).pipe(Effect.result);
       if (step._tag === "Failure") {
         if (!warned) {
           warned = true;
@@ -407,6 +593,8 @@ const make = Effect.gen(function* () {
             { suiteId, environmentId: target, reason: failureReason(step.failure) },
           );
         }
+        // It may have been updated or downgraded, so the next call asks again what it understands.
+        peer.sharesMemory = "unknown";
         previous = null;
         yield* Effect.sleep(RETRY_AFTER);
         continue;
@@ -421,15 +609,25 @@ const make = Effect.gen(function* () {
 
   const reconcile = Effect.fn("SuiteRemoteSync.reconcile")(function* (snapshot: SuitesSnapshot) {
     const current = yield* Ref.get(loops);
-    const desired = new Map<string, { readonly suite: Suite; readonly target: EnvironmentId }>();
+    const desired = new Map<
+      string,
+      { readonly suite: Suite; readonly target: EnvironmentId; readonly memoryStamp: string }
+    >();
     for (const suite of snapshot.suites) {
       if (suite.archivedAt !== null) continue;
-      for (const member of suite.members) {
-        if (member.environmentId === environmentId) continue;
-        desired.set(pairKey(suite.id, member.environmentId), {
-          suite,
-          target: member.environmentId,
-        });
+      const targets = new Set(
+        suite.members
+          .filter((member) => member.environmentId !== environmentId)
+          .map((member) => member.environmentId),
+      );
+      if (targets.size === 0) continue;
+      // The snapshot carries no memory text, so the stamp is read here to wake a loop on a change.
+      const memoryStamp = yield* suites.readMemories({ suiteId: suite.id }).pipe(
+        Effect.map(memoryStampOf),
+        Effect.orElseSucceed(() => ""),
+      );
+      for (const target of targets) {
+        desired.set(pairKey(suite.id, target), { suite, target, memoryStamp });
       }
     }
 
@@ -442,8 +640,8 @@ const make = Effect.gen(function* () {
     }
 
     const next = new Map<string, PairEntry>();
-    for (const [key, { suite, target }] of desired) {
-      const fingerprint = fingerprintOf(suite, target);
+    for (const [key, { suite, target, memoryStamp }] of desired) {
+      const fingerprint = fingerprintOf(suite, target, memoryStamp);
       const entry = current.get(key);
       if (entry === undefined) {
         const signals = yield* Queue.sliding<Signal>(1);

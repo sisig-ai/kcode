@@ -41,5 +41,5 @@ Turn on **Show archived suites** (the ⋯ menu in the Suites header, or **Settin
 ## Limits
 
 - One Suite agent chat per Suite. Long-running work relies on memory and Artifacts rather than a longer conversation.
-- A Suite's threads can run on [linked machines](./remote-access.md#link-another-environment). Their Artifacts are mirrored there, so an edit on a linked machine reaches the Suite within seconds, and two edits of one Artifact at the same moment can leave a `(conflict)` copy.
+- A Suite's threads can run on [linked machines](./remote-access.md#link-another-environment). Their Artifacts are mirrored there, so an edit on a linked machine reaches the Suite within seconds, and two edits of one Artifact at the same moment can leave a `(conflict)` copy. Threads on a linked machine share the Suite's Artifacts and memory; changes made while the Suite's machine is away arrive when it returns.
 - Mobile has no Suite view yet: Suite threads appear as ordinary threads, and Suite agent chats stay hidden.

@@ -12,12 +12,14 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   SuiteService.SuiteService,
+  SuiteMirror.SuiteMirror,
   ThreadManagementService.ThreadManagementService,
 ];
 

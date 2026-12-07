@@ -84,10 +84,14 @@ A thread's report owner is derived from the sender of the message that started t
 never stored, so a steer changes the owner with no bookkeeping. A Suite agent reports only to
 Maestro.
 
-A link is one-way, so a member on a linked machine cannot call the Suite's server. It writes a mirror
+A link is one-way, so a member on a linked machine cannot call the Suite's server. It keeps a mirror
 that the Suite's server syncs ([SuiteMirror.ts](../../apps/server/src/suite/SuiteMirror.ts),
-[SuiteRemoteSync.ts](../../apps/server/src/suite/SuiteRemoteSync.ts)); a mirror edit reaches the
-Suite at the next sync, and simultaneous edits can leave a conflict copy.
+[SuiteRemoteSync.ts](../../apps/server/src/suite/SuiteRemoteSync.ts)): the mirror holds the Suite's
+goal, its Artifacts and its memory, so those tools keep working there while the Suite's own machine is
+asleep. A mirror edit reaches the Suite at the next sync; simultaneous edits can leave a conflict copy
+for an Artifact, while memory resolves by write time, the later write winning. A linked machine with no
+memory copy, because its Suite's machine is older or has not connected yet, refuses the memory tools
+rather than answering from nothing.
 
 ## Desktop process isolation
 

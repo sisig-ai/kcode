@@ -40,6 +40,19 @@ const modelSelection: ModelSelection = { instanceId: providerInstanceId, model: 
 
 const linkSessionId = "link:session";
 
+/**
+ * What an older linked machine does with the arguments it does not know: it refuses the whole call.
+ * A real older build does exactly this, so a newer home cannot send them until the peer says it can.
+ */
+const OLDER_PEER_REFUSAL =
+  'Invalid parameters for tool \'kcode_suite_sync\': Unknown arguments "suiteGoal", "memory"';
+
+/** What an older linked machine answers: no memory fields. */
+const asOlderResult = (result: SuiteMirror.SuiteSyncResult): SuiteMirror.SuiteSyncResult => {
+  const { memoryStamp: _memoryStamp, memoryChanged: _memoryChanged, ...rest } = result;
+  return rest;
+};
+
 const homeOf = (suiteId: SuiteId): SuiteMirror.SuiteMirrorHome => ({
   homeEnvironmentId: environmentId,
   suiteId,
@@ -54,6 +67,8 @@ const makeHarness = (
     readonly latencyMs?: number;
     /** A peer that runs the call but never applies the acknowledgements it is given. */
     readonly dropsAcks?: boolean;
+    /** A peer on an older KCode, which knows nothing of the Suite's goal or memory. */
+    readonly legacyPeer?: boolean;
   } = {},
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -135,10 +150,20 @@ const makeHarness = (
                 message: `${tool.name} did not run there.`,
               });
             }
-            return yield* mirror.sync(
+            if (
+              options.legacyPeer === true &&
+              (params.suiteGoal !== undefined || params.memory !== undefined)
+            ) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: OLDER_PEER_REFUSAL,
+              });
+            }
+            const result = yield* mirror.sync(
               options.dropsAcks === true ? { ...params, acks: undefined } : params,
               linkSessionId,
             );
+            return options.legacyPeer === true ? asOlderResult(result) : result;
           }),
       } as never),
     ),
@@ -301,18 +326,19 @@ it.effect("a member thread's edit arrives here and its copy ends clean at this r
       const stored = yield* suites.readArtifact({ suiteId: suite.id, name: "plan.md" });
       assert.strictEqual(stored.revision, 2);
       assert.strictEqual(stored.content, "# Plan, edited there");
+      const settled = yield* mirror.sync(
+        {
+          homeEnvironmentId: environmentId,
+          suiteId: suite.id,
+          suiteTitle: "Alpha",
+          threadIds: [linkedThread],
+          artifacts: [{ name: "plan.md", revision: 2 }],
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
       assert.deepStrictEqual(
-        yield* mirror.sync(
-          {
-            homeEnvironmentId: environmentId,
-            suiteId: suite.id,
-            suiteTitle: "Alpha",
-            threadIds: [linkedThread],
-            artifacts: [{ name: "plan.md", revision: 2 }],
-            waitMs: 0,
-          },
-          linkSessionId,
-        ),
+        { need: settled.need, changed: settled.changed },
         { need: [], changed: [] },
         "the mirror holds the home revision and has nothing left to hand over",
       );
@@ -489,18 +515,19 @@ it.effect("a member's delete there removes the artifact here and clears the copy
 
       assert.deepStrictEqual(yield* suites.listArtifacts(suite.id), []);
       assert.deepStrictEqual(yield* mirror.list(home), []);
+      const settled = yield* mirror.sync(
+        {
+          homeEnvironmentId: environmentId,
+          suiteId: suite.id,
+          suiteTitle: "Alpha",
+          threadIds: [linkedThread],
+          artifacts: [],
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
       assert.deepStrictEqual(
-        yield* mirror.sync(
-          {
-            homeEnvironmentId: environmentId,
-            suiteId: suite.id,
-            suiteTitle: "Alpha",
-            threadIds: [linkedThread],
-            artifacts: [],
-            waitMs: 0,
-          },
-          linkSessionId,
-        ),
+        { need: settled.need, changed: settled.changed },
         { need: [], changed: [] },
         "the delete was acknowledged",
       );
@@ -553,18 +580,19 @@ it.effect("a member's delete there does not remove an artifact this side edited 
         "the copy takes this side's text back instead of staying deleted",
       );
       assert.strictEqual((yield* mirror.read({ home, name: "plan" })).content, "# Plan, here 2");
+      const settled = yield* mirror.sync(
+        {
+          homeEnvironmentId: environmentId,
+          suiteId: suite.id,
+          suiteTitle: "Alpha",
+          threadIds: [linkedThread],
+          artifacts: [{ name: "plan", revision: 2 }],
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
       assert.deepStrictEqual(
-        yield* mirror.sync(
-          {
-            homeEnvironmentId: environmentId,
-            suiteId: suite.id,
-            suiteTitle: "Alpha",
-            threadIds: [linkedThread],
-            artifacts: [{ name: "plan", revision: 2 }],
-            waitMs: 0,
-          },
-          linkSessionId,
-        ),
+        { need: settled.need, changed: settled.changed },
         { need: [], changed: [] },
         "the copy is clean at this revision",
       );
@@ -800,3 +828,290 @@ it.effect(
     );
   },
 );
+
+it.effect("a memory written here appears on the linked machine, with the goal", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      yield* suites.update({ suiteId: suite.id, goal: "Ship 1.0" });
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "goal-gate",
+        text: "The changelog is the gate.",
+        kind: "project",
+      });
+      yield* drain;
+
+      const read = yield* mirror.readMemories({ home: homeOf(suite.id) });
+      assert.deepStrictEqual(read.suite, { title: "Alpha", goal: "Ship 1.0" });
+      assert.deepStrictEqual(
+        read.entries.map(({ key, text, kind }) => ({ key, text, kind })),
+        [{ key: "goal-gate", text: "The changelog is the gate.", kind: "project" }],
+      );
+    }),
+  );
+});
+
+it.effect(
+  "a memory a member writes there lands here with its author and time, and goes clean",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror }) {
+        const suite = yield* startSuite(suites);
+        yield* drain;
+        const home = homeOf(suite.id);
+
+        yield* mirror.writeMemory({
+          home,
+          key: "goal-gate",
+          text: "The changelog is the gate.",
+          kind: "project",
+          threadId: linkedThread,
+        });
+        yield* drain;
+
+        const stored = yield* suites.readMemories({ suiteId: suite.id });
+        assert.deepStrictEqual(
+          stored.map(({ key, text, kind, updatedByThreadId }) => ({
+            key,
+            text,
+            kind,
+            updatedByThreadId,
+          })),
+          [
+            {
+              key: "goal-gate",
+              text: "The changelog is the gate.",
+              kind: "project",
+              updatedByThreadId: linkedThread,
+            },
+          ],
+        );
+        assert.isString(stored[0]?.updatedAt);
+
+        const settled = yield* mirror.sync(
+          {
+            homeEnvironmentId: environmentId,
+            suiteId: suite.id,
+            suiteTitle: "Alpha",
+            threadIds: [linkedThread],
+            artifacts: [],
+            memory: { stamp: "stamp:after" },
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+        assert.deepStrictEqual(
+          settled.memoryChanged,
+          [],
+          "the change was acknowledged and cleared",
+        );
+      }),
+    );
+  },
+);
+
+it.effect("a member's forget there removes the memory here", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "goal-gate",
+        text: "The changelog is the gate.",
+      });
+      yield* drain;
+
+      yield* mirror.forgetMemory({ home: homeOf(suite.id), key: "goal-gate" });
+      yield* drain;
+
+      assert.deepStrictEqual(yield* suites.readMemories({ suiteId: suite.id }), []);
+    }),
+  );
+});
+
+it.effect(
+  "an older write from there loses to a newer one here, which that machine takes back",
+  () => {
+    const harness = makeHarness({ paused: true });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror }) {
+        const suite = yield* startSuite(suites);
+        const home = homeOf(suite.id);
+        // The copy there holds this text before either side writes.
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: environmentId,
+            suiteId: suite.id,
+            suiteTitle: "Alpha",
+            threadIds: [linkedThread],
+            artifacts: [],
+            suiteGoal: "",
+            memory: {
+              stamp: "stamp:old",
+              entries: [
+                {
+                  key: "goal-gate",
+                  text: "Nowhere's text.",
+                  kind: "fact",
+                  updatedAt: "1970-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+              ],
+            },
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+
+        yield* mirror.writeMemory({
+          home,
+          key: "goal-gate",
+          text: "From there.",
+          threadId: linkedThread,
+        });
+        yield* TestClock.adjust("1 second");
+        yield* suites.writeMemory({
+          suiteId: suite.id,
+          key: "goal-gate",
+          text: "Newer here.",
+        });
+        yield* harness.release();
+        yield* drain;
+
+        assert.strictEqual(
+          (yield* suites.readMemories({ suiteId: suite.id })).find(({ key }) => key === "goal-gate")
+            ?.text,
+          "Newer here.",
+          "the older write from there did not overwrite this one",
+        );
+        assert.strictEqual(
+          (yield* mirror.readMemories({ home })).entries.find(({ key }) => key === "goal-gate")
+            ?.text,
+          "Newer here.",
+          "that machine took this text back",
+        );
+      }),
+    );
+  },
+);
+
+it.effect("an older linked machine is sent no memory and the loop does not spin", () => {
+  const harness = makeHarness({ legacyPeer: true });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "goal-gate",
+        text: "The changelog is the gate.",
+      });
+      yield* suites.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+      yield* drain;
+      yield* drain;
+
+      const settled = harness.calls.length;
+      yield* drain;
+      assert.strictEqual(harness.calls.length, settled, "the loop is not spinning");
+      assert.isBelow(harness.calls.length, 6, "the loop holds its one call");
+      for (const call of harness.calls) {
+        assert.isUndefined(call.suiteGoal, "no call carried the goal");
+        assert.isUndefined(call.memory, "no call carried the memory");
+      }
+      assert.deepStrictEqual(
+        (yield* mirror.list(homeOf(suite.id))).map(({ name }) => name),
+        ["plan.md"],
+        "an artifact written here still reaches the older machine's copy",
+      );
+      assert.deepStrictEqual(
+        (yield* suites.readMemories({ suiteId: suite.id })).map(({ key }) => key),
+        ["goal-gate"],
+      );
+    }),
+  );
+});
+
+it.effect("a linked machine that shares memory gets it right after the first answer", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      yield* suites.update({ suiteId: suite.id, goal: "Ship 1.0" });
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "goal-gate",
+        text: "The changelog is the gate.",
+        kind: "project",
+      });
+      yield* drain;
+
+      const first = harness.calls[0];
+      assert.ok(first !== undefined);
+      assert.isUndefined(first.suiteGoal, "the first call asks without the goal");
+      assert.isUndefined(first.memory, "the first call asks without the memory");
+      assert.strictEqual(first.waitMs, 0, "the first call answers at once");
+      assert.isTrue(
+        harness.calls.some((call) => call.suiteGoal !== undefined && call.memory !== undefined),
+        "a later call carries the goal and the memory",
+      );
+
+      const read = yield* mirror.readMemories({ home: homeOf(suite.id) });
+      assert.deepStrictEqual(read.suite, { title: "Alpha", goal: "Ship 1.0" });
+      assert.deepStrictEqual(
+        read.entries.map(({ key }) => key),
+        ["goal-gate"],
+      );
+    }),
+  );
+});
+
+it.effect("a failed call asks again whether that machine shares memory", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      const home = homeOf(suite.id);
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "goal-gate",
+        text: "The changelog is the gate.",
+      });
+      yield* drain;
+      assert.deepStrictEqual(
+        (yield* mirror.readMemories({ home })).entries.map(({ key }) => key),
+        ["goal-gate"],
+        "the memory was shared before the failure",
+      );
+
+      harness.failNext(1);
+      // The held call ends on its wait, and the call after it fails and waits before retrying.
+      yield* TestClock.adjust("61 seconds");
+      yield* drain;
+
+      const before = harness.calls.length;
+      yield* TestClock.adjust("31 seconds");
+      yield* drain;
+      const retried = harness.calls[before];
+      assert.ok(retried !== undefined, "the pair called again after the wait");
+      assert.isUndefined(retried.suiteGoal, "the retry asks again without the goal");
+      assert.isUndefined(retried.memory, "the retry asks again without the memory");
+      assert.strictEqual(retried.waitMs, 0, "the retry answers at once");
+
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "release",
+        text: "1.0 ships on the 14th.",
+      });
+      yield* drain;
+      yield* drain;
+      assert.deepStrictEqual(
+        (yield* mirror.readMemories({ home })).entries.map(({ key }) => key).sort(),
+        ["goal-gate", "release"],
+        "the memory flows again once the pair knows the machine shares it",
+      );
+    }),
+  );
+});

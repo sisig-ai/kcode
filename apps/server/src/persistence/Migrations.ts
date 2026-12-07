@@ -145,6 +145,7 @@ import Migration0131 from "./Migrations/131_Suites.ts";
 import Migration0132 from "./Migrations/132_RemoteCoordinatorReports.ts";
 import Migration0133 from "./Migrations/133_SuiteColor.ts";
 import Migration0134 from "./Migrations/134_SuiteMemoryAuthor.ts";
+import Migration0135 from "./Migrations/135_SuiteMirrorMemory.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -282,6 +283,7 @@ const migrationEntries = [
   [132, "RemoteCoordinatorReports", Migration0132],
   [133, "SuiteColor", Migration0133],
   [134, "SuiteMemoryAuthor", Migration0134],
+  [135, "SuiteMirrorMemory", Migration0135],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

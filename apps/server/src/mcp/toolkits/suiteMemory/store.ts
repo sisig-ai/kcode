@@ -1,0 +1,103 @@
+/**
+ * What the memory tools need from a Suite's storage: `SuiteService` for a Suite that lives here,
+ * and `SuiteMirror` for a member thread whose Suite lives on a linked machine.
+ */
+import {
+  type MaestroMemoryKind,
+  OrchestratorMcpFailure,
+  type Suite,
+  type SuiteMemoryEntry,
+} from "@kcode/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
+import * as SuiteService from "../../../suite/SuiteService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { suiteFailure } from "../suite/access.ts";
+
+export interface SuiteMemoryStore {
+  readonly read: (query?: string) => Effect.Effect<
+    {
+      readonly suite: { readonly title: string; readonly goal: string };
+      readonly entries: ReadonlyArray<SuiteMemoryEntry>;
+    },
+    OrchestratorMcpFailure
+  >;
+  readonly write: (input: {
+    readonly key: string;
+    readonly text: string;
+    readonly kind?: MaestroMemoryKind;
+  }) => Effect.Effect<
+    { readonly entry: SuiteMemoryEntry; readonly total: number },
+    OrchestratorMcpFailure
+  >;
+  readonly forget: (
+    key: string,
+  ) => Effect.Effect<{ readonly removed: boolean; readonly total: number }, OrchestratorMcpFailure>;
+}
+
+const NO_SUITE = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message: "This tool is only available to threads in a Suite.",
+});
+
+export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const threadId = scope.thread?.threadId;
+  const suites = yield* SuiteService.SuiteService;
+  const mirrors = yield* SuiteMirror.SuiteMirror;
+
+  if (threadId !== undefined) {
+    const home: Option.Option<{ readonly suite: Suite; readonly agent: boolean }> = yield* suites
+      .suiteOfThread({ threadId })
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(home)) {
+      const { suite } = home.value;
+      return {
+        store: {
+          read: (query) =>
+            suites
+              .readMemories({ suiteId: suite.id, ...(query === undefined ? {} : { query }) })
+              .pipe(
+                Effect.map((entries) => ({
+                  suite: { title: suite.title, goal: suite.goal },
+                  entries,
+                })),
+                Effect.mapError(suiteFailure),
+              ),
+          write: (input) =>
+            suites
+              .writeMemory({ suiteId: suite.id, ...input, threadId })
+              .pipe(Effect.mapError(suiteFailure)),
+          forget: (key) =>
+            suites.forgetMemory({ suiteId: suite.id, key }).pipe(Effect.mapError(suiteFailure)),
+        } satisfies SuiteMemoryStore,
+      };
+    }
+
+    // The Suite lives on another machine, so this one reads and writes the copy mirrored here.
+    const mirrored = yield* mirrors
+      .suiteOfThread(threadId)
+      .pipe(Effect.orElseSucceed(() => Option.none<SuiteMirror.SuiteMirrorHome>()));
+    if (Option.isSome(mirrored)) {
+      const mirror = mirrored.value;
+      return {
+        store: {
+          read: (query) =>
+            mirrors
+              .readMemories({ home: mirror, ...(query === undefined ? {} : { query }) })
+              .pipe(Effect.mapError(suiteFailure)),
+          write: (input) =>
+            mirrors
+              .writeMemory({ home: mirror, ...input, threadId })
+              .pipe(Effect.mapError(suiteFailure)),
+          forget: (key) =>
+            mirrors.forgetMemory({ home: mirror, key }).pipe(Effect.mapError(suiteFailure)),
+        } satisfies SuiteMemoryStore,
+      };
+    }
+  }
+
+  return yield* NO_SUITE;
+});

@@ -36,7 +36,10 @@ export const suiteFailure = (
     case "SuiteMirrorStoreError":
       return new OrchestratorMcpFailure({
         code: "orchestration_error",
-        message: `This machine's copy of the Suite failed to ${error.operation}.`,
+        message:
+          error.operation === "memory"
+            ? "This machine's copy of the Suite failed to read or write its memory."
+            : `This machine's copy of the Suite failed to ${error.operation}.`,
       });
     case "SuiteStoreError":
       return new OrchestratorMcpFailure({
@@ -64,18 +67,6 @@ export const suiteAgentOnly = Effect.fnUntraced(function* () {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "This tool is only available to a Suite agent.",
-    });
-  }
-  return found.value.suite;
-});
-
-/** The caller's own Suite, for a tool every thread in it may use, its agent included. */
-export const suiteThreadOnly = Effect.fnUntraced(function* () {
-  const found = yield* suiteOfCaller();
-  if (Option.isNone(found)) {
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: "This tool is only available to threads in a Suite.",
     });
   }
   return found.value.suite;

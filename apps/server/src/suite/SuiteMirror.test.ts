@@ -43,6 +43,11 @@ const syncInput = (
   ...input,
 });
 
+/** Lets a forked call run to its first real wait without advancing the clock. */
+const settle = Effect.gen(function* () {
+  for (let turn = 0; turn < 10; turn += 1) yield* Effect.yieldNow;
+});
+
 const makeLayer = (
   threads: ReadonlyArray<ThreadId> = [thread],
   coordinatorThreads: ReadonlyArray<ThreadId> = [],
@@ -195,7 +200,7 @@ it.effect("pushed contents land here, and a local write comes back dirty", () =>
           acks: [{ name: "plan.md", revision: 5, localSeq: changed.localSeq }],
         }),
       );
-      assert.deepStrictEqual(acknowledged, { need: [], changed: [] });
+      assert.deepStrictEqual(acknowledged, { need: [], changed: [], memoryStamp: null });
       const kept = yield* mirror.read({ home, name: "plan.md" });
       assert.strictEqual(kept.revision, 5);
       assert.strictEqual(kept.content, "# Plan\n\n1. Ship");
@@ -233,7 +238,11 @@ it.effect("an acknowledgement of an earlier edit leaves a later edit here, to be
         mirror,
         syncInput({ acks: [{ name: "plan.md", revision: 2, localSeq: second.localSeq }] }),
       );
-      assert.deepStrictEqual(yield* sync(mirror, syncInput()), { need: [], changed: [] });
+      assert.deepStrictEqual(yield* sync(mirror, syncInput()), {
+        need: [],
+        changed: [],
+        memoryStamp: null,
+      });
     }),
   ),
 );
@@ -338,7 +347,11 @@ it.effect("a local delete is a tombstone until the home side acknowledges it", (
           acks: [{ name: "plan.md", revision: null, localSeq: synced.changed[0]?.localSeq ?? 0 }],
         }),
       );
-      assert.deepStrictEqual(yield* sync(mirror, syncInput()), { need: [], changed: [] });
+      assert.deepStrictEqual(yield* sync(mirror, syncInput()), {
+        need: [],
+        changed: [],
+        memoryStamp: null,
+      });
     }),
   ),
 );
@@ -409,7 +422,11 @@ it.effect("a held sync call answers empty once the time passes", () =>
       yield* TestClock.adjust("1 second");
       yield* TestClock.adjust("31 seconds");
 
-      assert.deepStrictEqual(yield* Fiber.join(waiting), { need: [], changed: [] });
+      assert.deepStrictEqual(yield* Fiber.join(waiting), {
+        need: [],
+        changed: [],
+        memoryStamp: null,
+      });
     }),
   ),
 );
@@ -449,12 +466,358 @@ it.effect("a stale mirror row of another environment is never touched", () =>
         {
           need: [],
           changed: [],
+          memoryStamp: null,
         },
       );
       assert.deepStrictEqual(
         (yield* mirror.list(home)).map(({ name }) => name),
         ["their.md"],
       );
+    }),
+  ),
+);
+
+it.effect("the memory tools refuse until the Suite's own machine shares its memory", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* sync(mirror, syncInput());
+      const failures = [
+        yield* Effect.flip(mirror.readMemories({ home })),
+        yield* Effect.flip(mirror.writeMemory({ home, key: "goal-gate", text: "Ship" })),
+        yield* Effect.flip(mirror.forgetMemory({ home, key: "goal-gate" })),
+      ];
+      for (const failure of failures) {
+        assert.strictEqual(failure._tag, "SuiteInputError");
+        if (failure._tag !== "SuiteInputError") throw new Error("expected a Suite input error");
+        assert.strictEqual(failure.reason, SuiteMirror.MEMORY_NOT_SHARED);
+      }
+    }),
+  ),
+);
+
+it.effect("a sync hands over the goal and the memory, and this copy reads them back", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      const synced = yield* sync(
+        mirror,
+        syncInput({
+          suiteGoal: "Ship 1.0",
+          memory: {
+            stamp: "stamp:one",
+            entries: [
+              {
+                key: "goal-gate",
+                text: "The changelog is the gate.",
+                kind: "project",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                updatedByThreadId: thread,
+              },
+              {
+                key: "release",
+                text: "1.0 ships on the 14th.",
+                kind: "fact",
+                updatedAt: "2026-01-02T00:00:00.000Z",
+                updatedByThreadId: null,
+              },
+            ],
+          },
+        }),
+      );
+
+      assert.strictEqual(synced.memoryStamp, "stamp:one");
+      assert.deepStrictEqual(synced.memoryChanged, []);
+      assert.deepStrictEqual(yield* mirror.readMemories({ home }), {
+        suite: { title: "Alpha", goal: "Ship 1.0" },
+        entries: [
+          {
+            key: "release",
+            text: "1.0 ships on the 14th.",
+            kind: "fact",
+            updatedAt: "2026-01-02T00:00:00.000Z",
+            updatedByThreadId: null,
+          },
+          {
+            key: "goal-gate",
+            text: "The changelog is the gate.",
+            kind: "project",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            updatedByThreadId: thread,
+          },
+        ],
+      });
+      assert.deepStrictEqual(
+        (yield* mirror.readMemories({ home, query: "GATE" })).entries.map(({ key }) => key),
+        ["goal-gate"],
+      );
+    }),
+  ),
+);
+
+it.effect(
+  "a member's memory write is handed over, and a pushed memory keeps a newer local edit",
+  () =>
+    withMirror(
+      Effect.fnUntraced(function* (mirror) {
+        yield* sync(
+          mirror,
+          syncInput({
+            memory: {
+              stamp: "stamp:one",
+              entries: [
+                {
+                  key: "keep",
+                  text: "Keep me.",
+                  kind: "fact",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+                {
+                  key: "drop",
+                  text: "Drop me.",
+                  kind: "fact",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+                {
+                  key: "mine",
+                  text: "Home's text.",
+                  kind: "fact",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+              ],
+            },
+          }),
+        );
+
+        const written = yield* mirror.writeMemory({
+          home,
+          key: "MINE",
+          text: "  Local text.  ",
+          kind: "preference",
+          threadId: thread,
+        });
+        assert.deepStrictEqual(written.entry, {
+          key: "mine",
+          text: "Local text.",
+          kind: "preference",
+          updatedAt: written.entry.updatedAt,
+          updatedByThreadId: thread,
+        });
+        assert.strictEqual(written.total, 3);
+
+        // The held call answers at once, because the home side waits on this change.
+        const synced = yield* Effect.gen(function* () {
+          const waiting = yield* sync(
+            mirror,
+            syncInput({ memory: { stamp: "stamp:one" }, waitMs: 240_000 }),
+          ).pipe(Effect.forkChild);
+          yield* settle;
+          assert.isDefined(waiting.pollUnsafe(), "the local change ends the hold");
+          return yield* Fiber.join(waiting);
+        });
+        const change = synced.memoryChanged?.[0];
+        assert.ok(change !== undefined);
+        assert.deepStrictEqual(
+          synced.memoryChanged?.map(({ key, deleted, text }) => ({ key, deleted, text })),
+          [{ key: "mine", deleted: false, text: "Local text." }],
+        );
+
+        // The home side applied it and acknowledges it; a push replaces clean rows and drops gone keys.
+        yield* sync(
+          mirror,
+          syncInput({
+            memory: {
+              stamp: "stamp:two",
+              acks: [{ key: "mine", localSeq: change.localSeq }],
+              entries: [
+                {
+                  key: "keep",
+                  text: "Keep me.",
+                  kind: "fact",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+                {
+                  key: "mine",
+                  text: "Local text.",
+                  kind: "preference",
+                  updatedAt: change.updatedAt,
+                  updatedByThreadId: thread,
+                },
+                {
+                  key: "fresh",
+                  text: "New at home.",
+                  kind: "fact",
+                  updatedAt: "2026-01-03T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+              ],
+            },
+          }),
+        );
+        const afterAck = yield* mirror.readMemories({ home });
+        assert.deepStrictEqual(afterAck.entries.map(({ key }) => key).sort(), [
+          "fresh",
+          "keep",
+          "mine",
+        ]);
+        assert.strictEqual(afterAck.entries.find(({ key }) => key === "mine")?.text, "Local text.");
+
+        // A local edit made after the home side's copy is not overwritten by a pushed entry.
+        yield* mirror.writeMemory({ home, key: "keep", text: "Mine now.", threadId: thread });
+        yield* sync(
+          mirror,
+          syncInput({
+            memory: {
+              stamp: "stamp:three",
+              entries: [
+                {
+                  key: "keep",
+                  text: "Home's text.",
+                  kind: "fact",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+                {
+                  key: "mine",
+                  text: "Local text.",
+                  kind: "preference",
+                  updatedAt: change.updatedAt,
+                  updatedByThreadId: thread,
+                },
+              ],
+            },
+          }),
+        );
+        const kept = yield* mirror.readMemories({ home });
+        assert.strictEqual(kept.entries.find(({ key }) => key === "keep")?.text, "Mine now.");
+        assert.deepStrictEqual(
+          kept.entries.map(({ key }) => key),
+          ["mine", "keep"],
+        );
+      }),
+    ),
+);
+
+it.effect("a member's forget leaves a tombstone until the home side acknowledges it", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* sync(
+        mirror,
+        syncInput({
+          memory: {
+            stamp: "stamp:one",
+            entries: [
+              {
+                key: "goal-gate",
+                text: "The changelog is the gate.",
+                kind: "project",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                updatedByThreadId: null,
+              },
+            ],
+          },
+        }),
+      );
+
+      assert.deepStrictEqual(yield* mirror.forgetMemory({ home, key: "goal-gate" }), {
+        removed: true,
+        total: 0,
+      });
+      assert.deepStrictEqual(yield* mirror.readMemories({ home }), {
+        suite: { title: "Alpha", goal: "" },
+        entries: [],
+      });
+
+      const synced = yield* sync(mirror, syncInput({ memory: { stamp: "stamp:one" } }));
+      const change = synced.memoryChanged?.[0];
+      assert.ok(change !== undefined);
+      assert.isTrue(change.deleted);
+
+      // An acknowledgement with an older local change does not clear the tombstone.
+      yield* sync(
+        mirror,
+        syncInput({
+          memory: {
+            stamp: "stamp:two",
+            acks: [{ key: "goal-gate", localSeq: change.localSeq - 1 }],
+            entries: [],
+          },
+        }),
+      );
+      assert.deepStrictEqual(
+        (yield* sync(mirror, syncInput({ memory: { stamp: "stamp:two" } }))).memoryChanged?.map(
+          ({ key }) => key,
+        ),
+        ["goal-gate"],
+      );
+
+      yield* sync(
+        mirror,
+        syncInput({
+          memory: {
+            stamp: "stamp:three",
+            acks: [{ key: "goal-gate", localSeq: change.localSeq }],
+            entries: [],
+          },
+        }),
+      );
+      assert.deepStrictEqual(yield* mirror.readMemories({ home }), {
+        suite: { title: "Alpha", goal: "" },
+        entries: [],
+      });
+      assert.deepStrictEqual(
+        (yield* sync(mirror, syncInput({ memory: { stamp: "stamp:three" } }))).memoryChanged,
+        [],
+      );
+      assert.deepStrictEqual(yield* mirror.forgetMemory({ home, key: "goal-gate" }), {
+        removed: false,
+        total: 0,
+      });
+    }),
+  ),
+);
+
+it.effect("a dirty memory row never ends the hold of an older Suite's machine", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* sync(mirror, syncInput({ memory: { stamp: "stamp:one", entries: [] } }));
+      yield* mirror.writeMemory({ home, key: "goal-gate", text: "Ship" });
+
+      const waiting = yield* sync(mirror, syncInput({ waitMs: 30_000 })).pipe(Effect.forkChild);
+      yield* settle;
+      assert.isUndefined(waiting.pollUnsafe(), "nothing the older home can take ends the hold");
+
+      // A member can still write memory here, and that alone must not end the older home's hold.
+      yield* mirror.writeMemory({ home, key: "goal-release", text: "1.0 ships on the 14th." });
+      yield* settle;
+      assert.isUndefined(waiting.pollUnsafe(), "a memory change alone does not wake an older home");
+
+      yield* TestClock.adjust("31 seconds");
+
+      assert.deepStrictEqual(yield* Fiber.join(waiting), {
+        need: [],
+        changed: [],
+        memoryStamp: "stamp:one",
+      });
+    }),
+  ),
+);
+
+it.effect("a sync carrying a new memory stamp answers at once", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* sync(mirror, syncInput({ memory: { stamp: "stamp:one", entries: [] } }));
+
+      const waiting = yield* sync(
+        mirror,
+        syncInput({ memory: { stamp: "stamp:two", entries: [] }, waitMs: 240_000 }),
+      ).pipe(Effect.forkChild);
+      yield* settle;
+      assert.isDefined(waiting.pollUnsafe(), "the new memory is not held back");
+      const result = yield* Fiber.join(waiting);
+      assert.strictEqual(result.memoryStamp, "stamp:two");
     }),
   ),
 );

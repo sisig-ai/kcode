@@ -966,12 +966,14 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
       expect(yield* invokeAs(sync, first, "kcode_suite_sync", pushed)).toEqual({
         need: [],
         changed: [],
+        memoryStamp: null,
       });
 
       // Another link naming the same home and Suite works in its own empty copy.
       expect(yield* invokeAs(sync, second, "kcode_suite_sync", input)).toEqual({
         need: ["plan.md"],
         changed: [],
+        memoryStamp: null,
       });
       // Its acknowledgement deletes nothing of the first link's copy.
       expect(
@@ -980,19 +982,134 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
           artifacts: [],
           acks: [{ name: "plan.md", revision: null, localSeq: 0 }],
         }),
-      ).toEqual({ need: [], changed: [] });
+      ).toEqual({ need: [], changed: [], memoryStamp: null });
       // And what it pushes lands in its own copy too.
       expect(
         yield* invokeAs(sync, second, "kcode_suite_sync", {
           ...pushed,
           contents: [{ ...pushed.contents[0]!, content: "# Theirs" }],
         }),
-      ).toEqual({ need: [], changed: [] });
+      ).toEqual({ need: [], changed: [], memoryStamp: null });
 
       const read = (link: string) =>
         mirror.read({ home: { ...input, linkSessionId: link }, name: "plan.md" });
       expect((yield* read("session-first")).content).toBe("# Plan");
       expect((yield* read("session-second")).content).toBe("# Theirs");
+    }),
+  );
+});
+
+it.effect("a member thread whose Suite lives on a linked machine uses the mirrored memory", () => {
+  const mirrorThread = ThreadId.make("thread:mirror-memory");
+  const suiteId = SuiteId.make("suite:remote-memory");
+  const harness = makeHarness({
+    threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ memory, mirror }) {
+      const input = {
+        homeEnvironmentId: linkedEnvironmentId,
+        suiteId,
+        suiteTitle: "Remote work",
+        threadIds: [mirrorThread],
+        artifacts: [],
+        waitMs: 0,
+      };
+      yield* mirror.sync(
+        {
+          ...input,
+          suiteGoal: "Ship it there",
+          memory: {
+            stamp: "stamp:one",
+            entries: [
+              {
+                key: "goal-gate",
+                text: "The changelog is the gate.",
+                kind: "project",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                updatedByThreadId: null,
+              },
+            ],
+          },
+        },
+        linkSessionId,
+      );
+
+      expect(yield* invoke(memory, mirrorThread, "suite_memory_read", {})).toEqual({
+        suite: { title: "Remote work", goal: "Ship it there" },
+        entries: [
+          {
+            key: "goal-gate",
+            text: "The changelog is the gate.",
+            kind: "project",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            updatedByThreadId: null,
+          },
+        ],
+      });
+      expect(
+        yield* invoke(memory, mirrorThread, "suite_memory_read", { query: "gate" }),
+      ).toMatchObject({ entries: [{ key: "goal-gate" }] });
+
+      expect(
+        yield* invoke(memory, mirrorThread, "suite_memory_write", {
+          key: "release",
+          text: "1.0 ships on the 14th.",
+        }),
+      ).toMatchObject({
+        entry: { key: "release", text: "1.0 ships on the 14th.", updatedByThreadId: mirrorThread },
+        total: 2,
+      });
+      expect(
+        yield* invoke(memory, mirrorThread, "suite_memory_forget", { key: "goal-gate" }),
+      ).toEqual({ removed: true, total: 1 });
+
+      // The changes are the mirror's to hand over on the next sync call.
+      const changed = yield* mirror.sync(
+        { ...input, memory: { stamp: "stamp:one" } },
+        linkSessionId,
+      );
+      expect(
+        changed.memoryChanged
+          ?.map(({ key, deleted }) => ({ key, deleted }))
+          .sort((left, right) => left.key.localeCompare(right.key)),
+      ).toEqual([
+        { key: "goal-gate", deleted: true },
+        { key: "release", deleted: false },
+      ]);
+    }),
+  );
+});
+
+it.effect("a mirrored Suite whose memory was never shared refuses the memory tools", () => {
+  const mirrorThread = ThreadId.make("thread:mirror-legacy");
+  const harness = makeHarness({
+    threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ memory, mirror }) {
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: linkedEnvironmentId,
+          suiteId: SuiteId.make("suite:remote-legacy"),
+          suiteTitle: "Remote work",
+          threadIds: [mirrorThread],
+          artifacts: [],
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+
+      for (const [name, params] of [
+        ["suite_memory_read", {}],
+        ["suite_memory_write", { key: "goal-gate", text: "Ship" }],
+        ["suite_memory_forget", { key: "goal-gate" }],
+      ] as const) {
+        expect(yield* invoke(memory, mirrorThread, name, params)).toMatchObject({
+          code: "invalid_request",
+          message: SuiteMirror.MEMORY_NOT_SHARED,
+        });
+      }
     }),
   );
 });
@@ -1046,6 +1163,7 @@ it.effect("kcode_suite_sync is only for a linked environment", () => {
       expect(yield* invokeAs(sync, linkedScopeFor("session"), "kcode_suite_sync", input)).toEqual({
         need: ["plan.md"],
         changed: [],
+        memoryStamp: null,
       });
     }),
   );
