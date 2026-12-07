@@ -265,7 +265,7 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
   return undefined;
 });
 
-/** `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so it runs with a private home. */
+/** `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME`; pass a private home for a copied token, or the inherited one for the OS keychain. */
 export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,
   home: string,

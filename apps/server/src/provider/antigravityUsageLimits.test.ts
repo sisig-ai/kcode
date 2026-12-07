@@ -58,6 +58,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly home?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -76,7 +77,10 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment: {
+      PATH: "/usr/bin:/bin",
+      ...(input.home === undefined ? {} : { HOME: input.home, USERPROFILE: input.home }),
+    },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -127,7 +131,37 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect.each([
+    it.effect("reads limits through the inherited home when the instance has no token file", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const home = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-agy-home-" });
+        const limits = yield* probeWith({
+          signedIn: false,
+          home,
+          script: [
+            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$HOME" = ${shellQuote(home)} ] || exit 8`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.map((window) => window.id)).toEqual([
+          "3p-5h",
+          "gemini-5h",
+          "gemini-weekly",
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    const unavailableCases: ReadonlyArray<{
+      readonly name: string;
+      readonly script: string;
+      readonly version?: string | null;
+      readonly signedIn?: boolean;
+      readonly home?: "inherited";
+      readonly expected: { readonly reason: string; readonly message?: unknown };
+    }> = [
       {
         name: "a runtime older than 1.5.22",
         version: "1.5.21",
@@ -155,13 +189,38 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
-      Effect.gen(function* () {
-        if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
-        expect(limits.windows).toEqual([]);
-        expect(limits.unavailable).toMatchObject(expected);
-      }).pipe(Effect.scoped),
+      {
+        name: "a missing token file and no inherited home",
+        signedIn: false,
+        script: "exit 9",
+        expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
+      },
+      {
+        name: "a keychain sign-in prompt",
+        signedIn: false,
+        home: "inherited",
+        script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
+        expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
+      },
+    ];
+
+    it.effect.each(unavailableCases)(
+      "reports $name as unavailable",
+      ({ script, version, signedIn, home, expected }) =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const fs = yield* FileSystem.FileSystem;
+          const limits = yield* probeWith({
+            script,
+            ...(version === undefined ? {} : { version }),
+            ...(signedIn === undefined ? {} : { signedIn }),
+            ...(home === undefined
+              ? {}
+              : { home: yield* fs.makeTempDirectoryScoped({ prefix: "kcode-agy-home-" }) }),
+          });
+          expect(limits.windows).toEqual([]);
+          expect(limits.unavailable).toMatchObject(expected);
+        }).pipe(Effect.scoped),
     );
   });
 });
