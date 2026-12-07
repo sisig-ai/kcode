@@ -22,6 +22,7 @@ import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { localSenderRole } from "./senderRole.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
@@ -452,6 +453,7 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const senderRole = yield* localSenderRole(projections, message.senderThreadId);
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -470,6 +472,7 @@ export const layer: Layer.Layer<
                     text: message.text,
                     records: message.context?.records ?? [],
                   }),
+                  senderRole,
                 ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,

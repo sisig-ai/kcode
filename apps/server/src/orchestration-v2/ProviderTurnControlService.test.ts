@@ -144,7 +144,8 @@ function layerProjectionStore(
       listActiveThreads: () => Effect.die("unused listActiveThreads"),
       listOlderSettledThreads: () => Effect.die("unused listOlderSettledThreads"),
       readShellSnapshot: () => Effect.die("unused readShellSnapshot"),
-      getThreadShell: () => Effect.die("unused getThreadShell"),
+      // A steer reads its sender thread to tell a coordinator from an ordinary agent.
+      getThreadShell: () => Effect.succeed(null),
       hasProviderThread: () => Effect.die("unused hasProviderThread"),
       getForkSourceRunIds: () => Effect.die("unused getForkSourceRunIds"),
       getThreadTitles: () => Effect.die("unused getThreadTitles"),

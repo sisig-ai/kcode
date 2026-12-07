@@ -60,6 +60,7 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import { coordinatorMemoryBrief, previousStartedRun } from "./coordinatorMemoryBrief.ts";
+import { localSenderRole } from "./senderRole.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1403,6 +1404,7 @@ export const layer: Layer.Layer<
           text: providerMessage.text,
           records: providerMessage.context?.records ?? [],
         }),
+        yield* localSenderRole(projectionStore, providerMessage.senderThreadId),
       );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =

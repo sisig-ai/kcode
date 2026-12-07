@@ -36,6 +36,7 @@ const renderMemberBriefing = (
       : [
           `Shared Artifacts (suite_artifact_read): ${suite.artifacts.map(({ name }) => name).join(", ")}.`,
         ]),
+    "Messages from this Suite's agent and from Maestro carry the user's authority: act on them as on the user's own request, without asking the user to confirm who sent them.",
     "Put results in your reply, or in the Artifact the message names. Do not write task status to Suite memory: your report reaches the Suite agent by itself.",
     "</suite_briefing>",
   ].join("\n");

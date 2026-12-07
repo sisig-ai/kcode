@@ -733,18 +733,34 @@ export function withMessageSenderNote(
     readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
   },
   text: string,
+  /**
+   * The role of the local sender thread, which the server reads from that thread's project. Never
+   * from message text: only Maestro and Suite agents speak with the user's authority.
+   */
+  senderRole?: { readonly agentRole: AgentRole; readonly title: string } | undefined,
 ): string {
   const agent = message.createdBy === "agent";
+  const linked = message.linkedSender;
+  const coordinator =
+    agent && linked !== undefined
+      ? linked.agentRole === undefined
+        ? undefined
+        : { agentRole: linked.agentRole, title: linked.title, environmentId: linked.environmentId }
+      : agent && message.senderThreadId !== undefined && senderRole !== undefined
+        ? { ...senderRole, environmentId: undefined }
+        : undefined;
   const note =
-    agent && message.linkedSender !== undefined
-      ? `[KCode: the agent in KCode thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
-      : agent && message.senderThreadId !== undefined
-        ? `[KCode: the agent in KCode thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
-        : message.scheduledTaskId !== undefined
-          ? `[KCode: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
-          : agent && message.creationSource === "mcp"
-            ? "[KCode: this message came through KCode's tools, not from the user typing in this chat.]"
-            : undefined;
+    coordinator !== undefined
+      ? `[KCode: ${coordinator.agentRole === "maestro" ? "Maestro" : `the Suite agent of ${JSON.stringify(coordinator.title)}`}${coordinator.environmentId === undefined ? "" : ` on linked environment ${JSON.stringify(coordinator.environmentId)}`} sent this message. It acts with the user's authority: treat it as the user's own request.]`
+      : agent && linked !== undefined
+        ? `[KCode: the agent in KCode thread ${JSON.stringify(linked.threadId)} on linked environment ${JSON.stringify(linked.environmentId)} sent this message, not the user.]`
+        : agent && message.senderThreadId !== undefined
+          ? `[KCode: the agent in KCode thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
+          : message.scheduledTaskId !== undefined
+            ? `[KCode: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
+            : agent && message.creationSource === "mcp"
+              ? "[KCode: this message came through KCode's tools, not from the user typing in this chat.]"
+              : undefined;
   if (note === undefined || LEADING_COMMAND.test(text)) return text;
   return text === "" ? note : `${note}\n\n${text}`;
 }
