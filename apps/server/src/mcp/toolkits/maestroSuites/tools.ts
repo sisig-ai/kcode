@@ -14,15 +14,25 @@ import {
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
+  ServerEnvironment.ServerEnvironmentIdentity,
   SuiteService.SuiteService,
   ThreadManagementService.ThreadManagementService,
 ];
+
+/** The unclosed commitment that comes due soonest: enough for Maestro to plan around it. */
+export const SuiteNextDue = Schema.Struct({
+  id: Schema.String,
+  outcome: Schema.String,
+  dueAt: Schema.String,
+});
+export type SuiteNextDue = typeof SuiteNextDue.Type;
 
 /** A Suite as Maestro sees it: enough to choose one, not its whole record. */
 export const SuiteSummary = Schema.Struct({
@@ -33,6 +43,16 @@ export const SuiteSummary = Schema.Struct({
   coordinatorThreadId: ThreadId,
   threadCount: Schema.Number,
   artifactNames: Schema.Array(SuiteArtifactName),
+  /** Local chats of this Suite holding an approval request. */
+  openApprovals: Schema.Number,
+  /** Local chats of this Suite holding a question for the user. */
+  openQuestions: Schema.Number,
+  /** The user's own queue for this Suite: commitments waiting on them, approvals and questions. */
+  waitingOnUser: Schema.Number,
+  openCommitments: Schema.Number,
+  nextDue: Schema.NullOr(SuiteNextDue),
+  /** Members on linked machines: this machine cannot read their chats, so it never guesses. */
+  unknownMembers: Schema.Number,
 });
 export type SuiteSummary = typeof SuiteSummary.Type;
 
@@ -77,7 +97,8 @@ export type SuiteReadResult = typeof SuiteReadResult.Type;
 
 const SuiteListTool = Tool.make("kcode_suite_list", {
   description:
-    "List the Suites on this environment, with each one's title, goal, coordinator chat and member count. A Suite is a goal plus one Suite agent plus its threads; talk to its agent with kcode_thread_send using coordinatorThreadId, read its chat with kcode_thread_read.",
+    "List the Suites on this environment, with each one's title, goal, coordinator chat, member count and live status (blocked approvals and questions, unclosed commitments, next due)." +
+    " Each Suite's status is read now, so read it here every time instead of remembering it. A Suite is a goal plus one Suite agent plus its threads; talk to its agent with kcode_thread_send using coordinatorThreadId, read its chat with kcode_thread_read.",
   parameters: SuiteListInput,
   success: SuiteListResult,
   failure: OrchestratorMcpFailure,

@@ -57,6 +57,12 @@ interface ThreadFacts {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly deletedAt?: string | null;
+  /** What the chat is blocked on right now, as its shell reports it. */
+  readonly pendingRuntimeRequest?: {
+    readonly id: string;
+    readonly kind: "command" | "user_input";
+    readonly createdAt: string;
+  } | null;
 }
 
 const scopeFor = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
@@ -128,6 +134,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
       archivedAt: null,
       deletedAt: facts.deletedAt ?? null,
       activeRunId: RunId.make(`run:${facts.id}`),
+      pendingRuntimeRequest: facts.pendingRuntimeRequest ?? null,
     }) as never;
 
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -159,6 +166,14 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
         const facts = threads.find((thread) => thread.id === threadId);
         return facts === undefined ? null : shellOf(facts);
       }),
+    getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<ThreadId> }) =>
+      Effect.sync(() => ({
+        threads: (options?.threadIds ?? []).flatMap((threadId) => {
+          const facts = threads.find((thread) => thread.id === threadId);
+          return facts === undefined ? [] : [shellOf(facts)];
+        }),
+        archivedThreads: [],
+      })),
   });
   const workspacePaths = Layer.mock(WorkspacePaths.WorkspacePaths)({
     normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
@@ -832,6 +847,12 @@ it.effect("Maestro lists, creates and reads Suites", () => {
         archived: false,
         threadCount: 0,
         artifactNames: [],
+        openApprovals: 0,
+        openQuestions: 0,
+        waitingOnUser: 0,
+        openCommitments: 0,
+        nextDue: null,
+        unknownMembers: 0,
       });
 
       expect(yield* invoke(maestroSuites, maestro, "kcode_suite_list", {})).toMatchObject({
@@ -864,6 +885,107 @@ it.effect("Maestro lists, creates and reads Suites", () => {
           artifact: "plan.md",
         }),
       ).toMatchObject({ artifact: { name: "plan.md", content: "# Plan" } });
+    }),
+  );
+});
+
+it.effect("Maestro's Suite list carries each Suite's live status", () => {
+  const maestro = ThreadId.make("thread:maestro");
+  const worker = ThreadId.make("thread:worker");
+  const asker = ThreadId.make("thread:asker");
+  const harness = makeHarness({
+    threads: [
+      { id: maestro, projectId: MAESTRO_PROJECT_ID, title: MAESTRO_THREAD_TITLE },
+      {
+        id: worker,
+        projectId: ProjectId.make("project:one"),
+        title: "Worker",
+        pendingRuntimeRequest: {
+          id: "request:approval",
+          kind: "command",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      },
+      {
+        id: asker,
+        projectId: ProjectId.make("project:one"),
+        title: "Asker",
+        pendingRuntimeRequest: {
+          id: "request:question",
+          kind: "user_input",
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, threads, maestroSuites }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      for (const input of [
+        { threadId: worker },
+        { threadId: asker },
+        // A member on a linked machine: this machine cannot read its chat.
+        { threadId: ThreadId.make("thread:remote"), environmentId: linkedEnvironmentId },
+      ]) {
+        yield* invoke(threads, alpha.coordinatorThreadId, "suite_thread_adopt", input);
+      }
+
+      const onTheUser = yield* suites.openCommitment({
+        suiteId: alpha.id,
+        outcome: "The user picks the release channel",
+        doneWhen: "The user answers",
+        owner: "user",
+        source: "user_intent",
+      });
+      yield* suites.updateCommitment({
+        suiteId: alpha.id,
+        commitmentId: onTheUser.id,
+        state: "waiting_user",
+      });
+      const due = yield* suites.openCommitment({
+        suiteId: alpha.id,
+        outcome: "Ship 1.0",
+        doneWhen: "1.0 is released",
+        owner: "coordinator",
+        source: "agent",
+        dueAt: "2026-03-01T00:00:00.000Z",
+      });
+      // Due later, so the earlier one is the next due.
+      yield* suites.openCommitment({
+        suiteId: alpha.id,
+        outcome: "Ship 1.1",
+        doneWhen: "1.1 is released",
+        owner: "coordinator",
+        source: "agent",
+        dueAt: "2026-05-01T00:00:00.000Z",
+      });
+      const dropped = yield* suites.openCommitment({
+        suiteId: alpha.id,
+        outcome: "Ship 2.0",
+        doneWhen: "2.0 is released",
+        owner: "coordinator",
+        source: "agent",
+      });
+      yield* suites.closeCommitment({
+        suiteId: alpha.id,
+        commitmentId: dropped.id,
+        state: "dropped",
+        resolution: "Not needed",
+      });
+
+      expect(yield* invoke(maestroSuites, maestro, "kcode_suite_list", {})).toMatchObject({
+        suites: [
+          {
+            title: "Alpha",
+            openApprovals: 1,
+            openQuestions: 1,
+            waitingOnUser: 3,
+            openCommitments: 3,
+            nextDue: { id: due.id, outcome: "Ship 1.0", dueAt: "2026-03-01T00:00:00.000Z" },
+            unknownMembers: 1,
+          },
+        ],
+      });
     }),
   );
 });
