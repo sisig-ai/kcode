@@ -35,6 +35,7 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
+  type SuiteColor,
 } from "@kcode/contracts";
 
 import type { TimestampFormat } from "@kcode/contracts/settings";
@@ -163,6 +164,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { suiteSwatchClassName } from "./suiteColors";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -758,6 +760,8 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
+  /** A Suite member draws its working dot in this color; regular rows leave it unset. */
+  suiteColor?: SuiteColor | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
 };
@@ -1238,6 +1242,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         style={{ insetInlineStart: `${(nestedDepth - 1) * NESTED_ROW_INDENT_REM + 0.375}rem` }}
       />
     ) : null;
+  const suiteColor = props.suiteColor;
+  const suiteMemberWorkingDot =
+    suiteColor !== undefined && (status === "preparing" || status === "working") ? (
+      <span
+        aria-hidden
+        data-testid="sidebar-suite-member-working-dot"
+        data-color={suiteColor}
+        className={cn("size-1.5 shrink-0 rounded-full", suiteSwatchClassName(suiteColor))}
+      />
+    ) : null;
   const destinationVerb = sortable?.isDragging
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1600,6 +1614,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {providerIcon}
           </span>
           {nestedToggle}
+          {suiteMemberWorkingDot}
           {title}
         </ThreadHoverCardTrigger>
       </li>

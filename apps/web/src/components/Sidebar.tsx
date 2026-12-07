@@ -72,6 +72,7 @@ import {
   type ContextMenuItem,
   type ContextMenuSource,
   type ScopedThreadRef,
+  type SuiteColor,
   type ThreadId,
 } from "@kcode/contracts";
 import { resolveListedAncestorThreadRef } from "@kcode/client-runtime/state/threads";
@@ -3812,6 +3813,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         readonly threadContextMenu?: boolean;
                         // A Suite member's children include threads the regular groups hide.
                         readonly nested?: ReadonlyMap<string, EnvironmentThreadShell[]>;
+                        // A Suite member's working dot borrows its parent Suite's color.
+                        readonly suiteColor?: SuiteColor;
                       } = {},
                     ): ReactNode => {
                       const isNested = nestedDepth > 0;
@@ -3858,6 +3861,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         pinningSupported: supportsListActions,
                         multiplePullRequestsSupported: serverConfigs.has(thread.environmentId),
                         isPinned: !isNested && thread.pinnedAt != null,
+                        suiteColor: options.suiteColor,
                         dropVerb:
                           dragState?.activeKey === threadKey
                             ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
@@ -3973,10 +3977,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onToggleSuite={toggleSuiteExpanded}
                         openThreadKey={routeThreadKey}
                         memberThreadByKey={memberThreadByKey}
-                        renderMemberThread={(thread) =>
+                        renderMemberThread={(thread, suite) =>
                           renderThreadRow(thread, "active", undefined, 1, {
                             threadContextMenu: true,
                             nested: allNestedThreadsByParent,
+                            suiteColor: suite.color,
                           })
                         }
                       />,

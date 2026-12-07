@@ -22,7 +22,6 @@ import { m } from "../../i18n/messages";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
-import { PROJECT_ICON_COLORS } from "../../projectIconColors";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isSuiteRoutePathname, openSuite } from "../../suiteRoutes";
@@ -35,19 +34,11 @@ import { Button } from "../ui/button";
 import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
+import { SUITE_COLOR_OPTIONS, suiteSwatchClassName } from "./suiteColors";
 
 export const SIDEBAR_SUITES_EXPANDED_KEY = "kcode:sidebar:suites-expanded";
 export const SUITES_EXPANDED_SCHEMA = Schema.Array(Schema.String);
 export const NO_EXPANDED_SUITES: ReadonlyArray<string> = [];
-
-/** The Suite palette, in `SuiteColor` order, borrowing the project swatch classes. */
-const SUITE_COLOR_OPTIONS = SuiteColor.literals.flatMap((value) => {
-  const option = PROJECT_ICON_COLORS.find((candidate) => candidate.value === value);
-  return option === undefined ? [] : [{ ...option, value }];
-});
-
-const suiteSwatchClassName = (color: SuiteColor): string =>
-  SUITE_COLOR_OPTIONS.find((option) => option.value === color)?.swatchClassName ?? "bg-blue-500";
 
 const isSuiteColor = Schema.is(SuiteColor);
 
@@ -69,7 +60,7 @@ export function SidebarSuitesSection({
   /** The open thread, so a collapsed Suite row can show that it holds it. */
   readonly openThreadKey: string | null;
   readonly memberThreadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
-  readonly renderMemberThread: (thread: EnvironmentThreadShell) => ReactNode;
+  readonly renderMemberThread: (thread: EnvironmentThreadShell, suite: ScopedSuite) => ReactNode;
 }) {
   const gt = useGT();
   const showArchived = useClientSettings((settings) => settings.showArchivedSuites);
@@ -149,7 +140,7 @@ export function SidebarSuitesSection({
                     suiteEnvironmentId={suite.environmentId}
                   />
                 ) : (
-                  <Fragment key={key}>{renderMemberThread(thread)}</Fragment>
+                  <Fragment key={key}>{renderMemberThread(thread, suite)}</Fragment>
                 );
               })
             )}

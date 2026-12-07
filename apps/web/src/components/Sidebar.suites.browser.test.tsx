@@ -6,6 +6,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
+  ProviderInstanceId,
   SuiteId,
   ThreadId,
 } from "@kcode/contracts";
@@ -100,6 +101,15 @@ vi.mock("./sidebar/SidebarChrome", () => ({
 
 const localEnvironmentId = EnvironmentId.make("local");
 
+const WORKING_RUNTIME = {
+  status: "running" as const,
+  activeRunId: null,
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  providerName: "Codex",
+  lastError: null,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
 function project(id: string): Project {
   return {
     id: ProjectId.make(id),
@@ -183,6 +193,7 @@ async function withSidebar(
       members: [
         { threadId: "thread-member-active", latestUserMessageAt: "2026-01-04T00:00:00.000Z" },
         { threadId: "thread-member-older", latestUserMessageAt: "2026-01-03T00:00:00.000Z" },
+        { threadId: "thread-member-working", latestUserMessageAt: "2026-01-03T12:00:00.000Z" },
         {
           threadId: "thread-member-settled",
           latestUserMessageAt: "2026-01-05T00:00:00.000Z",
@@ -216,6 +227,14 @@ async function withSidebar(
     makeThreadFixture({
       environmentId: localEnvironmentId,
       projectId: web.id,
+      id: ThreadId.make("thread-member-working"),
+      title: "Working member thread",
+      latestUserMessageAt: "2026-01-03T12:00:00.000Z",
+      runtime: WORKING_RUNTIME,
+    }),
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: web.id,
       id: ThreadId.make("thread-member-settled"),
       title: "Settled member thread",
       latestUserMessageAt: "2026-01-05T00:00:00.000Z",
@@ -226,6 +245,7 @@ async function withSidebar(
       projectId: web.id,
       id: ThreadId.make("thread-member-archived"),
       title: "Archived member thread",
+      runtime: WORKING_RUNTIME,
     }),
     makeThreadFixture({
       environmentId: localEnvironmentId,
@@ -462,6 +482,30 @@ describe("sidebar Suites section", () => {
           input: { suiteId: SuiteId.make("suite-active"), color: "purple" },
         }),
       );
+    });
+  });
+
+  it("marks a working member of an expanded Suite in the Suite's color", async () => {
+    await withSidebar(async (screen) => {
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+      const dotOf = (id: string) =>
+        threadItem(screen, id)?.querySelector<HTMLElement>(
+          '[data-testid="sidebar-suite-member-working-dot"]',
+        ) ?? null;
+      const workingDot = dotOf("thread-member-working");
+      expect(workingDot?.getAttribute("data-color")).toBe("teal");
+      expect(workingDot?.className).toContain("bg-teal-500");
+      expect(dotOf("thread-member-active")).toBeNull();
+
+      await userEvent.click(screen.getByRole("button", { name: "Suite options" }));
+      await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show archived suites" }));
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Old research" }));
+
+      const archivedDot = dotOf("thread-member-archived");
+      expect(archivedDot?.getAttribute("data-color")).toBe("blue");
+      expect(archivedDot?.className).toContain("bg-blue-500");
     });
   });
 
