@@ -73,7 +73,7 @@ function SuiteMemoryList(props: { readonly suite: ScopedSuite }) {
   const { suite } = props;
   const environmentId = suite.environmentId;
   const suiteId = suite.id;
-  const memoryCount = suite.memoryCount;
+  const memoryVersion = suite.memoryStamp ?? suite.memoryCount;
   const listMemories = useAtomCommand(suiteCommands.listSuiteMemories, { reportFailure: false });
   const writeMemory = useAtomCommand(suiteCommands.writeSuiteMemory, { reportFailure: false });
   const undoMemory = useAtomCommand(suiteCommands.undoSuiteMemory, { reportFailure: false });
@@ -92,7 +92,7 @@ function SuiteMemoryList(props: { readonly suite: ScopedSuite }) {
 
   const reload = () => setReloads((count) => count + 1);
 
-  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the Suite's memories from the server, and again whenever the snapshot's count changes
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the Suite's memories from the server, and again whenever the snapshot's memory stamp changes
   useEffect(
     () => {
       let cancelled = false;
@@ -108,8 +108,8 @@ function SuiteMemoryList(props: { readonly suite: ScopedSuite }) {
         cancelled = true;
       };
     },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a changed memory count or an undo re-reads the list
-    [environmentId, listMemories, memoryCount, reloads, suiteId],
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a changed memory stamp or an undo re-reads the list
+    [environmentId, listMemories, memoryVersion, reloads, suiteId],
   );
 
   const forget = async (key: string) => {

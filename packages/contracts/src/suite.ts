@@ -280,6 +280,8 @@ export const Suite = Schema.Struct({
   members: Schema.Array(SuiteThread),
   artifacts: Schema.Array(SuiteArtifactSummary),
   memoryCount: Schema.Number,
+  /** Changes whenever this Suite's memories change; older servers do not send it. */
+  memoryStamp: Schema.optionalKey(Schema.String),
   /** Every unclosed commitment and the newest closed ones; older servers send none. */
   commitments: Schema.Array(SuiteCommitment).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   autonomy: SuiteAutonomy.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_SUITE_AUTONOMY))),

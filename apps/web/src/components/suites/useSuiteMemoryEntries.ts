@@ -22,9 +22,9 @@ export function useSuiteMemoryEntries(
   const [state, setState] = useState<SuiteMemoryEntriesState>({ status: "loading" });
   const [reloadNonce, setReloadNonce] = useState(0);
   const suiteId = suite.id;
-  const memoryCount = suite.memoryCount;
+  const memoryVersion = suite.memoryStamp ?? suite.memoryCount;
 
-  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the Suite's memories from the server, and again whenever the snapshot's count changes
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the Suite's memories from the server, and again whenever the snapshot's memory stamp changes
   useEffect(
     () => {
       let cancelled = false;
@@ -40,8 +40,8 @@ export function useSuiteMemoryEntries(
         cancelled = true;
       };
     },
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a changed memory count or an explicit reload re-reads the list
-    [environmentId, listMemories, memoryCount, reloadNonce, suiteId],
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a changed memory stamp or an explicit reload re-reads the list
+    [environmentId, listMemories, memoryVersion, reloadNonce, suiteId],
   );
 
   return {

@@ -760,6 +760,38 @@ it.effect("memory is per Suite, forget is scoped, and a full memory refuses only
   );
 });
 
+it.effect("the Suite's memory stamp moves on an edit, an undo, and a forget", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      const empty = yield* service.get(alpha.id);
+
+      yield* service.writeMemory({ suiteId: alpha.id, key: "k", text: "First." });
+      const written = yield* service.get(alpha.id);
+      assert.equal(written.memoryCount, 1);
+      assert.notEqual(written.memoryStamp, empty.memoryStamp);
+
+      // Editing an existing key leaves the count alone, so the stamp has to carry the change.
+      yield* service.writeMemory({ suiteId: alpha.id, key: "k", text: "Second." });
+      const edited = yield* service.get(alpha.id);
+      assert.equal(edited.memoryCount, written.memoryCount);
+      assert.notEqual(edited.memoryStamp, written.memoryStamp);
+
+      yield* service.undoMemory({ suiteId: alpha.id, key: "k" });
+      const undone = yield* service.get(alpha.id);
+      assert.equal(undone.memoryCount, edited.memoryCount);
+      assert.notEqual(undone.memoryStamp, edited.memoryStamp);
+
+      yield* service.forgetMemory({ suiteId: alpha.id, key: "k" });
+      const forgotten = yield* service.get(alpha.id);
+      assert.equal(forgotten.memoryCount, 0);
+      assert.notEqual(forgotten.memoryStamp, undone.memoryStamp);
+    }),
+  );
+});
+
 it.effect("a member thread proposes instead of replacing the Suite agent's preference", () => {
   const harness = makeHarness();
   const suites = makeLayer(harness);

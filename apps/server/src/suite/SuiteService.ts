@@ -407,6 +407,11 @@ interface CountRow {
   readonly count: number;
 }
 
+interface MemoryFactsRow extends CountRow {
+  readonly maxUpdatedAt: string;
+  readonly historySum: number;
+}
+
 interface IdRow {
   readonly id: string;
 }
@@ -580,12 +585,32 @@ const make = Effect.gen(function* () {
     return rows.map(toArtifactSummary);
   });
 
-  const countMemories = Effect.fnUntraced(function* (suiteId: SuiteId) {
-    const rows = yield* sql<CountRow>`
-      SELECT COUNT(*) AS "count" FROM suite_memories WHERE suite_id = ${suiteId}
+  /**
+   * The Suite's memory count and a stamp that moves on every write, undo and forget. Undo restores
+   * an older version and puts the replaced one at an id below the oldest, so a highest id alone
+   * would not move; the sum does, at either end.
+   */
+  const readMemoryFacts = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    const rows = yield* sql<MemoryFactsRow>`
+      SELECT
+        (SELECT COUNT(*) FROM suite_memories WHERE suite_id = ${suiteId}) AS "count",
+        COALESCE(
+          (SELECT MAX(updated_at) FROM suite_memories WHERE suite_id = ${suiteId}), ''
+        ) AS "maxUpdatedAt",
+        COALESCE(
+          (SELECT SUM(history_id) FROM suite_memory_history WHERE suite_id = ${suiteId}), 0
+        ) AS "historySum"
     `;
-    return rows[0]?.count ?? 0;
+    const row = rows[0];
+    const count = row?.count ?? 0;
+    return {
+      count,
+      stamp: `${count}:${row?.maxUpdatedAt ?? ""}:${row?.historySum ?? 0}`,
+    };
   });
+
+  const countMemories = (suiteId: SuiteId) =>
+    readMemoryFacts(suiteId).pipe(Effect.map((facts) => facts.count));
 
   const loadSnapshotCommitments = Effect.fnUntraced(function* (suiteId: SuiteId) {
     const rows = yield* sql<CommitmentRow>`
@@ -641,6 +666,7 @@ const make = Effect.gen(function* () {
 
   const toSuite = Effect.fnUntraced(function* (row: SuiteRow) {
     const suiteId = SuiteId.make(row.suiteId);
+    const memory = yield* readMemoryFacts(suiteId);
     return {
       id: suiteId,
       title: row.title,
@@ -652,7 +678,8 @@ const make = Effect.gen(function* () {
       archivedAt: row.archivedAt,
       members: yield* loadMembers(suiteId),
       artifacts: yield* loadArtifactSummaries(suiteId),
-      memoryCount: yield* countMemories(suiteId),
+      memoryCount: memory.count,
+      memoryStamp: memory.stamp,
       commitments: yield* loadSnapshotCommitments(suiteId),
       autonomy: toAutonomy(row, yield* countTurnsToday(suiteId)),
       authority: isSuiteAuthorityPreset(row.authorityPreset) ? row.authorityPreset : "conservative",

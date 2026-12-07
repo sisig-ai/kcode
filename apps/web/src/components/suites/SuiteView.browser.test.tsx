@@ -8,11 +8,11 @@ import {
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 
 const environmentId = EnvironmentId.make("environment-suites");
@@ -20,7 +20,7 @@ const suiteId = SuiteId.make("suite-beta");
 const COORDINATOR_THREAD_ID = "suite-coordinator";
 
 const state = vi.hoisted(() => ({
-  suite: null as unknown,
+  suiteAtom: null as unknown as Atom.Writable<ScopedSuite | null>,
   received: true,
   unreachable: false,
   itemCount: 4,
@@ -40,11 +40,17 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../../state/suites"), async () => {
   const { Atom } = await import("effect/reactivity");
+  const { useAtomValue } = await import("@effect/atom-react");
   const allowed = Atom.make(true);
   const command = () => ({ permissionAtom: () => allowed });
+  const suite = Atom.make<ScopedSuite | null>(null).pipe(Atom.keepAlive);
+  state.suiteAtom = suite;
   return {
-    useSuite: (() => state.suite) as never,
-    useSuites: (() => (state.suite === null ? [] : [state.suite])) as never,
+    useSuite: (() => useAtomValue(suite)) as never,
+    useSuites: (() => {
+      const current = useAtomValue(suite);
+      return current === null ? [] : [current];
+    }) as never,
     useSuiteSnapshotReceived: (() => state.received) as never,
     useSuiteEnvironmentUnreachable: (() => state.unreachable) as never,
     suiteCommands: {
@@ -272,6 +278,7 @@ function makeSuite(overrides: Partial<ScopedSuite> = {}): ScopedSuite {
     ],
     artifacts: ARTIFACTS,
     memoryCount: 1,
+    memoryStamp: "1:2026-02-01T00:00:00.000Z:2",
     commitments: [],
     autonomy: DEFAULT_SUITE_AUTONOMY,
     authority: "conservative",
@@ -308,7 +315,7 @@ function reset(
   } = {},
 ) {
   vi.clearAllMocks();
-  state.suite = options.missing ? null : makeSuite(overrides);
+  appAtomRegistry.set(state.suiteAtom, options.missing ? null : makeSuite(overrides));
   state.chatViewProps = null;
   state.received = options.received ?? true;
   state.unreachable = options.unreachable ?? false;
@@ -509,6 +516,22 @@ it("lists memories and forgets one", async () => {
     environmentId,
     input: { suiteId, key: "workspace" },
   });
+});
+
+it("refetches the memories when the snapshot's memory stamp moves", async () => {
+  await using screen = await mountSuite();
+
+  await userEvent.click(screen.getByRole("button", { name: /Memories/ }));
+  expect(state.listSuiteMemories).toHaveBeenCalledTimes(1);
+
+  await act(() =>
+    appAtomRegistry.set(
+      state.suiteAtom,
+      makeSuite({ memoryStamp: "1:2026-02-01T00:00:00.000Z:7" }),
+    ),
+  );
+
+  await vi.waitFor(() => expect(state.listSuiteMemories).toHaveBeenCalledTimes(2));
 });
 
 it("lists commitments with the open ones first and marks one done", async () => {
