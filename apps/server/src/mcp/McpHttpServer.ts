@@ -117,6 +117,8 @@ import { SuiteMemoryToolkit } from "./toolkits/suiteMemory/tools.ts";
 import * as SuiteMemoryHandlers from "./toolkits/suiteMemory/handlers.ts";
 import { SuiteThreadsToolkit } from "./toolkits/suiteThreads/tools.ts";
 import * as SuiteThreadsHandlers from "./toolkits/suiteThreads/handlers.ts";
+import { SuiteCommitmentsToolkit } from "./toolkits/suiteCommitments/tools.ts";
+import * as SuiteCommitmentsHandlers from "./toolkits/suiteCommitments/handlers.ts";
 import { SuiteArtifactsToolkit } from "./toolkits/suiteArtifacts/tools.ts";
 import * as SuiteArtifactsHandlers from "./toolkits/suiteArtifacts/handlers.ts";
 import { MaestroSuitesToolkit } from "./toolkits/maestroSuites/tools.ts";
@@ -1538,6 +1540,11 @@ const layerSuiteThreadsToolkit = toolkitRegistration(
   SuiteThreadsHandlers.layer,
 );
 
+const layerSuiteCommitmentsToolkit = toolkitRegistration(
+  SuiteCommitmentsToolkit,
+  SuiteCommitmentsHandlers.layer,
+);
+
 const layerSuiteArtifactsToolkit = toolkitRegistration(
   SuiteArtifactsToolkit,
   SuiteArtifactsHandlers.layer,
@@ -1568,6 +1575,7 @@ export const layerMaestroToolkits = Layer.mergeAll(
 export const layerSuiteToolkits = Layer.mergeAll(
   layerSuiteMemoryToolkit,
   layerSuiteThreadsToolkit,
+  layerSuiteCommitmentsToolkit,
   layerSuiteArtifactsToolkit,
   layerSuiteSendToolkit,
   layerMaestroSuitesToolkit,

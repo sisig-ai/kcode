@@ -1670,6 +1670,7 @@ it.effect(
                 suiteOfThread: () => Effect.succeedNone,
               }),
               Layer.mock(PeerLinks.PeerLinks)({}),
+              Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({}),
               Layer.mock(SuiteService.SuiteService)({
                 suiteOfThread: ({ threadId }) =>
                   Effect.succeed(
@@ -1778,6 +1779,11 @@ it.effect(
             "suite_thread_adopt",
             "suite_thread_remove",
             "suite_goal_update",
+            "suite_commitment_open",
+            "suite_commitment_update",
+            "suite_commitment_close",
+            "suite_commitment_list",
+            "suite_recall",
             "suite_artifact_list",
             "suite_artifact_read",
             "suite_artifact_write",

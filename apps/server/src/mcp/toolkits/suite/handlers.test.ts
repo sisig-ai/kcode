@@ -41,6 +41,8 @@ import * as SuiteArtifactsHandlers from "../suiteArtifacts/handlers.ts";
 import { SuiteArtifactsToolkit } from "../suiteArtifacts/tools.ts";
 import * as SuiteMemoryHandlers from "../suiteMemory/handlers.ts";
 import { SuiteMemoryToolkit } from "../suiteMemory/tools.ts";
+import * as SuiteCommitmentsHandlers from "../suiteCommitments/handlers.ts";
+import { SuiteCommitmentsToolkit } from "../suiteCommitments/tools.ts";
 import * as SuiteThreadsHandlers from "../suiteThreads/handlers.ts";
 import { SuiteThreadsToolkit } from "../suiteThreads/tools.ts";
 
@@ -110,6 +112,7 @@ type HandlerServices =
   | SuiteMirror.SuiteMirror
   | ThreadManagementService.ThreadManagementService
   | PeerLinks.PeerLinks
+  | ServerEnvironment.ServerEnvironmentIdentity
   | McpInvocationContext.McpInvocationContext;
 
 const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = {}) => {
@@ -216,6 +219,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
         readonly suites: SuiteService.SuiteService["Service"];
         readonly memory: Toolkit.WithHandler<typeof SuiteMemoryToolkit.tools>;
         readonly threads: Toolkit.WithHandler<typeof SuiteThreadsToolkit.tools>;
+        readonly commitments: Toolkit.WithHandler<typeof SuiteCommitmentsToolkit.tools>;
         readonly artifacts: Toolkit.WithHandler<typeof SuiteArtifactsToolkit.tools>;
         readonly maestroSuites: Toolkit.WithHandler<typeof MaestroSuitesToolkit.tools>;
         readonly sync: Toolkit.WithHandler<typeof SuiteSyncToolkit.tools>;
@@ -235,6 +239,13 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
         const threads = yield* SuiteThreadsToolkit.pipe(
           Effect.provide(
             McpToolAccess.HandlersLayer.layer(SuiteThreadsHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
+        const commitments = yield* SuiteCommitmentsToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(SuiteCommitmentsHandlers.layer).pipe(
               Layer.provide(services),
             ),
           ),
@@ -261,7 +272,16 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
           ),
         );
         const mirror = yield* SuiteMirror.SuiteMirror;
-        return yield* body({ suites, memory, threads, artifacts, maestroSuites, sync, mirror });
+        return yield* body({
+          suites,
+          memory,
+          threads,
+          commitments,
+          artifacts,
+          maestroSuites,
+          sync,
+          mirror,
+        });
       }).pipe(Effect.provide(services)),
   };
 };
@@ -1207,6 +1227,205 @@ it.effect("kcode_suite_sync is only for a linked environment", () => {
         memoryStamp: null,
         memoryRefusals: true,
       });
+    }),
+  );
+});
+
+it.effect("a Suite agent opens, lists, updates and closes a commitment", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, commitments }) {
+      const alpha = yield* suites.create({ title: "Alpha", goal: "Ship 1.0" });
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_open", {
+          outcome: "The 1.0 changelog is written",
+          doneWhen: "tests pass",
+          dueAt: "2026-04-14",
+        }),
+      ).toMatchObject({
+        outcome: "The 1.0 changelog is written",
+        doneWhen: "tests pass",
+        owner: "coordinator",
+        state: "open",
+        source: "agent",
+        dueAt: "2026-04-14",
+        resolution: null,
+      });
+      const [opened] = yield* suites.listCommitments({ suiteId: alpha.id });
+      const id = opened!.id;
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_list", {}),
+      ).toMatchObject({ commitments: [{ id, state: "open" }] });
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_update", {
+          id,
+          state: "ready_for_review",
+          evidence: "The draft is up for review.",
+        }),
+      ).toMatchObject({ id, state: "ready_for_review", evidence: "The draft is up for review." });
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_close", {
+          id,
+          state: "done",
+          resolution: "Changelog shipped",
+          evidence: "All 35 tests pass",
+        }),
+      ).toMatchObject({
+        id,
+        state: "done",
+        resolution: "Changelog shipped",
+        evidence: "All 35 tests pass",
+        closedAt: expect.any(String),
+      });
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_list", {}),
+      ).toEqual({ commitments: [] });
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_list", {
+          includeClosed: true,
+        }),
+      ).toMatchObject({ commitments: [{ id, state: "done" }] });
+    }),
+  );
+});
+
+it.effect("a commitment closes as done only on evidence that answers its done rule", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, commitments }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_open", {
+        outcome: "The changelog is written",
+        doneWhen: "tests pass",
+      });
+      const [opened] = yield* suites.listCommitments({ suiteId: alpha.id });
+      const id = opened!.id;
+
+      const refused = yield* invoke(
+        commitments,
+        alpha.coordinatorThreadId,
+        "suite_commitment_close",
+        { id, state: "done", resolution: "Shipped", evidence: "Tests still fail on CI" },
+      );
+      expect(refused).toMatchObject({ code: "invalid_request" });
+      expect((refused as { readonly message: string }).message).toContain(
+        'The evidence reports a problem ("still")',
+      );
+      expect((yield* suites.listCommitments({ suiteId: alpha.id }))[0]?.state).toBe("open");
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_close", {
+          id,
+          state: "done",
+          resolution: "Shipped",
+          evidence: "All 35 tests pass",
+        }),
+      ).toMatchObject({ state: "done" });
+    }),
+  );
+});
+
+it.effect(
+  "only a Suite agent opens commitments or recalls, a member thread and Maestro cannot",
+  () => {
+    const worker = ThreadId.make("thread:worker");
+    const maestro = ThreadId.make("thread:maestro");
+    const harness = makeHarness({
+      threads: [
+        { id: worker, projectId: ProjectId.make("project:one"), title: "Worker" },
+        { id: maestro, projectId: MAESTRO_PROJECT_ID, title: MAESTRO_THREAD_TITLE },
+      ],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, commitments }) {
+        const alpha = yield* suites.create({ title: "Alpha" });
+        yield* suites.addThread({
+          suiteId: alpha.id,
+          threadId: worker,
+          title: "Worker",
+          source: "adopted",
+        });
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_commitment_open", {
+          outcome: "The changelog is written",
+          doneWhen: "tests pass",
+        });
+        const [opened] = yield* suites.listCommitments({ suiteId: alpha.id });
+        const id = opened!.id;
+
+        for (const caller of [worker, maestro]) {
+          for (const [name, params] of [
+            ["suite_commitment_open", { outcome: "Something else", doneWhen: "it is done" }],
+            ["suite_commitment_update", { id, state: "waiting_user" }],
+            ["suite_commitment_close", { id, state: "dropped", resolution: "Never mind" }],
+            ["suite_commitment_list", {}],
+            ["suite_recall", { query: "changelog" }],
+          ] as const) {
+            expect(yield* invoke(commitments, caller, name, params)).toMatchObject({
+              code: "capability_denied",
+              message: "This tool is only available to a Suite agent.",
+            });
+          }
+        }
+        expect((yield* suites.listCommitments({ suiteId: alpha.id }))[0]?.state).toBe("open");
+      }),
+    );
+  },
+);
+
+it.effect("suite_recall puts the owner's decision first and stays inside its budget", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, commitments }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      // The user's own decision, older than the status line that repeats its words.
+      yield* suites.writeMemory({
+        suiteId: alpha.id,
+        key: "no-friday",
+        text: "Never merge on a Friday.",
+        kind: "preference",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+      yield* suites.writeMemory({
+        suiteId: alpha.id,
+        key: "status-thread-a",
+        text: "Thread A merged on a Friday.",
+        kind: "thread",
+        threadId: alpha.coordinatorThreadId,
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      });
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_recall", { query: "friday" }),
+      ).toMatchObject({
+        results: [
+          { source: "memory", ref: "no-friday", origin: "owner", date: "2026-01-01" },
+          { source: "memory", ref: "status-thread-a", origin: "coordinator" },
+        ],
+      });
+
+      for (let index = 0; index < 8; index += 1) {
+        yield* suites.writeMemory({
+          suiteId: alpha.id,
+          key: `budget-${index}`,
+          text: `Budget line ${index}. ${"y".repeat(560)}`,
+        });
+      }
+      const recalled = (yield* invoke(commitments, alpha.coordinatorThreadId, "suite_recall", {
+        query: "budget",
+      })) as {
+        readonly results: ReadonlyArray<{ readonly snippet: string }>;
+        readonly note?: string;
+      };
+      expect(recalled.results.length).toBeLessThan(8);
+      expect(recalled.note).toContain("left out");
+      expect(
+        recalled.results.reduce((total, hit) => total + hit.snippet.length, 0),
+      ).toBeLessThanOrEqual(4000);
     }),
   );
 });
