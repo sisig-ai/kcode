@@ -5,6 +5,7 @@ import { projectComposerContextForProvider } from "@kcode/shared/composerContext
 import { expandAssistantCitationsForProvider } from "@kcode/shared/assistantCitations";
 import {
   CommandId,
+  isCoordinatorProjectId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
   withMessageSenderNote,
@@ -58,6 +59,11 @@ import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
 import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
+import {
+  coordinatorMemoryBrief,
+  isNewProviderSession,
+  previousStartedRun,
+} from "./coordinatorMemoryBrief.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -1446,6 +1452,32 @@ export const layer: Layer.Layer<
       ]
         .filter((part) => part !== "")
         .join("\n\n");
+      const memoryBrief =
+        slashCommand || !isCoordinatorProjectId(projection.thread.projectId)
+          ? ""
+          : yield* Effect.gen(function* () {
+              const newProviderSession = isNewProviderSession(run, projection.providerTurns);
+              const previousRun = previousStartedRun(run, projection.runs);
+              const previousRunCompacted =
+                !newProviderSession &&
+                previousRun !== undefined &&
+                (compactionMessageIds().has(previousRun.userMessageId) ||
+                  (yield* projectionStore.getTurnStartHistory(projection.thread.id, [
+                    previousRun.id,
+                  ])).some((item) => item.type === "compaction"));
+              if (!newProviderSession && !previousRunCompacted) return "";
+              return yield* coordinatorMemoryBrief({
+                projectId: projection.thread.projectId,
+                threadId: projection.thread.id,
+              });
+            }).pipe(
+              // A brief that cannot be read only costs the brief, never the turn.
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to load a coordinator's memory brief", { cause }).pipe(
+                  Effect.as(""),
+                ),
+              ),
+            );
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
@@ -2554,7 +2586,12 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [
+            delivery.context,
+            sideChatContext,
+            restartNote,
+            compact || turnInput.resume === true ? "" : memoryBrief,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
