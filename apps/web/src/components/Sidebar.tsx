@@ -1191,6 +1191,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? EMPTY_THREADS_BY_KEY
       : new Map(allThreads.map((thread) => [threadShellKey(thread), thread] as const));
   const showArchivedSuites = useClientSettings((settings) => settings.showArchivedSuites);
+  const showSettledSuiteThreads = useClientSettings((settings) => settings.showSettledSuiteThreads);
   const [expandedSuiteKeys, setExpandedSuiteKeys] = useLocalStorage(
     SIDEBAR_SUITES_EXPANDED_KEY,
     NO_EXPANDED_SUITES,
@@ -1500,6 +1501,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ...filterSearchableThreads(searchableThreads),
         ...searchableSuiteMemberThreads(suites, memberThreadByKey, {
           showArchived: showArchivedSuites,
+          showSettled: showSettledSuiteThreads,
         }),
       ]
     : searchableThreads;
@@ -1617,6 +1619,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Suites render above the drafts and lists, so their expanded members come first on screen.
   const traversalSuites = suiteTraversalSections(suites, memberThreadByKey, {
     showArchived: showArchivedSuites,
+    showSettled: showSettledSuiteThreads,
     expandedKeys: new Set(expandedSuiteKeys),
   });
   const traversalRowKeys = [

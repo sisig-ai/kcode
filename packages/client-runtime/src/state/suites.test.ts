@@ -32,10 +32,13 @@ import type { RpcSession } from "../rpc/session.ts";
 import {
   createSuiteEnvironmentAtoms,
   listScopedSuites,
+  orderSuiteMembers,
   suiteMemberThreadKeys,
   suiteOfThreadKey,
   visibleSuites,
 } from "./suites.ts";
+import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 
 const environmentId = EnvironmentId.make("environment-suites");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-suites");
@@ -70,14 +73,47 @@ function makeCatalog(enabled: Readonly<Record<string, boolean>> = {}): Environme
 
 const CONNECTED_CATALOG_ATOM = Atom.make(makeCatalog({}));
 
-function member(owner: EnvironmentId, threadId: string): SuiteThread {
+function member(
+  owner: EnvironmentId,
+  threadId: string,
+  addedAt = "2026-01-01T00:00:00.000Z",
+): SuiteThread {
   return {
     environmentId: owner,
     threadId: ThreadId.make(threadId),
     title: threadId,
     source: "launched",
-    addedAt: "2026-01-01T00:00:00.000Z",
+    addedAt,
   };
+}
+
+type SuiteMemberShell = Pick<
+  EnvironmentThreadShell,
+  "settledOverride" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+>;
+
+function shell(input: {
+  readonly settledOverride?: SuiteMemberShell["settledOverride"];
+  readonly latestUserMessageAt?: string | null;
+  readonly updatedAt?: string;
+}): SuiteMemberShell {
+  return {
+    settledOverride: input.settledOverride ?? null,
+    latestUserMessageAt: input.latestUserMessageAt ?? null,
+    latestRun: null,
+    updatedAt: input.updatedAt ?? "2026-01-01T00:00:00.000Z",
+  };
+}
+
+function memberShellMap(
+  entries: ReadonlyArray<readonly [SuiteThread, SuiteMemberShell]>,
+): ReadonlyMap<string, SuiteMemberShell> {
+  return new Map(
+    entries.map(([entry, threadShell]) => [
+      scopedThreadKey(scopeThreadRef(entry.environmentId, entry.threadId)),
+      threadShell,
+    ]),
+  );
 }
 
 function makeSuite(input: {
@@ -262,6 +298,84 @@ describe("suite list helpers", () => {
     expect(
       suiteOfThreadKey(suites, `${environmentId}:${suite.coordinatorThreadId}`),
     ).toBeUndefined();
+  });
+});
+
+describe("orderSuiteMembers", () => {
+  it("sorts by most recent activity", () => {
+    const older = member(environmentId, "older", "2026-01-01T00:00:00.000Z");
+    const newer = member(environmentId, "newer", "2026-01-02T00:00:00.000Z");
+    const activityFirst = member(environmentId, "activity-first", "2026-01-01T00:00:00.000Z");
+
+    expect(
+      orderSuiteMembers(
+        [newer, older, activityFirst],
+        memberShellMap([
+          [older, shell({ latestUserMessageAt: "2026-01-03T00:00:00.000Z" })],
+          [newer, shell({ latestUserMessageAt: "2026-01-04T00:00:00.000Z" })],
+          [activityFirst, shell({ latestUserMessageAt: "2026-01-05T00:00:00.000Z" })],
+        ]),
+        { showSettled: false },
+      ).map((entry) => entry.threadId),
+    ).toEqual([ThreadId.make("activity-first"), ThreadId.make("newer"), ThreadId.make("older")]);
+  });
+
+  it("falls back to addedAt for a member this client cannot read", () => {
+    const loaded = member(environmentId, "loaded", "2026-01-01T00:00:00.000Z");
+    const unloaded = member(remoteEnvironmentId, "unloaded", "2026-01-02T00:00:00.000Z");
+
+    expect(
+      orderSuiteMembers(
+        [loaded, unloaded],
+        memberShellMap([[loaded, shell({ latestUserMessageAt: "2026-01-01T00:00:00.000Z" })]]),
+        { showSettled: false },
+      ).map((entry) => entry.threadId),
+    ).toEqual([ThreadId.make("unloaded"), ThreadId.make("loaded")]);
+  });
+
+  it("breaks ties by addedAt, then member key", () => {
+    const sameTime = "2026-01-03T00:00:00.000Z";
+    const later = member(environmentId, "later", "2026-01-02T00:00:00.000Z");
+    const bravo = member(environmentId, "bravo", "2026-01-01T00:00:00.000Z");
+    const alpha = member(environmentId, "alpha", "2026-01-01T00:00:00.000Z");
+
+    expect(
+      orderSuiteMembers(
+        [alpha, later, bravo],
+        memberShellMap([
+          [alpha, shell({ latestUserMessageAt: sameTime })],
+          [bravo, shell({ latestUserMessageAt: sameTime })],
+          [later, shell({ latestUserMessageAt: sameTime })],
+        ]),
+        { showSettled: false },
+      ).map((entry) => entry.threadId),
+    ).toEqual([ThreadId.make("later"), ThreadId.make("alpha"), ThreadId.make("bravo")]);
+  });
+
+  it("hides settled members unless asked for them", () => {
+    const active = member(environmentId, "active");
+    const settled = member(environmentId, "settled");
+    const memberShells = memberShellMap([
+      [active, shell({})],
+      [settled, shell({ settledOverride: "settled" })],
+    ]);
+
+    expect(
+      orderSuiteMembers([active, settled], memberShells, { showSettled: false }).map(
+        (entry) => entry.threadId,
+      ),
+    ).toEqual([ThreadId.make("active")]);
+    expect(
+      orderSuiteMembers([active, settled], memberShells, { showSettled: true }).map(
+        (entry) => entry.threadId,
+      ),
+    ).toEqual([ThreadId.make("active"), ThreadId.make("settled")]);
+  });
+
+  it("keeps a member with no loaded shell", () => {
+    const unloaded = member(remoteEnvironmentId, "unloaded");
+
+    expect(orderSuiteMembers([unloaded], new Map(), { showSettled: false })).toEqual([unloaded]);
   });
 });
 

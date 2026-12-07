@@ -1,10 +1,18 @@
-import { WS_METHODS, type EnvironmentId, type Suite, type SuitesSnapshot } from "@kcode/contracts";
+import {
+  WS_METHODS,
+  type EnvironmentId,
+  type Suite,
+  type SuiteThread,
+  type SuitesSnapshot,
+} from "@kcode/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { enabledEnvironmentIds, type EnvironmentCatalogState } from "./connections.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { resolveThreadActivityTimestamp, toSortableTimestamp } from "./threadSort.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -53,6 +61,39 @@ export function suiteMemberThreadKeys(suites: ReadonlyArray<ScopedSuite>): Reado
     }
   }
   return keys;
+}
+
+type SuiteMemberShell = Pick<
+  EnvironmentThreadShell,
+  "settledOverride" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+>;
+
+/**
+ * A Suite's members as one list shows them: newest activity first, settled ones only when asked
+ * for. A member this client cannot read yet stays listed and keeps its place by `addedAt`.
+ */
+export function orderSuiteMembers<T extends SuiteMemberShell>(
+  members: ReadonlyArray<SuiteThread>,
+  threadByKey: ReadonlyMap<string, T>,
+  options: { readonly showSettled: boolean },
+): ReadonlyArray<SuiteThread> {
+  const rows: Array<{ member: SuiteThread; activityMs: number; addedMs: number; key: string }> = [];
+  for (const member of members) {
+    const key = scopedThreadKey(scopeThreadRef(member.environmentId, member.threadId));
+    const shell = threadByKey.get(key);
+    if (shell?.settledOverride === "settled" && !options.showSettled) continue;
+    const addedMs = toSortableTimestamp(member.addedAt) ?? Number.NEGATIVE_INFINITY;
+    const activity = shell === undefined ? null : resolveThreadActivityTimestamp(shell);
+    const activityMs = toSortableTimestamp(activity ?? undefined) ?? addedMs;
+    rows.push({ member, activityMs, addedMs, key });
+  }
+  rows.sort(
+    (left, right) =>
+      right.activityMs - left.activityMs ||
+      right.addedMs - left.addedMs ||
+      (left.key < right.key ? -1 : left.key > right.key ? 1 : 0),
+  );
+  return rows.map((row) => row.member);
 }
 
 export function suiteOfThreadKey(

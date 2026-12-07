@@ -6,7 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
-import { visibleSuites } from "@kcode/client-runtime/state/suites";
+import { orderSuiteMembers, visibleSuites } from "@kcode/client-runtime/state/suites";
 import type { EnvironmentId, SuiteThread, SuiteUpdateInput } from "@kcode/contracts";
 import { SuiteColor } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -73,6 +73,7 @@ export function SidebarSuitesSection({
 }) {
   const gt = useGT();
   const showArchived = useClientSettings((settings) => settings.showArchivedSuites);
+  const showSettled = useClientSettings((settings) => settings.showSettledSuiteThreads);
   const expanded = new Set(expandedSuiteKeys);
   const visible = visibleSuites(suites, { showArchived });
   const canCreate = useAtomValue(suiteCommands.createSuite.permissionAtom(environmentId));
@@ -117,6 +118,9 @@ export function SidebarSuitesSection({
       </li>
       {visible.map((suite) => {
         const isExpanded = expanded.has(suiteKey(suite));
+        const members = isExpanded
+          ? orderSuiteMembers(suite.members, memberThreadByKey, { showSettled })
+          : [];
         return (
           <Fragment key={suiteKey(suite)}>
             <SuiteRow
@@ -129,8 +133,12 @@ export function SidebarSuitesSection({
               <li className="list-none py-0.5 ps-5.5 text-xs text-sidebar-muted-foreground">
                 <T>No threads yet</T>
               </li>
+            ) : members.length === 0 ? (
+              <li className="list-none py-0.5 ps-5.5 text-xs text-sidebar-muted-foreground">
+                <T>No active threads</T>
+              </li>
             ) : (
-              suite.members.map((member) => {
+              members.map((member) => {
                 const key = memberRowKey(member);
                 const thread = memberThreadByKey.get(key);
                 return thread === undefined ? (

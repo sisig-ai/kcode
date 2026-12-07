@@ -140,6 +140,7 @@ export function SuitesSettingsPanel() {
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const showArchivedSuites = useClientSettings((current) => current.showArchivedSuites);
+  const showSettledSuiteThreads = useClientSettings((current) => current.showSettledSuiteThreads);
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
@@ -389,6 +390,32 @@ export function SuitesSettingsPanel() {
                 updateSettings({ showArchivedSuites: Boolean(checked) })
               }
               aria-label={gt`Show archived suites`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("suites-show-settled-threads")}
+          description={gt`Also list settled threads in a Suite's thread lists.`}
+          resetAction={
+            showSettledSuiteThreads !== DEFAULT_CLIENT_SETTINGS.showSettledSuiteThreads ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset settled Suite threads to default`}
+                onClick={() =>
+                  updateSettings({
+                    showSettledSuiteThreads: DEFAULT_CLIENT_SETTINGS.showSettledSuiteThreads,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={showSettledSuiteThreads}
+              disabled={!canWriteSettings}
+              onCheckedChange={(checked) =>
+                updateSettings({ showSettledSuiteThreads: Boolean(checked) })
+              }
+              aria-label={gt`Show settled threads in a suite`}
             />
           }
         />

@@ -80,6 +80,7 @@ vi.mock(import("../ChatMarkdown"), () => ({
   )) as never,
 }));
 vi.mock(import("../../state/entities"), () => ({
+  useQuietThreadShells: (() => []) as never,
   useQuietThreadShell: ((ref: { readonly threadId: string } | null) =>
     ref !== null && String(ref.threadId) === "suite-coordinator"
       ? { id: ref.threadId, title: "Suite agent", itemCount: state.itemCount, latestRun: null }
@@ -347,7 +348,10 @@ it("lists member threads with their source and removes one", async () => {
   await expect.element(screen.getByText("Adopted")).toBeVisible();
   await expect.element(screen.getByText("Linked machine")).toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: "Remove from suite" }).first());
+  const workerRow = screen.getByText("Worker thread").element().closest("li")!;
+  await userEvent.click(
+    workerRow.querySelector<HTMLButtonElement>('button[aria-label="Remove from suite"]')!,
+  );
   expect(state.removeSuiteThread).toHaveBeenCalledWith({
     environmentId,
     input: { suiteId, environmentId, threadId: ThreadId.make("worker-thread") },

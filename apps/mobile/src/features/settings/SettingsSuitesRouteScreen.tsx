@@ -44,7 +44,8 @@ export function SettingsSuitesRouteScreen() {
   const mixed = (key: "suiteModelSelection" | "suiteLaunchModelSelection") =>
     reference !== null &&
     targets.some((target) => target.settings[key] !== reference.settings[key]);
-  const { loaded, showArchived, setShowArchived } = useSuitePreferences();
+  const { loaded, showArchived, showSettled, setShowArchived, setShowSettled } =
+    useSuitePreferences();
   const valueFor = (selection: typeof suiteModel, isMixed: boolean) =>
     isMixed
       ? gt({ context: "values differ across environments" })`Mixed`
@@ -114,6 +115,14 @@ export function SettingsSuitesRouteScreen() {
             value={showArchived}
             disabled={!loaded}
             onValueChange={setShowArchived}
+          />
+          <SettingsSwitchRow
+            icon="checkmark.circle"
+            label={gt`Show settled threads in a suite`}
+            subtitle={gt`Also list settled threads in a Suite's thread list.`}
+            value={showSettled}
+            disabled={!loaded}
+            onValueChange={setShowSettled}
           />
         </SettingsSection>
       </ScrollView>

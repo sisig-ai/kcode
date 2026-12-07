@@ -557,6 +557,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.showArchivedSuites !== DEFAULT_UNIFIED_SETTINGS.showArchivedSuites
       ? [gt`Archived Suites`]
       : []),
+    ...(settings.showSettledSuiteThreads !== DEFAULT_UNIFIED_SETTINGS.showSettledSuiteThreads
+      ? [gt`Settled Suite threads`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -755,6 +758,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       showArchivedSuites: DEFAULT_UNIFIED_SETTINGS.showArchivedSuites,
+      showSettledSuiteThreads: DEFAULT_UNIFIED_SETTINGS.showSettledSuiteThreads,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,

@@ -180,6 +180,7 @@ export interface Preferences {
   readonly threadListWorkingShelfExpanded?: boolean;
   readonly suitesSectionExpanded?: boolean;
   readonly showArchivedSuites?: boolean;
+  readonly showSettledSuiteThreads?: boolean;
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -276,6 +277,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListWorkingShelfExpanded?: boolean;
     suitesSectionExpanded?: boolean;
     showArchivedSuites?: boolean;
+    showSettledSuiteThreads?: boolean;
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -466,6 +468,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.showArchivedSuites === "boolean") {
     preferences.showArchivedSuites = parsed.showArchivedSuites;
+  }
+  if (typeof parsed.showSettledSuiteThreads === "boolean") {
+    preferences.showSettledSuiteThreads = parsed.showSettledSuiteThreads;
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

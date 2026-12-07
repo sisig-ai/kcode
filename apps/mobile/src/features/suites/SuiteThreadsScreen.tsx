@@ -1,13 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef, scopedThreadKey } from "@kcode/client-runtime/environment";
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import { orderSuiteMembers } from "@kcode/client-runtime/state/suites";
 import { EnvironmentId, SuiteId, type SuiteThread } from "@kcode/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
+import { useMemo } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -16,8 +19,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useThreadShells } from "../../state/entities";
 import { suiteCommands, useSuite } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSuitePreferences } from "./use-suite-preferences";
 
 export function SuiteThreadsScreen({
   route,
@@ -52,6 +57,22 @@ function SuiteThreadList(props: { readonly suite: ScopedSuite }) {
   const removeThread = useAtomCommand(suiteCommands.removeSuiteThread, { reportFailure: false });
   const canRemove = useAtomValue(
     suiteCommands.removeSuiteThread.permissionAtom(suite.environmentId),
+  );
+  const { showSettled } = useSuitePreferences();
+  const threadShells = useThreadShells();
+  const members = useMemo(
+    () =>
+      orderSuiteMembers(
+        suite.members,
+        new Map(
+          threadShells.map((thread) => [
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+            thread,
+          ]),
+        ),
+        { showSettled },
+      ),
+    [suite.members, threadShells, showSettled],
   );
 
   const remove = async (member: SuiteThread) => {
@@ -88,10 +109,23 @@ function SuiteThreadList(props: { readonly suite: ScopedSuite }) {
     );
   }
 
+  if (members.length === 0) {
+    return (
+      <View className="px-4 py-6">
+        <Text className="text-sm text-foreground-muted">
+          <T>
+            No active threads. Turn on "Show settled threads in a suite" in Settings to see settled
+            ones.
+          </T>
+        </Text>
+      </View>
+    );
+  }
+
   return (
     <ScreenScrollView contentContainerClassName="px-4 pt-3">
       <View className="overflow-hidden rounded-2xl bg-grouped-card">
-        {suite.members.map((member, index) => (
+        {members.map((member, index) => (
           <Menu
             key={`${member.environmentId}:${member.threadId}`}
             shouldOpenOnLongPress
@@ -131,9 +165,7 @@ function SuiteThreadList(props: { readonly suite: ScopedSuite }) {
                 </Text>
               ) : null}
             </Pressable>
-            {index < suite.members.length - 1 ? (
-              <View className="ml-4 h-px bg-border-subtle" />
-            ) : null}
+            {index < members.length - 1 ? <View className="ml-4 h-px bg-border-subtle" /> : null}
           </Menu>
         ))}
       </View>

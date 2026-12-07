@@ -21,6 +21,7 @@ const environmentId = EnvironmentId.make("env-a");
 const state = vi.hoisted(() => ({
   settings: null as typeof DEFAULT_UNIFIED_SETTINGS | null,
   showArchivedSuites: false,
+  showSettledSuiteThreads: false,
   update: vi.fn(),
   updateSuite: vi.fn(),
   canUpdateSuite: true,
@@ -44,7 +45,11 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useClientSettings: ((selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) => {
-    const settings = { ...DEFAULT_CLIENT_SETTINGS, showArchivedSuites: state.showArchivedSuites };
+    const settings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      showArchivedSuites: state.showArchivedSuites,
+      showSettledSuiteThreads: state.showSettledSuiteThreads,
+    };
     return selector ? selector(settings) : settings;
   }) as never,
 }));
@@ -149,6 +154,7 @@ function setup() {
     },
   };
   state.showArchivedSuites = false;
+  state.showSettledSuiteThreads = false;
   state.canUpdateSuite = true;
   state.canWriteSettings = true;
   state.suites = [
@@ -220,6 +226,9 @@ it("disables the settings controls for a read-only connection", async () => {
   await expect.element(screen.getByRole("button", { name: "Suite agent model" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Thread model" })).toBeDisabled();
   await expect.element(screen.getByRole("switch", { name: "Show archived suites" })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("switch", { name: "Show settled threads in a suite" }))
+    .toBeDisabled();
 });
 
 it("toggles archived Suites visibility on the client setting", async () => {
@@ -230,6 +239,16 @@ it("toggles archived Suites visibility on the client setting", async () => {
   await expect.element(toggle).not.toBeChecked();
   await userEvent.click(toggle);
   expect(state.update.mock.calls.map(([patch]) => patch.showArchivedSuites)).toEqual([true]);
+});
+
+it("toggles settled Suite threads visibility on the client setting", async () => {
+  setup();
+  await using screen = await render(panel());
+
+  const toggle = screen.getByRole("switch", { name: "Show settled threads in a suite" });
+  await expect.element(toggle).not.toBeChecked();
+  await userEvent.click(toggle);
+  expect(state.update.mock.calls.map(([patch]) => patch.showSettledSuiteThreads)).toEqual([true]);
 });
 
 it("lists active before archived Suites and archives or unarchives the right one", async () => {

@@ -109,7 +109,11 @@ function scopedSuite(input: {
   readonly id: string;
   readonly title: string;
   readonly archivedAt: string | null;
-  readonly memberThreadIds: ReadonlyArray<string>;
+  readonly members: ReadonlyArray<{
+    readonly threadId: string;
+    readonly latestUserMessageAt?: string;
+    readonly settled?: boolean;
+  }>;
   readonly color?: SuiteColor;
 }): ScopedSuite {
   return {
@@ -120,10 +124,10 @@ function scopedSuite(input: {
     coordinatorThreadId: ThreadId.make(`coordinator-${input.id}`),
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: input.archivedAt,
-    members: input.memberThreadIds.map((threadId) => ({
+    members: input.members.map((member) => ({
       environmentId: localEnvironmentId,
-      threadId: ThreadId.make(threadId),
-      title: `Member ${threadId}`,
+      threadId: ThreadId.make(member.threadId),
+      title: `Member ${member.threadId}`,
       source: "launched",
       addedAt: "2026-01-02T00:00:00.000Z",
     })),
@@ -154,14 +158,22 @@ async function withSidebar(
       id: "suite-active",
       title: "Ship billing",
       archivedAt: null,
-      memberThreadIds: ["thread-member-active"],
+      members: [
+        { threadId: "thread-member-active", latestUserMessageAt: "2026-01-04T00:00:00.000Z" },
+        { threadId: "thread-member-older", latestUserMessageAt: "2026-01-03T00:00:00.000Z" },
+        {
+          threadId: "thread-member-settled",
+          latestUserMessageAt: "2026-01-05T00:00:00.000Z",
+          settled: true,
+        },
+      ],
       color: "teal",
     }),
     scopedSuite({
       id: "suite-archived",
       title: "Old research",
       archivedAt: "2026-02-01T00:00:00.000Z",
-      memberThreadIds: ["thread-member-archived"],
+      members: [{ threadId: "thread-member-archived" }],
     }),
   ];
   const threads = [
@@ -170,6 +182,22 @@ async function withSidebar(
       projectId: web.id,
       id: ThreadId.make("thread-member-active"),
       title: "Active member thread",
+      latestUserMessageAt: "2026-01-04T00:00:00.000Z",
+    }),
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-member-older"),
+      title: "Older member thread",
+      latestUserMessageAt: "2026-01-03T00:00:00.000Z",
+    }),
+    makeThreadFixture({
+      environmentId: localEnvironmentId,
+      projectId: web.id,
+      id: ThreadId.make("thread-member-settled"),
+      title: "Settled member thread",
+      latestUserMessageAt: "2026-01-05T00:00:00.000Z",
+      settledOverride: "settled",
     }),
     makeThreadFixture({
       environmentId: localEnvironmentId,
@@ -300,6 +328,29 @@ describe("sidebar Suites section", () => {
     });
   });
 
+  it("lists an expanded Suite's members by most recent activity and hides settled ones", async () => {
+    await withSidebar(async (screen) => {
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+      const active = threadItem(screen, "thread-member-active")!;
+      const older = threadItem(screen, "thread-member-older")!;
+      expect(active.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(threadItem(screen, "thread-member-settled")).toBeNull();
+
+      __setClientSettingsForTests({ ...getClientSettings(), showSettledSuiteThreads: true });
+      // The test settings helper swaps the snapshot without notifying, so remount the rows.
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+
+      await expect.element(screen.getByText("Settled member thread")).toBeVisible();
+      const settled = threadItem(screen, "thread-member-settled")!;
+      const rerenderedActive = threadItem(screen, "thread-member-active")!;
+      expect(
+        settled.compareDocumentPosition(rerenderedActive) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+  });
+
   it("shows a Suite's color dot and changes the color from its context menu", async () => {
     await withSidebar(async (screen) => {
       const row = suiteRowOf(screen, "Ship billing")!;
@@ -402,20 +453,20 @@ describe("sidebar Suites section", () => {
 
   it("reaches an expanded Suite's member from the thread below it", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    const memberRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-member-active"));
+    const memberRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-member-older"));
     const ordinaryRef = scopeThreadRef(localEnvironmentId, ThreadId.make("thread-ordinary"));
     await withSidebar(
       async (screen) => {
         await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
         await userEvent.keyboard("{Control>}{Shift>}{BracketLeft}{/Shift}{/Control}");
         await vi.waitFor(() =>
-          expect(screen.router!.state.location.pathname).toBe("/local/thread-member-active"),
+          expect(screen.router!.state.location.pathname).toBe("/local/thread-member-older"),
         );
       },
       "/local/thread-ordinary",
       { routeThreadRef: ordinaryRef },
     );
-    expect(memberRef.threadId).toBe("thread-member-active");
+    expect(memberRef.threadId).toBe("thread-member-older");
   });
 
   it("finds a Suite's member thread in search", async () => {

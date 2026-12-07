@@ -414,6 +414,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("suite archived hidden sidebar show list")],
   },
   {
+    id: "suites-show-settled-threads",
+    title: msg("Show settled threads in a suite"),
+    to: "/settings/suites",
+    searchTerms: [msg("suite settled threads hidden sidebar show list")],
+  },
+  {
     id: "suites-list",
     title: msg("Suites"),
     to: "/settings/suites",

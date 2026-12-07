@@ -1026,11 +1026,13 @@ describe("Suite rows in search and traversal", () => {
     expect(
       searchableSuiteMemberThreads([activeSuite, archivedSuite], memberThreadByKey, {
         showArchived: false,
+        showSettled: false,
       }).map((thread) => thread.title),
     ).toEqual(["Member thread", "Remote member thread"]);
     expect(
       searchableSuiteMemberThreads([activeSuite, archivedSuite], memberThreadByKey, {
         showArchived: true,
+        showSettled: false,
       }).map((thread) => thread.title),
     ).toEqual(["Member thread", "Remote member thread", "Archived member thread"]);
   });
@@ -1039,6 +1041,7 @@ describe("Suite rows in search and traversal", () => {
     expect(
       sidebarSuiteSections([activeSuite, archivedSuite], memberThreadByKey, {
         showArchived: false,
+        showSettled: false,
         expandedKeys: new Set([sidebarSuiteKey(activeSuite)]),
       }),
     ).toEqual([
@@ -1053,6 +1056,7 @@ describe("Suite rows in search and traversal", () => {
     expect(
       sidebarSuiteSections([activeSuite, archivedSuite], new Map(), {
         showArchived: true,
+        showSettled: false,
         expandedKeys: new Set([sidebarSuiteKey(archivedSuite)]),
       }),
     ).toEqual([

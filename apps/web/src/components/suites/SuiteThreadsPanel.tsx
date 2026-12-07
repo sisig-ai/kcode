@@ -1,6 +1,7 @@
-import { scopeThreadRef } from "@kcode/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@kcode/client-runtime/environment";
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import { orderSuiteMembers } from "@kcode/client-runtime/state/suites";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import type { EnvironmentId, SuiteThread } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -8,9 +9,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 
+import { useClientSettings } from "../../hooks/useSettings";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -30,6 +32,18 @@ export function SuiteThreadsPanel({
   const m = useMessages();
   const removeThread = useAtomCommand(suiteCommands.removeSuiteThread, { reportFailure: false });
   const canRemove = useAtomValue(suiteCommands.removeSuiteThread.permissionAtom(environmentId));
+  const showSettled = useClientSettings((settings) => settings.showSettledSuiteThreads);
+  const allThreads = useQuietThreadShells();
+  const members = orderSuiteMembers(
+    suite.members,
+    new Map(
+      allThreads.map((thread) => [
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        thread,
+      ]),
+    ),
+    { showSettled },
+  );
 
   const remove = async (member: SuiteThread) => {
     const result = await removeThread({
@@ -56,9 +70,16 @@ export function SuiteThreadsPanel({
         <p className="px-3 py-4 text-muted-foreground text-xs">
           <T>No threads yet. Ask the Suite agent to start one or to take one in.</T>
         </p>
+      ) : members.length === 0 ? (
+        <p className="px-3 py-4 text-muted-foreground text-xs">
+          <T>
+            No active threads. Turn on "Show settled threads in a suite" in Settings to see settled
+            ones.
+          </T>
+        </p>
       ) : (
         <ul className="flex min-h-0 flex-1 flex-col divide-y divide-border/50 overflow-y-auto">
-          {suite.members.map((member) => (
+          {members.map((member) => (
             <SuiteMemberRow
               key={`${member.environmentId}:${member.threadId}`}
               member={member}

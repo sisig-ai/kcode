@@ -6,7 +6,11 @@ import {
   resolveThreadWorkingStartedAt,
 } from "@kcode/client-runtime/state/models";
 import { isShownUnderParent } from "@kcode/client-runtime/state/threads";
-import { visibleSuites, type ScopedSuite } from "@kcode/client-runtime/state/suites";
+import {
+  orderSuiteMembers,
+  visibleSuites,
+  type ScopedSuite,
+} from "@kcode/client-runtime/state/suites";
 import {
   filterVisibleThreadListThreads,
   type ThreadListSection,
@@ -1082,14 +1086,25 @@ export function sidebarSuiteMemberKey(
  * Search and keyboard navigation both follow what is on screen, archived Suites included only
  * when the user asks for them.
  */
-export function sidebarSuiteSections<T extends Pick<SidebarThreadSummary, "id" | "environmentId">>(
+export function sidebarSuiteSections<
+  T extends Pick<
+    SidebarThreadSummary,
+    "id" | "environmentId" | "settledOverride" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+  >,
+>(
   suites: ReadonlyArray<ScopedSuite>,
   memberThreadByKey: ReadonlyMap<string, T>,
-  options: { readonly showArchived: boolean; readonly expandedKeys: ReadonlySet<string> },
+  options: {
+    readonly showArchived: boolean;
+    readonly showSettled: boolean;
+    readonly expandedKeys: ReadonlySet<string>;
+  },
 ): ReadonlyArray<SidebarSuiteTraversalSection> {
   return visibleSuites(suites, options).map((suite) => ({
     expanded: options.expandedKeys.has(sidebarSuiteKey(suite)),
-    memberRowKeys: suite.members
+    memberRowKeys: orderSuiteMembers(suite.members, memberThreadByKey, {
+      showSettled: options.showSettled,
+    })
       .map(sidebarSuiteMemberKey)
       .filter((key) => memberThreadByKey.has(key)),
   }));
@@ -1100,15 +1115,20 @@ export function sidebarSuiteSections<T extends Pick<SidebarThreadSummary, "id" |
  * expanded or not, so search reaches a thread the user can see under it.
  */
 export function searchableSuiteMemberThreads<
-  T extends Pick<SidebarThreadSummary, "id" | "environmentId">,
+  T extends Pick<
+    SidebarThreadSummary,
+    "id" | "environmentId" | "settledOverride" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+  >,
 >(
   suites: ReadonlyArray<ScopedSuite>,
   memberThreadByKey: ReadonlyMap<string, T>,
-  options: { readonly showArchived: boolean },
+  options: { readonly showArchived: boolean; readonly showSettled: boolean },
 ): readonly T[] {
   const threads: T[] = [];
   for (const suite of visibleSuites(suites, options)) {
-    for (const member of suite.members) {
+    for (const member of orderSuiteMembers(suite.members, memberThreadByKey, {
+      showSettled: options.showSettled,
+    })) {
       const thread = memberThreadByKey.get(sidebarSuiteMemberKey(member));
       if (thread !== undefined) threads.push(thread);
     }
