@@ -61,6 +61,7 @@ import type {
   UsageLimitsReport,
   RunId,
 } from "@kcode/contracts";
+import { MAESTRO_PROJECT_ID, SUITES_PROJECT_ID } from "@kcode/contracts";
 import {
   appendCodexArtifactTemplateUsePrompt,
   type CodexArtifactTemplate,
@@ -550,6 +551,19 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
+  const projectId = props.selectedThread.projectId;
+  const showMaestroTraces = AsyncResult.isSuccess(preferences)
+    ? preferences.value.showMaestroTraces === true
+    : false;
+  const showSuiteTraces = AsyncResult.isSuccess(preferences)
+    ? preferences.value.showSuiteTraces === true
+    : false;
+  const compactTraces =
+    projectId === MAESTRO_PROJECT_ID
+      ? !showMaestroTraces
+      : projectId === SUITES_PROJECT_ID
+        ? !showSuiteTraces
+        : false;
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
@@ -1582,6 +1596,7 @@ function ThreadDetailBody(
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <ThreadFeed
                     toolCallVisibility={toolCallVisibility}
+                    compactTraces={compactTraces}
                     environmentId={props.environmentId}
                     threadId={props.selectedThread.id}
                     detailRef={props.selectedThreadDetailRef}

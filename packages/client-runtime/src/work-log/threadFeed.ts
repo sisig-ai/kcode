@@ -273,6 +273,8 @@ type ThreadFeedEntryContent =
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly label?: string;
+      /** Compact coordinator traces: a tool is in flight, so the row reads "Working". */
+      readonly working?: boolean;
       /** Shown instead of "Thinking" while the provider has not started a turn. */
       readonly providerStartingLabel?: string;
       /** The starting provider's driver, whose logo replaces the thinking icon. */
@@ -1651,6 +1653,7 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
+    (previous.display.compactTraces === true) !== (display.compactTraces === true) ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -1687,6 +1690,17 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
     item.type === "handoff" ||
     item.type === "notification" ||
     (item.type === "error" && item.status !== "completed")
+  );
+}
+
+/** Work a compact coordinator chat still shows while its run is live. */
+function compactTracesKeepsActivity(activity: ThreadFeedActivity): boolean {
+  const item = activity.projectedItem.item;
+  return (
+    zenKeepsActivity(activity) ||
+    item.type === "approval_request" ||
+    item.type === "user_input_request" ||
+    item.type === "error"
   );
 }
 
@@ -1804,6 +1818,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
+  /** Coordinator chats hide the running turn's traces behind one live row. */
+  readonly compactTraces?: boolean;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -1859,6 +1875,28 @@ export function deriveThreadFeedPresentation(
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const zen = toolCallVisibility === "zen";
+  const compactTraces = display.compactTraces === true;
+  const compactRunningTrace =
+    compactTraces && isWorking && latestRun?.turnEnded !== true && activeRunId !== null;
+  // A pending request owns the live slot: "Working" would lie while the run waits on the user.
+  const compactPendingRequest =
+    compactRunningTrace &&
+    feed.some(
+      (entry) =>
+        entry.type === "activity-group" &&
+        entry.runId === activeRunId &&
+        entry.activities.some((activity) => {
+          const item = activity.projectedItem.item;
+          return (
+            (item.type === "approval_request" &&
+              item.status !== "completed" &&
+              item.status !== "failed" &&
+              item.status !== "cancelled" &&
+              item.status !== "interrupted") ||
+            (item.type === "user_input_request" && item.questionAnswer === undefined)
+          );
+        }),
+    );
   const answering = isWorking && latestRun?.turnEnded !== true;
   const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(
     start === 0 ? feed : feed.slice(start),
@@ -1898,6 +1936,11 @@ export function deriveThreadFeedPresentation(
       !zenAnswerIds.has(entry.message.id)
     ) {
       continue;
+    }
+    if (compactRunningTrace && entry.type === "activity-group" && entry.runId === activeRunId) {
+      const kept = entry.activities.filter(compactTracesKeepsActivity);
+      if (kept.length === 0) continue;
+      if (kept.length !== entry.activities.length) entry = { ...entry, activities: kept };
     }
     retainedFeed.push(entry);
     retainedFeedIndices.push(index);
@@ -1954,6 +1997,7 @@ export function deriveThreadFeedPresentation(
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
   const liveFold =
     !zen &&
+    !compactRunningTrace &&
     isWorking &&
     activeWorkStartedAt !== null &&
     liveRunId !== null &&
@@ -1985,6 +2029,7 @@ export function deriveThreadFeedPresentation(
       restarts.push({ entry: feedIndex, rowsLength: result.length });
     }
     const isActiveTailGroup =
+      !compactRunningTrace &&
       isWorking &&
       (activeRunId !== null || runlessWorkActive) &&
       entry.type === "activity-group" &&
@@ -2079,6 +2124,7 @@ export function deriveThreadFeedPresentation(
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
+    !compactPendingRequest &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>
@@ -2103,6 +2149,7 @@ export function deriveThreadFeedPresentation(
           ? latestRun?.providerStartingLabel
           : resolve(latestRun.providerStartingLabelMsg),
         latestRun?.providerStarting?.driver,
+        compactRunningTrace && runningRunTailIsToolWork(feed, activeRunId),
       ),
     );
   }
@@ -2198,6 +2245,17 @@ function runningSubagentsAtRunTail(feed: ReadonlyArray<ThreadFeedEntry>, runId: 
   return running;
 }
 
+/** The live run's last work decides whether the compact row reads "Thinking" or "Working". */
+function runningRunTailIsToolWork(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  runId: RunId | null,
+): boolean {
+  if (runId === null) return false;
+  const last = feed.findLast((entry) => feedEntryRunId(entry) === runId);
+  const lastActivity = last?.type === "activity-group" ? last.activities.at(-1) : undefined;
+  return lastActivity !== undefined && lastActivity.workEntry.itemType !== "reasoning";
+}
+
 let cachedLiveRunFoldRow: Extract<ThreadFeedEntry, { readonly type: "run-fold" }> | null = null;
 
 function liveRunFoldRow(runId: RunId, startedAt: string, resolve: M) {
@@ -2226,13 +2284,15 @@ function thinkingRow(
   label: string | null,
   providerStartingLabel: string | undefined,
   providerStartingDriver: string | undefined,
+  working: boolean,
 ) {
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
     cachedThinkingRow.runId !== runId ||
     (cachedThinkingRow.label ?? null) !== label ||
     cachedThinkingRow.providerStartingLabel !== providerStartingLabel ||
-    cachedThinkingRow.providerStartingDriver !== providerStartingDriver
+    cachedThinkingRow.providerStartingDriver !== providerStartingDriver ||
+    (cachedThinkingRow.working === true) !== working
   ) {
     cachedThinkingRow = {
       type: "thinking",
@@ -2240,6 +2300,7 @@ function thinkingRow(
       createdAt,
       runId,
       ...(label === null ? {} : { label }),
+      ...(working ? { working } : {}),
       ...(providerStartingLabel === undefined ? {} : { providerStartingLabel }),
       ...(providerStartingLabel === undefined || providerStartingDriver === undefined
         ? {}

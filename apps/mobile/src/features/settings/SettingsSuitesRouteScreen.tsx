@@ -44,8 +44,15 @@ export function SettingsSuitesRouteScreen() {
   const mixed = (key: "suiteModelSelection" | "suiteLaunchModelSelection") =>
     reference !== null &&
     targets.some((target) => target.settings[key] !== reference.settings[key]);
-  const { loaded, showArchived, showSettled, setShowArchived, setShowSettled } =
-    useSuitePreferences();
+  const {
+    loaded,
+    showArchived,
+    showSettled,
+    showTraces,
+    setShowArchived,
+    setShowSettled,
+    setShowTraces,
+  } = useSuitePreferences();
   const valueFor = (selection: typeof suiteModel, isMixed: boolean) =>
     isMixed
       ? gt({ context: "values differ across environments" })`Mixed`
@@ -106,6 +113,16 @@ export function SettingsSuitesRouteScreen() {
               />
             </>
           )}
+        </SettingsSection>
+        <SettingsSection title={gt`Chat`}>
+          <SettingsSwitchRow
+            icon="brain"
+            label={gt`Show thinking and tool calls`}
+            subtitle={gt`Show Suite agents' full thinking and tool calls. When off, Suite chats show a short status while working and a summary when done.`}
+            value={showTraces}
+            disabled={!loaded}
+            onValueChange={setShowTraces}
+          />
         </SettingsSection>
         <SettingsSection title={gt`Home`}>
           <SettingsSwitchRow

@@ -181,6 +181,8 @@ export interface Preferences {
   readonly suitesSectionExpanded?: boolean;
   readonly showArchivedSuites?: boolean;
   readonly showSettledSuiteThreads?: boolean;
+  readonly showMaestroTraces?: boolean;
+  readonly showSuiteTraces?: boolean;
   readonly threadListFilters?: ThreadListFilters;
   readonly threadSearchHistory?: ReadonlyArray<string>;
   readonly pullRequestListFilters?: PullRequestListPreferences;
@@ -278,6 +280,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     suitesSectionExpanded?: boolean;
     showArchivedSuites?: boolean;
     showSettledSuiteThreads?: boolean;
+    showMaestroTraces?: boolean;
+    showSuiteTraces?: boolean;
     threadListFilters?: ThreadListFilters;
     threadSearchHistory?: ReadonlyArray<string>;
     pullRequestListFilters?: PullRequestListPreferences;
@@ -471,6 +475,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.showSettledSuiteThreads === "boolean") {
     preferences.showSettledSuiteThreads = parsed.showSettledSuiteThreads;
+  }
+  if (typeof parsed.showMaestroTraces === "boolean") {
+    preferences.showMaestroTraces = parsed.showMaestroTraces;
+  }
+  if (typeof parsed.showSuiteTraces === "boolean") {
+    preferences.showSuiteTraces = parsed.showSuiteTraces;
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

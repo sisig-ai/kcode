@@ -11,6 +11,7 @@ export function useSuitePreferences() {
   const sectionExpanded = loaded && preferencesResult.value.suitesSectionExpanded === true;
   const showArchived = loaded && preferencesResult.value.showArchivedSuites === true;
   const showSettled = loaded && preferencesResult.value.showSettledSuiteThreads === true;
+  const showTraces = loaded && preferencesResult.value.showSuiteTraces === true;
 
   const toggleSection = () => {
     if (!loaded) return;
@@ -27,13 +28,20 @@ export function useSuitePreferences() {
     void savePreferences({ showSettledSuiteThreads: value });
   };
 
+  const setShowTraces = (value: boolean) => {
+    if (!loaded) return;
+    void savePreferences({ showSuiteTraces: value });
+  };
+
   return {
     loaded,
     sectionExpanded,
     showArchived,
     showSettled,
+    showTraces,
     toggleSection,
     setShowArchived,
     setShowSettled,
+    setShowTraces,
   } as const;
 }

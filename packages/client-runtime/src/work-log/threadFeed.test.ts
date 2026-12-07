@@ -2467,3 +2467,122 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
 });
+
+describe("compact coordinator traces", () => {
+  const startedAt = "2026-06-20T00:00:01.000Z";
+  const running = { runId, status: "running" as const, startedAt, completedAt: null };
+  const completed = {
+    runId,
+    status: "completed" as const,
+    startedAt,
+    completedAt: "2026-06-20T00:00:03.000Z",
+  };
+  const display = (compactTraces?: boolean) => ({
+    toolCallVisibility: "showAll" as const,
+    revealedMessageId: null,
+    ...(compactTraces === undefined ? {} : { compactTraces }),
+  });
+  const present = (
+    feed: ReadonlyArray<ThreadFeedEntry>,
+    latestRun: ThreadFeedLatestRun,
+    compactTraces?: boolean,
+    cache?: ThreadFeedCache,
+  ) =>
+    deriveThreadFeedPresentation(
+      feed,
+      latestRun,
+      new Set(),
+      new Set(),
+      latestRun.status === "running" ? startedAt : null,
+      false,
+      cache,
+      display(compactTraces),
+    );
+  const values = (rows: ReadonlyArray<ThreadFeedEntry>) => JSON.parse(JSON.stringify(rows));
+  const reasoning = (): OrchestrationV2TurnItem => ({
+    ...base("item-reasoning", "2026-06-20T00:00:02.000Z", 1),
+    type: "reasoning",
+    status: "running",
+    completedAt: null,
+    text: "Considering the checks",
+    streaming: true,
+  });
+  const runningCommand = (): OrchestrationV2TurnItem => ({
+    ...base("item-command-live", "2026-06-20T00:00:02.000Z", 1),
+    type: "command_execution",
+    status: "running",
+    completedAt: null,
+    input: "vp check",
+  });
+  const pendingApproval = (): OrchestrationV2TurnItem => ({
+    ...base("item-approval", "2026-06-20T00:00:03.000Z", 2),
+    type: "approval_request",
+    status: "waiting",
+    completedAt: null,
+    requestId: RuntimeRequestId.make("compact-approval"),
+    requestKind: "command",
+    prompt: "Run the checks?",
+  });
+  const pendingQuestion = (): OrchestrationV2TurnItem => ({
+    ...base("item-question", "2026-06-20T00:00:03.000Z", 2),
+    type: "user_input_request",
+    status: "waiting",
+    completedAt: null,
+    requestId: RuntimeRequestId.make("compact-question"),
+    questions: [],
+  });
+
+  it("hides a live run's reasoning behind one thinking row", () => {
+    const feed = buildThreadFeed([projected(userMessage(), 0), projected(reasoning(), 1)]);
+    const rows = present(feed, running, true);
+    expect(rows.map((row) => row.type)).toEqual(["message", "thinking"]);
+    expect(rows[1]).not.toHaveProperty("working");
+  });
+
+  it("shows the live row as working while a tool is in flight", () => {
+    const feed = buildThreadFeed([projected(userMessage(), 0), projected(runningCommand(), 1)]);
+    const rows = present(feed, running, true);
+    expect(rows.map((row) => row.type)).toEqual(["message", "thinking"]);
+    expect(rows[1]).toMatchObject({ type: "thinking", working: true });
+  });
+
+  it.each([
+    ["approval", pendingApproval()],
+    ["question", pendingQuestion()],
+  ])("keeps a pending %s visible while compact", (_, pending) => {
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(pending, 2),
+    ]);
+    const rows = present(feed, running, true);
+    const activities = rows.flatMap((row) => (row.type === "activity-group" ? row.activities : []));
+    expect(activities.map((activity) => activity.projectedItem.item.type)).toEqual([pending.type]);
+    expect(rows.some((row) => row.type === "thinking")).toBe(false);
+  });
+
+  it("leaves a completed run's fold unchanged", () => {
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(assistantMessage(), 2),
+    ]);
+    const compact = present(feed, completed, true);
+    expect(values(compact)).toEqual(values(present(feed, completed, false)));
+    expect(compact.some((row) => row.type === "run-fold")).toBe(true);
+  });
+
+  it("keeps today's output when compact traces are absent or false", () => {
+    const feed = buildThreadFeed([projected(userMessage(), 0), projected(reasoning(), 1)]);
+    const baseline = deriveThreadFeedPresentation(feed, running, new Set(), new Set(), startedAt);
+    expect(values(present(feed, running))).toEqual(values(baseline));
+    expect(values(present(feed, running, false))).toEqual(values(baseline));
+    expect(baseline.some((row) => row.type === "work-toggle")).toBe(true);
+
+    const cache = createThreadFeedCache();
+    const normal = present(feed, running, undefined, cache);
+    const compact = present(feed, running, true, cache);
+    expect(values(compact)).not.toEqual(values(normal));
+    expect(values(present(feed, running, undefined, cache))).toEqual(values(normal));
+  });
+});

@@ -22,6 +22,7 @@ import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/sessi
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { resolveMobileSettingsTargets } from "./settings-scoped-server";
@@ -30,6 +31,7 @@ import {
   settingsModelSelectionLabel,
 } from "./SettingsModelSelectionRow";
 import { useSettingsWriter } from "./useSettingsWriter";
+import { useMaestroPreferences } from "../../maestro/use-maestro-preferences";
 
 const MEMORY_KIND_LABELS = {
   preference: msg("Preference"),
@@ -81,6 +83,7 @@ export function SettingsMaestroRouteScreen() {
       : settingsModelSelectionLabel(config, selection, m);
 
   const writeSettings = useSettingsWriter();
+  const { loaded: preferencesLoaded, showTraces, setShowTraces } = useMaestroPreferences();
   const saveInstructions = (value: string) =>
     writeSettings(
       targets,
@@ -203,6 +206,16 @@ export function SettingsMaestroRouteScreen() {
               />
             </>
           )}
+        </SettingsSection>
+        <SettingsSection title={gt`Chat`}>
+          <SettingsSwitchRow
+            icon="brain"
+            label={gt`Show thinking and tool calls`}
+            subtitle={gt`Show Maestro's full thinking and tool calls. When off, Maestro chats show a short status while working and a summary when done.`}
+            value={showTraces}
+            disabled={!preferencesLoaded}
+            onValueChange={setShowTraces}
+          />
         </SettingsSection>
         <SettingsSection title={gt`Instructions`}>
           <MaestroInstructionsField

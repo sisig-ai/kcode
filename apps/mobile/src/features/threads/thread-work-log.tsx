@@ -1680,13 +1680,16 @@ export function ThreadThinkingRow(props: {
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
+  /** Compact coordinator traces: the run is executing a tool, so the row reads "Working". */
+  readonly working?: boolean;
   /** Replaces "Thinking" while the provider has not started a turn. */
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
   readonly providerStartingDriver?: string | undefined;
 }) {
   const gt = useGT();
-  const label = props.providerStartingLabel ?? props.label ?? gt`Thinking`;
+  const label =
+    props.providerStartingLabel ?? props.label ?? (props.working ? gt`Working` : gt`Thinking`);
   const driver = props.providerStartingDriver;
   return (
     <View
