@@ -386,7 +386,7 @@ const isSuiteColor = Schema.is(SuiteColor);
 
 const toSuiteColor = (value: string): SuiteColor => (isSuiteColor(value) ? value : "blue");
 
-const toMemoryOrigin = (value: string): SuiteMemoryOrigin =>
+export const toMemoryOrigin = (value: string): SuiteMemoryOrigin =>
   value === "owner" || value === "member" ? value : "coordinator";
 
 const toMemoryEntry = (row: MemoryRow): SuiteMemoryEntry => ({
@@ -403,6 +403,15 @@ const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 /** Older versions of a memory entry kept for undo, on the Suite's own machine only. */
 const SUITE_MEMORY_HISTORY_VERSIONS = 5;
 const PROPOSAL_SUFFIX = "-proposal";
+
+/** Where a member's change to an owner entry waits for the user or the Suite agent. */
+export const proposalKeyOf = (key: string) =>
+  `${key.slice(0, 64 - PROPOSAL_SUFFIX.length)}${PROPOSAL_SUFFIX}`;
+
+/** Why a member's forget of an owner entry was refused, on either machine. */
+export const ownerForgetRefusal = (key: string) =>
+  `"${key}" is the user's decision, so a thread cannot forget it. Propose the change instead: write the reason under the key ${proposalKeyOf(key)}.`;
+
 /** Closed commitments that still ride in the snapshot, newest first. */
 const SNAPSHOT_CLOSED_COMMITMENTS = 20;
 /** Closed commitments kept per Suite; older ones are removed when another closes. */
@@ -893,9 +902,6 @@ const make = Effect.gen(function* () {
     return flagged.length;
   });
 
-  const proposalKey = (key: string) =>
-    `${key.slice(0, 64 - PROPOSAL_SUFFIX.length)}${PROPOSAL_SUFFIX}`;
-
   const upsertMemory = Effect.fnUntraced(function* (suiteId: SuiteId, entry: SuiteMemoryEntry) {
     yield* sql`
       INSERT INTO suite_memories
@@ -967,7 +973,7 @@ const make = Effect.gen(function* () {
           const existing = current.find((entry) => entry.key === decoded.key);
           // A member's change to the user's decision waits as a proposal for the agent or the user.
           const proposal = existing?.origin === "owner" && origin === "member";
-          const key = proposal ? proposalKey(decoded.key) : decoded.key;
+          const key = proposal ? proposalKeyOf(decoded.key) : decoded.key;
           const replaced = proposal ? current.find((entry) => entry.key === key) : existing;
           // Nothing is evicted: a new key waits until someone forgets one.
           if (replaced === undefined && current.length >= SUITE_MEMORY_MAX_ENTRIES) {
@@ -1017,7 +1023,7 @@ const make = Effect.gen(function* () {
           const existing = current.find((entry) => entry.key === key);
           if (existing?.origin === "owner" && origin === "member") {
             return yield* new SuiteInputError({
-              reason: `"${key}" is the user's decision, so a thread cannot forget it. Propose the change instead: write the reason under the key ${proposalKey(key)}.`,
+              reason: ownerForgetRefusal(key),
             });
           }
           const at = yield* nowIso;

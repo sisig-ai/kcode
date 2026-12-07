@@ -1027,6 +1027,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         changed: [],
         memoryStamp: null,
         memoryRefusals: true,
+        memoryOrigins: true,
       });
 
       // Another link naming the same home and Suite works in its own empty copy.
@@ -1035,6 +1036,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         changed: [],
         memoryStamp: null,
         memoryRefusals: true,
+        memoryOrigins: true,
       });
       // Its acknowledgement deletes nothing of the first link's copy.
       expect(
@@ -1043,14 +1045,26 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
           artifacts: [],
           acks: [{ name: "plan.md", revision: null, localSeq: 0 }],
         }),
-      ).toEqual({ need: [], changed: [], memoryStamp: null, memoryRefusals: true });
+      ).toEqual({
+        need: [],
+        changed: [],
+        memoryStamp: null,
+        memoryRefusals: true,
+        memoryOrigins: true,
+      });
       // And what it pushes lands in its own copy too.
       expect(
         yield* invokeAs(sync, second, "kcode_suite_sync", {
           ...pushed,
           contents: [{ ...pushed.contents[0]!, content: "# Theirs" }],
         }),
-      ).toEqual({ need: [], changed: [], memoryStamp: null, memoryRefusals: true });
+      ).toEqual({
+        need: [],
+        changed: [],
+        memoryStamp: null,
+        memoryRefusals: true,
+        memoryOrigins: true,
+      });
 
       const read = (link: string) =>
         mirror.read({ home: { ...input, linkSessionId: link }, name: "plan.md" });
@@ -1103,6 +1117,7 @@ it.effect("a member thread whose Suite lives on a linked machine uses the mirror
             key: "goal-gate",
             text: "The changelog is the gate.",
             kind: "project",
+            origin: "coordinator",
             updatedAt: "2026-01-01T00:00:00.000Z",
             updatedByThreadId: null,
           },
@@ -1226,6 +1241,7 @@ it.effect("kcode_suite_sync is only for a linked environment", () => {
         changed: [],
         memoryStamp: null,
         memoryRefusals: true,
+        memoryOrigins: true,
       });
     }),
   );

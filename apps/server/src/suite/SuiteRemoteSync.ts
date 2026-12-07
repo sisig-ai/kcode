@@ -63,12 +63,16 @@ interface PeerState {
   sharesMemory: MemorySharing;
   /** Whether that machine's build reads a refused memory acknowledgement. */
   readsRefusals: boolean;
+  /** Whether that machine's build reads a memory entry's origin; an older one is sent none. */
+  readsOrigins: boolean;
 }
 
 type Push = {
   readonly acks: ReadonlyArray<SuiteMirror.SuiteSyncAck>;
   readonly contents: ReadonlyArray<SuiteMirror.SuiteSyncContent>;
   readonly memory?: {
+    /** The stamp of these entries as they are sent, so a write made since they were read is not masked. */
+    readonly stamp: string;
     readonly entries: ReadonlyArray<SuiteMemoryEntry>;
     readonly acks: ReadonlyArray<SuiteMirror.SuiteSyncMemoryAck>;
   };
@@ -88,9 +92,11 @@ const memorySignatureOf = (
 
 /**
  * A short stable stamp of the Suite's whole memory, so both sides can tell whether the copy holds
- * what the Suite holds without sending the text when nothing changed.
+ * what the Suite holds without sending the text when nothing changed. An entry's origin is part of
+ * it, so a change of origin alone is a change; a peer that reads no origins stamps without them, so
+ * the stamp it echoes is the one home keeps for it.
  */
-const memoryStampOf = (entries: ReadonlyArray<SuiteMemoryEntry>) => {
+const memoryStampOf = (entries: ReadonlyArray<SuiteMemoryEntry>, withOrigins = true) => {
   const sorted = [...entries].sort((left, right) =>
     left.key < right.key ? -1 : left.key > right.key ? 1 : 0,
   );
@@ -101,9 +107,17 @@ const memoryStampOf = (entries: ReadonlyArray<SuiteMemoryEntry>) => {
       entry.kind,
       entry.updatedAt,
       entry.updatedByThreadId ?? null,
+      ...(withOrigins ? [entry.origin ?? "coordinator"] : []),
     ]),
   );
   return NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+};
+
+/** An entry in the form a peer takes it: one whose build reads no origin is sent it without. */
+const forPeer = (entry: SuiteMemoryEntry, withOrigins: boolean): SuiteMemoryEntry => {
+  if (withOrigins) return entry;
+  const { origin: _origin, ...rest } = entry;
+  return rest;
 };
 
 type Exchange =
@@ -220,12 +234,11 @@ const make = Effect.gen(function* () {
     ...(includeMemory
       ? {
           suiteGoal: suite.goal,
-          // Pushed entries carry their own stamp, so a write made since they were read is not masked.
           memory:
             push.memory === undefined
               ? { stamp }
               : {
-                  stamp: memoryStampOf(push.memory.entries),
+                  stamp: push.memory.stamp,
                   entries: [...push.memory.entries],
                   acks: [...push.memory.acks],
                 },
@@ -242,8 +255,11 @@ const make = Effect.gen(function* () {
       .readMemories({ suiteId })
       .pipe(Effect.orElseSucceed((): ReadonlyArray<SuiteMemoryEntry> => []));
 
-  const memoryStampFor = Effect.fnUntraced(function* (suiteId: SuiteId) {
-    return memoryStampOf(yield* readMemoriesOrEmpty(suiteId));
+  const memoryStampFor = Effect.fnUntraced(function* (suiteId: SuiteId, withOrigins: boolean) {
+    return memoryStampOf(
+      (yield* readMemoriesOrEmpty(suiteId)).map((entry) => forPeer(entry, withOrigins)),
+      withOrigins,
+    );
   });
 
   /**
@@ -355,10 +371,10 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Stores what a member thread there changed in the Suite's memory. A change stored, or one that
-   * lost to a newer write, is acknowledged. A refused one is acknowledged with its reason, so that
-   * machine stops offering it and takes home's entry back. A store failure is not acknowledged, so
-   * that machine offers the change again on a later call.
+   * Stores what a member thread there changed in the Suite's memory, as a member's whatever thread
+   * id it carried. A change stored, or one that lost to a newer write, is acknowledged. A refused
+   * one is acknowledged with its reason, so that machine stops offering it and takes home's entry
+   * back. A store failure is not acknowledged, so it offers the change again on a later call.
    */
   const applyMemoryChanged = Effect.fnUntraced(function* (
     suiteId: SuiteId,
@@ -369,13 +385,16 @@ const make = Effect.gen(function* () {
     if (changed.length === 0) return acks;
     const current = yield* readMemoriesOrEmpty(suiteId);
     const here = new Map(current.map((entry) => [entry.key, entry]));
+    const origin = "member" as const;
     for (const change of changed) {
       const existing = here.get(change.key);
       const threadId =
         change.updatedByThreadId === null ? {} : { threadId: change.updatedByThreadId };
       const apply = change.deleted
         ? existing !== undefined && existing.updatedAt <= change.updatedAt
-          ? suites.forgetMemory({ suiteId, key: change.key, ...threadId }).pipe(Effect.asVoid)
+          ? suites
+              .forgetMemory({ suiteId, key: change.key, ...threadId, origin })
+              .pipe(Effect.asVoid)
           : Effect.void
         : existing === undefined || existing.updatedAt < change.updatedAt
           ? suites
@@ -385,6 +404,7 @@ const make = Effect.gen(function* () {
                 text: change.text,
                 kind: change.kind,
                 ...threadId,
+                origin,
                 updatedAt: change.updatedAt,
               })
               .pipe(Effect.asVoid)
@@ -470,7 +490,7 @@ const make = Effect.gen(function* () {
     signals: Queue.Queue<Signal>,
     peer: PeerState,
   ): Effect.fn.Return<Exchange, SuiteService.SuiteStoreError | OrchestratorMcpFailure> {
-    const stamp = yield* memoryStampFor(suite.id);
+    const stamp = yield* memoryStampFor(suite.id, peer.readsOrigins);
     const shares = peer.sharesMemory;
     // A peer that has not said whether it shares memory is asked at once, without the arguments an
     // older build rejects, so the answer says which build it is.
@@ -496,6 +516,7 @@ const make = Effect.gen(function* () {
       peer.sharesMemory = result.memoryStamp === undefined ? "no" : "yes";
     }
     peer.readsRefusals = result.memoryRefusals === true;
+    peer.readsOrigins = result.memoryOrigins === true;
     const appliesMemory = peer.sharesMemory === "yes";
     // A peer that just said it shares memory must be offered the goal and stamp at once, not on a
     // hold that would only end after a change it has never been able to report.
@@ -518,6 +539,11 @@ const make = Effect.gen(function* () {
       ? memorySignatureOf(memoryStamp ?? null, result.memoryChanged ?? [])
       : "";
     const artifactSignature = signatureOf(result.changed);
+    // A peer whose build reads no origin is sent the entries without one, so nothing it decodes has
+    // a field it does not know.
+    const entries = pushMemory
+      ? (yield* readMemoriesOrEmpty(suite.id)).map((entry) => forPeer(entry, peer.readsOrigins))
+      : [];
     return {
       kind: "pushed",
       push: {
@@ -526,7 +552,8 @@ const make = Effect.gen(function* () {
         ...(pushMemory
           ? {
               memory: {
-                entries: yield* readMemoriesOrEmpty(suite.id),
+                stamp: memoryStampOf(entries, peer.readsOrigins),
+                entries,
                 acks: memoryAcks,
               },
             }
@@ -568,7 +595,7 @@ const make = Effect.gen(function* () {
             target,
             EMPTY_PUSH,
             0,
-            yield* memoryStampFor(suite.id),
+            yield* memoryStampFor(suite.id, peer.readsOrigins),
             peer.sharesMemory === "yes",
           ),
           threadIds: [],
@@ -602,7 +629,7 @@ const make = Effect.gen(function* () {
     // An iteration that ends where the last one did is not retried at once: it would spin.
     let previous: string | null = null;
     // Which build that machine runs, kept for the life of this pair and asked again after a failure.
-    const peer: PeerState = { sharesMemory: "unknown", readsRefusals: false };
+    const peer: PeerState = { sharesMemory: "unknown", readsRefusals: false, readsOrigins: false };
     while (true) {
       const step = yield* syncPair(suiteId, target, signals, peer).pipe(Effect.result);
       if (step._tag === "Failure") {
@@ -615,6 +642,7 @@ const make = Effect.gen(function* () {
         }
         // It may have been updated or downgraded, so the next call asks again what it understands.
         peer.sharesMemory = "unknown";
+        peer.readsOrigins = false;
         previous = null;
         yield* Effect.sleep(RETRY_AFTER);
         continue;

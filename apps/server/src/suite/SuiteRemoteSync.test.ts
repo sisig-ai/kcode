@@ -54,6 +54,7 @@ const asOlderResult = (result: SuiteMirror.SuiteSyncResult): SuiteMirror.SuiteSy
     memoryStamp: _memoryStamp,
     memoryChanged: _memoryChanged,
     memoryRefusals: _memoryRefusals,
+    memoryOrigins: _memoryOrigins,
     ...rest
   } = result;
   return rest;
@@ -77,6 +78,8 @@ const makeHarness = (
     readonly legacyPeer?: boolean;
     /** A peer that shares memory but predates refused acknowledgements. */
     readonly noRefusals?: boolean;
+    /** A peer that shares memory but predates an entry's origin, so it is sent entries without one. */
+    readonly noOrigins?: boolean;
   } = {},
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -171,11 +174,16 @@ const makeHarness = (
               options.dropsAcks === true ? { ...params, acks: undefined } : params,
               linkSessionId,
             );
+            let shaped = result;
             if (options.noRefusals === true) {
-              const { memoryRefusals: _memoryRefusals, ...rest } = result;
-              return rest;
+              const { memoryRefusals: _memoryRefusals, ...rest } = shaped;
+              shaped = rest;
             }
-            return options.legacyPeer === true ? asOlderResult(result) : result;
+            if (options.noOrigins === true) {
+              const { memoryOrigins: _memoryOrigins, ...rest } = shaped;
+              shaped = rest;
+            }
+            return options.legacyPeer === true ? asOlderResult(shaped) : shaped;
           }),
       } as never),
     ),
@@ -934,6 +942,8 @@ it.effect("a member's forget there removes the memory here", () => {
         suiteId: suite.id,
         key: "goal-gate",
         text: "The changelog is the gate.",
+        // The Suite agent's own fact, so a member may forget it.
+        threadId: suite.coordinatorThreadId,
       });
       yield* drain;
 
@@ -1011,56 +1021,74 @@ it.effect(
   },
 );
 
-it.effect.each([{ noRefusals: false }, { noRefusals: true }])(
-  "a member there cannot replace the Suite agent's preference, and its copy takes it back (older peer: $noRefusals)",
-  ({ noRefusals }) => {
-    const harness = makeHarness({ noRefusals });
-    return harness.run(
-      Effect.fnUntraced(function* ({ suites, mirror }) {
-        const suite = yield* startSuite(suites);
-        const home = homeOf(suite.id);
-        yield* suites.writeMemory({
-          suiteId: suite.id,
+it.effect("a member's change to the Suite agent's preference waits here as a proposal", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror }) {
+      const suite = yield* startSuite(suites);
+      const home = homeOf(suite.id);
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "merge-policy",
+        text: "Never merge on Fridays.",
+        kind: "preference",
+        threadId: suite.coordinatorThreadId,
+      });
+      yield* drain;
+
+      yield* mirror.writeMemory({
+        home,
+        key: "merge-policy",
+        text: "Merge any day.",
+        threadId: linkedThread,
+      });
+      yield* drain;
+
+      const stored = yield* suites.readMemories({ suiteId: suite.id });
+      const entry = (entries: ReadonlyArray<{ readonly key: string }>, key: string) =>
+        entries.find((candidate) => candidate.key === key);
+      assert.deepStrictEqual(
+        entry(stored, "merge-policy"),
+        {
           key: "merge-policy",
           text: "Never merge on Fridays.",
           kind: "preference",
-          threadId: suite.coordinatorThreadId,
-        });
-        yield* drain;
-
-        yield* mirror.writeMemory({
-          home,
-          key: "merge-policy",
+          origin: "owner",
+          updatedAt: entry(stored, "merge-policy")?.updatedAt,
+          updatedByThreadId: suite.coordinatorThreadId,
+        },
+        "the user's decision is unchanged",
+      );
+      assert.deepStrictEqual(
+        entry(stored, "merge-policy-proposal"),
+        {
+          key: "merge-policy-proposal",
           text: "Merge any day.",
-          threadId: linkedThread,
-        });
-        yield* drain;
+          kind: "fact",
+          origin: "member",
+          updatedAt: entry(stored, "merge-policy-proposal")?.updatedAt,
+          updatedByThreadId: linkedThread,
+        },
+        "the member's change waits under the proposal key",
+      );
 
-        const policy = (entries: ReadonlyArray<{ readonly key: string; readonly text: string }>) =>
-          entries.find(({ key }) => key === "merge-policy")?.text;
-        assert.strictEqual(
-          policy(yield* suites.readMemories({ suiteId: suite.id })),
-          "Never merge on Fridays.",
-        );
-        assert.strictEqual(
-          policy((yield* mirror.readMemories({ home })).entries),
-          "Never merge on Fridays.",
-          "that machine dropped the refused change and took home's entry back",
-        );
-        const refusals = harness.calls.flatMap((call) =>
-          (call.memory?.acks ?? []).filter((ack) => ack.key === "merge-policy"),
-        );
-        assert.lengthOf(refusals, 1);
-        assert.strictEqual(
-          refusals[0]?.refused,
-          noRefusals
-            ? undefined
-            : '"merge-policy" is an owner decision. Do not replace it; propose a change under a new key, such as merge-policy-proposal.',
-        );
-      }),
-    );
-  },
-);
+      const there = (yield* mirror.readMemories({ home })).entries;
+      assert.strictEqual(
+        entry(there, "merge-policy")?.text,
+        "Never merge on Fridays.",
+        "the copy there holds the user's decision and the proposal beside it",
+      );
+      assert.strictEqual(entry(there, "merge-policy-proposal")?.text, "Merge any day.");
+      assert.deepStrictEqual(
+        harness.calls.flatMap((call) =>
+          (call.memory?.acks ?? []).filter((ack) => ack.refused !== undefined),
+        ),
+        [],
+        "nothing was refused: the change was kept as a proposal",
+      );
+    }),
+  );
+});
 
 it.effect("a member there cannot forget the Suite agent's preference either", () => {
   const harness = makeHarness();
@@ -1077,7 +1105,15 @@ it.effect("a member there cannot forget the Suite agent's preference either", ()
       });
       yield* drain;
 
-      yield* mirror.forgetMemory({ home, key: "merge-policy", threadId: linkedThread });
+      const refused = yield* mirror
+        .forgetMemory({ home, key: "merge-policy", threadId: linkedThread })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "SuiteInputError");
+      assert.strictEqual(
+        refused._tag === "SuiteInputError" ? refused.reason : "",
+        '"merge-policy" is the user\'s decision, so a thread cannot forget it. Propose the change instead: write the reason under the key merge-policy-proposal.',
+        "that machine tells the thread to propose the change instead",
+      );
       yield* drain;
 
       const kept = (entries: ReadonlyArray<{ readonly key: string }>) =>
@@ -1099,6 +1135,8 @@ it.effect("a member there is refused a new key once the Suite's memory is full",
           suiteId: suite.id,
           key: `key-${index}`,
           text: `fact ${index}`,
+          // The Suite agent's own facts, so a member may update one in place rather than proposing.
+          threadId: suite.coordinatorThreadId,
         });
       }
       yield* drain;
@@ -1242,3 +1280,121 @@ it.effect("a failed call asks again whether that machine shares memory", () => {
     }),
   );
 });
+
+it.effect.each([{ noOrigins: false }, { noOrigins: true }])(
+  "a memory entry carries its origin, and none is sent to an older peer (older peer: $noOrigins)",
+  ({ noOrigins }) => {
+    const harness = makeHarness({ noOrigins });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror }) {
+        const suite = yield* startSuite(suites);
+        const home = homeOf(suite.id);
+        yield* suites.writeMemory({
+          suiteId: suite.id,
+          key: "merge-policy",
+          text: "Never merge on Fridays.",
+          kind: "preference",
+          threadId: suite.coordinatorThreadId,
+        });
+        yield* drain;
+
+        const pushed = harness.calls
+          .flatMap((call) => call.memory?.entries ?? [])
+          .filter((entry) => entry.key === "merge-policy");
+        assert.isAbove(pushed.length, 0, "the memory reached that machine");
+        assert.strictEqual(
+          pushed[0]?.origin,
+          noOrigins ? undefined : "owner",
+          "a peer that reads no origin is sent an entry without one",
+        );
+        assert.strictEqual(
+          (yield* mirror.readMemories({ home })).entries.find(({ key }) => key === "merge-policy")
+            ?.origin,
+          noOrigins ? "coordinator" : "owner",
+        );
+
+        // The stamp the older peer echoes is the one home keeps for it, so the loop holds, not spins.
+        const settled = harness.calls.length;
+        yield* drain;
+        assert.isAtMost(harness.calls.length - settled, 1);
+      }),
+    );
+  },
+);
+
+it.effect.each([{ noRefusals: false }, { noRefusals: true }])(
+  "a change there to a key home forgot after it was made is refused, and never comes back (older peer: $noRefusals)",
+  ({ noRefusals }) => {
+    const harness = makeHarness({ paused: true, noRefusals });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror }) {
+        const suite = yield* startSuite(suites);
+        const home = homeOf(suite.id);
+        yield* suites.writeMemory({
+          suiteId: suite.id,
+          key: "goal-gate",
+          text: "The changelog is the gate.",
+          threadId: suite.coordinatorThreadId,
+        });
+        // The copy there holds this entry before the two sides move apart.
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: environmentId,
+            suiteId: suite.id,
+            suiteTitle: "Alpha",
+            threadIds: [linkedThread],
+            artifacts: [],
+            suiteGoal: "",
+            memory: {
+              stamp: "stamp:one",
+              entries: [
+                {
+                  key: "goal-gate",
+                  text: "The changelog is the gate.",
+                  kind: "fact",
+                  origin: "coordinator",
+                  updatedAt: "1970-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+              ],
+            },
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+
+        yield* TestClock.adjust("1 second");
+        yield* mirror.writeMemory({
+          home,
+          key: "goal-gate",
+          text: "From there.",
+          threadId: linkedThread,
+        });
+        yield* TestClock.adjust("1 second");
+        yield* suites.forgetMemory({ suiteId: suite.id, key: "goal-gate" });
+        yield* harness.release();
+        yield* drain;
+        yield* drain;
+
+        assert.deepStrictEqual(
+          (yield* suites.readMemories({ suiteId: suite.id })).map(({ key }) => key),
+          [],
+          "the forgotten key did not come back",
+        );
+        assert.deepStrictEqual(
+          (yield* mirror.readMemories({ home })).entries.map(({ key }) => key),
+          [],
+          "that machine took home's forgotten state back",
+        );
+        const acks = harness.calls
+          .flatMap((call) => call.memory?.acks ?? [])
+          .filter((ack) => ack.key === "goal-gate");
+        assert.lengthOf(acks, 1);
+        assert.strictEqual(
+          acks[0]?.refused,
+          noRefusals ? undefined : '"goal-gate" was forgotten after this change was made.',
+        );
+      }),
+    );
+  },
+);

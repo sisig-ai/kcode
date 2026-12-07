@@ -149,6 +149,8 @@ export const SuiteSyncResult = Schema.Struct({
   memoryChanged: Schema.optional(Schema.Array(SuiteSyncMemoryChanged)),
   /** True from a build that understands a refused memory acknowledgement. */
   memoryRefusals: Schema.optional(Schema.Boolean),
+  /** True from a build that reads and sends a memory entry's `origin`. */
+  memoryOrigins: Schema.optional(Schema.Boolean),
 });
 export type SuiteSyncResult = typeof SuiteSyncResult.Type;
 
@@ -274,6 +276,7 @@ interface MirrorMemoryRow {
   readonly key: string;
   readonly text: string;
   readonly kind: string;
+  readonly origin: string;
   readonly updatedAt: string;
   readonly updatedByThreadId: string | null;
   readonly localSeq: number;
@@ -317,6 +320,7 @@ const toMemoryEntry = (row: MirrorMemoryRow): SuiteMemoryEntry => ({
   key: row.key,
   text: row.text,
   kind: SuiteService.toMemoryKind(row.kind),
+  origin: SuiteService.toMemoryOrigin(row.origin),
   updatedAt: row.updatedAt,
   updatedByThreadId: row.updatedByThreadId === null ? null : ThreadId.make(row.updatedByThreadId),
 });
@@ -393,7 +397,7 @@ const make = Effect.gen(function* () {
 
   const loadMemoryRows = Effect.fnUntraced(function* (home: SuiteMirrorHome) {
     return yield* sql<MirrorMemoryRow>`
-      SELECT key, text, kind, updated_at AS "updatedAt",
+      SELECT key, text, kind, origin, updated_at AS "updatedAt",
              updated_by_thread_id AS "updatedByThreadId", local_seq AS "localSeq", dirty, deleted
       FROM suite_mirror_memories
       WHERE home_environment_id = ${home.homeEnvironmentId}
@@ -405,7 +409,7 @@ const make = Effect.gen(function* () {
 
   const readMemoryRow = Effect.fnUntraced(function* (home: SuiteMirrorHome, key: string) {
     const rows = yield* sql<MirrorMemoryRow>`
-      SELECT key, text, kind, updated_at AS "updatedAt",
+      SELECT key, text, kind, origin, updated_at AS "updatedAt",
              updated_by_thread_id AS "updatedByThreadId", local_seq AS "localSeq", dirty, deleted
       FROM suite_mirror_memories
       WHERE home_environment_id = ${home.homeEnvironmentId}
@@ -607,8 +611,16 @@ const make = Effect.gen(function* () {
       const live = (yield* loadMemoryRows(input.home).pipe(
         Effect.mapError(storeError("memory")),
       )).filter((row) => row.deleted === 0);
+      const existing = live.find((row) => row.key === decoded.key);
+      // Every thread on a linked machine is a member, so it never replaces the user's own entry: its
+      // change waits under the proposal key for the user or the Suite agent at home.
+      const proposal =
+        existing !== undefined && SuiteService.toMemoryOrigin(existing.origin) === "owner";
+      const key = proposal ? SuiteService.proposalKeyOf(decoded.key) : decoded.key;
+      const kind = proposal ? "fact" : decoded.kind;
+      const origin = "member" as const;
       // The same limit as the Suite's own machine, so a new key is refused here, not lost there.
-      if (!live.some((row) => row.key === decoded.key) && live.length >= SUITE_MEMORY_MAX_ENTRIES) {
+      if (!live.some((row) => row.key === key) && live.length >= SUITE_MEMORY_MAX_ENTRIES) {
         return yield* new SuiteService.SuiteInputError({
           reason: memoryFullReason("Suite", SUITE_MEMORY_MAX_ENTRIES, live),
         });
@@ -617,16 +629,17 @@ const make = Effect.gen(function* () {
       const updatedAt = yield* nowIso;
       yield* sql`
         INSERT INTO suite_mirror_memories
-          (home_environment_id, suite_id, key, link_session_id, text, kind, updated_at,
+          (home_environment_id, suite_id, key, link_session_id, text, kind, origin, updated_at,
            updated_by_thread_id, local_seq, dirty, deleted)
         VALUES (
-          ${input.home.homeEnvironmentId}, ${input.home.suiteId}, ${decoded.key},
-          ${input.home.linkSessionId}, ${decoded.text}, ${decoded.kind}, ${updatedAt},
-          ${input.threadId ?? null}, 1, 1, 0
+          ${input.home.homeEnvironmentId}, ${input.home.suiteId}, ${key},
+          ${input.home.linkSessionId}, ${decoded.text}, ${kind}, ${origin},
+          ${updatedAt}, ${input.threadId ?? null}, 1, 1, 0
         )
         ON CONFLICT (home_environment_id, suite_id, key, link_session_id) DO UPDATE SET
           text = excluded.text,
           kind = excluded.kind,
+          origin = excluded.origin,
           updated_at = excluded.updated_at,
           updated_by_thread_id = excluded.updated_by_thread_id,
           local_seq = suite_mirror_memories.local_seq + 1,
@@ -635,7 +648,7 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.mapError(storeError("memory")));
       yield* markMemoryChanged;
 
-      const written = yield* readMemoryRow(input.home, decoded.key).pipe(
+      const written = yield* readMemoryRow(input.home, key).pipe(
         Effect.mapError(storeError("memory")),
       );
       const total = yield* countMemories(input.home).pipe(Effect.mapError(storeError("memory")));
@@ -653,6 +666,11 @@ const make = Effect.gen(function* () {
       if (Option.isNone(existing) || existing.value.deleted === 1) {
         const total = yield* countMemories(input.home).pipe(Effect.mapError(storeError("memory")));
         return { removed: false, total };
+      }
+      if (SuiteService.toMemoryOrigin(existing.value.origin) === "owner") {
+        return yield* new SuiteService.SuiteInputError({
+          reason: SuiteService.ownerForgetRefusal(key),
+        });
       }
       // A tombstone stays until the Suite's own environment acknowledges the delete.
       yield* sql`
@@ -932,16 +950,17 @@ const make = Effect.gen(function* () {
           // A local change is newer than what the home side pushed, so it stays until the home applies it.
           yield* sql`
             INSERT INTO suite_mirror_memories
-              (home_environment_id, suite_id, key, link_session_id, text, kind, updated_at,
+              (home_environment_id, suite_id, key, link_session_id, text, kind, origin, updated_at,
                updated_by_thread_id, local_seq, dirty, deleted)
             VALUES (
               ${home.homeEnvironmentId}, ${home.suiteId}, ${entry.key}, ${home.linkSessionId},
-              ${entry.text}, ${entry.kind}, ${entry.updatedAt}, ${entry.updatedByThreadId ?? null},
-              0, 0, 0
+              ${entry.text}, ${entry.kind}, ${entry.origin ?? "coordinator"}, ${entry.updatedAt},
+              ${entry.updatedByThreadId ?? null}, 0, 0, 0
             )
             ON CONFLICT (home_environment_id, suite_id, key, link_session_id) DO UPDATE SET
               text = excluded.text,
               kind = excluded.kind,
+              origin = excluded.origin,
               updated_at = excluded.updated_at,
               updated_by_thread_id = excluded.updated_by_thread_id,
               local_seq = 0,
@@ -968,6 +987,7 @@ const make = Effect.gen(function* () {
         memoryStamp: memory.memoryStamp,
         ...(memory.memoryChanged === undefined ? {} : { memoryChanged: memory.memoryChanged }),
         memoryRefusals: true,
+        memoryOrigins: true,
       });
       const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, input.waitMs ?? 0));
       // Nothing to hold for while the home side still has artifacts to push: it answers in one call.
@@ -992,6 +1012,7 @@ const make = Effect.gen(function* () {
           ? {}
           : { memoryChanged: afterMemory.memoryChanged }),
         memoryRefusals: true,
+        memoryOrigins: true,
       };
     },
     Effect.mapError(storeError("sync")),

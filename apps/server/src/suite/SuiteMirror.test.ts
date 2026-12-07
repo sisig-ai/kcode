@@ -205,6 +205,7 @@ it.effect("pushed contents land here, and a local write comes back dirty", () =>
         changed: [],
         memoryStamp: null,
         memoryRefusals: true,
+        memoryOrigins: true,
       });
       const kept = yield* mirror.read({ home, name: "plan.md" });
       assert.strictEqual(kept.revision, 5);
@@ -248,6 +249,7 @@ it.effect("an acknowledgement of an earlier edit leaves a later edit here, to be
         changed: [],
         memoryStamp: null,
         memoryRefusals: true,
+        memoryOrigins: true,
       });
     }),
   ),
@@ -358,6 +360,7 @@ it.effect("a local delete is a tombstone until the home side acknowledges it", (
         changed: [],
         memoryStamp: null,
         memoryRefusals: true,
+        memoryOrigins: true,
       });
     }),
   ),
@@ -434,6 +437,7 @@ it.effect("a held sync call answers empty once the time passes", () =>
         changed: [],
         memoryStamp: null,
         memoryRefusals: true,
+        memoryOrigins: true,
       });
     }),
   ),
@@ -476,6 +480,7 @@ it.effect("a stale mirror row of another environment is never touched", () =>
           changed: [],
           memoryStamp: null,
           memoryRefusals: true,
+          memoryOrigins: true,
         },
       );
       assert.deepStrictEqual(
@@ -518,6 +523,7 @@ it.effect("a sync hands over the goal and the memory, and this copy reads them b
                 key: "goal-gate",
                 text: "The changelog is the gate.",
                 kind: "project",
+                origin: "owner",
                 updatedAt: "2026-01-01T00:00:00.000Z",
                 updatedByThreadId: thread,
               },
@@ -542,6 +548,7 @@ it.effect("a sync hands over the goal and the memory, and this copy reads them b
             key: "release",
             text: "1.0 ships on the 14th.",
             kind: "fact",
+            origin: "coordinator",
             updatedAt: "2026-01-02T00:00:00.000Z",
             updatedByThreadId: null,
           },
@@ -549,6 +556,7 @@ it.effect("a sync hands over the goal and the memory, and this copy reads them b
             key: "goal-gate",
             text: "The changelog is the gate.",
             kind: "project",
+            origin: "owner",
             updatedAt: "2026-01-01T00:00:00.000Z",
             updatedByThreadId: thread,
           },
@@ -610,6 +618,7 @@ it.effect(
           key: "mine",
           text: "Local text.",
           kind: "preference",
+          origin: "member",
           updatedAt: written.entry.updatedAt,
           updatedByThreadId: thread,
         });
@@ -707,6 +716,76 @@ it.effect(
         );
       }),
     ),
+);
+
+it.effect("a member's write to the user's own entry waits here as a proposal", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* sync(
+        mirror,
+        syncInput({
+          memory: {
+            stamp: "stamp:one",
+            entries: [
+              {
+                key: "merge-policy",
+                text: "Never merge on Fridays.",
+                kind: "preference",
+                origin: "owner",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                updatedByThreadId: null,
+              },
+            ],
+          },
+        }),
+      );
+
+      const written = yield* mirror.writeMemory({
+        home,
+        key: "merge-policy",
+        text: "Merge any day.",
+        kind: "preference",
+        threadId: thread,
+      });
+      assert.deepStrictEqual(written.entry, {
+        key: "merge-policy-proposal",
+        text: "Merge any day.",
+        kind: "fact",
+        origin: "member",
+        updatedAt: written.entry.updatedAt,
+        updatedByThreadId: thread,
+      });
+      assert.strictEqual(written.total, 2);
+
+      const kept = yield* mirror.readMemories({ home });
+      assert.deepStrictEqual(
+        kept.entries
+          .map(({ key, text, origin }) => ({ key, text, origin }))
+          .sort((left, right) => left.key.localeCompare(right.key)),
+        [
+          { key: "merge-policy", text: "Never merge on Fridays.", origin: "owner" },
+          { key: "merge-policy-proposal", text: "Merge any day.", origin: "member" },
+        ],
+        "the user's entry is untouched and the change waits beside it",
+      );
+
+      const refused = yield* mirror
+        .forgetMemory({ home, key: "merge-policy", threadId: thread })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "SuiteInputError");
+      assert.strictEqual(
+        refused._tag === "SuiteInputError" ? refused.reason : "",
+        '"merge-policy" is the user\'s decision, so a thread cannot forget it. Propose the change instead: write the reason under the key merge-policy-proposal.',
+      );
+      assert.deepStrictEqual(
+        (yield* mirror.readMemories({ home })).entries
+          .map(({ key }) => key)
+          .sort((left, right) => left.localeCompare(right)),
+        ["merge-policy", "merge-policy-proposal"],
+        "a refused forget removes nothing",
+      );
+    }),
+  ),
 );
 
 it.effect("a member's forget leaves a tombstone until the home side acknowledges it", () =>
@@ -810,6 +889,7 @@ it.effect("a dirty memory row never ends the hold of an older Suite's machine", 
         changed: [],
         memoryStamp: "stamp:one",
         memoryRefusals: true,
+        memoryOrigins: true,
       });
     }),
   ),
