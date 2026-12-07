@@ -32,12 +32,20 @@ Install locally:
 `reinstall-mac-app.sh` does all of it: quits the app, mounts the DMG, replaces
 the installed copy, strips quarantine, ad-hoc signs, and relaunches.
 
+It also updates the remote Linux server to the local git HEAD by default: it
+pushes the commit to `~/.kcode-build/kcode` on the host, builds there, installs
+the runtime, and restarts `kcode.service`. This runs before the app is quit, so
+a failed remote update leaves the local app untouched.
+
 ```sh
-./reinstall-mac-app.sh          # install the DMG for the current version
-./reinstall-mac-app.sh --build  # build the DMG first, then install
+./reinstall-mac-app.sh               # update the remote server, then install the DMG
+./reinstall-mac-app.sh --build       # build the DMG first, then remote update, then install
+./reinstall-mac-app.sh --no-remote   # only the local install
+./reinstall-mac-app.sh --remote-only # only the remote update
 ```
 
-Pass `--dmg <path>` for a specific DMG, or `--no-open` to skip the relaunch.
+Pass `--dmg <path>` for a specific DMG, `--no-open` to skip the relaunch, or
+`--remote <target>` to use another SSH target (default `kixpanganiban@komurin-caribou`).
 
 Manually:
 
@@ -109,6 +117,28 @@ service writes `KCODE_LAN=false` to `~/.kcode/service.env`, so it listens on
 
 The unit appends stdout to `~/.kcode/userdata/logs/boot-service.log`.
 `journalctl --user -u kcode.service` shows only unit start and stop.
+
+## Daemon on komurin-caribou (auto-updated)
+
+`reinstall-mac-app.sh` updates this host by default, so there is no manual copy
+step. It builds on the host and restarts `kcode.service`.
+
+Use SSH user `kixpanganiban`. Tailscale SSH refuses `kix` on this host.
+
+One-time host setup:
+
+```sh
+curl -fsSL https://vite.plus | bash            # Vite+
+curl -fsSL https://sh.rustup.rs | sh -s -- --profile minimal
+sudo apt-get install patchelf                   # the archive step needs it
+mkdir -p ~/.kcode
+printf 'KCODE_LAN=true\nKCODE_PORT=3774\n' > ~/.kcode/service.env
+```
+
+Port 3774, not 3773: upstream T3 Code already uses 3773 there.
+
+`kcode pair` prints the VM's NAT address, not its Tailnet address. Use
+`komurin-caribou.tail0799a3.ts.net:3774` in the pairing URL.
 
 ## Connecting
 
