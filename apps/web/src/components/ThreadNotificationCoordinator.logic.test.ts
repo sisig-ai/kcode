@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createThreadNotificationGate,
+  isQuietSuiteFailure,
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
@@ -145,6 +146,41 @@ describe("createThreadNotificationGate", () => {
       ["thread", "completion"],
       ["thread", "completion"],
     ]);
+  });
+});
+
+describe("isQuietSuiteFailure", () => {
+  // 23:20 in Manila, inside the Suite's 22:00-07:00 window.
+  const quietNow = Date.parse("2026-01-15T15:20:00Z");
+  const suite = (quietHours: { start: string; end: string; timeZone: string } | null) => ({
+    environmentId: "suite-env",
+    coordinatorThreadId: "coordinator",
+    members: [{ environmentId: "member-env", threadId: "member" }],
+    autonomy: { quietHours },
+  });
+  const decide = (
+    suites: ReadonlyArray<ReturnType<typeof suite>>,
+    environmentId: string,
+    threadId: string,
+    now = quietNow,
+  ) => isQuietSuiteFailure({ suites, environmentId, threadId, now });
+
+  it("stays silent for the coordinator and its members inside quiet hours", () => {
+    const quiet = { start: "22:00", end: "07:00", timeZone: "Asia/Manila" };
+    const suites = [suite(quiet)];
+    expect(decide(suites, "suite-env", "coordinator")).toBe(true);
+    expect(decide(suites, "member-env", "member")).toBe(true);
+  });
+
+  it("notifies outside quiet hours, without quiet hours, and for other threads", () => {
+    const quiet = { start: "22:00", end: "07:00", timeZone: "Asia/Manila" };
+    expect(
+      decide([suite(quiet)], "suite-env", "coordinator", Date.parse("2026-01-15T02:00:00Z")),
+    ).toBe(false);
+    expect(decide([suite(null)], "suite-env", "coordinator")).toBe(false);
+    expect(decide([suite(quiet)], "member-env", "coordinator")).toBe(false);
+    expect(decide([suite(quiet)], "suite-env", "member")).toBe(false);
+    expect(decide([], "suite-env", "coordinator")).toBe(false);
   });
 });
 

@@ -24,6 +24,7 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
 import { environmentShell } from "../state/shell";
+import { suitesValueAtom } from "../state/suites";
 import { environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
@@ -40,6 +41,7 @@ import {
 } from "@kcode/client-runtime/state/thread-status";
 import {
   createThreadNotificationGate,
+  isQuietSuiteFailure,
   isSnoozedForNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
@@ -139,6 +141,17 @@ export function startThreadNotifications(
     kind: ThreadNotificationKind,
   ) => {
     const { thread, status } = state;
+    // A Suite's quiet hours keep its failures silent, while approvals and questions still arrive.
+    if (
+      status === "failed" &&
+      isQuietSuiteFailure({
+        suites: registry.get(suitesValueAtom),
+        environmentId,
+        threadId: thread.id,
+        now: Date.now(),
+      })
+    )
+      return;
     if (
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)

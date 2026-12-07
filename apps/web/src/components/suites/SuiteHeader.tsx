@@ -9,7 +9,7 @@ import {
 } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { MoreHorizontalIcon, PanelRightIcon } from "lucide-react";
+import { BotIcon, MoreHorizontalIcon, PanelRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -32,6 +32,7 @@ import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/men
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { SuiteAutonomyDialog } from "./SuiteAutonomyDialog";
 
 export function SuiteHeader({
   environmentId,
@@ -51,7 +52,31 @@ export function SuiteHeader({
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
   const canUpdate = useAtomValue(suiteCommands.updateSuite.permissionAtom(environmentId));
   const [editing, setEditing] = useState(false);
+  const [autonomyOpen, setAutonomyOpen] = useState(false);
   const archived = suite.archivedAt !== null;
+  // A Suite from an older server may not carry autonomy yet.
+  const autonomy = suite.autonomy;
+  const autonomyStatus = !autonomy.enabled
+    ? gt`Background: off`
+    : autonomy.paused
+      ? gt`Background: paused`
+      : gt`Background: on · ${{ turns: autonomy.turnsToday }} of ${{ limit: autonomy.dailyLimit }} today`;
+
+  const setAutonomyPaused = async (paused: boolean) => {
+    const result = await updateSuite({
+      environmentId,
+      input: { suiteId: suite.id, autonomy: { paused } },
+    });
+    if (result._tag === "Success") return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: paused
+        ? gt`Couldn't pause this Suite's background work.`
+        : gt`Couldn't resume this Suite's background work.`,
+      description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
+    });
+  };
 
   const setArchived = async (next: boolean) => {
     const result = await updateSuite({
@@ -103,6 +128,32 @@ export function SuiteHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
+        <span
+          className="hidden shrink-0 text-muted-foreground text-xs @min-[1024px]/suite:inline"
+          data-suite-autonomy-status
+        >
+          {autonomyStatus}
+        </span>
+        {autonomy.enabled ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            disabled={!canUpdate}
+            onClick={() => void setAutonomyPaused(!autonomy.paused)}
+          >
+            {autonomy.paused ? <T>Resume</T> : <T>Pause</T>}
+          </Button>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={!canUpdate}
+          aria-haspopup="dialog"
+          onClick={() => setAutonomyOpen(true)}
+        >
+          <BotIcon />
+          <T>Autonomy</T>
+        </Button>
         {detailsTabs}
         <Button
           variant="ghost"
@@ -140,6 +191,13 @@ export function SuiteHeader({
           environmentId={environmentId}
           suite={suite}
           onClose={() => setEditing(false)}
+        />
+      ) : null}
+      {autonomyOpen ? (
+        <SuiteAutonomyDialog
+          environmentId={environmentId}
+          suite={suite}
+          onClose={() => setAutonomyOpen(false)}
         />
       ) : null}
     </WorkspacePageHeader>

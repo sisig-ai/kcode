@@ -2,6 +2,7 @@ import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@kcode/client-runtime/state/thread-settled";
+import { isInQuietHours, type SuiteQuietHours } from "@kcode/shared/suiteQuietHours";
 
 export type ThreadNotificationKind = "input" | "completion";
 
@@ -20,6 +21,47 @@ export interface ThreadNotificationObservation {
 
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
+
+/** A Suite, as the quiet-hours check needs it. */
+export interface SuiteQuietWindow {
+  readonly environmentId: string;
+  readonly coordinatorThreadId: string;
+  readonly members: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly threadId: string;
+  }>;
+  readonly autonomy: { readonly quietHours: SuiteQuietHours | null };
+}
+
+/** Members also live on linked environments, so the environment is part of the match. */
+function suiteOfThread(
+  suites: ReadonlyArray<SuiteQuietWindow>,
+  thread: { readonly environmentId: string; readonly threadId: string },
+): SuiteQuietWindow | undefined {
+  return suites.find(
+    (suite) =>
+      (suite.environmentId === thread.environmentId &&
+        suite.coordinatorThreadId === thread.threadId) ||
+      suite.members.some(
+        (member) =>
+          member.environmentId === thread.environmentId && member.threadId === thread.threadId,
+      ),
+  );
+}
+
+/**
+ * Background work is quiet: a Suite's members and its own agent stay silent about failures inside
+ * its quiet hours. Approvals and questions are asked either way, so only failures ask this.
+ */
+export function isQuietSuiteFailure(input: {
+  readonly suites: ReadonlyArray<SuiteQuietWindow>;
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly now: number;
+}): boolean {
+  const suite = suiteOfThread(input.suites, input);
+  return suite !== undefined && isInQuietHours(suite.autonomy.quietHours, input.now);
+}
 
 /**
  * Whether completion notifications are suppressed by snooze. A completion that landed

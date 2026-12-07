@@ -22,9 +22,10 @@ import { SuiteArtifactsPanel } from "./SuiteArtifactsPanel";
 import { isClosedCommitment, SuiteCommitmentsPanel } from "./SuiteCommitmentsPanel";
 import { SuiteHeader } from "./SuiteHeader";
 import { SuiteMemoriesPanel } from "./SuiteMemoriesPanel";
+import { SuiteNeedsYouPanel } from "./SuiteNeedsYouPanel";
 import { SuiteThreadsPanel, useVisibleSuiteMembers } from "./SuiteThreadsPanel";
 
-type SuiteTab = "artifacts" | "commitments" | "memories" | "threads";
+type SuiteTab = "needs-you" | "artifacts" | "commitments" | "memories" | "threads";
 
 const SUGGESTIONS = [
   msg("Plan the work for this goal and write the plan to an Artifact"),
@@ -79,7 +80,7 @@ function SuiteContent({
   readonly suite: ScopedSuite;
 }) {
   const gt = useGT();
-  const [tab, setTab] = useState<SuiteTab>("artifacts");
+  const [tab, setTab] = useState<SuiteTab>(suite.needsYou.length > 0 ? "needs-you" : "artifacts");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const threadRef = scopeThreadRef(environmentId, suite.coordinatorThreadId);
   const shell = useQuietThreadShell(threadRef);
@@ -142,7 +143,9 @@ function SuiteContent({
             ].join(" ")}
             data-suite-details=""
           >
-            {tab === "artifacts" ? (
+            {tab === "needs-you" ? (
+              <SuiteNeedsYouPanel environmentId={environmentId} suite={suite} />
+            ) : tab === "artifacts" ? (
               <SuiteArtifactsPanel environmentId={environmentId} suite={suite} />
             ) : tab === "commitments" ? (
               <SuiteCommitmentsPanel environmentId={environmentId} suite={suite} />
@@ -158,7 +161,7 @@ function SuiteContent({
   );
 }
 
-/** The Artifacts / Commitments / Memories / Threads switch; the header keeps it off the Maestro button. */
+/** The Needs you / Artifacts / Commitments / Memories / Threads switch; the header keeps it off the Maestro button. */
 function SuiteDetailsTabs({
   suite,
   tab,
@@ -181,6 +184,7 @@ function SuiteDetailsTabs({
       onValueChange={(next) => {
         const value = next[0];
         if (
+          value === "needs-you" ||
           value === "artifacts" ||
           value === "commitments" ||
           value === "memories" ||
@@ -190,6 +194,10 @@ function SuiteDetailsTabs({
         }
       }}
     >
+      <Toggle value="needs-you">
+        <T>Needs you</T>
+        <span className="text-muted-foreground text-xs">{suite.needsYou.length}</span>
+      </Toggle>
       <Toggle value="artifacts">
         <T>Artifacts</T>
         <span className="text-muted-foreground text-xs">{suite.artifacts.length}</span>

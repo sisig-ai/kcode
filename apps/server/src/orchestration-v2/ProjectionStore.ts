@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@kcode/shared/orchestrationV2ManualContinuation";
+import { isSuiteWakeMessageId, SUITE_WAKE_MESSAGE_ID_PREFIX } from "@kcode/shared/suiteWakeMessage";
 import { truncatedCommandNotificationPrefix } from "@kcode/shared/toolActivity";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -1934,8 +1935,8 @@ export function threadShellFromProjection(
         (left, right) =>
           DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
       )[0] ?? null;
-  // KCode's own idle compactions stay out of the shell unless they fail, so thread lists,
-  // notifications and the relay keep presenting the user's last turn.
+  // KCode's own idle compactions and a Suite's background checks stay out of the shell unless
+  // they fail, so thread lists, notifications and the relay keep presenting the user's last turn.
   const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
   const latestRun =
     usageLimitRunPresentedAsLatest(
@@ -2155,11 +2156,14 @@ function isSilentRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
+  if (run.status === "failed") return false;
+  const prompt = projection.messages.find((message) => message.id === run.userMessageId);
+  if (prompt === undefined) return false;
+  // A Suite's background check is quiet work: its turn, its streaming and its completion are
+  // never the thread's own, so it can neither notify nor alert the relay.
+  if (isSuiteWakeMessageId(prompt.id)) return true;
   return (
-    run.status !== "failed" &&
-    projection.messages.some(
-      (message) => message.id === run.userMessageId && idleCompactionOf(message) !== undefined,
-    ) &&
+    idleCompactionOf(prompt) !== undefined &&
     !projection.turnItems.some(
       (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
     )
@@ -8990,12 +8994,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages prompt
           WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
-            AND ${isIdleCompactionMessage("prompt")}
-        ) AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_turn_items compaction
-          WHERE compaction.thread_id = ${run}.thread_id AND compaction.run_id = ${run}.run_id
-            AND compaction.type = 'compaction'
-            AND compaction.status = 'failed'
+            AND (
+              substr(prompt.message_id, 1, ${SUITE_WAKE_MESSAGE_ID_PREFIX.length})
+                = ${SUITE_WAKE_MESSAGE_ID_PREFIX}
+              OR (
+                ${isIdleCompactionMessage("prompt")}
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items compaction
+                  WHERE compaction.thread_id = ${run}.thread_id
+                    AND compaction.run_id = ${run}.run_id
+                    AND compaction.type = 'compaction'
+                    AND compaction.status = 'failed'
+                )
+              )
+            )
         )
       )`;
     };

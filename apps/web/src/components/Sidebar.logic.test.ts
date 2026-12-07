@@ -45,6 +45,8 @@ import {
   sortPinnedThreadsByOrderKey,
 } from "@kcode/client-runtime/state/thread-sort";
 import {
+  DEFAULT_SUITE_ATTENTION,
+  DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -908,6 +910,11 @@ describe("excludeSuiteMemberThreads", () => {
     artifacts: [],
     memoryCount: 0,
     commitments: [],
+    autonomy: DEFAULT_SUITE_AUTONOMY,
+    authority: "conservative",
+    attention: DEFAULT_SUITE_ATTENTION,
+    activity: [],
+    needsYou: [],
     environmentId: local,
   });
 
@@ -1013,6 +1020,11 @@ describe("Suite rows in search and traversal", () => {
     artifacts: [],
     memoryCount: 0,
     commitments: [],
+    autonomy: DEFAULT_SUITE_AUTONOMY,
+    authority: "conservative",
+    attention: DEFAULT_SUITE_ATTENTION,
+    activity: [],
+    needsYou: [],
     environmentId: localEnvironmentId,
   });
   const activeSuite = suite({

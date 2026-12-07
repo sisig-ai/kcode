@@ -539,6 +539,14 @@
       "types": "./src/providerAuthReturnUrl.ts",
       "import": "./src/providerAuthReturnUrl.ts"
     },
+    "./suiteQuietHours": {
+      "types": "./src/suiteQuietHours.ts",
+      "import": "./src/suiteQuietHours.ts"
+    },
+    "./suiteWakeMessage": {
+      "types": "./src/suiteWakeMessage.ts",
+      "import": "./src/suiteWakeMessage.ts"
+    },
     "./codexAuthCallback": {
       "types": "./src/codexAuthCallback.ts",
       "import": "./src/codexAuthCallback.ts"

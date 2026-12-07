@@ -16,6 +16,7 @@ import {
   replaceComposerContextReferences,
 } from "@kcode/shared/composerContextReferences";
 import { filePreviewKind } from "@kcode/shared/filePreview";
+import { isSuiteWakeMessageId } from "@kcode/shared/suiteWakeMessage";
 import { imageMimeType } from "@kcode/shared/image";
 import { videoMimeType } from "@kcode/shared/video";
 import { msg } from "gt-i18n";
@@ -109,17 +110,18 @@ export function resolveUserMessagePresentation(message: {
       scheduledTaskId: legacyTaskId === undefined ? undefined : ScheduledTaskId.make(legacyTaskId),
     };
   }
+  // A Suite's background check is the agent talking to itself, so it folds like a report.
+  const backgroundCheck =
+    message.createdBy === "agent" && message.id !== undefined && isSuiteWakeMessageId(message.id);
+  const sentByKcode =
+    message.creationSource === "server" &&
+    message.senderThreadId === undefined &&
+    message.linkedSender === undefined;
   return {
     // The agent needs words to start a turn; people sent only the attachments.
     text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
     attribution:
-      message.createdBy !== "agent"
-        ? null
-        : message.creationSource === "server" &&
-            message.senderThreadId === undefined &&
-            message.linkedSender === undefined
-          ? "kcode"
-          : "agent",
+      message.createdBy !== "agent" ? null : sentByKcode && !backgroundCheck ? "kcode" : "agent",
     scheduledTaskId: undefined,
   };
 }

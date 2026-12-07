@@ -34,7 +34,8 @@ const suitesForTestsAtom = Atom.make<ReadonlyArray<ScopedSuite> | null>(null).pi
   Atom.withLabel("web-suites-for-tests"),
 );
 
-const suitesValueAtom = Atom.make((get): ReadonlyArray<ScopedSuite> => {
+/** The Suite list as a value, for code that runs outside React, like the notification coordinator. */
+export const suitesValueAtom = Atom.make((get): ReadonlyArray<ScopedSuite> => {
   const override = get(suitesForTestsAtom);
   return override === null ? get(suitesAtom) : override;
 }).pipe(Atom.withLabel("web-suites-value"));

@@ -7775,6 +7775,199 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
+  it.effect("keeps the shell on the user's last turn through a Suite background check", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:projection-shell-suite-wake");
+      const projectId = ProjectId.make("project:projection-shell-suite-wake");
+      const rootNodeId = NodeId.make("node:projection-shell-suite-wake");
+      const userMessageId = MessageId.make("message:projection-shell-suite-wake:user");
+      const userRunId = RunId.make("run:projection-shell-suite-wake:user");
+      const wakeMessageId = MessageId.make("message:suite-wake:turn-1");
+      const wakeRunId = RunId.make("run:projection-shell-suite-wake:turn-1");
+      const message = (input: {
+        readonly id: MessageId;
+        readonly runId: RunId;
+        readonly text: string;
+        readonly createdBy: "user" | "agent";
+        readonly creationSource: "web" | "server";
+      }) => ({
+        createdBy: input.createdBy,
+        creationSource: input.creationSource,
+        id: input.id,
+        threadId,
+        runId: input.runId,
+        nodeId: null,
+        role: "user" as const,
+        text: input.text,
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const run = (input: {
+        readonly id: RunId;
+        readonly userMessageId: MessageId;
+        readonly ordinal: number;
+        readonly status: "completed" | "running" | "failed";
+      }) => ({
+        id: input.id,
+        threadId,
+        ordinal: input.ordinal,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: null,
+        userMessageId: input.userMessageId,
+        rootNodeId,
+        activeAttemptId: null,
+        status: input.status,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: input.status === "running" ? null : now,
+        checkpointId: null,
+        contextHandoffId: null,
+      });
+
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-suite-wake:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId,
+          title: "Suite coordinator",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+          },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-suite-wake:user-message"),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: message({
+          id: userMessageId,
+          runId: userRunId,
+          text: "Ship the release",
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      });
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-suite-wake:user-run"),
+        type: "run.created",
+        threadId,
+        runId: userRunId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: run({ id: userRunId, userMessageId, ordinal: 1, status: "completed" }),
+      });
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-suite-wake:wake-message"),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: message({
+          id: wakeMessageId,
+          runId: wakeRunId,
+          text: "Background check from the server.",
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      });
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-suite-wake:wake-run"),
+        type: "run.created",
+        threadId,
+        runId: wakeRunId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: run({
+          id: wakeRunId,
+          userMessageId: wakeMessageId,
+          ordinal: 2,
+          status: "running",
+        }),
+      });
+
+      const presented = Effect.gen(function* () {
+        const shell = (yield* projectionStore.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        );
+        const memoryShell = ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(threadId),
+        );
+        const awareness = (yield* projectionStore.getAgentAwarenessSnapshot(threadId)).threads[0];
+        return [shell, memoryShell]
+          .map((candidate) => ({
+            latestRunId: candidate?.latestRunId ?? null,
+            status: candidate?.status ?? null,
+            activityRunStatus: candidate?.activityRunStatus ?? null,
+            activeRunId: candidate?.activeRunId ?? null,
+          }))
+          .concat({
+            latestRunId: awareness?.latestRunId ?? null,
+            status: awareness?.status ?? null,
+            activityRunStatus: awareness?.activityRunStatus ?? null,
+            activeRunId: awareness?.activeRunId ?? null,
+          });
+      });
+      type PresentedTurn = {
+        readonly latestRunId: RunId | null;
+        readonly status: string | null;
+        readonly activityRunStatus: string | null;
+        readonly activeRunId: RunId | null;
+      };
+      const userTurn: PresentedTurn = {
+        latestRunId: userRunId,
+        status: "completed",
+        activityRunStatus: null,
+        activeRunId: null,
+      };
+      // A running background check is quiet work: it never becomes the thread's own turn.
+      assert.deepStrictEqual(yield* presented, [userTurn, userTurn, userTurn]);
+      yield* assertShellIndexCoversShells();
+
+      // A failure still reaches the user, so it surfaces in the shell like any other failed run.
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-suite-wake:wake-run-failed"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...run({ id: wakeRunId, userMessageId: wakeMessageId, ordinal: 2, status: "failed" }),
+          completedAt: now,
+        },
+      });
+      const failedTurn: PresentedTurn = { ...userTurn, latestRunId: wakeRunId, status: "failed" };
+      assert.deepStrictEqual(yield* presented, [failedTurn, failedTurn, failedTurn]);
+    }),
+  );
+
   it.effect("only exposes interruptible runs through the shell activeRunId", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

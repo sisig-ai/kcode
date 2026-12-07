@@ -1,6 +1,7 @@
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@kcode/shared/filePreview";
+import { isSuiteWakeMessageId } from "@kcode/shared/suiteWakeMessage";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
@@ -564,9 +565,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const senderTitle = maestroSender
     ? undefined
     : senderShell?.title.trim() || row.message.linkedSender?.title.trim();
-  const senderLabel = maestroSender
-    ? gt`Maestro`
-    : senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
+  const senderLabel = isSuiteWakeMessageId(row.message.id)
+    ? gt`Background check`
+    : maestroSender
+      ? gt`Maestro`
+      : senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   // Only an environment this client is connected to can open the sender's thread there.
   const linkedSenderEnvironment = useEnvironment(row.message.linkedSender?.environmentId ?? null);
   const canOpenSender =

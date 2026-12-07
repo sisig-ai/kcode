@@ -1,4 +1,10 @@
-import { EnvironmentId, SuiteId, ThreadId } from "@kcode/contracts";
+import {
+  DEFAULT_SUITE_ATTENTION,
+  DEFAULT_SUITE_AUTONOMY,
+  EnvironmentId,
+  SuiteId,
+  ThreadId,
+} from "@kcode/contracts";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
@@ -28,6 +34,7 @@ const state = vi.hoisted(() => ({
   writeSuiteMemory: vi.fn(),
   undoSuiteMemory: vi.fn(),
   updateSuiteCommitment: vi.fn(),
+  dismissSuiteNeedsYou: vi.fn(),
   chatViewProps: null as unknown,
 }));
 
@@ -52,6 +59,7 @@ vi.mock(import("../../state/suites"), async () => {
       writeSuiteMemory: command(),
       undoSuiteMemory: command(),
       updateSuiteCommitment: command(),
+      dismissSuiteNeedsYou: command(),
     } as never,
   };
 });
@@ -69,6 +77,7 @@ vi.mock(import("../../state/use-atom-command"), async () => {
     [suiteCommands.writeSuiteMemory, state.writeSuiteMemory],
     [suiteCommands.undoSuiteMemory, state.undoSuiteMemory],
     [suiteCommands.updateSuiteCommitment, state.updateSuiteCommitment],
+    [suiteCommands.dismissSuiteNeedsYou, state.dismissSuiteNeedsYou],
   ]);
   return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
 });
@@ -190,6 +199,58 @@ const COMMITMENTS = [
   },
 ];
 
+const NEEDS_YOU = [
+  {
+    id: "needs-approval",
+    kind: "approval" as const,
+    title: "Approve the beta release",
+    detail: "The Suite agent wants to publish build 4021.",
+    threadEnvironmentId: environmentId,
+    threadId: ThreadId.make("worker-thread"),
+    commitmentId: "commitment-review",
+    activityId: null,
+    since: "2026-02-02T00:00:00.000Z",
+    notifiedAt: null,
+  },
+  {
+    id: "needs-decision",
+    kind: "needs_user" as const,
+    title: "Pick the release date",
+    detail: null,
+    threadEnvironmentId: null,
+    threadId: null,
+    commitmentId: null,
+    activityId: "turn-1",
+    since: "2026-02-03T00:00:00.000Z",
+    notifiedAt: null,
+  },
+];
+
+const ACTIVITY = [
+  {
+    id: "turn-1",
+    messageId: "message:suite-wake:turn-1",
+    reasons: ["A commitment came due", "A member thread needs a decision"],
+    catchUp: false,
+    dispatchedAt: "2026-02-04T00:00:00.000Z",
+    outcome: "nothing" as const,
+    summary: "It found nothing to do.",
+    checked: ["Checked the beta channel"],
+    recordedAt: "2026-02-04T00:01:00.000Z",
+  },
+  {
+    id: "turn-2",
+    messageId: "message:suite-wake:turn-2",
+    reasons: [],
+    catchUp: true,
+    dispatchedAt: "2026-02-05T00:00:00.000Z",
+    outcome: null,
+    summary: null,
+    checked: [],
+    recordedAt: null,
+  },
+];
+
 function makeSuite(overrides: Partial<ScopedSuite> = {}): ScopedSuite {
   return {
     id: suiteId,
@@ -212,6 +273,11 @@ function makeSuite(overrides: Partial<ScopedSuite> = {}): ScopedSuite {
     artifacts: ARTIFACTS,
     memoryCount: 1,
     commitments: [],
+    autonomy: DEFAULT_SUITE_AUTONOMY,
+    authority: "conservative",
+    attention: DEFAULT_SUITE_ATTENTION,
+    activity: [],
+    needsYou: [],
     environmentId,
     ...overrides,
   };
@@ -224,6 +290,13 @@ function artifact(name: string, content: string) {
 
 function failure(error: unknown) {
   return { _tag: "Failure" as const, cause: Cause.fail(error) };
+}
+
+function buttonsMatching(container: HTMLElement, name: string | RegExp) {
+  return [...container.querySelectorAll<HTMLButtonElement>("button")].filter((button) => {
+    const label = button.textContent?.trim() ?? "";
+    return typeof name === "string" ? label === name : name.test(label);
+  });
 }
 
 function reset(
@@ -271,6 +344,7 @@ function reset(
       state: input.state,
     }),
   );
+  state.dismissSuiteNeedsYou.mockResolvedValue(AsyncResult.success({ removed: true }));
 }
 
 async function mountSuite(
@@ -470,6 +544,56 @@ it("lists commitments with the open ones first and marks one done", async () => 
     environmentId,
     input: { suiteId, commitmentId: "commitment-review", state: "done" },
   });
+});
+
+it("lists what needs you first and dismisses only what the user can close", async () => {
+  await using screen = await mountSuite({ needsYou: NEEDS_YOU });
+
+  const strip = screen.container.querySelector('[aria-label="Suite details"]')!;
+  const tabs = [...strip.querySelectorAll("button")].map((button) => button.textContent ?? "");
+  expect(tabs[0]).toContain("Needs you");
+  expect(screen.getByRole("button", { name: /Needs you/ }).element().textContent).toContain("2");
+  // A Suite with open decisions opens on them.
+  await expect.element(screen.getByText("Approve the beta release")).toBeVisible();
+  await expect.element(screen.getByText("Approval")).toBeVisible();
+  await expect.element(screen.getByText("Pick the release date")).toBeVisible();
+  // Only the approval names a thread; only the needs_user item can be dismissed.
+  expect(buttonsMatching(screen.container, "Open thread")).toHaveLength(1);
+  expect(buttonsMatching(screen.container, "Dismiss")).toHaveLength(1);
+
+  await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(state.dismissSuiteNeedsYou).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, itemId: "needs-decision" },
+  });
+});
+
+it("says nothing needs you when the Suite has no open decisions", async () => {
+  await using screen = await mountSuite();
+
+  await userEvent.click(screen.getByRole("button", { name: /Needs you/ }));
+  await expect.element(screen.getByText("Nothing needs you.")).toBeVisible();
+  await expect.element(screen.getByText("No background checks yet.")).toBeVisible();
+});
+
+it("expands a background check to its summary, reasons, and what it checked", async () => {
+  await using screen = await mountSuite({ activity: ACTIVITY });
+
+  await userEvent.click(screen.getByRole("button", { name: /Needs you/ }));
+  const checks = buttonsMatching(screen.container, /Background check/);
+  expect(checks).toHaveLength(2);
+  expect(screen.container.textContent).toContain("Nothing to do");
+  expect(screen.container.textContent).toContain("Running");
+  await expect.element(screen.getByText("Catch-up")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("A commitment came due");
+
+  await userEvent.click(checks[0]!);
+  expect(checks[0]!.getAttribute("aria-expanded")).toBe("true");
+  await expect.element(screen.getByText("It found nothing to do.")).toBeVisible();
+  await expect.element(screen.getByText("Why it woke")).toBeVisible();
+  await expect.element(screen.getByText("A commitment came due")).toBeVisible();
+  await expect.element(screen.getByText("What it checked")).toBeVisible();
+  await expect.element(screen.getByText("Checked the beta channel")).toBeVisible();
 });
 
 it("lists member threads with their source and removes one", async () => {

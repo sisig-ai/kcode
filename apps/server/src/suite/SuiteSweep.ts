@@ -7,6 +7,7 @@ import {
   type Suite,
 } from "@kcode/contracts";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
+import { SUITE_WAKE_MESSAGE_ID_PREFIX } from "@kcode/shared/suiteWakeMessage";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -244,7 +245,7 @@ const make = Effect.gen(function* () {
     readonly nowIso: string;
   }) {
     const turnId = yield* randomUuidV4;
-    const messageId = `message:suite-wake:${turnId}`;
+    const messageId = `${SUITE_WAKE_MESSAGE_ID_PREFIX}${turnId}`;
     const reasons = input.pending.map((row) => row.label);
     const modelSelection = input.suite.autonomy.backgroundModelSelection;
     const dispatched = yield* orchestrator

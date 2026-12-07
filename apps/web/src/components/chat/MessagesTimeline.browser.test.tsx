@@ -1356,6 +1356,27 @@ describe("MessagesTimeline agent messages", () => {
     expect(maestroHeader.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("folds a Suite background check into one line labelled Background check", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message(
+        "Background check: a commitment came due.\n\nNothing to do about it yet.",
+        { createdBy: "agent", creationSource: "server" },
+        "message:suite-wake:turn-1",
+      ),
+    ]);
+
+    const header = screen.button(/^Background check/);
+    expect(header.textContent).toContain("a commitment came due.");
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.text()).not.toContain("Nothing to do about it yet.");
+    expect(screen.text()).not.toContain("Sent by KCode");
+
+    await click(header);
+    expect(screen.text()).toContain("Nothing to do about it yet.");
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("reveals a find match inside a folded agent message", async () => {
     setup();
     const text = `${"Checked the next file.\n\n".repeat(16)}The migration drops the index.`;

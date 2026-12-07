@@ -1,0 +1,276 @@
+import { scopeThreadRef } from "@kcode/client-runtime/environment";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
+import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
+import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import type {
+  EnvironmentId,
+  SuiteActivity,
+  SuiteBackgroundOutcome,
+  SuiteNeedsYouItem,
+  SuiteNeedsYouKind,
+} from "@kcode/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import {
+  ChevronDownIcon,
+  ClockIcon,
+  MessageCircleQuestionIcon,
+  ShieldQuestionIcon,
+  TriangleAlertIcon,
+  UserRoundIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { useState } from "react";
+
+import { cn } from "~/lib/utils";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { suiteCommands } from "../../state/suites";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import { SuitePanelHeader } from "./SuitePanelHeader";
+
+const NEEDS_YOU_KIND_ICONS: Record<SuiteNeedsYouKind, LucideIcon> = {
+  approval: ShieldQuestionIcon,
+  question: MessageCircleQuestionIcon,
+  waiting_user: ClockIcon,
+  failed: TriangleAlertIcon,
+  needs_user: UserRoundIcon,
+};
+
+const NEEDS_YOU_KIND_LABELS: Record<SuiteNeedsYouKind, string | Msg> = {
+  approval: msg("Approval"),
+  question: msg("Question"),
+  waiting_user: msg("Waiting on you"),
+  failed: msg({ context: "needs you item kind" })`Failed`,
+  needs_user: msg({ context: "needs you item kind" })`Needs you`,
+};
+
+const NEEDS_YOU_KIND_VARIANTS: Record<
+  SuiteNeedsYouKind,
+  "outline" | "info" | "warning" | "error" | "secondary"
+> = {
+  approval: "warning",
+  question: "info",
+  waiting_user: "warning",
+  failed: "error",
+  needs_user: "secondary",
+};
+
+const BACKGROUND_OUTCOME_LABELS: Record<SuiteBackgroundOutcome | "running", string | Msg> = {
+  nothing: msg("Nothing to do"),
+  acted: msg("Acted"),
+  needs_user: msg({ context: "background check outcome" })`Needs you`,
+  running: msg("Running"),
+};
+
+export function SuiteNeedsYouPanel({
+  environmentId,
+  suite,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly suite: ScopedSuite;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <SuitePanelHeader title={<T>Needs you</T>} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {suite.needsYou.length === 0 ? (
+          <p className="px-3 py-4 text-muted-foreground text-xs">
+            <T>Nothing needs you.</T>
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border/50">
+            {suite.needsYou.map((item) => (
+              <NeedsYouRow
+                key={item.id}
+                environmentId={environmentId}
+                suiteId={suite.id}
+                item={item}
+              />
+            ))}
+          </ul>
+        )}
+        <p className="px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
+          <T>Background activity</T>
+        </p>
+        {suite.activity.length === 0 ? (
+          <p className="px-3 pb-4 text-muted-foreground text-xs">
+            <T>No background checks yet.</T>
+          </p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border/50">
+            {suite.activity.map((activity) => (
+              <ActivityRow key={activity.id} activity={activity} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NeedsYouRow({
+  environmentId,
+  suiteId,
+  item,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly suiteId: ScopedSuite["id"];
+  readonly item: SuiteNeedsYouItem;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigate = useNavigate();
+  const dismiss = useAtomCommand(suiteCommands.dismissSuiteNeedsYou, { reportFailure: false });
+  const canDismiss = useAtomValue(suiteCommands.dismissSuiteNeedsYou.permissionAtom(environmentId));
+  const [dismissing, setDismissing] = useState(false);
+  const Icon = NEEDS_YOU_KIND_ICONS[item.kind];
+  const since = formatRelativeTimeLabel(item.since, undefined, m);
+  const threadRef =
+    item.threadId === null
+      ? null
+      : scopeThreadRef(item.threadEnvironmentId ?? environmentId, item.threadId);
+
+  const openThread = () => {
+    if (threadRef === null) return;
+    if (threadRef.environmentId !== environmentId) {
+      void navigate({
+        to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+        params: {
+          viaEnvironmentId: environmentId,
+          linkedEnvironmentId: threadRef.environmentId,
+          linkedThreadId: threadRef.threadId,
+        },
+      });
+      return;
+    }
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
+  };
+
+  const dismissItem = async () => {
+    setDismissing(true);
+    const result = await dismiss({ environmentId, input: { suiteId, itemId: item.id } });
+    setDismissing(false);
+    if (result._tag === "Success") return;
+    toastManager.add({
+      type: "error",
+      title: gt`Couldn't dismiss that.`,
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+    });
+  };
+
+  return (
+    <li className="flex flex-col gap-1.5 px-3 py-2" data-suite-needs-you={item.id}>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <Icon aria-hidden className="size-3 shrink-0 stroke-2 text-muted-foreground" />
+        <span className="min-w-0 flex-1 break-words font-medium text-foreground text-xs">
+          {item.title}
+        </span>
+        <Badge size="sm" variant={NEEDS_YOU_KIND_VARIANTS[item.kind]}>
+          {m(NEEDS_YOU_KIND_LABELS[item.kind])}
+        </Badge>
+      </div>
+      {item.detail === null || item.detail.length === 0 ? null : (
+        <p className="line-clamp-2 whitespace-pre-wrap break-words text-muted-foreground text-xs">
+          {item.detail}
+        </p>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        {since.length === 0 ? null : (
+          <span className="text-muted-foreground text-xs">{gt`Since ${{ since }}`}</span>
+        )}
+        {threadRef === null ? null : (
+          <Button size="micro" variant="link" onClick={openThread}>
+            <T>Open thread</T>
+          </Button>
+        )}
+        {item.kind !== "needs_user" ? null : (
+          <Button
+            size="micro"
+            variant="outline"
+            disabled={!canDismiss || dismissing}
+            onClick={() => void dismissItem()}
+          >
+            <T>Dismiss</T>
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function ActivityRow({ activity }: { readonly activity: SuiteActivity }) {
+  const gt = useGT();
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const outcome = activity.outcome ?? "running";
+  const time = formatRelativeTimeLabel(activity.dispatchedAt, undefined, m);
+  const line = gt`Background check · ${{ outcome: m(BACKGROUND_OUTCOME_LABELS[outcome]) }} · ${{ time }}`;
+
+  return (
+    <li className="flex flex-col px-1" data-suite-activity={activity.id}>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <span className="min-w-0 flex-1 truncate text-foreground text-xs">{line}</span>
+        {activity.catchUp ? (
+          <Badge size="sm" variant="outline">
+            <T>Catch-up</T>
+          </Badge>
+        ) : null}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 text-muted-foreground transition-transform",
+            expanded && "rotate-180",
+          )}
+        />
+      </button>
+      {expanded ? (
+        <div className="flex flex-col gap-1.5 px-2 pb-2">
+          {activity.summary === null || activity.summary.length === 0 ? null : (
+            <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
+              {activity.summary}
+            </p>
+          )}
+          {activity.reasons.length === 0 ? null : (
+            <div className="flex flex-col gap-0.5">
+              <span className="font-medium text-muted-foreground text-xs">
+                <T>Why it woke</T>
+              </span>
+              <ul className="flex flex-col gap-0.5">
+                {activity.reasons.map((reason) => (
+                  <li key={reason} className="break-words text-foreground text-xs">
+                    {reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {activity.checked.length === 0 ? null : (
+            <div className="flex flex-col gap-0.5">
+              <span className="font-medium text-muted-foreground text-xs">
+                <T>What it checked</T>
+              </span>
+              <ul className="flex flex-col gap-0.5">
+                {activity.checked.map((checked) => (
+                  <li key={checked} className="break-words text-foreground text-xs">
+                    {checked}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      ) : null}
+    </li>
+  );
+}

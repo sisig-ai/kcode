@@ -4,6 +4,8 @@ import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import type { ScopedThreadRef, SuiteColor } from "@kcode/contracts";
 import {
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SUITE_ATTENTION,
+  DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -155,6 +157,11 @@ function scopedSuite(input: {
     artifacts: [],
     memoryCount: 0,
     commitments: [],
+    autonomy: DEFAULT_SUITE_AUTONOMY,
+    authority: "conservative",
+    attention: DEFAULT_SUITE_ATTENTION,
+    activity: [],
+    needsYou: [],
     environmentId: localEnvironmentId,
   };
 }
