@@ -2,6 +2,7 @@
  * Pure search across what a Suite remembers: its memories, its commitments, and its artifacts.
  * Plain word matching with no index, so an owner decision still outranks a newer status line.
  */
+import { isOwnerEntry } from "../mcp/toolkits/memoryBrief.ts";
 
 /** One memory entry as search sees it. */
 export interface RecallMemory {
@@ -114,8 +115,8 @@ const candidatesOf = (
         snippet: `[${memory.kind}] ${memory.key}: ${memory.text}`,
         ...(memory.origin === undefined ? {} : { origin: memory.origin }),
       },
-      // A decision the user made, or a stated preference, outranks a newer status line.
-      ownerRank: memory.origin === "owner" || memory.kind === "preference" ? 0 : 1,
+      // A decision the user made outranks a newer status line.
+      ownerRank: isOwnerEntry(memory) ? 0 : 1,
       score: matched,
     });
   }
