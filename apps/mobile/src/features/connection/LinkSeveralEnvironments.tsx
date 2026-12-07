@@ -26,6 +26,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
@@ -94,6 +95,7 @@ function LinkSeveralSheet(props: {
   const writable = useEnvironmentsWithScope(scoped, AuthAccessWriteScope);
   const [selected, setSelected] = useState(NO_MACHINES);
   const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [allowHttp, setAllowHttp] = useState(false);
   const [outcomes, setOutcomes] = useState(NO_OUTCOMES);
   const [linking, setLinking] = useState(NO_MACHINES);
   // Two taps can both run before a re-render; this guard is synchronous.
@@ -126,6 +128,7 @@ function LinkSeveralSheet(props: {
     const results = await runLinkBatch({
       machines: chosen,
       access,
+      ...(allowHttp ? { allowHttp: true } : {}),
       mint: mintPairingCodeOn,
       link: async (input) => {
         const result = await link({ environmentId: props.environmentId, input });
@@ -297,6 +300,15 @@ function LinkSeveralSheet(props: {
               onPress={() => setAccess(choice.access)}
             />
           ))}
+        </SettingsSection>
+        <SettingsSection>
+          <ListToggleRow
+            label={gt`Allow HTTP`}
+            description={gt`Sends the pairing code and link token unencrypted. Use only on a trusted network, such as your LAN or Tailscale.`}
+            value={allowHttp}
+            onValueChange={setAllowHttp}
+            disabled={busy}
+          />
         </SettingsSection>
         {outcomes.size > 0 && !busy ? (
           <Text

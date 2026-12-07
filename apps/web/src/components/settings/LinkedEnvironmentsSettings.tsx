@@ -284,6 +284,7 @@ export function LinkEnvironmentDialog({
   const [address, setAddress] = useState(prefill?.address ?? "");
   const [pairingCode, setPairingCode] = useState("");
   const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [allowHttp, setAllowHttp] = useState(false);
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -361,6 +362,7 @@ export function LinkEnvironmentDialog({
       setAddress(prefill?.address ?? "");
       setPairingCode("");
       setAccess("approval-required");
+      setAllowHttp(false);
       setMintFailed(new Set());
       setThroughFailed(new Set());
       setAlsoLinkBack(false);
@@ -430,7 +432,14 @@ export function LinkEnvironmentDialog({
       through !== null
         ? throughInput === null
           ? null
-          : await link({ environmentId, input: { ...throughInput, access } })
+          : await link({
+              environmentId,
+              input: {
+                ...throughInput,
+                access,
+                ...(allowHttp ? { allowHttp: true } : {}),
+              },
+            })
         : code === null
           ? null
           : await link({
@@ -450,6 +459,7 @@ export function LinkEnvironmentDialog({
                     : {}),
                 pairingCode: code,
                 access,
+                ...(allowHttp ? { allowHttp: true } : {}),
               },
             });
     // The link back is its own link, made on the other machine: it never undoes this one.
@@ -464,6 +474,7 @@ export function LinkEnvironmentDialog({
         ? await linkWithMintedCode({
             machine: linkBack.source,
             access,
+            ...(allowHttp ? { allowHttp: true } : {}),
             mint: mintPairingCodeOn,
             link: async (input) => {
               const reverse = await linkOnTarget({ environmentId: targetId, input });
@@ -617,6 +628,20 @@ export function LinkEnvironmentDialog({
               </label>
             )}
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
+              <Checkbox checked={allowHttp} disabled={busy} onCheckedChange={setAllowHttp} />
+              <span className="min-w-0 space-y-0.5">
+                <span className="block font-medium text-foreground">
+                  <T>Allow HTTP</T>
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  <T>
+                    Sends the pairing code and link token unencrypted. Use only on a trusted
+                    network, such as your LAN or Tailscale.
+                  </T>
+                </span>
+              </span>
+            </label>
             {machine === null || source === null ? null : backOffer.kind === "offered" ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox

@@ -141,3 +141,42 @@ it.effect("links a file of environments, reports each line, and fails when one d
     }),
   ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
 );
+
+it.effect("links a plain http address only when --allow-http asks for it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-environment-cli-" });
+      const { settingsPath } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+      yield* fs.makeDirectory(NodePath.dirname(settingsPath), { recursive: true });
+      yield* fs.writeFileString(settingsPath, JSON.stringify({ linkedEnvironmentsEnabled: true }));
+
+      const machine = yield* serveMachine(descriptorOf("environment-vm", "VM"));
+      // An IPv4-mapped name for this machine's loopback reaches the test
+      // server, but counts as neither this machine nor a tailnet address.
+      const lan = machine.url.replace("127.0.0.1", "[::ffff:127.0.0.1]");
+      const code = yield* machine.auth
+        .issuePairingCredential({ access: "auto", purpose: "peer-link" })
+        .pipe(Effect.map((pairing) => pairing.credential));
+      const link = (...extra: ReadonlyArray<string>) =>
+        runCli([
+          "environment",
+          "link",
+          lan,
+          "--pairing-code",
+          code,
+          "--access",
+          "auto",
+          "--base-dir",
+          baseDir,
+          ...extra,
+        ]);
+
+      const refused = yield* link().pipe(Effect.flip);
+      expect(refused.message).toContain("plain http");
+
+      yield* link("--allow-http");
+      expect((yield* machine.linkedSessions).length).toBe(1);
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
+);

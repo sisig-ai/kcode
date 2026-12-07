@@ -154,6 +154,7 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
   links: PeerLinks.PeerLinks["Service"],
   text: string,
   access: AuthMcpClientAccess,
+  allowHttp: boolean,
 ) {
   const entries = parseLinkBatch(text);
   if (entries.length === 0) {
@@ -170,20 +171,27 @@ const linkBatch = Effect.fn("environment.linkBatch")(function* (
             linked: false,
             text: `line ${entry.line}: failed: expected \`<url> <pairing-code>\``,
           })
-        : links.linkUnlessLinked({ url: entry.url, pairingCode: entry.pairingCode, access }).pipe(
-            Effect.map(({ link, alreadyLinked }) => ({
-              linked: true,
-              text: alreadyLinked
-                ? `${linkBatchEntryName(entry)}: already linked as ${link.label} (${link.environmentId}), left as it is`
-                : `${linkBatchEntryName(entry)}: linked ${link.label} (${link.environmentId}) with ${link.access} access`,
-            })),
-            Effect.catch((error) =>
-              Effect.succeed({
-                linked: false,
-                text: `${linkBatchEntryName(entry)}: ${FAILURE_KIND_LABELS[peerLinkFailureKind(error)]}: ${error.message}`,
-              }),
+        : links
+            .linkUnlessLinked({
+              url: entry.url,
+              pairingCode: entry.pairingCode,
+              access,
+              allowHttp,
+            })
+            .pipe(
+              Effect.map(({ link, alreadyLinked }) => ({
+                linked: true,
+                text: alreadyLinked
+                  ? `${linkBatchEntryName(entry)}: already linked as ${link.label} (${link.environmentId}), left as it is`
+                  : `${linkBatchEntryName(entry)}: linked ${link.label} (${link.environmentId}) with ${link.access} access`,
+              })),
+              Effect.catch((error) =>
+                Effect.succeed({
+                  linked: false,
+                  text: `${linkBatchEntryName(entry)}: ${FAILURE_KIND_LABELS[peerLinkFailureKind(error)]}: ${error.message}`,
+                }),
+              ),
             ),
-          ),
     { concurrency: LINK_BATCH_CONCURRENCY },
   );
   const failed = outcomes.filter((outcome) => !outcome.linked).length;
@@ -233,6 +241,12 @@ const environmentLinkCommand = Command.make("link", {
     ),
     Flag.withDefault("approval-required" as const),
   ),
+  allowHttp: Flag.Boolean("allow-http").pipe(
+    Flag.withDescription(
+      "Allow a plain http address. The pairing code and link token are sent unencrypted, so use it only on a trusted network such as your LAN or Tailscale.",
+    ),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription(
     "Link another KCode environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.",
@@ -250,7 +264,9 @@ const environmentLinkCommand = Command.make("link", {
           });
         }
         const text = yield* readLinkBatch(flags.from.value);
-        return yield* runWithPeerLinks(flags, (links) => linkBatch(links, text, flags.access));
+        return yield* runWithPeerLinks(flags, (links) =>
+          linkBatch(links, text, flags.access, flags.allowHttp),
+        );
       }
       if (Option.isNone(flags.url) || Option.isNone(flags.pairingCode)) {
         return yield* new EnvironmentLinkUsageError({
@@ -266,6 +282,7 @@ const environmentLinkCommand = Command.make("link", {
             alternateUrls: flags.alternateUrl,
             pairingCode,
             access: flags.access,
+            allowHttp: flags.allowHttp,
           });
           yield* Console.log(
             `Linked ${linked.label} (${linked.environmentId}) with ${linked.access} access, until ${DateTime.formatIso(linked.expiresAt)}.\n`,

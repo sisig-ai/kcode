@@ -12074,6 +12074,8 @@
   ],
   "ca4c9a2f87404e30": "Maszyny",
   "84612fadbee54841": "Połączono",
+  "7afe9df7bc284c12": "Zezwalaj na HTTP",
+  "5055af82b5595579": "Wysyła kod parowania i token połączenia bez szyfrowania. Używaj tylko w zaufanej sieci, takiej jak LAN lub Tailscale.",
   "dbc792cc6573e39b": [
     [
       "linked",

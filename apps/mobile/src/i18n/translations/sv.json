@@ -11036,6 +11036,8 @@
   ],
   "ca4c9a2f87404e30": "Datorer",
   "84612fadbee54841": "Länkad",
+  "7afe9df7bc284c12": "Tillåt HTTP",
+  "5055af82b5595579": "Skickar parningskoden och länktokenet okrypterat. Använd bara i ett betrott nätverk, till exempel ditt LAN eller Tailscale.",
   "dbc792cc6573e39b": [
     [
       "linked",

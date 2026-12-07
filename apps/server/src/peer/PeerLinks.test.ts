@@ -490,6 +490,51 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("links a plain http address when the user opts in, and reaches it again later", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      // An IPv4-mapped name for this machine's loopback reaches the test
+      // server, but counts as neither this machine nor a tailnet address.
+      const lan = b.url.replace("127.0.0.1", "[::ffff:127.0.0.1]");
+      const origin = new URL(lan).origin;
+
+      const refused = yield* a.links
+        .link({
+          url: lan,
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "auto",
+        })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("plain http");
+
+      const linked = yield* a.links.link({
+        url: lan,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+        allowHttp: true,
+      });
+      expect(linked).toMatchObject({ environmentId: box.environmentId, urls: [origin] });
+      expect(
+        (yield* a.links.list).map(({ environmentId, status }) => [environmentId, status]),
+      ).toEqual([[box.environmentId, "reachable"]]);
+      expect((yield* a.links.resolve(box.environmentId)).url).toBe(origin);
+
+      // A picked machine accepts the same opt-in.
+      const picked = yield* a.links.link({
+        url: lan,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+        expectedEnvironmentId: box.environmentId,
+        expectedLabel: box.label,
+        allowHttp: true,
+      });
+      expect(picked).toMatchObject({ environmentId: box.environmentId, urls: [origin] });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect(
   "linking a picked machine skips an address that answers as another, and never signs in there",
   () =>

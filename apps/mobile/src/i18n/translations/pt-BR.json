@@ -11104,6 +11104,8 @@
   ],
   "ca4c9a2f87404e30": "Máquinas",
   "84612fadbee54841": "Vinculada",
+  "7afe9df7bc284c12": "Permitir HTTP",
+  "5055af82b5595579": "Envia o código de pareamento e o token de vínculo sem criptografia. Use apenas em uma rede confiável, como sua LAN ou Tailscale.",
   "dbc792cc6573e39b": [
     [
       "linked",

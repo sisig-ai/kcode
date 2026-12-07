@@ -201,4 +201,28 @@ describe("LinkEnvironmentDialog", () => {
     expect(linkInput()).toMatchObject({ url: "https://other.example" });
     expect(linkInput()).not.toHaveProperty("expectedEnvironmentId");
   });
+
+  it("allows HTTP only when the user ticks Allow HTTP", async () => {
+    {
+      await using _screen = await renderDialog();
+      await userEvent.fill(
+        page.getByPlaceholder("From Sharing & access there, or kcode pair"),
+        "CODE",
+      );
+      await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+      await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+      expect(linkInput()).not.toHaveProperty("allowHttp");
+    }
+    {
+      await using _screen = await renderDialog();
+      await userEvent.click(page.getByRole("checkbox", { name: /Allow HTTP/ }));
+      await userEvent.fill(
+        page.getByPlaceholder("From Sharing & access there, or kcode pair"),
+        "CODE",
+      );
+      await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+      await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+      expect(linkInput()).toMatchObject({ allowHttp: true });
+    }
+  });
 });

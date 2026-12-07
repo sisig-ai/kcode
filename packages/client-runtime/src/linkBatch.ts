@@ -226,6 +226,7 @@ type MintPairingCode = (
 export async function linkWithMintedCode(input: {
   readonly machine: BatchMachine;
   readonly access: AuthMcpClientAccess;
+  readonly allowHttp?: boolean;
   readonly mint: MintPairingCode;
   readonly link: (input: PeerLinkCreateInput) => Promise<Result.Result<unknown, unknown>>;
 }): Promise<LinkAttemptOutcome> {
@@ -242,6 +243,7 @@ export async function linkWithMintedCode(input: {
       expectedLabel: machine.label,
       pairingCode: minted.success,
       access: input.access,
+      ...(input.allowHttp ? { allowHttp: true } : {}),
     });
     return Result.isSuccess(linked) ? { kind: "linked" } : linkFailure(linked.failure);
   } catch {
@@ -258,6 +260,7 @@ export async function linkWithMintedCode(input: {
 export async function runLinkBatch(input: {
   readonly machines: ReadonlyArray<BatchMachine>;
   readonly access: AuthMcpClientAccess;
+  readonly allowHttp?: boolean;
   readonly mint: MintPairingCode;
   readonly link: (input: PeerLinkCreateInput) => Promise<Result.Result<unknown, unknown>>;
   /**
@@ -278,14 +281,22 @@ export async function runLinkBatch(input: {
 }): Promise<ReadonlyMap<EnvironmentId, LinkBatchOutcome>> {
   const outcomes = new Map<EnvironmentId, LinkBatchOutcome>();
   const { access, mint, back } = input;
+  const allowHttp = input.allowHttp === undefined ? {} : { allowHttp: input.allowHttp };
   const linkOne = async (machine: BatchMachine): Promise<LinkBatchOutcome> => {
-    const outcome = await linkWithMintedCode({ machine, access, mint, link: input.link });
+    const outcome = await linkWithMintedCode({
+      machine,
+      access,
+      ...allowHttp,
+      mint,
+      link: input.link,
+    });
     if (outcome.kind !== "linked" || !back?.targets.has(machine.environmentId)) return outcome;
     return {
       kind: "linked",
       back: await linkWithMintedCode({
         machine: back.source,
         access,
+        ...allowHttp,
         mint,
         link: (create) => back.link(machine.environmentId, create),
       }),

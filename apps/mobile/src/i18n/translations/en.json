@@ -10934,6 +10934,8 @@
   ],
   "ca4c9a2f87404e30": "Machines",
   "84612fadbee54841": "Linked",
+  "7afe9df7bc284c12": "Allow HTTP",
+  "5055af82b5595579": "Sends the pairing code and link token unencrypted. Use only on a trusted network, such as your LAN or Tailscale.",
   "dbc792cc6573e39b": [
     [
       "linked",

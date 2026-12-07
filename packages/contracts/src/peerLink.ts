@@ -45,6 +45,8 @@ export type PeerLinkName = typeof PeerLinkName.Type;
 export const PeerLinkCreateInput = Schema.Struct({
   /** Where the peer answers: an https, Tailscale, LAN or loopback base URL. */
   url: TrimmedNonEmptyString,
+  /** Accept a plain http address off this machine and the tailnet, where its credentials travel unencrypted. */
+  allowHttp: Schema.optionalKey(Schema.Boolean),
   /** More addresses for the same peer, tried after `url`. */
   alternateUrls: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** A pairing code from the peer (`kcode pair` there, or its Connections settings). */

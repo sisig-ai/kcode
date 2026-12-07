@@ -100,6 +100,7 @@ export function LinkSeveralEnvironmentsDialog({
   const writable = useEnvironmentsWithScope(machines, AuthAccessWriteScope);
   const [selected, setSelected] = useState<ReadonlySet<EnvironmentId>>(() => new Set(preset));
   const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [allowHttp, setAllowHttp] = useState(false);
   const [outcomes, setOutcomes] = useState(NO_OUTCOMES);
   const [linking, setLinking] = useState(NO_MACHINES);
   // Enter then a click can both run before a re-render; this guard is synchronous.
@@ -146,6 +147,7 @@ export function LinkSeveralEnvironmentsDialog({
       setSelected(NO_MACHINES);
       setOutcomes(NO_OUTCOMES);
       setAccess("approval-required");
+      setAllowHttp(false);
       setAlsoLinkBack(false);
     }
   };
@@ -163,6 +165,7 @@ export function LinkSeveralEnvironmentsDialog({
     const results = await runLinkBatch({
       machines: chosen,
       access,
+      ...(allowHttp ? { allowHttp: true } : {}),
       mint: mintPairingCodeOn,
       link: async (input) => {
         const result = await link({ environmentId, input });
@@ -391,6 +394,20 @@ export function LinkSeveralEnvironmentsDialog({
               </p>
             ) : null}
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
+              <Checkbox checked={allowHttp} disabled={busy} onCheckedChange={setAllowHttp} />
+              <span className="min-w-0 space-y-0.5">
+                <span className="block font-medium text-foreground">
+                  <T>Allow HTTP</T>
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  <T>
+                    Sends the pairing code and link token unencrypted. Use only on a trusted
+                    network, such as your LAN or Tailscale.
+                  </T>
+                </span>
+              </span>
+            </label>
             {backOffered && sourceLabel !== undefined ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox

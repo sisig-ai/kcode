@@ -11171,6 +11171,8 @@
   ],
   "ca4c9a2f87404e30": "Machines",
   "84612fadbee54841": "Associée",
+  "7afe9df7bc284c12": "Autoriser HTTP",
+  "5055af82b5595579": "Envoie le code d'appairage et le jeton de liaison non chiffrés. À utiliser uniquement sur un réseau de confiance, comme votre LAN ou Tailscale.",
   "dbc792cc6573e39b": [
     [
       "linked",

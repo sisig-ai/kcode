@@ -64,6 +64,7 @@ describe("runLinkBatch", () => {
     const outcomes = await runLinkBatch({
       machines,
       access: "auto",
+      allowHttp: true,
       mint: async (environmentId) =>
         environmentId === id("e")
           ? Result.fail(new Error("no session"))
@@ -84,6 +85,7 @@ describe("runLinkBatch", () => {
       expectedLabel: "a",
       pairingCode: `code-for-${id("a")}`,
       access: "auto",
+      allowHttp: true,
     });
     // A machine with no code is never linked.
     expect(linked.length).toBe(4);
