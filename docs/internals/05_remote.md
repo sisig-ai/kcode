@@ -41,6 +41,11 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
+- **A peer may run an older build, and its `/mcp` rejects unknown tool arguments.** A new argument on
+  a tool one environment calls on another fails the whole call there ("Unknown arguments"), so send
+  it only after the peer has shown it understands it. New result fields are safe: an older caller
+  ignores them. [`SuiteRemoteSync`](../../apps/server/src/suite/SuiteRemoteSync.ts) is the pattern:
+  it asks once without the new arguments and reads the answer for a field only newer builds return.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
