@@ -145,6 +145,7 @@ import {
   NetworkAccessDescription,
   PairingClientsList,
 } from "./AuthorizedClientsSettings";
+import { McpApiTokensSettings } from "./McpApiTokensSettings";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import {
   CloudLinkRow,
@@ -1487,6 +1488,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 )}
               </ScrollArea>
             </FoldedSettingsSection>
+          ) : null}
+          {view === "access" && accessEnvironmentId !== null ? (
+            <McpApiTokensSettings environmentId={accessEnvironmentId} />
           ) : null}
           {canReadAccess &&
           connectDevices !== null &&

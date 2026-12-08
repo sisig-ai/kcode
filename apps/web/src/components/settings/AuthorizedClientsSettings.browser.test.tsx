@@ -5,11 +5,12 @@ import {
   type ManagedPolicySummary,
 } from "@kcode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { AuthorizedClientsHeaderAction } from "./AuthorizedClientsSettings";
+import { McpApiTokensSettings } from "./McpApiTokensSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
@@ -23,7 +24,18 @@ const state = vi.hoisted(() => ({
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: (() => state.primaryEnvironmentId) as never,
+  useEnvironmentHttpBaseUrl: (() => "http://127.0.0.1:4096/") as never,
 }));
+vi.mock(import("../../state/mcpApiTokens"), async () => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    mcpApiTokenEnvironment: {
+      list: () => Atom.make(AsyncResult.success({ tokens: [] })),
+      create: { permissionAtom: () => Atom.make(true) },
+      revoke: { permissionAtom: () => Atom.make(true) },
+    },
+  } as never;
+});
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useServerConfigs: (() =>
@@ -100,5 +112,40 @@ describe("AuthorizedClientsHeaderAction", () => {
     expect(state.createPairingCredential).toHaveBeenCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ label: "iPad" }) }),
     );
+  });
+
+  it("shows a new API token secret once, with the endpoint and a copyable snippet", async () => {
+    setup([]);
+    state.createPairingCredential.mockReset();
+    state.createPairingCredential.mockResolvedValue({
+      _tag: "Success",
+      value: {
+        token: {
+          id: "00000000-0000-4000-8000-000000000001",
+          label: "CI",
+          authority: "delegated",
+          prefix: "kcode_mcp_ab",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          expiresAt: null,
+          lastUsedAt: null,
+        },
+        secret: "kcode_mcp_secret_value",
+      },
+    });
+    await using screen = await render(<McpApiTokensSettings environmentId={localId} />);
+
+    await screen.getByRole("button", { name: "Create token" }).click();
+    await userEvent.type(screen.getByRole("textbox", { name: "Label" }), "CI");
+    await page.getByRole("dialog").getByRole("button", { name: "Create token" }).click();
+
+    await expect.element(page.getByText("Copy your token")).toBeVisible();
+    await expect.element(page.getByText("This secret will not be shown again.")).toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Secret" }))
+      .toHaveValue("kcode_mcp_secret_value");
+    expect(state.createPairingCredential).toHaveBeenCalledWith({
+      environmentId: localId,
+      input: { label: "CI", authority: "delegated" },
+    });
   });
 });

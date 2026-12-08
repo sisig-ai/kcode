@@ -37,6 +37,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SuiteAutonomyDialog } from "./SuiteAutonomyDialog";
 import { SuiteBackgroundCheckControl } from "./SuiteBackgroundCheckControl";
+import { SuiteSlugField } from "./SuiteSlugField";
 import { knownSuiteIcon, SuiteIconGrid, SuiteMark } from "./suiteIcons";
 
 export function SuiteHeader({
@@ -314,6 +315,7 @@ function SuiteEditDialog({
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
+          <SuiteSlugField environmentId={environmentId} suite={suite} disabled={busy} />
           <SuiteIconGrid color={suite.color} value={icon} onChange={setIcon} />
           <label className="flex flex-col gap-1.5">
             <span className="font-medium text-sm text-foreground">

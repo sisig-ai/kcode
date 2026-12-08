@@ -106,7 +106,16 @@ function SuiteRow({ suite }: { readonly suite: ScopedSuite }) {
         </span>
       }
       description={
-        suite.goal === "" ? undefined : <span className="block truncate">{suite.goal}</span>
+        suite.goal === "" && suite.slug === "" ? undefined : (
+          <span className="flex min-w-0 flex-col gap-0.5">
+            {suite.slug === "" ? null : (
+              <code className="truncate font-mono text-2xs text-muted-foreground">
+                {suite.slug}
+              </code>
+            )}
+            {suite.goal === "" ? null : <span className="block truncate">{suite.goal}</span>}
+          </span>
+        )
       }
       status={gt`${{ threads: threadCount }} · ${{ artifacts: artifactCount }}`}
       control={

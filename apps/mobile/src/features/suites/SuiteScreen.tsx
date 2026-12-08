@@ -10,10 +10,12 @@ import { EnvironmentId, SuiteId, type SuiteColor, type SuiteIcon } from "@kcode/
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { MaestroThreadSurface } from "../../maestro/MaestroThreadSurface";
@@ -21,6 +23,7 @@ import { suiteCommands, useSuite, useSuiteSnapshotReceived } from "../../state/s
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SuiteMark } from "./suiteIcons";
 import { suiteMenuItems } from "./suite-menu-items";
+import { SuiteSlugSheet } from "./SuiteSlugSheet";
 
 export function SuiteScreen({
   route,
@@ -65,6 +68,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
   const navigation = useNavigation();
   const { suite } = props;
   const [goalExpanded, setGoalExpanded] = useState(false);
+  const [slugOpen, setSlugOpen] = useState(false);
   const canUpdate = useAtomValue(suiteCommands.updateSuite.permissionAtom(suite.environmentId));
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
   const archived = suite.archivedAt !== null;
@@ -189,6 +193,30 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
             </Text>
           </Pressable>
         )}
+        {suite.slug.length === 0 ? null : (
+          <View className="flex-row items-center gap-2">
+            <Text selectable className="font-mono text-xs text-foreground-muted">
+              {suite.slug}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Copy slug`}
+              hitSlop={8}
+              onPress={() => void Clipboard.setStringAsync(suite.slug)}
+            >
+              <SymbolView name="doc.on.doc" size={13} tintColorClassName="accent-icon-muted" />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Rename slug`}
+              hitSlop={8}
+              disabled={!canUpdate}
+              onPress={() => setSlugOpen(true)}
+            >
+              <Text className="text-xs text-primary-text">{gt`Rename slug`}</Text>
+            </Pressable>
+          </View>
+        )}
         <View className="flex-row flex-wrap items-center gap-x-3">
           <Text className="text-xs text-foreground-muted">{autonomyStatus}</Text>
           {needsYouCount === 0 ? null : (
@@ -216,6 +244,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
           unreachableDetail: gt`Reconnect this environment to talk to the Suite.`,
         }}
       />
+      {slugOpen ? <SuiteSlugSheet suite={suite} onClose={() => setSlugOpen(false)} /> : null}
     </View>
   );
 }

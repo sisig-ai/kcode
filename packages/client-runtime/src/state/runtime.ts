@@ -1060,6 +1060,39 @@ export function createEnvironmentRpcQueryAtomFamily<
   });
 }
 
+/**
+ * A query for an RPC that requires a client scope, such as listing access tokens. It runs through
+ * the same permission boundary as a command, using the session atoms the scope reads.
+ */
+export function createEnvironmentRpcGuardedQueryAtomFamily<
+  R,
+  ER,
+  TTag extends EnvironmentUnaryRpcTag & ClientGuardedRpcTag,
+>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+  options: {
+    readonly label: string;
+    readonly tag: TTag;
+    readonly idleTtlMs?: number;
+    readonly staleTimeMs?: number;
+  },
+) {
+  return createEnvironmentQueryAtomFamily(runtime, {
+    label: options.label,
+    ...(options.idleTtlMs === undefined ? {} : { idleTtlMs: options.idleTtlMs }),
+    ...(options.staleTimeMs === undefined ? {} : { staleTimeMs: options.staleTimeMs }),
+    execute: Effect.fnUntraced(function* (input: EnvironmentRpcInput<TTag>) {
+      const registry = yield* AtomRegistry.AtomRegistry;
+      return yield* requestGuarded(options.tag, input).pipe(
+        Effect.provideService(RpcPermissionGuard, {
+          authorize: (environmentId, method, payload) =>
+            createCommandPermissions(runtime, method).authorize(registry, environmentId, payload),
+        }),
+      );
+    }),
+  });
+}
+
 export function createEnvironmentRpcSubscriptionAtomFamily<
   R,
   ER,

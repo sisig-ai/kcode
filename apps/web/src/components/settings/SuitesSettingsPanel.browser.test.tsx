@@ -192,6 +192,7 @@ function setup() {
     suite({
       id: SuiteId.make("suite-2"),
       title: "Old suite",
+      slug: "old-suite",
       goal: "Already done",
       coordinatorThreadId: ThreadId.make("thread-2"),
       archivedAt: "2026-01-02T00:00:00.000Z",
@@ -278,6 +279,7 @@ it("lists active before archived Suites and archives or unarchives the right one
 
   await expect.element(screen.getByText("Active suite")).toBeVisible();
   await expect.element(screen.getByText("Old suite")).toBeVisible();
+  await expect.element(screen.getByText("active-suite")).toBeVisible();
   await expect.element(screen.getByText("1 thread · 1 artifact")).toBeVisible();
   expect(
     screen
