@@ -3,16 +3,24 @@ import {
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@kcode/shared/searchRanking";
+import {
+  GLOBAL_SKILL_SLASH_NAMESPACE,
+  scoreGlobalSkillQuery,
+} from "@kcode/client-runtime/globalSkills";
 
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { scoreProviderSkill } from "../../providerSkillSearch";
 
 type SlashSearchItem = Extract<
   ComposerCommandItem,
-  { type: "slash-command" | "provider-slash-command" | "skill" }
+  { type: "slash-command" | "provider-slash-command" | "skill" | "global-skill" }
 >;
 
-/** Provider commands, `/side`, `/btw` and `/clear` work only at the message start. */
+export function globalSkillSlashInsertion(slug: string): string {
+  return `/${GLOBAL_SKILL_SLASH_NAMESPACE}${slug} `;
+}
+
+/** Provider commands, `/side`, `/btw`, `/clear` and Global Skills work only at the message start. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -31,6 +39,10 @@ export function slashCommandItemsForPromptPosition(
 }
 
 function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | null {
+  if (item.type === "global-skill") {
+    return scoreGlobalSkillQuery(item.skill, query);
+  }
+
   if (item.type === "skill") {
     if (query === "skill") {
       return 0;
@@ -78,6 +90,19 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
   return Math.min(...scores);
 }
 
+function slashCommandItemTieBreaker(item: SlashSearchItem): string {
+  switch (item.type) {
+    case "slash-command":
+      return `0\u0000${item.command}`;
+    case "provider-slash-command":
+      return `1\u0000${item.command.name}\u0000${item.provider}`;
+    case "skill":
+      return `2\u0000${item.skill.name}\u0000${item.provider}`;
+    case "global-skill":
+      return `3\u0000${item.skill.slug}`;
+  }
+}
+
 export function searchSlashCommandItems(
   items: ReadonlyArray<SlashSearchItem>,
   query: string,
@@ -101,16 +126,7 @@ export function searchSlashCommandItems(
 
     insertRankedSearchResult(
       ranked,
-      {
-        item,
-        score,
-        tieBreaker:
-          item.type === "slash-command"
-            ? `0\u0000${item.command}`
-            : item.type === "provider-slash-command"
-              ? `1\u0000${item.command.name}\u0000${item.provider}`
-              : `2\u0000${item.skill.name}\u0000${item.provider}`,
-      },
+      { item, score, tieBreaker: slashCommandItemTieBreaker(item) },
       Number.POSITIVE_INFINITY,
     );
   }

@@ -2,6 +2,7 @@ import { threadPullRequestKeyOf } from "@kcode/client-runtime/thread-pull-reques
 import * as Dialog from "../../components/ui/Dialog";
 import type {
   EnvironmentId,
+  GlobalSkill,
   ProjectId,
   ServerProvider,
   ThreadId,
@@ -19,6 +20,7 @@ import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/models"
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
 const EMPTY_ENVIRONMENTS: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
+const EMPTY_GLOBAL_SKILLS: ReadonlyArray<GlobalSkill> = [];
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 import { COMPOSER_CONTEXT_MAX_RECORDS } from "@kcode/contracts";
 import {
@@ -55,6 +57,10 @@ import {
   resolveProviderSlashCommandsForCwd,
 } from "@kcode/client-runtime/providerSkills";
 import {
+  GLOBAL_SKILL_SLASH_NAMESPACE,
+  searchGlobalSkillsForSlashMenu,
+} from "@kcode/client-runtime/globalSkills";
+import {
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "@kcode/client-runtime/composer-model-mentions";
@@ -65,6 +71,8 @@ import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import {
   useComposerPathSearch,
   useComposerPullRequestSearch,
@@ -125,6 +133,7 @@ export function buildComposerSlashCommandItems(
     /** KCode's `/clear` replaces the provider's, which would clear a session KCode still treats as live. */
     readonly offersFreshSession?: boolean;
     readonly offersSideChat?: boolean;
+    readonly globalSkills?: ReadonlyArray<GlobalSkill>;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
   resolve: MessageResolver = m,
@@ -167,6 +176,15 @@ export function buildComposerSlashCommandItems(
       command: "clear",
       label: "/clear",
       description: resolve(msg("Start a fresh session")),
+    });
+  }
+  for (const skill of searchGlobalSkillsForSlashMenu(input.globalSkills ?? [], query)) {
+    items.push({
+      id: `global-skill:${skill.slug}`,
+      type: "global-skill",
+      skill,
+      label: `/${GLOBAL_SKILL_SLASH_NAMESPACE}${skill.slug}`,
+      description: skill.description || skill.name,
     });
   }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
@@ -252,6 +270,8 @@ export function resolveComposerCommandSelection(input: {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {
     replacement = `/${item.command.name} `;
+  } else if (item.type === "global-skill") {
+    replacement = `/${GLOBAL_SKILL_SLASH_NAMESPACE}${item.skill.slug} `;
   } else if (item.type === "model") {
     replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
   }
@@ -363,6 +383,12 @@ export function useComposerCommandMenu({
     }
     return detectComposerMenuTrigger(draftMessage, selection.end);
   })();
+  const globalSkillsQuery = useEnvironmentQuery(
+    trigger?.kind === "slash-command" && environmentId
+      ? serverEnvironment.globalSkillsLive({ environmentId, input: {} })
+      : null,
+  );
+  const globalSkills = globalSkillsQuery.data?.skills ?? EMPTY_GLOBAL_SKILLS;
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,
@@ -420,6 +446,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          globalSkills,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,

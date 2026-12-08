@@ -38,6 +38,7 @@ import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
+import { serverEnvironment } from "~/state/server";
 import {
   pullRequestEnvironment,
   usePullRequestList,
@@ -151,6 +152,13 @@ export function useComposerMenuItems({
     },
     messages,
   );
+  const globalSkillsQuery = useEnvironmentQuery(
+    composerTriggerKind === "slash-command"
+      ? serverEnvironment.globalSkillsLive({ environmentId, input: {} })
+      : null,
+    messages,
+  );
+  const globalSkills = (globalSkillsQuery.data?.skills ?? []).filter((skill) => skill.enabled);
 
   const pullRequestListTargets =
     composerTriggerKind !== "pull-request" ||
@@ -330,6 +338,13 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : ""),
       }));
+      const globalSkillItems = globalSkills.map((skill) => ({
+        id: `global-skill:${skill.slug}`,
+        type: "global-skill" as const,
+        skill,
+        label: `/kcode:${skill.slug}`,
+        description: skill.description || skill.name,
+      }));
       // KCode's `/clear` replaces the provider's, which would clear a session KCode still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
@@ -337,7 +352,12 @@ export function useComposerMenuItems({
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
-        [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
+        [
+          ...builtInSlashCommandItems,
+          ...globalSkillItems,
+          ...visibleProviderSlashCommandItems,
+          ...skillItems,
+        ],
         composerTrigger.rangeStart === 0,
       );
       return searchSlashCommandItems(slashCommandItems, query);

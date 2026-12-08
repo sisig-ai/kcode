@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type GlobalSkill,
+  type ServerProvider,
+} from "@kcode/contracts";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
@@ -81,6 +87,55 @@ describe("mobile slash commands", () => {
     expect(build(true)).toEqual(["cmd:clear"]);
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
+  });
+});
+
+describe("mobile global skills", () => {
+  const environmentId = EnvironmentId.make("laptop");
+  const globalSkill = (overrides: Partial<GlobalSkill> = {}): GlobalSkill => ({
+    slug: "triage-bug",
+    name: "Triage a bug",
+    description: "Walk the bug through triage",
+    content: "1. Reproduce",
+    enabled: true,
+    revision: 1,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    createdByThreadId: null,
+    updatedByThreadId: null,
+    sourceEnvironmentId: environmentId,
+    useCount: 0,
+    lastUsedAt: null,
+    ...overrides,
+  });
+  const build = (query: string, globalSkills: ReadonlyArray<GlobalSkill> = [globalSkill()]) =>
+    buildComposerSlashCommandItems({
+      query,
+      atMessageStart: true,
+      hasThread: true,
+      selectedProviderStatus: null,
+      globalSkills,
+    });
+
+  it("lists a Global Skill by slug or initials", () => {
+    expect(build("triage-bug").map((item) => item.id)).toEqual(["global-skill:triage-bug"]);
+    expect(build("tb").map((item) => item.id)).toEqual(["global-skill:triage-bug"]);
+  });
+
+  it("hides a disabled Global Skill", () => {
+    expect(build("triage-bug", [globalSkill({ enabled: false })])).toEqual([]);
+  });
+
+  it("inserts the namespace, slug and a trailing space", () => {
+    const item = build("triage-bug")[0];
+    if (!item) throw new Error("Expected the Global Skill item");
+    expect(
+      resolveComposerCommandSelection({
+        draftMessage: "/kcode:tri",
+        trigger: { rangeStart: 0, rangeEnd: 10 },
+        item,
+      }),
+    ).toEqual({ text: "/kcode:triage-bug ", cursor: 18 });
   });
 });
 

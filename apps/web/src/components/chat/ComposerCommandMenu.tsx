@@ -7,6 +7,7 @@ import {
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type GlobalSkill,
   type ProjectEntry,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -20,6 +21,7 @@ import {
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
+  ScrollTextIcon,
   SettingsIcon,
   UserRoundIcon,
   type LucideIcon,
@@ -68,6 +70,13 @@ export type ComposerCommandItem =
       type: "skill";
       provider: ProviderDriverKind;
       skill: ServerProviderSkill;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "global-skill";
+      skill: GlobalSkill;
       label: string;
       description: string;
     }
@@ -296,6 +305,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
   const isSlashSkill =
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
+  const globalSkill = props.item.type === "global-skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
   const descriptionRef = useRef<HTMLSpanElement>(null);
@@ -365,12 +375,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           className={cn("size-4 shrink-0", pullRequestPresentation.toneClassName)}
         />
       ) : null}
+      {props.item.type === "global-skill" ? (
+        <ScrollTextIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
           {isSlashSkill ? (
             <>
               <span className="text-secondary-label">/skill:</span>
               {formatProviderSkillDisplayName(isSlashSkill)}
+            </>
+          ) : globalSkill ? (
+            <>
+              <span className="text-secondary-label">/kcode:</span>
+              {globalSkill.slug}
             </>
           ) : (
             props.item.label
@@ -396,6 +414,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             showSkillSuffix={props.triggerKind === "skill"}
           />
         ) : null}
+        {props.item.type === "global-skill" ? <GlobalSkillBadge /> : null}
       </span>
     </CommandItem>
   );
@@ -460,6 +479,16 @@ function SkillSourceBadge(props: { kind: ProviderSkillSourceKind; showSkillSuffi
     <Badge className="ms-auto" variant="secondary">
       <Icon aria-hidden="true" className="text-current" />
       {m(props.showSkillSuffix ? labels.skillLabel : labels.label)}
+    </Badge>
+  );
+}
+
+function GlobalSkillBadge() {
+  const m = useMessages();
+  return (
+    <Badge className="ms-auto" variant="secondary">
+      <ScrollTextIcon aria-hidden="true" className="text-current" />
+      {m(msg("Global Skill"))}
     </Badge>
   );
 }

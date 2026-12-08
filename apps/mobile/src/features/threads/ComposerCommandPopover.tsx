@@ -5,6 +5,7 @@ import {
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
+  GlobalSkill,
   PullRequestContextMetadata,
   ScopedThreadRef,
   ServerProviderSkill,
@@ -80,6 +81,13 @@ export type ComposerCommandItem =
     }
   | {
       readonly id: string;
+      readonly type: "global-skill";
+      readonly skill: GlobalSkill;
+      readonly label: string;
+      readonly description: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "model";
       readonly option: ModelOption;
       readonly label: string;
@@ -130,6 +138,8 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
       return "terminal";
     case "skill":
       return SKILL_SOURCE_SYMBOL_BY_KIND[resolveProviderSkillSourceKind(item.skill)];
+    case "global-skill":
+      return "square.grid.2x2";
     case "path":
     case "model":
       return null;
@@ -190,6 +200,7 @@ const CommandRow = memo(function CommandRow(props: {
   readonly isSlashSkill: boolean;
 }) {
   const iconName = itemIcon(props.item);
+  const m = useMessages();
 
   return (
     <Pressable
@@ -230,6 +241,11 @@ const CommandRow = memo(function CommandRow(props: {
             <Text className="text-foreground-muted">skill:</Text>
             {formatProviderSkillDisplayName(props.item.skill)}
           </>
+        ) : props.item.type === "global-skill" ? (
+          <>
+            <Text className="text-foreground-muted">/kcode:</Text>
+            {props.item.skill.slug}
+          </>
         ) : (
           props.item.label
         )}
@@ -237,6 +253,11 @@ const CommandRow = memo(function CommandRow(props: {
       {props.item.description ? (
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
           {props.item.description}
+        </Text>
+      ) : null}
+      {props.item.type === "global-skill" ? (
+        <Text className="shrink-0 text-3xs font-kcode-bold tracking-[0.8px] uppercase text-foreground-tertiary">
+          {m(msg("Global Skill"))}
         </Text>
       ) : null}
     </Pressable>

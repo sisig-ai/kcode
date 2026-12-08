@@ -14,7 +14,15 @@ The list updates live, so a skill an agent saves appears without a refresh. The 
 
 ## Run a skill
 
-Ask for it in plain words: "run my release notes skill for v2.3". The agent finds the skill and follows its instructions in the same thread. A turned-off skill is refused until you turn it on again.
+Type `/` in the composer. Turned-on skills appear as `/kcode:<slug>`, for example `/kcode:release-notes`. You do not have to type `kcode:`: `/release`, `/release-notes`, or the first letters `/rn` find it too. Pick it, add your input after it, and send:
+
+```
+/kcode:release-notes v2.3
+```
+
+The chat shows what you typed. The agent gets the skill's instructions, with your input in place of `$ARGUMENTS`. This works with every provider. A turned-off or unknown skill stops the turn with a short error that says why.
+
+You can also ask in plain words: "run my release notes skill for v2.3". The agent finds the skill and follows its instructions in the same thread.
 
 Agents can also save and edit skills for you ("save this as a skill called triage-bug"). Each skill keeps a usage count and the time it was last used.
 
