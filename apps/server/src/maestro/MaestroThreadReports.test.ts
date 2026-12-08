@@ -18,8 +18,10 @@ import {
   RunId,
   RuntimeRequestId,
   SUITES_PROJECT_ID,
+  SuiteId,
   ThreadId,
   TurnItemId,
+  suiteScopeId,
 } from "@kcode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
@@ -32,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -73,6 +76,14 @@ const makeLayer = () => {
     Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
       getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
     }),
+    ControlPlane.layer.pipe(
+      Layer.provide(layerDatabase),
+      Layer.provide(
+        Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+        }),
+      ),
+    ),
     ProviderReplayHarness.layerWithRegistry(
       { name: "maestro-thread-reports" },
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -86,6 +97,7 @@ const makeLayer = () => {
       suiteOfCoordinator: (threadId: ThreadId) =>
         Effect.succeed(
           Option.map(Option.fromUndefinedOr(suiteAgents.get(threadId)), (title) => ({
+            id: SuiteId.make(`suite-of-${threadId}`),
             title,
             archivedAt: null,
           })) as never,
@@ -182,6 +194,7 @@ const harness = Effect.gen(function* () {
   const reports = yield* MaestroThreadReports.MaestroThreadReports;
   const suiteAgents = yield* TestSuiteAgents;
   const outbox = yield* RemoteCoordinatorOutbox.RemoteCoordinatorOutbox;
+  const controlPlane = yield* ControlPlane.ControlPlane;
   const now = yield* DateTime.now;
   let sequence = 0;
   const next = (prefix: string) => `${prefix}:${(sequence += 1)}`;
@@ -624,6 +637,7 @@ const harness = Effect.gen(function* () {
     projections,
     reports,
     outbox,
+    controlPlane,
     createThread,
     createSuiteAgent,
     archive,
@@ -1372,5 +1386,70 @@ it.effect("queues a message for a linked Suite agent there, once it polls", () =
     assert.include(page.reports[0]!.text, "Message from thread [Fix the login bug]");
     assert.include(page.reports[0]!.text, "Half done");
     assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+/** The lease scope of the Suite the test layer's mock stores for a Suite agent chat. */
+const suiteScopeOf = (coordinatorThreadId: ThreadId) =>
+  suiteScopeId(`suite-of-${coordinatorThreadId}`);
+
+it.effect("queues a member thread's report here while another machine owns its Suite", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    yield* t.createSuiteAgent(suiteChat, suiteTitle);
+    yield* t.createThread(worker);
+    // The Suite moved to another machine, so this one may not write anything for it.
+    yield* t.controlPlane.installStandby({
+      scopeId: suiteScopeOf(suiteChat),
+      epoch: 2,
+      ownerEnvironmentId: environmentA,
+    });
+    const run = yield* t.startTurn(worker, suiteChat);
+    const answered = yield* t.answer(run, "The release is out.");
+    yield* t.endTurn(run);
+
+    // This machine's chat is not the owner's, so the report waits in its own outbox for the owner.
+    assert.equal((yield* t.reportsIn(suiteChat)).length, 0);
+    assert.equal((yield* t.reportsIn(maestroChat)).length, 0);
+    const page = yield* t.outbox.waitAfter(EnvironmentId.make("environment"), 0, 0);
+    assert.equal(page.reports.length, 1);
+    assert.equal(page.reports[0]!.coordinatorThreadId, suiteChat);
+    assert.equal(page.reports[0]!.coordinatorRole, "suite");
+    assert.equal(page.reports[0]!.kind, "report");
+    assert.include(page.reports[0]!.text, "The release is out.");
+
+    // The member thread still shows the report row it recorded.
+    const rows = yield* t.suiteRows(worker);
+    assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
+      message: "finished.\n\nThe release is out.",
+      suite: suiteTitle,
+      runId: run.id,
+      sourceMessageId: answered,
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("delivers a report here for a Suite agent that moved to this machine", () =>
+  Effect.gen(function* () {
+    const t = yield* harness;
+    // The Suite agent chat that started the turn now lives here, and this machine owns the Suite.
+    yield* t.createSuiteAgent(suiteOnA, suiteTitle);
+    yield* t.createThread(worker);
+    const run = yield* t.startLinkedTurn(worker, linkedSuiteSender);
+    const answered = yield* t.answer(run, "The release is out.");
+    yield* t.endTurn(run);
+
+    const sent = yield* t.reportsIn(suiteOnA);
+    assert.equal(sent.length, 1);
+    assert.include(sent[0]!.text, "The release is out.");
+    // Nothing is queued for the machine the turn was started from.
+    assert.equal((yield* t.outbox.waitAfter(environmentA, 0, 0)).reports.length, 0);
+    const rows = yield* t.suiteRows(worker);
+    assert.deepEqual(rows[0]!.type === "dynamic_tool" && rows[0]!.input, {
+      message: "finished.\n\nThe release is out.",
+      suite: suiteTitle,
+      runId: run.id,
+      sourceMessageId: answered,
+    });
   }).pipe(Effect.provide(makeLayer())),
 );

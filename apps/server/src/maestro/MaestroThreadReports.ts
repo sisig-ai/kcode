@@ -14,9 +14,11 @@ import {
   type OrchestrationV2ThreadShell,
   type RunId,
   SUITES_PROJECT_ID,
+  type Suite,
   type ThreadId,
   idleCompactionOf,
   isCoordinatorProjectId,
+  suiteScopeId,
 } from "@kcode/contracts";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
@@ -35,6 +37,7 @@ import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -164,6 +167,7 @@ const make = Effect.gen(function* () {
   const suites = yield* SuiteService.SuiteService;
   const maestro = yield* MaestroService.MaestroService;
   const outbox = yield* RemoteCoordinatorOutbox;
+  const controlPlane = yield* ControlPlane.ControlPlane;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
     .getEnvironmentId;
 
@@ -257,6 +261,35 @@ const make = Effect.gen(function* () {
       onSome: (found) =>
         ({ thread: sender, kind: "suite", suiteTitle: found.title }) satisfies CoordinatorOwner,
     });
+  });
+
+  /** The Suite a coordinator chat belongs to here, if this machine still stores it. */
+  const suiteOfChat = Effect.fnUntraced(function* (coordinatorThreadId: ThreadId) {
+    return yield* suites
+      .suiteOfCoordinator(coordinatorThreadId)
+      .pipe(Effect.orElseSucceed(() => Option.none<Suite>()));
+  });
+
+  /** Whether this machine may write the Suite's state; a Suite that moved away is read-only here. */
+  const suiteWritableHere = Effect.fnUntraced(function* (coordinatorThreadId: ThreadId) {
+    const suite = yield* suiteOfChat(coordinatorThreadId);
+    return Option.isSome(suite) && (yield* controlPlane.isOwnedHere(suiteScopeId(suite.value.id)));
+  });
+
+  /** A Suite agent chat whose Suite moved here, so turns its old machine started report to it again. */
+  const movedSuiteChat = Effect.fnUntraced(function* (
+    owner: Extract<Owner, { readonly kind: "remote" }>,
+  ) {
+    if (!(yield* suiteWritableHere(owner.coordinatorThreadId))) return null;
+    const suite = yield* suiteOfChat(owner.coordinatorThreadId);
+    if (Option.isNone(suite)) return null;
+    const thread = yield* projections.getThreadShell(owner.coordinatorThreadId);
+    if (thread === null) return null;
+    return {
+      thread,
+      kind: "suite",
+      suiteTitle: suite.value.title,
+    } satisfies CoordinatorOwner;
   });
 
   const ownerStartOf = Effect.fnUntraced(function* (
@@ -408,8 +441,13 @@ const make = Effect.gen(function* () {
     /** Which run and message the report speaks for, kept on the member thread's report row. */
     readonly identity?: { readonly runId: RunId; readonly sourceMessageId?: MessageId };
   }) {
-    const owner = yield* ownerOf(input.thread, input.run);
-    if (owner === null) return;
+    const found = yield* ownerOf(input.thread, input.run);
+    if (found === null) return;
+    // A Suite that moved here owns the turns its old machine started, so their reports come home.
+    const owner: Owner =
+      found.kind === "remote" && found.role === "suite"
+        ? ((yield* movedSuiteChat(found)) ?? found)
+        : found;
     const message = [
       input.status,
       ...(input.body === null || input.body.trim() === ""
@@ -425,6 +463,29 @@ const make = Effect.gen(function* () {
         originEnvironmentId: owner.environmentId,
         coordinatorThreadId: owner.coordinatorThreadId,
         coordinatorRole: owner.role,
+        threadId: input.thread.id,
+        threadTitle: input.thread.title,
+        kind: "report",
+        text,
+        dedupeKey: key,
+      });
+      yield* recordReport(
+        input.thread.id,
+        input.run.id,
+        input.signal,
+        message,
+        owner,
+        input.identity,
+      );
+      return;
+    }
+    // A Suite that moved away is read-only here, and this thread keeps addressing the machine that
+    // ran its turn, so the report waits in the local outbox for whoever owns the Suite now.
+    if (owner.kind === "suite" && !(yield* suiteWritableHere(owner.thread.id))) {
+      yield* outbox.enqueue({
+        originEnvironmentId: environmentId,
+        coordinatorThreadId: owner.thread.id,
+        coordinatorRole: "suite",
         threadId: input.thread.id,
         threadTitle: input.thread.title,
         kind: "report",
@@ -667,10 +728,14 @@ const make = Effect.gen(function* () {
     function* (threadId, message) {
       const thread = yield* projections.getThreadShell(threadId);
       const run = thread === null ? undefined : yield* currentRunOf(threadId);
-      const owner = thread === null || run === undefined ? null : yield* ownerOf(thread, run);
-      if (thread === null || owner === null) {
+      const found = thread === null || run === undefined ? null : yield* ownerOf(thread, run);
+      if (thread === null || found === null) {
         return { status: "not_owned" } satisfies MaestroSendOutcome;
       }
+      const owner: Owner =
+        found.kind === "remote" && found.role === "suite"
+          ? ((yield* movedSuiteChat(found)) ?? found)
+          : found;
       const link = formatThreadLink({ environmentId, threadId }, thread.title);
       const text = `Message from thread ${link}: ${message}`;
       if (owner.kind === "remote") {
@@ -684,6 +749,20 @@ const make = Effect.gen(function* () {
           originEnvironmentId: owner.environmentId,
           coordinatorThreadId: owner.coordinatorThreadId,
           coordinatorRole: owner.role,
+          threadId,
+          threadTitle: thread.title,
+          kind: "message",
+          text,
+          dedupeKey: `${threadId}:message:${yield* randomUuidV4}`,
+        });
+        return { status: "sent" } satisfies MaestroSendOutcome;
+      }
+      // The Suite moved away, so the message waits in this machine's outbox for its new owner.
+      if (owner.kind === "suite" && !(yield* suiteWritableHere(owner.thread.id))) {
+        yield* outbox.enqueue({
+          originEnvironmentId: environmentId,
+          coordinatorThreadId: owner.thread.id,
+          coordinatorRole: "suite",
           threadId,
           threadTitle: thread.title,
           kind: "message",
