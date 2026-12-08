@@ -50,6 +50,34 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
+## Suite ownership lease
+
+A Suite's shared state has exactly one writer: the machine holding its lease
+([`ControlPlane.ts`](../../apps/server/src/controlPlane/ControlPlane.ts)). Artifact and memory
+writes, background turns, schedules and member reports are fenced by it, so a second write path is a
+bug even when it looks idempotent.
+
+- **Epochs order by `(epoch, owner id)`, never by clocks.** Two machines that disagree compare the
+  same pair, so neither needs the other's clock and reordered claims cannot make an old owner win.
+  Keep the epoch trail instead of overwriting it; it is what tells a machine whose Suite it lost.
+- **No automatic failover.** A silent machine keeps its Suite, because the only alternative to one
+  lease is two writers. A Suite changes hands by a person's move or a person's force unlock.
+- **The commit on the source is the only commit point**
+  ([`ControlPlaneSource.ts`](../../apps/server/src/controlPlane/ControlPlaneSource.ts)). Drain,
+  seal, export and import are undoable there, so a failure before commit leaves the Suite with the
+  source and writable. After commit the target retries to completion and never aborts, and a restart
+  resumes only a transfer that already reached `committing`
+  ([`ControlPlaneMove.ts`](../../apps/server/src/controlPlane/ControlPlaneMove.ts)).
+- **Standby copies reuse the thread handoff state.** A machine that lost a Suite marks its chat
+  `departed`, which already refuses runs and renders read-only, so no second read-only flag exists
+  for clients to learn.
+- **Reports arrive under every address a Suite has had.** A member's machine queues its report under
+  the address of the Suite it knows, which may have moved since, so the owner reads the whole epoch
+  trail rather than only its own address.
+- **Break-glass is human-only.** No agent can reach it and a person types the Suite's title. It takes
+  an epoch above every recorded claim and announces it; a machine that still claims ownership steps
+  down on hearing it, dropping what it wrote unannounced.
+
 ## Hosted web is a client
 
 The hosted web app stores its connection catalog in the browser and connects directly to each

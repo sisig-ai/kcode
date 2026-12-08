@@ -43,8 +43,10 @@ Shared vocabulary across KCode. Architecture and lifecycle constraints belong in
 
 ## Suites
 
-| Term        | Meaning                                                                                                               |
-| ----------- | --------------------------------------------------------------------------------------------------------------------- |
-| Suite       | A goal plus one coordinator chat, its member threads, per-Suite memory, and shared Artifacts. Suites never nest.      |
-| Suite agent | The coordinator chat of one Suite: an ordinary thread in the reserved `suites` project.                               |
-| Artifact    | A named markdown document a Suite and its members share, saved with a revision so a stale write is refused, not lost. |
+| Term         | Meaning                                                                                                               |
+| ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Suite        | A goal plus one coordinator chat, its member threads, per-Suite memory, and shared Artifacts. Suites never nest.      |
+| Suite agent  | The coordinator chat of one Suite: an ordinary thread in the reserved `suites` project.                               |
+| Artifact     | A named markdown document a Suite and its members share, saved with a revision so a stale write is refused, not lost. |
+| Lease/owner  | The one machine allowed to write a Suite, as an epoch and owner id that rise together on every move.                  |
+| Standby copy | A machine's read-only copy of a Suite it does not own, refreshed only by a move.                                      |

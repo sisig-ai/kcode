@@ -2,7 +2,7 @@
 
 A Suite is a goal with an agent that keeps pushing it: one coordinator chat (the **Suite agent**), the threads it starts or takes in, a memory of its own, and shared **Artifacts** (markdown documents). Use one when work runs across several threads and days and you want one place that holds the plan and the state.
 
-Suites belong to one environment. They are available on web and desktop.
+Suites belong to one linked machine at a time; [move one to another machine](./suite-transplant.md) when the work should live there. They are available on web and desktop.
 
 ## Create a Suite
 
