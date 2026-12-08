@@ -1,4 +1,5 @@
 import { projectComposerContextForProvider } from "@kcode/shared/composerContextReferences";
+import { parseGlobalSkillCommand } from "@kcode/shared/globalSkillCommand";
 import {
   MessageId,
   type ModelSelection,
@@ -447,6 +448,17 @@ export const layer: Layer.Layer<
               operation: "steer",
               providerTurnId: input.providerTurnId,
               cause: "The persisted steering message or target run is missing.",
+            });
+          }
+          // A `/kcode:<slug>` message expands only when a turn starts, so steering it would hand
+          // the provider an unknown slash command. Declining runs it as its own queued turn.
+          if (parseGlobalSkillCommand(message.text) !== null) {
+            return yield* new ProviderTurnControlError({
+              threadId: input.threadId,
+              operation: "steer",
+              providerTurnId: input.providerTurnId,
+              steerDeclined: true,
+              cause: "A Global Skill command runs as its own turn.",
             });
           }
           const appContext = yield* McpAppModelContext.forProvider(

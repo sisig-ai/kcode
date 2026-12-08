@@ -196,6 +196,8 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
     Layer.mergeAll(
       layerContextHandoffServiceProvided,
       layerEventSink,
+      // The same instance Settings and the MCP tools use, so a use is one count.
+      GlobalSkillService.layer,
       IdAllocator.layer,
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,

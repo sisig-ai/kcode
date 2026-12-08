@@ -3,6 +3,7 @@ import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@kcode/shared/model";
 import { projectComposerContextForProvider } from "@kcode/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@kcode/shared/assistantCitations";
+import { globalSkillProviderText, parseGlobalSkillCommand } from "@kcode/shared/globalSkillCommand";
 import {
   CommandId,
   isCoordinatorProjectId,
@@ -10,6 +11,7 @@ import {
   latestProviderTurnForAttempt,
   withMessageSenderNote,
   type CheckpointId,
+  GlobalSkillError,
   type MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
@@ -46,6 +48,7 @@ import {
 } from "./Adapters/ClaudeAdapterV2.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -129,6 +132,11 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "cancelled",
   "rolled_back",
 ]);
+
+const globalSkillRefusalMessage = (slug: string, error: GlobalSkillError): string =>
+  error.code === "not_found"
+    ? `No Global Skill named "${slug}". Check the slug in Settings → Customization.`
+    : error.message;
 
 function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
@@ -419,6 +427,7 @@ export const layer: Layer.Layer<
   never,
   | EventSink.EventSinkV2
   | ContextHandoffService.ContextHandoffServiceV2
+  | GlobalSkillService.GlobalSkillService
   | IdAllocator.IdAllocatorV2
   | FileSystem.FileSystem
   | Path.Path
@@ -440,6 +449,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
+    const globalSkills = yield* GlobalSkillService.GlobalSkillService;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -842,7 +852,7 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const rawProviderMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -874,6 +884,61 @@ export const layer: Layer.Layer<
           });
         },
       );
+      // A `/kcode:<slug>` message reaches the provider as the skill's instructions, while the
+      // stored message keeps the text the user typed. Only this run's first attempt counts the use,
+      // and a manual continuation redelivers a message an earlier run already counted.
+      const countsSkillUse = unsentResumeMessage === undefined && attempt.reason === "initial";
+      const skillCommand = parseGlobalSkillCommand(rawProviderMessage.text);
+      const skillResult =
+        skillCommand === null
+          ? undefined
+          : yield* Effect.result(globalSkills.get(skillCommand.slug));
+      const refuseGlobalSkill = Effect.fn("ProviderTurnStartService.refuseGlobalSkill")(function* (
+        slug: string,
+        error: GlobalSkillError,
+      ) {
+        yield* settleRunBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "global-skill-refused",
+          status: "failed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "error",
+            title: "Global Skill not run",
+            failure: makeProviderFailure({
+              class: "validation_error",
+              message: globalSkillRefusalMessage(slug, error),
+            }),
+          },
+        });
+      });
+      if (skillCommand !== null && skillResult?._tag === "Failure") {
+        yield* refuseGlobalSkill(skillCommand.slug, skillResult.failure);
+        return;
+      }
+      const skill = skillResult?._tag === "Success" ? skillResult.success : undefined;
+      if (skillCommand !== null && skill !== undefined && !skill.enabled) {
+        yield* refuseGlobalSkill(
+          skillCommand.slug,
+          new GlobalSkillError({
+            code: "disabled",
+            message: `Global Skill "${skillCommand.slug}" is disabled. Enable it in Settings → Customization first.`,
+          }),
+        );
+        return;
+      }
+      const providerMessage =
+        skill === undefined || skillCommand === null
+          ? rawProviderMessage
+          : {
+              ...rawProviderMessage,
+              text: globalSkillProviderText(skill, skillCommand.args),
+            };
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -1384,6 +1449,14 @@ export const layer: Layer.Layer<
         // The restarted start captures the same baseline; never let the two write at once.
         yield* baseline;
         return CUT_TURN_SETTLED;
+      }
+      if (countsSkillUse && skill !== undefined && skillCommand !== null) {
+        // Read above without counting, so a start that settles a cut turn first counts once.
+        const recorded = yield* Effect.result(globalSkills.recordUse(skillCommand.slug));
+        if (recorded._tag === "Failure") {
+          yield* refuseGlobalSkill(skillCommand.slug, recorded.failure);
+          return;
+        }
       }
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
         load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterV2Error>,
@@ -2355,12 +2428,13 @@ export const layer: Layer.Layer<
           : yield* suiteUserFollowUp({
               projectId: projection.thread.projectId,
               threadId: projection.thread.id,
-              messageId: providerMessage.id,
-              text: providerMessage.text,
+              messageId: rawProviderMessage.id,
+              // The user's own words, not a skill's expanded instructions.
+              text: rawProviderMessage.text,
               fromUser:
-                providerMessage.createdBy === "user" &&
-                providerMessage.senderThreadId === undefined &&
-                providerMessage.linkedSender === undefined,
+                rawProviderMessage.createdBy === "user" &&
+                rawProviderMessage.senderThreadId === undefined &&
+                rawProviderMessage.linkedSender === undefined,
             }).pipe(
               // A follow-up that cannot be recorded only costs the record, never the turn.
               Effect.catchCause((cause) =>

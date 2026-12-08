@@ -1,4 +1,5 @@
 import { type GlobalSkillError, OrchestratorMcpFailure } from "@kcode/contracts";
+import { expandSkillInstructions } from "@kcode/shared/globalSkillCommand";
 import * as Effect from "effect/Effect";
 
 import * as GlobalSkillService from "../../../globalSkills/GlobalSkillService.ts";
@@ -14,15 +15,6 @@ const failureOf = (error: GlobalSkillError) =>
     code: error.code === "store" ? "orchestration_error" : "invalid_request",
     message: error.message,
   });
-
-/** Fills `input` into every `$ARGUMENTS`; without a placeholder the input comes back separately. */
-export const expandSkill = (
-  content: string,
-  input: string | undefined,
-): { readonly instructions: string; readonly input: string | undefined } =>
-  content.includes("$ARGUMENTS")
-    ? { instructions: content.split("$ARGUMENTS").join(input ?? ""), input: undefined }
-    : { instructions: content, input };
 
 const callingThreadId = Effect.map(
   McpInvocationContext.McpInvocationContext,
@@ -107,7 +99,7 @@ export const layer = McpToolAccess.toLayer(GlobalSkillsToolkit, {
     Effect.gen(function* () {
       const skills = yield* GlobalSkillService.GlobalSkillService;
       const skill = yield* skills.recordUse(slug).pipe(Effect.mapError(failureOf));
-      const expanded = expandSkill(skill.content, input);
+      const expanded = expandSkillInstructions(skill.content, input);
       return {
         slug: skill.slug,
         name: skill.name,

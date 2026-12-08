@@ -36,6 +36,7 @@ import * as ContextHandoffService from "../ContextHandoffService.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
+import * as GlobalSkillService from "../../globalSkills/GlobalSkillService.ts";
 import * as ThreadViewers from "../ThreadViewers.ts";
 import * as EventStore from "../EventStore.ts";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
@@ -476,6 +477,8 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerContextHandoffServiceProvided,
         layerEventSinkProvided,
+        // Replays carry no `/kcode:` command; a real skill store would only add I/O.
+        Layer.mock(GlobalSkillService.GlobalSkillService)({}),
         IdAllocator.layer,
         layerStores,
         layerProviderSessionManagerProvided,

@@ -20,7 +20,6 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
-import { expandSkill } from "./handlers.ts";
 import * as GlobalSkillsHandlers from "./handlers.ts";
 import { GlobalSkillsToolkit } from "./tools.ts";
 
@@ -282,15 +281,3 @@ it.effect("a linked client can create a skill, with no thread to record", () =>
     });
   }).pipe(Effect.scoped),
 );
-
-it("expandSkill fills every $ARGUMENTS, or returns the input separately", () => {
-  expect(expandSkill("Run $ARGUMENTS now and $ARGUMENTS again", "npm test")).toEqual({
-    instructions: "Run npm test now and npm test again",
-    input: undefined,
-  });
-  expect(expandSkill("Say hi.", "Kix")).toEqual({ instructions: "Say hi.", input: "Kix" });
-  expect(expandSkill("Run $ARGUMENTS", undefined)).toEqual({
-    instructions: "Run ",
-    input: undefined,
-  });
-});

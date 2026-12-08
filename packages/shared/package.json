@@ -635,6 +635,10 @@
       "types": "./src/inlineSkills.ts",
       "import": "./src/inlineSkills.ts"
     },
+    "./globalSkillCommand": {
+      "types": "./src/globalSkillCommand.ts",
+      "import": "./src/globalSkillCommand.ts"
+    },
     "./mcpApp": {
       "types": "./src/mcpApp.ts",
       "import": "./src/mcpApp.ts"

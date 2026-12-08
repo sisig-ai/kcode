@@ -9,6 +9,7 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   type ModelSelection,
@@ -34,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -119,12 +121,20 @@ const layerTestProviderInstanceRegistry = Layer.merge(
   }),
 );
 
+const layerServerEnvironmentIdentityTest = Layer.succeed(
+  ServerEnvironment.ServerEnvironmentIdentity,
+  ServerEnvironment.ServerEnvironmentIdentity.of({
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:delegated-completion-test")),
+  }),
+);
+
 const layerTest = Layer.mergeAll(
   RuntimeLayer.layer,
   RuntimeLayer.layerEventSink,
   ThreadCommandExecutor.layer,
   EffectOutbox.layer,
 ).pipe(
+  Layer.provide(layerServerEnvironmentIdentityTest),
   Layer.provideMerge(Layer.merge(RuntimeLayer.layerProjectService, WorktreeSetupTracker.layer)),
   Layer.provide(
     Layer.mock(WorkspacePaths.WorkspacePaths)({

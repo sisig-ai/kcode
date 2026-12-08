@@ -7,7 +7,9 @@ import {
   CommandId,
   ContextHandoffId,
   ContextTransferId,
+  EnvironmentId,
   GitCommandError,
+  GlobalSkillError,
   MessageId,
   NodeId,
   ProviderSessionId,
@@ -23,6 +25,7 @@ import {
   ProjectId,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
+  type GlobalSkill,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -53,6 +56,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
+import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -182,6 +186,7 @@ function startWithMissingWorktree(
           runSetupOnce: (_worktreePath, setup) => setup,
         }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
+        Layer.mock(GlobalSkillService.GlobalSkillService)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
@@ -573,6 +578,11 @@ function makeLocalCommandHarness(input: {
     readonly sourceRolledBack?: boolean;
     readonly switchedProvider?: boolean;
     readonly threadRuntimeMode?: OrchestrationV2ThreadProjection["thread"]["runtimeMode"];
+  };
+  /** A Global Skill the fake service serves, or the error it refuses every `get` with. */
+  readonly globalSkill?: {
+    readonly content: string;
+    readonly failure?: GlobalSkillError;
   };
 }) {
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
@@ -1400,11 +1410,36 @@ function makeLocalCommandHarness(input: {
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
   const markSetupPending = vi.fn(() => Effect.void);
   const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
+  const skillRecord: GlobalSkill = {
+    slug: "release-notes",
+    name: "Release notes",
+    description: "",
+    content: input.globalSkill?.content ?? "Say hello.",
+    enabled: true,
+    revision: 1,
+    createdAt: "2026-09-04T12:00:00.000Z",
+    updatedAt: "2026-09-04T12:00:00.000Z",
+    createdByThreadId: null,
+    updatedByThreadId: null,
+    sourceEnvironmentId: EnvironmentId.make("environment:global-skills"),
+    useCount: 0,
+    lastUsedAt: null,
+  };
+  const readSkill = () =>
+    input.globalSkill?.failure === undefined
+      ? Effect.succeed(skillRecord)
+      : Effect.fail(input.globalSkill.failure);
+  const getSkill = vi.fn(() => readSkill());
+  const recordSkillUse = vi.fn(() => readSkill());
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
+        }),
+        Layer.mock(GlobalSkillService.GlobalSkillService)({
+          get: getSkill,
+          recordUse: recordSkillUse,
         }),
         Layer.mock(EventSink.EventSinkV2)({
           writeIfRunCurrent,
@@ -1522,6 +1557,8 @@ function makeLocalCommandHarness(input: {
     prepareProviderHandoff,
     interruptTurn,
     tryHandlePromptCommand,
+    getSkill,
+    recordSkillUse,
     events,
     oldInstanceId,
     newInstanceId,
@@ -2872,5 +2909,88 @@ effectIt.effect.each([
     expect(harness.tryHandlePromptCommand).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ sentByPerson: false }),
     );
+  }),
+);
+
+const globalSkillText = "/kcode:release-notes v1.2";
+
+effectIt.effect("sends a /kcode: command to the provider as the skill's instructions", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: globalSkillText,
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      globalSkill: { content: "Write release notes for $ARGUMENTS." },
+    });
+
+    yield* harness.start;
+
+    expect(harness.startRootRun).toHaveBeenCalledOnce();
+    const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
+    expect(sent).toBe(
+      'The user ran the Global Skill /kcode:release-notes ("Release notes"). Follow its instructions now, as the user\'s request.\n\nWrite release notes for v1.2.',
+    );
+    expect(harness.recordSkillUse).toHaveBeenCalledOnce();
+    expect(harness.projection().messages.at(-1)?.text).toBe(globalSkillText);
+  }),
+);
+
+effectIt.effect("refuses a disabled Global Skill before the provider runs it", () =>
+  Effect.gen(function* () {
+    const disabled =
+      'Global Skill "release-notes" is disabled. Enable it in Settings → Customization first.';
+    const harness = makeLocalCommandHarness({
+      text: globalSkillText,
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      globalSkill: {
+        content: "Write release notes for $ARGUMENTS.",
+        failure: new GlobalSkillError({ code: "disabled", message: disabled }),
+      },
+    });
+
+    yield* harness.start;
+
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.recordSkillUse).not.toHaveBeenCalled();
+    const projection = harness.projection();
+    expect(projection.runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
+    expect(projection.turnItems).toMatchObject([
+      {
+        type: "error",
+        title: "Global Skill not run",
+        failure: { class: "validation_error", message: disabled },
+      },
+    ]);
+  }),
+);
+
+effectIt.effect("names the slug a /kcode: command could not find", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: globalSkillText,
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      globalSkill: {
+        content: "Write release notes for $ARGUMENTS.",
+        failure: new GlobalSkillError({
+          code: "not_found",
+          message: 'Global Skill "release-notes" not found.',
+        }),
+      },
+    });
+
+    yield* harness.start;
+
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.recordSkillUse).not.toHaveBeenCalled();
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        title: "Global Skill not run",
+        failure: {
+          class: "validation_error",
+          message:
+            'No Global Skill named "release-notes". Check the slug in Settings → Customization.',
+        },
+      },
+    ]);
   }),
 );

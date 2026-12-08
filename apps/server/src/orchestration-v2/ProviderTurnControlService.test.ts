@@ -476,3 +476,83 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
     ]);
   }),
 );
+
+it.effect("declines to steer a /kcode: command so it runs as its own turn", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:steer-global-skill");
+    const sessionId = ProviderSessionId.make("provider-session:steer-global-skill");
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer-global-skill");
+    const attemptId = RunAttemptId.make("run-attempt:steer-global-skill");
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread:steer-global-skill"),
+      driver,
+      providerInstanceId,
+      providerSessionId: sessionId,
+    } as OrchestrationV2ProviderThread;
+    const projection = makeProjection({
+      now,
+      threadId,
+      providerThread,
+      providerTurnId,
+      attemptId,
+    });
+    const steered: Array<ProviderAdapter.ProviderAdapterV2SteerInput> = [];
+    const layerControl = ProviderTurnControlService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerProjectionStore(() =>
+            Effect.succeed({
+              providerThread,
+              providerTurn: projection.providerTurns[0],
+              attempt: projection.attempts[0],
+              message: {
+                id: MessageId.make("message:steer-global-skill"),
+                text: "/kcode:release-notes v1.2",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              } as unknown as NonNullable<
+                ProjectionStore.ProjectionProviderControlContext["message"]
+              >,
+              run: {
+                id: RunId.make("run:steer-global-skill"),
+                status: "running",
+                activeAttemptId: attemptId,
+              } as OrchestrationV2Run,
+            }),
+          ),
+          layerSessions(sessionId, {
+            instanceId: providerInstanceId,
+            driver,
+            providerSessionId: sessionId,
+            steerTurn: (input: ProviderAdapter.ProviderAdapterV2SteerInput) =>
+              Effect.sync(() => void steered.push(input)),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+          Layer.mock(EventSink.EventSinkV2)({}),
+          McpAppModelContext.layerEmpty,
+        ),
+      ),
+    );
+
+    const result = yield* Effect.gen(function* () {
+      const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
+      return yield* Effect.result(
+        control.steer({
+          threadId,
+          providerSessionId: sessionId,
+          providerThreadId: providerThread.id,
+          providerTurnId,
+          messageId: MessageId.make("message:steer-global-skill"),
+        }),
+      );
+    }).pipe(Effect.provide(layerControl));
+
+    assert.isTrue(result._tag === "Failure");
+    if (result._tag === "Failure") {
+      assert.equal(result.failure.operation, "steer");
+      assert.isTrue(result.failure.steerDeclined);
+    }
+    assert.equal(steered.length, 0);
+  }),
+);
