@@ -515,6 +515,16 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  GlobalSkillCreateInput,
+  GlobalSkillDeleteInput,
+  GlobalSkillDeleteResult,
+  GlobalSkillError,
+  GlobalSkillListInput,
+  GlobalSkillListResult,
+  GlobalSkillMutationResult,
+  GlobalSkillUpdateInput,
+} from "./globalSkill.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -747,6 +757,11 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  globalSkillsSubscribe: "globalSkills.subscribe",
+  globalSkillsCreate: "globalSkills.create",
+  globalSkillsUpdate: "globalSkills.update",
+  globalSkillsDelete: "globalSkills.delete",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2784,6 +2799,31 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const WsGlobalSkillsSubscribeRpc = Rpc.make(WS_METHODS.globalSkillsSubscribe, {
+  payload: GlobalSkillListInput,
+  success: GlobalSkillListResult,
+  error: Schema.Union([GlobalSkillError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsGlobalSkillsCreateRpc = Rpc.make(WS_METHODS.globalSkillsCreate, {
+  payload: GlobalSkillCreateInput,
+  success: GlobalSkillMutationResult,
+  error: Schema.Union([GlobalSkillError, EnvironmentAuthorizationError]),
+});
+
+const WsGlobalSkillsUpdateRpc = Rpc.make(WS_METHODS.globalSkillsUpdate, {
+  payload: GlobalSkillUpdateInput,
+  success: GlobalSkillMutationResult,
+  error: Schema.Union([GlobalSkillError, EnvironmentAuthorizationError]),
+});
+
+const WsGlobalSkillsDeleteRpc = Rpc.make(WS_METHODS.globalSkillsDelete, {
+  payload: GlobalSkillDeleteInput,
+  success: GlobalSkillDeleteResult,
+  error: Schema.Union([GlobalSkillError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2927,6 +2967,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentFeedbackAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsGlobalSkillsSubscribeRpc,
+  WsGlobalSkillsCreateRpc,
+  WsGlobalSkillsUpdateRpc,
+  WsGlobalSkillsDeleteRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

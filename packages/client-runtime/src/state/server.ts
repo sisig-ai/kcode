@@ -1860,6 +1860,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    globalSkillsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:global-skills:live",
+      tag: WS_METHODS.globalSkillsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2178,6 +2182,24 @@ export function createServerEnvironmentAtoms<R, E>(
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    createGlobalSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:global-skill:create",
+      tag: WS_METHODS.globalSkillsCreate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    updateGlobalSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:global-skill:update",
+      tag: WS_METHODS.globalSkillsUpdate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteGlobalSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:global-skill:delete",
+      tag: WS_METHODS.globalSkillsDelete,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

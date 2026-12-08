@@ -70,6 +70,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -475,6 +476,8 @@ export const layerProduction = Layer.mergeAll(
   // One instance for the MCP tools and the WebSocket handlers: writes share its semaphore.
   MaestroMemory.layer,
   layerScheduledTaskProvided,
+  // One instance for the WebSocket handlers, the MCP tools and the peer sync: one change signal.
+  GlobalSkillService.layer,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
