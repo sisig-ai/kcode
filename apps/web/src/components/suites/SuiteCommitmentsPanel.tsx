@@ -243,9 +243,9 @@ export function SuiteCommitmentsPanel({
               ) : (
                 <>
                   <p className="flex items-center justify-between px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
-                    <span>
-                      <T>Open</T>
-                    </span>
+                    <span>{gt({
+                      context: "commitments group heading: not yet done, adjective",
+                    })`Open`}</span>
                     <span className="tabular-nums">{matching.open.length}</span>
                   </p>
                   <ul className="flex flex-col divide-y divide-border/50">
