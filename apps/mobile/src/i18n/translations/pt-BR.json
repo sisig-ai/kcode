@@ -5804,6 +5804,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Habilidades globais listadas uma vez"],
+        "other": ["Habilidades globais listadas ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de listar habilidades globais uma vez"],
+        "other": ["Tentativa de listar habilidades globais ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Habilidade global lida uma vez"],
+        "other": ["Habilidade global lida ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de ler uma habilidade global uma vez"],
+        "other": ["Tentativa de ler uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Habilidade global criada uma vez"],
+        "other": ["Habilidade global criada ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de criar uma habilidade global uma vez"],
+        "other": ["Tentativa de criar uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Habilidade global atualizada uma vez"],
+        "other": ["Habilidade global atualizada ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de atualizar uma habilidade global uma vez"],
+        "other": ["Tentativa de atualizar uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Habilidade global excluída uma vez"],
+        "other": ["Habilidade global excluída ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de excluir uma habilidade global uma vez"],
+        "other": ["Tentativa de excluir uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Habilidade global executada uma vez"],
+        "other": ["Habilidade global executada ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de executar uma habilidade global uma vez"],
+        "other": ["Tentativa de executar uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -10297,6 +10417,8 @@
   "92dc2b96ffa351d3": "Nova Suite",
   "816a5b426cba009e": "Arquivados",
   "16da8b4d8924a6a2": "Chat",
+  "eda1cb72de7370ee": "Personalização",
+  "0157f2ca0b063755": "Habilidade",
   "e16a5f04ad34bea6": "Editar tarefa agendada",
   "fc4d22d805be5987": "Conta",
   "62a91d7d9601d676": "Componentes de interface",
@@ -11937,6 +12059,50 @@
   "e29224da859cdcd9": "Os registros do cache offline aparecerão aqui depois que os ambientes forem usados.",
   "0f8f21eb6c71c604": "Limpar os caches nunca remove conexões de ambientes, credenciais, dados da conta ou preferências de aparência.",
   "66c6b478f21bc67a": "O armazenamento do cliente está temporariamente indisponível. Tente novamente depois de reiniciar o app.",
+  "1c3502410de7989a": "Nova habilidade",
+  "b58e4d779a162e3c": "Conecte um ambiente para ver e criar habilidades globais.",
+  "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
+  "d84be2bcb5ed7cda": "Não foi possível atualizar a habilidade",
+  "677009503864c57d": "Não foi possível excluir a habilidade",
+  "17f24d8db0cf20c1": "As habilidades globais são procedimentos salvos que qualquer thread pode executar, em todas as máquinas vinculadas.",
+  "05715bafdf5f2cd8": "Excluir habilidade?",
+  "c08785cb4db87fc1": ["“", ["name"], "” deixará de funcionar em todas as threads."],
+  "3245c3d5a462059a": ["Editar ", ["name"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usada ", ["count"], " vez"],
+        "other": ["Usada ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "22d625810072b6d4": [["name"], " ativada"],
+  "deac3ea8d60804a3": "Desativar",
+  "4a28b56ab348075e": "Ativar",
+  "263a68303cccdf1c": ["Ações para ", ["name"]],
+  "53e24a4ced3d3d1d": "Adicione um nome.",
+  "9c92682095d3507e": "Use letras minúsculas, números e hífens simples no slug.",
+  "ada19311cdedd863": "Adicione instruções para o agente seguir.",
+  "63502bfd1cf01ced": "Habilidade incompleta",
+  "db2f35ec0c88f8d7": "Não foi possível salvar a habilidade",
+  "95a5266a2f8278d2": "Editar habilidade",
+  "0e61e73f6f5d9a0b": "Verificar implantação",
+  "b9dd67c2bae209c7": "Slug",
+  "8697186659085877": "Verifica se uma implantação foi publicada",
+  "51a8f6f4b9ea1e6b": "Os agentes executam uma habilidade pelo slug, então mantenha-o curto e estável.",
+  "817240c559eb2130": "O slug permanece o mesmo para que prompts que já citam esta habilidade continuem funcionando.",
+  "0e41d5b23fff4d46": "Instruções",
+  "34e36aed17e7486f": "Passos que o agente segue…",
+  "d5042c871aa6729a": "Ativada",
+  "60e5073841ccdc57": "Habilidade ativada",
+  "d1b3eb8864c7054e": "Criar habilidade",
+  "48c9f7a8987e8cc2": "Carregando habilidades…",
+  "56b8f8208a16fe77": "Ainda não há habilidades globais.",
+  "188008e0210539e9": "Nova habilidade",
+  "7168aac650646f04": "Carregando habilidade…",
+  "b28502a77d8a2794": "Esta habilidade não existe mais.",
   "d1ea933de69c01dd": "Atualizar ambiente?",
   "c83f1bb3e7755ff6": [
     "Instalar ",
@@ -11998,7 +12164,6 @@
   "02477072923c8465": "Igual ao Maestro",
   "33d5505b36afe66b": "Mostrar raciocínio e chamadas de ferramentas",
   "39186cd300c1aa06": "Mostra todo o raciocínio e as chamadas de ferramentas do Maestro. Quando desativado, os chats do Maestro mostram um status curto enquanto trabalham e um resumo ao terminar.",
-  "0e41d5b23fff4d46": "Instruções",
   "d1bd11cd7b5330e9": "Um ambiente por vez",
   "28a027afe5c19ad3": "Selecione um ambiente para ver as memórias dele.",
   "3fa8f2db539948b2": "Carregando",
@@ -12019,7 +12184,6 @@
   "594e7e2af13a8e52": "Os celulares mostram as quatro primeiras seções ativadas; as barras laterais dos tablets Android mostram todas as seções ativadas. As seções restantes aparecem no topo de Configurações. As seções ocultas aparecem só aqui. Configurações sempre fica por último. Salvo neste dispositivo.",
   "e4ae57e5f7524e2b": "Escolha os links de navegação. Configurações fica sempre visível. Salvo neste dispositivo.",
   "36c7621ada1896ee": "Itens de navegação",
-  "d5042c871aa6729a": "Ativada",
   "6e25510bf3a902c4": ["Mostrar ", ["tab"]],
   "99d18c196f32dd0e": ["Ocultar ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Mover ", ["tab"], " para cima"],
@@ -12090,7 +12254,6 @@
   "f6073c3a3b8a7b7a": "Uma thread, sessão nova",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
   "3fd00c81db91d7e3": ["Remover filtro ", ["number"]],
-  "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
   "a4a6198c6841fb28": "Salvando tarefa",
   "2b79cc41a1d0bc6a": "Aguarde a tarefa terminar de salvar antes de sair.",
   "1019f7f4e0084b01": "Descartar alterações?",
@@ -12277,6 +12440,10 @@
   "5e1c8b8b6c8dc95c": "microfone preferido",
   "344f18b7e0c9de55": "ordem dos microfones",
   "854d61dc6458ad00": "bluetooth",
+  "6f6018edd7df132a": "habilidades",
+  "fb33743c2f72ce26": "habilidades globais",
+  "83b6281505b74de0": "personalização",
+  "c335ff3702da00a0": "procedimentos",
   "dc845cca193227bc": "projetos fixados",
   "4152826c1131416d": "tradução",
   "ecda66e1e997fa4d": "inglês",
@@ -12394,9 +12561,8 @@
   "f7b4e2b4d29e5382": "Descartar este compromisso?",
   "2b7848fb8d2feadf": "Ele vai para Fechados e o agente do Suite para de trabalhar nele.",
   "3b76c3181f79915d": "Não foi possível salvar essa decisão",
-  "44731ae2946fb30f": "Ponto (padrão)",
-  "047b61c3132f4541": "Não foi possível esquecer essa memória",
   "95e772d5d6e2697e": ["Nenhum thread deste Suite verá mais \"", ["key"], "\"."],
+  "047b61c3132f4541": "Não foi possível esquecer essa memória",
   "421a73cfb9a81616": "Corrigir esta decisão",
   "6163ff9c139f4cd2": "Todas as threads deste Suite veem o texto corrigido.",
   "7b0aa21dde485b57": "Aberto",
@@ -12407,6 +12573,7 @@
   "e8a01e150a4e51c8": "Baseia-se em",
   "3c40cb2858159cdb": "Corrigir",
   "813b80a5f5f5b855": "Esquecer",
+  "44731ae2946fb30f": "Ponto (padrão)",
   "a1cf5e07cfeb4e0b": "Agente do Suite",
   "fc5579c572d11342": "Thread",
   "d95195a20528499e": "Corrigir",

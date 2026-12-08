@@ -143,6 +143,10 @@ import {
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
 import {
+  SettingsCustomizationRouteScreen,
+  SettingsCustomizationSkillEditorRouteScreen,
+} from "./features/settings/SettingsCustomizationRouteScreen";
+import {
   ScheduledTaskModelPickerRouteScreen,
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
@@ -233,6 +237,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
+  SettingsCustomization: msg("Customization"),
+  SettingsCustomizationSkillEditor: msg("Skill"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -433,6 +439,15 @@ const SETTINGS_SCREENS = {
       ...settingsPage(),
       headerTitleStyle: { fontSize: 16, fontWeight: "800" },
     },
+  }),
+  SettingsCustomization: createNativeStackScreen({
+    screen: SettingsCustomizationRouteScreen,
+    linking: "settings/customization",
+    options: settingsPage(),
+  }),
+  SettingsCustomizationSkillEditor: createNativeStackScreen({
+    screen: SettingsCustomizationSkillEditorRouteScreen,
+    options: settingsPage(),
   }),
   SettingsScheduledTaskNew: createNativeStackScreen({
     screen: SettingsScheduledTaskNewRouteScreen,

@@ -100,6 +100,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`recurring`,
     msg({ context: "settings search keyword" })`webhook`,
   ],
+  SettingsCustomization: [
+    msg({ context: "settings search keyword" })`skills`,
+    msg({ context: "settings search keyword" })`global skills`,
+    msg({ context: "settings search keyword" })`customization`,
+    msg({ context: "settings search keyword" })`procedures`,
+  ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
     msg({ context: "settings search keyword" })`overview`,

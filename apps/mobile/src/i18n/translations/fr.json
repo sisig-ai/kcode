@@ -5849,6 +5849,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Compétences globales listées une fois"],
+        "other": ["Compétences globales listées ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lister les compétences globales une fois"],
+        "other": ["Tentative de lister les compétences globales ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Compétence globale lue une fois"],
+        "other": ["Compétence globale lue ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lire une compétence globale une fois"],
+        "other": ["Tentative de lire une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Compétence globale créée une fois"],
+        "other": ["Compétence globale créée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de créer une compétence globale une fois"],
+        "other": ["Tentative de créer une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Compétence globale mise à jour une fois"],
+        "other": ["Compétence globale mise à jour ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de mettre à jour une compétence globale une fois"],
+        "other": ["Tentative de mettre à jour une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Compétence globale supprimée une fois"],
+        "other": ["Compétence globale supprimée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de supprimer une compétence globale une fois"],
+        "other": ["Tentative de supprimer une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Compétence globale exécutée une fois"],
+        "other": ["Compétence globale exécutée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'exécuter une compétence globale une fois"],
+        "other": ["Tentative d'exécuter une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -10352,6 +10472,8 @@
   "92dc2b96ffa351d3": "Nouvelle Suite",
   "816a5b426cba009e": "Archives",
   "16da8b4d8924a6a2": "Discussion",
+  "eda1cb72de7370ee": "Personnalisation",
+  "0157f2ca0b063755": "Compétence",
   "e16a5f04ad34bea6": "Modifier la tâche planifiée",
   "fc4d22d805be5987": "Compte",
   "62a91d7d9601d676": "Composants d’interface",
@@ -12004,6 +12126,50 @@
   "e29224da859cdcd9": "Les enregistrements du cache hors ligne apparaîtront ici après l’utilisation des environnements.",
   "0f8f21eb6c71c604": "Vider les caches ne supprime jamais les connexions aux environnements, les identifiants, les données du compte ni les préférences d’apparence.",
   "66c6b478f21bc67a": "Le stockage du client est temporairement indisponible. Réessayez après avoir redémarré l’app.",
+  "1c3502410de7989a": "Nouvelle compétence",
+  "b58e4d779a162e3c": "Connectez un environnement pour afficher et créer des compétences globales.",
+  "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
+  "d84be2bcb5ed7cda": "Impossible de mettre à jour la compétence",
+  "677009503864c57d": "Impossible de supprimer la compétence",
+  "17f24d8db0cf20c1": "Les compétences globales sont des procédures enregistrées que tout fil peut exécuter, sur chaque machine liée.",
+  "05715bafdf5f2cd8": "Supprimer la compétence ?",
+  "c08785cb4db87fc1": ["« ", ["name"], " » ne fonctionnera plus dans aucun fil."],
+  "3245c3d5a462059a": ["Modifier ", ["name"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Utilisée ", ["count"], " fois"],
+        "other": ["Utilisée ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "22d625810072b6d4": [["name"], " activée"],
+  "deac3ea8d60804a3": "Désactiver",
+  "4a28b56ab348075e": "Activer",
+  "263a68303cccdf1c": ["Actions pour ", ["name"]],
+  "53e24a4ced3d3d1d": "Ajoutez un nom.",
+  "9c92682095d3507e": "Utilisez des minuscules, des chiffres et des traits d'union simples pour le slug.",
+  "ada19311cdedd863": "Ajoutez des instructions que l'agent doit suivre.",
+  "63502bfd1cf01ced": "Compétence incomplète",
+  "db2f35ec0c88f8d7": "Impossible d'enregistrer la compétence",
+  "95a5266a2f8278d2": "Modifier la compétence",
+  "0e61e73f6f5d9a0b": "Vérifier le déploiement",
+  "b9dd67c2bae209c7": "Slug",
+  "8697186659085877": "Vérifie qu'un déploiement a bien été publié",
+  "51a8f6f4b9ea1e6b": "Les agents exécutent une compétence via son slug ; gardez-le court et stable.",
+  "817240c559eb2130": "Le slug reste inchangé pour que les prompts qui nomment déjà cette compétence continuent de fonctionner.",
+  "0e41d5b23fff4d46": "Instructions",
+  "34e36aed17e7486f": "Étapes suivies par l'agent…",
+  "d5042c871aa6729a": "Activée",
+  "60e5073841ccdc57": "Compétence activée",
+  "d1b3eb8864c7054e": "Créer la compétence",
+  "48c9f7a8987e8cc2": "Chargement des compétences…",
+  "56b8f8208a16fe77": "Aucune compétence globale pour l'instant.",
+  "188008e0210539e9": "Nouvelle compétence",
+  "7168aac650646f04": "Chargement de la compétence…",
+  "b28502a77d8a2794": "Cette compétence n'existe plus.",
   "d1ea933de69c01dd": "Mettre à jour l’environnement ?",
   "c83f1bb3e7755ff6": [
     "Installer ",
@@ -12065,7 +12231,6 @@
   "02477072923c8465": "Comme Maestro",
   "33d5505b36afe66b": "Afficher la réflexion et les appels d'outils",
   "39186cd300c1aa06": "Affiche toute la réflexion et les appels d'outils de Maestro. Lorsque cette option est désactivée, les chats Maestro affichent un bref état pendant le travail et un résumé à la fin.",
-  "0e41d5b23fff4d46": "Instructions",
   "d1bd11cd7b5330e9": "Un environnement à la fois",
   "28a027afe5c19ad3": "Sélectionnez un environnement pour voir ses souvenirs.",
   "3fa8f2db539948b2": "Chargement",
@@ -12086,7 +12251,6 @@
   "594e7e2af13a8e52": "Les téléphones affichent les quatre premières sections activées ; les barres latérales des tablettes Android affichent toutes les sections activées. Les sections restantes apparaissent en haut des Paramètres. Les sections masquées n’apparaissent qu’ici. Paramètres reste toujours en dernier. Enregistré sur cet appareil.",
   "e4ae57e5f7524e2b": "Choisissez les liens de navigation. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
   "36c7621ada1896ee": "Éléments de navigation",
-  "d5042c871aa6729a": "Activée",
   "6e25510bf3a902c4": ["Afficher ", ["tab"]],
   "99d18c196f32dd0e": ["Masquer ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Monter ", ["tab"]],
@@ -12161,7 +12325,6 @@
   "f6073c3a3b8a7b7a": "Un seul fil, nouvelle session",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
   "3fd00c81db91d7e3": ["Supprimer le filtre ", ["number"]],
-  "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
   "a4a6198c6841fb28": "Enregistrement de la tâche",
   "2b79cc41a1d0bc6a": "Attendez la fin de l’enregistrement de la tâche avant de quitter.",
   "1019f7f4e0084b01": "Abandonner les modifications ?",
@@ -12344,6 +12507,10 @@
   "5e1c8b8b6c8dc95c": "microphone préféré",
   "344f18b7e0c9de55": "ordre des microphones",
   "854d61dc6458ad00": "bluetooth",
+  "6f6018edd7df132a": "compétences",
+  "fb33743c2f72ce26": "compétences globales",
+  "83b6281505b74de0": "personnalisation",
+  "c335ff3702da00a0": "procédures",
   "dc845cca193227bc": "projets épinglés",
   "4152826c1131416d": "traduction",
   "ecda66e1e997fa4d": "anglais",
@@ -12461,9 +12628,8 @@
   "f7b4e2b4d29e5382": "Abandonner cet engagement ?",
   "2b7848fb8d2feadf": "Il passe dans Fermés et l’agent de la Suite arrête d’y travailler.",
   "3b76c3181f79915d": "Impossible d’enregistrer cette décision",
-  "44731ae2946fb30f": "Point (par défaut)",
-  "047b61c3132f4541": "Impossible d'oublier ce souvenir",
   "95e772d5d6e2697e": ["Aucun fil de cette Suite ne verra plus « ", ["key"], " »."],
+  "047b61c3132f4541": "Impossible d'oublier ce souvenir",
   "421a73cfb9a81616": "Corriger cette décision",
   "6163ff9c139f4cd2": "Tous les fils de cette Suite voient le texte corrigé.",
   "7b0aa21dde485b57": "Ouvert",
@@ -12474,6 +12640,7 @@
   "e8a01e150a4e51c8": "Repose sur",
   "3c40cb2858159cdb": "Corriger",
   "813b80a5f5f5b855": "Oublier",
+  "44731ae2946fb30f": "Point (par défaut)",
   "a1cf5e07cfeb4e0b": "Agent de la Suite",
   "fc5579c572d11342": "Fil",
   "d95195a20528499e": "Corriger",

@@ -5784,6 +5784,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globala färdigheter listade en gång"],
+        "other": ["Globala färdigheter listade ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista globala färdigheter en gång"],
+        "other": ["Försökte lista globala färdigheter ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Global färdighet läst en gång"],
+        "other": ["Global färdighet läst ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa en global färdighet en gång"],
+        "other": ["Försökte läsa en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Global färdighet skapad en gång"],
+        "other": ["Global färdighet skapad ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skapa en global färdighet en gång"],
+        "other": ["Försökte skapa en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Global färdighet uppdaterad en gång"],
+        "other": ["Global färdighet uppdaterad ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera en global färdighet en gång"],
+        "other": ["Försökte uppdatera en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Global färdighet borttagen en gång"],
+        "other": ["Global färdighet borttagen ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en global färdighet en gång"],
+        "other": ["Försökte ta bort en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Global färdighet körd en gång"],
+        "other": ["Global färdighet körd ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte köra en global färdighet en gång"],
+        "other": ["Försökte köra en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -10233,6 +10353,8 @@
   "92dc2b96ffa351d3": "Ny Suite",
   "816a5b426cba009e": "Arkiv",
   "16da8b4d8924a6a2": "Chatt",
+  "eda1cb72de7370ee": "Anpassning",
+  "0157f2ca0b063755": "Färdighet",
   "e16a5f04ad34bea6": "Redigera schemalagd uppgift",
   "fc4d22d805be5987": "Konto",
   "62a91d7d9601d676": "UI-komponenter",
@@ -11855,6 +11977,50 @@
   "e29224da859cdcd9": "Poster i offlinecachen visas här när miljöer har använts.",
   "0f8f21eb6c71c604": "Att rensa cacher tar aldrig bort miljöanslutningar, autentiseringsuppgifter, kontodata eller utseendeinställningar.",
   "66c6b478f21bc67a": "Klientlagringen är tillfälligt otillgänglig. Försök igen efter att ha startat om appen.",
+  "1c3502410de7989a": "Ny färdighet",
+  "b58e4d779a162e3c": "Anslut en miljö för att visa och skapa globala färdigheter.",
+  "88811154ed734369": "Inga miljöer matchar de här filtren. Ändra filtret ovan.",
+  "d84be2bcb5ed7cda": "Kunde inte uppdatera färdigheten",
+  "677009503864c57d": "Kunde inte ta bort färdigheten",
+  "17f24d8db0cf20c1": "Globala färdigheter är sparade procedurer som alla trådar kan köra på varje länkad maskin.",
+  "05715bafdf5f2cd8": "Ta bort färdigheten?",
+  "c08785cb4db87fc1": ["”", ["name"], "” slutar fungera i alla trådar."],
+  "3245c3d5a462059a": ["Redigera ", ["name"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använd ", ["count"], " gång"],
+        "other": ["Använd ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "22d625810072b6d4": [["name"], " aktiverad"],
+  "deac3ea8d60804a3": "Inaktivera",
+  "4a28b56ab348075e": "Aktivera",
+  "263a68303cccdf1c": ["Åtgärder för ", ["name"]],
+  "53e24a4ced3d3d1d": "Lägg till ett namn.",
+  "9c92682095d3507e": "Använd små bokstäver, siffror och enstaka bindestreck i sluggen.",
+  "ada19311cdedd863": "Lägg till instruktioner som agenten ska följa.",
+  "63502bfd1cf01ced": "Ofullständig färdighet",
+  "db2f35ec0c88f8d7": "Kunde inte spara färdigheten",
+  "95a5266a2f8278d2": "Redigera färdighet",
+  "0e61e73f6f5d9a0b": "Kontrollera driftsättning",
+  "b9dd67c2bae209c7": "Slug",
+  "8697186659085877": "Kontrollerar att en driftsättning gick ut",
+  "51a8f6f4b9ea1e6b": "Agenter kör en färdighet via dess slug, så håll den kort och stabil.",
+  "817240c559eb2130": "Sluggen ändras inte så att prompter som redan nämner färdigheten fortsätter fungera.",
+  "0e41d5b23fff4d46": "Instruktioner",
+  "34e36aed17e7486f": "Steg som agenten följer…",
+  "d5042c871aa6729a": "Aktiverad",
+  "60e5073841ccdc57": "Färdighet aktiverad",
+  "d1b3eb8864c7054e": "Skapa färdighet",
+  "48c9f7a8987e8cc2": "Läser in färdigheter…",
+  "56b8f8208a16fe77": "Inga globala färdigheter än.",
+  "188008e0210539e9": "Ny färdighet",
+  "7168aac650646f04": "Läser in färdighet…",
+  "b28502a77d8a2794": "Den här färdigheten finns inte längre.",
   "d1ea933de69c01dd": "Uppdatera miljön?",
   "c83f1bb3e7755ff6": [
     "Installera ",
@@ -11916,7 +12082,6 @@
   "02477072923c8465": "Samma som Maestro",
   "33d5505b36afe66b": "Visa tankar och verktygsanrop",
   "39186cd300c1aa06": "Visa Maestros fullständiga tankar och verktygsanrop. När det är av visas en kort status medan Maestro-chattar arbetar och en sammanfattning när de är klara.",
-  "0e41d5b23fff4d46": "Instruktioner",
   "d1bd11cd7b5330e9": "En miljö i taget",
   "28a027afe5c19ad3": "Välj en miljö för att se dess minnen.",
   "3fa8f2db539948b2": "Läser in",
@@ -11937,7 +12102,6 @@
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
   "e4ae57e5f7524e2b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
   "36c7621ada1896ee": "Navigeringsposter",
-  "d5042c871aa6729a": "Aktiverad",
   "6e25510bf3a902c4": ["Visa ", ["tab"]],
   "99d18c196f32dd0e": ["Dölj ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Flytta upp ", ["tab"]],
@@ -12012,7 +12176,6 @@
   "f6073c3a3b8a7b7a": "En tråd, ny session",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
   "3fd00c81db91d7e3": ["Ta bort filter ", ["number"]],
-  "88811154ed734369": "Inga miljöer matchar de här filtren. Ändra filtret ovan.",
   "a4a6198c6841fb28": "Sparar uppgiften",
   "2b79cc41a1d0bc6a": "Vänta tills uppgiften har sparats innan du lämnar.",
   "1019f7f4e0084b01": "Kasta ändringarna?",
@@ -12195,6 +12358,10 @@
   "5e1c8b8b6c8dc95c": "föredragen mikrofon",
   "344f18b7e0c9de55": "mikrofonordning",
   "854d61dc6458ad00": "bluetooth",
+  "6f6018edd7df132a": "färdigheter",
+  "fb33743c2f72ce26": "globala färdigheter",
+  "83b6281505b74de0": "anpassning",
+  "c335ff3702da00a0": "procedurer",
   "dc845cca193227bc": "fästa projekt",
   "4152826c1131416d": "översättning",
   "ecda66e1e997fa4d": "engelska",
@@ -12312,9 +12479,8 @@
   "f7b4e2b4d29e5382": "Avbryta åtagandet?",
   "2b7848fb8d2feadf": "Det flyttas till Stängt och Suite-agenten slutar arbeta på det.",
   "3b76c3181f79915d": "Det gick inte att spara beslutet",
-  "44731ae2946fb30f": "Punkt (standard)",
-  "047b61c3132f4541": "Det gick inte att glömma minnet",
   "95e772d5d6e2697e": ["Inga trådar i denna Suite ser längre ”", ["key"], "”."],
+  "047b61c3132f4541": "Det gick inte att glömma minnet",
   "421a73cfb9a81616": "Rätta beslutet",
   "6163ff9c139f4cd2": "Alla trådar i denna Suite ser den rättade texten.",
   "7b0aa21dde485b57": "Öppen",
@@ -12325,6 +12491,7 @@
   "e8a01e150a4e51c8": "Bygger på",
   "3c40cb2858159cdb": "Rätta",
   "813b80a5f5f5b855": "Glöm",
+  "44731ae2946fb30f": "Punkt (standard)",
   "a1cf5e07cfeb4e0b": "Suite-agenten",
   "fc5579c572d11342": "Tråd",
   "d95195a20528499e": "Rätta",

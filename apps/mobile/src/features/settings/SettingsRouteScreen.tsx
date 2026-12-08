@@ -278,6 +278,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         },
         serverPage("SettingsSuites", "square.grid.2x2", gt`Suites`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        serverPage("SettingsCustomization", "doc.text", gt`Customization`),
       ],
     },
     {

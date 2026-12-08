@@ -5741,6 +5741,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Global Skills ", ["count"], " time"],
+        "other": ["Listed Global Skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Global Skills ", ["count"], " time"],
+        "other": ["Tried to list Global Skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read a Global Skill ", ["count"], " time"],
+        "other": ["Read a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read a Global Skill ", ["count"], " time"],
+        "other": ["Tried to read a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Created a Global Skill ", ["count"], " time"],
+        "other": ["Created a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to create a Global Skill ", ["count"], " time"],
+        "other": ["Tried to create a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated a Global Skill ", ["count"], " time"],
+        "other": ["Updated a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update a Global Skill ", ["count"], " time"],
+        "other": ["Tried to update a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Global Skill ", ["count"], " time"],
+        "other": ["Deleted a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Global Skill ", ["count"], " time"],
+        "other": ["Tried to delete a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran a Global Skill ", ["count"], " time"],
+        "other": ["Ran a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run a Global Skill ", ["count"], " time"],
+        "other": ["Tried to run a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -10142,6 +10262,8 @@
   "92dc2b96ffa351d3": "New Suite",
   "816a5b426cba009e": "Archive",
   "16da8b4d8924a6a2": "Chat",
+  "eda1cb72de7370ee": "Customization",
+  "0157f2ca0b063755": "Skill",
   "e16a5f04ad34bea6": "Edit scheduled task",
   "fc4d22d805be5987": "Account",
   "62a91d7d9601d676": "UI components",
@@ -11775,6 +11897,50 @@
   "e29224da859cdcd9": "Offline cache records will appear here after environments are used.",
   "0f8f21eb6c71c604": "Clearing caches never removes environment connections, credentials, account data, or appearance preferences.",
   "66c6b478f21bc67a": "Client storage is temporarily unavailable. Try again after restarting the app.",
+  "1c3502410de7989a": "New skill",
+  "b58e4d779a162e3c": "Connect an environment to view and create Global Skills.",
+  "88811154ed734369": "No environments match these filters. Change the filter above.",
+  "d84be2bcb5ed7cda": "Could not update skill",
+  "677009503864c57d": "Could not delete skill",
+  "17f24d8db0cf20c1": "Global Skills are saved procedures any thread can run, on every linked machine.",
+  "05715bafdf5f2cd8": "Delete skill?",
+  "c08785cb4db87fc1": ["“", ["name"], "” stops working in every thread."],
+  "3245c3d5a462059a": ["Edit ", ["name"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used ", ["count"], " time"],
+        "other": ["Used ", ["count"], " times"]
+      }
+    ]
+  ],
+  "22d625810072b6d4": [["name"], " enabled"],
+  "deac3ea8d60804a3": "Disable",
+  "4a28b56ab348075e": "Enable",
+  "263a68303cccdf1c": ["Actions for ", ["name"]],
+  "53e24a4ced3d3d1d": "Add a name.",
+  "9c92682095d3507e": "Use lowercase letters, numbers, and single hyphens for the slug.",
+  "ada19311cdedd863": "Add instructions for the agent to follow.",
+  "63502bfd1cf01ced": "Incomplete skill",
+  "db2f35ec0c88f8d7": "Could not save skill",
+  "95a5266a2f8278d2": "Edit skill",
+  "0e61e73f6f5d9a0b": "Deploy check",
+  "b9dd67c2bae209c7": "Slug",
+  "8697186659085877": "Checks that a deploy went out",
+  "51a8f6f4b9ea1e6b": "Agents run a skill by its slug, so keep it short and stable.",
+  "817240c559eb2130": "The slug stays as it is so prompts that already name this skill keep working.",
+  "0e41d5b23fff4d46": "Instructions",
+  "34e36aed17e7486f": "Steps the agent follows…",
+  "d5042c871aa6729a": "Enabled",
+  "60e5073841ccdc57": "Skill enabled",
+  "d1b3eb8864c7054e": "Create skill",
+  "48c9f7a8987e8cc2": "Loading skills…",
+  "56b8f8208a16fe77": "No Global Skills yet.",
+  "188008e0210539e9": "New skill",
+  "7168aac650646f04": "Loading skill…",
+  "b28502a77d8a2794": "This skill no longer exists.",
   "d1ea933de69c01dd": "Update environment?",
   "c83f1bb3e7755ff6": [
     "Install ",
@@ -11836,7 +12002,6 @@
   "02477072923c8465": "Same as Maestro",
   "33d5505b36afe66b": "Show thinking and tool calls",
   "39186cd300c1aa06": "Show Maestro's full thinking and tool calls. When off, Maestro chats show a short status while working and a summary when done.",
-  "0e41d5b23fff4d46": "Instructions",
   "d1bd11cd7b5330e9": "One environment at a time",
   "28a027afe5c19ad3": "Select one environment to see its memories.",
   "3fa8f2db539948b2": "Loading",
@@ -11857,7 +12022,6 @@
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "e4ae57e5f7524e2b": "Choose which links appear in navigation. Settings always stays visible. Saved on this device.",
   "36c7621ada1896ee": "Navigation entries",
-  "d5042c871aa6729a": "Enabled",
   "6e25510bf3a902c4": ["Show ", ["tab"]],
   "99d18c196f32dd0e": ["Hide ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Move ", ["tab"], " up"],
@@ -11927,7 +12091,6 @@
   "f6073c3a3b8a7b7a": "One thread, fresh session",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
   "3fd00c81db91d7e3": ["Remove filter ", ["number"]],
-  "88811154ed734369": "No environments match these filters. Change the filter above.",
   "a4a6198c6841fb28": "Saving task",
   "2b79cc41a1d0bc6a": "Wait for the task to finish saving before leaving.",
   "1019f7f4e0084b01": "Discard changes?",
@@ -12110,6 +12273,10 @@
   "5e1c8b8b6c8dc95c": "preferred microphone",
   "344f18b7e0c9de55": "microphone order",
   "854d61dc6458ad00": "bluetooth",
+  "6f6018edd7df132a": "skills",
+  "fb33743c2f72ce26": "global skills",
+  "83b6281505b74de0": "customization",
+  "c335ff3702da00a0": "procedures",
   "dc845cca193227bc": "pinned projects",
   "4152826c1131416d": "translation",
   "ecda66e1e997fa4d": "english",
@@ -12225,9 +12392,8 @@
   "f7b4e2b4d29e5382": "Drop this commitment?",
   "2b7848fb8d2feadf": "It moves to Closed and the Suite agent stops working on it.",
   "3b76c3181f79915d": "Could not save that decision",
-  "44731ae2946fb30f": "Dot (default)",
-  "047b61c3132f4541": "Could not forget that memory",
   "95e772d5d6e2697e": ["Every thread in this Suite stops seeing \"", ["key"], "\"."],
+  "047b61c3132f4541": "Could not forget that memory",
   "421a73cfb9a81616": "Correct this decision",
   "6163ff9c139f4cd2": "Every thread in this Suite sees the corrected text.",
   "7b0aa21dde485b57": "Open",
@@ -12238,6 +12404,7 @@
   "e8a01e150a4e51c8": "Relies on",
   "3c40cb2858159cdb": "Correct",
   "813b80a5f5f5b855": "Forget",
+  "44731ae2946fb30f": "Dot (default)",
   "a1cf5e07cfeb4e0b": "Suite agent",
   "fc5579c572d11342": "Thread",
   "d95195a20528499e": "Correct",

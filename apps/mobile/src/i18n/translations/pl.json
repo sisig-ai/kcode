@@ -6184,6 +6184,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wyświetlono globalne umiejętności raz"],
+        "other": ["Wyświetlono globalne umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano wyświetlić globalne umiejętności raz"],
+        "other": ["Próbowano wyświetlić globalne umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odczytano globalną umiejętność raz"],
+        "other": ["Odczytano globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano odczytać globalną umiejętność raz"],
+        "other": ["Próbowano odczytać globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Utworzono globalną umiejętność raz"],
+        "other": ["Utworzono globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano utworzyć globalną umiejętność raz"],
+        "other": ["Próbowano utworzyć globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizowano globalną umiejętność raz"],
+        "other": ["Zaktualizowano globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaktualizować globalną umiejętność raz"],
+        "other": ["Próbowano zaktualizować globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto globalną umiejętność raz"],
+        "other": ["Usunięto globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć globalną umiejętność raz"],
+        "other": ["Próbowano usunąć globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uruchomiono globalną umiejętność raz"],
+        "other": ["Uruchomiono globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano uruchomić globalną umiejętność raz"],
+        "other": ["Próbowano uruchomić globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -11067,6 +11187,8 @@
   "92dc2b96ffa351d3": "Nowa Suite",
   "816a5b426cba009e": "Archiwum",
   "16da8b4d8924a6a2": "Czat",
+  "eda1cb72de7370ee": "Personalizacja",
+  "0157f2ca0b063755": "Umiejętność",
   "e16a5f04ad34bea6": "Edytuj zaplanowane zadanie",
   "fc4d22d805be5987": "Konto",
   "62a91d7d9601d676": "Komponenty UI",
@@ -12945,6 +13067,50 @@
   "e29224da859cdcd9": "Zapisy pamięci podręcznej offline pojawią się tutaj po użyciu środowisk.",
   "0f8f21eb6c71c604": "Czyszczenie pamięci podręcznych nigdy nie usuwa połączeń środowisk, danych uwierzytelniających, danych konta ani preferencji wyglądu.",
   "66c6b478f21bc67a": "Pamięć klienta jest chwilowo niedostępna. Spróbuj ponownie po ponownym uruchomieniu aplikacji.",
+  "1c3502410de7989a": "Nowa umiejętność",
+  "b58e4d779a162e3c": "Połącz środowisko, aby wyświetlać i tworzyć globalne umiejętności.",
+  "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
+  "d84be2bcb5ed7cda": "Nie udało się zaktualizować umiejętności",
+  "677009503864c57d": "Nie udało się usunąć umiejętności",
+  "17f24d8db0cf20c1": "Globalne umiejętności to zapisane procedury, które każdy wątek może uruchomić na każdej połączonej maszynie.",
+  "05715bafdf5f2cd8": "Usunąć umiejętność?",
+  "c08785cb4db87fc1": ["„", ["name"], "” przestanie działać w każdym wątku."],
+  "3245c3d5a462059a": ["Edytuj ", ["name"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Użyto ", ["count"], " raz"],
+        "other": ["Użyto ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "22d625810072b6d4": [["name"], " włączona"],
+  "deac3ea8d60804a3": "Wyłącz",
+  "4a28b56ab348075e": "Włącz",
+  "263a68303cccdf1c": ["Działania dla ", ["name"]],
+  "53e24a4ced3d3d1d": "Dodaj nazwę.",
+  "9c92682095d3507e": "W slugu używaj małych liter, cyfr i pojedynczych myślników.",
+  "ada19311cdedd863": "Dodaj instrukcje, których ma przestrzegać agent.",
+  "63502bfd1cf01ced": "Niekompletna umiejętność",
+  "db2f35ec0c88f8d7": "Nie udało się zapisać umiejętności",
+  "95a5266a2f8278d2": "Edytuj umiejętność",
+  "0e61e73f6f5d9a0b": "Sprawdź wdrożenie",
+  "b9dd67c2bae209c7": "Slug",
+  "8697186659085877": "Sprawdza, czy wdrożenie zostało opublikowane",
+  "51a8f6f4b9ea1e6b": "Agenci uruchamiają umiejętność po slugu, więc trzymaj go krótki i stały.",
+  "817240c559eb2130": "Slug pozostaje bez zmian, aby prompty, które już nazywają tę umiejętność, nadal działały.",
+  "0e41d5b23fff4d46": "Instrukcje",
+  "34e36aed17e7486f": "Kroki, których przestrzega agent…",
+  "d5042c871aa6729a": "Włączone",
+  "60e5073841ccdc57": "Umiejętność włączona",
+  "d1b3eb8864c7054e": "Utwórz umiejętność",
+  "48c9f7a8987e8cc2": "Ładowanie umiejętności…",
+  "56b8f8208a16fe77": "Nie ma jeszcze globalnych umiejętności.",
+  "188008e0210539e9": "Nowa umiejętność",
+  "7168aac650646f04": "Ładowanie umiejętności…",
+  "b28502a77d8a2794": "Ta umiejętność już nie istnieje.",
   "d1ea933de69c01dd": "Zaktualizować środowisko?",
   "c83f1bb3e7755ff6": [
     "Instaluje ",
@@ -13006,7 +13172,6 @@
   "02477072923c8465": "Tak jak Maestro",
   "33d5505b36afe66b": "Pokaż rozumowanie i wywołania narzędzi",
   "39186cd300c1aa06": "Pokazuj pełne rozumowanie i wywołania narzędzi Maestro. Gdy wyłączone, czaty Maestro pokazują krótki status podczas pracy i podsumowanie po zakończeniu.",
-  "0e41d5b23fff4d46": "Instrukcje",
   "d1bd11cd7b5330e9": "Jedno środowisko naraz",
   "28a027afe5c19ad3": "Wybierz jedno środowisko, aby zobaczyć jego wspomnienia.",
   "3fa8f2db539948b2": "Ładowanie",
@@ -13027,7 +13192,6 @@
   "594e7e2af13a8e52": "Telefony pokazują pierwsze cztery włączone sekcje; paski tabletów Android pokazują wszystkie włączone sekcje. Pozostałe sekcje pojawiają się na górze Ustawień. Ukryte sekcje pojawiają się tylko tutaj. Ustawienia zawsze są na końcu. Zapisane na tym urządzeniu.",
   "e4ae57e5f7524e2b": "Wybierz linki widoczne w nawigacji. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
   "36c7621ada1896ee": "Elementy nawigacji",
-  "d5042c871aa6729a": "Włączone",
   "6e25510bf3a902c4": ["Pokaż ", ["tab"]],
   "99d18c196f32dd0e": ["Ukryj ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Przenieś ", ["tab"], " wyżej"],
@@ -13107,7 +13271,6 @@
   "f6073c3a3b8a7b7a": "Jeden wątek, świeża sesja",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
   "3fd00c81db91d7e3": ["Usuń filtr ", ["number"]],
-  "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
   "a4a6198c6841fb28": "Zapisywanie zadania",
   "2b79cc41a1d0bc6a": "Poczekaj, aż zadanie zakończy zapisywanie, przed wyjściem.",
   "1019f7f4e0084b01": "Odrzucić zmiany?",
@@ -13290,6 +13453,10 @@
   "5e1c8b8b6c8dc95c": "preferowany mikrofon",
   "344f18b7e0c9de55": "kolejność mikrofonów",
   "854d61dc6458ad00": "bluetooth",
+  "6f6018edd7df132a": "umiejętności",
+  "fb33743c2f72ce26": "globalne umiejętności",
+  "83b6281505b74de0": "personalizacja",
+  "c335ff3702da00a0": "procedury",
   "dc845cca193227bc": "przypięte projekty",
   "4152826c1131416d": "tłumaczenie",
   "ecda66e1e997fa4d": "angielski",
@@ -13409,9 +13576,8 @@
   "f7b4e2b4d29e5382": "Porzucić to zobowiązanie?",
   "2b7848fb8d2feadf": "Przeniesie się do zamkniętych, a agent Suite przestanie nad nim pracować.",
   "3b76c3181f79915d": "Nie udało się zapisać tej decyzji",
-  "44731ae2946fb30f": "Kropka (domyślnie)",
-  "047b61c3132f4541": "Nie udało się zapomnieć tego wspomnienia",
   "95e772d5d6e2697e": ["Żaden wątek w tym Suite nie zobaczy już „", ["key"], "”."],
+  "047b61c3132f4541": "Nie udało się zapomnieć tego wspomnienia",
   "421a73cfb9a81616": "Popraw tę decyzję",
   "6163ff9c139f4cd2": "Każdy wątek w tym Suite widzi poprawiony tekst.",
   "7b0aa21dde485b57": "Otwarte",
@@ -13422,6 +13588,7 @@
   "e8a01e150a4e51c8": "Opiera się na",
   "3c40cb2858159cdb": "Popraw",
   "813b80a5f5f5b855": "Zapomnij",
+  "44731ae2946fb30f": "Kropka (domyślnie)",
   "a1cf5e07cfeb4e0b": "Agent Suite",
   "fc5579c572d11342": "Wątek",
   "d95195a20528499e": "Popraw",

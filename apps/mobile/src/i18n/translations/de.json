@@ -5795,6 +5795,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeiten einmal aufgelistet"],
+        "other": ["Globale Fähigkeiten ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeiten einmal aufzulisten versucht"],
+        "other": ["Globale Fähigkeiten ", ["count"], "-mal aufzulisten versucht"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal gelesen"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal zu lesen versucht"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal zu lesen versucht"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal erstellt"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal erstellt"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal zu erstellen versucht"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal zu erstellen versucht"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal aktualisiert"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal aktualisiert"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal zu aktualisieren versucht"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal zu aktualisieren versucht"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal gelöscht"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal zu löschen versucht"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal zu löschen versucht"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal ausgeführt"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal ausgeführt"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Fähigkeit einmal auszuführen versucht"],
+        "other": ["Globale Fähigkeit ", ["count"], "-mal auszuführen versucht"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -10328,6 +10448,8 @@
   "92dc2b96ffa351d3": "Neue Suite",
   "816a5b426cba009e": "Archiv",
   "16da8b4d8924a6a2": "Chat",
+  "eda1cb72de7370ee": "Anpassung",
+  "0157f2ca0b063755": "Fähigkeit",
   "e16a5f04ad34bea6": "Geplante Aufgabe bearbeiten",
   "fc4d22d805be5987": "Konto",
   "62a91d7d9601d676": "UI-Komponenten",
@@ -11969,6 +12091,50 @@
   "e29224da859cdcd9": "Offline-Cache-Einträge erscheinen hier, sobald Umgebungen genutzt werden.",
   "0f8f21eb6c71c604": "Das Leeren von Caches entfernt nie Umgebungsverbindungen, Anmeldedaten, Kontodaten oder Darstellungseinstellungen.",
   "66c6b478f21bc67a": "Der Client-Speicher ist vorübergehend nicht verfügbar. Versuch es nach einem Neustart der App erneut.",
+  "1c3502410de7989a": "Neue Fähigkeit",
+  "b58e4d779a162e3c": "Verbinde eine Umgebung, um globale Fähigkeiten anzuzeigen und zu erstellen.",
+  "88811154ed734369": "Keine Umgebungen entsprechen diesen Filtern. Ändere den Filter oben.",
+  "d84be2bcb5ed7cda": "Fähigkeit konnte nicht aktualisiert werden",
+  "677009503864c57d": "Fähigkeit konnte nicht gelöscht werden",
+  "17f24d8db0cf20c1": "Globale Fähigkeiten sind gespeicherte Abläufe, die jeder Thread auf jeder verknüpften Maschine ausführen kann.",
+  "05715bafdf5f2cd8": "Fähigkeit löschen?",
+  "c08785cb4db87fc1": ["„", ["name"], "“ funktioniert in keinem Thread mehr."],
+  "3245c3d5a462059a": ["", ["name"], " bearbeiten"],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Einmal verwendet"],
+        "other": ["", ["count"], "-mal verwendet"]
+      }
+    ]
+  ],
+  "22d625810072b6d4": [["name"], " aktiviert"],
+  "deac3ea8d60804a3": "Deaktivieren",
+  "4a28b56ab348075e": "Aktivieren",
+  "263a68303cccdf1c": ["Aktionen für ", ["name"]],
+  "53e24a4ced3d3d1d": "Füge einen Namen hinzu.",
+  "9c92682095d3507e": "Verwende für den Slug Kleinbuchstaben, Ziffern und einzelne Bindestriche.",
+  "ada19311cdedd863": "Füge Anweisungen hinzu, denen der Agent folgt.",
+  "63502bfd1cf01ced": "Unvollständige Fähigkeit",
+  "db2f35ec0c88f8d7": "Fähigkeit konnte nicht gespeichert werden",
+  "95a5266a2f8278d2": "Fähigkeit bearbeiten",
+  "0e61e73f6f5d9a0b": "Deploy prüfen",
+  "b9dd67c2bae209c7": "Slug",
+  "8697186659085877": "Prüft, ob ein Deploy veröffentlicht wurde",
+  "51a8f6f4b9ea1e6b": "Agenten führen eine Fähigkeit über ihren Slug aus; halte ihn kurz und stabil.",
+  "817240c559eb2130": "Der Slug bleibt unverändert, damit Prompts, die diese Fähigkeit bereits nennen, weiter funktionieren.",
+  "0e41d5b23fff4d46": "Anweisungen",
+  "34e36aed17e7486f": "Schritte, die der Agent befolgt…",
+  "d5042c871aa6729a": "Aktiviert",
+  "60e5073841ccdc57": "Fähigkeit aktiviert",
+  "d1b3eb8864c7054e": "Fähigkeit erstellen",
+  "48c9f7a8987e8cc2": "Fähigkeiten werden geladen…",
+  "56b8f8208a16fe77": "Noch keine globalen Fähigkeiten.",
+  "188008e0210539e9": "Neue Fähigkeit",
+  "7168aac650646f04": "Fähigkeit wird geladen…",
+  "b28502a77d8a2794": "Diese Fähigkeit existiert nicht mehr.",
   "d1ea933de69c01dd": "Umgebung aktualisieren?",
   "c83f1bb3e7755ff6": [
     ["product"],
@@ -12028,7 +12194,6 @@
   "02477072923c8465": "Wie Maestro",
   "33d5505b36afe66b": "Denkprozess und Tool-Aufrufe anzeigen",
   "39186cd300c1aa06": "Zeige Maestros vollständigen Denkprozess und alle Tool-Aufrufe. Wenn deaktiviert, zeigen Maestro-Chats während der Arbeit einen kurzen Status und danach eine Zusammenfassung.",
-  "0e41d5b23fff4d46": "Anweisungen",
   "d1bd11cd7b5330e9": "Eine Umgebung auf einmal",
   "28a027afe5c19ad3": "Wähle eine Umgebung, um ihre Erinnerungen zu sehen.",
   "3fa8f2db539948b2": "Wird geladen",
@@ -12049,7 +12214,6 @@
   "594e7e2af13a8e52": "Smartphones zeigen die ersten vier aktivierten Bereiche; Android-Tablet-Leisten zeigen alle aktivierten Bereiche. Übrige Bereiche erscheinen oben in den Einstellungen. Ausgeblendete Bereiche erscheinen nur hier. Einstellungen bleibt immer zuletzt. Auf diesem Gerät gespeichert.",
   "e4ae57e5f7524e2b": "Wähle die Links für die Navigation. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "36c7621ada1896ee": "Navigationseinträge",
-  "d5042c871aa6729a": "Aktiviert",
   "6e25510bf3a902c4": [["tab"], " anzeigen"],
   "99d18c196f32dd0e": [["tab"], " ausblenden"],
   "93e4cb5e21ff0d3c": [["tab"], " nach oben verschieben"],
@@ -12124,7 +12288,6 @@
   "f6073c3a3b8a7b7a": "Ein Thread, neue Sitzung",
   "767c5d67fe1a1da5": [["label"], ", ", ["value"]],
   "3fd00c81db91d7e3": ["Filter ", ["number"], " entfernen"],
-  "88811154ed734369": "Keine Umgebungen entsprechen diesen Filtern. Ändere den Filter oben.",
   "a4a6198c6841fb28": "Aufgabe wird gespeichert",
   "2b79cc41a1d0bc6a": "Warte, bis die Aufgabe gespeichert ist, bevor du die Ansicht verlässt.",
   "1019f7f4e0084b01": "Änderungen verwerfen?",
@@ -12311,6 +12474,10 @@
   "5e1c8b8b6c8dc95c": "bevorzugtes mikrofon",
   "344f18b7e0c9de55": "mikrofonreihenfolge",
   "854d61dc6458ad00": "bluetooth",
+  "6f6018edd7df132a": "fähigkeiten",
+  "fb33743c2f72ce26": "globale fähigkeiten",
+  "83b6281505b74de0": "anpassung",
+  "c335ff3702da00a0": "abläufe",
   "dc845cca193227bc": "angeheftete projekte",
   "4152826c1131416d": "übersetzung",
   "ecda66e1e997fa4d": "englisch",
@@ -12428,9 +12595,8 @@
   "f7b4e2b4d29e5382": "Diese Zusage verwerfen?",
   "2b7848fb8d2feadf": "Sie wandert nach Geschlossen und der Suite-Agent arbeitet nicht weiter daran.",
   "3b76c3181f79915d": "Diese Entscheidung konnte nicht gespeichert werden",
-  "44731ae2946fb30f": "Punkt (Standard)",
-  "047b61c3132f4541": "Diese Erinnerung konnte nicht vergessen werden",
   "95e772d5d6e2697e": ["Kein Thread in dieser Suite sieht „", ["key"], "“ mehr."],
+  "047b61c3132f4541": "Diese Erinnerung konnte nicht vergessen werden",
   "421a73cfb9a81616": "Diese Entscheidung korrigieren",
   "6163ff9c139f4cd2": "Jeder Thread in dieser Suite sieht den korrigierten Text.",
   "7b0aa21dde485b57": "Offen",
@@ -12441,6 +12607,7 @@
   "e8a01e150a4e51c8": "Basiert auf",
   "3c40cb2858159cdb": "Korrigieren",
   "813b80a5f5f5b855": "Vergessen",
+  "44731ae2946fb30f": "Punkt (Standard)",
   "a1cf5e07cfeb4e0b": "Suite-Agent",
   "fc5579c572d11342": "Thread",
   "d95195a20528499e": "Korrigieren",
