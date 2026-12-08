@@ -1573,6 +1573,144 @@ export function summarizeKCodeToolCalls(
           );
       break;
     }
+    case "skill-list": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Listed Global Skills ${{ count }} time`,
+                other: part`Listed Global Skills ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to list Global Skills ${{ count }} time`,
+                other: part`Tried to list Global Skills ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read a Global Skill ${{ count }} time`,
+                other: part`Read a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read a Global Skill ${{ count }} time`,
+                other: part`Tried to read a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-create": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Created a Global Skill ${{ count }} time`,
+                other: part`Created a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to create a Global Skill ${{ count }} time`,
+                other: part`Tried to create a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated a Global Skill ${{ count }} time`,
+                other: part`Updated a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update a Global Skill ${{ count }} time`,
+                other: part`Tried to update a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-delete": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Deleted a Global Skill ${{ count }} time`,
+                other: part`Deleted a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to delete a Global Skill ${{ count }} time`,
+                other: part`Tried to delete a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "skill-run": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Ran a Global Skill ${{ count }} time`,
+                other: part`Ran a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to run a Global Skill ${{ count }} time`,
+                other: part`Tried to run a Global Skill ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "mcp-server-list": {
       const count = selected.length;
       label = done

@@ -57,6 +57,12 @@ export type KCodeMcpToolSummaryAction =
   | "environment-update"
   | "theme-read"
   | "theme-set"
+  | "skill-list"
+  | "skill-read"
+  | "skill-create"
+  | "skill-update"
+  | "skill-delete"
+  | "skill-run"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
@@ -471,6 +477,12 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
   ),
   kcode_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   kcode_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  kcode_skill_list: tool(["List", "Listing", "Listed", "Global Skills"], "skill-list"),
+  kcode_skill_get: tool(["Read", "Reading", "Read", "a Global Skill"], "skill-read"),
+  kcode_skill_create: tool(["Create", "Creating", "Created", "a Global Skill"], "skill-create"),
+  kcode_skill_update: tool(["Update", "Updating", "Updated", "a Global Skill"], "skill-update"),
+  kcode_skill_delete: tool(["Delete", "Deleting", "Deleted", "a Global Skill"], "skill-delete"),
+  kcode_skill_execute: tool(["Run", "Running", "Ran", "a Global Skill"], "skill-run"),
   kcode_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   kcode_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],

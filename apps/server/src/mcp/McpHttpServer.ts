@@ -76,6 +76,8 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import { GlobalSkillsToolkit } from "./toolkits/globalSkills/tools.ts";
+import * as GlobalSkillsHandlers from "./toolkits/globalSkills/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -125,6 +127,8 @@ import { MaestroSuitesToolkit } from "./toolkits/maestroSuites/tools.ts";
 import * as MaestroSuitesHandlers from "./toolkits/maestroSuites/handlers.ts";
 import { SuiteSyncToolkit } from "./toolkits/suiteSync/tools.ts";
 import * as SuiteSyncHandlers from "./toolkits/suiteSync/handlers.ts";
+import { GlobalSkillSyncToolkit } from "./toolkits/globalSkillSync/tools.ts";
+import * as GlobalSkillSyncHandlers from "./toolkits/globalSkillSync/handlers.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
@@ -1491,6 +1495,11 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+const layerGlobalSkillsToolkit = toolkitRegistration(
+  GlobalSkillsToolkit,
+  GlobalSkillsHandlers.layer,
+);
+
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
 // Reports may name any tool this server advertises, read when a report arrives.
@@ -1557,6 +1566,11 @@ const layerMaestroSuitesToolkit = toolkitRegistration(
 
 const layerSuiteSyncToolkit = toolkitRegistration(SuiteSyncToolkit, SuiteSyncHandlers.layer);
 
+const layerGlobalSkillSyncToolkit = toolkitRegistration(
+  GlobalSkillSyncToolkit,
+  GlobalSkillSyncHandlers.layer,
+);
+
 /**
  * Maestro's own tools, listed only inside its project (`visibleToMaestroOnly`), and the one a
  * thread working for Maestro or a Suite agent messages it with (`visibleToMaestroOwnedOrSuiteAgent`).
@@ -1580,6 +1594,7 @@ export const layerSuiteToolkits = Layer.mergeAll(
   layerSuiteSendToolkit,
   layerMaestroSuitesToolkit,
   layerSuiteSyncToolkit,
+  layerGlobalSkillSyncToolkit,
 );
 
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
@@ -1637,6 +1652,7 @@ export const layerTools = Layer.mergeAll(
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
+  layerGlobalSkillsToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,

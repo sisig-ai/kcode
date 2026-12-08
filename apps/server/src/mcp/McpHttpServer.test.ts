@@ -55,6 +55,7 @@ import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
+import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -1669,6 +1670,7 @@ it.effect(
               Layer.mock(SuiteMirror.SuiteMirror)({
                 suiteOfThread: () => Effect.succeedNone,
               }),
+              Layer.mock(GlobalSkillService.GlobalSkillService)({}),
               Layer.mock(PeerLinks.PeerLinks)({}),
               Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({}),
               Layer.mock(SuiteService.SuiteService)({

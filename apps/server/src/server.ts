@@ -111,6 +111,7 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as SuiteMirror from "./suite/SuiteMirror.ts";
 import * as SuiteRemoteSync from "./suite/SuiteRemoteSync.ts";
+import * as GlobalSkillSync from "./globalSkills/GlobalSkillSync.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
@@ -752,6 +753,8 @@ const layerSuiteMirror = SuiteMirror.layer;
 
 const layerSuiteRemoteSync = SuiteRemoteSync.layer;
 
+const layerGlobalSkillSync = GlobalSkillSync.layer;
+
 const layerMaestroThreadReports = MaestroThreadReports.layer.pipe(
   Layer.provide(
     Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
@@ -994,6 +997,10 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     SuiteRemoteSync.SuiteRemoteSync.pipe(Effect.flatMap((sync) => sync.start())),
   ).pipe(Layer.provide(layerSuiteRemoteSync)),
+  // Keeps Global Skills the same on every linked environment, whichever way the link runs.
+  Layer.effectDiscard(
+    GlobalSkillSync.GlobalSkillSync.pipe(Effect.flatMap((sync) => sync.start())),
+  ).pipe(Layer.provide(layerGlobalSkillSync)),
 )
   .pipe(
     Layer.provide(
