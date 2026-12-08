@@ -179,6 +179,41 @@ export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A,
   );
 
 /**
+ * `readsAsCaller`, and a read for an outside control client. The client has no thread, so its
+ * tool names the Suite or uses Maestro's single store; a linked peer is refused here.
+ */
+export const readsAsCallerOrExternal = <P, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        yield* McpInvocationContext.requireThreadOrExternalClient(scope, "This tool");
+        return yield* handle(params);
+      }),
+    undefined,
+  );
+
+/** `actsAsCaller`, and a write for an outside control client, which must not be read-only. */
+export const actsAsCallerOrExternal = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        yield* McpInvocationContext.requireThreadOrExternalClient(scope, "This tool");
+        if (scope.thread !== undefined) {
+          yield* requireThreadCaller;
+          yield* writingCaller;
+        } else {
+          yield* refuseReadOnlyClient;
+        }
+        return yield* handle(params);
+      }),
+    undefined,
+  );
+
+/**
  * Changes something that belongs to no thread, such as a pending upload or a
  * scheduled task. Work a linked environment started may not: none of it
  * carries the link's origin, so none of it is that link's.
@@ -457,6 +492,16 @@ const THREAD_ONLY = new Set<unknown>([
 ]);
 
 /**
+ * Thread-bound declarations an outside control client may also call. Their handlers take the Suite
+ * (or Maestro's one store) explicitly and refuse a link, so the routing guard must not reject them.
+ */
+const THREAD_OR_EXTERNAL = new Set<unknown>([
+  McpInvocationContext.visibleToSuiteThreadsOrExternal,
+  McpInvocationContext.visibleToSuiteAgentOrExternal,
+  McpInvocationContext.visibleToMaestroOrExternal,
+]);
+
+/**
  * A Suite agent's authority is fixed: it may coordinate and answer. It may approve, merge, or push
  * only in a turn the user typed, not in a background check or any turn someone else started. A call
  * it sends from a linked machine carries the role and the turn, not a local thread scope.
@@ -499,7 +544,8 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const remote = remoteCheckOf(declaration);
     if (
       remote === undefined &&
-      !THREAD_ONLY.has(Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen))
+      !THREAD_ONLY.has(Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen)) &&
+      !THREAD_OR_EXTERNAL.has(Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen))
     )
       return yield* Effect.die(
         `${name} acts as its calling thread, so outside clients must not be offered it.`,

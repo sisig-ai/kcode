@@ -31,10 +31,16 @@ const Outcome = TrimmedNonEmptyString.check(
 );
 const CommitmentText = TrimmedString.check(Schema.isMaxLength(SUITE_COMMITMENT_TEXT_MAX_LENGTH));
 
+const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+  description:
+    "Only for clients outside KCode: the Suite's slug (e.g. project-kcode), an old slug, or its id. Omit inside a Suite thread.",
+});
+
 /** An ISO 8601 date or date-time, such as `2026-04-14` or `2026-04-14T09:00:00.000Z`. */
 const IsoDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}/));
 
 export const SuiteCommitmentOpenInput = Schema.Struct({
+  suite: SuiteRef,
   outcome: Outcome.annotate({
     description: "What you promised, in one line. Example: 'The 1.0 changelog is written'.",
   }),
@@ -61,6 +67,7 @@ export const SuiteCommitmentOpenInput = Schema.Struct({
 export type SuiteCommitmentOpenInput = typeof SuiteCommitmentOpenInput.Type;
 
 export const SuiteCommitmentUpdateInput = Schema.Struct({
+  suite: SuiteRef,
   id: TrimmedNonEmptyString.annotate({ description: "The commitment id from a listing." }),
   outcome: Schema.optional(Outcome).annotate({ description: "The promise, if it changed." }),
   doneWhen: Schema.optional(CommitmentText).annotate({
@@ -83,6 +90,7 @@ export const SuiteCommitmentUpdateInput = Schema.Struct({
 export type SuiteCommitmentUpdateInput = typeof SuiteCommitmentUpdateInput.Type;
 
 export const SuiteCommitmentCloseInput = Schema.Struct({
+  suite: SuiteRef,
   id: TrimmedNonEmptyString.annotate({ description: "The commitment id from a listing." }),
   state: Schema.Literals(["done", "dropped"]).annotate({
     description: "done when the done rule is met, dropped when it no longer matters.",
@@ -95,6 +103,7 @@ export const SuiteCommitmentCloseInput = Schema.Struct({
 export type SuiteCommitmentCloseInput = typeof SuiteCommitmentCloseInput.Type;
 
 export const SuiteCommitmentListInput = Schema.Struct({
+  suite: SuiteRef,
   includeClosed: Schema.optional(Schema.Boolean).annotate({
     description: "Also return the newest closed ones.",
   }),
@@ -144,7 +153,7 @@ const SuiteCommitmentOpenTool = Tool.make("suite_commitment_open", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOrExternal);
 
 const SuiteCommitmentUpdateTool = Tool.make("suite_commitment_update", {
   description:
@@ -160,7 +169,7 @@ const SuiteCommitmentUpdateTool = Tool.make("suite_commitment_update", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOrExternal);
 
 const SuiteCommitmentCloseTool = Tool.make("suite_commitment_close", {
   description:
@@ -176,7 +185,7 @@ const SuiteCommitmentCloseTool = Tool.make("suite_commitment_close", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOrExternal);
 
 const SuiteCommitmentListTool = Tool.make("suite_commitment_list", {
   description:
@@ -192,7 +201,7 @@ const SuiteCommitmentListTool = Tool.make("suite_commitment_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOrExternal);
 
 const SuiteRecallTool = Tool.make("suite_recall", {
   description:

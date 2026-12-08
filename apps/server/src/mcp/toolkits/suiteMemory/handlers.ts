@@ -11,9 +11,9 @@ import {
 } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
-  suite_memory_read: McpToolAccess.readsAsCaller((input: SuiteMemoryReadInput) =>
+  suite_memory_read: McpToolAccess.readsAsCallerOrExternal((input: SuiteMemoryReadInput) =>
     Effect.gen(function* () {
-      const { store } = yield* memoryStoreOfCaller();
+      const { store } = yield* memoryStoreOfCaller(input.suite);
       const memory = yield* store.read(input.query);
       const brief = input.query === undefined && input.all !== true;
       const openCommitments =
@@ -28,9 +28,9 @@ export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
       };
     }),
   ),
-  suite_memory_write: McpToolAccess.actsAsCaller((input: SuiteMemoryWriteInput) =>
+  suite_memory_write: McpToolAccess.actsAsCallerOrExternal((input: SuiteMemoryWriteInput) =>
     Effect.gen(function* () {
-      const { store } = yield* memoryStoreOfCaller();
+      const { store } = yield* memoryStoreOfCaller(input.suite);
       const { entry, total, proposalFor } = yield* store.write({
         key: input.key,
         text: input.text,

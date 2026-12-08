@@ -57,6 +57,14 @@ import {
   SuitesSnapshot,
 } from "./suite.ts";
 import {
+  McpApiTokenCreateInput,
+  McpApiTokenCreateResult,
+  McpApiTokenError,
+  McpApiTokenListResult,
+  McpApiTokenRevokeInput,
+  McpApiTokenRevokeResult,
+} from "./mcpApiToken.ts";
+import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -614,6 +622,9 @@ export const WS_METHODS = {
   suitesUndoMemory: "suites.undoMemory",
   suitesUpdateCommitment: "suites.updateCommitment",
   suitesDismissNeedsYou: "suites.dismissNeedsYou",
+  mcpApiTokensList: "mcpApiTokens.list",
+  mcpApiTokensCreate: "mcpApiTokens.create",
+  mcpApiTokensRevoke: "mcpApiTokens.revoke",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -1946,6 +1957,24 @@ const WsSuitesDismissNeedsYouRpc = Rpc.make(WS_METHODS.suitesDismissNeedsYou, {
   error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
 });
 
+const WsMcpApiTokensListRpc = Rpc.make(WS_METHODS.mcpApiTokensList, {
+  payload: Schema.Struct({}),
+  success: McpApiTokenListResult,
+  error: Schema.Union([McpApiTokenError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpApiTokensCreateRpc = Rpc.make(WS_METHODS.mcpApiTokensCreate, {
+  payload: McpApiTokenCreateInput,
+  success: McpApiTokenCreateResult,
+  error: Schema.Union([McpApiTokenError, EnvironmentAuthorizationError]),
+});
+
+const WsMcpApiTokensRevokeRpc = Rpc.make(WS_METHODS.mcpApiTokensRevoke, {
+  payload: McpApiTokenRevokeInput,
+  success: McpApiTokenRevokeResult,
+  error: Schema.Union([McpApiTokenError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2895,6 +2924,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsSuitesUndoMemoryRpc,
   WsSuitesUpdateCommitmentRpc,
   WsSuitesDismissNeedsYouRpc,
+  WsMcpApiTokensListRpc,
+  WsMcpApiTokensCreateRpc,
+  WsMcpApiTokensRevokeRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,

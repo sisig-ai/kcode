@@ -479,6 +479,10 @@
       "types": "./src/state/suites.ts",
       "default": "./src/state/suites.ts"
     },
+    "./state/mcp-api-tokens": {
+      "types": "./src/state/mcpApiTokens.ts",
+      "default": "./src/state/mcpApiTokens.ts"
+    },
     "./state/thread-sort": {
       "types": "./src/state/threadSort.ts",
       "default": "./src/state/threadSort.ts"

@@ -22,7 +22,13 @@ const dependencies = [
   ThreadManagementService.ThreadManagementService,
 ];
 
+const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+  description:
+    "Only for clients outside KCode: the Suite's slug (e.g. project-kcode), an old slug, or its id. Omit inside a Suite thread.",
+});
+
 export const SuiteMemoryReadInput = Schema.Struct({
+  suite: SuiteRef,
   query: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Only entries whose key or text contains this text, ignoring case.",
@@ -42,6 +48,7 @@ export const SuiteMemoryReadInput = Schema.Struct({
 export type SuiteMemoryReadInput = typeof SuiteMemoryReadInput.Type;
 
 export const SuiteMemoryWriteInput = Schema.Struct({
+  suite: SuiteRef,
   key: TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
     description: "Short slug that identifies the fact; writing the same key replaces it.",
   }),
@@ -99,7 +106,7 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
 
 const SuiteMemoryWriteTool = Tool.make("suite_memory_write", {
   description:
@@ -115,7 +122,7 @@ const SuiteMemoryWriteTool = Tool.make("suite_memory_write", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
 
 const SuiteMemoryForgetTool = Tool.make("suite_memory_forget", {
   description:

@@ -556,6 +556,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 );
             }
           }
+          // A client outside KCode frames its first message with its label and authority.
+          const outsideSender = McpInvocationContext.outsideSenderOf(scope);
           const result = yield* ThreadMessageIntake.launchThread({
             commandId,
             threadId,
@@ -582,6 +584,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                       : {}),
                     text: input.message ?? "",
                     attachments,
+                    ...(outsideSender === undefined ? {} : { outsideSender }),
                     ...(input.outputSchema === undefined
                       ? {}
                       : { outputSchema: input.outputSchema }),

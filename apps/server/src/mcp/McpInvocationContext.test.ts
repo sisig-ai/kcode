@@ -4,6 +4,7 @@ import {
   McpCapabilityUnavailableError,
   PreviewAutomationUnavailableError,
   ProviderInstanceId,
+  SuiteId,
   ThreadId,
 } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
@@ -133,4 +134,122 @@ it("acts at an administrator's ceiling for a client approved above it", () => {
       "auto",
     ).runtimeModeCeiling,
   ).toBe("auto");
+});
+
+const suiteThread: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("environment-1"),
+  requestNamespace: "thread:suite",
+  thread: {
+    threadId: ThreadId.make("thread:suite"),
+    providerSessionId: "provider-session-suite",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  suite: { suiteId: SuiteId.make("suite:release"), agent: true, title: "Release" },
+  client: undefined,
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
+};
+const plainThread: McpInvocationContext.McpInvocationScope = {
+  environmentId: suiteThread.environmentId,
+  requestNamespace: "thread:plain",
+  thread: { ...suiteThread.thread!, threadId: ThreadId.make("thread:plain") },
+  client: undefined,
+  capabilities: suiteThread.capabilities,
+  issuedAt: 1,
+};
+const externalClient = (
+  authority?: "delegated" | "unattended",
+): McpInvocationContext.McpInvocationScope => ({
+  environmentId: EnvironmentId.make("environment-1"),
+  requestNamespace: "client:outside",
+  thread: undefined,
+  client: {
+    sessionId: "client:outside",
+    label: "Grok Bot",
+    access: "full-access",
+    ...(authority === undefined ? {} : { authority }),
+  },
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
+});
+const linkedClient: McpInvocationContext.McpInvocationScope = {
+  ...externalClient(),
+  client: {
+    sessionId: "client:link",
+    label: "Other KCode",
+    access: "full-access",
+    linked: true,
+  },
+};
+
+const enabled = (
+  predicate: () => boolean,
+  invocation: McpInvocationContext.McpInvocationScope,
+): Effect.Effect<boolean> =>
+  Effect.sync(predicate).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+  );
+
+it.effect(
+  "lists Suite and Maestro tools for Suite threads, Maestro, and outside control clients",
+  () =>
+    Effect.gen(function* () {
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsOrExternal, suiteThread),
+      ).toBe(true);
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsOrExternal, externalClient()),
+      ).toBe(true);
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsOrExternal, plainThread),
+      ).toBe(false);
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsOrExternal, linkedClient),
+      ).toBe(false);
+
+      expect(yield* enabled(McpInvocationContext.visibleToSuiteAgentOrExternal, suiteThread)).toBe(
+        true,
+      );
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteAgentOrExternal, {
+          ...suiteThread,
+          suite: { ...suiteThread.suite!, agent: false },
+        }),
+      ).toBe(false);
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteAgentOrExternal, externalClient()),
+      ).toBe(true);
+      expect(yield* enabled(McpInvocationContext.visibleToSuiteAgentOrExternal, linkedClient)).toBe(
+        false,
+      );
+
+      expect(
+        yield* enabled(McpInvocationContext.visibleToMaestroOrExternal, {
+          ...plainThread,
+          maestro: true,
+        }),
+      ).toBe(true);
+      expect(yield* enabled(McpInvocationContext.visibleToMaestroOrExternal, plainThread)).toBe(
+        false,
+      );
+      expect(
+        yield* enabled(McpInvocationContext.visibleToMaestroOrExternal, externalClient()),
+      ).toBe(true);
+      expect(yield* enabled(McpInvocationContext.visibleToMaestroOrExternal, linkedClient)).toBe(
+        false,
+      );
+    }),
+);
+
+it("frames an outside client's message with its label and authority", () => {
+  expect(McpInvocationContext.outsideSenderOf(externalClient("delegated"))).toEqual({
+    label: "Grok Bot",
+    authority: "delegated",
+  });
+  expect(McpInvocationContext.outsideSenderOf(externalClient())).toEqual({
+    label: "Grok Bot",
+    authority: "unattended",
+  });
+  expect(McpInvocationContext.outsideSenderOf(suiteThread)).toBeUndefined();
+  expect(McpInvocationContext.outsideSenderOf(linkedClient)).toBeUndefined();
 });

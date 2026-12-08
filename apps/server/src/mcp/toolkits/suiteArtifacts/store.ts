@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { suiteFailure } from "../suite/access.ts";
+import { assertOwnSuiteRef, suiteFailure, suiteForCall } from "../suite/access.ts";
 
 export interface SuiteArtifactStore {
   readonly list: () => Effect.Effect<ReadonlyArray<SuiteArtifactSummary>, OrchestratorMcpFailure>;
@@ -37,7 +37,9 @@ const NO_SUITE = new OrchestratorMcpFailure({
   message: "This tool is only available to threads in a Suite.",
 });
 
-export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(function* () {
+export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(function* (
+  ref?: string,
+) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const threadId = scope.thread?.threadId;
   const suites = yield* SuiteService.SuiteService;
@@ -49,6 +51,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isSome(home)) {
       const { suite } = home.value;
+      yield* assertOwnSuiteRef(ref, suite.id);
       return {
         store: {
           list: () => suites.listArtifacts(suite.id).pipe(Effect.mapError(suiteFailure)),
@@ -70,6 +73,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
       .pipe(Effect.orElseSucceed(() => Option.none<SuiteMirror.SuiteMirrorHome>()));
     if (Option.isSome(mirrored)) {
       const mirror = mirrored.value;
+      yield* assertOwnSuiteRef(ref, mirror.suiteId);
       return {
         store: {
           list: () => mirrors.list(mirror).pipe(Effect.mapError(suiteFailure)),
@@ -81,7 +85,24 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
         } satisfies SuiteArtifactStore,
       };
     }
+
+    return yield* NO_SUITE;
   }
 
-  return yield* NO_SUITE;
+  // An outside control client has no thread: it names the Suite and writes without one.
+  if (!McpInvocationContext.externalControlClient(scope)) return yield* NO_SUITE;
+  const { suite } = yield* suiteForCall(ref);
+  return {
+    store: {
+      list: () => suites.listArtifacts(suite.id).pipe(Effect.mapError(suiteFailure)),
+      read: (name) =>
+        suites.readArtifact({ suiteId: suite.id, name }).pipe(Effect.mapError(suiteFailure)),
+      write: (input) =>
+        suites
+          .writeArtifact({ suiteId: suite.id, ...input })
+          .pipe(Effect.map(summaryOf), Effect.mapError(suiteFailure)),
+      delete: (name) =>
+        suites.deleteArtifact({ suiteId: suite.id, name }).pipe(Effect.mapError(suiteFailure)),
+    } satisfies SuiteArtifactStore,
+  };
 });

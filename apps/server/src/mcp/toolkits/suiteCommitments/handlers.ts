@@ -5,7 +5,7 @@ import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import { recall } from "../../../suite/recall.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { suiteAgentOnly, suiteFailure } from "../suite/access.ts";
+import { suiteAgentOnly, suiteAgentOrExternal, suiteFailure } from "../suite/access.ts";
 import {
   SuiteCommitmentsToolkit,
   type SuiteCommitmentCloseInput,
@@ -19,9 +19,9 @@ import {
 const RECALL_ARTIFACT_LIMIT = 100;
 
 export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
-  suite_commitment_open: McpToolAccess.actsAsCaller((input: SuiteCommitmentOpenInput) =>
+  suite_commitment_open: McpToolAccess.actsAsCallerOrExternal((input: SuiteCommitmentOpenInput) =>
     Effect.gen(function* () {
-      const suite = yield* suiteAgentOnly();
+      const suite = yield* suiteAgentOrExternal(input.suite);
       const suites = yield* SuiteService.SuiteService;
       const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
       // A thread without an environment is one on this machine.
@@ -47,28 +47,29 @@ export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
         .pipe(Effect.mapError(suiteFailure));
     }),
   ),
-  suite_commitment_update: McpToolAccess.actsAsCaller((input: SuiteCommitmentUpdateInput) =>
-    Effect.gen(function* () {
-      const suite = yield* suiteAgentOnly();
-      const suites = yield* SuiteService.SuiteService;
-      return yield* suites
-        .updateCommitment({
-          suiteId: suite.id,
-          commitmentId: input.id,
-          ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
-          ...(input.doneWhen === undefined ? {} : { doneWhen: input.doneWhen }),
-          ...(input.owner === undefined ? {} : { owner: input.owner }),
-          ...(input.state === undefined ? {} : { state: input.state }),
-          ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
-          ...(input.retryAt === undefined ? {} : { retryAt: input.retryAt }),
-          ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
-        })
-        .pipe(Effect.mapError(suiteFailure));
-    }),
+  suite_commitment_update: McpToolAccess.actsAsCallerOrExternal(
+    (input: SuiteCommitmentUpdateInput) =>
+      Effect.gen(function* () {
+        const suite = yield* suiteAgentOrExternal(input.suite);
+        const suites = yield* SuiteService.SuiteService;
+        return yield* suites
+          .updateCommitment({
+            suiteId: suite.id,
+            commitmentId: input.id,
+            ...(input.outcome === undefined ? {} : { outcome: input.outcome }),
+            ...(input.doneWhen === undefined ? {} : { doneWhen: input.doneWhen }),
+            ...(input.owner === undefined ? {} : { owner: input.owner }),
+            ...(input.state === undefined ? {} : { state: input.state }),
+            ...(input.dueAt === undefined ? {} : { dueAt: input.dueAt }),
+            ...(input.retryAt === undefined ? {} : { retryAt: input.retryAt }),
+            ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+          })
+          .pipe(Effect.mapError(suiteFailure));
+      }),
   ),
-  suite_commitment_close: McpToolAccess.actsAsCaller((input: SuiteCommitmentCloseInput) =>
+  suite_commitment_close: McpToolAccess.actsAsCallerOrExternal((input: SuiteCommitmentCloseInput) =>
     Effect.gen(function* () {
-      const suite = yield* suiteAgentOnly();
+      const suite = yield* suiteAgentOrExternal(input.suite);
       const suites = yield* SuiteService.SuiteService;
       return yield* suites
         .closeCommitment({
@@ -81,9 +82,9 @@ export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
         .pipe(Effect.mapError(suiteFailure));
     }),
   ),
-  suite_commitment_list: McpToolAccess.readsAsCaller((input: SuiteCommitmentListInput) =>
+  suite_commitment_list: McpToolAccess.readsAsCallerOrExternal((input: SuiteCommitmentListInput) =>
     Effect.gen(function* () {
-      const suite = yield* suiteAgentOnly();
+      const suite = yield* suiteAgentOrExternal(input.suite);
       const suites = yield* SuiteService.SuiteService;
       const commitments = yield* suites
         .listCommitments({

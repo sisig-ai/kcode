@@ -43,6 +43,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as McpApiTokenStore from "../auth/McpApiTokenStore.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -1134,6 +1135,126 @@ it.effect("admits provider and OAuth client credentials and points only clients 
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect("admits a static API token over plain HTTP until it is revoked", () => {
+  const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerApiTokens = McpApiTokenStore.layer.pipe(
+    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provide(layerPlatform),
+  );
+  const layerTest = Layer.mergeAll(
+    layerPlatform,
+    layerApiTokens,
+    ServerConfig.layerTest(process.cwd(), { prefix: "kcode-mcp-api-token-test-" }).pipe(
+      Layer.provide(layerPlatform),
+    ),
+    NodeHttpServer.layerTest,
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const store = yield* McpApiTokenStore.McpApiTokenStore;
+      const created = yield* store.create({
+        label: "Grok Bot",
+        authority: "unattended",
+        expiresInDays: null,
+      });
+      const seen: Array<McpInvocationContext.McpInvocationScope> = [];
+      const ProbeToolkit = Toolkit.make(
+        Tool.make("probe", {
+          description: "Reports the caller.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        }),
+      );
+      const layerServer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          ProbeToolkit,
+          McpToolAccess.toLayer(ProbeToolkit, {
+            probe: McpToolAccess.reads(() =>
+              McpInvocationContext.McpInvocationContext.pipe(
+                Effect.tap((scope) => Effect.sync(() => seen.push(scope))),
+                Effect.as({ ok: true }),
+              ),
+            ),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: () => Effect.undefined,
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(environmentId),
+            getDescriptor: Effect.die("unused"),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${created.secret}`,
+      };
+      const initialize = yield* httpClient.post("/mcp", {
+        headers,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"grok-bot","version":"1.0.0"}}}`,
+          "application/json",
+        ),
+      });
+      expect(initialize.status).toBe(200);
+      const sessionHeaders = {
+        ...headers,
+        "mcp-session-id": initialize.headers["mcp-session-id"]!,
+        "mcp-protocol-version": "2025-06-18",
+      };
+      const toolsList = yield* httpClient.post("/mcp", {
+        headers: sessionHeaders,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+          "application/json",
+        ),
+      });
+      expect(toolsList.status).toBe(200);
+      const called = yield* httpClient.post("/mcp", {
+        headers: sessionHeaders,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{}}}`,
+          "application/json",
+        ),
+      });
+      expect(called.status).toBe(200);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({
+        requestNamespace: `api-token:${created.token.id}`,
+        thread: undefined,
+        client: {
+          sessionId: `api-token:${created.token.id}`,
+          label: "Grok Bot",
+          access: "full-access",
+          apiTokenId: created.token.id,
+          authority: "unattended",
+        },
+      });
+
+      yield* store.revoke(created.token.id);
+      const revoked = yield* httpClient.post("/mcp", {
+        headers,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"grok-bot","version":"1.0.0"}}}`,
+          "application/json",
+        ),
+      });
+      expect(revoked.status).toBe(401);
+    }),
+  ).pipe(Effect.provide(layerTest));
+});
 
 it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected credentials", () => {
   const messages: Array<unknown> = [];
@@ -2511,4 +2632,148 @@ it.effect("reads a linked environment's role from KCode-Sender-Role", () =>
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "offers Suite and Maestro tools to outside control clients but not to plain threads or links",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clientCaller = (
+          token: string,
+          linked: boolean,
+        ): McpInvocationContext.McpInvocationScope => ({
+          environmentId,
+          requestNamespace: token,
+          thread: undefined,
+          client: {
+            sessionId: token,
+            label: "Grok Bot",
+            access: "full-access",
+            ...(linked ? { linked: true } : { apiTokenId: token, authority: "delegated" }),
+          },
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        });
+        const threadCaller = (
+          token: string,
+          suiteAgent: boolean,
+        ): McpInvocationContext.McpThreadInvocationScope => ({
+          environmentId,
+          requestNamespace: token,
+          thread: {
+            threadId: ThreadId.make(`thread-${token}`),
+            providerSessionId: token,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          ...(suiteAgent
+            ? { suite: { suiteId: SuiteId.make("suite:listed"), agent: true, title: "Listed" } }
+            : {}),
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        });
+        const scopes = new Map([
+          ["externalToken", clientCaller("externalToken", false)],
+          ["plainToken", threadCaller("plainToken", false)],
+          ["suiteToken", threadCaller("suiteToken", true)],
+          ["linkedToken", clientCaller("linkedToken", true)],
+        ]);
+        const probe = {
+          description: "Probe.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return" as const,
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        };
+        const ListedToolkit = Toolkit.make(
+          Tool.make("suite_threads_probe", probe).annotate(
+            McpSchema.EnabledWhen,
+            McpInvocationContext.visibleToSuiteThreadsOrExternal,
+          ),
+          Tool.make("suite_agent_probe", probe).annotate(
+            McpSchema.EnabledWhen,
+            McpInvocationContext.visibleToSuiteAgentOrExternal,
+          ),
+          Tool.make("maestro_probe", probe).annotate(
+            McpSchema.EnabledWhen,
+            McpInvocationContext.visibleToMaestroOrExternal,
+          ),
+        );
+        const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
+        const settingsContext = yield* Layer.build(
+          ServerSettings.layerTest({ linkedEnvironmentsEnabled: true }),
+        );
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.toolkitRegistration(
+            ListedToolkit,
+            McpToolAccess.toLayer(ListedToolkit, {
+              suite_threads_probe: reads,
+              suite_agent_probe: reads,
+              maestro_probe: reads,
+            }),
+          ),
+        ).pipe(
+          Layer.provide(Layer.succeedContext(settingsContext)),
+          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (presented) =>
+                Effect.succeed(
+                  scopes.get(presented) as
+                    | McpInvocationContext.McpThreadInvocationScope
+                    | undefined,
+                ),
+            }),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+        const listedFor = (token: string) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+            };
+            const initialized = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const response = yield* httpClient.post("/mcp", {
+              headers: {
+                ...headers,
+                "mcp-session-id": initialized.headers["mcp-session-id"]!,
+                "mcp-protocol-version": "2025-06-18",
+              },
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+                "application/json",
+              ),
+            });
+            const body = yield* response.json;
+            const result = (body as { result?: { tools: ReadonlyArray<{ name: string }> } }).result;
+            if (result === undefined) {
+              throw new Error(`tools/list failed: ${JSON.stringify(body)}`);
+            }
+            return result.tools.map((tool) => tool.name).toSorted();
+          });
+
+        expect(yield* listedFor("externalToken")).toEqual([
+          "maestro_probe",
+          "suite_agent_probe",
+          "suite_threads_probe",
+        ]);
+        expect(yield* listedFor("suiteToken")).toEqual([
+          "suite_agent_probe",
+          "suite_threads_probe",
+        ]);
+        expect(yield* listedFor("plainToken")).toEqual([]);
+        expect(yield* listedFor("linkedToken")).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

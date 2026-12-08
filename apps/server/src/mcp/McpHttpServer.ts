@@ -24,6 +24,8 @@ import {
   AuthSessionId,
   DeviceToolError,
   MAESTRO_PROJECT_ID,
+  McpApiTokenId,
+  type McpApiToken,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
@@ -37,6 +39,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as McpApiTokenStore from "../auth/McpApiTokenStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -362,6 +366,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const apiTokens = yield* Effect.serviceOption(McpApiTokenStore.McpApiTokenStore);
+  const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
+  const environmentId = Option.isSome(serverEnvironment)
+    ? yield* serverEnvironment.value.getEnvironmentId
+    : undefined;
   const maestroReports = yield* Effect.serviceOption(MaestroThreadReports.MaestroThreadReports);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -372,11 +381,22 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     client: McpInvocationContext.McpClientCaller | undefined,
   ) => {
     const body = response.body;
-    if (client === undefined || Option.isNone(sessions) || body._tag !== "Stream") return response;
+    if (client === undefined || body._tag !== "Stream") return response;
     if (request.headers["mcp-method"] === "events/stream") return response;
-    const invalidated = sessions.value
-      .awaitInvalidation(AuthSessionId.make(client.sessionId))
-      .pipe(Effect.ignore);
+    // A static API token has no session lifetime; its stream ends when the token is revoked.
+    const invalidated =
+      client.apiTokenId !== undefined
+        ? Option.isSome(apiTokens)
+          ? apiTokens.value
+              .awaitRevocation(McpApiTokenId.make(client.apiTokenId))
+              .pipe(Effect.ignore)
+          : undefined
+        : Option.isSome(sessions)
+          ? sessions.value
+              .awaitInvalidation(AuthSessionId.make(client.sessionId))
+              .pipe(Effect.ignore)
+          : undefined;
+    if (invalidated === undefined) return response;
     return HttpServerResponse.setBody(
       response,
       HttpBody.stream(
@@ -478,8 +498,44 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   ) {
     const authorization = request.headers.authorization;
     const token = parseBearerToken(request) ?? "";
+    const apiTokenInvocation =
+      Option.isSome(apiTokens) && environmentId !== undefined && token.length > 0
+        ? yield* apiTokens.value.authenticate(token).pipe(
+            Effect.catchTags({
+              McpApiTokenStoreError: (cause) =>
+                Effect.logWarning("MCP API token authentication failed.", { cause }).pipe(
+                  Effect.as(Option.none<McpApiToken>()),
+                ),
+            }),
+            Effect.flatMap((found) =>
+              Option.isNone(found)
+                ? Effect.undefined
+                : Clock.currentTimeMillis.pipe(
+                    Effect.map((issuedAt): McpInvocationContext.McpInvocationScope => ({
+                      environmentId,
+                      requestNamespace: `api-token:${found.value.id}`,
+                      thread: undefined,
+                      client: {
+                        sessionId: `api-token:${found.value.id}`,
+                        label: found.value.label,
+                        access: "full-access",
+                        apiTokenId: found.value.id,
+                        authority: found.value.authority,
+                      },
+                      capabilities: new Set<McpInvocationContext.McpCapability>([
+                        "orchestration",
+                        "worktree",
+                        "pull-requests",
+                      ]),
+                      issuedAt,
+                    })),
+                  ),
+            ),
+          )
+        : undefined;
     const invocation =
       (yield* registry.resolve(token)) ??
+      apiTokenInvocation ??
       (Option.isSome(clients) && token.length > 0
         ? yield* clients.value.authenticate(request)
         : undefined);

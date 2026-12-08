@@ -23,6 +23,11 @@ const dependencies = [
   PeerLinks.PeerLinks,
 ];
 
+const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+  description:
+    "Only for clients outside KCode: the Suite's slug (e.g. project-kcode), an old slug, or its id. Omit inside a Suite thread.",
+});
+
 /** A member as an agent sees it: `local` says whether it runs on this environment. */
 export const SuiteThreadView = Schema.Struct({
   threadId: ThreadId,
@@ -71,10 +76,13 @@ export type SuiteThreadRemoveInput = typeof SuiteThreadRemoveInput.Type;
 export const SuiteThreadRemoveResult = Schema.Struct({ removed: Schema.Boolean });
 export type SuiteThreadRemoveResult = typeof SuiteThreadRemoveResult.Type;
 
+export const SuiteThreadListInput = Schema.Struct({ suite: SuiteRef });
+export type SuiteThreadListInput = typeof SuiteThreadListInput.Type;
+
 const SuiteThreadListTool = Tool.make("suite_thread_list", {
   description:
     "List the threads in this Suite, on this environment and on linked ones. Each has `local` telling you where it runs; open one with kcode_thread_read.",
-  // No `parameters`: an explicit empty Struct serializes to an invalid MCP input schema.
+  parameters: SuiteThreadListInput,
   success: SuiteThreadListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -85,7 +93,7 @@ const SuiteThreadListTool = Tool.make("suite_thread_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOrExternal);
 
 const SuiteThreadAdoptTool = Tool.make("suite_thread_adopt", {
   description:

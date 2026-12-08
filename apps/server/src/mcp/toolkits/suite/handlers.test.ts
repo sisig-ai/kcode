@@ -92,6 +92,23 @@ const linkedScopeFor = (sessionId: string): McpInvocationContext.McpInvocationSc
   },
 });
 
+const externalScope = (
+  authority: "delegated" | "unattended" = "delegated",
+): McpInvocationContext.McpInvocationScope => ({
+  environmentId,
+  requestNamespace: "client:outside",
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 0,
+  thread: undefined,
+  client: {
+    sessionId: "client:outside",
+    label: "Grok Bot",
+    access: "full-access",
+    apiTokenId: "token-1",
+    authority,
+  },
+});
+
 const invoke = <Tools extends Record<string, Tool.Any>, Name extends keyof Tools & string>(
   built: Toolkit.WithHandler<Tools>,
   threadId: ThreadId,
@@ -1567,6 +1584,142 @@ it.effect("suite_recall puts the owner's decision first and stays inside its bud
       expect(
         recalled.results.reduce((total, hit) => total + hit.snippet.length, 0),
       ).toBeLessThanOrEqual(4000);
+    }),
+  );
+});
+
+it.effect("an outside client names a Suite by slug, an old slug, or its id", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, memory }) {
+      const alpha = yield* suites.create({ title: "Alpha", goal: "Ship 1.0" });
+      yield* suites.update({ suiteId: alpha.id, slug: "alpha-renamed" });
+
+      expect(
+        yield* invokeAs(memory, externalScope(), "suite_memory_read", {
+          suite: "alpha-renamed",
+        }),
+      ).toEqual({ suite: { title: "Alpha", goal: "Ship 1.0" }, entries: [] });
+      // The slug it left behind still resolves.
+      expect(
+        yield* invokeAs(memory, externalScope(), "suite_memory_read", { suite: alpha.slug }),
+      ).toMatchObject({ suite: { title: "Alpha" } });
+      // So does its id.
+      expect(
+        yield* invokeAs(memory, externalScope(), "suite_memory_read", { suite: alpha.id }),
+      ).toMatchObject({ suite: { title: "Alpha" } });
+
+      expect(yield* invokeAs(memory, externalScope(), "suite_memory_read", {})).toMatchObject({
+        code: "invalid_request",
+        message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+      });
+      expect(
+        yield* invokeAs(memory, externalScope(), "suite_memory_read", { suite: "no-such-suite" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("no-such-suite"),
+      });
+    }),
+  );
+});
+
+it.effect("an outside client writes a Suite's memory, artifacts, commitments, and threads", () => {
+  const member = ThreadId.make("thread:member");
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, memory, artifacts, commitments, threads }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      const suite = alpha.slug;
+
+      expect(
+        yield* invokeAs(memory, externalScope("delegated"), "suite_memory_write", {
+          suite,
+          key: "decision",
+          text: "Ship on the 14th.",
+          kind: "project",
+        }),
+      ).toMatchObject({ entry: { key: "decision", origin: "owner" } });
+
+      // Unattended authority cannot overwrite the user's decision, so it becomes a proposal.
+      expect(
+        yield* invokeAs(memory, externalScope("unattended"), "suite_memory_write", {
+          suite,
+          key: "decision",
+          text: "Ship on the 21st.",
+        }),
+      ).toMatchObject({
+        entry: { origin: "member" },
+        note: expect.stringContaining("saved as the proposal"),
+      });
+
+      yield* suites.openCommitment({
+        suiteId: alpha.id,
+        outcome: "The changelog is written",
+        doneWhen: "tests pass",
+        owner: "coordinator",
+        source: "agent",
+      });
+      // An outside client's brief carries the open commitments, as a Suite agent's does.
+      expect(
+        yield* invokeAs(memory, externalScope(), "suite_memory_read", { suite }),
+      ).toMatchObject({ openCommitments: [expect.stringContaining("The changelog is written")] });
+      expect(
+        yield* invokeAs(commitments, externalScope(), "suite_commitment_list", { suite }),
+      ).toMatchObject({ commitments: [{ outcome: "The changelog is written" }] });
+
+      yield* suites.writeArtifact({ suiteId: alpha.id, name: "plan.md", content: "# Plan" });
+      expect(
+        yield* invokeAs(artifacts, externalScope(), "suite_artifact_write", {
+          suite,
+          name: "plan.md",
+          content: "# Plan\n\n1. Ship",
+          expectedRevision: 1,
+        }),
+      ).toMatchObject({ revision: 2 });
+      expect(
+        yield* invokeAs(artifacts, externalScope(), "suite_artifact_write", {
+          suite,
+          name: "plan.md",
+          content: "# Plan, again",
+          expectedRevision: 1,
+        }),
+      ).toMatchObject({ code: "invalid_request" });
+
+      yield* suites.addThread({
+        suiteId: alpha.id,
+        threadId: member,
+        title: "Member",
+        source: "adopted",
+      });
+      expect(
+        yield* invokeAs(threads, externalScope(), "suite_thread_list", { suite }),
+      ).toMatchObject({ threads: [{ threadId: member }] });
+    }),
+  );
+});
+
+it.effect("a Suite thread may repeat its own Suite but never name another", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, memory }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      const beta = yield* suites.create({ title: "Beta" });
+      yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_write", {
+        key: "gate",
+        text: "The changelog is the gate.",
+      });
+
+      expect(
+        yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_read", {
+          suite: alpha.slug,
+        }),
+      ).toMatchObject({ suite: { title: "Alpha" }, entries: [{ key: "gate" }] });
+      expect(
+        yield* invoke(memory, beta.coordinatorThreadId, "suite_memory_read", { suite: alpha.slug }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "A Suite thread can only use its own Suite; omit suite.",
+      });
     }),
   );
 });

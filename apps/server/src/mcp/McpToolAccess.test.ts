@@ -145,6 +145,14 @@ const ProbeToolkit = Toolkit.make(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
   ),
+  Tool.make("reads_as_caller_or_external", probe).annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.visibleToSuiteThreadsOrExternal,
+  ),
+  Tool.make("acts_as_caller_or_external", probe).annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.visibleToSuiteThreadsOrExternal,
+  ),
   Tool.make("writes", probe),
   Tool.make("writes_with_capability", probe),
   Tool.make("writes_threads", {
@@ -166,6 +174,8 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   reads: McpToolAccess.reads(() => ran),
   reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
   acts_as_caller: McpToolAccess.actsAsCaller(() => ran),
+  reads_as_caller_or_external: McpToolAccess.readsAsCallerOrExternal(() => ran),
+  acts_as_caller_or_external: McpToolAccess.actsAsCallerOrExternal(() => ran),
   writes: McpToolAccess.writes(() => ran),
   writes_with_capability: McpToolAccess.writesWithCapability(() => ran),
   writes_threads: McpToolAccess.writesThreads(
@@ -213,6 +223,8 @@ export const refusedAtCompileTime = () => {
       reads: unchecked,
       reads_as_caller: unchecked,
       acts_as_caller: unchecked,
+      reads_as_caller_or_external: unchecked,
+      acts_as_caller_or_external: unchecked,
       writes: unchecked,
       writes_with_capability: unchecked,
       writes_threads: unchecked,
@@ -286,6 +298,13 @@ const atCeilingClient: McpInvocationContext.McpInvocationScope = {
   },
 };
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
+// A Suite thread sees the Suite-and-external tools; a plain thread does not.
+const suiteProbe = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+  ...threadCaller(threadId),
+  suite: { suiteId: SuiteId.make("suite:probe"), agent: true, title: "Probe" },
+});
+const suiteCaller = suiteProbe(supervisedThreadId);
+const endedSuiteCaller = suiteProbe(endedThreadId);
 
 it.effect.each([
   ["reads", ended, {}, "ran"],
@@ -306,6 +325,13 @@ it.effect.each([
   ["acts_as_caller", unknownOwnerBackground, {}, "parent_not_active"],
   ["acts_as_caller", silentRun, {}, "ran"],
   ["acts_as_caller", silentRunOtherProvider, {}, "parent_not_active"],
+
+  ["reads_as_caller_or_external", suiteCaller, {}, "ran"],
+  ["reads_as_caller_or_external", fullAccessClient, {}, "ran"],
+  ["acts_as_caller_or_external", suiteCaller, {}, "ran"],
+  ["acts_as_caller_or_external", endedSuiteCaller, {}, "parent_not_active"],
+  ["acts_as_caller_or_external", fullAccessClient, {}, "ran"],
+  ["acts_as_caller_or_external", readOnlyClient, {}, "capability_denied"],
 
   ["writes", supervised, {}, "ran"],
   ["writes", ended, {}, "parent_not_active"],
@@ -515,6 +541,23 @@ it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
     }).pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
       Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
+      Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+    ),
+);
+
+// A linked peer is another KCode environment, not an outside control client.
+it.effect.each(["reads_as_caller_or_external", "acts_as_caller_or_external"] as const)(
+  "%s refuses a linked peer behind discovery",
+  (tool) =>
+    Effect.gen(function* () {
+      const built = yield* ProbeToolkit;
+      const { result } = yield* built
+        .handle(tool, {})
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
+      expect(result).toMatchObject({ code: "thread_credential_required" });
+    }).pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, linkedClient),
       Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
     ),
 );

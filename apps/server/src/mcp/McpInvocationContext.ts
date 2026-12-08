@@ -8,6 +8,7 @@ import {
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2OutsideSender,
   type RuntimeMode,
   type SuiteId,
   type ThreadId,
@@ -42,6 +43,10 @@ export interface McpClientCaller {
   readonly sessionId: string;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  /** Set for a static API token; its stream ends when that token is revoked. */
+  readonly apiTokenId?: string | undefined;
+  /** A static API token's mode. OAuth clients leave it unset, which reads as unattended. */
+  readonly authority?: "delegated" | "unattended" | undefined;
   /**
    * Another KCode environment's peer link. What it starts here carries its
    * session as `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
@@ -230,6 +235,25 @@ export const pendingUploadOwner = (scope: McpInvocationScope): string =>
   scope.thread?.threadId ?? scope.requestNamespace;
 
 /**
+ * A caller signed in from outside KCode with no thread to act as: an OAuth client, a static API
+ * token, or the CLI. A linked peer is another KCode environment, not an outside orchestrator, and
+ * it acts through what that environment's thread sent.
+ */
+export const externalControlClient = (scope: McpInvocationScope): boolean =>
+  scope.thread === undefined && scope.client !== undefined && scope.client.linked !== true;
+
+/** The sender label an outside control client's message carries; absent for threads and links. */
+export const outsideSenderOf = (
+  scope: McpInvocationScope,
+): OrchestrationV2OutsideSender | undefined =>
+  scope.client === undefined || !externalControlClient(scope)
+    ? undefined
+    : {
+        label: scope.client.label,
+        authority: scope.client.authority ?? "unattended",
+      };
+
+/**
  * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.
  * EnabledWhen only receives the MCP client profile, so read the KCode caller from the request fiber.
  */
@@ -356,6 +380,42 @@ export const visibleToSuiteThreadsOnly = (): boolean => {
   return scope?.thread !== undefined && scope.suite !== undefined;
 };
 
+/**
+ * `visibleToSuiteThreadsOnly`, and listed for an outside control client, which names its Suite in
+ * the call instead of acting as one of its threads.
+ */
+export const visibleToSuiteThreadsOrExternal = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    (scope?.thread !== undefined && scope.suite !== undefined) ||
+    (scope !== undefined && externalControlClient(scope))
+  );
+};
+
+/**
+ * `visibleToSuiteAgentOnly`, and listed for an outside control client, which acts for the Suite's
+ * owner rather than as one of its threads.
+ */
+export const visibleToSuiteAgentOrExternal = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    (scope?.thread !== undefined && scope.suite?.agent === true) ||
+    (scope !== undefined && externalControlClient(scope))
+  );
+};
+
+/** `visibleToMaestroOnly`, and listed for an outside control client, which reads one Maestro memory. */
+export const visibleToMaestroOrExternal = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    (scope?.thread !== undefined && scope.maestro === true) ||
+    (scope !== undefined && externalControlClient(scope))
+  );
+};
+
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
   ? PreviewAutomationUnavailableError
   : McpCapabilityUnavailableError;
@@ -414,3 +474,14 @@ export const requireThreadScope = (scope: McpInvocationScope, operation: string)
   scope.thread === undefined
     ? Effect.fail(threadCallerRequired(operation))
     : Effect.succeed(scope as McpThreadInvocationScope);
+
+/**
+ * A tool that acts as the calling thread, or takes an explicit Suite from an outside control
+ * client. A linked peer has no thread here and does not get this: its own environment acts for it.
+ */
+export const requireThreadOrExternalClient = (scope: McpInvocationScope, operation: string) =>
+  scope.thread !== undefined
+    ? Effect.succeed(scope as McpThreadInvocationScope)
+    : externalControlClient(scope)
+      ? Effect.succeed(scope)
+      : Effect.fail(threadCallerRequired(operation));

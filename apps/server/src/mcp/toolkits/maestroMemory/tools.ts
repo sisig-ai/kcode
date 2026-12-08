@@ -94,7 +94,7 @@ const MaestroMemoryReadTool = Tool.make("maestro_memory_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOrExternal);
 
 const MaestroMemoryWriteTool = Tool.make("maestro_memory_write", {
   description:
@@ -110,7 +110,7 @@ const MaestroMemoryWriteTool = Tool.make("maestro_memory_write", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOrExternal);
 
 const MaestroMemoryForgetTool = Tool.make("maestro_memory_forget", {
   description:

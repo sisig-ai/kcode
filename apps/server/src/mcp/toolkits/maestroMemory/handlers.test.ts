@@ -38,6 +38,21 @@ const scope = {
   client: undefined,
 } as const;
 
+const externalScope = {
+  environmentId: EnvironmentId.make("environment"),
+  requestNamespace: "client:outside",
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 0,
+  thread: undefined,
+  client: {
+    sessionId: "client:outside",
+    label: "Grok Bot",
+    access: "full-access",
+    apiTokenId: "token-1",
+    authority: "delegated",
+  },
+} as const;
+
 const threadShell = (projectId: ProjectId) =>
   ({
     id: callerThreadId,
@@ -53,10 +68,13 @@ const threadShell = (projectId: ProjectId) =>
     updatedAt: "2026-01-01T00:00:00.000Z",
   }) as never;
 
-const makeHarness = (projectId: ProjectId) => {
+const makeHarness = (
+  projectId: ProjectId,
+  callerScope: McpInvocationContext.McpInvocationScope = scope,
+) => {
   const dependencies = Layer.mergeAll(
     ServerConfig.layerTest(process.cwd(), { prefix: "kcode-maestro-memory-mcp-test-" }),
-    Layer.succeed(McpInvocationContext.McpInvocationContext, scope),
+    Layer.succeed(McpInvocationContext.McpInvocationContext, callerScope),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: () => Effect.succeed(threadShell(projectId)),
     }),
@@ -152,5 +170,28 @@ it.effect("refuses every memory tool outside the Maestro project", () => {
         message: "This tool is only available to Maestro, in the Maestro project.",
       });
     }
+  }).pipe(Effect.provide(harness.dependencies));
+});
+
+it.effect("lets an outside control client read and write Maestro's memory", () => {
+  const harness = makeHarness(MAESTRO_PROJECT_ID, externalScope);
+  return Effect.gen(function* () {
+    expect(
+      yield* harness.call("maestro_memory_write", {
+        key: "pref-default-model",
+        text: "Use Sonnet for small fixes.",
+        kind: "preference",
+      }),
+    ).toMatchObject({ entry: { key: "pref-default-model" }, total: 1 });
+
+    expect(yield* harness.call("maestro_memory_read", {})).toMatchObject({
+      entries: [{ key: "pref-default-model", kind: "preference" }],
+      total: 1,
+    });
+
+    // Forgetting stays a thread action: an outside client reads and saves.
+    expect(
+      yield* harness.call("maestro_memory_forget", { key: "pref-default-model" }),
+    ).toMatchObject({ code: "thread_credential_required" });
   }).pipe(Effect.provide(harness.dependencies));
 });

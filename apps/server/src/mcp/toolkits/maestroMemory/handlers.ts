@@ -8,6 +8,7 @@ import {
 } from "../../../maestro/MaestroMemory.ts";
 import * as ThreadAccess from "../../threadAccess.ts";
 import { readView } from "../memoryBrief.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   MaestroMemoryToolkit,
@@ -17,7 +18,10 @@ import {
 } from "./tools.ts";
 
 // Memory is Maestro's alone: its tools are useless, and confusing, in a normal project thread.
+// An outside control client is the user's own orchestrator, so it reads and writes the same memory.
 const maestroThreadOnly = Effect.fnUntraced(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (McpInvocationContext.externalControlClient(scope)) return;
   const caller = yield* ThreadAccess.readCaller();
   if (caller.caller?.projectId !== MAESTRO_PROJECT_ID) {
     return yield* new OrchestratorMcpFailure({
@@ -34,7 +38,7 @@ const memoryFailure = (error: MaestroMemoryInputError | MaestroMemoryStoreError)
   });
 
 export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
-  maestro_memory_read: McpToolAccess.readsAsCaller((input: MaestroMemoryReadInput) =>
+  maestro_memory_read: McpToolAccess.readsAsCallerOrExternal((input: MaestroMemoryReadInput) =>
     Effect.gen(function* () {
       yield* maestroThreadOnly();
       const memory = yield* MaestroMemory;
@@ -44,7 +48,7 @@ export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
       return { ...readView(input, entries), total: entries.length };
     }),
   ),
-  maestro_memory_write: McpToolAccess.actsAsCaller((input: MaestroMemoryWriteInput) =>
+  maestro_memory_write: McpToolAccess.actsAsCallerOrExternal((input: MaestroMemoryWriteInput) =>
     Effect.gen(function* () {
       yield* maestroThreadOnly();
       const memory = yield* MaestroMemory;

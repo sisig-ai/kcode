@@ -3,6 +3,7 @@ import {
   GitCommandError,
   MaestroEnsureError,
   MaestroMemoryError,
+  McpApiTokenError,
   OrchestrationDispatchCommandError,
   SuiteError,
 } from "@kcode/contracts";
@@ -293,6 +294,7 @@ import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
+import * as McpApiTokenStore from "./auth/McpApiTokenStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import * as SourceControlRateLimit from "@kcode/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@kcode/shared/path";
@@ -1500,6 +1502,9 @@ const toSuiteRpcError = (
   }
 };
 
+const toMcpApiTokenRpcError = (cause: McpApiTokenStore.McpApiTokenStoreError): McpApiTokenError =>
+  new McpApiTokenError({ message: cause.message, cause });
+
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -1525,6 +1530,7 @@ export const layerWsRpc = (
       const maestro = yield* MaestroService.MaestroService;
       const maestroMemory = yield* MaestroMemory.MaestroMemory;
       const suiteService = yield* SuiteService.SuiteService;
+      const mcpApiTokens = yield* McpApiTokenStore.McpApiTokenStore;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -3377,6 +3383,18 @@ export const layerWsRpc = (
           suiteService.setCommitmentStateByUser(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.suitesDismissNeedsYou]: (input) =>
           suiteService.dismissNeedsYou(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.mcpApiTokensList]: () =>
+          mcpApiTokens.list().pipe(
+            Effect.map((tokens) => ({ tokens: [...tokens] })),
+            Effect.mapError(toMcpApiTokenRpcError),
+          ),
+        [WS_METHODS.mcpApiTokensCreate]: (input) =>
+          mcpApiTokens.create(input).pipe(Effect.mapError(toMcpApiTokenRpcError)),
+        [WS_METHODS.mcpApiTokensRevoke]: (input) =>
+          mcpApiTokens.revoke(input.id).pipe(
+            Effect.map((revoked) => ({ revoked })),
+            Effect.mapError(toMcpApiTokenRpcError),
+          ),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>

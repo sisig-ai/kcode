@@ -3,6 +3,7 @@ import {
   type MilestoneEvent as MilestoneEventValue,
   MilestoneEvent,
   type MilestoneFilter,
+  McpApiTokenId,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -16,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { McpSchema, type McpServer } from "effect/ai";
 
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as McpApiTokenStore from "../auth/McpApiTokenStore.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
@@ -74,10 +76,28 @@ const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
 export const make = Effect.gen(function* () {
   const hub = yield* MilestoneHub.MilestoneHub;
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const apiTokens = yield* Effect.serviceOption(McpApiTokenStore.McpApiTokenStore);
   // A webhook subscription outlives its request, so it ends itself when the client's session does.
   const untilRevoked = Effect.fnUntraced(function* <A>(items: Stream.Stream<A>) {
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-    const sessionId = Option.getOrUndefined(scope)?.client?.sessionId;
+    const client = Option.getOrUndefined(scope)?.client;
+    const apiTokenId = client?.apiTokenId;
+    if (apiTokenId !== undefined) {
+      if (Option.isNone(apiTokens)) return items;
+      const revoked = apiTokens.value.awaitRevocation(McpApiTokenId.make(apiTokenId)).pipe(
+        Effect.ignore,
+        Effect.andThen(
+          Effect.fail(
+            new McpSchema.Forbidden({
+              message: "Access revoked",
+              data: { reason: "Access revoked" },
+            }),
+          ),
+        ),
+      );
+      return items.pipe(Stream.interruptWhen(revoked));
+    }
+    const sessionId = client?.sessionId;
     if (sessionId === undefined || Option.isNone(sessions)) return items;
     const revoked = sessions.value.awaitInvalidation(AuthSessionId.make(sessionId)).pipe(
       Effect.ignore,

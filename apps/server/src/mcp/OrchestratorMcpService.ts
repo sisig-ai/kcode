@@ -131,6 +131,7 @@ import {
   clientModeCeiling,
   type McpInvocationScope,
   type McpThreadInvocationScope,
+  outsideSenderOf,
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
@@ -3963,6 +3964,9 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      // A client outside KCode frames its message with its label and authority; a link and a
+      // thread here already say who sent it.
+      const outsideSender = outsideSenderOf(scope);
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -3977,6 +3981,7 @@ const make = Effect.gen(function* () {
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
             : {}),
+          ...(outsideSender === undefined ? {} : { outsideSender }),
           messageId,
           text: input.message,
           attachments: [],

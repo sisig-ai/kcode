@@ -5,6 +5,7 @@ import {
   SuiteArtifactContent,
   SuiteArtifactName,
   SuiteArtifactSummary,
+  TrimmedNonEmptyString,
 } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -21,12 +22,21 @@ const dependencies = [
   ThreadManagementService.ThreadManagementService,
 ];
 
+const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+  description:
+    "Only for clients outside KCode: the Suite's slug (e.g. project-kcode), an old slug, or its id. Omit inside a Suite thread.",
+});
+
+export const SuiteArtifactListInput = Schema.Struct({ suite: SuiteRef });
+export type SuiteArtifactListInput = typeof SuiteArtifactListInput.Type;
+
 export const SuiteArtifactListResult = Schema.Struct({
   artifacts: Schema.Array(SuiteArtifactSummary),
 });
 export type SuiteArtifactListResult = typeof SuiteArtifactListResult.Type;
 
 export const SuiteArtifactReadInput = Schema.Struct({
+  suite: SuiteRef,
   name: SuiteArtifactName.annotate({ description: "The artifact's name, as listed." }),
 });
 export type SuiteArtifactReadInput = typeof SuiteArtifactReadInput.Type;
@@ -35,6 +45,7 @@ export const SuiteArtifactReadResult = SuiteArtifact;
 export type SuiteArtifactReadResult = typeof SuiteArtifactReadResult.Type;
 
 export const SuiteArtifactWriteInput = Schema.Struct({
+  suite: SuiteRef,
   name: SuiteArtifactName.annotate({
     description: "The artifact's name. Writing a new name creates it.",
   }),
@@ -64,7 +75,7 @@ export type SuiteArtifactDeleteResult = typeof SuiteArtifactDeleteResult.Type;
 const SuiteArtifactListTool = Tool.make("suite_artifact_list", {
   description:
     "List the artifacts in this Suite's Artifacts: markdown documents every thread in the Suite shares and the user can read. Each has a name, revision and updatedAt.",
-  // No `parameters`: an explicit empty Struct serializes to an invalid MCP input schema.
+  parameters: SuiteArtifactListInput,
   success: SuiteArtifactListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -75,7 +86,7 @@ const SuiteArtifactListTool = Tool.make("suite_artifact_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
 
 const SuiteArtifactReadTool = Tool.make("suite_artifact_read", {
   description:
@@ -91,7 +102,7 @@ const SuiteArtifactReadTool = Tool.make("suite_artifact_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
 
 const SuiteArtifactWriteTool = Tool.make("suite_artifact_write", {
   description:
@@ -107,7 +118,7 @@ const SuiteArtifactWriteTool = Tool.make("suite_artifact_write", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
 
 const SuiteArtifactDeleteTool = Tool.make("suite_artifact_delete", {
   description:

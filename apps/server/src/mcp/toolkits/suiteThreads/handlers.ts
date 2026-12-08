@@ -13,11 +13,12 @@ import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { suiteAgentOnly, suiteFailure } from "../suite/access.ts";
+import { suiteAgentOnly, suiteAgentOrExternal, suiteFailure } from "../suite/access.ts";
 import {
   SuiteThreadsToolkit,
   type SuiteGoalUpdateInput,
   type SuiteThreadAdoptInput,
+  type SuiteThreadListInput,
   type SuiteThreadRemoveInput,
   type SuiteThreadView,
 } from "./tools.ts";
@@ -60,10 +61,10 @@ const localThreadOf = Effect.fn("suite.localThreadOf")(function* (threadId: Thre
 });
 
 export const layer = McpToolAccess.toLayer(SuiteThreadsToolkit, {
-  suite_thread_list: McpToolAccess.readsAsCaller(() =>
+  suite_thread_list: McpToolAccess.readsAsCallerOrExternal((input: SuiteThreadListInput) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
-      const suite = yield* suiteAgentOnly();
+      const suite = yield* suiteAgentOrExternal(input.suite);
       return { threads: [...viewOf(suite, scope.environmentId)] };
     }),
   ),

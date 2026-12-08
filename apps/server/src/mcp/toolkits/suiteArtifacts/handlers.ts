@@ -5,27 +5,28 @@ import { artifactStoreOfCaller } from "./store.ts";
 import {
   SuiteArtifactsToolkit,
   type SuiteArtifactDeleteInput,
+  type SuiteArtifactListInput,
   type SuiteArtifactReadInput,
   type SuiteArtifactWriteInput,
 } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(SuiteArtifactsToolkit, {
-  suite_artifact_list: McpToolAccess.readsAsCaller(() =>
+  suite_artifact_list: McpToolAccess.readsAsCallerOrExternal((input: SuiteArtifactListInput) =>
     Effect.gen(function* () {
-      const { store } = yield* artifactStoreOfCaller();
+      const { store } = yield* artifactStoreOfCaller(input.suite);
       const artifacts = yield* store.list();
       return { artifacts: [...artifacts] };
     }),
   ),
-  suite_artifact_read: McpToolAccess.readsAsCaller((input: SuiteArtifactReadInput) =>
+  suite_artifact_read: McpToolAccess.readsAsCallerOrExternal((input: SuiteArtifactReadInput) =>
     Effect.gen(function* () {
-      const { store } = yield* artifactStoreOfCaller();
+      const { store } = yield* artifactStoreOfCaller(input.suite);
       return yield* store.read(input.name);
     }),
   ),
-  suite_artifact_write: McpToolAccess.actsAsCaller((input: SuiteArtifactWriteInput) =>
+  suite_artifact_write: McpToolAccess.actsAsCallerOrExternal((input: SuiteArtifactWriteInput) =>
     Effect.gen(function* () {
-      const { store } = yield* artifactStoreOfCaller();
+      const { store } = yield* artifactStoreOfCaller(input.suite);
       return yield* store.write({
         name: input.name,
         content: input.content,

@@ -1412,3 +1412,66 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
+
+it("frames an outside client's send with its label and authority", async () => {
+  const targetThreadId = ThreadId.make("thread-mcp-outside-target");
+  let sent: ThreadManagementService.ThreadManagementSendInput | undefined;
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(threadId === targetThreadId ? liveThreadShell(threadId) : null),
+          getProjectThreadRecords: (input) =>
+            Effect.succeed({
+              thread: liveThreadShell(input.threadId),
+            } as unknown as OrchestrationV2ThreadProjection),
+          sendToThread: (input) => {
+            sent = input;
+            return Effect.succeed({
+              run: { id: "run-outside", status: "queued" },
+              delivery: "queued",
+            } as unknown as ThreadManagementService.ThreadManagementSendResult);
+          },
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+  const externalScope: McpInvocationContext.McpInvocationScope = {
+    environmentId,
+    requestNamespace: "client:outside",
+    thread: undefined,
+    client: {
+      sessionId: "client:outside",
+      label: "Grok Bot",
+      access: "full-access",
+      apiTokenId: "token-1",
+      authority: "delegated",
+    },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const result = yield* service.sendToThread(externalScope, {
+      threadId: targetThreadId,
+      message: "Ship it.",
+    });
+    expect(result.threadId).toBe(targetThreadId);
+    expect(sent?.outsideSender).toEqual({ label: "Grok Bot", authority: "delegated" });
+    expect(sent?.senderThreadId).toBeUndefined();
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
