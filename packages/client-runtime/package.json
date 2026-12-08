@@ -483,6 +483,10 @@
       "types": "./src/state/mcpApiTokens.ts",
       "default": "./src/state/mcpApiTokens.ts"
     },
+    "./state/control-plane": {
+      "types": "./src/state/controlPlane.ts",
+      "default": "./src/state/controlPlane.ts"
+    },
     "./state/thread-sort": {
       "types": "./src/state/threadSort.ts",
       "default": "./src/state/threadSort.ts"

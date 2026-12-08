@@ -75,6 +75,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mcpApiTokensList]: AuthAccessWriteScope,
   [WS_METHODS.mcpApiTokensCreate]: AuthAccessWriteScope,
   [WS_METHODS.mcpApiTokensRevoke]: AuthAccessWriteScope,
+  // Taking a Suite from another machine, and forcing it back, changes which machine runs it.
+  [WS_METHODS.controlPlaneTransplantHere]: AuthOrchestrationOperateScope,
+  [WS_METHODS.controlPlaneResolveWait]: AuthOrchestrationOperateScope,
+  [WS_METHODS.controlPlaneForceUnlock]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,

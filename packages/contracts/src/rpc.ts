@@ -196,6 +196,18 @@ import {
   PersistChatAttachmentsResult,
 } from "./chatAttachment.ts";
 import {
+  ControlPlaneError,
+  ControlPlaneForceUnlockInput,
+  ControlPlaneLease,
+  ControlPlanePeers,
+  ControlPlanePreflight,
+  ControlPlanePreflightInput,
+  ControlPlaneResolveWaitInput,
+  ControlPlaneSnapshot,
+  ControlPlaneTransplantInput,
+  ControlPlaneTransplantResult,
+} from "./controlPlane.ts";
+import {
   OrchestrationGetFullThreadDiffError,
   OrchestrationGetTurnDiffError,
 } from "./checkpointDiff.ts";
@@ -625,6 +637,12 @@ export const WS_METHODS = {
   mcpApiTokensList: "mcpApiTokens.list",
   mcpApiTokensCreate: "mcpApiTokens.create",
   mcpApiTokensRevoke: "mcpApiTokens.revoke",
+  controlPlaneSubscribe: "controlPlane.subscribe",
+  controlPlaneDescribePeers: "controlPlane.describePeers",
+  controlPlanePreflight: "controlPlane.preflight",
+  controlPlaneTransplantHere: "controlPlane.transplantHere",
+  controlPlaneResolveWait: "controlPlane.resolveWait",
+  controlPlaneForceUnlock: "controlPlane.forceUnlock",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
@@ -1975,6 +1993,43 @@ const WsMcpApiTokensRevokeRpc = Rpc.make(WS_METHODS.mcpApiTokensRevoke, {
   error: Schema.Union([McpApiTokenError, EnvironmentAuthorizationError]),
 });
 
+const WsControlPlaneSubscribeRpc = Rpc.make(WS_METHODS.controlPlaneSubscribe, {
+  payload: Schema.Struct({}),
+  success: ControlPlaneSnapshot,
+  error: Schema.Union([ControlPlaneError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsControlPlaneDescribePeersRpc = Rpc.make(WS_METHODS.controlPlaneDescribePeers, {
+  payload: Schema.Struct({}),
+  success: ControlPlanePeers,
+  error: Schema.Union([ControlPlaneError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlanePreflightRpc = Rpc.make(WS_METHODS.controlPlanePreflight, {
+  payload: ControlPlanePreflightInput,
+  success: ControlPlanePreflight,
+  error: Schema.Union([ControlPlaneError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneTransplantHereRpc = Rpc.make(WS_METHODS.controlPlaneTransplantHere, {
+  payload: ControlPlaneTransplantInput,
+  success: ControlPlaneTransplantResult,
+  error: Schema.Union([ControlPlaneError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneResolveWaitRpc = Rpc.make(WS_METHODS.controlPlaneResolveWait, {
+  payload: ControlPlaneResolveWaitInput,
+  success: Schema.Void,
+  error: Schema.Union([ControlPlaneError, EnvironmentAuthorizationError]),
+});
+
+const WsControlPlaneForceUnlockRpc = Rpc.make(WS_METHODS.controlPlaneForceUnlock, {
+  payload: ControlPlaneForceUnlockInput,
+  success: ControlPlaneLease,
+  error: Schema.Union([ControlPlaneError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2927,6 +2982,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpApiTokensListRpc,
   WsMcpApiTokensCreateRpc,
   WsMcpApiTokensRevokeRpc,
+  WsControlPlaneSubscribeRpc,
+  WsControlPlaneDescribePeersRpc,
+  WsControlPlanePreflightRpc,
+  WsControlPlaneTransplantHereRpc,
+  WsControlPlaneResolveWaitRpc,
+  WsControlPlaneForceUnlockRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
