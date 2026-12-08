@@ -231,17 +231,33 @@ export const isLiveCallerShell = (
     hasPendingBackgroundSubagent(shell.pendingBackgroundTasks, providerInstanceId));
 
 /** Thread callers need a live run or its background subagent in an unarchived thread. OAuth clients rely on their session and ceiling. */
-export function assertLiveCaller({ caller, scope }: Caller) {
-  if (caller === undefined) return Effect.void;
-  return isLiveCallerShell(caller, scope.thread?.providerInstanceId)
-    ? Effect.void
-    : Effect.fail(
-        new OrchestratorMcpFailure({
-          code: "parent_not_active",
-          message: "The calling provider no longer owns an active thread run.",
-        }),
-      );
-}
+export const assertLiveCaller = Effect.fn("mcp.assertLiveCaller")(function* ({
+  caller,
+  scope,
+  threads,
+}: Caller) {
+  if (caller === undefined) return;
+  const providerInstanceId = scope.thread?.providerInstanceId;
+  if (isLiveCallerShell(caller, providerInstanceId)) return;
+  const notActive = () =>
+    Effect.fail(
+      new OrchestratorMcpFailure({
+        code: "parent_not_active",
+        message: "The calling provider no longer owns an active thread run.",
+      }),
+    );
+  if (caller.archivedAt !== null || caller.providerInstanceId !== providerInstanceId)
+    return yield* notActive();
+  // A Suite's background check runs silently, so the shell shows no active run: read the runs.
+  const live = yield* threads.getThreadRecords(caller.id, ["runs"]).pipe(
+    Effect.map(
+      (records) =>
+        ThreadManagement.latestActiveRun(records)?.providerInstanceId === providerInstanceId,
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!live) return yield* notActive();
+});
 
 export const assertFullAccess = (context: Caller, message: string) =>
   context.limits.runtimeMode === "full-access" && context.limits.interactionMode === "default"

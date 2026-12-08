@@ -32,6 +32,24 @@ const backgroundThreadId = ThreadId.make("thread:background");
 const oldProviderThreadId = ThreadId.make("thread:old-provider-background");
 const archivedThreadId = ThreadId.make("thread:archived-background");
 const unknownOwnerThreadId = ThreadId.make("thread:unknown-background-owner");
+const silentRunThreadId = ThreadId.make("thread:silent-run");
+const silentRunOtherProviderThreadId = ThreadId.make("thread:silent-run-other-provider");
+
+const activeRunOn = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) => ({
+  threadId,
+  ordinal: 1,
+  providerInstanceId,
+  status: "running" as const,
+});
+
+// A Suite's background check runs silently: the shell has no active run, but the runs do.
+const activeRuns = new Map([
+  [silentRunThreadId, [activeRunOn(silentRunThreadId, ProviderInstanceId.make("codex"))]],
+  [
+    silentRunOtherProviderThreadId,
+    [activeRunOn(silentRunOtherProviderThreadId, ProviderInstanceId.make("claude"))],
+  ],
+]);
 
 const backgroundShell = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) => ({
   ...liveThreadShell(threadId, { activeRunId: null }),
@@ -63,6 +81,11 @@ const shells = new Map([
       ...liveThreadShell(unknownOwnerThreadId, { activeRunId: null }),
       pendingBackgroundTasks: [{ taskId: "task:unknown", kind: "subagent" as const }],
     },
+  ],
+  [silentRunThreadId, liveThreadShell(silentRunThreadId, { activeRunId: null })],
+  [
+    silentRunOtherProviderThreadId,
+    liveThreadShell(silentRunOtherProviderThreadId, { activeRunId: null }),
   ],
 ]);
 
@@ -235,6 +258,8 @@ const background = threadCaller(backgroundThreadId);
 const oldProviderBackground = threadCaller(oldProviderThreadId);
 const archivedBackground = threadCaller(archivedThreadId);
 const unknownOwnerBackground = threadCaller(unknownOwnerThreadId);
+const silentRun = threadCaller(silentRunThreadId);
+const silentRunOtherProvider = threadCaller(silentRunOtherProviderThreadId);
 const mismatchedProvider = {
   ...background,
   thread: { ...background.thread!, providerInstanceId: ProviderInstanceId.make("claude") },
@@ -279,6 +304,8 @@ it.effect.each([
   ["acts_as_caller", mismatchedProvider, {}, "parent_not_active"],
   ["acts_as_caller", archivedBackground, {}, "parent_not_active"],
   ["acts_as_caller", unknownOwnerBackground, {}, "parent_not_active"],
+  ["acts_as_caller", silentRun, {}, "ran"],
+  ["acts_as_caller", silentRunOtherProvider, {}, "parent_not_active"],
 
   ["writes", supervised, {}, "ran"],
   ["writes", ended, {}, "parent_not_active"],
@@ -337,6 +364,11 @@ it.effect.each([
       probeServer(
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+          getThreadRecords: (threadId) =>
+            Effect.succeed({
+              thread: shells.get(threadId) ?? liveThreadShell(threadId),
+              runs: activeRuns.get(threadId) ?? [],
+            } as never),
         }),
       ),
     ),
