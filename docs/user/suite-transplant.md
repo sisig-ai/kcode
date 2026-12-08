@@ -6,7 +6,7 @@ Moving a Suite to another machine is called a **transplant**. The Suite, its mem
 
 ## Check the owner
 
-**Settings → Control plane** lists every Suite with the machine that owns it and the epoch it is on (a counter that rises each time the Suite changes hands), under **Ownership history**. A Suite this machine does not own shows **Standby** there.
+**Settings → Control plane** lists every Suite with the machine that owns it and the epoch it is on (a counter that rises each time the Suite changes hands). A Suite this machine does not own shows **Active on** the owning machine, and its copy here is read-only. On web and desktop, **Ownership history** lists the earlier epochs.
 
 ## Before you move
 
