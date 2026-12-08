@@ -136,6 +136,8 @@ import { SuiteSyncToolkit } from "./toolkits/suiteSync/tools.ts";
 import * as SuiteSyncHandlers from "./toolkits/suiteSync/handlers.ts";
 import { ControlPlaneToolkit } from "./toolkits/controlPlane/tools.ts";
 import * as ControlPlaneHandlers from "./toolkits/controlPlane/handlers.ts";
+import { ControlPlaneMoveToolkit } from "./toolkits/controlPlaneMove/tools.ts";
+import * as ControlPlaneMoveHandlers from "./toolkits/controlPlaneMove/handlers.ts";
 import { GlobalSkillSyncToolkit } from "./toolkits/globalSkillSync/tools.ts";
 import * as GlobalSkillSyncHandlers from "./toolkits/globalSkillSync/handlers.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
@@ -1667,6 +1669,11 @@ const layerControlPlaneToolkit = toolkitRegistration(
   ControlPlaneHandlers.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer));
 
+const layerControlPlaneMoveToolkit = toolkitRegistration(
+  ControlPlaneMoveToolkit,
+  ControlPlaneMoveHandlers.layer,
+);
+
 const layerGlobalSkillSyncToolkit = toolkitRegistration(
   GlobalSkillSyncToolkit,
   GlobalSkillSyncHandlers.layer,
@@ -1697,6 +1704,7 @@ export const layerSuiteToolkits = Layer.mergeAll(
   layerSuiteSendToolkit,
   layerMaestroSuitesToolkit,
   layerSuiteSyncToolkit,
+  layerControlPlaneMoveToolkit,
   layerGlobalSkillSyncToolkit,
 );
 

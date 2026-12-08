@@ -72,6 +72,9 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ControlPlaneChat from "../controlPlane/ControlPlaneChat.ts";
+import * as ControlPlaneSource from "../controlPlane/ControlPlaneSource.ts";
+import * as SuiteSnapshot from "../controlPlane/SuiteSnapshot.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -438,6 +441,23 @@ const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
   ),
 );
 
+const layerControlPlaneChatProvided = ControlPlaneChat.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStore.layer, layerOrchestratorProvided)),
+);
+const layerSuiteSnapshotProvided = SuiteSnapshot.layer.pipe(Layer.provide(layerEventSink));
+// The source side of a Suite move. Layers memoize by reference, so it shares the runtime's lease
+// service, orchestrator, event sink and peer links: one change signal, one gate, one link table.
+const layerControlPlaneSourceProvided = ControlPlaneSource.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ControlPlane.layer,
+      layerControlPlaneChatProvided,
+      layerSuiteSnapshotProvided,
+      PeerLinks.layer,
+    ),
+  ),
+);
+
 const layerMcpSignInProvided = McpSignIn.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -483,6 +503,7 @@ export const layerProduction = Layer.mergeAll(
   GlobalSkillService.layer,
   // One instance app-wide: lease writes publish one change signal and share the per-scope gates.
   ControlPlane.layer,
+  layerControlPlaneSourceProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,

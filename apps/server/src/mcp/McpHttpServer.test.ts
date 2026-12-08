@@ -56,6 +56,7 @@ import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
+import * as ControlPlaneSource from "../controlPlane/ControlPlaneSource.ts";
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1798,6 +1799,7 @@ it.effect(
                 suiteOfThread: () => Effect.succeedNone,
               }),
               Layer.mock(GlobalSkillService.GlobalSkillService)({}),
+              Layer.mock(ControlPlaneSource.ControlPlaneSource)({}),
               Layer.mock(PeerLinks.PeerLinks)({}),
               Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({}),
               Layer.mock(SuiteService.SuiteService)({
