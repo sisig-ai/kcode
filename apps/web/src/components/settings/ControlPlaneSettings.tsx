@@ -243,15 +243,17 @@ function ControlPlaneSettings({ environment }: { readonly environment: Environme
                       <span className="text-muted-foreground text-xs">
                         {peer.serverVersion ?? <T>Version unknown</T>}
                       </span>
-                      <Badge size="sm" variant={peer.controlPlane ? "success" : "warning"}>
-                        {peer.controlPlane ? (
-                          <T>Control plane ready</T>
-                        ) : (
-                          <T>
-                            Update KCode on <Var>{peer.label}</Var>
-                          </T>
-                        )}
-                      </Badge>
+                      {peer.reachable ? (
+                        <Badge size="sm" variant={peer.controlPlane ? "success" : "warning"}>
+                          {peer.controlPlane ? (
+                            <T>Control plane ready</T>
+                          ) : (
+                            <T>
+                              Update KCode on <Var>{peer.label}</Var>
+                            </T>
+                          )}
+                        </Badge>
+                      ) : null}
                       {!peer.reachable ? (
                         <Badge size="sm" variant="outline">
                           <T>Offline</T>

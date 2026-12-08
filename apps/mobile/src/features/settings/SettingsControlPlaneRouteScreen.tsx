@@ -373,16 +373,18 @@ function PeerRow(props: {
           <Text textRole="caption" className="shrink-0 text-foreground-muted">
             {peer.serverVersion ?? <T>Version unknown</T>}
           </Text>
-          <Text
-            textRole="caption"
-            className={peer.controlPlane ? "text-foreground-muted" : "text-warning-foreground"}
-          >
-            {peer.controlPlane ? (
-              <T>Control plane ready</T>
-            ) : (
-              gt`Update KCode on ${{ machine: peer.label }}`
-            )}
-          </Text>
+          {peer.reachable ? (
+            <Text
+              textRole="caption"
+              className={peer.controlPlane ? "text-foreground-muted" : "text-warning-foreground"}
+            >
+              {peer.controlPlane ? (
+                <T>Control plane ready</T>
+              ) : (
+                gt`Update KCode on ${{ machine: peer.label }}`
+              )}
+            </Text>
+          ) : null}
           {peer.reachable ? null : (
             <Text textRole="caption" className="text-foreground-muted">
               <T>Offline</T>

@@ -118,7 +118,12 @@ type MoveStep =
 type LinkState =
   | { readonly type: "no_link" }
   | { readonly type: "limited_link" }
-  | { readonly type: "unreachable"; readonly message: string }
+  | {
+      readonly type: "unreachable";
+      readonly message: string;
+      /** The stored link is full access; only the peer did not answer over it. */
+      readonly fullAccess: boolean;
+    }
   | {
       readonly type: "resolved";
       readonly capabilities: ExecutionEnvironmentCapabilities;
@@ -407,6 +412,7 @@ const make = Effect.gen(function* () {
               onNone: (): LinkState => ({
                 type: "unreachable",
                 message: `${environmentId} did not answer in time.`,
+                fullAccess: true,
               }),
               onSome: (resolved): LinkState => ({
                 type: "resolved",
@@ -415,12 +421,21 @@ const make = Effect.gen(function* () {
             }),
           ),
           Effect.catch((cause) =>
-            Effect.succeed<LinkState>({ type: "unreachable", message: cause.message }),
+            Effect.succeed<LinkState>({
+              type: "unreachable",
+              message: cause.message,
+              fullAccess: true,
+            }),
           ),
         );
       }),
+      // The link store itself failed, so what it holds is unknown here.
       Effect.catch((cause) =>
-        Effect.succeed<LinkState>({ type: "unreachable", message: cause.message }),
+        Effect.succeed<LinkState>({
+          type: "unreachable",
+          message: cause.message,
+          fullAccess: false,
+        }),
       ),
     );
 
@@ -451,7 +466,7 @@ const make = Effect.gen(function* () {
           if (state.type === "no_link") return peer;
           if (state.type === "limited_link") return peer;
           if (state.type === "unreachable") {
-            return { ...peer, error: state.message };
+            return { ...peer, linkHereFullAccess: state.fullAccess, error: state.message };
           }
           const reachable = { ...peer, reachable: true, linkHereFullAccess: true };
           if (state.capabilities.controlPlane !== true) return reachable;

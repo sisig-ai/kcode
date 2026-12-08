@@ -17,6 +17,7 @@ import { useState } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
+import { useSuites } from "~/state/suites";
 import {
   canMoveThreadsAtom,
   dismissedThreadHandoffsAtom,
@@ -49,7 +50,8 @@ export function threadHandoffSendBlockReason(
 /**
  * Takes the client to where a moved thread continues, so the conversation reads as one thread:
  * its own connection to that machine when it has one, else a view over the link that pairs
- * with the machine by itself.
+ * with the machine by itself. A Suite coordinator chat stays put without that connection, since
+ * its lease banner is what explains the standby and offers Transplant back and Force unlock.
  */
 export function ThreadHandoffFollower({
   shell,
@@ -57,12 +59,21 @@ export function ThreadHandoffFollower({
   readonly shell: HandoffShell | null | undefined;
 }) {
   const connected = useConnectedEnvironmentIds();
+  const suites = useSuites();
   const handoff = shell?.handoff;
   if (shell == null || handoff?.state !== "departed") return null;
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
-  return connected.includes(handoff.environmentId) ? (
-    <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
-  ) : (
+  if (connected.includes(handoff.environmentId)) {
+    return (
+      <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
+    );
+  }
+  const coordinatorChat = suites.some(
+    (suite) =>
+      suite.environmentId === shell.environmentId && suite.coordinatorThreadId === shell.id,
+  );
+  if (coordinatorChat) return null;
+  return (
     <Navigate
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
       params={linkedThreadRouteParams({ viaEnvironmentId: shell.environmentId, ...there })}
