@@ -1410,7 +1410,8 @@ it.effect(
         assert.lengthOf((yield* service.get(suiteId)).commitments, 1);
         yield* service.writeMemory({ suiteId, key: "gate", text: "CI is the gate." });
         assert.equal(
-          (yield* service.listMemories(suiteId)).find((entry) => entry.key === "gate")?.versions,
+          (yield* service.listMemories({ suiteId })).entries.find((entry) => entry.key === "gate")
+            ?.versions,
           1,
         );
       }),
@@ -1430,14 +1431,14 @@ it.effect(
         for (let index = 1; index <= 7; index += 1) {
           yield* service.writeMemory({ suiteId: alpha.id, key: "gate", text: `Gate ${index}.` });
         }
-        const listed = yield* service.listMemories(alpha.id);
+        const listed = (yield* service.listMemories({ suiteId: alpha.id })).entries;
         assert.equal(listed[0]?.versions, 5);
         assert.equal(listed[0]?.origin, "owner");
 
         const undone = yield* service.undoMemory({ suiteId: alpha.id, key: "gate" });
         assert.equal(undone.entry?.text, "Gate 6.");
         // The replaced text is kept, so undo walks back through every version and loses none.
-        assert.equal((yield* service.listMemories(alpha.id))[0]?.versions, 5);
+        assert.equal((yield* service.listMemories({ suiteId: alpha.id })).entries[0]?.versions, 5);
         const walked: Array<string | undefined> = [];
         for (let step = 0; step < 5; step += 1) {
           walked.push((yield* service.undoMemory({ suiteId: alpha.id, key: "gate" })).entry?.text);
@@ -1462,11 +1463,60 @@ it.effect(
         assert.deepEqual(yield* service.readMemories({ suiteId: alpha.id }), []);
         // A new write after the forget is a new fact.
         yield* service.writeMemory({ suiteId: alpha.id, key: "gate", text: "A new gate." });
-        assert.equal((yield* service.listMemories(alpha.id))[0]?.versions, 0);
+        assert.equal((yield* service.listMemories({ suiteId: alpha.id })).entries[0]?.versions, 0);
       }),
     );
   },
 );
+
+it.effect("pages the memories list and the filter searches every entry, not just the page", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const alpha = yield* service.create({ title: "Alpha" });
+      for (let index = 0; index < 25; index += 1) {
+        yield* service.writeMemory({
+          suiteId: alpha.id,
+          key: `fact-${index}`,
+          text: index === 24 ? "The hidden needle." : `Fact ${index}.`,
+        });
+      }
+
+      const first = yield* service.listMemories({ suiteId: alpha.id, limit: 10 });
+      assert.lengthOf(first.entries, 10);
+      assert.equal(first.total, 25);
+      assert.equal(first.hasMore, true);
+
+      const tail = yield* service.listMemories({ suiteId: alpha.id, limit: 20, offset: 20 });
+      assert.lengthOf(tail.entries, 5);
+      assert.equal(tail.total, 25);
+      assert.equal(tail.hasMore, false);
+
+      // The entry that matches sits past the first page, so a page-scoped filter would miss it.
+      const found = yield* service.listMemories({
+        suiteId: alpha.id,
+        query: "  NEEDLE ",
+        limit: 10,
+      });
+      assert.deepEqual(
+        found.entries.map((entry) => entry.key),
+        ["fact-24"],
+      );
+      assert.equal(found.total, 1);
+      assert.equal(found.hasMore, false);
+
+      // A caller that passes only the suite id still gets every entry, each with its versions.
+      const all = yield* service.listMemories({ suiteId: alpha.id });
+      assert.lengthOf(all.entries, 25);
+      assert.equal(all.hasMore, false);
+      assert.equal(
+        all.entries.every((entry) => entry.versions === 0),
+        true,
+      );
+    }),
+  );
+});
 
 it.effect("commitments open, move with the thread's reports, and close only on evidence", () => {
   const harness = makeHarness();
@@ -1866,7 +1916,7 @@ it.effect("a standby Suite is read-only until the user takes it back", () => {
       // The standby copy stays readable, so a client still shows the Suite.
       assert.equal((yield* service.get(suite.id)).title, "Moves away");
       assert.deepEqual(
-        (yield* service.listMemories(suite.id)).map((entry) => entry.key),
+        (yield* service.listMemories({ suiteId: suite.id })).entries.map((entry) => entry.key),
         ["tone"],
       );
       assert.deepEqual(

@@ -226,10 +226,20 @@ export interface SuiteServiceShape {
     { readonly removed: boolean; readonly total: number },
     SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
   >;
-  /** Every entry with how many older versions it keeps, for the Memories tab. */
-  readonly listMemories: (
-    suiteId: SuiteId,
-  ) => Effect.Effect<ReadonlyArray<SuiteMemoryEntry>, SuiteNotFoundError | SuiteStoreError>;
+  /** A page of memories with how many older versions each keeps, for the Memories tab. */
+  readonly listMemories: (input: {
+    readonly suiteId: SuiteId;
+    readonly limit?: number;
+    readonly offset?: number;
+    readonly query?: string;
+  }) => Effect.Effect<
+    {
+      readonly entries: ReadonlyArray<SuiteMemoryEntry>;
+      readonly total: number;
+      readonly hasMore: boolean;
+    },
+    SuiteNotFoundError | SuiteStoreError
+  >;
   /** Puts back the newest older version of an entry; the user's action from the Memories tab. */
   readonly undoMemory: (input: {
     readonly suiteId: SuiteId;
@@ -1404,15 +1414,31 @@ const make = Effect.gen(function* () {
   );
 
   const listMemories: SuiteServiceShape["listMemories"] = Effect.fn("SuiteService.listMemories")(
-    function* (suiteId) {
-      const entries = yield* readMemories({ suiteId });
-      const counts = yield* sql<{ readonly key: string; readonly count: number }>`
-        SELECT key, COUNT(*) AS "count" FROM suite_memory_history
-        WHERE suite_id = ${suiteId}
-        GROUP BY key
-      `.pipe(Effect.mapError(storeError("read-memory")));
+    function* (input) {
+      const matching = yield* readMemories({
+        suiteId: input.suiteId,
+        ...(input.query === undefined ? {} : { query: input.query }),
+      });
+      const offset = Math.max(0, input.offset ?? 0);
+      const page =
+        input.limit === undefined
+          ? matching.slice(offset)
+          : matching.slice(offset, offset + input.limit);
+      const keys = page.map((entry) => entry.key);
+      const counts =
+        keys.length === 0
+          ? []
+          : yield* sql<{ readonly key: string; readonly count: number }>`
+              SELECT key, COUNT(*) AS "count" FROM suite_memory_history
+              WHERE suite_id = ${input.suiteId} AND key IN ${sql.in(keys)}
+              GROUP BY key
+            `.pipe(Effect.mapError(storeError("read-memory")));
       const versions = new Map(counts.map((row) => [row.key, row.count]));
-      return entries.map((entry) => ({ ...entry, versions: versions.get(entry.key) ?? 0 }));
+      return {
+        entries: page.map((entry) => ({ ...entry, versions: versions.get(entry.key) ?? 0 })),
+        total: matching.length,
+        hasMore: offset + page.length < matching.length,
+      };
     },
   );
 

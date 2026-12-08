@@ -24,6 +24,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { SuiteListFilter, SuiteListMore } from "./SuiteListMore";
 import { SuitePanelHeader } from "./SuitePanelHeader";
 import { useSuiteMemoryEntries } from "./useSuiteMemoryEntries";
 
@@ -89,6 +90,26 @@ function compareClosed(left: SuiteCommitment, right: SuiteCommitment): number {
   return right.updatedAt.localeCompare(left.updatedAt);
 }
 
+/** How many rows each group shows before it offers or auto-loads more. */
+const COMMITMENT_PAGE_SIZE = 10;
+const COMMITMENT_PAGE_STEP = 20;
+
+/** The filter searches every commitment the Suite holds, not the page on screen. */
+function commitmentMatches(commitment: SuiteCommitment, query: string): boolean {
+  return [
+    commitment.outcome,
+    commitment.doneWhen,
+    commitment.evidence ?? "",
+    commitment.resolution ?? "",
+    commitment.flag ?? "",
+    commitment.owner,
+    ...commitment.reliesOn,
+  ]
+    .join(" ")
+    .toLowerCase()
+    .includes(query);
+}
+
 export function SuiteCommitmentsPanel({
   environmentId,
   suite,
@@ -108,6 +129,9 @@ export function SuiteCommitmentsPanel({
   const canForget = useAtomValue(suiteCommands.forgetSuiteMemory.permissionAtom(environmentId));
   const memories = useSuiteMemoryEntries(environmentId, suite);
   const suiteId = suite.id;
+  const [filter, setFilter] = useState("");
+  const [openLimit, setOpenLimit] = useState(COMMITMENT_PAGE_SIZE);
+  const [closedLimit, setClosedLimit] = useState(COMMITMENT_PAGE_SIZE);
 
   const entryByKey = new Map<string, SuiteMemoryEntry>(
     memories.state.status === "ready"
@@ -122,6 +146,23 @@ export function SuiteCommitmentsPanel({
   }
   open.sort(compareOpen);
   closed.sort(compareClosed);
+
+  const filtering = filter.trim().length > 0;
+  const query = filter.trim().toLowerCase();
+  const matching = filtering
+    ? {
+        open: open.filter((commitment) => commitmentMatches(commitment, query)),
+        closed: closed.filter((commitment) => commitmentMatches(commitment, query)),
+      }
+    : { open, closed };
+  const openRows = matching.open.slice(0, openLimit);
+  const closedRows = matching.closed.slice(0, closedLimit);
+
+  const changeFilter = (value: string) => {
+    setFilter(value);
+    setOpenLimit(COMMITMENT_PAGE_SIZE);
+    setClosedLimit(COMMITMENT_PAGE_SIZE);
+  };
 
   const setState = async (commitment: SuiteCommitment, state: SuiteCommitmentState) => {
     const result = await updateCommitment({
@@ -179,53 +220,91 @@ export function SuiteCommitmentsPanel({
           <T>No commitments yet. The Suite agent tracks what it promised here.</T>
         </p>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {open.length === 0 ? (
+        <>
+          <SuiteListFilter
+            value={filter}
+            onValueChange={changeFilter}
+            placeholder={gt`Filter commitments`}
+          />
+          {matching.open.length === 0 && matching.closed.length === 0 ? (
             <p className="px-3 py-4 text-muted-foreground text-xs">
-              <T>Nothing is open. Every commitment here is done or dropped.</T>
+              {filtering ? (
+                <T>No matches</T>
+              ) : (
+                <T>Nothing is open. Every commitment here is done or dropped.</T>
+              )}
             </p>
           ) : (
-            <ul className="flex flex-col divide-y divide-border/50">
-              {open.map((commitment) => (
-                <CommitmentRow
-                  key={commitment.id}
-                  commitment={commitment}
-                  suiteEnvironmentId={environmentId}
-                  canUpdate={canUpdate}
-                  canCorrect={canCorrect}
-                  canForget={canForget}
-                  entryByKey={entryByKey}
-                  onSetState={(state) => void setState(commitment, state)}
-                  onCorrect={correctMemory}
-                  onForget={forgetMemoryOf}
-                />
-              ))}
-            </ul>
-          )}
-          {closed.length === 0 ? null : (
-            <>
-              <p className="px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
-                <T>Closed</T>
-              </p>
-              <ul className="flex flex-col divide-y divide-border/50">
-                {closed.map((commitment) => (
-                  <CommitmentRow
-                    key={commitment.id}
-                    commitment={commitment}
-                    suiteEnvironmentId={environmentId}
-                    canUpdate={canUpdate}
-                    canCorrect={canCorrect}
-                    canForget={canForget}
-                    entryByKey={entryByKey}
-                    onSetState={(state) => void setState(commitment, state)}
-                    onCorrect={correctMemory}
-                    onForget={forgetMemoryOf}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+              {matching.open.length === 0 ? (
+                <p className="px-3 py-4 text-muted-foreground text-xs">
+                  <T>Nothing is open. Every commitment here is done or dropped.</T>
+                </p>
+              ) : (
+                <>
+                  <p className="flex items-center justify-between px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
+                    <span>
+                      <T>Open</T>
+                    </span>
+                    <span className="tabular-nums">{matching.open.length}</span>
+                  </p>
+                  <ul className="flex flex-col divide-y divide-border/50">
+                    {openRows.map((commitment) => (
+                      <CommitmentRow
+                        key={commitment.id}
+                        commitment={commitment}
+                        suiteEnvironmentId={environmentId}
+                        canUpdate={canUpdate}
+                        canCorrect={canCorrect}
+                        canForget={canForget}
+                        entryByKey={entryByKey}
+                        onSetState={(state) => void setState(commitment, state)}
+                        onCorrect={correctMemory}
+                        onForget={forgetMemoryOf}
+                      />
+                    ))}
+                  </ul>
+                  <SuiteListMore
+                    hasMore={matching.open.length > openLimit}
+                    loading={false}
+                    onLoadMore={() => setOpenLimit((limit) => limit + COMMITMENT_PAGE_STEP)}
                   />
-                ))}
-              </ul>
-            </>
+                </>
+              )}
+              {matching.closed.length === 0 ? null : (
+                <>
+                  <p className="flex items-center justify-between px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
+                    <span>
+                      <T>Closed</T>
+                    </span>
+                    <span className="tabular-nums">{matching.closed.length}</span>
+                  </p>
+                  <ul className="flex flex-col divide-y divide-border/50">
+                    {closedRows.map((commitment) => (
+                      <CommitmentRow
+                        key={commitment.id}
+                        commitment={commitment}
+                        suiteEnvironmentId={environmentId}
+                        canUpdate={canUpdate}
+                        canCorrect={canCorrect}
+                        canForget={canForget}
+                        entryByKey={entryByKey}
+                        onSetState={(state) => void setState(commitment, state)}
+                        onCorrect={correctMemory}
+                        onForget={forgetMemoryOf}
+                      />
+                    ))}
+                  </ul>
+                  <SuiteListMore
+                    hasMore={matching.closed.length > closedLimit}
+                    loading={false}
+                    onLoadMore={() => setClosedLimit((limit) => limit + COMMITMENT_PAGE_STEP)}
+                  />
+                </>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );

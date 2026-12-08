@@ -586,7 +586,10 @@ it.live(
 
         // The Suite's own state arrived, ids and all.
         assert.deepStrictEqual(
-          (yield* b.suites.listMemories(suiteId)).map((memory) => [memory.key, memory.text]),
+          (yield* b.suites.listMemories({ suiteId })).entries.map((memory) => [
+            memory.key,
+            memory.text,
+          ]),
           [["release-day", "Fridays only"]],
         );
         assert.strictEqual(

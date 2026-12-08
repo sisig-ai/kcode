@@ -1,6 +1,8 @@
 /** Reserved Suites identity, its RPC schemas, and the coordinator role it shares with Maestro. */
 import {
   EnvironmentId,
+  NonNegativeInt,
+  PositiveInt,
   ProjectId,
   SuiteId,
   ThreadId,
@@ -447,11 +449,27 @@ export const SuiteDeleteArtifactResult = Schema.Struct({
 });
 export type SuiteDeleteArtifactResult = typeof SuiteDeleteArtifactResult.Type;
 
-export const SuiteListMemoriesInput = Schema.Struct({ suiteId: SuiteId });
+const SUITE_MEMORY_FILTER_MAX_LENGTH = 200;
+const SUITE_MEMORY_PAGE_MAX = 200;
+
+export const SuiteListMemoriesInput = Schema.Struct({
+  suiteId: SuiteId,
+  /** Page size; omitted lists every matching entry, as older clients expect. */
+  limit: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(SUITE_MEMORY_PAGE_MAX))),
+  offset: Schema.optionalKey(NonNegativeInt),
+  /** Case-insensitive match against an entry's key or text. */
+  query: Schema.optionalKey(
+    TrimmedString.check(Schema.isMaxLength(SUITE_MEMORY_FILTER_MAX_LENGTH)),
+  ),
+});
 export type SuiteListMemoriesInput = typeof SuiteListMemoriesInput.Type;
 
 export const SuiteListMemoriesResult = Schema.Struct({
   entries: Schema.Array(SuiteMemoryEntry),
+  /** How many entries match the query; absent from servers older than this field. */
+  total: Schema.optionalKey(Schema.Number),
+  /** True when entries after this page match too; absent from servers older than this field. */
+  hasMore: Schema.optionalKey(Schema.Boolean),
 });
 export type SuiteListMemoriesResult = typeof SuiteListMemoriesResult.Type;
 

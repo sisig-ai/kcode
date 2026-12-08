@@ -589,7 +589,7 @@ it("lists memories and forgets one", async () => {
   await userEvent.click(screen.getByRole("button", { name: /Memories/ }));
   expect(state.listSuiteMemories).toHaveBeenCalledWith({
     environmentId,
-    input: { suiteId },
+    input: { suiteId, limit: 10 },
   });
   await expect
     .element(screen.getByText("Everything happens in the monorepo worktree."))

@@ -8,6 +8,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { suiteCommands } from "../../state/suites";
@@ -19,7 +20,12 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { ThreadRowLeadingStatus } from "../ThreadStatusIndicators";
+import { SuiteListFilter, SuiteListMore } from "./SuiteListMore";
 import { SuitePanelHeader } from "./SuitePanelHeader";
+
+/** How many thread rows show before "Load more" adds the next window. */
+const THREAD_PAGE_SIZE = 10;
+const THREAD_PAGE_STEP = 20;
 
 export function useVisibleSuiteMembers(suite: ScopedSuite): ReadonlyArray<SuiteThread> {
   const showSettled = useClientSettings((settings) => settings.showSettledSuiteThreads);
@@ -48,6 +54,37 @@ export function SuiteThreadsPanel({
   const removeThread = useAtomCommand(suiteCommands.removeSuiteThread, { reportFailure: false });
   const canRemove = useAtomValue(suiteCommands.removeSuiteThread.permissionAtom(environmentId));
   const members = useVisibleSuiteMembers(suite);
+  const [filter, setFilter] = useState("");
+  const [limit, setLimit] = useState(THREAD_PAGE_SIZE);
+  const shells = useQuietThreadShells();
+  const filtering = filter.trim().length > 0;
+  const query = filter.trim().toLowerCase();
+  const titleByKey = filtering
+    ? new Map(
+        shells.map((thread) => [
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+          thread.title.trim(),
+        ]),
+      )
+    : null;
+  const matching =
+    titleByKey === null
+      ? members
+      : members.filter((member) =>
+          (
+            titleByKey.get(
+              scopedThreadKey(scopeThreadRef(member.environmentId, member.threadId)),
+            ) ?? member.title
+          )
+            .toLowerCase()
+            .includes(query),
+        );
+  const rows = matching.slice(0, limit);
+
+  const changeFilter = (value: string) => {
+    setFilter(value);
+    setLimit(THREAD_PAGE_SIZE);
+  };
 
   const remove = async (member: SuiteThread) => {
     const result = await removeThread({
@@ -74,25 +111,45 @@ export function SuiteThreadsPanel({
         <p className="px-3 py-4 text-muted-foreground text-xs">
           <T>No threads yet. Ask the Suite agent to start one or to take one in.</T>
         </p>
-      ) : members.length === 0 ? (
-        <p className="px-3 py-4 text-muted-foreground text-xs">
-          <T>
-            No active threads. Turn on "Show settled threads in a suite" in Settings to see settled
-            ones.
-          </T>
-        </p>
       ) : (
-        <ul className="flex min-h-0 flex-1 flex-col divide-y divide-border/50 overflow-y-auto">
-          {members.map((member) => (
-            <SuiteMemberRow
-              key={`${member.environmentId}:${member.threadId}`}
-              member={member}
-              suiteEnvironmentId={environmentId}
-              canRemove={canRemove}
-              onRemove={() => void remove(member)}
-            />
-          ))}
-        </ul>
+        <>
+          <SuiteListFilter
+            value={filter}
+            onValueChange={changeFilter}
+            placeholder={gt`Filter threads`}
+          />
+          {matching.length === 0 ? (
+            <p className="px-3 py-4 text-muted-foreground text-xs">
+              {filtering ? (
+                <T>No matches</T>
+              ) : (
+                <T>
+                  No active threads. Turn on "Show settled threads in a suite" in Settings to see
+                  settled ones.
+                </T>
+              )}
+            </p>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+              <ul className="flex flex-col divide-y divide-border/50">
+                {rows.map((member) => (
+                  <SuiteMemberRow
+                    key={`${member.environmentId}:${member.threadId}`}
+                    member={member}
+                    suiteEnvironmentId={environmentId}
+                    canRemove={canRemove}
+                    onRemove={() => void remove(member)}
+                  />
+                ))}
+              </ul>
+              <SuiteListMore
+                hasMore={matching.length > limit}
+                loading={false}
+                onLoadMore={() => setLimit((current) => current + THREAD_PAGE_STEP)}
+              />
+            </div>
+          )}
+        </>
       )}
     </div>
   );

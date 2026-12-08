@@ -3371,8 +3371,12 @@ export const layerWsRpc = (
         [WS_METHODS.suitesDeleteArtifact]: (input) =>
           suiteService.deleteArtifact(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.suitesListMemories]: (input) =>
-          suiteService.listMemories(input.suiteId).pipe(
-            Effect.map((entries) => ({ entries: [...entries] })),
+          suiteService.listMemories(input).pipe(
+            Effect.map(({ entries, total, hasMore }) => ({
+              entries: [...entries],
+              total,
+              hasMore,
+            })),
             Effect.mapError(toSuiteRpcError),
           ),
         [WS_METHODS.suitesForgetMemory]: (input) =>

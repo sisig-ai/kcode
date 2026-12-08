@@ -16,8 +16,9 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { SuiteListFilter, SuiteListMore } from "./SuiteListMore";
 import { SuitePanelHeader } from "./SuitePanelHeader";
-import { useSuiteMemoryEntries } from "./useSuiteMemoryEntries";
+import { useSuiteMemoryPages } from "./useSuiteMemoryEntries";
 
 const MEMORY_KIND_LABELS = {
   preference: msg("Preference"),
@@ -49,7 +50,8 @@ export function SuiteMemoriesPanel({
   const canCorrect = useAtomValue(suiteCommands.writeSuiteMemory.permissionAtom(environmentId));
   const canUndo = useAtomValue(suiteCommands.undoSuiteMemory.permissionAtom(environmentId));
   const canForget = useAtomValue(suiteCommands.forgetSuiteMemory.permissionAtom(environmentId));
-  const memories = useSuiteMemoryEntries(environmentId, suite);
+  const [filter, setFilter] = useState("");
+  const memories = useSuiteMemoryPages(environmentId, suite, filter);
   const suiteId = suite.id;
 
   const correct = async (entry: SuiteMemoryEntry, text: string): Promise<boolean> => {
@@ -104,14 +106,22 @@ export function SuiteMemoriesPanel({
     memories.state.status === "error" ||
     memories.state.entries.length === 0
   ) {
+    const filtering = filter.trim().length > 0;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <SuitePanelHeader title={<T>Memories</T>} />
+        <SuiteListFilter
+          value={filter}
+          onValueChange={setFilter}
+          placeholder={gt`Filter memories`}
+        />
         <p className="px-3 py-4 text-muted-foreground text-xs">
           {memories.state.status === "loading" ? (
             <T>Loading</T>
           ) : memories.state.status === "error" ? (
             <T>I couldn't load this Suite's memories.</T>
+          ) : filtering ? (
+            <T>No matches</T>
           ) : (
             <T>No memories yet. The Suite agent saves decisions and facts here.</T>
           )}
@@ -123,21 +133,29 @@ export function SuiteMemoriesPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SuitePanelHeader title={<T>Memories</T>} />
-      <ul className="flex min-h-0 flex-1 flex-col divide-y divide-border/50 overflow-y-auto">
-        {memories.state.entries.map((entry) => (
-          <SuiteMemoryRow
-            key={entry.key}
-            entry={entry}
-            environmentId={environmentId}
-            canCorrect={canCorrect}
-            canUndo={canUndo}
-            canForget={canForget}
-            onCorrect={correct}
-            onUndo={(key) => void undo(key)}
-            onForget={forget}
-          />
-        ))}
-      </ul>
+      <SuiteListFilter value={filter} onValueChange={setFilter} placeholder={gt`Filter memories`} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <ul className="flex flex-col divide-y divide-border/50">
+          {memories.state.entries.map((entry) => (
+            <SuiteMemoryRow
+              key={entry.key}
+              entry={entry}
+              environmentId={environmentId}
+              canCorrect={canCorrect}
+              canUndo={canUndo}
+              canForget={canForget}
+              onCorrect={correct}
+              onUndo={(key) => void undo(key)}
+              onForget={forget}
+            />
+          ))}
+        </ul>
+        <SuiteListMore
+          hasMore={memories.state.hasMore}
+          loading={memories.loadingMore}
+          onLoadMore={memories.loadMore}
+        />
+      </div>
     </div>
   );
 }
