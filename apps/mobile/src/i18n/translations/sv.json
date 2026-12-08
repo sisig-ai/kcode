@@ -13951,5 +13951,11 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "60104437ceee55dd": "Samma som trådens modell",
+  "15166c1be00d83be": "Inte tillgänglig",
+  "24910dc71769381f": "Rådgivare",
+  "78c17e60e8997d5f": "Använder standardrådgivarmodellen.",
+  "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
+  "865d58fe255561cd": "Agenten kan inte rådgöra med en rådgivare."
 }

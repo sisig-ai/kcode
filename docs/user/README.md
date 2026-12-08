@@ -57,6 +57,7 @@ KCode is an open-source control plane for coding agents. It gives the coding age
 - [Source control](./source-control.md) — GitHub, GitLab, Forgejo/Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear and Jira issues, PR review guides, stacks, and PR watching.
 - [Activity log](./activity-log.md) — Inspecting tool calls, hiding work logs / Zen mode, and screen reader announcements.
 - [Subagents and delegation](./subagents.md) — Parallel KCode-delegated and provider-native subagents.
+- [Advisor](./advisor.md) — Let a thread's agent consult a stronger model mid-task for strategic advice.
 - [Suites](./suites.md) — A goal with its own agent, member threads, shared Artifacts, memory, and archive.
 - [Moving a Suite to another machine](./suite-transplant.md) — Suite ownership, standby copies, transplants, and force unlock.
 - [Global Skills](./global-skills.md) — Saved procedures any thread can run, managed in Settings → Customization and shared across linked machines.

@@ -80,6 +80,8 @@ import {
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
 import {
+  advisorConsultResult,
+  isAdvisorToolName,
   workToneIcon,
   workEntryRawCommand,
   buildToolCallExpandedBody,
@@ -446,12 +448,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
+  const payload = workEntry.structuredPayload;
+  const advisorTool = payload?.type === "dynamic_tool" && isAdvisorToolName(payload.toolName);
+  const advisor = advisorTool ? advisorConsultResult(payload.output) : null;
+  const advisorLabel =
+    advisor?.status === "ok"
+      ? gt`Advisor (${{ model: advisor.advisor.displayName }})`
+      : advisorTool
+        ? gt`Advisor`
+        : null;
   const previewText =
-    isReasoning && expanded
+    advisorLabel ??
+    (isReasoning && expanded
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? gt`Thinking`
         : gt`Thought`
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m)));
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   const labelRef = useRef<HTMLSpanElement>(null);
@@ -573,20 +585,30 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showFailedIndicator &&
     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
   const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
+    showWarningIndicator || showDestructiveRowStyle
+      ? "circle-alert"
+      : advisorTool
+        ? "brain"
+        : workEntryIconName(workEntry);
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
       : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
+  const advisorSubtitle =
+    advisor?.status === "ok"
+      ? advisor.question?.trim() || advisor.focus?.trim() || null
+      : advisor === null
+        ? null
+        : advisor.message;
   const answerPreview =
-    workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
+    advisorSubtitle ??
+    (workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
       ? getQuestionAnswerPreview(
           workEntry.questionAnswer,
           userInputRequestQuestions(workEntry.structuredPayload),
         )
-      : null;
+      : null);
   const viewedImagePath = workEntryViewedImagePath(workEntry);
-  const payload = workEntry.structuredPayload;
   const mcpSignIn =
     payload?.type === "system_notice" &&
     payload.mcpSignIn !== undefined &&
@@ -653,15 +675,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item !== undefined &&
     (turnItemNeedsDetailFetch(item) ||
       (fileRead && item.type === "dynamic_tool" && item.output != null));
-  const canExpandProjectedItem = labelOnly
-    ? expanded || labelCutOff
-    : plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
-      : item === undefined
-        ? canExpand
-        : isReasoning
-          ? Boolean(workEntry.detail?.trim())
-          : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
+  const canExpandProjectedItem =
+    advisor !== null
+      ? advisor.status === "ok"
+      : labelOnly
+        ? expanded || labelCutOff
+        : plainOutput !== undefined
+          ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
+          : item === undefined
+            ? canExpand
+            : isReasoning
+              ? Boolean(workEntry.detail?.trim())
+              : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center",
     showWarningIndicator
@@ -869,7 +894,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         />
       ) : null}
       {expanded && isReasoning ? <ReasoningTraceContent entries={[workEntry]} /> : null}
+      {expanded && advisor?.status === "ok" ? (
+        <WorkLogDetails kind="panel">
+          <p className="whitespace-pre-wrap break-words py-1 text-foreground/80 text-sm leading-relaxed">
+            {advisor.advice}
+          </p>
+        </WorkLogDetails>
+      ) : null}
       {expanded &&
+      !advisor &&
       !isReasoning &&
       !labelOnly &&
       !workEntry.questionAnswer &&

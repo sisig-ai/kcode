@@ -1,4 +1,10 @@
 import { msg } from "gt-react";
+import {
+  AdvisorConsultResult,
+  type AdvisorConsultResult as AdvisorConsultResultValue,
+} from "@kcode/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
@@ -153,6 +159,49 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
     addBlock([...new Set(changedFiles)].join("\n"));
   }
   return blocks.length > 0 ? blocks.join("\n\n") : null;
+}
+
+const decodeAdvisorConsultResult = Schema.decodeUnknownOption(AdvisorConsultResult);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** `kcode_advisor` may arrive with a provider prefix such as `mcp__kcode__`. */
+export function isAdvisorToolName(toolName: string | null | undefined): boolean {
+  if (toolName == null) return false;
+  return /(?:^|[^a-z0-9])kcode_advisor$/i.test(toolName.trim());
+}
+
+function parseJsonText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The advisor result, from a structured payload or the text content MCP wraps it in. */
+export function advisorConsultResult(output: unknown): AdvisorConsultResultValue | null {
+  let value = output;
+  if (isRecord(value)) {
+    if (value.structuredContent !== undefined && !isRecord(value.structuredContent)) {
+      value = value.structuredContent;
+    } else if (
+      isRecord(value.structuredContent) &&
+      Object.keys(value.structuredContent).length > 0
+    ) {
+      value = value.structuredContent;
+    } else if (typeof value.content === "string") {
+      value = parseJsonText(value.content) ?? value;
+    } else if (Array.isArray(value.content)) {
+      const text = value.content.flatMap((block) =>
+        isRecord(block) && typeof block.text === "string" ? [block.text] : [],
+      )[0];
+      value = text === undefined ? value : (parseJsonText(text) ?? value);
+    }
+  }
+  return Option.getOrNull(decodeAdvisorConsultResult(value));
 }
 
 export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconName {

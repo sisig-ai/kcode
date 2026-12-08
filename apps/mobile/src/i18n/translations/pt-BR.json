@@ -14085,5 +14085,11 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "60104437ceee55dd": "Mesmo que o modelo da thread",
+  "15166c1be00d83be": "Indisponível",
+  "24910dc71769381f": "Consultor",
+  "78c17e60e8997d5f": "Usa o modelo de consultor padrão.",
+  "11bc1e31de7e3e69": ["Automático (", ["model"], ")"],
+  "865d58fe255561cd": "O agente não pode consultar um consultor."
 }

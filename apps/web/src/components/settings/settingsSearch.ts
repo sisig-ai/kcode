@@ -1124,6 +1124,27 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles source control content default provider")],
   },
   {
+    id: "default-advisor",
+    title: msg("Default advisor"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("consult stronger model strategic advice review transcript")],
+  },
+  {
+    id: "advisor-model",
+    title: msg("Advisor model"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("consult stronger model fable auto off provider")],
+  },
+  {
+    id: "advisor-max-uses",
+    title: msg("Advisor max uses"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("consult limit per turn count advisor calls")],
+  },
+  {
     id: "thread-title-instructions",
     title: msg("Thread title instructions"),
     to: "/settings/threads",

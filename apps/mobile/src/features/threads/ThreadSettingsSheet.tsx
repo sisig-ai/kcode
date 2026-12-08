@@ -2,7 +2,8 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@kcode/client-runtime/model-traits";
-import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { T, msg, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { type ThreadAdvisorResolution, resolveThreadAdvisor } from "@kcode/shared/advisor";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
@@ -19,6 +20,7 @@ import type {
   ProviderOptionSelection,
   RuntimeMode,
   ServerSettings,
+  ThreadAdvisorSettings,
   ThreadId,
 } from "@kcode/contracts";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
@@ -95,6 +97,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useNewTaskFlow } from "./new-task-flow-provider";
@@ -282,8 +285,28 @@ function SwitchRow(props: {
   );
 }
 
+type AdvisorSettingState = {
+  readonly settings: ThreadAdvisorSettings | undefined;
+  readonly resolution: ThreadAdvisorResolution;
+  readonly autoTarget: string | null;
+  readonly onChange: (advisor: ThreadAdvisorSettings) => void;
+};
+
+function advisorStateLabel(resolution: ThreadAdvisorResolution, resolve: MessageResolver): string {
+  if (resolution.active) return resolution.displayName;
+  switch (resolution.reason) {
+    case "off":
+      return resolve(msg("Off"));
+    case "same-model":
+      return resolve(msg("Same as thread model"));
+    case "unavailable":
+      return resolve(msg("Unavailable"));
+  }
+}
+
 type ThreadSettingsSubmenuPage =
   | { readonly kind: "descriptor"; readonly id: string }
+  | { readonly kind: "advisor" }
   | { readonly kind: "runtime" };
 
 type ThreadSettingsSessionProps = {
@@ -304,6 +327,7 @@ type ThreadSettingsSessionProps = {
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly hideRuntimeSettings?: boolean;
+  readonly advisor?: AdvisorSettingState | null;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -331,6 +355,7 @@ type ThreadSettingsSessionValue = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   /** Maestro fixes the conversation's runtime mode and hides the setting. */
   readonly hideRuntimeSettings: boolean;
+  readonly advisor: AdvisorSettingState | null;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -666,6 +691,7 @@ function ThreadSettingsSessionProvider(
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     hideRuntimeSettings: props.hideRuntimeSettings === true,
+    advisor: props.advisor ?? null,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
@@ -1118,6 +1144,16 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
+        {session.advisor ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <DisclosureRow
+              label={gt`Advisor`}
+              value={advisorStateLabel(session.advisor.resolution, m)}
+              isLast={session.hideRuntimeSettings}
+              onPress={() => props.onOpenSubmenu({ kind: "advisor" })}
+            />
+          </Animated.View>
+        ) : null}
         {session.hideRuntimeSettings ? null : (
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <DisclosureRow
@@ -1313,8 +1349,75 @@ function ThreadSettingsChoiceContent(props: {
         )
       : undefined;
 
+  const advisor = session.advisor;
+  const advisorRows =
+    props.submenu.kind === "advisor" && advisor !== null
+      ? (() => {
+          const withMaxUses = (next: ThreadAdvisorSettings): ThreadAdvisorSettings =>
+            advisor.settings?.maxUses === undefined
+              ? next
+              : { ...next, maxUses: advisor.settings.maxUses };
+          const currentMode = advisor.settings?.mode ?? "auto";
+          const currentModel = advisor.settings?.modelSelection;
+          return {
+            rows: [
+              {
+                id: "advisor-auto",
+                label: gt`Auto`,
+                description:
+                  advisor.autoTarget === null
+                    ? gt`Uses the default advisor model.`
+                    : gt`Auto (${{ model: advisor.autoTarget }})`,
+                disabled: false,
+                selected:
+                  currentMode === "auto" ||
+                  (currentMode === "custom" && currentModel === undefined),
+                onPress: () => {
+                  void Haptics.selectionAsync();
+                  advisor.onChange(withMaxUses({ mode: "auto" }));
+                  props.onSelected();
+                },
+              },
+              {
+                id: "advisor-off",
+                label: gt`Off`,
+                description: gt`The agent cannot consult an advisor.`,
+                disabled: false,
+                selected: currentMode === "off",
+                onPress: () => {
+                  void Haptics.selectionAsync();
+                  advisor.onChange(withMaxUses({ mode: "off" }));
+                  props.onSelected();
+                },
+              },
+              ...session.providerGroups
+                .flatMap((group) => group.models)
+                .filter((option) => option.isUnavailable !== true)
+                .map((option) => ({
+                  id: `advisor-model:${option.key}`,
+                  label: option.label,
+                  description: option.providerLabel,
+                  disabled: false,
+                  selected:
+                    currentMode === "custom" &&
+                    currentModel?.instanceId === option.selection.instanceId &&
+                    currentModel.model === option.selection.model,
+                  onPress: () => {
+                    void Haptics.selectionAsync();
+                    advisor.onChange(
+                      withMaxUses({ mode: "custom", modelSelection: option.selection }),
+                    );
+                    props.onSelected();
+                  },
+                })),
+            ],
+          };
+        })()
+      : null;
+
   const submenuContent =
-    props.submenu.kind === "runtime"
+    advisorRows ??
+    (props.submenu.kind === "runtime"
       ? {
           rows: session.runtimeModeChoices.map((choice) => ({
             id: choice.mode,
@@ -1363,7 +1466,7 @@ function ThreadSettingsChoiceContent(props: {
               },
             })),
           }
-        : null;
+        : null);
 
   if (!submenuContent) {
     return <View className="flex-1 bg-sheet" />;
@@ -1515,9 +1618,11 @@ function ThreadSettingsModelsScreen() {
             const title =
               submenu.kind === "runtime"
                 ? gt({ context: "agent permission mode setting" })`Runtime`
-                : (session.displayedDescriptors.find(
-                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
-                  )?.label ?? gt`Option`);
+                : submenu.kind === "advisor"
+                  ? gt`Advisor`
+                  : (session.displayedDescriptors.find(
+                      (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
+                    )?.label ?? gt`Option`);
             navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
           }}
         />
@@ -1592,6 +1697,10 @@ export function ExistingThreadSettingsRouteScreen({
   // Streamed text would otherwise re-render the whole model picker on every delta.
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
   const reportedModelSelection = useThreadReportedModelSelection(selectedThreadDetailRef);
+  const setThreadAdvisor = useAtomCommand(threadEnvironment.setAdvisor, {
+    label: "set thread advisor",
+    reportFailure: false,
+  });
   const threadKey = scopedThreadKey(route.params.environmentId, route.params.threadId);
   const queuedRunEdit = useQueuedRunEdit(threadKey);
   // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
@@ -1630,6 +1739,21 @@ export function ExistingThreadSettingsRouteScreen({
   const updateModelSelection = (selection: ModelSelection) =>
     selectThreadModel(route.params, selection);
 
+  const advisorSettings = selectedThread.source.advisor;
+  const advisorProviders = selectedEnvironmentRuntime?.serverConfig?.providers ?? [];
+  const advisorConfig =
+    selectedEnvironmentRuntime?.serverConfig?.settings.advisor ?? DEFAULT_SERVER_SETTINGS.advisor;
+  const advisorResolution = resolveThreadAdvisor({
+    thread: { modelSelection: selectedThread.modelSelection, advisor: advisorSettings },
+    settings: { advisor: advisorConfig },
+    providers: advisorProviders,
+  });
+  const advisorAutoResolution = resolveThreadAdvisor({
+    thread: { modelSelection: selectedThread.modelSelection },
+    settings: { advisor: advisorConfig },
+    providers: advisorProviders,
+  });
+
   return (
     <ThreadSettingsPickerScreen
       environmentId={selectedThread.environmentId}
@@ -1662,6 +1786,17 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      advisor={{
+        settings: advisorSettings,
+        resolution: advisorResolution,
+        autoTarget: advisorAutoResolution.active ? advisorAutoResolution.displayName : null,
+        onChange: (advisor) => {
+          void setThreadAdvisor({
+            environmentId: route.params.environmentId,
+            input: { threadId: route.params.threadId, advisor },
+          });
+        },
+      }}
       onClose={() => navigation.goBack()}
     />
   );

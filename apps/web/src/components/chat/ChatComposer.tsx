@@ -69,6 +69,7 @@ import { serializeComposerFileLink } from "@kcode/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@kcode/shared/model";
+import { resolveThreadAdvisor } from "@kcode/shared/advisor";
 import { USAGE_LIMITS_COMMAND } from "@kcode/shared/usageLimits";
 import {
   memo,
@@ -1156,6 +1157,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
   })();
 
+  const advisorResolution = activeThread
+    ? resolveThreadAdvisor({
+        thread: {
+          modelSelection: activeThread.modelSelection,
+          advisor: activeThread.source.advisor,
+        },
+        settings: { advisor: settings.advisor },
+        providers: providerStatuses,
+      })
+    : null;
+  const advisorAutoResolution = activeThread
+    ? resolveThreadAdvisor({
+        thread: { modelSelection: activeThread.modelSelection },
+        settings: { advisor: settings.advisor },
+        providers: providerStatuses,
+      })
+    : null;
+  const composerAdvisor =
+    activeThread && advisorResolution
+      ? {
+          resolution: advisorResolution,
+          settings: activeThread.source.advisor,
+          autoTarget: advisorAutoResolution?.active ? advisorAutoResolution.displayName : null,
+        }
+      : null;
+
   const [composerCursor, setComposerCursor] = useState(() => {
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
@@ -1185,6 +1212,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+  const [isComposerAdvisorPickerOpen, setIsComposerAdvisorPickerOpen] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -1313,6 +1341,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    advisorAvailable: routeKind === "server" && composerAdvisor !== null,
     compactSlashCommandAvailable,
     selectedProvider,
     selectedProviderSkills,
@@ -2201,6 +2230,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
+      if (item.command === "advisor") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          focusEditorAfterReplace: false,
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          setIsComposerAdvisorPickerOpen(true);
+        }
+        return;
+      }
       if (item.command === "clear") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -2898,6 +2938,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           providerInstanceEntries={providerInstanceEntries}
           keybindings={keybindings}
           modelOptionsByInstance={modelOptionsByInstance}
+          advisor={routeKind === "server" ? composerAdvisor : null}
+          advisorPickerOpen={isComposerAdvisorPickerOpen}
+          onAdvisorPickerOpenChange={setIsComposerAdvisorPickerOpen}
           terminalOpen={terminalOpen}
           modelPickerOpen={isComposerModelPickerOpen}
           onModelPickerOpenChange={setIsComposerModelPickerOpen}

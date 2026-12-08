@@ -417,6 +417,47 @@ describe("MessagesTimeline work rows", () => {
     }
   });
 
+  it("shows a kcode_advisor call with its question and expandable advice", async () => {
+    setup();
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("dynamic_tool", {
+          runId: null,
+          toolName: "mcp__kcode__kcode_advisor",
+          input: { question: "Which cache?" },
+          output: {
+            status: "ok",
+            advisor: {
+              instanceId: ProviderInstanceId.make("claude"),
+              model: "claude-fable-5-2",
+              displayName: "Claude Fable 5.2",
+            },
+            question: "Which cache?",
+            advice: "Use a bounded map keyed by thread id.",
+            usesRemaining: 2,
+          },
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderElement(
+      <RegistryContext value={registry}>
+        <MessagesTimeline {...baseProps()} timelineEntries={entries} />
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText("Advisor (Claude Fable 5.2)")).toBeInTheDocument();
+    await expect.element(screen.getByText("Which cache?")).toBeInTheDocument();
+    const [row] = screen.buttons(/Advisor \(Claude Fable 5.2\)/);
+    expect(row).toBeDefined();
+    await click(row!);
+    await expect
+      .element(screen.getByText("Use a bounded map keyed by thread id."))
+      .toBeInTheDocument();
+  });
+
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");

@@ -14142,5 +14142,11 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "60104437ceee55dd": "Identique au modèle du fil",
+  "15166c1be00d83be": "Indisponible",
+  "24910dc71769381f": "Conseiller",
+  "78c17e60e8997d5f": "Utilise le modèle de conseiller par défaut.",
+  "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
+  "865d58fe255561cd": "L'agent ne peut pas consulter de conseiller."
 }

@@ -77,6 +77,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  advisorAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderSkills,
@@ -97,6 +98,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly advisorAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -281,6 +283,17 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt`Switch response model for this thread`,
         },
+        ...(advisorAvailable
+          ? ([
+              {
+                id: "slash:advisor",
+                type: "slash-command",
+                command: "advisor",
+                label: "/advisor",
+                description: gt`Choose the advisor model for this thread`,
+              },
+            ] as const)
+          : []),
         ...(sideChatAvailable
           ? ([
               {

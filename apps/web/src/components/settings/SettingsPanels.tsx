@@ -73,10 +73,12 @@ import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
+  getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
   selectsPlanAgent,
 } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
@@ -874,6 +876,50 @@ function AutoSettleDaysInput({
         }
       }}
       aria-label={gt`Days of inactivity before auto-settle`}
+    />
+  );
+}
+
+function AdvisorMaxUsesInput({
+  value,
+  onCommit,
+}: {
+  value: number;
+  onCommit: (maxUses: number) => void;
+}) {
+  const gt = useGT();
+  const [draft, setDraft] = useState(() => String(value));
+  const [stored, setStored] = useState(value);
+  if (stored !== value) {
+    setStored(value);
+    setDraft(String(value));
+  }
+  const commit = () => {
+    const parsed = Number.parseInt(draft, 10);
+    const next = Number.isFinite(parsed) ? Math.min(20, Math.max(1, parsed)) : value;
+    setDraft(String(next));
+    if (next !== value) onCommit(next);
+  };
+  return (
+    <Input
+      size="sm"
+      type="number"
+      min={1}
+      max={20}
+      className="w-full sm:w-24"
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") commit();
+        if (event.key === "Escape" && draft !== String(value)) {
+          event.preventDefault();
+          event.stopPropagation();
+          setDraft(String(value));
+        }
+      }}
+      aria-label={gt`Advisor max uses per turn`}
     />
   );
 }
@@ -1991,6 +2037,32 @@ export function ThreadsSettingsPanel() {
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
+  const advisorEntries = providerInstanceEntriesFor(
+    serverProviders,
+    settings,
+    target?.projectId ?? null,
+  );
+  const advisorCandidates = advisorEntries.filter((entry) => entry.enabled && entry.isAvailable);
+  const advisorModelSelection = settings.advisor.modelSelection;
+  const advisorFallbackEntry = advisorCandidates[0] ?? null;
+  const advisorInstanceId =
+    advisorModelSelection?.instanceId ?? advisorFallbackEntry?.instanceId ?? null;
+  const advisorModelOptionsByInstance = getCustomModelOptionsByInstance(
+    settings,
+    serverProviders,
+    advisorModelSelection?.instanceId,
+    advisorModelSelection?.model,
+  );
+  const advisorFallbackModel =
+    advisorFallbackEntry === null
+      ? ""
+      : (advisorModelOptionsByInstance.get(advisorFallbackEntry.instanceId)?.[0]?.slug ??
+        advisorFallbackEntry.models[0]?.slug ??
+        "");
+  const advisorModel = advisorModelSelection?.model ?? advisorFallbackModel;
+  const patchAdvisor = (patch: Partial<typeof settings.advisor>) =>
+    updateSettings({ advisor: { ...settings.advisor, ...patch } });
+
   return (
     <SettingsPageContainer>
       <SettingsSection id="new-projects" title={gt`New projects`}>
@@ -2359,6 +2431,84 @@ export function ThreadsSettingsPanel() {
             }
           />
         </AdvancedSettings>
+      </SettingsSection>
+
+      <SettingsSection id="advisor" title={gt`Advisor`}>
+        <SettingsRow
+          serverScoped
+          settingKeys={["advisor"]}
+          {...setting("default-advisor")}
+          description={gt`Lets the agent consult a stronger model mid-task through the kcode_advisor tool. The advisor reads the transcript and runs no tools.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["advisor"]}
+              checked={settings.advisor.enabled}
+              onCheckedChange={(checked) => patchAdvisor({ enabled: Boolean(checked) })}
+              aria-label={gt`Default advisor`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["advisor"]}
+          {...setting("advisor-model")}
+          description={gt`Auto uses Claude Fable 5.2 when available. The advisor turns itself off when no advisor model is available or when the thread already runs that model.`}
+          resetAction={
+            advisorModelSelection !== null ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset advisor model to Auto`}
+                onClick={() => patchAdvisor({ modelSelection: null })}
+              />
+            ) : null
+          }
+          control={
+            advisorInstanceId === null || advisorModel === "" ? (
+              <span className="text-muted-foreground text-sm">
+                <T>No providers available.</T>
+              </span>
+            ) : (
+              <ProviderModelPicker
+                environmentId={environmentId}
+                activeInstanceId={advisorInstanceId}
+                model={advisorModel}
+                lockedProvider={null}
+                instanceEntries={advisorEntries}
+                modelOptionsByInstance={advisorModelOptionsByInstance}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                {...(advisorModelSelection === null
+                  ? { triggerLabel: gt`Auto (Claude Fable 5.2 when available)` }
+                  : {})}
+                {...(environmentId
+                  ? {
+                      onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
+                        void navigate({
+                          to: "/settings/providers",
+                          search: { environmentId, instanceId },
+                        });
+                      },
+                    }
+                  : {})}
+                onInstanceModelChange={(instanceId, model) => {
+                  patchAdvisor({
+                    modelSelection: pickModelSelection(advisorModelSelection, instanceId, model),
+                  });
+                }}
+              />
+            )
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["advisor"]}
+          {...setting("advisor-max-uses")}
+          description={gt`How many times the agent can consult the advisor in one turn.`}
+          control={
+            <AdvisorMaxUsesInput
+              value={settings.advisor.maxUses}
+              onCommit={(maxUses) => patchAdvisor({ maxUses })}
+            />
+          }
+        />
       </SettingsSection>
     </SettingsPageContainer>
   );

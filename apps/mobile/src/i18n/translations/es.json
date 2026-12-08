@@ -14097,5 +14097,11 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "60104437ceee55dd": "Igual que el modelo del hilo",
+  "15166c1be00d83be": "No disponible",
+  "24910dc71769381f": "Asesor",
+  "78c17e60e8997d5f": "Usa el modelo de asesor predeterminado.",
+  "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
+  "865d58fe255561cd": "El agente no puede consultar a un asesor."
 }
