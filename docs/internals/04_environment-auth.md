@@ -50,8 +50,14 @@ model.
   on the request `Host` header alone).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client
-  registration so unauthenticated callers cannot grow server state. Users grant read-only access or
-  a runtime-mode ceiling rather than raw scopes. Every non-`/mcp` HTTP and WebSocket route rejects
+  registration so unauthenticated callers cannot grow server state, or with a static API token from
+  [McpApiTokenStore](../../apps/server/src/auth/McpApiTokenStore.ts) over plain HTTP. Users grant
+  read-only access or a runtime-mode ceiling rather than raw scopes; a token carries no session,
+  acts at full access, and ends its streams when revoked. A token's `authority` frames the messages
+  it starts (`delegated` reads as the user typing, `unattended` does not), which is what lets a
+  Suite approve, merge, or push only on delegated turns
+  ([authority.ts](../../apps/server/src/suite/authority.ts)). Every non-`/mcp` HTTP and WebSocket
+  route rejects
   `mcp-client` sessions (except the read-only thread relay and client-pairing routes restricted to
   [peer links](./05_remote.md#peer-links)). Every MCP tool must statically declare its access level in
   [`McpToolAccess.ts`](../../apps/server/src/mcp/McpToolAccess.ts), and thread-only tools must still

@@ -1,6 +1,6 @@
 # Outside agents
 
-Connect external agents (Claude Code or Codex in your terminal, ChatGPT, or any OAuth-capable MCP client) to your KCode environment over MCP to read projects/threads, launch and message threads, and monitor events.
+Connect external agents (Claude Code or Codex in your terminal, ChatGPT, or any other MCP client) to your KCode environment over MCP to read projects/threads, launch and message threads, and monitor events.
 
 ## Quick setup
 
@@ -24,9 +24,75 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Use KCode in another app (MCP)
   ```
 - **ChatGPT / other OAuth MCP clients**: Add a custom remote MCP server pointing to `https://<environment-address>/mcp` with **OAuth** authentication (no client ID or secret needed).
 
+## Static API tokens
+
+Use a token for an outside agent that cannot complete OAuth sign-in: a bot, a script, or another orchestrator. A token calls the same MCP endpoint with a bearer header.
+
+### Create a token
+
+1. Open **Settings → Sharing & access → API tokens** (on mobile, open the environment's settings).
+2. Select **Create token**, then set:
+   - **Label**: the name the chat shows on messages the token sends.
+   - **Authority**: **Delegated** (default) or **Unattended**.
+   - **Expires**: **Never**, **30 days**, **90 days**, or **365 days**.
+3. Copy the secret and the endpoint. The secret is shown once, so store it with the agent that uses it.
+
+The list shows when each token was created, when it expires, and when it was last used. **Revoke** stops a token at once, including event streams it still has open.
+
+### Connect
+
+Point the client at the environment's MCP endpoint and send the token as a bearer token:
+
+```
+URL: http://<host>:<port>/mcp
+Authorization: Bearer kcode_mcp_...
+```
+
+A token works over plain HTTP on `localhost`, your LAN, or a tailnet, with no OAuth sign-in and no HTTPS:
+
+- `http://127.0.0.1:4096/mcp`
+- `http://100.x.y.z:<port>/mcp`
+- `http://<machine>.<tailnet>.ts.net:<port>/mcp`
+
+OAuth sign-in still works as before for clients that can complete it. A token is for clients that cannot.
+
+### Keep a token secret
+
+A token carries your access on this environment, with full access. Anyone who holds it can read your projects and threads, send messages, and change environment settings. A **Delegated** token can also approve, merge, and push when it messages a Suite. Keep the token secret, prefer a tailnet over an open LAN, and revoke it if it leaks.
+
+### Authority
+
+- **Delegated**: a message the token sends to Maestro or a Suite counts as your own request, so a Suite may approve, merge, or push on that turn.
+- **Unattended**: a message is on your behalf, not as you, so a Suite will not approve, merge, or push on that turn.
+
+The chat labels each message with the token's label, so you can see which client sent it.
+
+## Orchestrating Maestro and Suites
+
+A token lets an outside orchestrator drive Maestro and your Suites without opening their chats. Start with `kcode_fleet_status`, then use the control-plane tools:
+
+- **Maestro** (no id needed): `maestro_status`, `maestro_read`, `maestro_send`, `maestro_wait`, `maestro_memory_read`, `maestro_memory_write`.
+- **Suites** (pass `suite`): `suite_list`, `suite_get`, `suite_create`, `suite_update`, `suite_read`, `suite_send`, `suite_wait`, `suite_thread_list`, `suite_memory_read`, `suite_memory_write`, `suite_artifact_list`, `suite_artifact_read`, `suite_artifact_write`, `suite_commitment_list`, `suite_commitment_open`, `suite_commitment_update`, `suite_commitment_close`.
+
+`suite` is the Suite's slug, such as `project-kcode` (see [Suites](./suites.md#the-suites-slug)). A Suite call carries the token's label and authority, so the rules above decide what the Suite may do on its turns.
+
+A typical loop:
+
+1. `kcode_fleet_status` to see Maestro, the Suites, and linked environments.
+2. `suite_get` for the Suite's goal, members, and open work.
+3. `suite_send` with the request.
+4. `suite_wait` for the turn to settle, or subscribe to events.
+5. `suite_read` for the reply.
+
+Events add `maestro.run_settled`, `suite.run_settled`, and `suite.needs_you` alongside the thread events ([MCP Events](#available-tools-and-limits)).
+
+Maestro and Suite chats do not appear in `kcode_project_list` or `kcode_thread_list` for outside clients. Use the control-plane tools above for them.
+
 ## Approve access and permissions
 
 The first time an outside agent connects, approve its sign-in page (via your KCode Connect account, an already-authorized browser, or a one-time pairing code from **Settings → Sharing & access** / `kcode auth pairing create`).
+
+A static API token skips this sign-in: its authority is set when you create it, and revoking the token ends its access.
 
 - **Read only**: Inspect projects, threads, providers, and models.
 - **Supervised → Full access**: Also launch, message, and stop threads up to the granted permission mode. Managing [workflow runs](./workflows.md) or using approval-skipping agent modes requires **Full access** (or your policy's maximum mode).

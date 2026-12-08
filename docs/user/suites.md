@@ -10,6 +10,14 @@ Click **+** in the **Suites** header of the sidebar. Give the Suite a title and 
 
 The new Suite opens in its own view with the Suite agent chat. It sits in the sidebar as one row; expand the row to see the Suite's threads.
 
+## The Suite's slug
+
+Every Suite has a slug made from its title: "Project KCode" becomes `project-kcode`. Agents and outside clients address the Suite by this slug, so it is the name to give an [outside orchestrator](./outside-agents.md#orchestrating-maestro-and-suites). A slug another Suite already uses gets a number, such as `project-kcode-2`.
+
+Renaming the Suite does not change its slug. To change the slug, open the Suite's edit dialog and edit **Slug**: lowercase words joined by single hyphens. The old slug keeps working, and the Suite's id always works.
+
+A slug addresses a Suite on this environment only. A client cannot use a slug to reach a Suite on another machine.
+
 ## Talk to the Suite agent
 
 The Suite agent cannot edit files or run commands. It works the way you would delegate: it starts a thread in a project with a complete brief, steers a thread that is already running, and reads what those threads report. Ask in plain language ("fix the invoice dates in `acme/app`", "how is the release checklist going?") and it answers with what is done, what is running and what it needs.
