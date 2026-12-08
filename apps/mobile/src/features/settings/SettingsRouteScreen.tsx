@@ -136,6 +136,12 @@ function ConfiguredSettingsRouteScreen() {
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
         {
+          id: "SettingsControlPlane",
+          icon: "point.3.connected.trianglepath.dotted",
+          label: gt`Control plane`,
+          target: "SettingsControlPlane",
+        },
+        {
           id: "SettingsNotifications",
           icon: "bell.badge",
           label: gt`Notifications`,
@@ -151,7 +157,15 @@ function LocalSettingsRouteScreen() {
   const { savedConnectionsById } = useSavedRemoteConnections();
   return (
     <SettingsList
-      connections={[environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length)]}
+      connections={[
+        environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        {
+          id: "SettingsControlPlane",
+          icon: "point.3.connected.trianglepath.dotted",
+          label: gt`Control plane`,
+          target: "SettingsControlPlane",
+        },
+      ]}
     />
   );
 }

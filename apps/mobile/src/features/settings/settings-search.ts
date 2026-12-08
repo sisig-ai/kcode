@@ -205,6 +205,17 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`standing instructions`,
     msg({ context: "settings search keyword" })`forget memory`,
   ],
+  SettingsControlPlane: [
+    msg({ context: "settings search keyword" })`suite ownership`,
+    msg({ context: "settings search keyword" })`owner`,
+    msg({ context: "settings search keyword" })`lease`,
+    msg({ context: "settings search keyword" })`transplant`,
+    msg({ context: "settings search keyword" })`move suite`,
+    msg({ context: "settings search keyword" })`standby`,
+    msg({ context: "settings search keyword" })`linked machines`,
+    msg({ context: "settings search keyword" })`force unlock`,
+    msg({ context: "settings search keyword" })`epoch`,
+  ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,
     msg({ context: "settings search keyword" })`provider updates`,

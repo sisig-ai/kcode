@@ -9,6 +9,7 @@ const SECTIONS = [
     rows: [
       { id: "account", label: "KCode Account" },
       { id: "SettingsEnvironments", label: "Environments" },
+      { id: "SettingsControlPlane", label: "Control plane" },
     ],
   },
   {
@@ -47,6 +48,8 @@ describe("filterSettingsSections", () => {
     },
     { query: "appear", expected: [["Interface", ["Appearance"]]] },
     { query: "dark mode", expected: [["Interface", ["Appearance"]]] },
+    { query: "transplant", expected: [["Connections", ["Control plane"]]] },
+    { query: "force unlock", expected: [["Connections", ["Control plane"]]] },
     {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],

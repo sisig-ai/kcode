@@ -12,6 +12,7 @@ const suite = {
 
 const actions = {
   canUpdate: true,
+  standby: false,
   onOpenThreads: () => undefined,
   onOpenArtifacts: () => undefined,
   onOpenMemories: () => undefined,

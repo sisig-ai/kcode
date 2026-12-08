@@ -19,11 +19,13 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { MaestroThreadSurface } from "../../maestro/MaestroThreadSurface";
+import { isStandby, useSuiteLease } from "../../state/controlPlane";
 import { suiteCommands, useSuite, useSuiteSnapshotReceived } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SuiteMark } from "./suiteIcons";
 import { suiteMenuItems } from "./suite-menu-items";
 import { SuiteSlugSheet } from "./SuiteSlugSheet";
+import { SuiteOwnershipBadge, transferTargetEnvironmentId, useMachineLabel } from "./suiteLease";
 
 export function SuiteScreen({
   route,
@@ -72,6 +74,10 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
   const canUpdate = useAtomValue(suiteCommands.updateSuite.permissionAtom(suite.environmentId));
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
   const archived = suite.archivedAt !== null;
+  const lease = useSuiteLease(suite.environmentId, suite.id);
+  const machineLabel = useMachineLabel();
+  // Sealed and standby copies belong to another machine; a draining one still writes here.
+  const standby = lease !== null && isStandby(lease);
 
   const applyUpdate = async (input: {
     readonly archived?: boolean;
@@ -147,7 +153,8 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
             items: suiteMenuItems(
               suite,
               {
-                canUpdate,
+                canUpdate: canUpdate && !standby,
+                standby,
                 onOpenNeedsYou: openNeedsYou,
                 onOpenThreads: openThreads,
                 onOpenArtifacts: openArtifacts,
@@ -217,7 +224,13 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
             </Pressable>
           </View>
         )}
-        <View className="flex-row flex-wrap items-center gap-x-3">
+        <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+          {lease === null || lease.state === "active" ? null : (
+            <SuiteOwnershipBadge
+              lease={lease}
+              targetLabel={machineLabel(transferTargetEnvironmentId(lease))}
+            />
+          )}
           <Text className="text-xs text-foreground-muted">{autonomyStatus}</Text>
           {needsYouCount === 0 ? null : (
             <Pressable

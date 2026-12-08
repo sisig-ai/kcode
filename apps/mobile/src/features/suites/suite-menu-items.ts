@@ -8,6 +8,8 @@ import { SUITE_COLOR_OPTIONS } from "./suiteColors";
 
 export interface SuiteMenuActions {
   readonly canUpdate: boolean;
+  /** Another machine owns the Suite, or a move froze it: this copy must not write. */
+  readonly standby: boolean;
   readonly onOpenNeedsYou: () => void;
   readonly onOpenThreads: () => void;
   readonly onOpenArtifacts: () => void;
@@ -68,6 +70,7 @@ export function suiteMenuItems(
       id: "autonomy",
       title: resolve(msg`Autonomy`),
       icon: "bolt.horizontal.circle",
+      disabled: actions.standby,
       onPress: actions.onOpenAutonomy,
     },
     {
@@ -86,6 +89,7 @@ export function suiteMenuItems(
       id: "icon",
       title: resolve(ICON_MENU_TITLE),
       icon: "square.grid.2x2",
+      disabled: actions.standby,
       onPress: actions.onOpenIcon,
     },
     {

@@ -14,10 +14,21 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
+import { controlPlaneCommands, useSuiteLease } from "../../state/controlPlane";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
+import { useSuites } from "../../state/suites";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  ForceUnlockSheet,
+  SuiteTransferWaitActions,
+  TransplantHereSheet,
+  transferTargetEnvironmentId,
+  useMachineLabel,
+  type ForceUnlockRequest,
+  type TransplantRequest,
+} from "../suites/suiteLease";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
@@ -88,6 +99,23 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const { presentationById } = useEnvironments();
   const [cancelling, setCancelling] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const suites = useSuites();
+  const suite =
+    suites.find(
+      (candidate) =>
+        candidate.environmentId === thread.environmentId &&
+        candidate.coordinatorThreadId === thread.id,
+    ) ?? null;
+  const suiteLease = useSuiteLease(thread.environmentId, suite?.id ?? "");
+  const machineLabel = useMachineLabel();
+  const canTransplant = useAtomValue(
+    controlPlaneCommands.transplantHere.permissionAtom(thread.environmentId),
+  );
+  const canForceUnlock = useAtomValue(
+    controlPlaneCommands.forceUnlock.permissionAtom(thread.environmentId),
+  );
+  const [transplantRequest, setTransplantRequest] = useState<TransplantRequest | null>(null);
+  const [forceUnlockRequest, setForceUnlockRequest] = useState<ForceUnlockRequest | null>(null);
   const handoff = thread.handoff;
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
@@ -121,6 +149,118 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   useEffect(() => {
     if (movedId !== undefined) follow(connectedThere, screenFocused);
   }, [movedId, connectedThere, screenFocused]);
+
+  const openThere = () => {
+    if (moved === null) return;
+    if (presentationById.get(moved.environmentId)?.connection.phase === "connected") {
+      openThread({ environmentId: moved.environmentId, threadId: moved.threadId });
+      return;
+    }
+    // Without a connection to that machine, this one reads the thread over its link.
+    openLinkedRead(
+      { environmentId: moved.environmentId, threadId: moved.threadId },
+      { viaEnvironmentId: thread.environmentId, label: moved.label },
+      thread.title,
+    );
+  };
+
+  // The Suite coordinator chat is locked by the Suite's ownership lease, not by a thread move:
+  // the same place says whether this copy is a standby follower, frozen mid-move, or the source
+  // waiting for its running turn to end.
+  if (suite !== null && suiteLease !== null && suiteLease.state !== "active") {
+    const ownerLabel = machineLabel(suiteLease.ownerEnvironmentId);
+    const targetLabel = machineLabel(transferTargetEnvironmentId(suiteLease));
+    const leaseSheets = (
+      <>
+        <TransplantHereSheet
+          request={transplantRequest}
+          onClose={() => setTransplantRequest(null)}
+          onStarted={() => undefined}
+        />
+        <ForceUnlockSheet
+          request={forceUnlockRequest}
+          onClose={() => setForceUnlockRequest(null)}
+          onUnlocked={() => undefined}
+        />
+      </>
+    );
+    const openTransplantBack = () =>
+      setTransplantRequest({
+        environmentId: thread.environmentId,
+        scopeId: suiteLease.scopeId,
+        suiteTitle: suite.title,
+        sourceEnvironmentId: suiteLease.ownerEnvironmentId,
+        sourceLabel: ownerLabel,
+      });
+    const openForceUnlock = () =>
+      setForceUnlockRequest({
+        environmentId: thread.environmentId,
+        scopeId: suiteLease.scopeId,
+        suiteTitle: suite.title,
+      });
+    const forceUnlock = (
+      <Button
+        label={gt`Force unlock`}
+        size="compact"
+        tone="text"
+        disabled={!canForceUnlock}
+        onPress={openForceUnlock}
+      />
+    );
+    if (suiteLease.state === "standby") {
+      return (
+        <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+          <Text className="text-sm font-kcode-bold text-foreground">
+            {gt`Active on ${{ machine: ownerLabel }}. Read-only here.`}
+          </Text>
+          <View className="flex-row flex-wrap items-center gap-2">
+            {moved === null ? null : (
+              <Button
+                label={gt`Open on ${{ machine: ownerLabel }}`}
+                size="compact"
+                tone="text"
+                icon="arrow.up.right"
+                onPress={openThere}
+              />
+            )}
+            {suiteLease.transferId === null ? (
+              <Button
+                label={gt`Transplant back`}
+                size="compact"
+                disabled={!canTransplant}
+                onPress={openTransplantBack}
+              />
+            ) : null}
+            {forceUnlock}
+          </View>
+          {leaseSheets}
+        </View>
+      );
+    }
+    if (suiteLease.state === "sealed") {
+      return (
+        <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+          <Text className="text-sm font-kcode-bold text-foreground">
+            {gt`Locked while moving to ${{ machine: targetLabel }}.`}
+          </Text>
+          <View className="flex-row flex-wrap items-center gap-2">{forceUnlock}</View>
+          {leaseSheets}
+        </View>
+      );
+    }
+    return (
+      <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+        <Text className="text-sm font-kcode-bold text-foreground">
+          {gt`Moving to ${{ machine: targetLabel }} when this turn ends.`}
+        </Text>
+        <SuiteTransferWaitActions
+          environmentId={thread.environmentId}
+          scopeId={suiteLease.scopeId}
+        />
+        {leaseSheets}
+      </View>
+    );
+  }
   if (handoff === null && threadAwaitsAdoption(thread)) {
     return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
   }
@@ -141,20 +281,6 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     Dialog.alert(
       gt`Could not cancel the move`,
       failure instanceof Error ? failure.message : gt`Try again.`,
-    );
-  };
-
-  const openThere = () => {
-    if (handoff.state !== "departed") return;
-    if (presentationById.get(handoff.environmentId)?.connection.phase === "connected") {
-      openThread({ environmentId: handoff.environmentId, threadId: handoff.threadId });
-      return;
-    }
-    // Without a connection to that machine, this one reads the thread over its link.
-    openLinkedRead(
-      { environmentId: handoff.environmentId, threadId: handoff.threadId },
-      { viaEnvironmentId: thread.environmentId, label: machine },
-      thread.title,
     );
   };
 

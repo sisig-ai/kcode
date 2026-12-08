@@ -20,6 +20,7 @@ import {
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
 import { cn } from "../../lib/cn";
+import { isStandby, useSuiteLease } from "../../state/controlPlane";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SuiteMark } from "./suiteIcons";
@@ -142,6 +143,8 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
   const canUpdate = useAtomValue(suiteCommands.updateSuite.permissionAtom(suite.environmentId));
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
   const archived = suite.archivedAt !== null;
+  const lease = useSuiteLease(suite.environmentId, suite.id);
+  const standby = lease !== null && isStandby(lease);
 
   const applyUpdate = async (input: {
     readonly archived?: boolean;
@@ -174,7 +177,8 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
   const menuItems = suiteRowMenuItems(
     suite,
     {
-      canUpdate,
+      canUpdate: canUpdate && !standby,
+      standby,
       onOpenNeedsYou: () => undefined,
       onOpenThreads: () => undefined,
       onOpenArtifacts: () => undefined,
