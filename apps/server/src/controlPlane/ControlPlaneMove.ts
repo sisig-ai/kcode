@@ -279,7 +279,7 @@ const make = Effect.gen(function* () {
     yield* notifyTransfer;
   });
 
-  const snapshot = Effect.fn("ControlPlaneMove.snapshot")(function* () {
+  const snapshot = Effect.gen(function* () {
     const recentSince = DateTime.formatIso(
       DateTime.subtractDuration(yield* DateTime.now, RECENT_TRANSFER),
     );
@@ -322,7 +322,7 @@ const make = Effect.gen(function* () {
       yield* addScope(lease.scopeId, undefined);
     }
     return { environmentId: here, scopes };
-  })();
+  }).pipe(Effect.withSpan("ControlPlaneMove.snapshot"));
 
   const snapshots: Stream.Stream<ControlPlaneSnapshot> = Stream.unwrap(
     Effect.gen(function* () {
@@ -429,9 +429,7 @@ const make = Effect.gen(function* () {
       Effect.map((result) => result.describe ?? null),
     );
 
-  const describePeers: ControlPlaneMove["Service"]["describePeers"] = Effect.fn(
-    "ControlPlaneMove.describePeers",
-  )(function* () {
+  const describePeers: ControlPlaneMove["Service"]["describePeers"] = Effect.gen(function* () {
     const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
     const listed = yield* Effect.forEach(
       names,
@@ -479,7 +477,7 @@ const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     return { peers: listed };
-  })();
+  }).pipe(Effect.withSpan("ControlPlaneMove.describePeers"));
 
   const memberEnvironmentIds = (suiteId: string) =>
     store(sql<{ readonly environmentId: string }>`

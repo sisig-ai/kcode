@@ -446,12 +446,12 @@ const layerControlPlaneChatProvided = ControlPlaneChat.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStore.layer, layerOrchestratorProvided)),
 );
 const layerSuiteSnapshotProvided = SuiteSnapshot.layer.pipe(Layer.provide(layerEventSink));
-// The source side of a Suite move. Layers memoize by reference, so it shares the runtime's lease
-// service, orchestrator, event sink and peer links: one change signal, one gate, one link table.
+// The source side of a Suite move. Layers memoize by reference, so it shares the runtime's
+// orchestrator, event sink and peer links; the lease service comes from layerProduction's outer
+// provideMerge, so one change signal and one gate reach every member.
 const layerControlPlaneSourceProvided = ControlPlaneSource.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      ControlPlane.layer,
       layerControlPlaneChatProvided,
       layerSuiteSnapshotProvided,
       layerSuiteProvided,
@@ -463,7 +463,6 @@ const layerControlPlaneSourceProvided = ControlPlaneSource.layer.pipe(
 const layerControlPlaneMoveProvided = ControlPlaneMove.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      ControlPlane.layer,
       layerControlPlaneChatProvided,
       layerSuiteSnapshotProvided,
       layerControlPlaneSourceProvided,
