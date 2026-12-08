@@ -37,6 +37,7 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ADVISOR_DEFAULT_MAX_USES } from "./advisor.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1465,6 +1466,17 @@ export const PushedClientSetting = Schema.Struct({
 });
 export type PushedClientSetting = typeof PushedClientSetting.Type;
 
+export const AdvisorServerSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  modelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  maxUses: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })).pipe(
+    Schema.withDecodingDefault(Effect.succeed(ADVISOR_DEFAULT_MAX_USES)),
+  ),
+});
+export type AdvisorServerSettings = typeof AdvisorServerSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1541,6 +1553,16 @@ export const ServerSettings = Schema.Struct({
   /** Default model and options for new Maestro chats. */
   maestroModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Advisor model consulted through the `kcode_advisor` tool. Not project-scoped. */
+  advisor: AdvisorServerSettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({
+        enabled: true,
+        modelSelection: null,
+        maxUses: ADVISOR_DEFAULT_MAX_USES,
+      }),
+    ),
   ),
   /** Model for threads Maestro launches; null inherits Maestro's own conversation model. */
   maestroLaunchModelSelection: Schema.NullOr(ModelSelection).pipe(
@@ -2036,6 +2058,13 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   maestroModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  advisor: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+      maxUses: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
+    }),
+  ),
   maestroLaunchModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   suiteModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   suiteLaunchModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

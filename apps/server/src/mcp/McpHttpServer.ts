@@ -77,6 +77,9 @@ import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
+import { AdvisorToolkit } from "./toolkits/advisor/tools.ts";
+import * as AdvisorHandlers from "./toolkits/advisor/handlers.ts";
+import * as Advisor from "../advisor/AdvisorService.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
@@ -376,6 +379,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     ? yield* serverEnvironment.value.getEnvironmentId
     : undefined;
   const maestroReports = yield* Effect.serviceOption(MaestroThreadReports.MaestroThreadReports);
+  const advisors = yield* Effect.serviceOption(Advisor.AdvisorService);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -436,6 +440,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? Effect.succeed(false)
         : projections.value.getThreadShell(threadId).pipe(
             Effect.map((thread) => thread?.projectId === MAESTRO_PROJECT_ID),
+            Effect.orElseSucceed(() => false),
+          ),
+  });
+  // The advisor can change mid-thread, so a renewed read keeps discovery within seconds of it.
+  const advisorOfThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.seconds(10),
+    lookup: (threadId: ThreadId): Effect.Effect<boolean> =>
+      Option.isNone(advisors)
+        ? Effect.succeed(false)
+        : advisors.value.resolve(threadId).pipe(
+            Effect.map((resolution) => resolution.active),
             Effect.orElseSucceed(() => false),
           ),
   });
@@ -582,6 +598,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(maestroOfThread, limited.thread.threadId);
+    const advisorActive =
+      limited.thread === undefined
+        ? undefined
+        : yield* Cache.get(advisorOfThread, limited.thread.threadId);
     const ownerKind =
       limited.thread === undefined || maestro === true
         ? undefined
@@ -602,6 +622,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(maestro === undefined ? {} : { maestro }),
+      ...(advisorActive === undefined ? {} : { advisorActive }),
       ...(ownerKind === "maestro" ? { reportsToMaestro: true } : {}),
       ...(ownerKind === "suite" ? { reportsToSuite: true } : {}),
       ...(suite === undefined
@@ -1561,6 +1582,7 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+const layerAdvisorToolkit = toolkitRegistration(AdvisorToolkit, AdvisorHandlers.layer);
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
@@ -1757,6 +1779,7 @@ export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
+  layerAdvisorToolkit,
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,

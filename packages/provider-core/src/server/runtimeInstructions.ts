@@ -102,12 +102,15 @@ export function buildRuntimeInstructions(runtime: {
         | "maestroInstructions"
         | "agentInstructions"
         | "replaceGlobalAgentInstructions"
+        | "advisor"
       >
     | undefined;
   /** The harness already skips its user-global instruction file, so the block only explains. */
   readonly globalInstructionsSkipped?: boolean;
   /** Codex carries the role beside its separate workspace entry. */
   readonly agentRole?: ProviderAdapterV2RuntimePolicy["agentRole"];
+  /** The thread's advisor guidance, sent beside its separate workspace entry. */
+  readonly advisor?: ProviderAdapterV2RuntimePolicy["advisor"];
   /** Standing instructions for Maestro, sent in their own entry where the persona has a byte cap. */
   readonly maestroInstructions?: string | undefined;
 }): string {
@@ -124,6 +127,7 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const advisor = buildAdvisorBlock(runtime.advisor ?? runtime.runtimePolicy?.advisor);
   const coordinatorRole = runtime.agentRole ?? runtime.runtimePolicy?.agentRole;
   const isCoordinator = isCoordinatorRole(coordinatorRole);
   const isMaestro = coordinatorRole === "maestro";
@@ -154,8 +158,22 @@ export function buildRuntimeInstructions(runtime: {
     persona,
     ...(standing === "" ? [] : [standing]),
     ...(workspace === "" ? [] : [workspace]),
+    ...(advisor === "" ? [] : [advisor]),
     ...(agentInstructions === "" ? [] : [agentInstructions]),
   ].join("\n\n");
+}
+
+/**
+ * The thread's advisor guidance. Empty when no advisor resolves active, so a thread without one
+ * pays no context for it.
+ */
+export function buildAdvisorBlock(
+  advisor: Pick<ProviderAdapterV2RuntimePolicy, "advisor">["advisor"],
+): string {
+  if (advisor === undefined) return "";
+  return `<advisor>
+\`kcode_advisor\` consults ${advisor.displayName}, which sees this transcript. Call it after brief orientation (listing or reading files) and before writing code, committing to a plan, or locking in an interpretation. Call it when stuck: recurring errors, failing tests, an approach that is not converging, or before changing direction. Before declaring done, once the work is durable (files written, checks run), call it for a final review. If tool output contradicts its advice, do not silently switch; call it again with the concrete evidence. Skip it on trivial single-step tasks. At most ${advisor.maxUses} calls per turn; after \`max_uses_exceeded\`, finish on your own.
+</advisor>`;
 }
 
 /**

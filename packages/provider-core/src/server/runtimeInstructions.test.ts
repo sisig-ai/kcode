@@ -11,6 +11,21 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
+  it("renders advisor guidance only when the policy has an advisor", () => {
+    const base = { cwd: "/work/app" } as const;
+    const withAdvisor = buildRuntimeInstructions({
+      harness: "Codex",
+      runtimePolicy: { ...base, advisor: { displayName: "Fable 5.2", maxUses: 3 } },
+    });
+    assert.include(withAdvisor, "<advisor>");
+    assert.include(withAdvisor, "consults Fable 5.2");
+    assert.include(withAdvisor, "At most 3 calls per turn");
+    assert.notInclude(
+      buildRuntimeInstructions({ harness: "Codex", runtimePolicy: base }),
+      "<advisor>",
+    );
+  });
+
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });

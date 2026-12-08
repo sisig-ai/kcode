@@ -489,6 +489,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.visibleToSuiteAgentOnly,
   McpInvocationContext.visibleToSuiteThreadsOnly,
   McpInvocationContext.visibleToSuiteOwnedOnly,
+  McpInvocationContext.visibleWhenAdvisorActive,
 ]);
 
 /**

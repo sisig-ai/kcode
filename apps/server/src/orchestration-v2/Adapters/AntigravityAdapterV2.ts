@@ -18,7 +18,10 @@ import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@kcode/provider-core/server/runtimeInstructions";
+import {
+  buildAdvisorBlock,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@kcode/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@kcode/provider-acp/server/AcpSessionRuntime";
 import {
@@ -169,13 +172,17 @@ export function makeAntigravityAcpAdapterFlavor(
       const spawnedAt = yield* Clock.currentTimeMillis;
       let profileMcpChecked = profileDirectory === undefined;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const advisor = buildAdvisorBlock(input.runtimePolicy.advisor);
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            sessionSystemPromptAppend:
+              advisor === ""
+                ? PULL_REQUEST_LINKING_INSTRUCTIONS
+                : `${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${advisor}`,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));

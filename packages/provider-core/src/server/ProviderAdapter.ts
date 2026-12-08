@@ -86,6 +86,13 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   agentInstructions: Schema.optional(Schema.String),
   /** The user asked for these to replace their user-global instruction file. */
   replaceGlobalAgentInstructions: Schema.optional(Schema.Boolean),
+  /** The thread's advisor, when one resolves active; adapters render its guidance. */
+  advisor: Schema.optional(
+    Schema.Struct({
+      displayName: Schema.String,
+      maxUses: Schema.Int,
+    }),
+  ),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

@@ -504,6 +504,41 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a change to a thread's advisor updates the thread", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:advisor");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-advisor"),
+      threadId,
+      projectId: ProjectId.make("project:advisor"),
+      title: "Advisor",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // A thread created before the advisor field existed decodes without it.
+    assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.advisor);
+    yield* orchestrator.dispatch({
+      type: "thread.advisor.set",
+      commandId: CommandId.make("advisor:set"),
+      threadId,
+      advisor: { mode: "custom", modelSelection, maxUses: 7 },
+    });
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.advisor, {
+      mode: "custom",
+      modelSelection,
+      maxUses: 7,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("marks a never-visited thread's first completion unread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

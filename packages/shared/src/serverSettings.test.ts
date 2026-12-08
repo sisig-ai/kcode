@@ -623,6 +623,49 @@ describe("synchronized model preferences", () => {
   });
 });
 
+describe("advisor settings", () => {
+  it("merges a partial patch over the default", () => {
+    const disabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      advisor: { enabled: false },
+    });
+    expect(disabled.advisor).toEqual({ enabled: false, modelSelection: null, maxUses: 3 });
+    const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4");
+    const patched = applyServerSettingsPatch(disabled, {
+      advisor: { modelSelection: model, maxUses: 5 },
+    });
+    expect(patched.advisor).toEqual({ enabled: false, modelSelection: model, maxUses: 5 });
+    const cleared = applyServerSettingsPatch(patched, { advisor: { modelSelection: null } });
+    expect(cleared.advisor).toEqual({ enabled: false, modelSelection: null, maxUses: 5 });
+  });
+
+  it("replaces a patched modelSelection instead of keeping its old options", () => {
+    const withOptions = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      advisor: {
+        modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+          { id: "effort", value: "high" },
+        ]),
+      },
+    });
+    const replaced = applyServerSettingsPatch(withOptions, {
+      advisor: {
+        modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4"),
+      },
+    });
+    expect(replaced.advisor.modelSelection).toEqual(
+      createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4"),
+    );
+    expect(replaced.advisor.modelSelection?.options).toBeUndefined();
+  });
+
+  it("decodes a settings payload without advisor as enabled", () => {
+    expect(decodeServerSettings({}).advisor).toEqual({
+      enabled: true,
+      modelSelection: null,
+      maxUses: 3,
+    });
+  });
+});
+
 describe("resolveSpeechPostProcessingModelSelection", () => {
   it("follows the text generation model until a usable cleanup model is set", () => {
     const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");

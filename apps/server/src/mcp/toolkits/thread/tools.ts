@@ -8,6 +8,7 @@ import {
   OrchestrationV2ContextTransfer,
   TrimmedNonEmptyString,
   ModelSelection,
+  ThreadAdvisorSettings,
   RuntimeMode,
   ProviderInteractionMode,
   RuntimeRequestId,
@@ -152,6 +153,7 @@ const threadConfiguration = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  advisor: Schema.optional(ThreadAdvisorSettings),
 });
 const ThreadConfigureTool = Tool.make("kcode_thread_configure", {
   ...commandTool,
@@ -161,6 +163,10 @@ const ThreadConfigureTool = Tool.make("kcode_thread_configure", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(ModelSelection),
+    advisor: Schema.optional(ThreadAdvisorSettings).annotate({
+      description:
+        "Advisor for this thread: auto (Fable 5.2 when available), off, or custom with modelSelection.",
+    }),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
   dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],

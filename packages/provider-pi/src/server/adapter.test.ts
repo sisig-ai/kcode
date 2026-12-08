@@ -57,7 +57,10 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_KCODE_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  KCODE_PI_AGENT_INSTRUCTIONS_ENV,
+  PI_KCODE_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -1539,6 +1542,28 @@ describe("PiAdapterV2", () => {
       assert.equal(spawn.env.KCODE_MCP_BEARER_TOKEN, "secret-pi-token");
       assert.equal(spawn.env.KCODE_PI_RUNTIME_MODE, "full-access");
       assert.equal(spawn.env.KCODE_THREAD_ID, THREAD_ID);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("sends advisor guidance to the extension with the agent instructions", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const adapter = yield* makeAdapter(fake);
+      yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: null,
+          advisor: { displayName: "Fable 5.2", maxUses: 3 },
+        }),
+      });
+      const instructions = fake.lastSpawn().env[KCODE_PI_AGENT_INSTRUCTIONS_ENV] ?? "";
+      assert.include(instructions, "<advisor>");
+      assert.include(instructions, "consults Fable 5.2");
+      assert.include(instructions, "At most 3 calls per turn");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

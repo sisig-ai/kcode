@@ -2719,6 +2719,8 @@ export function makeClaudeQueryOptions(input: {
   /** The user's Agent Instructions, appended after every other part. */
   readonly agentInstructions?: string | undefined;
   readonly replaceGlobalAgentInstructions?: boolean | undefined;
+  /** The thread's advisor guidance, when one resolves active. */
+  readonly advisor?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["advisor"];
   /** Claude's user-global instruction files, skipped when the Agent Instructions replace them. */
   readonly globalInstructionFiles?: ReadonlyArray<string>;
   readonly attachmentsDir?: string;
@@ -2918,6 +2920,7 @@ export function makeClaudeQueryOptions(input: {
             ...(input.replaceGlobalAgentInstructions === true
               ? { replaceGlobalAgentInstructions: true }
               : {}),
+            ...(input.advisor === undefined ? {} : { advisor: input.advisor }),
           },
           globalInstructionsSkipped: globalInstructionExcludes.length > 0,
         }) +
@@ -14829,6 +14832,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ],
                 }
               : {}),
+            ...(turnInput.runtimePolicy.advisor === undefined
+              ? {}
+              : { advisor: turnInput.runtimePolicy.advisor }),
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.

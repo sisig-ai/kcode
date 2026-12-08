@@ -361,6 +361,8 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    // Shallow merge below: deepMerge would keep a modelSelection's old options.
+    advisor: advisorPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -560,6 +562,7 @@ export function applyServerSettingsPatch(
     ...(patch.fallbackModelSelection !== undefined
       ? { fallbackModelSelection: patch.fallbackModelSelection }
       : {}),
+    ...(advisorPatch === undefined ? {} : { advisor: { ...current.advisor, ...advisorPatch } }),
     ...(patch.maestroModelSelection !== undefined
       ? { maestroModelSelection: patch.maestroModelSelection }
       : {}),

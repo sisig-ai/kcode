@@ -24,6 +24,7 @@ import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import { buildSuiteBlock } from "@kcode/provider-core/server/runtimeInstructions";
+import { resolveThreadAdvisor, type ThreadAdvisorResolution } from "@kcode/shared/advisor";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -259,6 +260,24 @@ export const layerFromProjectStore: Layer.Layer<
               ? yield* resolveSuiteInstructions(input.thread.id)
               : "";
         const agentInstructions = yield* resolveAgentInstructions;
+        const advisor = yield* Effect.gen(function* () {
+          const settings = yield* serverSettings.getSettings;
+          const instances = yield* providerInstances.listInstances;
+          const snapshots = yield* Effect.forEach(
+            instances,
+            (instance) => instance.snapshot.getSnapshot,
+          );
+          return resolveThreadAdvisor({
+            thread: { advisor: input.thread.advisor, modelSelection: input.modelSelection },
+            settings: { advisor: settings.advisor },
+            providers: snapshots,
+          });
+        }).pipe(
+          Effect.orElseSucceed((): ThreadAdvisorResolution => ({
+            active: false,
+            reason: "unavailable",
+          })),
+        );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: isCoordinatorProjectId(input.thread.projectId)
             ? MAESTRO_RUNTIME_MODE
@@ -271,6 +290,9 @@ export const layerFromProjectStore: Layer.Layer<
             ? {}
             : { agentInstructions: agentInstructions.content }),
           ...(agentInstructions.replaceGlobal ? { replaceGlobalAgentInstructions: true } : {}),
+          ...(advisor.active
+            ? { advisor: { displayName: advisor.displayName, maxUses: advisor.maxUses } }
+            : {}),
           // A coordinator orchestrates only; adapters restrict tools and add the persona from this flag.
           ...(isCoordinatorProjectId(input.thread.projectId)
             ? {

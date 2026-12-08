@@ -52,6 +52,7 @@ import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSes
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@kcode/provider-core/server/instanceEnvironment";
 import {
+  buildAdvisorBlock,
   buildAgentInstructionsBlock,
   buildCoordinatorUserInstructions,
 } from "@kcode/provider-core/server/runtimeInstructions";
@@ -562,12 +563,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               input.runtimePolicy.agentRole,
               input.runtimePolicy.maestroInstructions,
             ),
-            agentInstructions: buildAgentInstructionsBlock({
-              content: input.runtimePolicy.agentInstructions,
-              replaceGlobal: input.runtimePolicy.replaceGlobalAgentInstructions === true,
-              // Pi always loads ~/.pi/agent/AGENTS.md, so the block says to ignore it.
-              globalFileSkipped: false,
-            }),
+            // Pi's extension appends this to its system prompt, so the advisor rides here too.
+            agentInstructions: [
+              buildAdvisorBlock(input.runtimePolicy.advisor),
+              buildAgentInstructionsBlock({
+                content: input.runtimePolicy.agentInstructions,
+                replaceGlobal: input.runtimePolicy.replaceGlobalAgentInstructions === true,
+                // Pi always loads ~/.pi/agent/AGENTS.md, so the block says to ignore it.
+                globalFileSkipped: false,
+              }),
+            ]
+              .filter((block) => block !== "")
+              .join("\n\n"),
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",

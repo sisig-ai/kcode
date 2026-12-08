@@ -12,6 +12,7 @@ import {
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  ThreadAdvisorSettings,
   RuntimeMode,
   ProviderInteractionMode,
   Project,
@@ -150,6 +151,10 @@ const ThreadLaunchTool = Tool.make("kcode_thread_launch", {
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
     modelSelection: Schema.optional(ModelSelection),
+    advisor: Schema.optional(ThreadAdvisorSettings).annotate({
+      description:
+        "Advisor for this thread: auto (Fable 5.2 when available), off, or custom with modelSelection.",
+    }),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(

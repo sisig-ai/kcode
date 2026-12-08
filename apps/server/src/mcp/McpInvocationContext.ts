@@ -189,6 +189,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** True when the calling thread is in the Maestro project; `/mcp` reads it per request. */
   readonly maestro?: boolean;
+  /** True when the calling thread's advisor resolves active; `/mcp` reads it per request. */
+  readonly advisorActive?: boolean;
   /** True when the calling thread's current turn is Maestro's; `/mcp` reads it per request. */
   readonly reportsToMaestro?: boolean;
   /** True when the calling thread's current turn is a Suite agent's; `/mcp` reads it per request. */
@@ -326,6 +328,16 @@ export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge !== false;
+};
+
+/**
+ * `McpSchema.EnabledWhen` for `kcode_advisor`: a calling thread whose advisor resolves active.
+ * Discovery only; the handler resolves again and answers `unavailable`.
+ */
+export const visibleWhenAdvisorActive = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.advisorActive === true;
 };
 
 /**

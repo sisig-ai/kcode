@@ -55,6 +55,7 @@ import {
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadToolOverrides,
+  setThreadAdvisor,
   pinThread,
   reorderPinnedThread,
   reorderActiveThread,
@@ -429,6 +430,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setToolOverrides: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-tool-overrides",
       execute: setThreadToolOverrides,
+      scheduler,
+      concurrency,
+    }),
+    setAdvisor: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-advisor",
+      execute: setThreadAdvisor,
       scheduler,
       concurrency,
     }),

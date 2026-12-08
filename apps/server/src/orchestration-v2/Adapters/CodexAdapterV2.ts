@@ -1036,6 +1036,9 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               ...(isCoordinator && input.runtimePolicy.maestroInstructions !== undefined
                 ? { maestroInstructions: input.runtimePolicy.maestroInstructions }
                 : {}),
+              ...(input.runtimePolicy.advisor === undefined
+                ? {}
+                : { advisor: input.runtimePolicy.advisor }),
             },
             {
               browser: input.browserToolsAvailable ?? true,

@@ -173,6 +173,37 @@ const layerSession = Layer.mergeAll(
   ),
 );
 
+describe("AntigravityAdapterV2 advisor append", () => {
+  it.effect("appends the advisor guidance to the session system prompt", () =>
+    Effect.gen(function* () {
+      let appended: string | undefined;
+      const observed = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-advisor-test"),
+        random: undefined as never,
+        fileSystem: undefined as never,
+        path: undefined as never,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: (input) => {
+          appended = input.sessionSystemPromptAppend;
+          return Effect.die("captured the runtime input");
+        },
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: null,
+        advisor: { displayName: "Fable 5.2", maxUses: 3 },
+      });
+      yield* observed.makeRuntime({ cwd: "/work/app", runtimePolicy } as never).pipe(Effect.exit);
+      assert.include(appended ?? "", "<advisor>");
+      assert.include(appended ?? "", "consults Fable 5.2");
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
 describe("AntigravityAdapterV2 compaction", () => {
   it.live.each([
     { nativeGoals: true, compact: false },
@@ -364,6 +395,11 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
       const runtime = yield* flavor.makeRuntime({
         cwd: profileDirectory,
         mcpServers: [],
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: null,
+        }),
       } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
       const dispatched = yield* Deferred.make<void>();
       const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {

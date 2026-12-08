@@ -1,5 +1,6 @@
 import type { AgentFeedbackMode, AgentRole } from "@kcode/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { ProviderAdapterV2RuntimePolicy } from "@kcode/provider-core/server/ProviderAdapter";
 import {
   buildAgentInstructionsBlock,
   buildCoordinatorUserInstructions,
@@ -47,6 +48,8 @@ export interface CodexRuntimeInfo {
   /** The user's Agent Instructions; its own entries, split to stay under Codex's cap. */
   readonly agentInstructions?: string | undefined;
   readonly replaceGlobalAgentInstructions?: boolean | undefined;
+  /** The thread's advisor guidance, when one resolves active. */
+  readonly advisor?: ProviderAdapterV2RuntimePolicy["advisor"];
 }
 
 /**
