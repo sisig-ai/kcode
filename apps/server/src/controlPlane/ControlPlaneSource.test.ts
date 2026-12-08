@@ -17,8 +17,10 @@ import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapt
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -349,6 +351,63 @@ it.effect("a turn holds the seal, and move_now stops the chat so the seal goes t
         waitMs: 0,
       });
       assert.strictEqual(sealed.sealed, true);
+    }),
+  ),
+);
+
+it.effect("a slow gate holder does not keep the seal past its wait", () =>
+  withMachine({ links: [peerLink(target, "Target", "full-access")] }, (machine) =>
+    Effect.gen(function* () {
+      yield* seedSuite(machine);
+      yield* machine.source.prepare({
+        action: "prepare",
+        callerEnvironmentId: target,
+        scopeId: scope,
+        transferId: "transfer-1",
+        expectEpoch: 1,
+      });
+      // A Suite mutation still holds the shared gate, which the seal's exclusive gate waits out.
+      const holding = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* Effect.forkChild(
+        machine.controlPlane.withGate(
+          scope,
+          "shared",
+        )(Deferred.succeed(holding, undefined).pipe(Effect.andThen(Deferred.await(release)))),
+      );
+      yield* Deferred.await(holding);
+
+      const sealing = yield* Effect.forkChild(
+        machine.source.seal({
+          action: "seal",
+          callerEnvironmentId: target,
+          scopeId: scope,
+          transferId: "transfer-1",
+          waitMs: 0,
+        }),
+      );
+      // The gate is still held a poll step later, so the seal gives up instead of hanging on it.
+      yield* TestClock.adjust(Duration.seconds(2));
+      const sealed = yield* Fiber.join(sealing);
+      assert.strictEqual(sealed.sealed, false);
+      assert.strictEqual(sealed.error, undefined);
+      assert.strictEqual(
+        (yield* machine.controlPlane.get(scope)).pipe(Option.getOrThrow).state,
+        "draining",
+      );
+
+      // Once the holder lets go, the seal goes through.
+      yield* Deferred.succeed(release, undefined);
+      assert.strictEqual(
+        (yield* machine.source.seal({
+          action: "seal",
+          callerEnvironmentId: target,
+          scopeId: scope,
+          transferId: "transfer-1",
+          waitMs: 0,
+        })).sealed,
+        true,
+      );
     }),
   ),
 );

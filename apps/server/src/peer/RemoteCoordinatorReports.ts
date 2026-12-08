@@ -109,9 +109,10 @@ const make = Effect.gen(function* () {
   const followers = yield* Scope.Scope;
 
   /**
-   * Writes the report as the coordinator chat's own message, unless it is already there. A report is
-   * delivered once: this machine may have delivered it before the Suite moved, or the machine that
-   * owned the Suite then may have, and per-machine command receipts do not survive the move.
+   * Writes the report as the coordinator chat's own message, unless it is already there. A report's
+   * message is written once: this machine may have delivered it before the Suite moved, or the
+   * machine that owned the Suite then may have, and per-machine command receipts do not survive the
+   * move.
    */
   const post = Effect.fnUntraced(function* (input: {
     readonly memberEnvironmentId: EnvironmentId;
@@ -202,12 +203,10 @@ const make = Effect.gen(function* () {
       });
       return "skipped" satisfies DeliveryStatus;
     }
-    const fresh = yield* post({
-      memberEnvironmentId: input.memberEnvironmentId,
-      report,
-      target,
-    });
-    if (fresh && report.kind === "report") {
+    yield* post({ memberEnvironmentId: input.memberEnvironmentId, report, target });
+    // The commitment update is idempotent per run and must survive a replay that found the message
+    // already written, so it is not gated on the message being fresh.
+    if (report.kind === "report") {
       yield* suites
         .noteThreadReport({
           environmentId: input.memberEnvironmentId,
@@ -293,8 +292,8 @@ const make = Effect.gen(function* () {
       const wanted = new Map<string, Follower>();
       for (const { environmentId } of listed) {
         for (const address of addresses) {
-          // A machine is never polled for rows it queued itself; its own outbox is read below.
-          if (address === environmentId) continue;
+          // Including the machine's own address: one that lost the Suite queues its member's report
+          // under that address, and only the owner can deliver it.
           wanted.set(`${environmentId}|${address}`, {
             memberEnvironmentId: environmentId,
             address,

@@ -1151,6 +1151,12 @@ export const layer = Layer.effect(
               reason: "The Suite this task belongs to runs on another machine.",
             });
           }
+          // Skipping the slot has to consume it, or every tick re-reads the same due row.
+          yield* rescheduleMissedRun(
+            active,
+            startedAt,
+            "the Suite this task belongs to runs on another machine",
+          );
           return { task: active, threadId: null, dispatchFailed: false };
         }
 

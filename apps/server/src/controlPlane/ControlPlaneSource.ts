@@ -54,8 +54,11 @@ type MoveInput<Action extends ControlPlaneMoveToolInput["action"]> = Extract<
   { readonly action: Action }
 >;
 
-/** What one pass at sealing found: the chat went quiet, the move ended, or a turn still holds it. */
-type SealAttempt = "sealed" | "aborted" | "busy";
+/**
+ * What one pass at sealing found: the chat went quiet, the move ended, a turn still holds it, or the
+ * exclusive gate took the rest of the wait.
+ */
+type SealAttempt = "sealed" | "aborted" | "busy" | "exhausted";
 
 const failure = (error: ControlPlaneError): ControlPlaneMoveToolResult => ({
   error: { reason: error.reason, message: error.message },
@@ -294,6 +297,7 @@ const make = Effect.gen(function* () {
     input: MoveInput<"seal">,
     threadId: ThreadId,
     label: string,
+    remainingMs: number,
   ): Effect.fn.Return<SealAttempt, ControlPlaneError> {
     const lease = yield* leaseOf(input.scopeId);
     if (lease.transferId !== input.transferId) return "aborted";
@@ -306,7 +310,7 @@ const make = Effect.gen(function* () {
       );
       return touched._tag === "Failure" ? "aborted" : "busy";
     }
-    return yield* controlPlane.withGate(
+    const gated = controlPlane.withGate(
       input.scopeId,
       "exclusive",
     )(
@@ -337,6 +341,16 @@ const make = Effect.gen(function* () {
         return "aborted" as const;
       }),
     );
+    // A slow shared holder must not keep the seal past its own wait, so the exclusive gate is taken
+    // with what is left of it (a zero wait still gets one poll step, so an idle Suite seals); giving
+    // up on it is just another busy pass, and the touch keeps the watchdog seeing contact.
+    const budget = Math.max(remainingMs, Duration.toMillis(SEAL_POLL));
+    const attempt = yield* gated.pipe(Effect.timeoutOption(Duration.millis(budget)));
+    if (Option.isSome(attempt)) return attempt.value;
+    const touched = yield* Effect.result(
+      controlPlane.touchTransfer(input.scopeId, input.transferId),
+    );
+    return touched._tag === "Failure" ? "aborted" : "exhausted";
   });
 
   const seal: ControlPlaneSource["Service"]["seal"] = Effect.fn("ControlPlaneSource.seal")(
@@ -362,12 +376,12 @@ const make = Effect.gen(function* () {
       const loop = Effect.fnUntraced(function* (
         remainingMs: number,
       ): Effect.fn.Return<ControlPlaneMoveToolResult, ControlPlaneError> {
-        const attempt = yield* sealOnce(input, threadId, label);
+        const attempt = yield* sealOnce(input, threadId, label, remainingMs);
         if (attempt === "sealed") {
           return { sealed: true, runningTurn: false, lease: yield* leaseOf(input.scopeId) };
         }
         if (attempt === "aborted") return { aborted: true };
-        if (remainingMs <= 0) {
+        if (attempt === "exhausted" || remainingMs <= 0) {
           return { sealed: false, runningTurn: true, lease: yield* leaseOf(input.scopeId) };
         }
         const step = Math.min(Duration.toMillis(SEAL_POLL), remainingMs);

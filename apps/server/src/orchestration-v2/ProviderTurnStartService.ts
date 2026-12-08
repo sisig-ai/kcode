@@ -1912,16 +1912,12 @@ export const layer: Layer.Layer<
           .map((candidate) => candidate.id),
       );
       // A coordinator chat moved here keeps its runs and items but has no provider turn of its own.
+      // Only a run that completed had turns on the machine that ran it, so an earlier run that was
+      // stopped or failed before its provider started is an ordinary chat, not a transplanted one.
       const transplantedCoordinatorHistory =
         isCoordinatorProjectId(projection.thread.projectId) &&
         projection.runs.some(
-          (source) =>
-            source.ordinal < run.ordinal &&
-            (source.status === "completed" ||
-              source.status === "failed" ||
-              source.status === "cancelled" ||
-              source.status === "interrupted" ||
-              source.status === "rolled_back"),
+          (source) => source.ordinal < run.ordinal && source.status === "completed",
         ) &&
         !projection.providerTurns.some(
           (turn) => turn.runAttemptId !== null && !currentRunAttemptIds.has(turn.runAttemptId),

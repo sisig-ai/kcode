@@ -189,6 +189,10 @@ const makeLaptop = (
       ).pipe(Layer.fresh),
     );
     const controlPlane = Context.get(shared, ControlPlane.ControlPlane);
+    // Each report the follower moves a Suite commitment for, so a replay can be asserted.
+    const notedReports = yield* Ref.make<
+      ReadonlyArray<Parameters<SuiteService.SuiteServiceShape["noteThreadReport"]>[0]>
+    >([]);
     const commands = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
     // Each command the follower dispatches, offered once it is recorded, so a test asserts the result.
     const recorded: Orchestrator.OrchestratorV2["Service"] = {
@@ -210,7 +214,8 @@ const makeLaptop = (
                     ...suite,
                   })),
                 ) as never,
-              noteThreadReport: () => Effect.succeed([]),
+              noteThreadReport: (input) =>
+                Ref.update(notedReports, (all) => [...all, input]).pipe(Effect.as([])) as never,
             }),
           ),
         ),
@@ -228,6 +233,7 @@ const makeLaptop = (
       projections,
       controlPlane,
       commands,
+      notedReports,
     };
   });
 
@@ -658,6 +664,51 @@ it.effect("collects reports under every address the Suite has had", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("collects a report a former owner queued under its own address", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const boxServices = yield* makeBox();
+      const b = yield* serveBox(boxServices);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const retries = yield* steppedRetries;
+      const a = yield* makeLaptop(
+        database,
+        linking,
+        retries.schedule,
+        new Map([[suiteChat, suiteRow("suite-1")]]),
+      );
+      yield* link(linking, b);
+      yield* makeSuiteChat(a.orchestrator);
+      // The box owned the Suite until it moved here, so its member thread's reports were queued on
+      // the box under the box's own address, which only this machine can now deliver.
+      yield* a.controlPlane.activate({
+        scopeId: suiteScopeId("suite-1"),
+        epoch: 2,
+        previousOwnerEnvironmentId: box.environmentId,
+      });
+      const text = `Report from thread [Box worker](kcode-thread://v2/${box.environmentId}/${boxWorker}): finished.`;
+      yield* enqueueOnBox(boxServices, {
+        originEnvironmentId: box.environmentId,
+        kind: "report",
+        dedupeKey: "worker:suite:end",
+        text,
+        coordinatorRole: "suite",
+        coordinatorThreadId: suiteChat,
+      });
+      yield* a.reports.start();
+
+      expect(yield* Queue.take(a.commands)).toMatchObject({
+        type: "message.dispatch",
+        messageId: `message:remote-coordinator-report:${box.environmentId}:worker:suite:end`,
+        threadId: suiteChat,
+        text,
+      });
+      expect((yield* messagesIn(a, suiteChat)).map((message) => message.text)).toEqual([text]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("skips rows for a Suite owned elsewhere and advances the cursor", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -814,6 +865,10 @@ it.effect("does not deliver a report twice after a move", () =>
       });
       expect((yield* messagesIn(a, suiteChat)).map((message) => message.id)).toEqual([delivered]);
       expect((yield* messagesIn(a, maestroChat)).map((message) => message.text)).toEqual([text]);
+      // The message was already there, but the run still moves the Suite's commitment.
+      expect((yield* Ref.get(a.notedReports)).map((report) => report.runId)).toEqual([
+        `${boxWorker}:run:end`,
+      ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

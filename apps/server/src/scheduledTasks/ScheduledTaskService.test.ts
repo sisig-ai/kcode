@@ -943,6 +943,16 @@ it.effect("a task bound to a standby Suite's chat is skipped without dispatching
       assert.equal(yield* Ref.get(launches), 0);
       const stored = (yield* service.list()).tasks.find((task) => task.id === id);
       assert.notEqual(stored?.lastRunStatus, "running");
+      // The skipped slot is consumed, so the next scheduler tick does not re-read the same row.
+      const due = "1970-01-01T00:00:00.000Z";
+      yield* sql`UPDATE scheduled_tasks SET next_run_at = ${due} WHERE task_id = ${id}`;
+      assert.isNull((yield* service.runNow({ id })).threadId);
+      const rescheduled = (yield* service.list()).tasks.find((task) => task.id === id);
+      assert.isNotNull(rescheduled?.nextRunAt);
+      assert.isAbove(
+        DateTime.toEpochMillis(DateTime.makeUnsafe(rescheduled!.nextRunAt!)),
+        DateTime.toEpochMillis(DateTime.makeUnsafe(due)),
+      );
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

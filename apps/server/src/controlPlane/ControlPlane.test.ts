@@ -227,6 +227,54 @@ it.effect("a standby lease is read-only here and assertWritable names the owner"
   }),
 );
 
+it.effect("installStandby and activate refuse a lease older than the local one", () =>
+  Effect.gen(function* () {
+    const controlPlane = yield* makeMachine();
+    // A local standby copy at a newer epoch is not replaced by a resumed, older transfer.
+    yield* controlPlane.installStandby({ scopeId: scope, epoch: 3, ownerEnvironmentId: peer });
+    assert.strictEqual(
+      yield* failureOf(
+        controlPlane.installStandby({ scopeId: scope, epoch: 2, ownerEnvironmentId: peer }),
+      ),
+      "stale_epoch",
+    );
+    assert.strictEqual(
+      yield* failureOf(
+        controlPlane.activate({ scopeId: scope, epoch: 2, previousOwnerEnvironmentId: peer }),
+      ),
+      "stale_epoch",
+    );
+    const kept = (yield* controlPlane.get(scope)).pipe(Option.getOrThrow);
+    assert.strictEqual(kept.state, "standby");
+    assert.strictEqual(kept.epoch, 3);
+    assert.strictEqual(kept.ownerEnvironmentId, "environment-b");
+
+    // A retried activation of the move this machine already made compares equal, not older.
+    const retriedScope = suiteScopeId("suite-2");
+    yield* controlPlane.activate({
+      scopeId: retriedScope,
+      epoch: 2,
+      previousOwnerEnvironmentId: peer,
+    });
+    const retried = yield* controlPlane.activate({
+      scopeId: retriedScope,
+      epoch: 2,
+      previousOwnerEnvironmentId: peer,
+    });
+    assert.strictEqual(retried.state, "active");
+    assert.strictEqual(retried.epoch, 2);
+    assert.strictEqual(retried.ownerEnvironmentId, "environment-a");
+    assert.isTrue(yield* controlPlane.isOwnedHere(retriedScope));
+    // Taking it over again at a newer epoch is a later move, not a regression.
+    const activated = yield* controlPlane.activate({
+      scopeId: retriedScope,
+      epoch: 3,
+      previousOwnerEnvironmentId: peer,
+    });
+    assert.strictEqual(activated.epoch, 3);
+  }),
+);
+
 it.effect("breakGlass takes a dual-locked scope back above every epoch", () =>
   Effect.gen(function* () {
     const controlPlane = yield* makeMachine();

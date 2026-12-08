@@ -83,7 +83,7 @@ export class ControlPlane extends Context.Service<
       readonly scopeId: ControlPlaneScopeId;
       readonly epoch: number;
       readonly previousOwnerEnvironmentId: EnvironmentId;
-    }) => Effect.Effect<ControlPlaneLease>;
+    }) => Effect.Effect<ControlPlaneLease, ControlPlaneError>;
     /** The human-only escape hatch: take the scope back at an epoch above every claim. */
     readonly breakGlass: (scopeId: ControlPlaneScopeId) => Effect.Effect<ControlPlaneLease>;
     readonly observe: (input: {
@@ -565,17 +565,13 @@ const make = Effect.gen(function* () {
       sql.withTransaction(
         Effect.gen(function* () {
           const local = (yield* readLeaseRows(input.scopeId))[0];
-          if (
-            local !== undefined &&
-            local.state === "active" &&
-            local.ownerEnvironmentId === here &&
-            compareLeases(local, input) > 0
-          ) {
+          // Whatever state the local copy is in, a newer claim must not be replaced by an older one.
+          if (local !== undefined && compareLeases(local, input) > 0) {
             return yield* new ControlPlaneError({
               reason: "stale_epoch",
-              message: `"${input.scopeId}" is active here at epoch ${local.epoch}.`,
+              message: `"${input.scopeId}" is at epoch ${local.epoch} on this machine.`,
               scopeId: input.scopeId,
-              ownerEnvironmentId: here,
+              ownerEnvironmentId: local.ownerEnvironmentId as EnvironmentId,
             });
           }
           yield* upsertLease({
@@ -595,9 +591,23 @@ const make = Effect.gen(function* () {
   const activate: ControlPlane["Service"]["activate"] = Effect.fn("ControlPlane.activate")(
     function* (input) {
       const now = yield* nowIso;
-      const lease = yield* store(
+      const lease = yield* storeOrFail(
         sql.withTransaction(
           Effect.gen(function* () {
+            const local = (yield* readLeaseRows(input.scopeId))[0];
+            // Taking a scope over is a compare-and-set too: an older transfer must not win, and a
+            // retry of this machine's own activation compares equal.
+            if (
+              local !== undefined &&
+              compareLeases(local, { epoch: input.epoch, ownerEnvironmentId: here }) > 0
+            ) {
+              return yield* new ControlPlaneError({
+                reason: "stale_epoch",
+                message: `"${input.scopeId}" is at epoch ${local.epoch} on this machine.`,
+                scopeId: input.scopeId,
+                ownerEnvironmentId: local.ownerEnvironmentId as EnvironmentId,
+              });
+            }
             yield* upsertLease({
               scopeId: input.scopeId,
               epoch: input.epoch,

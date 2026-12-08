@@ -1779,6 +1779,131 @@ describe("orchestration v2 provider switching", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  // A coordinator chat that never moved: its first run was stopped while it was still starting, so
+  // there is no earlier provider turn. That is not a transplant and must not get a recovery handoff.
+  it.live("leaves a coordinator chat whose first run was stopped before it started alone", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("stopped-coordinator-run");
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: { 2: "Noted." },
+          capturedTurns,
+        }),
+      ]);
+      const threadId = ThreadId.make("thread:stopped-coordinator");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const settle = (status: "interrupted" | "completed", ordinal: number) =>
+          orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.threadId === threadId &&
+                event.type === "run.updated" &&
+                event.payload.ordinal === ordinal &&
+                event.payload.status === status,
+            ),
+            Stream.runHead,
+            Effect.andThen(worker.drain()),
+          );
+        const send = (
+          ordinal: number,
+          dispatchMode: { readonly type: "defer_start" | "start_immediately" },
+        ) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`stopped-coordinator:${ordinal}`),
+            threadId,
+            messageId: MessageId.make(`stopped-coordinator:${ordinal}`),
+            createdBy: "user",
+            creationSource: "web",
+            text: `Prompt ${ordinal}`,
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            dispatchMode,
+          });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("stopped-coordinator:create"),
+          threadId,
+          projectId: SUITES_PROJECT_ID,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Coordinator",
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        // The user stops the first run while it is still preparing, before its provider turn exists.
+        yield* send(1, { type: "defer_start" });
+        yield* worker.drain();
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status,
+          "preparing",
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("stopped-coordinator:stop"),
+          threadId,
+        });
+        yield* settle("interrupted", 1);
+        const stopped = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(stopped.runs[0]?.status, "interrupted");
+        assert.deepEqual(stopped.providerTurns, []);
+
+        yield* send(2, { type: "start_immediately" });
+        yield* settle("completed", 2);
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const run = projection.runs.at(-1)!;
+        assert.equal(run.status, "completed");
+        // Only the ordinary delta handoff for what the provider never saw; no recovery summary.
+        assert.deepEqual(
+          projection.contextHandoffs.filter(
+            (handoff) =>
+              handoff.targetRunId === run.id && handoff.strategy === "full_thread_summary",
+          ),
+          [],
+        );
+        assert.deepEqual(
+          projection.contextTransfers.filter(
+            (transfer) =>
+              transfer.targetRunId === run.id && transfer.id.includes("provider_resume_fallback"),
+          ),
+          [],
+        );
+        assert.isFalse(
+          projection.turnItems.some(
+            (item) =>
+              item.type === "handoff" &&
+              item.runId === run.id &&
+              item.title === "Recovered context",
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: "stopped-coordinator-run",
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: { type: "readOnly" },
+              },
+            },
+            layerRegistry,
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.live.each([
     "live",
     "legacy",

@@ -23,6 +23,7 @@ export const SuiteSnapshotPayload = Schema.Struct({
   suiteId: SuiteId,
   coordinatorThreadId: ThreadId,
   tables: Schema.Record(Schema.String, Schema.Array(SuiteSnapshotRow)),
+  /** Covers the tables as transported; it proves transport integrity, not a consistent read. */
   digest: Schema.String,
 });
 export type SuiteSnapshotPayload = typeof SuiteSnapshotPayload.Type;
@@ -213,18 +214,32 @@ const make = Effect.gen(function* () {
   const exportSuite: SuiteSnapshot["Service"]["exportSuite"] = Effect.fn(
     "SuiteSnapshot.exportSuite",
   )(function* (suiteId) {
-    const coordinatorThreadId = yield* coordinatorThreadIdOf(suiteId);
-    const tables: Record<string, ReadonlyArray<Record<string, unknown>>> = {};
-    for (const spec of SNAPSHOT_TABLES) {
-      const value = spec.scope === "suite" ? suiteId : coordinatorThreadId;
-      tables[spec.table] = yield* readRows(spec, suiteId, value);
-    }
+    // One read transaction: the lease freezes writers a move knows about, and this keeps a writer it
+    // does not know about from landing between two table reads and tearing the snapshot.
+    const exported = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const coordinatorThreadId = yield* coordinatorThreadIdOf(suiteId);
+          const tables: Record<string, ReadonlyArray<Record<string, unknown>>> = {};
+          for (const spec of SNAPSHOT_TABLES) {
+            const value = spec.scope === "suite" ? suiteId : coordinatorThreadId;
+            tables[spec.table] = yield* readRows(spec, suiteId, value);
+          }
+          return { coordinatorThreadId, tables };
+        }),
+      )
+      .pipe(
+        Effect.catchTags({
+          SqlError: (cause) =>
+            Effect.fail(new SuiteSnapshotReadError({ suiteId, table: "transaction", cause })),
+        }),
+      );
     return {
       version: 1,
       suiteId,
-      coordinatorThreadId,
-      tables,
-      digest: yield* digestOf(tables),
+      coordinatorThreadId: exported.coordinatorThreadId,
+      tables: exported.tables,
+      digest: yield* digestOf(exported.tables),
     };
   });
 
