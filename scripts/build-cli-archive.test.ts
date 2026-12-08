@@ -5,11 +5,16 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import {
+  awaitCliNotarization,
+  describeLibatomicProvenance,
+  signMacArchiveContents,
+} from "./build-cli-archive.ts";
 
 const signedEnv = {
   KCODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -20,28 +25,38 @@ const signedEnv = {
 
 type NotaryReply = { readonly exitCode: number; readonly stdout?: string };
 
-/** Stands in for `xcrun notarytool`, codesign and ditto; records each invocation. */
-function stubSpawner(notary: (subcommand: string) => NotaryReply) {
+/** Answers a spawned command, or `undefined` when the command does not exist. */
+function stubCommands(reply: (argv: ReadonlyArray<string>) => NotaryReply | undefined) {
   const calls: Array<ReadonlyArray<string>> = [];
   const spawner = ChildProcessSpawner.make((command) => {
     const argv = ChildProcess.isStandardCommand(command)
       ? [command.command, ...command.args.map(String)]
       : [];
     calls.push(argv);
-    const reply = argv[1] === "notarytool" ? notary(argv[2] ?? "") : { exitCode: 0 };
+    const result = reply(argv);
+    if (result === undefined) {
+      return Effect.fail(
+        PlatformError.systemError({
+          _tag: "NotFound",
+          module: "ChildProcess",
+          method: "spawn",
+          description: `${argv[0]} not found`,
+        }),
+      );
+    }
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(reply.exitCode)),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.exitCode)),
         exitStatus: Effect.succeed({
           _tag: "Exited",
-          code: ChildProcessSpawner.ExitCode(reply.exitCode),
+          code: ChildProcessSpawner.ExitCode(result.exitCode),
         }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
-        stdout: reply.stdout ? Stream.make(new TextEncoder().encode(reply.stdout)) : Stream.empty,
+        stdout: result.stdout ? Stream.make(new TextEncoder().encode(result.stdout)) : Stream.empty,
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -50,6 +65,13 @@ function stubSpawner(notary: (subcommand: string) => NotaryReply) {
     );
   });
   return { calls, spawner };
+}
+
+/** Stands in for `xcrun notarytool`, codesign and ditto; records each invocation. */
+function stubSpawner(notary: (subcommand: string) => NotaryReply) {
+  return stubCommands((argv) =>
+    argv[1] === "notarytool" ? notary(argv[2] ?? "") : { exitCode: 0 },
+  );
 }
 
 const withStubs = <A, E, R>(
@@ -218,3 +240,73 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
     }).pipe(Effect.scoped),
   );
 });
+
+const libatomicSource = "/usr/lib/x86_64-linux-gnu/libatomic.so.1.2.0";
+
+it.effect("describes libatomic provenance from dpkg-query", () =>
+  Effect.gen(function* () {
+    const stub = stubCommands((argv) => {
+      if (argv[0] === "dpkg-query" && argv[1] === "-S") {
+        return {
+          exitCode: 0,
+          stdout: `libatomic1:amd64: ${libatomicSource}\n`,
+        };
+      }
+      if (argv[0] === "dpkg-query" && argv[1] === "-W") {
+        return { exitCode: 0, stdout: "14.2.0-4ubuntu2~24.04 gcc-14 14.2.0-4ubuntu2~24.04\n" };
+      }
+      return undefined;
+    });
+    const header = yield* withStubs(describeLibatomicProvenance(libatomicSource), stub);
+    assert.equal(
+      header,
+      [
+        "libatomic.so.1 is copied from the Ubuntu package libatomic1 14.2.0-4ubuntu2~24.04.",
+        "Source: https://launchpad.net/ubuntu/+source/gcc-14/14.2.0-4ubuntu2~24.04",
+      ].join("\n"),
+    );
+    const versionCall = stub.calls.find((argv) => argv[0] === "dpkg-query" && argv[1] === "-W");
+    assert.equal(versionCall?.[3], "libatomic1:amd64");
+    assert.isFalse(stub.calls.some((argv) => argv[0] === "pacman"));
+  }),
+);
+
+it.effect("falls back to pacman provenance when dpkg-query is unavailable", () =>
+  Effect.gen(function* () {
+    const stub = stubCommands((argv) => {
+      if (argv[0] === "pacman" && argv[1] === "-Qo") {
+        return {
+          exitCode: 0,
+          stdout: "/usr/lib/libatomic.so.1 is owned by libatomic 16.2.1+r501+g4c5507b1d4e9-1\n",
+        };
+      }
+      if (argv[0] === "pacman" && argv[1] === "-Qi") {
+        return {
+          exitCode: 0,
+          stdout: "Name            : libatomic\nURL             : https://gcc.gnu.org\n",
+        };
+      }
+      return undefined;
+    });
+    const header = yield* withStubs(describeLibatomicProvenance(libatomicSource), stub);
+    assert.equal(
+      header,
+      [
+        "libatomic.so.1 is copied from the pacman package libatomic 16.2.1+r501+g4c5507b1d4e9-1.",
+        "Source: https://gcc.gnu.org (GCC 16.2.1)",
+      ].join("\n"),
+    );
+    assert.isTrue(stub.calls.some((argv) => argv[0] === "pacman" && argv[1] === "-Qi"));
+  }),
+);
+
+it.effect("fails when neither dpkg-query nor pacman owns the library", () =>
+  Effect.gen(function* () {
+    const stub = stubCommands(() => undefined);
+    const error = yield* withStubs(describeLibatomicProvenance(libatomicSource), stub).pipe(
+      Effect.flip,
+    );
+    assert.equal(error._tag, "CliArchiveInputMissingError");
+    assert.equal(error.inputPath, `package owning ${libatomicSource}`);
+  }),
+);

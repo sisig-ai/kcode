@@ -29,6 +29,7 @@ import {
 } from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
+import { scanGlibcNeeds } from "./linux-glibc.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -87,6 +88,15 @@ export class CliArchiveInputMissingError extends Schema.TaggedError<CliArchiveIn
 ) {
   override get message(): string {
     return `Missing ${this.inputPath}. ${this.hint}`;
+  }
+}
+
+export class CliArchiveGlibcCeilingError extends Schema.TaggedError<CliArchiveGlibcCeilingError>()(
+  "CliArchiveGlibcCeilingError",
+  { contentDir: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `${this.contentDir} exceeds the glibc build ceiling.`;
   }
 }
 
@@ -261,6 +271,60 @@ const stageWebClient = Effect.fn("stageWebClient")(function* (source: string, ta
   }
 });
 
+/** Names the dpkg or pacman package that owns libatomic, for its license header. */
+export const describeLibatomicProvenance = Effect.fn("describeLibatomicProvenance")(function* (
+  realSource: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const owner = yield* spawner
+    .string(ChildProcess.make("dpkg-query", ["-S", realSource]))
+    .pipe(Effect.orElseSucceed(() => ""));
+  // Keep the arch qualifier so a second installed arch cannot add its own line.
+  const [, qualifiedPkg, pkg] = /^(([^:\s]+)(?::[^:\s]+)?): /.exec(owner) ?? [];
+  if (qualifiedPkg) {
+    const versions = yield* spawner
+      .string(
+        ChildProcess.make("dpkg-query", [
+          "-W",
+          "-f=${Version} ${source:Package} ${source:Version}",
+          qualifiedPkg,
+        ]),
+      )
+      .pipe(Effect.orElseSucceed(() => ""));
+    const [version, sourcePackage, sourceVersion] = versions.trim().split(" ");
+    if (pkg && version && sourcePackage && sourceVersion) {
+      return [
+        `libatomic.so.1 is copied from the Ubuntu package ${pkg} ${version}.`,
+        `Source: https://launchpad.net/ubuntu/+source/${sourcePackage}/${sourceVersion}`,
+      ].join("\n");
+    }
+  }
+
+  const pacmanOptions = { env: { LC_ALL: "C" }, extendEnv: true };
+  const pacmanOwner = yield* spawner
+    .string(ChildProcess.make("pacman", ["-Qo", realSource], pacmanOptions))
+    .pipe(Effect.orElseSucceed(() => ""));
+  const [, pacmanPkg, pacmanVersion] = / is owned by (\S+) (\S+)/.exec(pacmanOwner) ?? [];
+  if (pacmanPkg && pacmanVersion) {
+    const pacmanInfo = yield* spawner
+      .string(ChildProcess.make("pacman", ["-Qi", pacmanPkg], pacmanOptions))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const url = /^URL\s*:\s*(\S+)/m.exec(pacmanInfo)?.[1];
+    if (url) {
+      const upstreamVersion = pacmanVersion.split(/[+-]/)[0];
+      return [
+        `libatomic.so.1 is copied from the pacman package ${pacmanPkg} ${pacmanVersion}.`,
+        `Source: ${url} (GCC ${upstreamVersion})`,
+      ].join("\n");
+    }
+  }
+
+  return yield* new CliArchiveInputMissingError({
+    inputPath: `package owning ${realSource}`,
+    hint: "The archive copies libatomic's license and source reference from its dpkg or pacman package.",
+  });
+});
+
 /** Node links libatomic.so.1, which Ubuntu server and container images lack, so kcode carries its own. */
 const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input: {
   readonly repoRoot: string;
@@ -275,38 +339,14 @@ const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input:
   if (source === undefined) {
     return yield* new CliArchiveInputMissingError({
       inputPath: "libatomic.so.1",
-      hint: `ldd did not resolve it for ${input.executablePath}. Install libatomic1 on the build host.`,
+      hint: `ldd did not resolve it for ${input.executablePath}. Install libatomic1 (Debian/Ubuntu) or libatomic (Arch) on the build host.`,
     });
   }
   yield* fs.makeDirectory(path.join(input.contentDir, "lib"));
   yield* fs.copyFile(source, path.join(input.contentDir, "lib/libatomic.so.1"));
 
   // libatomic is GPL-3.0-or-later WITH GCC-exception-3.1, so its terms and source travel with it.
-  const owner = yield* spawner.string(
-    ChildProcess.make("dpkg-query", ["-S", yield* fs.realPath(source)]),
-  );
-  // Keep the arch qualifier so a second installed arch cannot add its own line.
-  const [, qualifiedPkg, pkg] = /^(([^:\s]+)(?::[^:\s]+)?): /.exec(owner) ?? [];
-  const versions = qualifiedPkg
-    ? yield* spawner.string(
-        ChildProcess.make("dpkg-query", [
-          "-W",
-          "-f=${Version} ${source:Package} ${source:Version}",
-          qualifiedPkg,
-        ]),
-      )
-    : "";
-  const [version, sourcePackage, sourceVersion] = versions.trim().split(" ");
-  if (!pkg || !version || !sourcePackage || !sourceVersion) {
-    return yield* new CliArchiveInputMissingError({
-      inputPath: `dpkg package for ${source}`,
-      hint: "The archive copies libatomic's license and source reference from its Ubuntu package.",
-    });
-  }
-  const header = [
-    `libatomic.so.1 is copied from the Ubuntu package ${pkg} ${version}.`,
-    `Source: https://launchpad.net/ubuntu/+source/${sourcePackage}/${sourceVersion}`,
-  ].join("\n");
+  const header = yield* describeLibatomicProvenance(yield* fs.realPath(source));
   // Vendored because CI runner images strip /usr/share/doc.
   const license = yield* fs.readFileString(
     path.join(input.repoRoot, "scripts/licenses/libatomic.LICENSE"),
@@ -650,6 +690,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   const executablePath = path.join(contentDir, executableName);
   if (input.platform === "linux") {
     yield* bundleLinuxLibatomic({ repoRoot, contentDir, executablePath });
+    yield* Effect.tryPromise({
+      try: () => scanGlibcNeeds(contentDir),
+      catch: (cause) => new CliArchiveGlibcCeilingError({ contentDir, cause }),
+    });
   }
   // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
   if (input.platform === "linux" && input.arch === "arm64") {
