@@ -10495,6 +10495,7 @@
   "9fd36fec9f6b1ce2": ["Se moverá a ", ["machine"], " cuando termine este turno."],
   "b3ded61e971780ef": ["Bloqueada mientras se mueve a ", ["machine"], "."],
   "ae6948b63e86d7e3": ["Activa en ", ["machine"], ". Solo lectura aquí."],
+  "7f1e83e0ac337c15": ["Moviendo aquí: ", ["status"]],
   "be370e07948a1bd6": ["Abrir en ", ["machine"]],
   "152770222e119a3d": "Transplantar de vuelta",
   "a004925201ea5f96": ["Fragmento de terminal, ", ["label"]],

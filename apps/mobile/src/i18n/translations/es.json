@@ -13227,6 +13227,7 @@
   "356ec2ce33231586": "El invitado ve el hilo tal como lo ves tú, incluidas la salida de los comandos y el razonamiento del agente. Cada mensaje que envía queda en espera hasta que lo revises.",
   "11bb30071c8d00e4": "El enlace solo se puede usar una vez y caduca en 24 horas.",
   "ae6948b63e86d7e3": ["Activa en ", ["machine"], ". Solo lectura aquí."],
+  "7f1e83e0ac337c15": ["Moviendo aquí: ", ["status"]],
   "152770222e119a3d": "Transplantar de vuelta",
   "b3ded61e971780ef": ["Bloqueada mientras se mueve a ", ["machine"], "."],
   "9fd36fec9f6b1ce2": ["Se moverá a ", ["machine"], " cuando termine este turno."],

@@ -2,9 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createControlPlaneEnvironmentAtoms,
   isStandby,
-  leaseOfSuite,
+  isTransferUnfinished,
+  scopeOfSuite,
 } from "@kcode/client-runtime/state/control-plane";
-import type { ControlPlaneLease, ControlPlaneSnapshot, EnvironmentId } from "@kcode/contracts";
+import type {
+  ControlPlaneLease,
+  ControlPlaneScope,
+  ControlPlaneSnapshot,
+  EnvironmentId,
+} from "@kcode/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -23,12 +29,20 @@ export function useControlPlaneSnapshot(environmentId: EnvironmentId): ControlPl
   return useAtomValue(controlPlaneSnapshotAtom(environmentId));
 }
 
+/** This machine's scope for `suiteId`: its lease and any move into it. */
+export function useSuiteScope(
+  environmentId: EnvironmentId,
+  suiteId: string,
+): ControlPlaneScope | null {
+  return scopeOfSuite(useControlPlaneSnapshot(environmentId), suiteId);
+}
+
 /** The lease deciding who may write this environment's copy of `suiteId`, if it is known. */
 export function useSuiteLease(
   environmentId: EnvironmentId,
   suiteId: string,
 ): ControlPlaneLease | null {
-  return leaseOfSuite(useControlPlaneSnapshot(environmentId), suiteId);
+  return useSuiteScope(environmentId, suiteId)?.lease ?? null;
 }
 
-export { isStandby, leaseOfSuite };
+export { isStandby, isTransferUnfinished, scopeOfSuite };

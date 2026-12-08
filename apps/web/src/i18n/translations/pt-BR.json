@@ -10536,6 +10536,7 @@
   "9fd36fec9f6b1ce2": ["Será movida para ", ["machine"], " quando este turno terminar."],
   "b3ded61e971780ef": ["Bloqueada enquanto é movida para ", ["machine"], "."],
   "ae6948b63e86d7e3": ["Ativa em ", ["machine"], ". Somente leitura aqui."],
+  "7f1e83e0ac337c15": ["Movendo para cá: ", ["status"]],
   "be370e07948a1bd6": ["Abrir em ", ["machine"]],
   "152770222e119a3d": "Transplantar de volta",
   "a004925201ea5f96": ["Trecho do terminal, ", ["label"]],

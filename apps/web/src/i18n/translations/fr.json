@@ -10572,6 +10572,7 @@
   "9fd36fec9f6b1ce2": ["Déplacement vers ", ["machine"], " à la fin de ce tour."],
   "b3ded61e971780ef": ["Verrouillée pendant le déplacement vers ", ["machine"], "."],
   "ae6948b63e86d7e3": ["Active sur ", ["machine"], ". Lecture seule ici."],
+  "7f1e83e0ac337c15": ["Déplacement ici : ", ["status"]],
   "be370e07948a1bd6": ["Ouvrir sur ", ["machine"]],
   "152770222e119a3d": "Transplanter en retour",
   "a004925201ea5f96": ["Extrait du terminal, ", ["label"]],

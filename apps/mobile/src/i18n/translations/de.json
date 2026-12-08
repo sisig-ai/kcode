@@ -13260,6 +13260,7 @@
   "356ec2ce33231586": "Der Gast sieht den Thread genauso wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Jede Nachricht, die der Gast sendet, wartet auf dich.",
   "11bb30071c8d00e4": "Der Link kann einmal verwendet werden und läuft nach 24 Stunden ab.",
   "ae6948b63e86d7e3": ["Aktiv auf ", ["machine"], ". Hier schreibgeschützt."],
+  "7f1e83e0ac337c15": ["Wird hierher verschoben: ", ["status"]],
   "152770222e119a3d": "Zurück übertragen",
   "b3ded61e971780ef": ["Gesperrt beim Umzug nach ", ["machine"], "."],
   "9fd36fec9f6b1ce2": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet."],

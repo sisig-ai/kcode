@@ -58,7 +58,7 @@ import { SuiteSnapshotPayload } from "./SuiteSnapshot.ts";
 import * as SuiteSnapshot from "./SuiteSnapshot.ts";
 
 /** How long one call to a linked machine may take before the move treats it as unreachable. */
-export const PeerTimeout = Context.Reference<Duration.Duration>(
+const PeerTimeout = Context.Reference<Duration.Duration>(
   "kcode/controlPlane/ControlPlaneMove/PeerTimeout",
   { defaultValue: () => Duration.seconds(10) },
 );

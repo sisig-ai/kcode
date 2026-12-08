@@ -13031,6 +13031,7 @@
   "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "11bb30071c8d00e4": "The link works once and expires in 24 hours.",
   "ae6948b63e86d7e3": ["Active on ", ["machine"], ". Read-only here."],
+  "7f1e83e0ac337c15": ["Moving here: ", ["status"]],
   "152770222e119a3d": "Transplant back",
   "b3ded61e971780ef": ["Locked while moving to ", ["machine"], "."],
   "9fd36fec9f6b1ce2": ["Moving to ", ["machine"], " when this turn ends."],

@@ -13120,6 +13120,7 @@
   "356ec2ce33231586": "Gästen ser tråden på samma sätt som du, inklusive kommandoutdata och agentens resonemang. Varje meddelande som gästen skickar väntar på att du hanterar det.",
   "11bb30071c8d00e4": "Länken kan användas en gång och går ut om 24 timmar.",
   "ae6948b63e86d7e3": ["Aktiv på ", ["machine"], ". Skrivskyddad här."],
+  "7f1e83e0ac337c15": ["Flyttar hit: ", ["status"]],
   "152770222e119a3d": "Flytta tillbaka",
   "b3ded61e971780ef": ["Låst medan den flyttas till ", ["machine"], "."],
   "9fd36fec9f6b1ce2": ["Flyttas till ", ["machine"], " när den här omgången är klar."],

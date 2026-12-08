@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   createControlPlaneEnvironmentAtoms,
   isStandby,
-  leaseOfSuite,
+  isTransferUnfinished,
+  scopeOfSuite,
 } from "@kcode/client-runtime/state/control-plane";
 import type { ControlPlaneLease, ControlPlaneSnapshot, EnvironmentId } from "@kcode/contracts";
 
@@ -28,7 +29,7 @@ export function useSuiteLease(
   environmentId: EnvironmentId,
   suiteId: string,
 ): ControlPlaneLease | null {
-  return leaseOfSuite(useControlPlaneSnapshot(environmentId), suiteId);
+  return scopeOfSuite(useControlPlaneSnapshot(environmentId), suiteId)?.lease ?? null;
 }
 
-export { isStandby, leaseOfSuite };
+export { isStandby, isTransferUnfinished, scopeOfSuite };

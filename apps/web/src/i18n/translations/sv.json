@@ -10460,6 +10460,7 @@
   "9fd36fec9f6b1ce2": ["Flyttas till ", ["machine"], " när den här omgången är klar."],
   "b3ded61e971780ef": ["Låst medan den flyttas till ", ["machine"], "."],
   "ae6948b63e86d7e3": ["Aktiv på ", ["machine"], ". Skrivskyddad här."],
+  "7f1e83e0ac337c15": ["Flyttar hit: ", ["status"]],
   "be370e07948a1bd6": ["Öppna på ", ["machine"]],
   "152770222e119a3d": "Transplantera tillbaka",
   "a004925201ea5f96": ["Terminalutdrag, ", ["label"]],

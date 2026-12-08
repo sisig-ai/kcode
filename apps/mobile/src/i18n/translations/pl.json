@@ -14248,6 +14248,7 @@
   "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wyjściem poleceń i rozumowaniem agenta. Każda wiadomość, którą wyśle, czeka na Ciebie.",
   "11bb30071c8d00e4": "Link działa raz i wygasa po 24 godzinach.",
   "ae6948b63e86d7e3": ["Aktywna na ", ["machine"], ". Tutaj tylko do odczytu."],
+  "7f1e83e0ac337c15": ["Przenoszenie tutaj: ", ["status"]],
   "152770222e119a3d": "Przenieś z powrotem",
   "b3ded61e971780ef": ["Zablokowana podczas przenoszenia na ", ["machine"], "."],
   "9fd36fec9f6b1ce2": ["Przeniesienie na ", ["machine"], " po zakończeniu tej tury."],

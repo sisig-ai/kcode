@@ -13218,6 +13218,7 @@
   "356ec2ce33231586": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda sua ação.",
   "11bb30071c8d00e4": "O link só pode ser usado uma vez e expira em 24 horas.",
   "ae6948b63e86d7e3": ["Ativa em ", ["machine"], ". Somente leitura aqui."],
+  "7f1e83e0ac337c15": ["Movendo para cá: ", ["status"]],
   "152770222e119a3d": "Transplantar de volta",
   "b3ded61e971780ef": ["Bloqueada enquanto move para ", ["machine"], "."],
   "9fd36fec9f6b1ce2": ["Será movida para ", ["machine"], " quando este turno terminar."],

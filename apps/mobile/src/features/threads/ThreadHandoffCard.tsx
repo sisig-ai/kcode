@@ -6,7 +6,7 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import { threadAwaitsAdoption } from "@kcode/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
 
@@ -14,13 +14,18 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
-import { controlPlaneCommands, useSuiteLease } from "../../state/controlPlane";
+import {
+  controlPlaneCommands,
+  isTransferUnfinished,
+  useSuiteScope,
+} from "../../state/controlPlane";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { useSuites } from "../../state/suites";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  controlPlaneTransferStatusLabel,
   ForceUnlockSheet,
   SuiteTransferWaitActions,
   TransplantHereSheet,
@@ -106,7 +111,11 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         candidate.environmentId === thread.environmentId &&
         candidate.coordinatorThreadId === thread.id,
     ) ?? null;
-  const suiteLease = useSuiteLease(thread.environmentId, suite?.id ?? "");
+  const suiteScope = useSuiteScope(thread.environmentId, suite?.id ?? "");
+  const suiteLease = suiteScope?.lease ?? null;
+  const incomingTransfer = suiteScope?.incomingTransfer ?? null;
+  const incoming = isTransferUnfinished(incomingTransfer) ? incomingTransfer : null;
+  const messages = useMessages();
   const machineLabel = useMachineLabel(thread.environmentId);
   const canTransplant = useAtomValue(
     controlPlaneCommands.transplantHere.permissionAtom(thread.environmentId),
@@ -213,6 +222,11 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           <Text className="text-sm font-kcode-bold text-foreground">
             {gt`Active on ${{ machine: ownerLabel }}. Read-only here.`}
           </Text>
+          {incoming === null ? null : (
+            <Text textRole="caption" className="text-foreground-muted">
+              {gt`Moving here: ${{ status: controlPlaneTransferStatusLabel(incoming, messages) }}`}
+            </Text>
+          )}
           <View className="flex-row flex-wrap items-center gap-2">
             {moved === null ? null : (
               <Button
@@ -223,12 +237,18 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
                 onPress={openThere}
               />
             )}
-            {suiteLease.transferId === null ? (
+            {incoming === null ? (
               <Button
                 label={gt`Transplant back`}
                 size="compact"
                 disabled={!canTransplant}
                 onPress={openTransplantBack}
+              />
+            ) : null}
+            {incomingTransfer?.status === "waiting_for_turn" ? (
+              <SuiteTransferWaitActions
+                environmentId={thread.environmentId}
+                scopeId={suiteLease.scopeId}
               />
             ) : null}
             {forceUnlock}

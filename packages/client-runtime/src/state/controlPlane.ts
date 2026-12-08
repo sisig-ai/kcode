@@ -1,6 +1,8 @@
 import {
   type ControlPlaneLease,
+  type ControlPlaneScope,
   type ControlPlaneSnapshot,
+  type ControlPlaneTransfer,
   type EnvironmentId,
   WS_METHODS,
   suiteIdOfScope,
@@ -21,15 +23,28 @@ const emptySnapshot = (environmentId: EnvironmentId): ControlPlaneSnapshot => ({
   machines: [],
 });
 
-/** The lease that decides whether this machine may write `suiteId`, if the scope is known. */
-export function leaseOfSuite(
+/** This machine's scope for `suiteId`, if the snapshot knows it. */
+export function scopeOfSuite(
   snapshot: ControlPlaneSnapshot,
   suiteId: string,
-): ControlPlaneLease | null {
+): ControlPlaneScope | null {
   for (const scope of snapshot.scopes) {
-    if (suiteIdOfScope(scope.scopeId) === suiteId) return scope.lease;
+    if (suiteIdOfScope(scope.scopeId) === suiteId) return scope;
   }
   return null;
+}
+
+/**
+ * A move into this machine that has not settled: it still holds the Suite read-only here, and only
+ * a finished one leaves the previous owner's copy free to transplant back.
+ */
+export function isTransferUnfinished(transfer: ControlPlaneTransfer | null): boolean {
+  return (
+    transfer !== null &&
+    transfer.status !== "done" &&
+    transfer.status !== "failed" &&
+    transfer.status !== "aborted"
+  );
 }
 
 /** Another machine owns the scope, or this one froze it for a move that has not committed. */

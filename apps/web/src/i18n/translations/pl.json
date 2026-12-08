@@ -11508,6 +11508,7 @@
   "9fd36fec9f6b1ce2": ["Zostanie przeniesiona na ", ["machine"], " po zakończeniu tej tury."],
   "b3ded61e971780ef": ["Zablokowana podczas przenoszenia na ", ["machine"], "."],
   "ae6948b63e86d7e3": ["Aktywna na ", ["machine"], ". Tutaj tylko do odczytu."],
+  "7f1e83e0ac337c15": ["Przenoszenie tutaj: ", ["status"]],
   "be370e07948a1bd6": ["Otwórz na ", ["machine"]],
   "152770222e119a3d": "Przenieś z powrotem",
   "a004925201ea5f96": ["Fragment terminala, ", ["label"]],

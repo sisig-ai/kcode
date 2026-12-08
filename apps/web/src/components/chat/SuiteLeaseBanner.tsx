@@ -13,12 +13,18 @@ import { useState } from "react";
 
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { isStandby, leaseOfSuite, useControlPlaneSnapshot } from "~/state/controlPlane";
+import {
+  isStandby,
+  isTransferUnfinished,
+  scopeOfSuite,
+  useControlPlaneSnapshot,
+} from "~/state/controlPlane";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { controlPlaneCommands } from "~/state/controlPlane";
 import { useSuites } from "~/state/suites";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
+  controlPlaneTransferStatusLabel,
   ForceUnlockDialog,
   transferTargetEnvironmentId,
   TransplantHereDialog,
@@ -57,7 +63,10 @@ export function useSuiteLeaseBannerItem(
             candidate.coordinatorThreadId === shell.id,
         ) ?? null);
   const snapshot = useControlPlaneSnapshot(environmentId);
-  const lease = suite === null ? null : leaseOfSuite(snapshot, suite.id);
+  const scope = suite === null ? null : scopeOfSuite(snapshot, suite.id);
+  const lease = scope?.lease ?? null;
+  const incomingTransfer = scope?.incomingTransfer ?? null;
+  const incoming = isTransferUnfinished(incomingTransfer) ? incomingTransfer : null;
   const resolveWait = useAtomCommand(controlPlaneCommands.resolveWait, { reportFailure: false });
   const canResolveWait = useAtomValue(
     controlPlaneCommands.resolveWait.permissionAtom(environmentId),
@@ -209,6 +218,9 @@ export function useSuiteLeaseBannerItem(
     variant: "info",
     icon: <MonitorUpIcon />,
     title: gt`Active on ${{ machine: ownerLabel }}. Read-only here.`,
+    description: incoming
+      ? gt`Moving here: ${{ status: controlPlaneTransferStatusLabel(incoming, m) }}`
+      : undefined,
     actions: (
       <>
         {handoff !== null ? (
@@ -217,10 +229,16 @@ export function useSuiteLeaseBannerItem(
             <ArrowUpRightIcon />
           </Button>
         ) : null}
-        {lease.transferId === null ? (
+        {incoming ? null : (
           <Button size="xs" variant="ghost" disabled={!canTransplant} onClick={openTransplant}>
             {gt`Transplant back`}
           </Button>
+        )}
+        {incomingTransfer?.status === "waiting_for_turn" ? (
+          <>
+            {moveNow}
+            {keepHere}
+          </>
         ) : null}
         {forceUnlock}
         {dialogs}
