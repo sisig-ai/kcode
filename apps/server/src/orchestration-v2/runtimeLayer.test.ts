@@ -116,6 +116,21 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as SecretResolver from "../secrets/SecretResolver.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
+import * as ControlPlaneSource from "../controlPlane/ControlPlaneSource.ts";
+import * as ControlPlaneMove from "../controlPlane/ControlPlaneMove.ts";
+import * as Context from "effect/Context";
+import { FetchHttpClient } from "effect/http";
 import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 
 const layerPlatformTest = Layer.mergeAll(
@@ -12974,4 +12989,73 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
       }),
     );
   },
+);
+
+/**
+ * The real production graph `bin.ts serve` builds, with the services it reaches out to mocked at
+ * the edge. A layer merged beside its dependents type-checks but panics at build with "Service not
+ * found", so only building the graph catches that wiring.
+ */
+const layerProductionDepsTest = Layer.mergeAll(
+  FetchHttpClient.layer,
+  layerTestProviderInstanceRegistry,
+  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+  Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+  Layer.succeed(
+    ServerEnvironment.ServerEnvironmentIdentity,
+    ServerEnvironment.ServerEnvironmentIdentity.of({
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:runtime-layer-production")),
+    }),
+  ),
+  Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+  Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({}),
+  Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+  Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
+  Layer.mock(CheckpointStore.CheckpointStore)({}),
+  Layer.mock(GitWorkflow.GitWorkflowService)({}),
+  Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+  Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
+  Layer.mock(DeviceService.DeviceService)({}),
+  Layer.mock(TerminalManager.TerminalManager)({}),
+  Layer.mock(PreviewManager.PreviewManager)({}),
+  Layer.mock(TextGeneration.TextGeneration)({}),
+  Layer.mock(DocumentText.DocumentText)({}),
+  Layer.mock(TaskFolders.TaskFolders)({}),
+  Layer.mock(WorkspacePaths.WorkspacePaths)({
+    normalizeWorkspaceRoot: (root: string) => Effect.succeed(root),
+  }),
+  Layer.mock(CloudManagedEndpointRuntime.CloudManagedEndpointRuntime)({}),
+  Layer.succeed(WorkflowForge, unavailableForge),
+  ProjectStore.layer,
+  ProjectionStore.layer,
+).pipe(
+  // These read settings and register provider catalogs, so they are built above the mocks below.
+  Layer.provideMerge(
+    Layer.mergeAll(
+      SecretResolver.layer,
+      ServerSecretStore.layer,
+      McpProviderSessions.layer,
+      McpSessionRegistryTestkit.layer,
+      ManagedPolicy.layerTest(),
+    ),
+  ),
+  Layer.provideMerge(Layer.mergeAll(layerServerConfig, ServerSettings.layerTest())),
+);
+
+const layerProductionTest = RuntimeLayer.layerProduction.pipe(
+  Layer.provideMerge(layerProductionDepsTest),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(layerPlatformTest),
+);
+
+it.live("the production layer builds with one lease service for every Suite consumer", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(layerProductionTest);
+    // The Suite writers, the sweep and the move drivers read the same lease service.
+    assert.isOk(Context.get(context, ControlPlane.ControlPlane));
+    assert.isOk(Context.get(context, SuiteService.SuiteService));
+    assert.isOk(Context.get(context, ScheduledTaskService.ScheduledTaskService));
+    assert.isOk(Context.get(context, ControlPlaneSource.ControlPlaneSource));
+    assert.isOk(Context.get(context, ControlPlaneMove.ControlPlaneMove));
+  }),
 );

@@ -29,6 +29,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as ControlPlane from "./ControlPlane.ts";
 import * as ControlPlaneChat from "./ControlPlaneChat.ts";
 import * as SuiteSnapshot from "./SuiteSnapshot.ts";
@@ -118,11 +119,18 @@ const make = Effect.gen(function* () {
   const controlPlane = yield* ControlPlane.ControlPlane;
   const chat = yield* ControlPlaneChat.ControlPlaneChat;
   const snapshots = yield* SuiteSnapshot.SuiteSnapshot;
+  const suiteService = yield* SuiteService.SuiteService;
   const links = yield* PeerLinks.PeerLinks;
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const here = yield* environment.getEnvironmentId;
   const watchdogInterval = yield* WatchdogInterval;
   const transferTimeout = yield* TransferContactTimeout;
+
+  /**
+   * The Suite list is read from a published snapshot, so the source republished it after a move
+   * changed which machine holds the Suite; a failure to publish is not the move's.
+   */
+  const publishSuites = suiteService.refresh.pipe(Effect.ignoreCause({ log: true }));
 
   /** The stored link, or none when this machine has none or cannot read it. */
   const linkOf = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
@@ -490,6 +498,7 @@ const make = Effect.gen(function* () {
           )
           .pipe(Effect.ignoreCause({ log: true }));
       }
+      yield* publishSuites;
       return { lease: yield* leaseOf(input.scopeId) };
     },
     inResult,
@@ -516,6 +525,7 @@ const make = Effect.gen(function* () {
       if (stale !== undefined) return stale;
       const aborted = yield* Effect.result(controlPlane.abort(input.scopeId, input.transferId));
       yield* releaseDeparting(input.scopeId, input.transferId);
+      yield* publishSuites;
       if (aborted._tag === "Failure") return failure(aborted.failure);
       return { aborted: true, lease: yield* leaseOf(input.scopeId) };
     },
@@ -596,6 +606,7 @@ const make = Effect.gen(function* () {
           )
           .pipe(Effect.ignoreCause({ log: true }));
       }
+      yield* publishSuites;
     }
     return { steppedDown, lease: yield* leaseOf(input.scopeId) };
   }, inResult);

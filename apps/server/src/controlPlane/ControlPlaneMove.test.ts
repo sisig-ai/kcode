@@ -7,9 +7,11 @@ import {
   type ExecutionEnvironmentDescriptor,
   MessageId,
   type OrchestrationV2ServerCommand,
+  type Project,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  SUITES_PROJECT_ID,
   SuiteId,
   ThreadId,
   suiteScopeId,
@@ -17,9 +19,11 @@ import {
 import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -101,6 +105,35 @@ const layerFailingImport = <E, R>(base: Layer.Layer<SuiteSnapshot.SuiteSnapshot,
     }),
   ).pipe(Layer.provide(base));
 
+/** A project store a Suite can be imported into; a real one writes the projection store. */
+const layerProjectsTest = Layer.unwrap(
+  Effect.gen(function* () {
+    const projects = yield* Ref.make(new Map<string, Project>());
+    return Layer.mock(ProjectService.ProjectService)({
+      getById: (projectId) =>
+        Ref.get(projects).pipe(
+          Effect.map((created) => Option.fromUndefinedOr(created.get(projectId))),
+        ),
+      create: (input) =>
+        Effect.gen(function* () {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const project: Project = {
+            id: input.projectId,
+            title: input.title,
+            workspaceRoot: input.workspaceRoot,
+            defaultModelSelection: input.defaultModelSelection ?? null,
+            scripts: input.scripts ?? [],
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          };
+          yield* Ref.update(projects, (created) => new Map(created).set(input.projectId, project));
+          return project;
+        }),
+    });
+  }),
+);
+
 /** One complete environment: its database, orchestrator, Suite state, leases and links. */
 const layerMachine = (
   descriptor: ExecutionEnvironmentDescriptor,
@@ -141,16 +174,16 @@ const layerMachine = (
   );
   // The links a move is driven over: its own secret store, its own links table in `database`.
   const linking = layerLinkingEnvironment(descriptor, undefined, database);
-  const source = ControlPlaneSource.layer.pipe(
-    Layer.provide(Layer.mergeAll(chat, snapshots, controlPlane, identity)),
-  );
-  const move = ControlPlaneMove.layer.pipe(
-    Layer.provide(Layer.mergeAll(chat, snapshots, source, controlPlane, identity)),
-  );
+  // A Suite that arrives from the other machine arrives with its chat, not with its project.
   const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({});
+  const projects = layerProjectsTest;
   const suites = SuiteService.layer.pipe(
-    Layer.provide(Layer.mock(WorkspacePaths.WorkspacePaths)({})),
-    Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+    Layer.provide(
+      Layer.mock(WorkspacePaths.WorkspacePaths)({
+        normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
+      }),
+    ),
+    Layer.provide(projects),
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     ),
@@ -159,6 +192,12 @@ const layerMachine = (
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix })),
     Layer.provide(identity),
     Layer.provide(controlPlane),
+  );
+  const source = ControlPlaneSource.layer.pipe(
+    Layer.provide(Layer.mergeAll(chat, snapshots, suites, controlPlane, identity)),
+  );
+  const move = ControlPlaneMove.layer.pipe(
+    Layer.provide(Layer.mergeAll(chat, snapshots, source, suites, controlPlane, identity)),
   );
   // `linking` is built once here, so the links a move is driven over are the ones this machine
   // lists. Everything below shares one database, so a lease write and a projection read agree.
@@ -171,6 +210,7 @@ const layerMachine = (
     source,
     move,
     suites,
+    projects,
     threads,
   ).pipe(Layer.provideMerge(linking), Layer.provideMerge(identity), Layer.provideMerge(database));
 };
@@ -199,6 +239,7 @@ const makeMachine = (descriptor: ExecutionEnvironmentDescriptor, options: Machin
       source: Context.get(context, ControlPlaneSource.ControlPlaneSource),
       move: Context.get(context, ControlPlaneMove.ControlPlaneMove),
       suites: Context.get(context, SuiteService.SuiteService),
+      projects: Context.get(context, ProjectService.ProjectService),
       links: Context.get(context, PeerLinks.PeerLinks),
       sql: Context.get(context, SqlClient.SqlClient),
     };
@@ -430,6 +471,9 @@ it.live(
         yield* linkTo(a.links, b.served, "full-access");
         yield* linkTo(b.links, a.served, "full-access");
 
+        // Beta never made a Suite, so it has no Suites project until a move imports one.
+        assert.isTrue(Option.isNone(yield* b.projects.getById(SUITES_PROJECT_ID)));
+
         const peers = yield* b.move.describePeers;
         assert.deepStrictEqual(
           peers.peers.map((peer) => [
@@ -497,6 +541,23 @@ it.live(
         // Provider sessions name processes here, so they never travel; the target starts fresh.
         assert.strictEqual(yield* providerSessionCount(b), 0);
         assert.strictEqual(yield* activeProviderThreadIdOf(b), null);
+        // The chat arrived before the project it names did: the import creates it, so the chat can
+        // take a turn here rather than being refused for a project this machine never made.
+        assert.isTrue(Option.isSome(yield* b.projects.getById(SUITES_PROJECT_ID)));
+        yield* messageOn(b, "message:after-move");
+        const movedRun = (yield* b.orchestrator.getThreadProjection(chatThread)).runs.at(-1);
+        assert.strictEqual(movedRun?.status, "preparing");
+        if (movedRun !== undefined) {
+          // A stopped turn is a finished one, so the move back need not wait for it.
+          yield* b.orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("command:after-move-stop"),
+            threadId: chatThread,
+            runId: movedRun.id,
+            reason: "Stopped after proving the chat works here.",
+            holdQueue: true,
+          });
+        }
 
         const refusedUpdate = yield* Effect.flip(
           a.suites.update({ suiteId, title: "Writes here" }),
@@ -525,7 +586,7 @@ it.live(
           (yield* a.orchestrator.getThreadProjection(chatThread)).messages.map(
             (message) => message.id,
           ),
-          ["message:seed"],
+          ["message:seed", "message:after-move"],
         );
         const refusedOnB = yield* Effect.flip(b.suites.update({ suiteId, title: "Writes here" }));
         assert.strictEqual(refusedOnB._tag, "SuiteReadOnlyError");

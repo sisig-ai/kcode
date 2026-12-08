@@ -50,6 +50,7 @@ import * as Stream from "effect/Stream";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as ControlPlane from "./ControlPlane.ts";
 import * as ControlPlaneChat from "./ControlPlaneChat.ts";
 import * as ControlPlaneSource from "./ControlPlaneSource.ts";
@@ -216,6 +217,7 @@ const make = Effect.gen(function* () {
   const controlPlane = yield* ControlPlane.ControlPlane;
   const chat = yield* ControlPlaneChat.ControlPlaneChat;
   const suites = yield* SuiteSnapshot.SuiteSnapshot;
+  const suiteService = yield* SuiteService.SuiteService;
   const source = yield* ControlPlaneSource.ControlPlaneSource;
   const links = yield* PeerLinks.PeerLinks;
   const peers = yield* PeerMcpClient.PeerMcpClient;
@@ -624,6 +626,12 @@ const make = Effect.gen(function* () {
   ) => chat.setChatHandoff(threadId, next, stepName, key).pipe(Effect.ignoreCause({ log: true }));
 
   /**
+   * The Suite list is read from a published snapshot, and a move changes its rows behind the
+   * service's back, so clients would keep a stale list until the next Suite write without this.
+   */
+  const publishSuites = suiteService.refresh.pipe(Effect.ignoreCause({ log: true }));
+
+  /**
    * Drops the provider sessions this machine had for the chat: they name processes and files here,
    * so the chat's next turn must open a session of its own where the Suite now lives.
    */
@@ -809,6 +817,10 @@ const make = Effect.gen(function* () {
                   ),
             ),
           );
+        // A machine that never made a Suite has no Suites project, and the chat that arrived names
+        // it: without the row here, every turn on this machine fails to resolve the project.
+        yield* suiteService.ensureSuitesProject;
+        yield* publishSuites;
         return { type: "imported", threadId: payload.coordinatorThreadId } as const;
       }),
     );
@@ -836,6 +848,7 @@ const make = Effect.gen(function* () {
       epoch: transfer.expectedEpoch + 1,
       previousOwnerEnvironmentId: sourceEnvironmentId,
     });
+    yield* publishSuites;
     yield* setChatHandoffQuietly(moved.success.threadId, null, "activate", transfer.transferId);
     yield* setTransferStatus(transfer.transferId, "done");
   });

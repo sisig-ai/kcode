@@ -307,6 +307,11 @@ export interface SuiteServiceShape {
   /** Publishes the current snapshot, after the sweep changed rows behind the service's back. */
   readonly refresh: Effect.Effect<void, SuiteStoreError>;
   /**
+   * Creates the Suites project when this machine never made a Suite: a Suite that arrived from a
+   * linked machine names it, so its chat needs the project row before it can take a turn here.
+   */
+  readonly ensureSuitesProject: Effect.Effect<void, SuiteInputError | SuiteStoreError>;
+  /**
    * The Suite agent launched or messaged a member thread: open its commitment, or move the open
    * one back to work. Returns the commitment the thread now works on.
    */
@@ -876,7 +881,7 @@ const make = Effect.gen(function* () {
     .pipe(Effect.mapError(storeError("create")));
 
   const ensureProject = Effect.fn("SuiteService.ensureProject")(function* (
-    defaultModelSelection: ModelSelection,
+    defaultModelSelection: ModelSelection | null,
   ) {
     const existing = yield* readProject;
     if (Option.isSome(existing)) {
@@ -1888,6 +1893,13 @@ const make = Effect.gen(function* () {
 
   const refresh: SuiteServiceShape["refresh"] = publish;
 
+  // No provider is ready on a machine that only received a Suite, so its project keeps no default
+  // model: the Suite's own chat names one, and every Suite thread is created with one.
+  const ensureSuitesProject: SuiteServiceShape["ensureSuitesProject"] = Effect.gen(function* () {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(storeError("read")));
+    yield* ensureProject(settings.suiteModelSelection ?? settings.defaultModelSelection);
+  }).pipe(Effect.withSpan("SuiteService.ensureSuitesProject"));
+
   const noteThreadDispatchBody = Effect.fn("SuiteService.noteThreadDispatch")(function* (
     input: Parameters<SuiteServiceShape["noteThreadDispatch"]>[0],
   ) {
@@ -2120,6 +2132,7 @@ const make = Effect.gen(function* () {
     setCommitmentStateByUser,
     dismissNeedsYou,
     refresh,
+    ensureSuitesProject,
     noteThreadDispatch,
     noteThreadReport,
     listArtifacts,

@@ -9,6 +9,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import * as ControlPlaneSource from "../controlPlane/ControlPlaneSource.ts";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
@@ -128,6 +129,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SuiteMirror.SuiteMirror)({
     suiteOfThread: () => Effect.succeedNone,
   }),
+  Layer.mock(ControlPlaneSource.ControlPlaneSource)({}),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));

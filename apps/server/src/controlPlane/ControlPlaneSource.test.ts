@@ -34,6 +34,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as ControlPlane from "./ControlPlane.ts";
 import * as ControlPlaneChat from "./ControlPlaneChat.ts";
 import * as ControlPlaneSource from "./ControlPlaneSource.ts";
@@ -137,6 +138,8 @@ const layerMachine = (options: {
   const source = sourceLayer.pipe(
     Layer.provide(chat),
     Layer.provide(snapshots),
+    // A move republishes the Suite list here; its rows are this test's own business.
+    Layer.provide(Layer.mock(SuiteService.SuiteService)({ refresh: Effect.void })),
     Layer.provide(controlPlane),
     Layer.provide(layerLinks(options.links ?? [])),
     Layer.provide(identity),

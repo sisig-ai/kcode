@@ -454,6 +454,7 @@ const layerControlPlaneSourceProvided = ControlPlaneSource.layer.pipe(
       ControlPlane.layer,
       layerControlPlaneChatProvided,
       layerSuiteSnapshotProvided,
+      layerSuiteProvided,
       PeerLinks.layer,
     ),
   ),
@@ -466,6 +467,7 @@ const layerControlPlaneMoveProvided = ControlPlaneMove.layer.pipe(
       layerControlPlaneChatProvided,
       layerSuiteSnapshotProvided,
       layerControlPlaneSourceProvided,
+      layerSuiteProvided,
       PeerLinks.layer,
       PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
     ),
@@ -515,8 +517,6 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   // One instance for the WebSocket handlers, the MCP tools and the peer sync: one change signal.
   GlobalSkillService.layer,
-  // One instance app-wide: lease writes publish one change signal and share the per-scope gates.
-  ControlPlane.layer,
   layerControlPlaneSourceProvided,
   layerControlPlaneMoveProvided,
   layerWorkflowsProvided,
@@ -551,4 +551,8 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
+  // One instance app-wide: lease writes publish one change signal and share the per-scope gates.
+  // Provided, not merged: a sibling in mergeAll cannot satisfy another member's requirement, so
+  // ControlPlane.layer beside SuiteService and ScheduledTaskService built them without one.
+  Layer.provideMerge(ControlPlane.layer),
 );

@@ -1053,8 +1053,10 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(PreviewAutomationBroker.layer),
     Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
     Layer.provide(ProviderMaintenanceRunner.layer),
-    Layer.provide(layerCommandReadiness),
-    Layer.provide(ServerHttp.layerBrowserApiCors),
+    Layer.provide(Layer.merge(layerCommandReadiness, ServerHttp.layerBrowserApiCors)),
+    // One outbox app-wide: the /mcp send tools enqueue what Maestro's follower and the reports
+    // above wait on, and the coordinator reports layer needs it here, outside every provider.
+    Layer.provideMerge(RemoteCoordinatorOutbox.layer),
   )
   .pipe(Layer.provide(ServerHttp.layerHttpCompression));
 
