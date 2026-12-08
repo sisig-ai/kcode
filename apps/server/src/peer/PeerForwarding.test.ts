@@ -17,6 +17,7 @@ import {
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
@@ -38,6 +39,11 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
+import * as Keybindings from "../keybindings.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as MaestroSettingsHandlers from "../mcp/toolkits/maestroSettings/handlers.ts";
+import { MaestroSettingsToolkit } from "../mcp/toolkits/maestroSettings/tools.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -232,17 +238,36 @@ const boxProjects = (seen: Ref.Ref<Seen>) =>
   );
 
 /**
+ * A toolkit registration for Maestro's settings tools, with the services the
+ * real server provides around it. B gets it only when the call under test needs
+ * it there; its absence is what an older KCode there looks like.
+ */
+const layerMaestroSettings = McpHttpServer.toolkitRegistration(
+  MaestroSettingsToolkit,
+  MaestroSettingsHandlers.layer,
+).pipe(
+  Layer.provide(ThreadCommandExecutor.layer),
+  Layer.provide(Layer.mock(Keybindings.Keybindings)({})),
+  Layer.provide(Layer.mock(GlobalSkillService.GlobalSkillService)({})),
+);
+
+/**
  * The orchestrator and project toolkits on B's real `/mcp`, behind its real
  * OAuth. `linkSession` is filled in once A links, so B's fixture thread reads
  * as one that link started.
  */
-const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
+const serveBox = (
+  seen: Ref.Ref<Seen>,
+  linkSession: Ref.Ref<string>,
+  options: { readonly maestroSettings?: boolean } = {},
+) =>
   servePeer(
     box,
     Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
+      ...(options.maestroSettings === true ? [layerMaestroSettings] : []),
     ).pipe(
       Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
       Layer.provide(NodeCrypto.layer),
@@ -306,6 +331,7 @@ const makeLaptop = Effect.gen(function* () {
     McpHttpServer.layerOrchestratorToolkit,
     McpHttpServer.layerProjectRegistration,
     McpHttpServer.layerThreadToolkit,
+    layerMaestroSettings,
   ).pipe(
     Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -396,6 +422,8 @@ const makeLaptop = Effect.gen(function* () {
     client: undefined,
     capabilities,
     issuedAt: 1,
+    // `/mcp` reads this from the calling thread's project; the fixture keeps it to the Maestro one.
+    ...(caller === "thread:laptop-maestro" ? { maestro: true } : {}),
   });
   const call = (
     caller: string,
@@ -805,6 +833,99 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         expect(failureOf(relayed), name).toMatchObject({ code: "capability_denied" });
       }
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const providerList = (result: McpSchema.CallToolResult) =>
+  (
+    result.structuredContent as {
+      readonly settings: {
+        readonly providers: ReadonlyArray<{
+          readonly instanceId: string;
+          readonly enabled: boolean;
+        }>;
+      };
+    }
+  ).settings.providers;
+
+it.effect("changes a linked environment's settings from Maestro here", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession, { maestroSettings: true });
+      const a = yield* makeLaptop;
+      // Full access there is what changing its settings needs.
+      yield* linkTo(a.links, b, "full-access");
+
+      const changed = yield* a.call("thread:laptop-maestro", "maestro_settings_update", {
+        environmentId: box.environmentId,
+        providers: [{ instanceId: "pi", enabled: true }],
+      });
+      expect(changed.isError).toBe(false);
+
+      const there = yield* a.call("thread:laptop-maestro", "maestro_settings_read", {
+        environmentId: box.environmentId,
+        keys: ["providers"],
+      });
+      expect(providerList(there).find(({ instanceId }) => instanceId === "pi")?.enabled).toBe(true);
+
+      const here = yield* a.call("thread:laptop-maestro", "maestro_settings_read", {
+        keys: ["providers"],
+      });
+      expect(providerList(here).find(({ instanceId }) => instanceId === "pi")?.enabled).toBe(false);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refuses a non-Maestro caller's settings change on a linked environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession, { maestroSettings: true });
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+
+      // Its own thread is not Maestro's, so this laptop never offers it the tool at all.
+      const refused = yield* Effect.exit(
+        a.call("thread:laptop-full", "maestro_settings_update", {
+          environmentId: box.environmentId,
+          providers: [{ instanceId: "pi", enabled: true }],
+        }),
+      );
+      expect(Exit.isFailure(refused)).toBe(true);
+      // Nothing left this machine for the linked one.
+      const there = yield* a.call("thread:laptop-maestro", "maestro_settings_read", {
+        environmentId: box.environmentId,
+        keys: ["providers"],
+      });
+      expect(providerList(there).find(({ instanceId }) => instanceId === "pi")?.enabled).toBe(
+        false,
+      );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("tells the agent when a linked environment runs an older KCode", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      // No settings toolkit there: what a peer from before this feature looks like.
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+
+      const refused = yield* a.call("thread:laptop-maestro", "maestro_settings_update", {
+        environmentId: box.environmentId,
+        providers: [{ instanceId: "pi", enabled: true }],
+      });
+      expect(failureOf(refused)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("older KCode without maestro_settings_update"),
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

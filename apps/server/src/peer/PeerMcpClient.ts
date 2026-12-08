@@ -78,6 +78,13 @@ const NOTHING_SENT =
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
+/** Whether a JSON-RPC error says the peer has no such tool: an older KCode there. */
+const peerLacksTool = (
+  tool: string,
+  error: { readonly code: number; readonly message: string },
+): boolean =>
+  error.code === -32602 && error.message.includes(tool) && error.message.includes("not found");
+
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
  * was, whether the call can have run there, and whether to retry. All stay
@@ -333,7 +340,12 @@ const make = Effect.gen(function* () {
       );
       if (body.error !== undefined) {
         return Result.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+          peerLacksTool(input.tool, body.error)
+            ? new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `The linked environment runs an older KCode without ${input.tool}. Update KCode there, then try again.`,
+              })
+            : new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );
       }
       if (body.result === undefined) {

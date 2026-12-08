@@ -30,6 +30,7 @@ import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import { RemoteCoordinatorOutbox } from "../maestro/RemoteCoordinatorOutbox.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { visibleToMaestroOrLinkedClient } from "../mcp/toolkits/maestroSettings/tools.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
@@ -197,6 +198,8 @@ it.effect("agent context matches the committed budget", () =>
                 enabledWhen !== McpInvocationContext.linkedCallersOnly &&
                 // Only Maestro's own chats and Suite threads list these.
                 enabledWhen !== McpInvocationContext.visibleToMaestroOnly &&
+                // Maestro's settings tools, here or through a link, which no agent is offered.
+                enabledWhen !== visibleToMaestroOrLinkedClient &&
                 enabledWhen !== McpInvocationContext.visibleToSuiteAgentOnly &&
                 enabledWhen !== McpInvocationContext.visibleToSuiteThreadsOnly &&
                 enabledWhen !== McpInvocationContext.visibleToSuiteOwnedOnly

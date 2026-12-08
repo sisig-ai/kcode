@@ -43,6 +43,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as Keybindings from "../keybindings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -110,6 +111,8 @@ import { MaestroReadFileToolkit } from "./toolkits/maestroReadFile/tools.ts";
 import * as MaestroReadFileHandlers from "./toolkits/maestroReadFile/handlers.ts";
 import { MaestroMemoryToolkit } from "./toolkits/maestroMemory/tools.ts";
 import * as MaestroMemoryHandlers from "./toolkits/maestroMemory/handlers.ts";
+import { MaestroSettingsToolkit } from "./toolkits/maestroSettings/tools.ts";
+import * as MaestroSettingsHandlers from "./toolkits/maestroSettings/handlers.ts";
 import { MaestroSendToolkit } from "./toolkits/maestroSend/tools.ts";
 import * as MaestroSendHandlers from "./toolkits/maestroSend/handlers.ts";
 import { SuiteSendToolkit } from "./toolkits/suiteSend/tools.ts";
@@ -1561,6 +1564,11 @@ const layerMaestroMemoryToolkit = toolkitRegistration(
   MaestroMemoryHandlers.layer,
 );
 
+const layerMaestroSettingsToolkit = toolkitRegistration(
+  MaestroSettingsToolkit,
+  MaestroSettingsHandlers.layer,
+).pipe(Layer.provide(ThreadCommandExecutor.layer), Layer.provide(Keybindings.layer));
+
 export const layerMaestroSendToolkit = toolkitRegistration(
   MaestroSendToolkit,
   MaestroSendHandlers.layer,
@@ -1598,12 +1606,14 @@ const layerGlobalSkillSyncToolkit = toolkitRegistration(
 );
 
 /**
- * Maestro's own tools, listed only inside its project (`visibleToMaestroOnly`), and the one a
- * thread working for Maestro or a Suite agent messages it with (`visibleToMaestroOwnedOrSuiteAgent`).
+ * Maestro's own tools, listed only inside its project (`visibleToMaestroOnly`), the one every
+ * other thread messages it with (`visibleToNonMaestroThreads`), and its settings tools, which
+ * Maestro or a linked client use (`visibleToMaestroOrLinkedClient`).
  */
 export const layerMaestroToolkits = Layer.mergeAll(
   layerMaestroReadFileToolkit,
   layerMaestroMemoryToolkit,
+  layerMaestroSettingsToolkit,
   layerMaestroSendToolkit,
 );
 

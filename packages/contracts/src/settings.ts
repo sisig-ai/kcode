@@ -9,6 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -1447,6 +1448,23 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+/**
+ * Settings that decide how environments link, which only the user may change: another machine
+ * or app holding an environment's credential must never widen or weaken its own reach.
+ */
+export const MAESTRO_SETTINGS_EXCLUDED_KEYS = [
+  "linkedEnvironmentsEnabled",
+  "requireConnectDeviceApproval",
+] as const;
+export type MaestroSettingsExcludedKey = (typeof MAESTRO_SETTINGS_EXCLUDED_KEYS)[number];
+
+/** Per-device web and desktop settings Maestro set here. Each client adopts an entry once, when its `setAt` is new to it. */
+export const PushedClientSetting = Schema.Struct({
+  value: Schema.Unknown,
+  setAt: Schema.String,
+});
+export type PushedClientSetting = typeof PushedClientSetting.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1728,6 +1746,10 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Per-device web and desktop settings Maestro set here; each client adopts one when its `setAt` is new. */
+  pushedClientSettings: Schema.Record(Schema.String, PushedClientSetting).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2129,12 +2151,20 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  /** Only Maestro's settings tool writes it, with its own `setAt`; clients keep their own copy. */
+  pushedClientSettings: Schema.optionalKey(Schema.Record(Schema.String, PushedClientSetting)),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
 /** The theme service sets theme defaults after it validates them, so clients cannot. */
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
-  Struct.omit(["defaultTheme", "defaultThemeSetAt", "defaultAppearance", "defaultAppearanceSetAt"]),
+  Struct.omit([
+    "defaultTheme",
+    "defaultThemeSetAt",
+    "defaultAppearance",
+    "defaultAppearanceSetAt",
+    "pushedClientSettings",
+  ]),
 );
 
 /** The host runs saved project scripts, some without anyone asking: on worktree creation and on settle. */
@@ -2312,3 +2342,23 @@ export const ClientSettingsPatch = Schema.Struct({
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;
+
+/**
+ * One value `pushedClientSettings` may carry, checked against the per-device setting it names.
+ * Fails with the reason a key or value is refused.
+ */
+export const decodePushedClientSetting = (
+  key: string,
+  value: unknown,
+): Result.Result<Partial<ClientSettingsPatch>, string> => {
+  if (!Object.hasOwn(ClientSettingsPatch.fields, key)) {
+    return Result.fail(
+      `"${key}" is not a per-device setting. Known keys: ${Object.keys(ClientSettingsPatch.fields).join(", ")}.`,
+    );
+  }
+  const field = ClientSettingsPatch.fields[key as keyof typeof ClientSettingsPatch.fields];
+  return Schema.decodeUnknownResult(field as Schema.Codec<unknown, unknown>)(value).pipe(
+    Result.map((decoded) => ({ [key]: decoded }) as Partial<ClientSettingsPatch>),
+    Result.mapError((error) => `${key}: ${error.message}`),
+  );
+};

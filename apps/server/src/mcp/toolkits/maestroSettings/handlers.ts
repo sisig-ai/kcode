@@ -1,0 +1,402 @@
+/** Maestro alone reads and changes these, here or on a linked machine it holds a full-access link to. */
+import {
+  type AgentInstructionsContent,
+  ClientServerSettingsPatch,
+  ClientSettingsPatch,
+  decodePushedClientSetting,
+  type GlobalSkillError,
+  MAESTRO_AGENT_ROLE,
+  MAESTRO_PROJECT_ID,
+  MAESTRO_SETTINGS_EXCLUDED_KEYS,
+  OrchestratorMcpFailure,
+  PROVIDER_DISPLAY_NAMES,
+  type ProviderInstanceConfig,
+  type ProviderInstanceId,
+  resolveProviderInstanceEnabled,
+  type ServerRemoveKeybindingInput,
+  ServerSettings,
+  ServerSettingsPatch,
+  type ServerUpsertKeybindingInput,
+} from "@kcode/contracts";
+import { compileResolvedKeybindingRule } from "@kcode/shared/keybindings";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import * as GlobalSkillService from "../../../globalSkills/GlobalSkillService.ts";
+import * as Keybindings from "../../../keybindings.ts";
+import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import { deriveProviderInstanceConfigMap } from "../../../provider/ProviderInstanceRegistryHydration.ts";
+import * as Settings from "../../../serverSettings.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ThreadAccess from "../../threadAccess.ts";
+import { unavailable } from "../../threadAccess.ts";
+import {
+  MaestroSettingsServerKeys,
+  MaestroSettingsToolkit,
+  type MaestroProviderUpdate,
+  type MaestroSettingsReadInput,
+  type MaestroSettingsUpdateInput,
+} from "./tools.ts";
+
+const invalid = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const encodeServerSettings = Schema.encodeEffect(ServerSettings);
+const decodeClientServerSettingsPatch = Schema.decodeResult(ClientServerSettingsPatch);
+
+const denied = () =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message:
+      "Only Maestro can read or change KCode user settings. Suggest to the user that you can message Maestro (kcode_maestro_send) to make this change.",
+  });
+
+/**
+ * Maestro's own thread here, or a call forwarded from a linked machine by Maestro there. Discovery
+ * already hides these tools from everyone else; this refuses a call that circumvents it.
+ */
+const maestroOnly = Effect.fnUntraced(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.client?.linked === true) {
+    if (scope.client.senderThread?.agentRole === MAESTRO_AGENT_ROLE) return;
+    return yield* denied();
+  }
+  const caller = yield* ThreadAccess.readCaller();
+  if (caller.caller?.projectId !== MAESTRO_PROJECT_ID) return yield* denied();
+});
+
+const globalSkillFailure = (error: GlobalSkillError) =>
+  new OrchestratorMcpFailure({
+    code: error.code === "store" ? "orchestration_error" : "invalid_request",
+    message: error.message,
+  });
+
+const keybindingsFailure = () =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: "KCode could not read or save its keybindings.",
+  });
+
+const providersView = (settings: ServerSettings) =>
+  Object.entries(deriveProviderInstanceConfigMap(settings)).map(([instanceId, instance]) => {
+    const displayName = instance.displayName ?? PROVIDER_DISPLAY_NAMES[instance.driver];
+    return {
+      instanceId,
+      driver: instance.driver,
+      ...(displayName === undefined ? {} : { displayName }),
+      enabled: resolveProviderInstanceEnabled(instance),
+    };
+  });
+
+type View = Record<string, unknown>;
+
+/** What `maestro_settings_read` shows, for whatever mix of server keys and sections is asked for. */
+const settingsView = Effect.fn("MaestroSettingsToolkit.view")(function* (
+  settings: ServerSettings,
+  keys: ReadonlyArray<string>,
+) {
+  const excluded: ReadonlySet<string> = new Set(MAESTRO_SETTINGS_EXCLUDED_KEYS);
+  // Encode so durations, brands, and secret slots come out as the JSON clients receive.
+  const redacted = (yield* encodeServerSettings(
+    Settings.redactServerSettingsForClient(settings, {
+      secretReferences: true,
+      httpUsageLimitSources: true,
+    }),
+  ).pipe(Effect.mapError(unavailable))) as unknown as View;
+  const view: View = {};
+  for (const key of keys) {
+    if (excluded.has(key)) continue;
+    if (key === "providers") {
+      view.providers = providersView(settings);
+    } else if (key === "agentInstructions") {
+      const instructions = yield* (yield* GlobalSkillService.GlobalSkillService)
+        .agentInstructions()
+        .pipe(Effect.mapError(globalSkillFailure));
+      view.agentInstructions = {
+        content: instructions.content,
+        replaceGlobal: instructions.replaceGlobal,
+      };
+    } else if (key === "keybindings") {
+      const snapshot = yield* (yield* Keybindings.Keybindings).getSnapshot.pipe(
+        Effect.mapError(keybindingsFailure),
+      );
+      view.keybindings = { rules: snapshot.keybindings, issues: snapshot.issues };
+    } else if (key === "clientSettings") {
+      view.clientSettings = {
+        pushed: redacted.pushedClientSettings,
+        keys: Object.keys(ClientSettingsPatch.fields),
+      };
+    } else {
+      // Absent and unset fields encode to undefined, which JSON cannot carry.
+      const value = redacted[key];
+      if (value !== undefined) view[key] = value;
+    }
+  }
+  return view;
+});
+
+/** A patch key a client may write, or the reason Maestro's tool will not take it. */
+function patchKeyRefusal(key: string): OrchestratorMcpFailure | undefined {
+  if ((MAESTRO_SETTINGS_EXCLUDED_KEYS as ReadonlyArray<string>).includes(key)) {
+    return new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: `Linking environments stays with the user: ${key} can only be changed in Settings by the user.`,
+    });
+  }
+  if (Object.hasOwn(ClientServerSettingsPatch.fields, key)) return undefined;
+  if (key === "pushedClientSettings") {
+    return invalid("Send per-device settings in `clientSettings`, not in `patch`.");
+  }
+  if (Object.hasOwn(ServerSettingsPatch.fields, key)) {
+    return invalid(`KCode's theme is set with kcode_theme_set, not here: ${key}.`);
+  }
+  return invalid(`Unknown setting "${key}". Read maestro_settings_read for the names.`);
+}
+
+const decodeSettingsPatch = (raw: Record<string, unknown>) => {
+  for (const key of Object.keys(raw)) {
+    const refusal = patchKeyRefusal(key);
+    if (refusal !== undefined) return Result.fail(refusal);
+  }
+  return decodeClientServerSettingsPatch(raw).pipe(
+    Result.mapError((error) => invalid(`The settings patch does not decode: ${error.message}`)),
+    Result.map((decoded) => decoded as ServerSettingsPatch),
+  );
+};
+
+const plainObject = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** Every provider change, built from the saved entry so untouched fields survive. */
+const providerWrites = (updates: ReadonlyArray<MaestroProviderUpdate>, current: ServerSettings) => {
+  const known = deriveProviderInstanceConfigMap(current);
+  const writes: Array<{
+    readonly instanceId: ProviderInstanceId;
+    readonly instance: ProviderInstanceConfig;
+  }> = [];
+  for (const update of updates) {
+    const saved = Object.hasOwn(current.providerInstances, update.instanceId)
+      ? current.providerInstances[update.instanceId]
+      : undefined;
+    const builtIn = known[update.instanceId];
+    const base =
+      saved ?? builtIn ?? (update.driver === undefined ? undefined : { driver: update.driver });
+    if (base === undefined) {
+      return Result.fail(
+        invalid(
+          `Unknown provider instance "${update.instanceId}". Pass \`driver\` to create it, or read the provider list first.`,
+        ),
+      );
+    }
+    const instance: ProviderInstanceConfig = {
+      ...base,
+      ...(update.driver === undefined ? {} : { driver: update.driver }),
+      ...(update.enabled === undefined ? {} : { enabled: update.enabled }),
+      ...(update.displayName === undefined ? {} : { displayName: update.displayName }),
+      ...(update.environment === undefined ? {} : { environment: update.environment }),
+      ...(update.config === undefined
+        ? {}
+        : { config: { ...plainObject(base.config), ...update.config } }),
+    };
+    writes.push({ instanceId: update.instanceId, instance });
+  }
+  return Result.succeed(writes);
+};
+
+const keybindingWrites = (
+  upsert: ReadonlyArray<ServerUpsertKeybindingInput>,
+  remove: ReadonlyArray<ServerRemoveKeybindingInput>,
+) => {
+  for (const rule of [...upsert, ...remove]) {
+    if (compileResolvedKeybindingRule(rule) === null) {
+      return Result.fail(
+        invalid(`"${rule.key}" for ${rule.command} is not a keybinding KCode can read.`),
+      );
+    }
+  }
+  return Result.succeed(undefined);
+};
+
+const clientSettingWrites = (raw: Record<string, unknown>) => {
+  const values: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const decoded = decodePushedClientSetting(key, value);
+    if (Result.isFailure(decoded)) return Result.fail(invalid(decoded.failure));
+    values[key] = (decoded.success as Record<string, unknown>)[key];
+  }
+  return Result.succeed(values);
+};
+
+const hasEntries = (values: ReadonlyArray<unknown> | undefined) =>
+  values !== undefined && values.length > 0;
+
+const update = Effect.fn("MaestroSettingsToolkit.update")(function* (
+  input: MaestroSettingsUpdateInput,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const settingsService = yield* Settings.ServerSettingsService;
+  const globalSkills = yield* GlobalSkillService.GlobalSkillService;
+  const keybindings = yield* Keybindings.Keybindings;
+  const current = yield* settingsService.getSettings.pipe(Effect.mapError(unavailable));
+
+  const patchKeys = input.patch === undefined ? [] : Object.keys(input.patch);
+  const providers = hasEntries(input.providers) ? input.providers : undefined;
+  const instructions =
+    input.agentInstructions !== undefined &&
+    (input.agentInstructions.content !== undefined ||
+      input.agentInstructions.replaceGlobal !== undefined)
+      ? input.agentInstructions
+      : undefined;
+  const keybindingChanges =
+    input.keybindings !== undefined &&
+    (hasEntries(input.keybindings.upsert) || hasEntries(input.keybindings.remove))
+      ? { upsert: input.keybindings.upsert ?? [], remove: input.keybindings.remove ?? [] }
+      : undefined;
+  const clientSettings =
+    input.clientSettings === undefined || Object.keys(input.clientSettings).length === 0
+      ? undefined
+      : input.clientSettings;
+
+  if (
+    patchKeys.length === 0 &&
+    providers === undefined &&
+    instructions === undefined &&
+    keybindingChanges === undefined &&
+    clientSettings === undefined
+  ) {
+    return yield* invalid(
+      "Give `patch`, `providers`, `agentInstructions`, `keybindings`, or `clientSettings`.",
+    );
+  }
+
+  // Everything is checked before the first write, so a bad section leaves nothing half-applied.
+  const patch =
+    input.patch === undefined
+      ? undefined
+      : yield* Effect.fromResult(decodeSettingsPatch(input.patch));
+  const providerPlan =
+    providers === undefined
+      ? undefined
+      : yield* Effect.fromResult(providerWrites(providers, current));
+  if (keybindingChanges !== undefined) {
+    yield* Effect.fromResult(keybindingWrites(keybindingChanges.upsert, keybindingChanges.remove));
+  }
+  const clientPlan =
+    clientSettings === undefined
+      ? undefined
+      : yield* Effect.fromResult(clientSettingWrites(clientSettings));
+  let nextInstructions:
+    | { readonly content: AgentInstructionsContent; readonly replaceGlobal: boolean }
+    | undefined;
+  if (instructions !== undefined) {
+    const existing = yield* globalSkills
+      .agentInstructions()
+      .pipe(Effect.mapError(globalSkillFailure));
+    nextInstructions = {
+      content: instructions.content ?? existing.content,
+      replaceGlobal: instructions.replaceGlobal ?? existing.replaceGlobal,
+    };
+  }
+
+  let saved = current;
+  if (patch !== undefined) {
+    saved = yield* settingsService.updateSettings(patch).pipe(Effect.mapError(unavailable));
+  }
+  for (const write of providerPlan ?? []) {
+    saved = yield* settingsService
+      .updateProviderInstance({
+        operation: "upsert",
+        instanceId: write.instanceId,
+        instance: write.instance,
+      })
+      .pipe(Effect.mapError(unavailable));
+  }
+  if (nextInstructions !== undefined) {
+    yield* globalSkills
+      .updateAgentInstructions({
+        ...nextInstructions,
+        ...(scope.thread === undefined ? {} : { threadId: scope.thread.threadId }),
+      })
+      .pipe(Effect.mapError(globalSkillFailure));
+  }
+  if (keybindingChanges !== undefined) {
+    // A rule the user replaced is removed first, so the new one can take its place.
+    for (const rule of keybindingChanges.remove) {
+      yield* keybindings.removeKeybindingRule(rule).pipe(Effect.mapError(keybindingsFailure));
+    }
+    for (const rule of keybindingChanges.upsert) {
+      yield* keybindings.upsertKeybindingRule(rule).pipe(Effect.mapError(keybindingsFailure));
+    }
+  }
+  if (clientPlan !== undefined) {
+    const setAt = DateTime.formatIso(yield* DateTime.now);
+    saved = yield* settingsService
+      .updateSettings({
+        pushedClientSettings: {
+          ...saved.pushedClientSettings,
+          ...Object.fromEntries(
+            Object.entries(clientPlan).map(([key, value]) => [key, { value, setAt }]),
+          ),
+        },
+      })
+      .pipe(Effect.mapError(unavailable));
+  }
+
+  const updated = [
+    ...patchKeys,
+    ...(providerPlan === undefined ? [] : ["providers"]),
+    ...(nextInstructions === undefined ? [] : ["agentInstructions"]),
+    ...(keybindingChanges === undefined ? [] : ["keybindings"]),
+    ...(clientPlan === undefined ? [] : ["clientSettings"]),
+  ];
+  return {
+    environmentId: scope.environmentId,
+    updated,
+    settings: yield* settingsView(saved, updated),
+  };
+});
+
+export const layer = McpToolAccess.toLayer(MaestroSettingsToolkit, {
+  maestro_settings_read: McpToolAccess.reads((input: MaestroSettingsReadInput) =>
+    Effect.gen(function* () {
+      yield* maestroOnly();
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const settingsService = yield* Settings.ServerSettingsService;
+      const settings = yield* settingsService.getSettings.pipe(Effect.mapError(unavailable));
+      const excludedRequested = MAESTRO_SETTINGS_EXCLUDED_KEYS.find((key) =>
+        input.keys?.includes(key),
+      );
+      if (excludedRequested !== undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: `Linking environments stays with the user: ${excludedRequested} can only be changed in Settings by the user.`,
+        });
+      }
+      const keys = input.keys ?? [...MaestroSettingsServerKeys, "providers"];
+      return {
+        environmentId: scope.environmentId,
+        settings: yield* settingsView(settings, keys),
+      };
+    }),
+  ),
+  maestro_settings_update: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      yield* maestroOnly();
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const run = Effect.gen(function* () {
+        // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+        yield* check;
+        return yield* update(input);
+      });
+      return yield* scope.thread === undefined
+        ? run
+        : executor.withLock(scope.thread.threadId, run);
+    }),
+  ),
+});
