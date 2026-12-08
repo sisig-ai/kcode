@@ -2716,6 +2716,10 @@ export function makeClaudeQueryOptions(input: {
   readonly agentRole?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["agentRole"];
   /** The coordinator's standing text, appended to its persona. */
   readonly maestroInstructions?: string | undefined;
+  /** The user's Agent Instructions, appended after every other part. */
+  readonly agentInstructions?: string | undefined;
+  /** They replace the user-global CLAUDE.md, which `settingSources` then stops loading. */
+  readonly replaceGlobalAgentInstructions?: boolean | undefined;
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -2878,6 +2882,10 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(input.environment === undefined ? {} : { env: input.environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    // Dropping "user" stops Claude Code loading ~/.claude/CLAUDE.md; project and local stay.
+    ...(input.replaceGlobalAgentInstructions === true
+      ? { settingSources: ["project" as const, "local" as const] }
+      : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -2892,7 +2900,14 @@ export function makeClaudeQueryOptions(input: {
             ...(input.maestroInstructions === undefined
               ? {}
               : { maestroInstructions: input.maestroInstructions }),
+            ...(input.agentInstructions === undefined
+              ? {}
+              : { agentInstructions: input.agentInstructions }),
+            ...(input.replaceGlobalAgentInstructions === true
+              ? { replaceGlobalAgentInstructions: true }
+              : {}),
           },
+          globalInstructionsSkipped: input.replaceGlobalAgentInstructions === true,
         }) +
           (input.mcpServers?.[CLAUDE_KCODE_MCP_SERVER] === undefined
             ? ""
@@ -4258,10 +4273,14 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     /** The SDK's user source is the host's home, so a custom one is read here. */
     readonly customHome: boolean;
     readonly cwd: string | null;
+    /** The user replaced their global instruction file, so its settings must not apply. */
+    readonly skipUserSettings?: boolean;
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
   }) {
     const { fileSystem, path, homePath, customHome, cwd } = input;
+    // The user-global source: a custom Claude home is read here, and skipping it keeps it out.
+    const readUserSettings = input.skipUserSettings !== true;
     const readBypassSettings = (filePath: string) =>
       fileSystem.readFileString(filePath).pipe(
         Effect.flatMap(decodeClaudeBypassSettings),
@@ -4272,12 +4291,16 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     // resolveSettings does not initialize remote-cache eligibility in the SDK host.
     // Keep the payload intact so the SDK also honors managedSourcesBehavior.
     const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
-    const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
+    const home =
+      customHome && readUserSettings
+        ? yield* readBypassSettings(path.join(homePath, "settings.json"))
+        : {};
     const resolved = yield* Effect.tryPromise({
       try: () =>
         resolveClaudeSettings({
           ...(cwd === null ? {} : { cwd }),
-          settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+          settingSources:
+            customHome || !readUserSettings ? ["project", "local"] : ["user", "project", "local"],
           serverManagedSettings: claudeSdkBypassSettings(remote),
         }),
       catch: (cause) => queryRunnerError(cause, "resolveSettings"),
@@ -6585,12 +6608,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const announcedBypassDowngrades = new Set<ThreadId>();
   // Native session ids, so a resumed session does not repeat its notice.
   const announcedAutoFallbacks = new Set<string>();
-  const resolveBypassAvailability = (cwd: string | null) =>
+  const resolveBypassAvailability = (cwd: string | null, skipUserSettings: boolean) =>
     resolveClaudeModeAvailability({
       settings: adapterOptions.settings,
       homePath,
       customHome,
       cwd,
+      skipUserSettings,
       fileSystem,
       path,
     });
@@ -6599,7 +6623,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // Claude Code's own subagent TTL setting, in its precedence order. Unset or unreadable means
   // Anthropic's default applies.
   const resolveSubagentPromptCacheTtl = Effect.fn("ClaudeAdapterV2.resolveSubagentPromptCacheTtl")(
-    function* (cwd: string | null) {
+    function* (cwd: string | null, skipUserSettings = false) {
       const fromEnvironment = decodeClaudePromptCacheTtl(
         adapterOptions.environment.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL,
       );
@@ -6608,16 +6632,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         try: () =>
           resolveClaudeSettings({
             ...(cwd === null ? {} : { cwd }),
-            settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
+            settingSources:
+              customHome || skipUserSettings ? ["project", "local"] : ["user", "project", "local"],
           }),
         catch: (cause) => queryRunnerError(cause, "resolveSettings"),
       }).pipe(Effect.orElseSucceed(() => undefined));
-      const home = customHome
-        ? yield* fileSystem.readFileString(path.join(homePath, "settings.json")).pipe(
-            Effect.flatMap(decodeClaudeSubagentCacheSettings),
-            Effect.orElseSucceed(() => ({ subagentPromptCacheTtl: undefined })),
-          )
-        : undefined;
+      const home =
+        customHome && !skipUserSettings
+          ? yield* fileSystem.readFileString(path.join(homePath, "settings.json")).pipe(
+              Effect.flatMap(decodeClaudeSubagentCacheSettings),
+              Effect.orElseSucceed(() => ({ subagentPromptCacheTtl: undefined })),
+            )
+          : undefined;
       return resolved?.effective.subagentPromptCacheTtl ?? home?.subagentPromptCacheTtl;
     },
   );
@@ -6864,8 +6890,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
         const resultsReportingNewContextWindow = new WeakSet<SDKMessage>();
         // A worktree handoff changes the project settings even within one session.
-        let bypassCache: { cwd: string | null; availability: ClaudeBypassAvailability } | null =
-          null;
+        let bypassCache: {
+          cwd: string | null;
+          skipUserSettings: boolean;
+          availability: ClaudeBypassAvailability;
+        } | null = null;
         const queryPolicyForTurn = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
@@ -6875,15 +6904,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy);
           }
           const cwd = turnInput.runtimePolicy.cwd;
-          if (bypassCache === null || bypassCache.cwd !== cwd) {
-            const resolved = yield* resolveBypassAvailability(cwd).pipe(Effect.option);
+          const skipUserSettings = turnInput.runtimePolicy.replaceGlobalAgentInstructions === true;
+          if (
+            bypassCache === null ||
+            bypassCache.cwd !== cwd ||
+            bypassCache.skipUserSettings !== skipUserSettings
+          ) {
+            const resolved = yield* resolveBypassAvailability(cwd, skipUserSettings).pipe(
+              Effect.option,
+            );
             if (Option.isNone(resolved)) {
               return claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy, {
                 bypassDisabled: true,
                 autoDisabled: false,
               });
             }
-            bypassCache = { cwd, availability: resolved.value };
+            bypassCache = { cwd, skipUserSettings, availability: resolved.value };
           }
           return claudeRuntimeQueryPolicyForRuntimePolicy(
             turnInput.runtimePolicy,
@@ -6914,9 +6950,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const oldest = announcedAutoFallbacks.values().next().value;
             if (oldest !== undefined) announcedAutoFallbacks.delete(oldest);
           }
-          const availability = yield* resolveBypassAvailability(turn.input.runtimePolicy.cwd).pipe(
-            Effect.option,
-          );
+          const availability = yield* resolveBypassAvailability(
+            turn.input.runtimePolicy.cwd,
+            turn.input.runtimePolicy.replaceGlobalAgentInstructions === true,
+          ).pipe(Effect.option);
           const notice = claudeAutoModeUnavailableNotice(
             Option.getOrUndefined(availability)?.autoDisabledBy,
           );
@@ -14790,6 +14827,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(turnInput.runtimePolicy.maestroInstructions === undefined
               ? {}
               : { maestroInstructions: turnInput.runtimePolicy.maestroInstructions }),
+            ...(turnInput.runtimePolicy.agentInstructions === undefined
+              ? {}
+              : { agentInstructions: turnInput.runtimePolicy.agentInstructions }),
+            ...(turnInput.runtimePolicy.replaceGlobalAgentInstructions === true
+              ? { replaceGlobalAgentInstructions: true }
+              : {}),
             attachmentsDir,
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
@@ -14800,7 +14843,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               adapterOptions.environment,
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+                ? yield* resolveSubagentPromptCacheTtl(
+                    turnInput.runtimePolicy.cwd,
+                    turnInput.runtimePolicy.replaceGlobalAgentInstructions === true,
+                  )
                 : undefined,
               shouldResume,
             ),

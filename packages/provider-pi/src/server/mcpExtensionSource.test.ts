@@ -186,6 +186,38 @@ describe("Pi orchestration prompt section", () => {
     assert.include(sections.kcode_code_orchestration, "orchestrator_capabilities");
     assert.include(sections.kcode_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
+
+  it("appends the user's Agent Instructions after the persona", async () => {
+    const instructions = "<agent_instructions>Be terse.</agent_instructions>";
+
+    const regular = await loadMcpBridge({ agentInstructions: instructions });
+    const appended = await regular.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.equal(
+      appended!.systemPrompt,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${instructions}`,
+    );
+
+    const maestro = await loadMcpBridge({ agentRole: "maestro", agentInstructions: instructions });
+    const appendedMaestro = await maestro.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isTrue(appendedMaestro!.systemPrompt.endsWith(`\n\n${instructions}`));
+    assert.isBelow(
+      appendedMaestro!.systemPrompt.indexOf(MAESTRO_SYSTEM_PROMPT),
+      appendedMaestro!.systemPrompt.indexOf(instructions),
+    );
+
+    const defaults = await loadMcpBridge();
+    const appendedDefaults = await defaults.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(appendedDefaults!.systemPrompt, "<agent_instructions>");
+  });
 });
 
 describe("Pi image media types", () => {

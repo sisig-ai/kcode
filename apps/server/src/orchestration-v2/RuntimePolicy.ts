@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import { buildSuiteBlock } from "@kcode/provider-core/server/runtimeInstructions";
@@ -184,6 +185,26 @@ export const layerFromProjectStore: Layer.Layer<
         Effect.orElseSucceed(() => ""),
       );
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+    /**
+     * The user's Agent Instructions apply to every thread. Read per resolve, so an edit reaches the
+     * next turn or session without a restart. It is an optional lookup like the Suite one: settings
+     * storage must never make a turn fail.
+     */
+    const resolveAgentInstructions = Effect.serviceOption(
+      GlobalSkillService.GlobalSkillService,
+    ).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed({ content: "", replaceGlobal: false }),
+          onSome: (skills) => skills.agentInstructions(),
+        }),
+      ),
+      Effect.map((instructions) => ({
+        content: instructions.content.trim(),
+        replaceGlobal: instructions.replaceGlobal,
+      })),
+      Effect.orElseSucceed(() => ({ content: "", replaceGlobal: false })),
+    );
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
@@ -237,6 +258,7 @@ export const layerFromProjectStore: Layer.Layer<
             : input.thread.projectId === SUITES_PROJECT_ID
               ? yield* resolveSuiteInstructions(input.thread.id)
               : "";
+        const agentInstructions = yield* resolveAgentInstructions;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: isCoordinatorProjectId(input.thread.projectId)
             ? MAESTRO_RUNTIME_MODE
@@ -245,6 +267,10 @@ export const layerFromProjectStore: Layer.Layer<
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(agentInstructions.content === ""
+            ? {}
+            : { agentInstructions: agentInstructions.content }),
+          ...(agentInstructions.replaceGlobal ? { replaceGlobalAgentInstructions: true } : {}),
           // A coordinator orchestrates only; adapters restrict tools and add the persona from this flag.
           ...(isCoordinatorProjectId(input.thread.projectId)
             ? {

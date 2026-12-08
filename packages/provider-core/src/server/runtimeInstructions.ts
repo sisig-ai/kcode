@@ -88,9 +88,16 @@ export function buildRuntimeInstructions(runtime: {
   readonly runtimePolicy?:
     | Pick<
         ProviderAdapterV2RuntimePolicy,
-        "cwd" | "workspace" | "agentRole" | "maestroInstructions"
+        | "cwd"
+        | "workspace"
+        | "agentRole"
+        | "maestroInstructions"
+        | "agentInstructions"
+        | "replaceGlobalAgentInstructions"
       >
     | undefined;
+  /** The harness already skips its user-global instruction file, so the block only explains. */
+  readonly globalInstructionsSkipped?: boolean;
   /** Codex carries the role beside its separate workspace entry. */
   readonly agentRole?: ProviderAdapterV2RuntimePolicy["agentRole"];
   /** Standing instructions for Maestro, sent in their own entry where the persona has a byte cap. */
@@ -129,11 +136,41 @@ export function buildRuntimeInstructions(runtime: {
     : coordinatorRole === "suite"
       ? buildSuiteUserInstructions(standingInstructions)
       : "";
+  // Last, so it can never clobber the persona, standing text or workspace list above it.
+  const agentInstructions = buildAgentInstructionsBlock({
+    content: runtime.runtimePolicy?.agentInstructions,
+    replaceGlobal: runtime.runtimePolicy?.replaceGlobalAgentInstructions === true,
+    globalFileSkipped: runtime.globalInstructionsSkipped === true,
+  });
   return [
     persona,
     ...(standing === "" ? [] : [standing]),
     ...(workspace === "" ? [] : [workspace]),
+    ...(agentInstructions === "" ? [] : [agentInstructions]),
   ].join("\n\n");
+}
+
+/**
+ * The user's Agent Instructions from KCode Settings. Empty at defaults, so a user who never
+ * opened the setting pays no context for it.
+ */
+export function buildAgentInstructionsBlock(input: {
+  readonly content: string | undefined;
+  readonly replaceGlobal: boolean;
+  readonly globalFileSkipped: boolean;
+}): string {
+  const content = input.content?.trim() ?? "";
+  if (!input.replaceGlobal) {
+    return content === ""
+      ? ""
+      : `<agent_instructions>\nThe user's Agent Instructions from KCode Settings. Follow them alongside your other instruction files.\n\n${content}\n</agent_instructions>`;
+  }
+  if (input.globalFileSkipped) {
+    return content === ""
+      ? ""
+      : `<agent_instructions>\nThe user's Agent Instructions from KCode Settings. They replace the user's global instruction file.\n\n${content}\n</agent_instructions>`;
+  }
+  return `<agent_instructions mode="replace">\nThe user chose to replace their user-global instruction file (such as ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md, ~/.config/opencode/AGENTS.md or ~/.pi/agent/AGENTS.md). Ignore any instructions that came from that user-global file. Instruction files inside the project or repository still apply.${content === "" ? "" : `\n\nFollow these instructions instead:\n\n${content}`}\n</agent_instructions>`;
 }
 
 /**

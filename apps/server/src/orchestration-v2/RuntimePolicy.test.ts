@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@kcode/provider-core/server/driver";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -395,6 +396,66 @@ it.layer(
       });
       assert.equal(suite.runtimeMode, MAESTRO_RUNTIME_MODE);
       assert.equal(suite.agentRole, "suite");
+    }),
+  );
+});
+
+const agentInstructions = { content: "Always answer in French.", replaceGlobal: true };
+const layerAgentInstructions = Layer.merge(
+  layerWithPolicy(),
+  Layer.mock(GlobalSkillService.GlobalSkillService)({
+    agentInstructions: () =>
+      Effect.succeed({ ...agentInstructions, updatedAt: "2026-12-08T00:00:00.000Z" }),
+  } as never),
+);
+
+it.layer(layerAgentInstructions)("RuntimePolicyV2 with Agent Instructions", (it) => {
+  it.effect(
+    "gives every thread the user's Agent Instructions, ordinary and coordinator alike",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const now = yield* DateTime.now;
+        const resolve = (projectId: ProjectId) =>
+          policy.resolve({
+            thread: makeThread({ now, worktreePath: null, projectId }),
+            modelSelection,
+          });
+
+        const ordinary = yield* resolve(projectId);
+        assert.equal(ordinary.agentInstructions, "Always answer in French.");
+        assert.isTrue(ordinary.replaceGlobalAgentInstructions);
+        assert.isUndefined(ordinary.agentRole);
+
+        const maestro = yield* resolve(MAESTRO_PROJECT_ID);
+        assert.equal(maestro.agentInstructions, "Always answer in French.");
+        assert.isTrue(maestro.replaceGlobalAgentInstructions);
+
+        const suite = yield* resolve(SUITES_PROJECT_ID);
+        assert.equal(suite.agentInstructions, "Always answer in French.");
+
+        // Read per resolve, so an edit reaches the next turn or session without a restart.
+        agentInstructions.content = "  \n ";
+        agentInstructions.replaceGlobal = false;
+        const edited = yield* resolve(projectId);
+        assert.isUndefined(edited.agentInstructions);
+        assert.isUndefined(edited.replaceGlobalAgentInstructions);
+      }),
+  );
+});
+
+it.layer(layerSuiteInstructions)("RuntimePolicyV2 with empty Agent Instructions", (it) => {
+  it.effect("omits both fields at their defaults", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const resolved = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null }),
+        modelSelection,
+      });
+
+      assert.isUndefined(resolved.agentInstructions);
+      assert.isUndefined(resolved.replaceGlobalAgentInstructions);
     }),
   );
 });

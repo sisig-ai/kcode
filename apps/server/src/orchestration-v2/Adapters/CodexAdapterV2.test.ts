@@ -303,6 +303,61 @@ describe("CodexAdapterV2 runtime policy", () => {
   );
 
   it.effect(
+    "sends the user's Agent Instructions as their own entry, with or without KCode's MCP",
+    () =>
+      Effect.gen(function* () {
+        const build = (
+          agentInstructions: string | undefined,
+          replaceGlobalAgentInstructions?: boolean,
+          hasKCodeMcp?: boolean,
+        ) =>
+          CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId: "native-agent-instructions",
+            codexInput: [{ type: "text", text: "test" }],
+            runtimePolicy: {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: "/workspace",
+              ...(agentInstructions === undefined ? {} : { agentInstructions }),
+              ...(replaceGlobalAgentInstructions === true
+                ? { replaceGlobalAgentInstructions: true }
+                : {}),
+            },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            ...(hasKCodeMcp === undefined ? {} : { hasKCodeMcp }),
+          });
+
+        const alongside = yield* build("Always answer in French.", undefined, true);
+        assert.include(
+          alongside.additionalContext?.["kcode_code_agent_instructions"]?.value ?? "",
+          "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. Follow them alongside your other instruction files.\n\nAlways answer in French.\n</agent_instructions>",
+        );
+        assert.notInclude(
+          alongside.additionalContext?.["kcode_code_runtime"]?.value ?? "",
+          "Always answer in French.",
+        );
+
+        const replacing = yield* build("Always answer in French.", true, true);
+        assert.match(
+          replacing.additionalContext?.["kcode_code_agent_instructions"]?.value ?? "",
+          /^<agent_instructions mode="replace">/,
+        );
+
+        const defaults = yield* build(undefined, undefined, true);
+        assert.isUndefined(defaults.additionalContext?.["kcode_code_agent_instructions"]);
+        const defaultsWithoutMcp = yield* build(undefined, undefined, false);
+        assert.isUndefined(defaultsWithoutMcp.additionalContext);
+
+        // Codex still carries them when KCode's own tools are absent.
+        const withoutMcp = yield* build("Always answer in French.", undefined, false);
+        assert.include(
+          withoutMcp.additionalContext?.["kcode_code_agent_instructions"]?.value ?? "",
+          "Always answer in French.",
+        );
+      }),
+  );
+
+  it.effect(
     "gives a coordinator every KCode tool as a direct call, and other threads Code Mode",
     () =>
       Effect.sync(() => {

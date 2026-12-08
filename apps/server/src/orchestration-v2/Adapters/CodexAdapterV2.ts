@@ -130,7 +130,10 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@kcode/provider-core/server/pathExpansion";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexAgentInstructionsContext,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -1041,6 +1044,15 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             },
           )
         : undefined;
+    // The user's Agent Instructions reach Codex with or without KCode's MCP tools.
+    const agentInstructionsContext = buildCodexAgentInstructionsContext({
+      ...(input.runtimePolicy.agentInstructions === undefined
+        ? {}
+        : { agentInstructions: input.runtimePolicy.agentInstructions }),
+      ...(input.runtimePolicy.replaceGlobalAgentInstructions === true
+        ? { replaceGlobalAgentInstructions: true }
+        : {}),
+    });
     // Its own entry, so the folder list reaches the model without KCode's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const workspaceContext =
@@ -1049,10 +1061,11 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         : { kcode_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
     const additionalContext =
       kcodeContext === undefined &&
+      Object.keys(agentInstructionsContext).length === 0 &&
       workspaceContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...kcodeContext, ...workspaceContext, ...appContext };
+        : { ...kcodeContext, ...agentInstructionsContext, ...workspaceContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,

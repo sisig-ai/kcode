@@ -68,4 +68,53 @@ describe("buildCodexAdditionalContext", () => {
     });
     NodeAssert.equal(regular.kcode_code_maestro_instructions, undefined);
   });
+
+  it("sends Agent Instructions in their own entries, and none at defaults", () => {
+    const unchecked = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      agentInstructions: "Always answer in French.",
+    });
+    NodeAssert.match(
+      unchecked.kcode_code_agent_instructions?.value ?? "",
+      /^<agent_instructions>\nThe user's Agent Instructions from KCode Settings\. Follow them alongside/,
+    );
+    NodeAssert.match(
+      unchecked.kcode_code_agent_instructions?.value ?? "",
+      /Always answer in French\./,
+    );
+    NodeAssert.doesNotMatch(unchecked.kcode_code_runtime?.value ?? "", /Always answer in French\./);
+
+    const checked = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      agentInstructions: "Always answer in French.",
+      replaceGlobalAgentInstructions: true,
+    });
+    NodeAssert.match(
+      checked.kcode_code_agent_instructions?.value ?? "",
+      /^<agent_instructions mode="replace">/,
+    );
+
+    const defaults = buildCodexAdditionalContext({ model: "gpt-5.4" });
+    NodeAssert.equal(defaults.kcode_code_agent_instructions, undefined);
+  });
+
+  it("splits long Agent Instructions so no entry is silently truncated", () => {
+    const lines = Array.from({ length: 400 }, (_, index) => `Instruction line ${index}.`);
+    const context = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      agentInstructions: lines.join("\n"),
+    });
+    const entries = Object.entries(context).filter(([key]) =>
+      key.startsWith("kcode_code_agent_instructions"),
+    );
+    NodeAssert.ok(entries.length > 1, `expected more than one entry, got ${entries.length}`);
+    for (const [key, entry] of entries) {
+      NodeAssert.ok(
+        Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+        `${key} exceeds the cap`,
+      );
+    }
+    const joined = entries.map(([, entry]) => entry.value).join("");
+    for (const line of lines) NodeAssert.ok(joined.includes(line), `lost line: ${line}`);
+  });
 });

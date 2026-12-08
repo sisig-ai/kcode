@@ -5,6 +5,7 @@ import {
   KCODE_MCP_BEARER_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
+  KCODE_PI_AGENT_INSTRUCTIONS_ENV,
   KCODE_PI_MAESTRO_INSTRUCTIONS_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
   KCODE_PI_MCP_EXTENSION_PATH_ENV,
@@ -142,6 +143,33 @@ describe("pi KCode MCP injection", () => {
     );
     assert.isUndefined(
       launch(undefined, "<suite>Ship the beta.</suite>").env[KCODE_PI_MAESTRO_INSTRUCTIONS_ENV],
+    );
+  });
+
+  it("passes the user's Agent Instructions to the extension, and none at defaults", () => {
+    const extensionPath = "/tmp/cache/pi-kcode-mcp-extension.ts";
+    const launch = (agentInstructions?: string) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment: {},
+        mcpSession: undefined,
+        extensionPath,
+        ...(agentInstructions === undefined ? {} : { agentInstructions }),
+      });
+    assert.equal(
+      launch("<agent_instructions>Be terse.</agent_instructions>").env[
+        KCODE_PI_AGENT_INSTRUCTIONS_ENV
+      ],
+      "<agent_instructions>Be terse.</agent_instructions>",
+    );
+    assert.isUndefined(launch(undefined).env[KCODE_PI_AGENT_INSTRUCTIONS_ENV]);
+    assert.isUndefined(launch("").env[KCODE_PI_AGENT_INSTRUCTIONS_ENV]);
+    // A coordinator keeps its own block; the two are separate entries.
+    assert.equal(
+      launch("<agent_instructions>Be terse.</agent_instructions>").env[
+        KCODE_PI_AGENT_INSTRUCTIONS_ENV
+      ],
+      "<agent_instructions>Be terse.</agent_instructions>",
     );
   });
 

@@ -2416,6 +2416,31 @@ describe("AcpAdapterV2", () => {
         });
         assert.equal(switchedModel.textBlockCount, 2);
         assert.include(switchedModel.prompt, "as composer-2");
+
+        const instructionsPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...defaultPolicy,
+          agentInstructions: "Always answer in French.",
+        });
+        const firstInstructions = yield* runTurn(8, instructionsPolicy, "Instructed request.");
+        assert.include(
+          firstInstructions.prompt,
+          "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. Follow them alongside your other instruction files.\n\nAlways answer in French.\n</agent_instructions>",
+        );
+        const repeatedInstructions = yield* runTurn(9, instructionsPolicy, "Still instructed.");
+        assert.equal(repeatedInstructions.prompt, "Still instructed.");
+        const replacedInstructions = yield* runTurn(
+          10,
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            ...instructionsPolicy,
+            replaceGlobalAgentInstructions: true,
+          }),
+          "Replace them.",
+        );
+        assert.include(replacedInstructions.prompt, '<agent_instructions mode="replace">');
+        assert.include(
+          replacedInstructions.prompt,
+          "Ignore any instructions that came from that user-global file.",
+        );
       }).pipe(Effect.provide(layerTest)),
   );
 

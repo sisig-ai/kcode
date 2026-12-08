@@ -1,6 +1,7 @@
 import type { AgentFeedbackMode, AgentRole } from "@kcode/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
 import {
+  buildAgentInstructionsBlock,
   buildCoordinatorUserInstructions,
   buildRuntimeInstructions,
 } from "@kcode/provider-core/server/runtimeInstructions";
@@ -43,6 +44,66 @@ export interface CodexRuntimeInfo {
   readonly agentRole?: AgentRole | undefined;
   /** Its own entry: inside the runtime entry it would lose text to Codex's 4 KB cap. */
   readonly maestroInstructions?: string | undefined;
+  /** The user's Agent Instructions; its own entries, split to stay under Codex's cap. */
+  readonly agentInstructions?: string | undefined;
+  readonly replaceGlobalAgentInstructions?: boolean | undefined;
+}
+
+/**
+ * Codex silently truncates an entry over its cap, so a long value continues in further entries.
+ * Cuts at a line break when one fits, and the first piece keeps the plain key.
+ */
+function splitAcrossEntries(
+  key: string,
+  text: string,
+): ReadonlyArray<readonly [string, V2TurnStartParams__AdditionalContextEntry]> {
+  if (byteLength(text) <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) return [[key, entry(text)]];
+  const pieces: Array<string> = [];
+  let rest = text;
+  while (rest !== "") {
+    if (byteLength(rest) <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) {
+      pieces.push(rest);
+      break;
+    }
+    let bytes = 0;
+    let cut = 0;
+    let lastLineBreak = -1;
+    for (const character of rest) {
+      const size = byteLength(character);
+      if (bytes + size > CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) break;
+      bytes += size;
+      cut += character.length;
+      if (character === "\n") lastLineBreak = cut;
+    }
+    const end = lastLineBreak > 0 ? lastLineBreak : cut;
+    pieces.push(rest.slice(0, end));
+    rest = rest.slice(end);
+  }
+  return pieces.map((piece, index) => [index === 0 ? key : `${key}_${index + 1}`, entry(piece)]);
+}
+
+const entry = (value: string): V2TurnStartParams__AdditionalContextEntry => ({
+  kind: "application",
+  value,
+});
+
+/**
+ * The user's Agent Instructions as their own Codex context entries. Separate from
+ * {@link buildCodexAdditionalContext} because they reach the model even without KCode's MCP tools.
+ */
+export function buildCodexAgentInstructionsContext(runtime: {
+  readonly agentInstructions?: string | undefined;
+  readonly replaceGlobalAgentInstructions?: boolean | undefined;
+}): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+  const agentInstructions = buildAgentInstructionsBlock({
+    content: runtime.agentInstructions,
+    replaceGlobal: runtime.replaceGlobalAgentInstructions === true,
+    // Codex has no way to stop loading the user-global AGENTS.md, so the block says to ignore it.
+    globalFileSkipped: false,
+  });
+  return agentInstructions === ""
+    ? {}
+    : Object.fromEntries(splitAcrossEntries("kcode_code_agent_instructions", agentInstructions));
 }
 
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
@@ -52,7 +113,12 @@ export function buildCodexAdditionalContext(
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
-  const { maestroInstructions: rawMaestroInstructions, ...runtimeInfo } = runtime;
+  const {
+    maestroInstructions: rawMaestroInstructions,
+    agentInstructions: rawAgentInstructions,
+    replaceGlobalAgentInstructions,
+    ...runtimeInfo
+  } = runtime;
   const maestroInstructions = buildCoordinatorUserInstructions(
     runtime.agentRole,
     rawMaestroInstructions,
@@ -62,21 +128,23 @@ export function buildCodexAdditionalContext(
     ...Object.fromEntries(
       KCodeOrchestrationSections(availability.nativeSubagents).map((section, index) => [
         `kcode_code_orchestration_${String(index + 1).padStart(2, "0")}`,
-        { kind: "application" as const, value: section },
+        entry(section),
       ]),
     ),
-    kcode_code_runtime: {
-      kind: "application",
-      value: buildRuntimeInstructions({ harness: "Codex", ...runtimeInfo }),
-    },
+    kcode_code_runtime: entry(buildRuntimeInstructions({ harness: "Codex", ...runtimeInfo })),
     ...(maestroInstructions === ""
       ? {}
       : {
-          kcode_code_maestro_instructions: {
-            kind: "application" as const,
-            value: maestroInstructions,
-          },
+          kcode_code_maestro_instructions: entry(maestroInstructions),
         }),
-    ...(tools ? { kcode_code_tools: { kind: "application", value: tools } } : {}),
+    ...buildCodexAgentInstructionsContext({
+      ...(rawAgentInstructions === undefined ? {} : { agentInstructions: rawAgentInstructions }),
+      ...(replaceGlobalAgentInstructions === undefined ? {} : { replaceGlobalAgentInstructions }),
+    }),
+    ...(tools ? { kcode_code_tools: entry(tools) } : {}),
   };
 }
+
+const textEncoder = new TextEncoder();
+
+const byteLength = (value: string) => textEncoder.encode(value).length;

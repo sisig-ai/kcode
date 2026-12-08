@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  buildAgentInstructionsBlock,
   buildMaestroUserInstructions,
   buildRuntimeInstructions,
   buildSuiteBlock,
@@ -218,5 +219,117 @@ describe("buildRuntimeInstructions", () => {
     assert.isAtMost(new TextEncoder().encode(long).length, 3_600);
     assert.include(long, "é");
     assert.isTrue(long.endsWith("…\n</user_maestro_instructions>"));
+  });
+
+  it("appends the user's Agent Instructions last, after the persona and standing text", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/work/app",
+    } as const;
+    for (const agentRole of ["maestro", "suite", undefined] as const) {
+      const text = buildRuntimeInstructions({
+        harness: "Claude Code",
+        runtimePolicy: {
+          ...base,
+          ...(agentRole === undefined ? {} : { agentRole }),
+          agentInstructions: "Always answer in French.",
+        },
+      });
+      const block = text.indexOf("<agent_instructions>");
+      assert.isAtLeast(block, 0);
+      assert.isBelow(text.indexOf("<runtime_info>"), block);
+      if (agentRole === "maestro") assert.isBelow(text.indexOf("<maestro>"), block);
+      if (agentRole === "suite") assert.isBelow(text.indexOf("<suite_agent>"), block);
+      assert.isTrue(text.endsWith("</agent_instructions>"));
+    }
+  });
+
+  it("changes nothing at the Agent Instructions defaults", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/work/app",
+    } as const;
+    assert.equal(
+      buildRuntimeInstructions({
+        harness: "Codex",
+        runtimePolicy: { ...base, agentInstructions: "   \n " },
+      }),
+      buildRuntimeInstructions({ harness: "Codex", runtimePolicy: base }),
+    );
+  });
+});
+
+describe("buildAgentInstructionsBlock", () => {
+  it("adds nothing when there is no content and no replacement", () => {
+    assert.equal(
+      buildAgentInstructionsBlock({ content: "", replaceGlobal: false, globalFileSkipped: false }),
+      "",
+    );
+    assert.equal(
+      buildAgentInstructionsBlock({
+        content: "  \n ",
+        replaceGlobal: false,
+        globalFileSkipped: false,
+      }),
+      "",
+    );
+  });
+
+  it("asks the model to follow the content alongside its other instruction files", () => {
+    assert.equal(
+      buildAgentInstructionsBlock({
+        content: "Always answer in French.",
+        replaceGlobal: false,
+        globalFileSkipped: false,
+      }),
+      "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. Follow them alongside your other instruction files.\n\nAlways answer in French.\n</agent_instructions>",
+    );
+  });
+
+  it("says the content replaces the global file when the harness already skipped it", () => {
+    assert.equal(
+      buildAgentInstructionsBlock({
+        content: "Always answer in French.",
+        replaceGlobal: true,
+        globalFileSkipped: true,
+      }),
+      "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. They replace the user's global instruction file.\n\nAlways answer in French.\n</agent_instructions>",
+    );
+    assert.equal(
+      buildAgentInstructionsBlock({
+        content: "",
+        replaceGlobal: true,
+        globalFileSkipped: true,
+      }),
+      "",
+    );
+  });
+
+  it("tells a harness that still loads the global file to ignore it", () => {
+    const head =
+      '<agent_instructions mode="replace">\nThe user chose to replace their user-global instruction file';
+    const withContent = buildAgentInstructionsBlock({
+      content: "Always answer in French.",
+      replaceGlobal: true,
+      globalFileSkipped: false,
+    });
+    assert.isTrue(withContent.startsWith(head));
+    assert.include(withContent, "~/.codex/AGENTS.md");
+    assert.include(
+      withContent,
+      "\n\nFollow these instructions instead:\n\nAlways answer in French.\n",
+    );
+    assert.isTrue(withContent.endsWith("</agent_instructions>"));
+
+    const withoutContent = buildAgentInstructionsBlock({
+      content: "",
+      replaceGlobal: true,
+      globalFileSkipped: false,
+    });
+    assert.isTrue(withoutContent.startsWith(head));
+    assert.notInclude(withoutContent, "\n\nFollow these instructions instead:");
+    assert.isTrue(withoutContent.endsWith("</agent_instructions>"));
   });
 });

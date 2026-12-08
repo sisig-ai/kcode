@@ -10,6 +10,7 @@ import {
   KCODE_MCP_BEARER_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
+  KCODE_PI_AGENT_INSTRUCTIONS_ENV,
   KCODE_PI_MAESTRO_INSTRUCTIONS_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
   KCODE_PI_MCP_EXTENSION_PATH_ENV,
@@ -268,6 +269,8 @@ export function buildPiRpcLaunch(input: {
   readonly agentRole?: AgentRole | undefined;
   /** The coordinator's standing text, already wrapped by the adapter. */
   readonly maestroInstructions?: string | undefined;
+  /** The user's Agent Instructions, already wrapped by the adapter. */
+  readonly agentInstructions?: string | undefined;
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -308,6 +311,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[KCODE_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[KCODE_PI_AGENT_ROLE_ENV];
   delete environment[KCODE_PI_MAESTRO_INSTRUCTIONS_ENV];
+  delete environment[KCODE_PI_AGENT_INSTRUCTIONS_ENV];
 
   return {
     args,
@@ -324,6 +328,11 @@ export function buildPiRpcLaunch(input: {
       input.maestroInstructions !== undefined &&
       input.maestroInstructions.length > 0
         ? { [KCODE_PI_MAESTRO_INSTRUCTIONS_ENV]: input.maestroInstructions }
+        : {}),
+      ...(hasKCodeExtension &&
+      input.agentInstructions !== undefined &&
+      input.agentInstructions.length > 0
+        ? { [KCODE_PI_AGENT_INSTRUCTIONS_ENV]: input.agentInstructions }
         : {}),
       ...(hasKCodeExtension && input.runtimeMode !== undefined
         ? {

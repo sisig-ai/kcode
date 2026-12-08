@@ -64,6 +64,7 @@ export async function loadMcpBridge(
     readonly runtimeMode?: string;
     readonly agentRole?: string;
     readonly maestroInstructions?: string;
+    readonly agentInstructions?: string;
     readonly inputSchema?: Record<string, unknown>;
   } = {},
 ) {
@@ -111,6 +112,7 @@ export async function loadMcpBridge(
         KCODE_PI_RUNTIME_MODE: options.runtimeMode,
         KCODE_PI_AGENT_ROLE: options.agentRole,
         KCODE_PI_MAESTRO_INSTRUCTIONS: options.maestroInstructions,
+        KCODE_PI_AGENT_INSTRUCTIONS: options.agentInstructions,
       },
     },
     AbortSignal,

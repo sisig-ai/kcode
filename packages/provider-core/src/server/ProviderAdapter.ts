@@ -82,6 +82,10 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    * or a Suite agent's own `<suite>` block. Either role owns one `maestroInstructions` entry.
    */
   maestroInstructions: Schema.optional(Schema.String),
+  /** The user's Agent Instructions from Settings, sent only when they wrote some. */
+  agentInstructions: Schema.optional(Schema.String),
+  /** The user asked for these to replace their user-global instruction file. */
+  replaceGlobalAgentInstructions: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

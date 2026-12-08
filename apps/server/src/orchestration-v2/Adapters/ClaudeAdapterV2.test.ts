@@ -355,6 +355,57 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
   });
 
+  it("adds the user's Agent Instructions and drops the user-global file when they replace it", () => {
+    const base = {
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-agent-instructions",
+      resume: false,
+      cwd: "/workspace",
+      settings: AUTO_COMPACT_CLAUDE_SETTINGS,
+    } as const;
+    const append = (options: ReturnType<typeof ClaudeAdapterV2.makeClaudeQueryOptions>) =>
+      (options.systemPrompt as { readonly append?: string }).append ?? "";
+
+    // Empty and unchecked changes nothing, and the SDK's default still loads every source.
+    const defaults = ClaudeAdapterV2.makeClaudeQueryOptions(base);
+    assert.isUndefined(defaults.settingSources);
+    assert.notInclude(append(defaults), "<agent_instructions>");
+
+    // Unchecked: alongside the other instruction files, global file untouched.
+    const alongside = ClaudeAdapterV2.makeClaudeQueryOptions({
+      ...base,
+      agentInstructions: "Always answer in French.",
+    });
+    assert.isUndefined(alongside.settingSources);
+    assert.include(
+      append(alongside),
+      "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. Follow them alongside your other instruction files.\n\nAlways answer in French.\n</agent_instructions>",
+    );
+
+    // Checked: Claude Code skips ~/.claude/CLAUDE.md, and the block says so plainly.
+    const replacing = ClaudeAdapterV2.makeClaudeQueryOptions({
+      ...base,
+      agentInstructions: "Always answer in French.",
+      replaceGlobalAgentInstructions: true,
+    });
+    assert.deepEqual(replacing.settingSources, ["project", "local"]);
+    assert.include(
+      append(replacing),
+      "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. They replace the user's global instruction file.\n\nAlways answer in French.\n</agent_instructions>",
+    );
+    assert.notInclude(append(replacing), 'mode="replace"');
+    // The block is last, so it never clobbers the persona or orchestration text.
+    assert.isTrue(append(replacing).trimEnd().endsWith("</agent_instructions>"));
+
+    // Checked with no content: nothing to add, but the global file still goes.
+    const replacingNothing = ClaudeAdapterV2.makeClaudeQueryOptions({
+      ...base,
+      replaceGlobalAgentInstructions: true,
+    });
+    assert.deepEqual(replacingNothing.settingSources, ["project", "local"]);
+    assert.equal(append(replacingNothing), append(defaults));
+  });
+
   it("makes a resumed Claude session wait for its MCP servers before the first request", () => {
     const appThread = {
       lineage: {

@@ -13,6 +13,7 @@ export const KCODE_MCP_BEARER_ENV = "KCODE_MCP_BEARER_TOKEN";
 export const KCODE_PI_RUNTIME_MODE_ENV = "KCODE_PI_RUNTIME_MODE";
 export const KCODE_PI_AGENT_ROLE_ENV = "KCODE_PI_AGENT_ROLE";
 export const KCODE_PI_MAESTRO_INSTRUCTIONS_ENV = "KCODE_PI_MAESTRO_INSTRUCTIONS";
+export const KCODE_PI_AGENT_INSTRUCTIONS_ENV = "KCODE_PI_AGENT_INSTRUCTIONS";
 export const KCODE_PI_MCP_EXTENSION_PATH_ENV = "KCODE_PI_MCP_EXTENSION_PATH";
 export const PI_KCODE_SERVICE_TIER_COMMAND = "kcode-service-tier";
 
@@ -33,6 +34,7 @@ const TOKEN_ENV = ${JSON.stringify(KCODE_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(KCODE_PI_RUNTIME_MODE_ENV)};
 const AGENT_ROLE_ENV = ${JSON.stringify(KCODE_PI_AGENT_ROLE_ENV)};
 const MAESTRO_INSTRUCTIONS_ENV = ${JSON.stringify(KCODE_PI_MAESTRO_INSTRUCTIONS_ENV)};
+const AGENT_INSTRUCTIONS_ENV = ${JSON.stringify(KCODE_PI_AGENT_INSTRUCTIONS_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(KCODE_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(KCODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
@@ -682,13 +684,15 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
     const standingInstructions = env(MAESTRO_INSTRUCTIONS_ENV);
+    const agentInstructions = env(AGENT_INSTRUCTIONS_ENV);
     const instructions =
       ORCHESTRATION_INSTRUCTIONS + "\\n\\n" +
       (isMaestro()
         ? MAESTRO_PERSONA + (standingInstructions ? "\\n\\n" + standingInstructions : "")
         : agentRole() === "suite"
           ? SUITE_PERSONA + (standingInstructions ? "\\n\\n" + standingInstructions : "")
-          : PULL_REQUEST_LINKING_INSTRUCTIONS);
+          : PULL_REQUEST_LINKING_INSTRUCTIONS) +
+      (agentInstructions ? "\\n\\n" + agentInstructions : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
