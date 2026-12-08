@@ -83,6 +83,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
+import * as ControlPlaneMove from "./controlPlane/ControlPlaneMove.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -901,6 +902,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "/tmp/kcode-maestro-test" }),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
   Layer.mock(SuiteService.SuiteService)({}),
+  Layer.mock(ControlPlaneMove.ControlPlaneMove)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),

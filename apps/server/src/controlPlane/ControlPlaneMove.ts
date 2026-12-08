@@ -1,0 +1,1090 @@
+/**
+ * The target side of a Suite move: the machine taking the Suite drives the source's steps over its
+ * link, imports the snapshot, and reports where the move is. The transfer row is the durable
+ * intent, so a restart resumes a commit and ends anything earlier, and the force unlock is the
+ * human way out when two machines disagree about who owns the Suite.
+ */
+import {
+  type ControlPlaneBlocker,
+  type ControlPlaneLease,
+  type ControlPlaneMoveDescribe,
+  type ControlPlaneMoveToolResult,
+  type ControlPlanePeer,
+  type ControlPlanePeers,
+  type ControlPlanePreflight,
+  type ControlPlanePreflightInput,
+  type ControlPlaneResolveWaitInput,
+  type ControlPlaneScope,
+  type ControlPlaneScopeId,
+  type ControlPlaneSnapshot,
+  type ControlPlaneTransfer,
+  type ControlPlaneTransferStatus,
+  type ControlPlaneTransplantInput,
+  type ControlPlaneTransplantResult,
+  ControlPlaneError,
+  ControlPlaneMoveToolResult as ControlPlaneMoveToolResultSchema,
+  type EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
+  KCODE_CONTROL_PLANE_MOVE_TOOL,
+  type OrchestrationV2ThreadHandoff,
+  SuiteId,
+  ThreadId,
+  suiteIdOfScope,
+  suiteScopeId,
+} from "@kcode/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as ControlPlane from "./ControlPlane.ts";
+import * as ControlPlaneChat from "./ControlPlaneChat.ts";
+import * as ControlPlaneSource from "./ControlPlaneSource.ts";
+import { SuiteSnapshotPayload } from "./SuiteSnapshot.ts";
+import * as SuiteSnapshot from "./SuiteSnapshot.ts";
+
+/** How long one call to a linked machine may take before the move treats it as unreachable. */
+const PEER_TIMEOUT = Duration.seconds(10);
+
+/** How long one `seal` step waits inside the source for the Suite's chat to go quiet. */
+const SEAL_WAIT_MS = 20_000;
+
+const COMMIT_ATTEMPTS = 3;
+const COMMIT_RETRY_DELAY = Duration.seconds(2);
+
+/** A finished transfer older than this is history, not a move a client should still see. */
+const RECENT_TRANSFER = Duration.minutes(10);
+
+const FINISHED_STATUSES = ["done", "failed", "aborted"] as const;
+
+const FORCE_UNLOCKED = "Force unlocked";
+const RESTARTED = "Interrupted by a restart";
+
+/** A move is driven by a person's client here, so it carries no narrower agent modes. */
+const MOVE_LIMITS: PeerMcpClient.PeerCallLimits = {
+  runtimeMode: "full-access",
+  interactionMode: "default",
+};
+
+/** One step of a move, as it travels to the source over the move tool. */
+type MoveStep =
+  | { readonly action: "describe" }
+  | {
+      readonly action: "prepare";
+      readonly scopeId: ControlPlaneScopeId;
+      readonly transferId: string;
+      readonly expectEpoch: number;
+    }
+  | {
+      readonly action: "seal";
+      readonly scopeId: ControlPlaneScopeId;
+      readonly transferId: string;
+      readonly waitMs: number;
+    }
+  | {
+      readonly action: "export" | "abort" | "move_now";
+      readonly scopeId: ControlPlaneScopeId;
+      readonly transferId: string;
+    }
+  | {
+      readonly action: "commit";
+      readonly scopeId: ControlPlaneScopeId;
+      readonly transferId: string;
+      readonly newEpoch: number;
+    }
+  | {
+      readonly action: "announce";
+      readonly scopeId: ControlPlaneScopeId;
+      readonly epoch: number;
+      readonly ownerEnvironmentId: EnvironmentId;
+      readonly state: "active";
+    };
+
+/** What this machine can do with a link before any move step is called over it. */
+type LinkState =
+  | { readonly type: "no_link" }
+  | { readonly type: "limited_link" }
+  | { readonly type: "unreachable"; readonly message: string }
+  | {
+      readonly type: "resolved";
+      readonly capabilities: ExecutionEnvironmentCapabilities;
+    };
+
+/** What one driver run decided about the source's commit. */
+type CommitOutcome =
+  | { readonly type: "committed" }
+  | { readonly type: "refused"; readonly message: string }
+  | { readonly type: "unknown" };
+
+export class ControlPlaneMove extends Context.Service<
+  ControlPlaneMove,
+  {
+    /** Every local Suite with its lease, epochs and the move this machine is driving. */
+    readonly snapshot: Effect.Effect<ControlPlaneSnapshot>;
+    /** The snapshot now, then again on every lease or transfer change. */
+    readonly snapshots: Stream.Stream<ControlPlaneSnapshot>;
+    /** Every linked machine, what it can do, and the Suites it owns. */
+    readonly describePeers: Effect.Effect<ControlPlanePeers>;
+    /** Why a move of a Suite onto this machine would fail, named so a client can offer the fix. */
+    readonly preflight: (
+      input: ControlPlanePreflightInput,
+    ) => Effect.Effect<ControlPlanePreflight, ControlPlaneError>;
+    /** Starts taking the Suite here and answers the transfer's id; the move runs to completion. */
+    readonly transplantHere: (
+      input: ControlPlaneTransplantInput,
+    ) => Effect.Effect<ControlPlaneTransplantResult, ControlPlaneError>;
+    /** A person answers a waiting move: keep the Suite where it is, or stop the turn holding it. */
+    readonly resolveWait: (
+      input: ControlPlaneResolveWaitInput,
+    ) => Effect.Effect<void, ControlPlaneError>;
+    /** The human-only escape hatch: keep the Suite here at an epoch above every claim. */
+    readonly forceUnlock: (input: {
+      readonly scopeId: ControlPlaneScopeId;
+    }) => Effect.Effect<ControlPlaneLease, ControlPlaneError>;
+  }
+>()("kcode/controlPlane/ControlPlaneMove") {}
+
+const moveError = (
+  reason: ControlPlaneError["reason"],
+  message: string,
+  scopeId?: ControlPlaneScopeId,
+) => new ControlPlaneError({ reason, message, ...(scopeId === undefined ? {} : { scopeId }) });
+
+interface SuiteRow {
+  readonly suiteId: string;
+  readonly title: string;
+  readonly color: string;
+  readonly icon: string | null;
+}
+
+interface TransferRow {
+  readonly transferId: string;
+  readonly scopeId: string;
+  readonly sourceEnvironmentId: string;
+  readonly expectedEpoch: number;
+  readonly status: ControlPlaneTransferStatus;
+  readonly error: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+const TRANSFER_COLUMNS = `
+  transfer_id AS "transferId", scope_id AS "scopeId",
+  source_environment_id AS "sourceEnvironmentId", expected_epoch AS "expectedEpoch",
+  status, error, created_at AS "createdAt", updated_at AS "updatedAt"
+`;
+
+const toTransfer = (row: TransferRow): ControlPlaneTransfer => ({
+  transferId: row.transferId,
+  scopeId: row.scopeId as ControlPlaneScopeId,
+  sourceEnvironmentId: row.sourceEnvironmentId as EnvironmentId,
+  status: row.status,
+  error: row.error,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+});
+
+const scopeOf = (row: TransferRow) => row.scopeId as ControlPlaneScopeId;
+const sourceOf = (row: TransferRow) => row.sourceEnvironmentId as EnvironmentId;
+
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeSnapshot = Schema.decodeUnknownEffect(SuiteSnapshotPayload);
+const isControlPlaneError = Schema.is(ControlPlaneError);
+
+const without = <K, V>(map: ReadonlyMap<K, V>, key: K): Map<K, V> => {
+  const next = new Map(map);
+  next.delete(key);
+  return next;
+};
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const controlPlane = yield* ControlPlane.ControlPlane;
+  const chat = yield* ControlPlaneChat.ControlPlaneChat;
+  const suites = yield* SuiteSnapshot.SuiteSnapshot;
+  const source = yield* ControlPlaneSource.ControlPlaneSource;
+  const links = yield* PeerLinks.PeerLinks;
+  const peers = yield* PeerMcpClient.PeerMcpClient;
+  const random = yield* SecureRandom.SecureRandom;
+  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const here = yield* environment.getEnvironmentId;
+  // Subscribers re-read the snapshot, so only the newest dirty signal matters.
+  const transferChanges = yield* PubSub.sliding<void>(1);
+  // Drivers outlive the client that asked, so they belong to the layer's scope, not a request's.
+  const runtimeScope = yield* Effect.scope;
+  const drivers = yield* Ref.make(new Map<string, Fiber.Fiber<void, never>>());
+
+  const notifyTransfer = PubSub.publish(transferChanges, undefined).pipe(Effect.asVoid);
+  const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  // A local store failure is this machine's own problem, so it kills the fiber rather than
+  // arriving as a move reason a caller would retry.
+  const store = <A>(effect: Effect.Effect<A, SqlError.SqlError>): Effect.Effect<A, never> =>
+    Effect.orDie(effect);
+
+  const recentTransfer = (scopeId: ControlPlaneScopeId, recentSince: string) =>
+    store(sql<TransferRow>`
+      SELECT ${sql.literal(TRANSFER_COLUMNS)}
+      FROM control_plane_transfers
+      WHERE scope_id = ${scopeId}
+        AND (status NOT IN ${sql.in(FINISHED_STATUSES)} OR updated_at >= ${recentSince})
+      ORDER BY updated_at DESC, rowid DESC
+      LIMIT 1
+    `);
+
+  const unfinishedTransfer = (scopeId: ControlPlaneScopeId) =>
+    store(sql<TransferRow>`
+      SELECT ${sql.literal(TRANSFER_COLUMNS)}
+      FROM control_plane_transfers
+      WHERE scope_id = ${scopeId}
+        AND status NOT IN ${sql.in(FINISHED_STATUSES)}
+      ORDER BY updated_at DESC, rowid DESC
+      LIMIT 1
+    `);
+
+  const transferring = store(sql<TransferRow>`
+    SELECT ${sql.literal(TRANSFER_COLUMNS)}
+    FROM control_plane_transfers
+    WHERE status NOT IN ${sql.in(FINISHED_STATUSES)}
+    ORDER BY updated_at
+  `);
+
+  const setTransferStatus = Effect.fn("ControlPlaneMove.setTransferStatus")(function* (
+    transferId: string,
+    status: ControlPlaneTransferStatus,
+    error?: string,
+  ) {
+    const now = yield* nowIso;
+    yield* store(sql`
+      UPDATE control_plane_transfers
+      SET status = ${status}, error = ${error ?? null}, updated_at = ${now}
+      WHERE transfer_id = ${transferId}
+    `);
+    yield* notifyTransfer;
+  });
+
+  const snapshot = Effect.fn("ControlPlaneMove.snapshot")(function* () {
+    const recentSince = DateTime.formatIso(
+      DateTime.subtractDuration(yield* DateTime.now, RECENT_TRANSFER),
+    );
+    const rows = yield* store(sql<SuiteRow>`
+      SELECT suite_id AS "suiteId", title, color, icon
+      FROM suites
+      ORDER BY created_at DESC, rowid DESC
+    `);
+    const scopes: Array<ControlPlaneScope> = [];
+    const listed = new Set<string>();
+    const addScope = Effect.fnUntraced(function* (
+      scopeId: ControlPlaneScopeId,
+      suite: SuiteRow | undefined,
+    ) {
+      // A local Suite always has a lease: one it has not adopted yet is this machine's, active.
+      if (suite !== undefined) yield* controlPlane.ensureLease(scopeId);
+      const transfer = (yield* recentTransfer(scopeId, recentSince))[0];
+      // A scope with no Suite row is only the move in flight; once that ends, so does the entry.
+      if (suite === undefined && transfer === undefined) return;
+      const lease = yield* controlPlane.get(scopeId);
+      if (Option.isNone(lease)) return;
+      listed.add(scopeId);
+      scopes.push({
+        scopeId,
+        suiteId: suite?.suiteId ?? suiteIdOfScope(scopeId),
+        // A Suite on its way here has no row yet, so its name arrives with it.
+        title: suite?.title ?? "",
+        ...(suite === undefined ? {} : { color: suite.color, icon: suite.icon }),
+        lease: lease.value,
+        epochs: yield* controlPlane.epochs(scopeId),
+        incomingTransfer: transfer === undefined ? null : toTransfer(transfer),
+      });
+    });
+    for (const row of rows) {
+      yield* addScope(suiteScopeId(row.suiteId), row);
+    }
+    // A move in flight is a scope here before its rows are: the client has to see it to answer.
+    for (const lease of yield* controlPlane.list) {
+      if (listed.has(lease.scopeId) || suiteIdOfScope(lease.scopeId) === null) continue;
+      yield* addScope(lease.scopeId, undefined);
+    }
+    return { environmentId: here, scopes };
+  })();
+
+  const snapshots: Stream.Stream<ControlPlaneSnapshot> = Stream.unwrap(
+    Effect.gen(function* () {
+      // Subscribed before the first read, so a move that ends now is not read as still running.
+      const transfers = yield* PubSub.subscribe(transferChanges);
+      const initial = yield* snapshot;
+      const changed = Stream.merge(Stream.fromSubscription(transfers), controlPlane.changes).pipe(
+        Stream.mapEffect(() => snapshot),
+      );
+      return Stream.concat(Stream.succeed(initial), changed);
+    }),
+  );
+
+  /** One step over the link, with the source's own refusal turned into this machine's failure. */
+  const step = (
+    environmentId: EnvironmentId,
+    args: MoveStep,
+  ): Effect.Effect<ControlPlaneMoveToolResult, ControlPlaneError> => {
+    const scopeId = "scopeId" in args ? args.scopeId : undefined;
+    return peers
+      .call({
+        environmentId,
+        tool: KCODE_CONTROL_PLANE_MOVE_TOOL,
+        arguments: { ...args, callerEnvironmentId: here },
+        limits: MOVE_LIMITS,
+        success: ControlPlaneMoveToolResultSchema,
+      })
+      .pipe(
+        Effect.timeoutOption(PEER_TIMEOUT),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                moveError(
+                  "peer_unavailable",
+                  `${environmentId} did not answer, so the move stopped.`,
+                  scopeId,
+                ),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+        Effect.catchTags({
+          OrchestratorMcpFailure: (cause) =>
+            Effect.fail(moveError("peer_unavailable", cause.message, scopeId)),
+        }),
+        Effect.filterOrFail(
+          (result: ControlPlaneMoveToolResult) => result.error === undefined,
+          (result: ControlPlaneMoveToolResult) =>
+            moveError(
+              result.error?.reason ?? "peer_unavailable",
+              result.error?.message ?? "The move stopped there.",
+              scopeId,
+            ),
+        ),
+      );
+  };
+
+  const labelOf = (environmentId: EnvironmentId) =>
+    links.get(environmentId).pipe(
+      Effect.map(
+        Option.match({
+          onNone: () => String(environmentId),
+          onSome: (link) => (link.label === "" ? String(environmentId) : link.label),
+        }),
+      ),
+      Effect.orElseSucceed(() => String(environmentId)),
+    );
+
+  /** Whether this machine may drive a move over the link, and what the peer says it can do. */
+  const linkStateOf = (environmentId: EnvironmentId): Effect.Effect<LinkState> =>
+    links.get(environmentId).pipe(
+      Effect.flatMap((link) => {
+        if (Option.isNone(link)) return Effect.succeed<LinkState>({ type: "no_link" });
+        if (link.value.access !== "full-access") {
+          return Effect.succeed<LinkState>({ type: "limited_link" });
+        }
+        return links.resolve(environmentId).pipe(
+          Effect.timeoutOption(PEER_TIMEOUT),
+          Effect.map(
+            Option.match({
+              onNone: (): LinkState => ({
+                type: "unreachable",
+                message: `${environmentId} did not answer in time.`,
+              }),
+              onSome: (resolved): LinkState => ({
+                type: "resolved",
+                capabilities: resolved.capabilities,
+              }),
+            }),
+          ),
+          Effect.catch((cause) =>
+            Effect.succeed<LinkState>({ type: "unreachable", message: cause.message }),
+          ),
+        );
+      }),
+      Effect.catch((cause) =>
+        Effect.succeed<LinkState>({ type: "unreachable", message: cause.message }),
+      ),
+    );
+
+  const describeOf = (environmentId: EnvironmentId) =>
+    step(environmentId, { action: "describe" }).pipe(
+      Effect.map((result) => result.describe ?? null),
+    );
+
+  const describePeers: ControlPlaneMove["Service"]["describePeers"] = Effect.fn(
+    "ControlPlaneMove.describePeers",
+  )(function* () {
+    const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
+    const listed = yield* Effect.forEach(
+      names,
+      (name): Effect.Effect<ControlPlanePeer> =>
+        Effect.gen(function* () {
+          const peer: ControlPlanePeer = {
+            environmentId: name.environmentId,
+            label: name.label,
+            reachable: false,
+            serverVersion: null,
+            controlPlane: false,
+            // A link that is not full access is not offered at all, so this stays false with it.
+            linkHereFullAccess: false,
+            linkBackFullAccess: null,
+            scopes: [],
+            error: null,
+          };
+          const state = yield* linkStateOf(name.environmentId);
+          if (state.type === "no_link") return peer;
+          if (state.type === "limited_link") return peer;
+          if (state.type === "unreachable") {
+            return { ...peer, error: state.message };
+          }
+          const reachable = { ...peer, reachable: true, linkHereFullAccess: true };
+          if (state.capabilities.controlPlane !== true) return reachable;
+          const described = yield* Effect.result(describeOf(name.environmentId));
+          if (described._tag === "Failure" || described.success === null) {
+            return {
+              ...reachable,
+              controlPlane: true,
+              error:
+                described._tag === "Failure"
+                  ? described.failure.message
+                  : `${name.environmentId} did not say which Suites it owns.`,
+            };
+          }
+          return {
+            ...reachable,
+            controlPlane: true,
+            serverVersion: described.success.serverVersion,
+            scopes: described.success.scopes,
+            linkBackFullAccess: described.success.fullAccessLinkTo.includes(here),
+          };
+        }),
+      { concurrency: "unbounded" },
+    );
+    return { peers: listed };
+  })();
+
+  const memberEnvironmentIds = (suiteId: string) =>
+    store(sql<{ readonly environmentId: string }>`
+      SELECT DISTINCT environment_id AS "environmentId"
+      FROM suite_threads
+      WHERE suite_id = ${suiteId}
+    `);
+
+  const preflight: ControlPlaneMove["Service"]["preflight"] = Effect.fn(
+    "ControlPlaneMove.preflight",
+  )(function* (input) {
+    const { scopeId, sourceEnvironmentId } = input;
+    const blockers: Array<ControlPlaneBlocker> = [];
+    const warnings: Array<string> = [];
+    const block = (
+      code: ControlPlaneBlocker["code"],
+      message: string,
+      environmentId?: EnvironmentId,
+    ) =>
+      blockers.push({
+        code,
+        message,
+        ...(environmentId === undefined ? {} : { environmentId }),
+      });
+
+    const lease = yield* controlPlane.get(scopeId);
+    if (
+      Option.isSome(lease) &&
+      lease.value.state === "active" &&
+      lease.value.ownerEnvironmentId === here
+    ) {
+      block("already_owner", "This machine already owns that Suite.");
+    }
+    if ((yield* unfinishedTransfer(scopeId))[0] !== undefined) {
+      block("move_in_progress", "This machine is already taking that Suite.");
+    }
+
+    let described: ControlPlaneMoveDescribe | null = null;
+    const state = yield* linkStateOf(sourceEnvironmentId);
+    if (state.type === "no_link") {
+      block(
+        "no_link",
+        `Link ${sourceEnvironmentId} here with full access before moving its Suite.`,
+        sourceEnvironmentId,
+      );
+    } else if (state.type === "limited_link") {
+      block(
+        "link_not_full_access",
+        `The link to ${sourceEnvironmentId} is not full access, so its Suite cannot move here.`,
+        sourceEnvironmentId,
+      );
+    } else if (state.type === "unreachable") {
+      block("peer_unreachable", state.message, sourceEnvironmentId);
+    } else if (state.capabilities.controlPlane !== true) {
+      block(
+        "peer_old_build",
+        `${sourceEnvironmentId} runs a build that cannot move Suites. Update it first.`,
+        sourceEnvironmentId,
+      );
+    } else {
+      const result = yield* Effect.result(describeOf(sourceEnvironmentId));
+      if (result._tag === "Failure" || result.success === null) {
+        block(
+          "peer_unreachable",
+          result._tag === "Failure"
+            ? result.failure.message
+            : `${sourceEnvironmentId} did not say which Suites it owns.`,
+          sourceEnvironmentId,
+        );
+      } else if (!result.success.fullAccessLinkTo.includes(here)) {
+        block(
+          "no_link_back",
+          `${sourceEnvironmentId} has no full-access link back here, so it could not reach this machine after the move.`,
+          sourceEnvironmentId,
+        );
+      } else {
+        described = result.success;
+        const remote = described.scopes.find((scope) => scope.scopeId === scopeId);
+        if (remote === undefined) {
+          block("not_found", `${sourceEnvironmentId} has no such Suite.`, sourceEnvironmentId);
+        } else if (remote.lease.state === "draining" || remote.lease.state === "sealed") {
+          block(
+            "move_in_progress",
+            `${sourceEnvironmentId} is already moving that Suite.`,
+            sourceEnvironmentId,
+          );
+        }
+      }
+    }
+
+    const suiteId = suiteIdOfScope(scopeId);
+    const members = suiteId === null ? [] : yield* memberEnvironmentIds(suiteId);
+    if (members.length === 0) {
+      warnings.push(
+        "This machine has no copy of the Suite, so the machines its threads run on were not checked.",
+      );
+    }
+    for (const member of members.map((row) => row.environmentId as EnvironmentId)) {
+      if (member === here || member === sourceEnvironmentId) continue;
+      const memberState = yield* linkStateOf(member);
+      if (memberState.type !== "resolved") {
+        block(
+          "member_no_link",
+          `A thread in this Suite runs on ${member}, which this machine cannot reach over a full-access link.`,
+          member,
+        );
+      } else if (memberState.capabilities.controlPlane !== true) {
+        block(
+          "member_old_build",
+          `${member}, where a thread in this Suite runs, cannot follow a Suite move. Update it first.`,
+          member,
+        );
+      }
+    }
+
+    const remote =
+      described === null ? undefined : described.scopes.find((scope) => scope.scopeId === scopeId);
+    return {
+      scopeId,
+      sourceEnvironmentId,
+      ok: blockers.length === 0,
+      blockers,
+      warnings,
+      // Only the source knows before the move starts, and it says so only while it drains.
+      runningTurn: remote?.lease.state === "draining",
+    };
+  });
+
+  const stopDriver = (scopeId: ControlPlaneScopeId) =>
+    Ref.modify(drivers, (current) => {
+      const fiber = current.get(scopeId);
+      if (fiber === undefined) return [undefined, current] as const;
+      return [fiber, without(current, scopeId)] as const;
+    }).pipe(
+      Effect.flatMap((fiber) => (fiber === undefined ? Effect.void : Fiber.interrupt(fiber))),
+      Effect.asVoid,
+    );
+
+  const setChatHandoffQuietly = (
+    threadId: ThreadId,
+    next: OrchestrationV2ThreadHandoff | null,
+    stepName: string,
+    key: string,
+  ) => chat.setChatHandoff(threadId, next, stepName, key).pipe(Effect.ignoreCause({ log: true }));
+
+  /**
+   * Drops the provider sessions this machine had for the chat: they name processes and files here,
+   * so the chat's next turn must open a session of its own where the Suite now lives.
+   */
+  const forgetProviderSessions = Effect.fn("ControlPlaneMove.forgetProviderSessions")(
+    function* (threadId: ThreadId) {
+      yield* sql`DELETE FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM orchestration_v2_projection_provider_session_bindings WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${threadId}`;
+      const rows = yield* sql<{ readonly payloadJson: string }>`
+        SELECT payload_json AS "payloadJson"
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+      `;
+      const stored = rows[0]?.payloadJson;
+      if (stored === undefined) return;
+      const decoded = yield* decodeJson(stored);
+      if (decoded === null || typeof decoded !== "object" || Array.isArray(decoded)) return;
+      const payloadJson = yield* encodeJson({
+        ...(decoded as Record<string, unknown>),
+        activeProviderThreadId: null,
+      });
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET active_provider_thread_id = NULL, payload_json = ${payloadJson}
+        WHERE thread_id = ${threadId}
+      `;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.mapError(() =>
+          moveError("import_failed", "This machine could not clear its own chat sessions."),
+        ),
+      ),
+  );
+
+  /** Ends a move the target could not finish, so the source keeps the Suite. */
+  const abortMove = Effect.fnUntraced(function* (transfer: TransferRow, message: string) {
+    const aborted = yield* Effect.result(
+      step(sourceOf(transfer), {
+        action: "abort",
+        scopeId: scopeOf(transfer),
+        transferId: transfer.transferId,
+      }),
+    );
+    if (aborted._tag === "Failure") {
+      yield* Effect.logWarning("control-plane.move-abort-unreached", {
+        scopeId: transfer.scopeId,
+        transferId: transfer.transferId,
+        message: aborted.failure.message,
+      });
+    }
+    yield* setTransferStatus(transfer.transferId, "failed", message);
+  });
+
+  const sealUntilFrozen = Effect.fnUntraced(function* (transfer: TransferRow) {
+    // Each call waits inside the source, so this loop adds no wait of its own.
+    const loop = Effect.fnUntraced(function* (): Effect.fn.Return<
+      "sealed" | "aborted",
+      ControlPlaneError
+    > {
+      const sealed = yield* step(sourceOf(transfer), {
+        action: "seal",
+        scopeId: scopeOf(transfer),
+        transferId: transfer.transferId,
+        waitMs: SEAL_WAIT_MS,
+      });
+      if (sealed.aborted === true) return "aborted";
+      if (sealed.sealed === true) return "sealed";
+      yield* setTransferStatus(transfer.transferId, "waiting_for_turn");
+      return yield* loop();
+    });
+    return yield* loop();
+  });
+
+  const commitMove = Effect.fnUntraced(function* (
+    transfer: TransferRow,
+  ): Effect.fn.Return<CommitOutcome, never, never> {
+    for (let attempt = 1; attempt <= COMMIT_ATTEMPTS; attempt++) {
+      const called = yield* Effect.result(
+        peers.call({
+          environmentId: sourceOf(transfer),
+          tool: KCODE_CONTROL_PLANE_MOVE_TOOL,
+          arguments: {
+            action: "commit",
+            callerEnvironmentId: here,
+            scopeId: scopeOf(transfer),
+            transferId: transfer.transferId,
+            newEpoch: transfer.expectedEpoch + 1,
+          },
+          limits: MOVE_LIMITS,
+          success: ControlPlaneMoveToolResultSchema,
+        }),
+      );
+      if (called._tag === "Success") {
+        return called.success.error === undefined
+          ? { type: "committed" }
+          : { type: "refused", message: called.success.error.message };
+      }
+      // The call may still have committed, so the row stays committing for the startup pass.
+      yield* Effect.logWarning("control-plane.move-commit-unreached", {
+        scopeId: transfer.scopeId,
+        transferId: transfer.transferId,
+        attempt,
+        message: called.failure.message,
+      });
+      if (attempt === COMMIT_ATTEMPTS) return { type: "unknown" };
+      yield* Effect.sleep(COMMIT_RETRY_DELAY);
+    }
+    return { type: "unknown" };
+  });
+
+  const driver = Effect.fn("ControlPlaneMove.driver")(function* (transfer: TransferRow) {
+    const scopeId = scopeOf(transfer);
+    const sourceEnvironmentId = sourceOf(transfer);
+
+    // Everything up to the commit leaves the source the owner, so a failure here is undone there.
+    const moved = yield* Effect.result(
+      Effect.gen(function* () {
+        const prepared = yield* step(sourceEnvironmentId, {
+          action: "prepare",
+          scopeId,
+          transferId: transfer.transferId,
+          expectEpoch: transfer.expectedEpoch,
+        });
+        yield* setTransferStatus(
+          transfer.transferId,
+          prepared.runningTurn === true ? "waiting_for_turn" : "sealing",
+        );
+
+        const frozen = yield* sealUntilFrozen(transfer);
+        if (frozen === "aborted") return { type: "aborted" } as const;
+
+        yield* setTransferStatus(transfer.transferId, "exporting");
+        const exported = yield* step(sourceEnvironmentId, {
+          action: "export",
+          scopeId,
+          transferId: transfer.transferId,
+        });
+        const payload = yield* decodeSnapshot(exported.snapshot).pipe(
+          Effect.mapError(() =>
+            moveError(
+              "import_failed",
+              "This machine could not read the Suite it was sent.",
+              scopeId,
+            ),
+          ),
+        );
+
+        yield* setTransferStatus(transfer.transferId, "importing");
+        yield* controlPlane.installStandby({
+          scopeId,
+          epoch: transfer.expectedEpoch,
+          ownerEnvironmentId: sourceEnvironmentId,
+        });
+        const label = yield* labelOf(sourceEnvironmentId);
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* suites.importSuite(payload, {
+                chatHandoff: {
+                  state: "departed",
+                  handoffId: transfer.transferId,
+                  environmentId: sourceEnvironmentId,
+                  label,
+                  threadId: payload.coordinatorThreadId,
+                },
+              });
+              yield* forgetProviderSessions(payload.coordinatorThreadId);
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              isControlPlaneError(cause)
+                ? cause
+                : moveError(
+                    "import_failed",
+                    cause.message.length > 0
+                      ? cause.message
+                      : "This machine could not store the Suite it was sent.",
+                    scopeId,
+                  ),
+            ),
+          );
+        return { type: "imported", threadId: payload.coordinatorThreadId } as const;
+      }),
+    );
+
+    if (moved._tag === "Failure") {
+      yield* abortMove(transfer, moved.failure.message);
+      return;
+    }
+    if (moved.success.type === "aborted") {
+      yield* setTransferStatus(transfer.transferId, "aborted");
+      return;
+    }
+
+    // Committing is the point of no return: a failure after this call is retried, never undone.
+    yield* setTransferStatus(transfer.transferId, "committing");
+    const outcome = yield* commitMove(transfer);
+    if (outcome.type === "refused") {
+      yield* setTransferStatus(transfer.transferId, "failed", outcome.message);
+      return;
+    }
+    if (outcome.type === "unknown") return;
+
+    yield* controlPlane.activate({
+      scopeId,
+      epoch: transfer.expectedEpoch + 1,
+      previousOwnerEnvironmentId: sourceEnvironmentId,
+    });
+    yield* setChatHandoffQuietly(moved.success.threadId, null, "activate", transfer.transferId);
+    yield* setTransferStatus(transfer.transferId, "done");
+  });
+
+  const startDriver = Effect.fnUntraced(function* (transfer: TransferRow) {
+    const scopeId = scopeOf(transfer);
+    const fiber = yield* Effect.forkIn(
+      driver(transfer).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("control-plane.move-driver-failed", {
+            scopeId: transfer.scopeId,
+            transferId: transfer.transferId,
+            cause,
+          }),
+        ),
+        // One transfer per scope, and a replaced driver is stopped first, so this is its own entry.
+        Effect.ensuring(Ref.update(drivers, (current) => without(current, scopeId))),
+      ),
+      runtimeScope,
+    );
+    yield* Ref.update(drivers, (current) => new Map(current).set(scopeId, fiber));
+  });
+
+  const insertTransfer = Effect.fn("ControlPlaneMove.insertTransfer")(function* (input: {
+    readonly transferId: string;
+    readonly scopeId: ControlPlaneScopeId;
+    readonly sourceEnvironmentId: EnvironmentId;
+    readonly expectedEpoch: number;
+  }) {
+    const at = yield* nowIso;
+    yield* store(sql`
+        INSERT INTO control_plane_transfers (
+          transfer_id, scope_id, source_environment_id, expected_epoch, status, error,
+          created_at, updated_at
+        ) VALUES (
+          ${input.transferId}, ${input.scopeId}, ${input.sourceEnvironmentId},
+          ${input.expectedEpoch}, 'preparing', NULL, ${at}, ${at}
+        )
+      `);
+    yield* notifyTransfer;
+    return {
+      ...input,
+      status: "preparing" as const,
+      error: null,
+      createdAt: at,
+      updatedAt: at,
+    };
+  });
+
+  const transplantHere: ControlPlaneMove["Service"]["transplantHere"] = Effect.fn(
+    "ControlPlaneMove.transplantHere",
+  )(function* (input) {
+    const report = yield* preflight(input);
+    if (!report.ok) {
+      return yield* moveError(
+        "preflight_failed",
+        report.blockers.map((blocker) => blocker.message).join(" "),
+        input.scopeId,
+      );
+    }
+    const described = yield* describeOf(input.sourceEnvironmentId);
+    const remote = described?.scopes.find((scope) => scope.scopeId === input.scopeId);
+    if (remote === undefined) {
+      return yield* moveError(
+        "not_found",
+        `${input.sourceEnvironmentId} has no such Suite.`,
+        input.scopeId,
+      );
+    }
+    const transfer = yield* insertTransfer({
+      transferId: (yield* random.uuidV4()).replaceAll("-", ""),
+      scopeId: input.scopeId,
+      sourceEnvironmentId: input.sourceEnvironmentId,
+      expectedEpoch: remote.lease.epoch,
+    });
+    // The source still owns the Suite until it commits, so the scope is its standby here at once;
+    // that is also what a client subscribes to while the move runs.
+    yield* controlPlane.installStandby({
+      scopeId: input.scopeId,
+      epoch: remote.lease.epoch,
+      ownerEnvironmentId: input.sourceEnvironmentId,
+    });
+    yield* startDriver(transfer);
+    return { transferId: transfer.transferId };
+  });
+
+  const resolveWait: ControlPlaneMove["Service"]["resolveWait"] = Effect.fn(
+    "ControlPlaneMove.resolveWait",
+  )(function* (input) {
+    const lease = yield* controlPlane.get(input.scopeId);
+    if (
+      Option.isSome(lease) &&
+      lease.value.ownerEnvironmentId === here &&
+      lease.value.state === "draining"
+    ) {
+      // The Suite is still this machine's: a person decided to keep it or to stop the turn.
+      const result =
+        input.action === "keep_here"
+          ? yield* source.abortLocally(input.scopeId)
+          : yield* source.moveNowLocally(input.scopeId);
+      if (result.error !== undefined) {
+        return yield* moveError(result.error.reason, result.error.message, input.scopeId);
+      }
+      return;
+    }
+
+    const transfer = (yield* unfinishedTransfer(input.scopeId))[0];
+    if (transfer === undefined) {
+      return yield* moveError(
+        "not_found",
+        `"${input.scopeId}" is not moving onto this machine or off it.`,
+        input.scopeId,
+      );
+    }
+    if (input.action === "move_now") {
+      const moved = yield* step(sourceOf(transfer), {
+        action: "move_now",
+        scopeId: input.scopeId,
+        transferId: transfer.transferId,
+      });
+      if (moved.error !== undefined) {
+        return yield* moveError(moved.error.reason, moved.error.message, input.scopeId);
+      }
+      return;
+    }
+
+    yield* stopDriver(input.scopeId);
+    const aborted = yield* Effect.result(
+      step(sourceOf(transfer), {
+        action: "abort",
+        scopeId: input.scopeId,
+        transferId: transfer.transferId,
+      }),
+    );
+    if (aborted._tag === "Failure") {
+      // The source's watchdog takes an unreachable target's move back on its own.
+      yield* Effect.logWarning("control-plane.move-keep-here-unreached", {
+        scopeId: input.scopeId,
+        transferId: transfer.transferId,
+        message: aborted.failure.message,
+      });
+    }
+    yield* setTransferStatus(transfer.transferId, "aborted");
+  });
+
+  const announceTo = (environmentId: EnvironmentId, scopeId: ControlPlaneScopeId, epoch: number) =>
+    step(environmentId, {
+      action: "announce",
+      scopeId,
+      epoch,
+      ownerEnvironmentId: here,
+      state: "active",
+    }).pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        Effect.logDebug("control-plane.announce-unreached", { environmentId, scopeId, cause }),
+      ),
+    );
+
+  const forceUnlock: ControlPlaneMove["Service"]["forceUnlock"] = Effect.fn(
+    "ControlPlaneMove.forceUnlock",
+  )(function* (input) {
+    const lease = yield* controlPlane.breakGlass(input.scopeId);
+    yield* stopDriver(input.scopeId);
+    for (const transfer of yield* transferring) {
+      if (transfer.scopeId !== input.scopeId) continue;
+      yield* setTransferStatus(transfer.transferId, "failed", FORCE_UNLOCKED);
+    }
+    const suiteId = suiteIdOfScope(input.scopeId);
+    const threadId =
+      suiteId === null
+        ? null
+        : yield* chat
+            .coordinatorThreadOf(SuiteId.make(suiteId))
+            .pipe(Effect.orElseSucceed(() => null));
+    if (threadId !== null) {
+      yield* chat
+        .setChatHandoff(threadId, null, "force-unlock", `force-unlock:${lease.epoch}`)
+        .pipe(Effect.ignoreCause({ log: true }));
+    }
+    // Every machine that can hold a claim has to hear about it, or it keeps writing the Suite.
+    const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
+    yield* Effect.forEach(
+      names,
+      (name) =>
+        linkStateOf(name.environmentId).pipe(
+          Effect.flatMap((state) =>
+            state.type === "resolved" && state.capabilities.controlPlane === true
+              ? announceTo(name.environmentId, input.scopeId, lease.epoch)
+              : Effect.void,
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+    return lease;
+  });
+
+  /** A restart can only finish a commit that already left; anything earlier never moved the Suite. */
+  const recoverAtStartup = Effect.fn("ControlPlaneMove.recoverAtStartup")(function* () {
+    const pending = yield* transferring;
+    for (const transfer of pending) {
+      if (transfer.status !== "committing") {
+        yield* abortMove(transfer, RESTARTED);
+        continue;
+      }
+      const outcome = yield* commitMove(transfer);
+      if (outcome.type === "refused") {
+        yield* setTransferStatus(transfer.transferId, "failed", outcome.message);
+        continue;
+      }
+      if (outcome.type === "unknown") continue;
+      const scopeId = scopeOf(transfer);
+      const suiteId = suiteIdOfScope(scopeId);
+      const threadId =
+        suiteId === null
+          ? null
+          : yield* chat
+              .coordinatorThreadOf(SuiteId.make(suiteId))
+              .pipe(Effect.orElseSucceed(() => null));
+      yield* controlPlane.activate({
+        scopeId,
+        epoch: transfer.expectedEpoch + 1,
+        previousOwnerEnvironmentId: sourceOf(transfer),
+      });
+      if (threadId !== null) {
+        yield* setChatHandoffQuietly(threadId, null, "activate", transfer.transferId);
+      }
+      yield* setTransferStatus(transfer.transferId, "done");
+    }
+  });
+
+  yield* Effect.forkIn(
+    recoverAtStartup().pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("control-plane.move-recovery-failed", { cause }),
+      ),
+    ),
+    runtimeScope,
+  );
+
+  return ControlPlaneMove.of({
+    snapshot,
+    snapshots,
+    describePeers,
+    preflight,
+    transplantHere,
+    resolveWait,
+    forceUnlock,
+  });
+});
+
+export const layer = Layer.effect(ControlPlaneMove, make);

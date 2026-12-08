@@ -125,6 +125,7 @@ import {
 } from "effect/http";
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
+import * as ControlPlaneMove from "./controlPlane/ControlPlaneMove.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
@@ -1534,6 +1535,7 @@ export const layerWsRpc = (
       const maestroMemory = yield* MaestroMemory.MaestroMemory;
       const suiteService = yield* SuiteService.SuiteService;
       const mcpApiTokens = yield* McpApiTokenStore.McpApiTokenStore;
+      const controlPlaneMove = yield* ControlPlaneMove.ControlPlaneMove;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const threadWorkspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -3398,6 +3400,13 @@ export const layerWsRpc = (
             Effect.map((revoked) => ({ revoked })),
             Effect.mapError(toMcpApiTokenRpcError),
           ),
+        // Every Suite ownership read and write here is authorized like the Suite handlers above.
+        [WS_METHODS.controlPlaneSubscribe]: () => controlPlaneMove.snapshots,
+        [WS_METHODS.controlPlaneDescribePeers]: () => controlPlaneMove.describePeers,
+        [WS_METHODS.controlPlanePreflight]: (input) => controlPlaneMove.preflight(input),
+        [WS_METHODS.controlPlaneTransplantHere]: (input) => controlPlaneMove.transplantHere(input),
+        [WS_METHODS.controlPlaneResolveWait]: (input) => controlPlaneMove.resolveWait(input),
+        [WS_METHODS.controlPlaneForceUnlock]: (input) => controlPlaneMove.forceUnlock(input),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>

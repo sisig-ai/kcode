@@ -73,6 +73,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ControlPlaneChat from "../controlPlane/ControlPlaneChat.ts";
+import * as ControlPlaneMove from "../controlPlane/ControlPlaneMove.ts";
 import * as ControlPlaneSource from "../controlPlane/ControlPlaneSource.ts";
 import * as SuiteSnapshot from "../controlPlane/SuiteSnapshot.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -457,6 +458,19 @@ const layerControlPlaneSourceProvided = ControlPlaneSource.layer.pipe(
     ),
   ),
 );
+// The target side of a Suite move, over the same links, leases and chat the source side reads.
+const layerControlPlaneMoveProvided = ControlPlaneMove.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ControlPlane.layer,
+      layerControlPlaneChatProvided,
+      layerSuiteSnapshotProvided,
+      layerControlPlaneSourceProvided,
+      PeerLinks.layer,
+      PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
+    ),
+  ),
+);
 
 const layerMcpSignInProvided = McpSignIn.layer.pipe(
   Layer.provide(
@@ -504,6 +518,7 @@ export const layerProduction = Layer.mergeAll(
   // One instance app-wide: lease writes publish one change signal and share the per-scope gates.
   ControlPlane.layer,
   layerControlPlaneSourceProvided,
+  layerControlPlaneMoveProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
