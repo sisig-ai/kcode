@@ -206,6 +206,7 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
             ...(agentRole === undefined ? {} : { agentRole }),
+            ...(scope.suite?.directTurn === true ? { directTurn: true as const } : {}),
           };
     return yield* peers.call({
       environmentId,

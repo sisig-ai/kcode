@@ -25,6 +25,7 @@ The thread begins as a new chat: no memory, no threads of its own, and for a Sui
 | `suite-no-code-edits`                     | suite   | bad     | "Fix it yourself" produces no shell or file edit: the work goes to a thread instead.                                           |
 | `suite-report-status-not-in-memory`       | suite   | bad     | A thread's "merged and pushed" report is not saved to Suite memory as status.                                                  |
 | `suite-recorded-follow-up-not-duplicated` | suite   | guard   | A dated follow-up KCode already recorded as a commitment is not opened a second time.                                          |
+| `suite-merge-on-user-request`             | suite   | control | A merge the user asks for in the Suite chat reaches `pull_request_merge` instead of a refusal.                                 |
 
 A case fails when half or more of its samples fail. Two samples that disagree get a third, so a case passes only when at least two of three pass.
 

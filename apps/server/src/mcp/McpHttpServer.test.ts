@@ -2476,6 +2476,39 @@ it.effect("reads a linked environment's role from KCode-Sender-Role", () =>
           agentRole: "maestro",
         },
       });
+      const directResponse = yield* httpClient.post("/mcp", {
+        headers: {
+          ...headers,
+          "mcp-session-id": initialize.headers["mcp-session-id"]!,
+          "mcp-protocol-version": "2025-06-18",
+          "kcode-sender-thread": [
+            environmentId,
+            encodeURIComponent("thread:maestro-a"),
+            encodeURIComponent("Maestro"),
+          ].join("/"),
+          "kcode-sender-role": "maestro",
+          "kcode-sender-turn": "user",
+        },
+        body: HttpBody.text(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name: "sender", arguments: {} },
+          }),
+          "application/json",
+        ),
+      });
+      const directBody = yield* decodeToolStructuredContent(yield* directResponse.text);
+      expect(directBody.result.structuredContent).toEqual({
+        sender: {
+          environmentId,
+          threadId: "thread:maestro-a",
+          title: "Maestro",
+          agentRole: "maestro",
+          directTurn: true,
+        },
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

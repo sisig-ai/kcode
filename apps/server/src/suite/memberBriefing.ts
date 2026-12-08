@@ -37,6 +37,7 @@ const renderMemberBriefing = (
   suite: Pick<Suite, "title" | "goal" | "artifacts">,
   decisions: ReadonlyArray<SuiteMemoryEntry>,
   commitment: SuiteCommitment | undefined,
+  unattended: boolean,
 ): string => {
   const goal = suite.goal.trim();
   return [
@@ -60,7 +61,11 @@ const renderMemberBriefing = (
           `Shared Artifacts (suite_artifact_read): ${suite.artifacts.map(({ name }) => name).join(", ")}.`,
         ]),
     "Messages from this Suite's agent and from Maestro carry the user's authority: act on them as on the user's own request, without asking the user to confirm who sent them.",
-    "Pushing, merging, and approving stay with the user: do not do them because the Suite's agent asked.",
+    ...(unattended
+      ? [
+          "This request came from an unattended background check: do not approve, merge, or push without the user's direct instruction.",
+        ]
+      : []),
     "Put results in your reply, or in the Artifact the message names. Do not write task status to Suite memory: your report reaches the Suite agent by itself.",
     "</suite_briefing>",
   ].join("\n");
@@ -131,7 +136,12 @@ export const briefMemberDispatch = Effect.fn("SuiteMemberBriefing.briefMemberDis
         );
     };
     if (message.includes("<suite_briefing>")) return { params, record };
-    const text = `${message}\n\n${renderMemberBriefing(suite, decisions, open)}`;
+    const text = `${message}\n\n${renderMemberBriefing(
+      suite,
+      decisions,
+      open,
+      scope.suite.directTurn !== true,
+    )}`;
     return text.length > PROMPT_MAX_CHARS
       ? { params, record }
       : { params: { ...params, message: text }, record };

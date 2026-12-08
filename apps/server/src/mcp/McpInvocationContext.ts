@@ -87,6 +87,12 @@ export const SENDER_THREAD_HEADER = "kcode-sender-thread";
  */
 export const SENDER_ROLE_HEADER = "kcode-sender-role";
 
+/**
+ * `KCode-Sender-Turn: user` with the sender thread header: the user typed the turn that made the
+ * call, so a Suite agent there still has the user's authority. Read only from a linked client.
+ */
+export const SENDER_TURN_HEADER = "kcode-sender-turn";
+
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
@@ -187,7 +193,13 @@ export interface McpInvocationScope {
    * `/mcp` reads it per request. Membership can change mid-thread, so the read is cached only
    * briefly. A thread whose Suite lives on a linked machine is known by this environment's mirror.
    */
-  readonly suite?: { readonly suiteId: SuiteId; readonly agent: boolean; readonly title: string };
+  readonly suite?: {
+    readonly suiteId: SuiteId;
+    readonly agent: boolean;
+    readonly title: string;
+    /** The user typed the message that started this turn, so a Suite agent has their authority. */
+    readonly directTurn?: true;
+  };
   /** Set from `kcode-tool-exposure` when an ACP client defers optional KCode MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }

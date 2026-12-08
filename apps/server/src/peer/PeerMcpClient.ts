@@ -268,6 +268,9 @@ const make = Effect.gen(function* () {
               ...(input.sender.agentRole === undefined
                 ? {}
                 : { [McpInvocationContext.SENDER_ROLE_HEADER]: input.sender.agentRole }),
+              ...(input.sender.directTurn === true
+                ? { [McpInvocationContext.SENDER_TURN_HEADER]: "user" }
+                : {}),
             };
       const sessionKey = `${input.environmentId} ${resolved.url}`;
       const callOnce = (sessionId: string) =>

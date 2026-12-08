@@ -457,15 +457,20 @@ const THREAD_ONLY = new Set<unknown>([
 ]);
 
 /**
- * A Suite agent's authority is fixed: it may coordinate and answer, never approve, merge, or
- * push. A call it sends from a linked machine carries the role, not a local thread scope.
+ * A Suite agent's authority is fixed: it may coordinate and answer. It may approve, merge, or push
+ * only in a turn the user typed, not in a background check or any turn someone else started. A call
+ * it sends from a linked machine carries the role and the turn, not a local thread scope.
  */
 const guardSuiteAuthority = Effect.fnUntraced(function* (tool: string, params: unknown) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  const suiteAgentCaller =
-    scope.suite?.agent === true ||
-    (scope.client?.linked === true && scope.client.senderThread?.agentRole === "suite");
-  if (!suiteAgentCaller) return;
+  const localSuiteAgent = scope.suite?.agent === true;
+  const linkedSuiteAgent =
+    scope.client?.linked === true && scope.client.senderThread?.agentRole === "suite";
+  if (!localSuiteAgent && !linkedSuiteAgent) return;
+  const directTurn = localSuiteAgent
+    ? scope.suite?.directTurn === true
+    : scope.client?.senderThread?.directTurn === true;
+  if (directTurn) return;
   const action = suiteAuthorityRefusal(tool, params);
   if (action === null) return;
   return yield* new OrchestratorMcpFailure({

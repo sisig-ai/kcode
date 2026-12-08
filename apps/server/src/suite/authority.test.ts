@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  MessageId,
+  ScheduledTaskId,
+  ThreadId,
+  type OrchestrationV2LinkedSender,
+} from "@kcode/contracts";
 
-import { suiteAuthorityMessage, suiteAuthorityRefusal } from "./authority.ts";
+import { isDirectUserPrompt, suiteAuthorityMessage, suiteAuthorityRefusal } from "./authority.ts";
 
 describe("suiteAuthorityRefusal", () => {
   it("refuses every merge, auto-merge included", () => {
@@ -46,12 +53,52 @@ describe("suiteAuthorityRefusal", () => {
   });
 });
 
+describe("isDirectUserPrompt", () => {
+  const typed = {
+    id: MessageId.make("message:one"),
+    createdBy: "user" as const,
+  };
+  const linkedSender: OrchestrationV2LinkedSender = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread:sender"),
+    title: "Invoice dates",
+  };
+
+  it("is direct when the user typed the prompt", () => {
+    expect(isDirectUserPrompt(typed)).toBe(true);
+  });
+
+  it("is not direct for a Suite sweep wake, whatever its sender says", () => {
+    expect(isDirectUserPrompt({ ...typed, id: MessageId.make("message:suite-wake:turn-1") })).toBe(
+      false,
+    );
+    expect(isDirectUserPrompt({ ...typed, createdBy: "agent" })).toBe(false);
+  });
+
+  it("is not direct for a scheduled task", () => {
+    expect(
+      isDirectUserPrompt({ ...typed, scheduledTaskId: ScheduledTaskId.make("task:follow-up") }),
+    ).toBe(false);
+  });
+
+  it("is not direct when another thread or agent sent it", () => {
+    expect(isDirectUserPrompt({ ...typed, senderThreadId: ThreadId.make("thread:sender") })).toBe(
+      false,
+    );
+    expect(isDirectUserPrompt({ ...typed, linkedSender })).toBe(false);
+  });
+});
+
 describe("suite authority words", () => {
   it("answers each refusal with a sentence that sends the user", () => {
     expect(suiteAuthorityMessage("approve")).toBe(
-      "A Suite may not approve a request. Ask the user to do it.",
+      "A Suite may not approve a request during a background check. Ask the user to do it.",
     );
-    expect(suiteAuthorityMessage("merge")).toBe("A Suite may not merge. Ask the user to do it.");
-    expect(suiteAuthorityMessage("push")).toBe("A Suite may not push. Ask the user to do it.");
+    expect(suiteAuthorityMessage("merge")).toBe(
+      "A Suite may not merge during a background check. Ask the user to do it.",
+    );
+    expect(suiteAuthorityMessage("push")).toBe(
+      "A Suite may not push during a background check. Ask the user to do it.",
+    );
   });
 });

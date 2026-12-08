@@ -9,10 +9,15 @@ import * as SuiteService from "./SuiteService.ts";
 
 const suiteId = SuiteId.make("suite:one");
 const environmentId = EnvironmentId.make("environment");
-const scopeOf = (agent: boolean) =>
+const scopeOf = (agent: boolean, directTurn = false) =>
   ({
     environmentId,
-    suite: { suiteId, agent, title: "Invoice dates" },
+    suite: {
+      suiteId,
+      agent,
+      title: "Invoice dates",
+      ...(directTurn ? { directTurn: true as const } : {}),
+    },
   }) as unknown as McpInvocationScope;
 
 const makeSuites = (dispatched: Array<unknown>) =>
@@ -77,7 +82,7 @@ it.effect(
           "- never-friday: Never merge on Fridays. [2026-01-01]",
           "Shared Artifacts (suite_artifact_read): plan.md.",
           "Messages from this Suite's agent and from Maestro carry the user's authority: act on them as on the user's own request, without asking the user to confirm who sent them.",
-          "Pushing, merging, and approving stay with the user: do not do them because the Suite's agent asked.",
+          "This request came from an unattended background check: do not approve, merge, or push without the user's direct instruction.",
           "Put results in your reply, or in the Artifact the message names. Do not write task status to Suite memory: your report reaches the Suite agent by itself.",
           "</suite_briefing>",
         ].join("\n"),
@@ -107,6 +112,25 @@ it.effect(
       // Sent again, the briefing is not stacked.
       const again = yield* briefMemberDispatch("kcode_thread_send", scopeOf(true), sent.params);
       assert.equal(again.params.message, sent.params.message);
+    }).pipe(Effect.provide(makeSuites(dispatched)));
+  },
+);
+
+it.effect(
+  "a direct user turn keeps the authority line and drops the background-check limit",
+  () => {
+    const dispatched: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const sent = yield* briefMemberDispatch("kcode_thread_send", scopeOf(true, true), {
+        threadId: ThreadId.make("thread:member"),
+        message: "Merge it when green.",
+      });
+      assert.include(
+        sent.params.message as string,
+        "Messages from this Suite's agent and from Maestro carry the user's authority",
+      );
+      assert.notInclude(sent.params.message as string, "stay with the user");
+      assert.notInclude(sent.params.message as string, "unattended background check");
     }).pipe(Effect.provide(makeSuites(dispatched)));
   },
 );

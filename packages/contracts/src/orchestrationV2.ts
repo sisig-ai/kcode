@@ -165,6 +165,8 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
   title: Schema.String,
   /** The linked thread's role, when it is one KCode recognizes beyond an ordinary agent. */
   agentRole: Schema.optional(AgentRole),
+  /** The user typed the turn that made the call, so a Suite agent there keeps the user's authority. */
+  directTurn: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 

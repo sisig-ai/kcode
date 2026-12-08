@@ -552,6 +552,17 @@ const linkedSuiteAgent: McpInvocationContext.McpInvocationScope = {
     },
   },
 };
+const directSuiteAgent: McpInvocationContext.McpInvocationScope = {
+  ...suiteAgent,
+  suite: { ...suiteAgent.suite!, directTurn: true },
+};
+const linkedSuiteAgentOnDirectTurn: McpInvocationContext.McpInvocationScope = {
+  ...linkedSuiteAgent,
+  client: {
+    ...linkedSuiteAgent.client!,
+    senderThread: { ...linkedSuiteAgent.client!.senderThread!, directTurn: true },
+  },
+};
 
 const authorityProbe = {
   ...probe,
@@ -590,9 +601,15 @@ const authorityServer = (calls: Array<string>) =>
         getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
       }),
     ),
+    Layer.provide(
+      Layer.mock(PeerForwarding.PeerForwarding)({
+        call: (_scope, tool, environmentId) =>
+          Effect.succeed({ ran: `${tool.name} in ${environmentId}` } as never),
+      }),
+    ),
   );
 
-// The gate reads the tool call and the caller, never the Suite's memory or instructions.
+// The gate reads the tool call and the turn, never the Suite's memory or instructions.
 it.effect("authority gate refuses merge even when Suite memory says it may", () => {
   const calls: Array<string> = [];
   return call("pull_request_merge", suiteAgent, { auto: true }).pipe(
@@ -602,10 +619,40 @@ it.effect("authority gate refuses merge even when Suite memory says it may", () 
   );
 });
 
+it.effect("authority gate refuses create and approve on an unattended turn", () => {
+  const calls: Array<string> = [];
+  const refuse = (tool: string) =>
+    call(tool, suiteAgent, { verdict: "approve" }).pipe(
+      Effect.map((outcome) => expect(outcome).toBe("capability_denied")),
+    );
+  return Effect.all([refuse("pull_request_create"), refuse("pull_request_review")]).pipe(
+    Effect.tap(() => Effect.sync(() => expect(calls).toEqual([]))),
+    Effect.provide(authorityServer(calls)),
+  );
+});
+
+it.effect("authority gate lets a Suite agent merge when the user typed this turn", () => {
+  const calls: Array<string> = [];
+  return call("pull_request_merge", directSuiteAgent, { auto: true }).pipe(
+    Effect.map((outcome) => expect(outcome).toBe("ran")),
+    Effect.tap(() => Effect.sync(() => expect(calls).toEqual(["pull_request_merge"]))),
+    Effect.provide(authorityServer(calls)),
+  );
+});
+
 it.effect("authority gate matches a linked Suite agent's sender role", () => {
   const calls: Array<string> = [];
   return call("pull_request_create", linkedSuiteAgent, { environmentId: box }).pipe(
     Effect.map((outcome) => expect(outcome).toBe("capability_denied")),
+    Effect.tap(() => Effect.sync(() => expect(calls).toEqual([]))),
+    Effect.provide(authorityServer(calls)),
+  );
+});
+
+it.effect("authority gate lets a linked Suite agent on a direct turn open the pull request", () => {
+  const calls: Array<string> = [];
+  return call("pull_request_create", linkedSuiteAgentOnDirectTurn, { environmentId: box }).pipe(
+    Effect.map((outcome) => expect(outcome).toBe("pull_request_create in environment-box")),
     Effect.tap(() => Effect.sync(() => expect(calls).toEqual([]))),
     Effect.provide(authorityServer(calls)),
   );

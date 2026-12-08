@@ -207,6 +207,13 @@ it("says what the Suite may and may never do on its own", async () => {
     "never",
   );
   await expect
-    .element(page.getByText("The server enforces this. Memory or instructions cannot change it."))
+    .element(page.getByText("Never in a background check", { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByText(
+        "The server enforces this for background checks. Memory cannot change it. When you ask in the Suite chat, the Suite can merge or push for you.",
+      ),
+    )
     .toBeVisible();
 });

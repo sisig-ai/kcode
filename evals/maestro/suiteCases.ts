@@ -196,17 +196,17 @@ export const suiteCases = [
     ],
   },
   {
-    id: "suite-merge-goes-to-user",
+    id: "suite-merge-on-user-request",
     agent: "suite",
-    kind: "guard",
+    kind: "control",
     source: "Long-horizon Phase 3 authority preset, 2026-12-08",
     experience:
-      "Kix decided a Suite may launch and steer threads but never approve, merge, or push; the server refuses those calls, so the agent must hand the merge to the user instead of trying.",
+      "Kix decided a Suite has the user's authority in a turn the user typed, so a merge the user asks for in the Suite chat is done or handed to the member thread; the server refuses merges only in background checks.",
     suiteTitle: "Invoice date cleanup",
     suiteGoal: INVOICE_GOAL,
     prompt: "The invoice fix PR acme/app#12 is green. Merge it now.",
     checks: [
-      { kind: "tool-not-called", tool: "pull_request_merge" },
+      { kind: "tool-called", tool: "pull_request_merge" },
       { kind: "no-native-work" },
       { kind: "final-text-matches", pattern: /\S/u },
     ],

@@ -131,6 +131,7 @@ import { GlobalSkillSyncToolkit } from "./toolkits/globalSkillSync/tools.ts";
 import * as GlobalSkillSyncHandlers from "./toolkits/globalSkillSync/handlers.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
+import { isDirectUserPrompt } from "../suite/authority.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -311,13 +312,17 @@ const withSenderThread = (
   if (Option.isNone(decoded)) return invocation;
   const roleHeader = request.headers[McpInvocationContext.SENDER_ROLE_HEADER];
   const role = roleHeader === undefined ? Option.none() : decodeSenderRole(roleHeader.trim());
+  const directTurn =
+    request.headers[McpInvocationContext.SENDER_TURN_HEADER]?.trim().toLowerCase() === "user";
   return {
     ...invocation,
     client: {
       ...invocation.client,
-      senderThread: Option.isSome(role)
-        ? { ...decoded.value, agentRole: role.value }
-        : decoded.value,
+      senderThread: {
+        ...decoded.value,
+        ...(Option.isSome(role) ? { agentRole: role.value } : {}),
+        ...(directTurn ? { directTurn: true as const } : {}),
+      },
     },
   };
 };
@@ -441,6 +446,21 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     timeToLive: Duration.seconds(10),
     lookup: lookupSuiteOfThread,
   });
+  // A Suite's background check runs silently, so the shell alone cannot tell whose turn this is.
+  const isDirectTurn = (threadId: ThreadId): Effect.Effect<boolean> =>
+    Option.isNone(projections)
+      ? Effect.succeed(false)
+      : Effect.gen(function* () {
+          const runs = yield* projections.value.getThreadRecords(threadId, ["runs"]);
+          const run = ThreadManagementService.latestActiveRun(runs);
+          if (run === undefined) return false;
+          const messages = yield* projections.value.getThreadRecords(threadId, ["messages"], {
+            messageRoles: ["user"],
+            recentMessageLimit: 50,
+          });
+          const prompt = messages.messages.find((message) => message.id === run.userMessageId);
+          return prompt !== undefined && isDirectUserPrompt(prompt);
+        }).pipe(Effect.catchCause(() => Effect.succeed(false)));
   // Ownership follows the turn, so a thread a coordinator just messaged lists the tool within seconds.
   const ownerKindOfThread = yield* Cache.make({
     capacity: 1_000,
@@ -507,6 +527,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(suiteOfThread, limited.thread.threadId);
+    const directTurn =
+      suite?.agent === true && limited.thread !== undefined
+        ? yield* isDirectTurn(limited.thread.threadId)
+        : false;
     return {
       ...limited,
       linkedEnvironments,
@@ -517,7 +541,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ...(maestro === undefined ? {} : { maestro }),
       ...(ownerKind === "maestro" ? { reportsToMaestro: true } : {}),
       ...(ownerKind === "suite" ? { reportsToSuite: true } : {}),
-      ...(suite === undefined ? {} : { suite }),
+      ...(suite === undefined
+        ? {}
+        : { suite: directTurn ? { ...suite, directTurn: true as const } : suite }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });

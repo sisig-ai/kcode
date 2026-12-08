@@ -54,7 +54,9 @@ A background turn ends with a record instead of a conversation: what the Suite c
 
 ### What a Suite may decide alone
 
-A Suite agent may launch threads, steer them, and answer a member thread's question inside the goal. It may never approve a request, merge, or push: the server refuses those calls for a Suite however its memory or instructions are written. Anything that needs one of them waits in **Needs you** for you.
+In a background check, the Suite never approves, merges, or pushes: the server refuses those calls however its memory or instructions are written, and anything that needs one waits in **Needs you**.
+
+When you ask it in the Suite chat, it acts on your request, including merges and pushes. It can also launch threads, steer them, and answer a member thread's question inside the goal.
 
 ## Archive a Suite
 

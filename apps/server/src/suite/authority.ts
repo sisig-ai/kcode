@@ -1,8 +1,17 @@
 /**
- * A Suite agent coordinates its Suite and answers its members' questions. Merging, pushing, and
- * approving are the user's, so no Suite agent may do them. The refusal is decided from the tool
- * call alone: nothing a Suite remembers, or was told to do, can widen this.
+ * A Suite agent coordinates its Suite and answers its members' questions. Approving, merging, and
+ * pushing belong to the user except in a turn the user started by typing in the Suite chat. The
+ * refusal is decided from the tool call and the turn alone: nothing a Suite remembers, or was told
+ * to do, can widen it.
  */
+import {
+  type MessageId,
+  type OrchestrationV2Actor,
+  type OrchestrationV2LinkedSender,
+  type ScheduledTaskId,
+  type ThreadId,
+} from "@kcode/contracts";
+import { isSuiteWakeMessageId } from "@kcode/shared/suiteWakeMessage";
 
 export type SuiteRefusedAction = "approve" | "merge" | "push";
 
@@ -25,10 +34,29 @@ export const suiteAuthorityRefusal = (tool: string, params: unknown): SuiteRefus
   }
 };
 
+export interface SuitePromptMessage {
+  readonly id: MessageId;
+  readonly createdBy: OrchestrationV2Actor;
+  readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  readonly senderThreadId?: ThreadId | undefined;
+  readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+}
+
+/**
+ * True when the turn's prompt is one the user typed in the Suite chat. A Suite sweep, a scheduled
+ * task, another agent's message, or a prompt that cannot be read is unattended.
+ */
+export const isDirectUserPrompt = (message: SuitePromptMessage): boolean =>
+  message.createdBy === "user" &&
+  message.scheduledTaskId === undefined &&
+  message.senderThreadId === undefined &&
+  message.linkedSender === undefined &&
+  !isSuiteWakeMessageId(message.id);
+
 const REFUSAL_MESSAGES: Record<SuiteRefusedAction, string> = {
-  approve: "A Suite may not approve a request. Ask the user to do it.",
-  merge: "A Suite may not merge. Ask the user to do it.",
-  push: "A Suite may not push. Ask the user to do it.",
+  approve: "A Suite may not approve a request during a background check. Ask the user to do it.",
+  merge: "A Suite may not merge during a background check. Ask the user to do it.",
+  push: "A Suite may not push during a background check. Ask the user to do it.",
 };
 
 export const suiteAuthorityMessage = (action: SuiteRefusedAction): string =>

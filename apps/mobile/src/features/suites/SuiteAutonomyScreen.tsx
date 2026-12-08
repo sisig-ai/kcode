@@ -243,16 +243,19 @@ function SuiteAutonomySettings(props: { readonly suite: ScopedSuite }) {
         />
       </ListSection>
 
-      <ListSection
-        title={gt`What this Suite may do`}
-        footer={gt`The server enforces this. Memory or instructions cannot change it.`}
-      >
+      <ListSection title={gt`What this Suite may do`}>
         <AuthorityRow icon="checkmark" label={gt`Launch threads`} />
         <AuthorityRow icon="checkmark" label={gt`Steer threads`} />
         <AuthorityRow
           icon="checkmark"
           label={gt`Answer a member thread's question inside the goal`}
         />
+      </ListSection>
+
+      <ListSection
+        title={gt`Never in a background check`}
+        footer={gt`The server enforces this for background checks. Memory cannot change it. When you ask in the Suite chat, the Suite can merge or push for you.`}
+      >
         <AuthorityRow icon="xmark" label={gt`Approve a request`} />
         <AuthorityRow icon="xmark" label={gt`Merge`} />
         <AuthorityRow icon="xmark" label={gt`Push`} />

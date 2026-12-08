@@ -366,7 +366,7 @@ export function SuiteAutonomyDialog({
               </div>
               <div className="flex flex-col gap-1">
                 <span className="text-muted-foreground text-xs">
-                  <T>Never</T>
+                  <T>Never in a background check</T>
                 </span>
                 <ul className="flex flex-col gap-1 text-sm" data-suite-authority="never">
                   <li className="flex items-start gap-1.5">
@@ -391,7 +391,10 @@ export function SuiteAutonomyDialog({
               </div>
             </div>
             <p className="text-muted-foreground text-xs">
-              <T>The server enforces this. Memory or instructions cannot change it.</T>
+              <T>
+                The server enforces this for background checks. Memory cannot change it. When you
+                ask in the Suite chat, the Suite can merge or push for you.
+              </T>
             </p>
           </Section>
 
