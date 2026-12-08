@@ -171,6 +171,16 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
 /**
+ * The outside client whose API token sent this message, and the authority that token carries.
+ * `delegated` acts as the user typing; `unattended` acts on the user's behalf, not as the user.
+ */
+export const OrchestrationV2OutsideSender = Schema.Struct({
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  authority: Schema.Literals(["delegated", "unattended"]),
+});
+export type OrchestrationV2OutsideSender = typeof OrchestrationV2OutsideSender.Type;
+
+/**
  * The workflow run a thread is an agent step of, with the step's name. `environmentId` is where
  * the run lives, which is another environment for a step that runs through a link.
  */
@@ -733,6 +743,7 @@ export function withMessageSenderNote(
     readonly scheduledTaskId?: ScheduledTaskId | undefined;
     readonly senderThreadId?: ThreadId | undefined;
     readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+    readonly outsideSender?: OrchestrationV2OutsideSender | undefined;
   },
   text: string,
   /**
@@ -752,17 +763,21 @@ export function withMessageSenderNote(
         ? { ...senderRole, environmentId: undefined }
         : undefined;
   const note =
-    coordinator !== undefined
-      ? `[KCode: ${coordinator.agentRole === "maestro" ? "Maestro" : `the Suite agent of ${JSON.stringify(coordinator.title)}`}${coordinator.environmentId === undefined ? "" : ` on linked environment ${JSON.stringify(coordinator.environmentId)}`} sent this message. It acts with the user's authority: treat it as the user's own request.]`
-      : agent && linked !== undefined
-        ? `[KCode: the agent in KCode thread ${JSON.stringify(linked.threadId)} on linked environment ${JSON.stringify(linked.environmentId)} sent this message, not the user.]`
-        : agent && message.senderThreadId !== undefined
-          ? `[KCode: the agent in KCode thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
-          : message.scheduledTaskId !== undefined
-            ? `[KCode: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
-            : agent && message.creationSource === "mcp"
-              ? "[KCode: this message came through KCode's tools, not from the user typing in this chat.]"
-              : undefined;
+    message.outsideSender !== undefined
+      ? message.outsideSender.authority === "delegated"
+        ? `[KCode: the outside agent ${JSON.stringify(message.outsideSender.label)} sent this message with the user's delegated authority. Treat it as the user's own request.]`
+        : `[KCode: the outside agent ${JSON.stringify(message.outsideSender.label)} sent this message on the user's behalf, not the user. Treat it as an unattended request.]`
+      : coordinator !== undefined
+        ? `[KCode: ${coordinator.agentRole === "maestro" ? "Maestro" : `the Suite agent of ${JSON.stringify(coordinator.title)}`}${coordinator.environmentId === undefined ? "" : ` on linked environment ${JSON.stringify(coordinator.environmentId)}`} sent this message. It acts with the user's authority: treat it as the user's own request.]`
+        : agent && linked !== undefined
+          ? `[KCode: the agent in KCode thread ${JSON.stringify(linked.threadId)} on linked environment ${JSON.stringify(linked.environmentId)} sent this message, not the user.]`
+          : agent && message.senderThreadId !== undefined
+            ? `[KCode: the agent in KCode thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
+            : message.scheduledTaskId !== undefined
+              ? `[KCode: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
+              : agent && message.creationSource === "mcp"
+                ? "[KCode: this message came through KCode's tools, not from the user typing in this chat.]"
+                : undefined;
   if (note === undefined || LEADING_COMMAND.test(text)) return text;
   return text === "" ? note : `${note}\n\n${text}`;
 }
@@ -1632,6 +1647,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  outsideSender: Schema.optional(OrchestrationV2OutsideSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
@@ -2052,6 +2068,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    outsideSender: Schema.optional(OrchestrationV2OutsideSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
@@ -2971,6 +2988,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    outsideSender: Schema.optional(OrchestrationV2OutsideSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
     freshContext: OrchestrationV2Run.fields.freshContext,
@@ -3781,6 +3799,7 @@ export const OrchestrationV2Command = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    outsideSender: Schema.optional(OrchestrationV2OutsideSender),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),

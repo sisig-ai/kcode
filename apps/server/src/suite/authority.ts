@@ -8,6 +8,7 @@ import {
   type MessageId,
   type OrchestrationV2Actor,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2OutsideSender,
   type ScheduledTaskId,
   type ThreadId,
 } from "@kcode/contracts";
@@ -40,14 +41,16 @@ export interface SuitePromptMessage {
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
   readonly senderThreadId?: ThreadId | undefined;
   readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+  readonly outsideSender?: OrchestrationV2OutsideSender | undefined;
 }
 
 /**
- * True when the turn's prompt is one the user typed in the Suite chat. A Suite sweep, a scheduled
- * task, another agent's message, or a prompt that cannot be read is unattended.
+ * True when the turn's prompt is one the user typed in the Suite chat, or an outside client sent
+ * with the token's delegated authority. A Suite sweep, a scheduled task, another agent's message,
+ * an unattended outside client, or a prompt that cannot be read is unattended.
  */
 export const isDirectUserPrompt = (message: SuitePromptMessage): boolean =>
-  message.createdBy === "user" &&
+  (message.createdBy === "user" || message.outsideSender?.authority === "delegated") &&
   message.scheduledTaskId === undefined &&
   message.senderThreadId === undefined &&
   message.linkedSender === undefined &&

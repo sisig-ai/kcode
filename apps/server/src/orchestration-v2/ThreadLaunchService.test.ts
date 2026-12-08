@@ -584,6 +584,7 @@ it.effect("retains automation and sender attribution while a message waits in th
     );
     const scheduledTaskId = ScheduledTaskId.make("scheduled-task:queued");
     const senderThreadId = ThreadId.make("thread:agent-sender");
+    const outsideSender = { label: "Grok Bot", authority: "delegated" as const };
     const queued = yield* threads.sendToThread({
       projectId,
       commandId: CommandId.make("command:automation:queued"),
@@ -591,6 +592,7 @@ it.effect("retains automation and sender attribution while a message waits in th
       messageId: MessageId.make("message:automation:queued"),
       scheduledTaskId,
       senderThreadId,
+      outsideSender,
       text: "Run the audit",
       attachments: [],
       mode: "queue",
@@ -602,6 +604,7 @@ it.effect("retains automation and sender attribution while a message waits in th
     const message = projection.messages.find((item) => item.id === queued.message.id);
     assert.equal(message?.scheduledTaskId, scheduledTaskId);
     assert.equal(message?.senderThreadId, senderThreadId);
+    assert.deepStrictEqual(message?.outsideSender, outsideSender);
     assert.equal(message?.text, "Run the audit");
     // A fresh send queues instead of steering, so it needs no steerable run.
     const fresh = yield* threads.sendToThread({

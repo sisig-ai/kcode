@@ -524,7 +524,9 @@ function QueuedMessage(props: {
   const linkedSenderEnvironment = useEnvironment(
     props.message?.linkedSender?.environmentId ?? null,
   );
-  const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();
+  const senderTitle =
+    props.message?.outsideSender?.label ??
+    (senderShell?.title.trim() || props.message?.linkedSender?.title.trim());
   const summaryText =
     attribution === "automation" || attribution === "agent"
       ? assistantCitationsToPlainText(props.previewText).trim()

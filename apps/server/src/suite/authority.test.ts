@@ -87,6 +87,31 @@ describe("isDirectUserPrompt", () => {
     );
     expect(isDirectUserPrompt({ ...typed, linkedSender })).toBe(false);
   });
+
+  it("is direct only for an outside client with delegated authority", () => {
+    expect(
+      isDirectUserPrompt({
+        ...typed,
+        createdBy: "agent",
+        outsideSender: { label: "Grok Bot", authority: "delegated" },
+      }),
+    ).toBe(true);
+    expect(
+      isDirectUserPrompt({
+        ...typed,
+        createdBy: "agent",
+        outsideSender: { label: "Grok Bot", authority: "unattended" },
+      }),
+    ).toBe(false);
+    expect(
+      isDirectUserPrompt({
+        ...typed,
+        createdBy: "agent",
+        scheduledTaskId: ScheduledTaskId.make("task:follow-up"),
+        outsideSender: { label: "Grok Bot", authority: "delegated" },
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("suite authority words", () => {

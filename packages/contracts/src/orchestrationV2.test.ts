@@ -605,6 +605,33 @@ describe("withMessageSenderNote", () => {
       "Hi",
       "[KCode: this message came through KCode's tools, not from the user typing in this chat.]\n\nHi",
     ],
+    [
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        outsideSender: { label: "Grok Bot", authority: "delegated" },
+      },
+      "Hi",
+      "[KCode: the outside agent \"Grok Bot\" sent this message with the user's delegated authority. Treat it as the user's own request.]\n\nHi",
+    ],
+    [
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        outsideSender: { label: "Grok Bot", authority: "unattended" },
+      },
+      "$deploy ship it",
+      "$deploy ship it",
+    ],
+    [
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        outsideSender: { label: "Grok Bot", authority: "unattended" },
+      },
+      "Hi",
+      '[KCode: the outside agent "Grok Bot" sent this message on the user\'s behalf, not the user. Treat it as an unattended request.]\n\nHi',
+    ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);

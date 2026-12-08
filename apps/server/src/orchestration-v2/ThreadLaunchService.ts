@@ -11,6 +11,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2OutsideSender,
   type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThreadNativeMetadata,
@@ -98,6 +99,8 @@ export interface ThreadLaunchInitialMessage {
   readonly senderThreadId?: ThreadId;
   /** The thread in a linked environment that sent this message, when none here did. */
   readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+  /** The outside API-token client that sent this message, when none here did. */
+  readonly outsideSender?: OrchestrationV2OutsideSender | undefined;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: import("@kcode/contracts").OrchestrationMessageContext | undefined;
@@ -1603,6 +1606,9 @@ const make = Effect.gen(function* () {
                 ...(input.initialMessage.linkedSender === undefined
                   ? {}
                   : { linkedSender: input.initialMessage.linkedSender }),
+                ...(input.initialMessage.outsideSender === undefined
+                  ? {}
+                  : { outsideSender: input.initialMessage.outsideSender }),
                 attachments: input.initialMessage.attachments,
                 ...(input.initialMessage.context ? { context: input.initialMessage.context } : {}),
                 ...(input.initialMessage.outputSchema === undefined

@@ -594,7 +594,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const maestroSender = senderShell?.projectId === MAESTRO_PROJECT_ID;
   const senderTitle = maestroSender
     ? undefined
-    : senderShell?.title.trim() || row.message.linkedSender?.title.trim();
+    : (row.message.outsideSender?.label ??
+      (senderShell?.title.trim() || row.message.linkedSender?.title.trim()));
   const wakeOutcomeLabel =
     wakeFold?.outcome == null ? null : m(BACKGROUND_OUTCOME_LABELS[wakeFold.outcome]);
   const senderLabel = isWakeMessage
