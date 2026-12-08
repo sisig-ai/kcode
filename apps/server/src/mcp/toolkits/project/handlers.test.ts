@@ -99,6 +99,8 @@ const clientLaunchHarness = (input: {
     readonly tool: string;
     readonly params: Record<string, unknown>;
   }>;
+  /** What `kcode_project_list` returns. */
+  readonly projectsPage?: ReadonlyArray<ProjectRecord>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -235,6 +237,11 @@ const clientLaunchHarness = (input: {
               } as unknown as ProjectRecord)
             : Option.none(),
         ),
+      listPage: () =>
+        Effect.succeed({
+          projects: [...(input.projectsPage ?? [])],
+          nextCursor: null,
+        }),
       workspaceScanDirectory: Effect.succeed,
     }),
     Layer.mock(PeerForwarding.PeerForwarding)(
@@ -1464,3 +1471,70 @@ it.effect(
     });
   },
 );
+
+it.effect("kcode_project_list hides Maestro and Suites from an outside control client only", () => {
+  const record = (id: string) =>
+    ({
+      id,
+      title: id,
+      workspaceRoot: `/projects/${id}`,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      deletedAt: null,
+    }) as unknown as ProjectRecord;
+  const projectsPage = [
+    record(MAESTRO_PROJECT_ID),
+    record(SUITES_PROJECT_ID),
+    record("project:normal"),
+  ];
+  const list = (callerThread?: OrchestrationV2ThreadShell) =>
+    Effect.gen(function* () {
+      const { dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+        projectsPage,
+        ...(callerThread === undefined ? {} : { callerThread }),
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const result = yield* toolkit.handle("kcode_project_list", {}).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((chunks) => chunks.at(-1)?.result),
+        Effect.provide(dependencies),
+      );
+      return (result as { readonly projects: ReadonlyArray<{ readonly id: string }> }).projects.map(
+        (project) => project.id,
+      );
+    });
+
+  return Effect.gen(function* () {
+    expect(yield* list()).toEqual(["project:normal"]);
+    const callerThread = {
+      id: ThreadId.make("thread:caller"),
+      projectId: ProjectId.make("project:caller"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus",
+      },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      activeRunId: "run:caller",
+      archivedAt: null,
+      deletedAt: null,
+    } as unknown as OrchestrationV2ThreadShell;
+    expect(yield* list(callerThread)).toEqual([
+      MAESTRO_PROJECT_ID,
+      SUITES_PROJECT_ID,
+      "project:normal",
+    ]);
+  });
+});

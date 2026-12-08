@@ -62,6 +62,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as MaestroService from "../maestro/MaestroService.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
@@ -85,6 +87,10 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import * as ControlPlaneHandlers from "./toolkits/controlPlane/handlers.ts";
+import { ControlPlaneToolkit } from "./toolkits/controlPlane/tools.ts";
+import * as SuiteMemoryHandlers from "./toolkits/suiteMemory/handlers.ts";
+import { SuiteMemoryToolkit } from "./toolkits/suiteMemory/tools.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const suiteId = SuiteId.make("suite:mcp-test");
@@ -2777,3 +2783,203 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "hides the control plane from every thread and lists it only to an outside client",
+  () => {
+    const thread = (token: string): McpInvocationContext.McpInvocationScope => ({
+      environmentId,
+      requestNamespace: token,
+      thread: {
+        threadId: ThreadId.make(`thread-${token}`),
+        providerSessionId: token,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 1,
+    });
+    const apiToken: McpInvocationContext.McpInvocationScope = {
+      environmentId,
+      requestNamespace: "api-token:control-plane",
+      thread: undefined,
+      client: {
+        sessionId: "api-token:control-plane",
+        label: "Grok Bot",
+        access: "full-access",
+        apiTokenId: "control-plane",
+        authority: "delegated",
+      },
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 1,
+    };
+    const enabled = (scope: McpInvocationContext.McpInvocationScope) =>
+      Effect.provideService(
+        Effect.sync(McpInvocationContext.visibleToExternalControlOnly),
+        McpInvocationContext.McpInvocationContext,
+        scope,
+      );
+    return Effect.gen(function* () {
+      expect(yield* enabled(apiToken)).toBe(true);
+      expect(yield* enabled(thread("plainToken"))).toBe(false);
+      expect(yield* enabled({ ...thread("maestroToken"), maestro: true })).toBe(false);
+      expect(
+        yield* enabled({
+          ...thread("suiteAgentToken"),
+          suite: { suiteId, agent: true, title: "Ops" },
+        }),
+      ).toBe(false);
+      expect(
+        yield* enabled({
+          ...apiToken,
+          client: { ...apiToken.client!, linked: true },
+        }),
+      ).toBe(false);
+
+      for (const tool of Object.values(ControlPlaneToolkit.tools)) {
+        expect(Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen)).toBe(
+          McpInvocationContext.visibleToExternalControlOnly,
+        );
+      }
+      expect(Object.keys(ControlPlaneToolkit.tools).toSorted()).toEqual(
+        [
+          "kcode_fleet_status",
+          "maestro_read",
+          "maestro_send",
+          "maestro_status",
+          "maestro_wait",
+          "suite_create",
+          "suite_get",
+          "suite_list",
+          "suite_read",
+          "suite_send",
+          "suite_update",
+          "suite_wait",
+        ].toSorted(),
+      );
+    });
+  },
+);
+
+it.effect("lists the control plane over HTTP only to an outside client", () => {
+  const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const layerApiTokens = McpApiTokenStore.layer.pipe(
+    Layer.provideMerge(Sqlite.layerMemory),
+    Layer.provide(layerPlatform),
+  );
+  const layerTest = Layer.mergeAll(
+    layerPlatform,
+    layerApiTokens,
+    ServerConfig.layerTest(process.cwd(), {
+      prefix: "kcode-mcp-control-plane-http-test-",
+    }).pipe(Layer.provide(layerPlatform)),
+    NodeHttpServer.layerTest,
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const store = yield* McpApiTokenStore.McpApiTokenStore;
+      const created = yield* store.create({
+        label: "Grok Bot",
+        authority: "unattended",
+        expiresInDays: null,
+      });
+      const threadToken = "provider-thread-control-plane";
+      const threadScope: McpInvocationContext.McpThreadInvocationScope = {
+        environmentId,
+        requestNamespace: "provider-thread-control-plane",
+        thread: {
+          threadId: ThreadId.make("thread-control-plane"),
+          providerSessionId: threadToken,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const layerServer = McpHttpServer.layerMcpTransport(
+        Layer.mergeAll(
+          McpHttpServer.toolkitRegistration(ControlPlaneToolkit, ControlPlaneHandlers.layer),
+          McpHttpServer.toolkitRegistration(SuiteMemoryToolkit, SuiteMemoryHandlers.layer),
+        ),
+      ).pipe(
+        // Production wires the real service into this registration; listing needs only its shape.
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+            Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "" }),
+            Layer.mock(PeerForwarding.PeerForwarding)({}),
+            Layer.mock(SuiteService.SuiteService)({ suiteOfThread: () => Effect.succeedNone }),
+            Layer.mock(SuiteMirror.SuiteMirror)({ suiteOfThread: () => Effect.succeedNone }),
+          ),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: (presented) =>
+              Effect.succeed(presented === threadToken ? threadScope : undefined),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(environmentId),
+            getDescriptor: Effect.die("unused"),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+      const listedTools = (authorization: string) =>
+        Effect.gen(function* () {
+          const headers = {
+            accept: "application/json, text/event-stream",
+            authorization,
+          };
+          const initialize = yield* httpClient.post("/mcp", {
+            headers,
+            body: HttpBody.text(
+              `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+              "application/json",
+            ),
+          });
+          expect(initialize.status).toBe(200);
+          const listed = yield* httpClient.post("/mcp", {
+            headers: {
+              ...headers,
+              "mcp-session-id": initialize.headers["mcp-session-id"]!,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.text(
+              `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+              "application/json",
+            ),
+          });
+          expect(listed.status).toBe(200);
+          const body = (yield* listed.json) as {
+            readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+          };
+          return body.result.tools.map((tool) => tool.name);
+        });
+
+      const apiTools = yield* listedTools(`Bearer ${created.secret}`);
+      expect(apiTools).toEqual(
+        expect.arrayContaining([
+          "kcode_fleet_status",
+          "suite_list",
+          "maestro_status",
+          "suite_memory_read",
+        ]),
+      );
+
+      const threadTools = yield* listedTools(`Bearer ${threadToken}`);
+      expect(threadTools).not.toContain("kcode_fleet_status");
+      expect(threadTools).not.toContain("suite_list");
+      expect(threadTools).not.toContain("maestro_status");
+      expect(threadTools).not.toContain("suite_memory_read");
+    }),
+  ).pipe(Effect.provide(layerTest));
+});

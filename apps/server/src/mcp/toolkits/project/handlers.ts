@@ -763,12 +763,20 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   kcode_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       const projects = yield* access;
       // Identities are resolved: linked environments find this side's project by repository.
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      // Maestro and Suites are the control plane's own homes, not project choices for an outside
+      // orchestrator; it reaches them through suite_list and maestro_status instead.
+      const visible = McpInvocationContext.externalControlClient(scope)
+        ? page.projects.filter(
+            (project) => project.id !== MAESTRO_PROJECT_ID && project.id !== SUITES_PROJECT_ID,
+          )
+        : page.projects;
+      return { ...page, projects: visible.map(yield* withSavedProjectSettings) };
     }),
   ),
   kcode_project_read: McpToolAccess.reads((input) =>

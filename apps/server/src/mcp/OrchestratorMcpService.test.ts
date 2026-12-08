@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   GitCommandError,
   isLiveSubagentShell,
+  MAESTRO_PROJECT_ID,
   MessageId,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -23,6 +24,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  SUITES_PROJECT_ID,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -4145,6 +4147,8 @@ describe("OrchestratorMcpService thread list", () => {
         { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
       ],
     },
+    shell("thread:maestro", MAESTRO_PROJECT_ID, false),
+    shell("thread:suite", SUITES_PROJECT_ID, false),
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
@@ -4153,6 +4157,13 @@ describe("OrchestratorMcpService thread list", () => {
         NodeServices.layer,
         NodeCrypto.layer,
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(shells.find((thread) => thread.id === threadId) ?? null),
+          getThreadRecords: (threadId) =>
+            Effect.succeed({
+              thread: shells.find((thread) => thread.id === threadId),
+              runs: [],
+            } as never),
           listProjectThreads: (input) =>
             Effect.succeed(
               shells.filter(
@@ -4272,6 +4283,43 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
     }).pipe(Effect.provide(service)),
   );
+
+  it.effect("never lists coordinator chats to an outside control client", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const suitesProject = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("suites"),
+      });
+      assert.deepStrictEqual(suitesProject.threads, []);
+      assert.match(suitesProject.note ?? "", /suite_list/);
+
+      const all = yield* mcp.listThreads(client, { allProjects: true });
+      const listedIds = all.threads.map((thread) => String(thread.threadId));
+      assert.notInclude(listedIds, "thread:maestro");
+      assert.notInclude(listedIds, "thread:suite");
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("still lists a coordinator chat to a thread scoped to its project", () => {
+    const internal: McpInvocationScope = {
+      ...client,
+      thread: {
+        threadId: ThreadId.make("thread:a-snoozed"),
+        providerSessionId: "provider-session:thread-list",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+    };
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(internal, {
+        projectId: ProjectId.make("maestro"),
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.threadId),
+        ["thread:maestro"],
+      );
+    }).pipe(Effect.provide(service));
+  });
 });
 
 describe("OrchestratorMcpService thread stop", () => {

@@ -26,7 +26,7 @@ import {
 type PendingRequestKind = OrchestrationV2PendingRuntimeRequestSummary["kind"];
 
 /** What a Suite's status adds up to. Facts only: nothing here is remembered between calls. */
-interface SuiteStatus {
+export interface SuiteStatus {
   readonly openApprovals: number;
   readonly openQuestions: number;
   readonly waitingOnUser: number;
@@ -82,7 +82,7 @@ const statusOf = (input: {
  * Every listed Suite's live status, from one shell read for all their local chats. A member whose
  * `environmentId` is another machine has no shell here, so it counts as unknown instead.
  */
-const statusesOf = Effect.fnUntraced(function* (listed: ReadonlyArray<Suite>) {
+export const statusesOf = Effect.fnUntraced(function* (listed: ReadonlyArray<Suite>) {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
     .getEnvironmentId;
   const local = listed.map((suite) => {
@@ -136,7 +136,7 @@ const maestroThreadOnly = Effect.fnUntraced(function* () {
   }
 });
 
-const summaryOf = (suite: Suite, status: SuiteStatus): SuiteSummary => ({
+export const summaryOf = (suite: Suite, status: SuiteStatus): SuiteSummary => ({
   suiteId: suite.id,
   title: suite.title,
   goal: suite.goal,

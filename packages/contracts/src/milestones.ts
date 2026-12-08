@@ -7,9 +7,11 @@ import {
   ProjectId,
   RunId,
   RuntimeRequestId,
+  SuiteId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { SuiteNeedsYouKind } from "./suite.ts";
 import { ThreadPullRequestKey } from "./threadPullRequest.ts";
 
 /**
@@ -62,6 +64,29 @@ export const MilestoneEvent = Schema.Union([
     type: Schema.Literal("thread.run_settled"),
     runId: RunId,
     outcome: Schema.Literals(["completed", "failed", "interrupted", "cancelled"]),
+  }),
+  Schema.Struct({
+    ...MilestoneEnvelope.fields,
+    type: Schema.Literal("maestro.run_settled"),
+    runId: RunId,
+    outcome: Schema.Literals(["completed", "failed", "interrupted", "cancelled"]),
+  }),
+  Schema.Struct({
+    ...MilestoneEnvelope.fields,
+    type: Schema.Literal("suite.run_settled"),
+    suiteId: SuiteId,
+    suiteSlug: Schema.String,
+    runId: RunId,
+    outcome: Schema.Literals(["completed", "failed", "interrupted", "cancelled"]),
+  }),
+  Schema.Struct({
+    ...MilestoneEnvelope.fields,
+    type: Schema.Literal("suite.needs_you"),
+    suiteId: SuiteId,
+    suiteSlug: Schema.String,
+    itemId: TrimmedNonEmptyString,
+    kind: SuiteNeedsYouKind,
+    summary: Schema.String,
   }),
   Schema.Struct({
     ...MilestoneEnvelope.fields,
@@ -146,6 +171,9 @@ export type MilestoneEvent = typeof MilestoneEvent.Type;
 
 export const MilestoneEventType = Schema.Literals([
   "thread.run_settled",
+  "maestro.run_settled",
+  "suite.run_settled",
+  "suite.needs_you",
   "thread.needs_input",
   "thread.input_resolved",
   "thread.guest_request",

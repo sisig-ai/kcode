@@ -53,6 +53,11 @@ const WorkflowParameters = Schema.Struct({
 
 const DESCRIPTIONS: Record<MilestoneEventValue["type"], string> = {
   "thread.run_settled": "A thread's turn ended: completed, failed, interrupted or cancelled.",
+  "maestro.run_settled":
+    "Maestro's conversation ended a turn: completed, failed, interrupted or cancelled.",
+  "suite.run_settled":
+    "A Suite coordinator's turn ended: completed, failed, interrupted or cancelled.",
+  "suite.needs_you": "A Suite gained a decision that waits on a person.",
   "thread.needs_input": "An agent waits on a person to answer a question or approve an action.",
   "thread.input_resolved": "A question or approval an agent waited on was answered, or lapsed.",
   "thread.guest_request": "A guest on a shared thread asked for something.",

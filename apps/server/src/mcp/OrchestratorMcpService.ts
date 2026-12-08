@@ -129,6 +129,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ServerSettings from "../serverSettings.ts";
 import {
   clientModeCeiling,
+  externalControlClient,
   type McpInvocationScope,
   type McpThreadInvocationScope,
   outsideSenderOf,
@@ -3740,10 +3741,19 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(listFailure));
       // Coordinator conversations are a private home, not work to list; only a listing already
-      // scoped to that project may see them.
-      const listedThreads = projectThreads.filter(
-        (thread) => isCoordinatorProjectId(projectId) || !isCoordinatorProjectId(thread.projectId),
-      );
+      // scoped to that project may see them. An outside control client never lists them, even
+      // there: it reaches them through suite_list and maestro_status.
+      const external = externalControlClient(scope);
+      const listedThreads = external
+        ? projectThreads.filter((thread) => !isCoordinatorProjectId(thread.projectId))
+        : projectThreads.filter(
+            (thread) =>
+              isCoordinatorProjectId(projectId) || !isCoordinatorProjectId(thread.projectId),
+          );
+      const note =
+        external && isCoordinatorProjectId(projectId)
+          ? "Coordinator chats are not listed here. Use suite_list for Suites and maestro_status for Maestro."
+          : undefined;
       const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
@@ -3818,6 +3828,7 @@ const make = Effect.gen(function* () {
         threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
         nextCursor,
         total,
+        ...(note === undefined ? {} : { note }),
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {

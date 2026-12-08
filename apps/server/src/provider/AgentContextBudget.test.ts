@@ -23,6 +23,7 @@ import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as MaestroService from "../maestro/MaestroService.ts";
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
@@ -121,6 +122,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(MaestroThreadReports)({}),
   Layer.mock(RemoteCoordinatorOutbox)({}),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
+  Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "" }),
   Layer.mock(GlobalSkillService.GlobalSkillService)({}),
   Layer.mock(SuiteService.SuiteService)({}),
   Layer.mock(SuiteMirror.SuiteMirror)({
@@ -202,7 +204,11 @@ it.effect("agent context matches the committed budget", () =>
                 enabledWhen !== visibleToMaestroOrLinkedClient &&
                 enabledWhen !== McpInvocationContext.visibleToSuiteAgentOnly &&
                 enabledWhen !== McpInvocationContext.visibleToSuiteThreadsOnly &&
-                enabledWhen !== McpInvocationContext.visibleToSuiteOwnedOnly
+                enabledWhen !== McpInvocationContext.visibleToSuiteOwnedOnly &&
+                enabledWhen !== McpInvocationContext.visibleToMaestroOrExternal &&
+                enabledWhen !== McpInvocationContext.visibleToSuiteAgentOrExternal &&
+                enabledWhen !== McpInvocationContext.visibleToSuiteThreadsOrExternal &&
+                enabledWhen !== McpInvocationContext.visibleToExternalControlOnly
               );
             })
             .map(({ tool }) => ({

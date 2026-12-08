@@ -5,6 +5,7 @@ import {
   EventId,
   GuestMessageId,
   GuestShareId,
+  MAESTRO_PROJECT_ID,
   MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -13,13 +14,20 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RuntimeRequestId,
+  SUITES_PROJECT_ID,
+  type Suite,
+  SuiteId,
+  type SuiteNeedsYouItem,
   ThreadId,
   type ThreadGuestMessage,
+  type SuitesSnapshot,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -29,6 +37,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 import * as OrchestrationMilestones from "./OrchestrationMilestones.ts";
 
@@ -42,24 +51,28 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed for milestones"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-const layerTest = OrchestrationMilestones.layer.pipe(
-  Layer.provideMerge(MilestoneHub.layer),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      layerDatabase,
-      ProjectionStore.layer.pipe(
-        Layer.provide(NodeCrypto.layerDigest),
-        Layer.provide(layerDatabase),
-      ),
-      EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
-      ProviderReplayHarness.layerWithRegistry(
-        { name: "milestones" },
-        ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+type SuiteMock = Partial<SuiteService.SuiteServiceShape>;
+const layerWith = (suites: SuiteMock) =>
+  OrchestrationMilestones.layer.pipe(
+    Layer.provideMerge(MilestoneHub.layer),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerDatabase,
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
+        EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "milestones" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        ),
+        Layer.mock(SuiteService.SuiteService)(suites),
       ),
     ),
-  ),
-);
+  );
+const layerTest = layerWith({ suiteOfCoordinator: () => Effect.succeedNone });
 
 it.effect("tells each thread transition once, with its lineage", () =>
   Effect.gen(function* () {
@@ -301,4 +314,132 @@ it.effect("tells each thread transition once, with its lineage", () =>
       childThreadId,
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("announces Maestro's and a Suite coordinator's settle for the control plane", () => {
+  const suite = { id: SuiteId.make("suite:milestones"), slug: "milestone-suite" } as Suite;
+  let coordinatorThreadId: ThreadId | undefined;
+  const layerCoordinator = layerWith({
+    suiteOfCoordinator: (threadId) =>
+      coordinatorThreadId === threadId ? Effect.succeedSome(suite) : Effect.succeedNone,
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const feeder = yield* OrchestrationMilestones.OrchestrationMilestones;
+    const hub = yield* MilestoneHub.MilestoneHub;
+    const settle = Effect.fn("test.settleCoordinator")(function* (
+      threadId: ThreadId,
+      projectId: ProjectId,
+    ) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create-${threadId}`),
+        threadId,
+        projectId,
+        title: "Coordinator",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`start-${threadId}`),
+        threadId,
+        messageId: MessageId.make(`message-${threadId}`),
+        text: "Handle the work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* feeder.handle({
+        id: EventId.make(`settle-${threadId}`),
+        threadId,
+        occurredAt: now,
+        type: "run.updated",
+        runId: run.id,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      });
+    });
+
+    const maestroThreadId = ThreadId.make("thread:maestro-milestone");
+    yield* settle(maestroThreadId, MAESTRO_PROJECT_ID);
+    const suiteThreadId = ThreadId.make("thread:suite-milestone");
+    coordinatorThreadId = suiteThreadId;
+    yield* settle(suiteThreadId, SUITES_PROJECT_ID);
+
+    const { events } = yield* hub.recent({ filter: { includeSubagentChildren: true } });
+    const maestro = events.find((event) => event.type === "maestro.run_settled");
+    assert.deepInclude(maestro, { threadId: maestroThreadId, outcome: "completed" });
+    const suiteSettled = events.find((event) => event.type === "suite.run_settled");
+    assert.deepInclude(suiteSettled, {
+      threadId: suiteThreadId,
+      suiteId: suite.id,
+      suiteSlug: "milestone-suite",
+      outcome: "completed",
+    });
+  }).pipe(Effect.provide(layerCoordinator));
+});
+
+it.effect("announces a Suite's new needs-you item once and ignores an unchanged snapshot", () =>
+  Effect.gen(function* () {
+    const suite: Suite = {
+      id: SuiteId.make("suite:needs-you"),
+      slug: "needs-you-suite",
+      needsYou: [] as ReadonlyArray<SuiteNeedsYouItem>,
+    } as Suite;
+    const item: SuiteNeedsYouItem = {
+      id: "needs-you:one",
+      kind: "approval",
+      title: "Approve the deploy",
+      detail: null,
+      threadEnvironmentId: null,
+      threadId: null,
+      commitmentId: null,
+      activityId: null,
+      since: "2026-12-08T00:00:00.000Z",
+      notifiedAt: null,
+    };
+    const withItem: Suite = { ...suite, needsYou: [item] };
+    const seen: Array<SuitesSnapshot> = [
+      { suites: [] },
+      { suites: [withItem] },
+      { suites: [withItem] },
+    ];
+    const done = yield* Deferred.make<void>();
+    // The tail only pulls after the third snapshot's body finished, so `done` marks its completion.
+    const changes: Stream.Stream<SuitesSnapshot, SuiteService.SuiteStoreError> =
+      Stream.fromIterable(seen).pipe(
+        Stream.concat(
+          Stream.fromEffect(Deferred.succeed(done, undefined).pipe(Effect.as(seen[2]!))),
+        ),
+      );
+    const layerNeedsYou = layerWith({
+      suiteOfCoordinator: () => Effect.succeedNone,
+      changes,
+    });
+    yield* Effect.gen(function* () {
+      const feeder = yield* OrchestrationMilestones.OrchestrationMilestones;
+      const hub = yield* MilestoneHub.MilestoneHub;
+      yield* feeder.start();
+      yield* Deferred.await(done);
+      const { events } = yield* hub.recent();
+      const announced = events.filter((event) => event.type === "suite.needs_you");
+      assert.strictEqual(announced.length, 1);
+      assert.deepInclude(announced[0], {
+        suiteId: suite.id,
+        suiteSlug: "needs-you-suite",
+        itemId: "needs-you:one",
+        kind: "approval",
+        summary: "Approve the deploy",
+      });
+    }).pipe(Effect.provide(layerNeedsYou));
+  }),
 );

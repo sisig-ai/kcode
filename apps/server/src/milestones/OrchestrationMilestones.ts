@@ -1,6 +1,7 @@
 import {
   type GuestMessageId,
   type GuestShareId,
+  MAESTRO_PROJECT_ID,
   type MilestoneActor,
   type MilestoneEvent,
   MilestoneId,
@@ -8,18 +9,22 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
+  SUITES_PROJECT_ID,
+  type Suite,
   type ThreadId,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
 const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputKind | null => {
@@ -50,6 +55,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const hub = yield* MilestoneHub.MilestoneHub;
+  const suites = yield* SuiteService.SuiteService;
   // A record updated again after a restart is not news unless its change is from after it.
   const since = yield* DateTime.now;
   const isNew = (at: DateTime.Utc | string) =>
@@ -154,6 +160,40 @@ const make = Effect.gen(function* () {
             runId: run.id,
             outcome: run.status,
           });
+          // The control plane hears a coordinator's own settle beside the thread event: Maestro
+          // and each Suite agent are the chats an outside orchestrator drives, not thread work.
+          if (
+            thread.projectId === MAESTRO_PROJECT_ID &&
+            thread.lineage.relationshipToParent !== "subagent"
+          ) {
+            out.push({
+              ...envelope(`maestro.run_settled:${run.id}`, thread, run.completedAt, {
+                type: "agent",
+                id: run.providerInstanceId,
+              }),
+              type: "maestro.run_settled",
+              runId: run.id,
+              outcome: run.status,
+            });
+          }
+          if (thread.projectId === SUITES_PROJECT_ID) {
+            const suite = yield* suites
+              .suiteOfCoordinator(event.threadId)
+              .pipe(Effect.orElseSucceed(() => Option.none<Suite>()));
+            if (Option.isSome(suite)) {
+              out.push({
+                ...envelope(`suite.run_settled:${run.id}`, thread, run.completedAt, {
+                  type: "agent",
+                  id: run.providerInstanceId,
+                }),
+                type: "suite.run_settled",
+                suiteId: suite.value.id,
+                suiteSlug: suite.value.slug,
+                runId: run.id,
+                outcome: run.status,
+              });
+            }
+          }
           break;
         }
         case "runtime-request.updated": {
@@ -227,6 +267,10 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  /** Needs-you items already announced, by Suite and item, so a listed item is not news again. */
+  const announcedNeedsYou = new Set<string>();
+  let seededNeedsYou = false;
+
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
@@ -234,6 +278,46 @@ const make = Effect.gen(function* () {
       Stream.runForEach(engine.streamDomainEvents, handle).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("orchestration milestone stream failed", { cause }),
+        ),
+      ),
+    );
+    // `changes` opens with the current snapshot: that one seeds the set so a restart does not
+    // replay decisions that were already listed before it.
+    yield* forkParked(
+      suites.changes.pipe(
+        Stream.runForEach((snapshot) =>
+          Effect.gen(function* () {
+            const out: Array<MilestoneEvent> = [];
+            for (const suite of snapshot.suites) {
+              for (const item of suite.needsYou) {
+                const key = `${suite.id}:${item.id}`;
+                if (announcedNeedsYou.has(key)) continue;
+                announcedNeedsYou.add(key);
+                // The first snapshot only seeds the set, so a restart does not replay old items.
+                if (!seededNeedsYou) continue;
+                out.push({
+                  id: MilestoneId.make(`suite.needs_you:${suite.id}:${item.id}`),
+                  occurredAt: item.since,
+                  projectId: SUITES_PROJECT_ID,
+                  threadId: item.threadId,
+                  parentThreadId: null,
+                  actor: { type: "system" },
+                  isSubagentChild: false,
+                  type: "suite.needs_you",
+                  suiteId: suite.id,
+                  suiteSlug: suite.slug,
+                  itemId: item.id,
+                  kind: item.kind,
+                  summary: item.title,
+                });
+              }
+            }
+            seededNeedsYou = true;
+            yield* Effect.forEach(out, hub.publish, { discard: true });
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Suite needs-you milestone stream failed", { cause }),
         ),
       ),
     );

@@ -416,6 +416,17 @@ export const visibleToMaestroOrExternal = (): boolean => {
   );
 };
 
+/**
+ * `McpSchema.EnabledWhen` for the standalone control plane: an outside client with no thread to
+ * act as. The control plane names its Suite or Maestro explicitly, so no thread's tool list grows.
+ * Discovery only: the handlers refuse other callers too.
+ */
+export const visibleToExternalControlOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope !== undefined && externalControlClient(scope);
+};
+
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
   ? PreviewAutomationUnavailableError
   : McpCapabilityUnavailableError;

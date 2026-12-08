@@ -134,6 +134,8 @@ import { MaestroSuitesToolkit } from "./toolkits/maestroSuites/tools.ts";
 import * as MaestroSuitesHandlers from "./toolkits/maestroSuites/handlers.ts";
 import { SuiteSyncToolkit } from "./toolkits/suiteSync/tools.ts";
 import * as SuiteSyncHandlers from "./toolkits/suiteSync/handlers.ts";
+import { ControlPlaneToolkit } from "./toolkits/controlPlane/tools.ts";
+import * as ControlPlaneHandlers from "./toolkits/controlPlane/handlers.ts";
 import { GlobalSkillSyncToolkit } from "./toolkits/globalSkillSync/tools.ts";
 import * as GlobalSkillSyncHandlers from "./toolkits/globalSkillSync/handlers.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
@@ -1656,6 +1658,15 @@ const layerMaestroSuitesToolkit = toolkitRegistration(
 
 const layerSuiteSyncToolkit = toolkitRegistration(SuiteSyncToolkit, SuiteSyncHandlers.layer);
 
+/**
+ * The standalone control plane an outside orchestrator drives. Every tool is listed only to an
+ * outside control client (`visibleToExternalControlOnly`), so no thread's tool list grows.
+ */
+const layerControlPlaneToolkit = toolkitRegistration(
+  ControlPlaneToolkit,
+  ControlPlaneHandlers.layer,
+).pipe(Layer.provide(OrchestratorMcpService.layer));
+
 const layerGlobalSkillSyncToolkit = toolkitRegistration(
   GlobalSkillSyncToolkit,
   GlobalSkillSyncHandlers.layer,
@@ -1751,6 +1762,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerMaestroToolkits,
   layerSuiteToolkits,
+  layerControlPlaneToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
