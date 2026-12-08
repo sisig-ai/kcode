@@ -54,6 +54,12 @@ import {
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
+import {
+  isValidSuiteSlug,
+  looksLikeSuiteId,
+  slugifySuiteTitle,
+  uniqueSuiteSlug,
+} from "@kcode/shared/suiteSlug";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -131,6 +137,10 @@ export interface SuiteServiceShape {
   /** The current snapshot first, then a full snapshot after every mutation. */
   readonly changes: Stream.Stream<SuitesSnapshot, SuiteStoreError>;
   readonly get: (suiteId: SuiteId) => Effect.Effect<Suite, SuiteNotFoundError | SuiteStoreError>;
+  /** A Suite by slug, by an old slug it left behind, or by id. */
+  readonly resolveSuite: (
+    ref: string,
+  ) => Effect.Effect<Suite, SuiteNotFoundError | SuiteStoreError>;
   readonly create: (
     input: SuiteCreateInput,
   ) => Effect.Effect<Suite, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
@@ -309,6 +319,8 @@ export class SuiteService extends Context.Service<SuiteService, SuiteServiceShap
 
 const SUITE_INPUT_REASON =
   "A Suite needs a title of 1-80 characters, a goal of at most 2000, and instructions of at most 3000.";
+const SUITE_SLUG_REASON =
+  "A Suite slug needs lowercase letters and numbers joined by single hyphens, 1-48 characters, and cannot be maestro, suites, new, or all.";
 export const SUITE_MEMORY_INPUT_REASON =
   "A Suite memory needs a key of 1-64 characters and text of 1-600 characters.";
 const SUITE_ARTIFACT_NAME_REASON = `An artifact needs a name of 1-${SUITE_ARTIFACT_NAME_MAX_LENGTH} characters.`;
@@ -332,6 +344,7 @@ export const decodeMemoryWrite = Schema.decodeUnknownEffect(
 interface SuiteRow {
   readonly suiteId: string;
   readonly title: string;
+  readonly slug: string;
   readonly goal: string;
   readonly instructions: string;
   readonly color: string;
@@ -671,6 +684,7 @@ const make = Effect.gen(function* () {
     return {
       id: suiteId,
       title: row.title,
+      slug: row.slug,
       goal: row.goal,
       instructions: row.instructions,
       color: toSuiteColor(row.color),
@@ -693,7 +707,7 @@ const make = Effect.gen(function* () {
 
   const loadAllSuites = Effect.gen(function* () {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, instructions, color, icon,
+      SELECT suite_id AS "suiteId", title, slug, goal, instructions, color, icon,
              coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt",
              autonomy_enabled AS "autonomyEnabled", autonomy_paused AS "autonomyPaused",
@@ -710,7 +724,7 @@ const make = Effect.gen(function* () {
 
   const readSuite = Effect.fnUntraced(function* (suiteId: SuiteId) {
     const rows = yield* sql<SuiteRow>`
-      SELECT suite_id AS "suiteId", title, goal, instructions, color, icon,
+      SELECT suite_id AS "suiteId", title, slug, goal, instructions, color, icon,
              coordinator_thread_id AS "coordinatorThreadId",
              created_at AS "createdAt", archived_at AS "archivedAt",
              autonomy_enabled AS "autonomyEnabled", autonomy_paused AS "autonomyPaused",
@@ -757,6 +771,29 @@ const make = Effect.gen(function* () {
     }
     return suite.value;
   });
+
+  const resolveSuite: SuiteServiceShape["resolveSuite"] = Effect.fn("SuiteService.resolveSuite")(
+    function* (ref) {
+      const needle = ref.trim().toLowerCase();
+      const bySlug = yield* sql<IdRow>`
+        SELECT suite_id AS "id" FROM suites WHERE slug = ${needle} LIMIT 1
+      `.pipe(Effect.mapError(storeError("read")));
+      const slugRow = bySlug[0];
+      if (slugRow !== undefined) return yield* get(SuiteId.make(slugRow.id));
+
+      const byAlias = yield* sql<IdRow>`
+        SELECT suite_id AS "id" FROM suite_slug_aliases WHERE alias = ${needle} LIMIT 1
+      `.pipe(Effect.mapError(storeError("read")));
+      const aliasRow = byAlias[0];
+      if (aliasRow !== undefined) return yield* get(SuiteId.make(aliasRow.id));
+
+      // An id is the last thing tried, so a slug that looks like one still wins above.
+      if (looksLikeSuiteId(needle)) return yield* get(SuiteId.make(needle));
+      return yield* new SuiteNotFoundError({
+        suiteId: SuiteId.make(needle === "" ? "empty" : needle),
+      });
+    },
+  );
 
   const readProject = projects
     .getById(SUITES_PROJECT_ID, { includeDeleted: true })
@@ -837,12 +874,22 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(storeError("create")));
 
         const createdAt = yield* nowIso;
+        const existingSlugs = yield* sql<IdRow>`
+          SELECT slug AS "id" FROM suites
+          UNION
+          SELECT alias AS "id" FROM suite_slug_aliases
+        `.pipe(Effect.mapError(storeError("create")));
+        const takenSlugs = new Set(existingSlugs.map((row) => row.id));
+        const slug = uniqueSuiteSlug(slugifySuiteTitle(decoded.title), (candidate) =>
+          takenSlugs.has(candidate),
+        );
         yield* sql`
           INSERT INTO suites
-            (suite_id, title, goal, color, icon, coordinator_thread_id, created_at, archived_at)
+            (suite_id, title, slug, goal, color, icon, coordinator_thread_id, created_at,
+             archived_at)
           VALUES
-            (${suiteId}, ${decoded.title}, ${decoded.goal ?? ""}, ${decoded.color ?? "blue"},
-             ${decoded.icon ?? null}, ${threadId}, ${createdAt}, NULL)
+            (${suiteId}, ${decoded.title}, ${slug}, ${decoded.goal ?? ""},
+             ${decoded.color ?? "blue"}, ${decoded.icon ?? null}, ${threadId}, ${createdAt}, NULL)
         `.pipe(Effect.mapError(storeError("create")));
 
         yield* publish;
@@ -869,6 +916,26 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => new SuiteInputError({ reason: invalidReason })),
     );
     const current = yield* get(decoded.suiteId);
+    const requestedSlug = decoded.slug;
+    const slugChanged = requestedSlug !== undefined && requestedSlug !== current.slug;
+    if (requestedSlug !== undefined && requestedSlug !== current.slug) {
+      if (!isValidSuiteSlug(requestedSlug)) {
+        return yield* new SuiteInputError({ reason: SUITE_SLUG_REASON });
+      }
+      const conflicts = yield* sql<IdRow>`
+        SELECT suite_id AS "id" FROM suites
+        WHERE slug = ${requestedSlug} AND suite_id != ${current.id}
+        UNION ALL
+        SELECT suite_id AS "id" FROM suite_slug_aliases
+        WHERE alias = ${requestedSlug} AND suite_id != ${current.id}
+        LIMIT 1
+      `.pipe(Effect.mapError(storeError("update")));
+      if (conflicts.length > 0) {
+        return yield* new SuiteInputError({
+          reason: `The slug '${requestedSlug}' is already used by another Suite.`,
+        });
+      }
+    }
     const title = decoded.title ?? current.title;
     const goal = decoded.goal ?? current.goal;
     const instructions = decoded.instructions ?? current.instructions;
@@ -975,9 +1042,28 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.asVoid, Effect.mapError(storeError("update"))),
       );
     }
-    if (changes.length === 0) return current;
+    if (changes.length === 0 && !slugChanged) return current;
 
     yield* Effect.forEach(changes, (change) => change, { discard: true });
+
+    if (slugChanged && requestedSlug !== undefined) {
+      // One transaction: an alias that lands without the new slug would point at nothing.
+      yield* Effect.gen(function* () {
+        yield* sql`
+          DELETE FROM suite_slug_aliases
+          WHERE alias = ${requestedSlug} AND suite_id = ${current.id}
+        `;
+        if (current.slug !== "") {
+          yield* sql`
+            INSERT OR REPLACE INTO suite_slug_aliases (alias, suite_id, created_at)
+            VALUES (${current.slug}, ${current.id}, ${yield* nowIso})
+          `;
+        }
+        yield* sql`
+          UPDATE suites SET slug = ${requestedSlug} WHERE suite_id = ${current.id}
+        `;
+      }).pipe(sql.withTransaction, Effect.mapError(storeError("update")));
+    }
 
     if (title !== current.title) {
       // A Suite whose agent chat was deleted still renames: the row is what a client reads.
@@ -1860,6 +1946,7 @@ const make = Effect.gen(function* () {
     list,
     changes,
     get,
+    resolveSuite,
     create,
     update,
     suiteOfCoordinator,

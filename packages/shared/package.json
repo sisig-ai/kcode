@@ -543,6 +543,10 @@
       "types": "./src/suiteQuietHours.ts",
       "import": "./src/suiteQuietHours.ts"
     },
+    "./suiteSlug": {
+      "types": "./src/suiteSlug.ts",
+      "import": "./src/suiteSlug.ts"
+    },
     "./suiteWakeMessage": {
       "types": "./src/suiteWakeMessage.ts",
       "import": "./src/suiteWakeMessage.ts"

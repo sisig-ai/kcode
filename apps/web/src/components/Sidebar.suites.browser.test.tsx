@@ -147,6 +147,7 @@ function scopedSuite(input: {
   return {
     id: SuiteId.make(input.id),
     title: input.title,
+    slug: input.id,
     goal: "Get it done",
     instructions: "",
     color: input.color ?? "blue",

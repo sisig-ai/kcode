@@ -89,6 +89,7 @@ function makeSuite(overrides: Partial<ScopedSuite> = {}): ScopedSuite {
   return {
     id: suiteId,
     title: "Ship the beta",
+    slug: "ship-the-beta",
     goal: "Ship the Suites beta to the desktop app",
     instructions: "",
     color: "blue",

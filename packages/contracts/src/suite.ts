@@ -40,9 +40,19 @@ export const SUITE_ARTIFACT_NAME_MAX_LENGTH = 80;
 export const SUITE_ARTIFACT_CONTENT_MAX_LENGTH = 200_000;
 export const SUITE_ARTIFACT_MAX_COUNT = 100;
 export const SUITE_MEMORY_MAX_ENTRIES = 200;
+export const SUITE_SLUG_MAX_LENGTH = 48;
 
 export const SuiteTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(SUITE_TITLE_MAX_LENGTH));
 export type SuiteTitle = typeof SuiteTitle.Type;
+
+export const SuiteSlug = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(SUITE_SLUG_MAX_LENGTH),
+  Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+).annotate({
+  description: "Lowercase words joined by single hyphens, such as project-kcode.",
+});
+export type SuiteSlug = typeof SuiteSlug.Type;
 
 export const SuiteGoal = TrimmedString.check(Schema.isMaxLength(SUITE_GOAL_MAX_LENGTH));
 export type SuiteGoal = typeof SuiteGoal.Type;
@@ -326,6 +336,8 @@ export type SuiteNeedsYouItem = typeof SuiteNeedsYouItem.Type;
 export const Suite = Schema.Struct({
   id: SuiteId,
   title: SuiteTitle,
+  // Older servers on linked machines do not send a slug yet; those read as empty.
+  slug: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   goal: SuiteGoal,
   // Older servers on linked machines do not send instructions yet.
   instructions: SuiteInstructions.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -390,6 +402,8 @@ export type SuiteAttentionPatch = typeof SuiteAttentionPatch.Type;
 export const SuiteUpdateInput = Schema.Struct({
   suiteId: SuiteId,
   title: Schema.optionalKey(SuiteTitle),
+  /** An explicit rename; a title change never moves the slug. */
+  slug: Schema.optionalKey(SuiteSlug),
   goal: Schema.optionalKey(SuiteGoal),
   instructions: Schema.optionalKey(SuiteInstructions),
   color: Schema.optionalKey(SuiteColor),

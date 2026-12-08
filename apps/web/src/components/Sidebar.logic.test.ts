@@ -894,6 +894,7 @@ describe("excludeSuiteMemberThreads", () => {
   }): ScopedSuite => ({
     id: SuiteId.make("suite-1"),
     title: "Suite",
+    slug: "suite",
     goal: "",
     instructions: "",
     color: "blue",
@@ -1005,6 +1006,7 @@ describe("Suite rows in search and traversal", () => {
   }): ScopedSuite => ({
     id: SuiteId.make(input.id),
     title: input.id,
+    slug: input.id,
     goal: "",
     instructions: "",
     color: "blue",

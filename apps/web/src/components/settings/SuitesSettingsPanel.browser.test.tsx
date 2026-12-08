@@ -134,6 +134,7 @@ function suite(overrides: Partial<ScopedSuite>): ScopedSuite {
     environmentId,
     id: SuiteId.make("suite-1"),
     title: "Active suite",
+    slug: "active-suite",
     goal: "Ship the thing",
     instructions: "",
     color: "blue",

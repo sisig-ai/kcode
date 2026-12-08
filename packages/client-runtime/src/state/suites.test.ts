@@ -130,6 +130,7 @@ function makeSuite(input: {
   return {
     id: SuiteId.make(input.id),
     title: input.title,
+    slug: input.id,
     goal: "",
     instructions: "",
     color: "blue",

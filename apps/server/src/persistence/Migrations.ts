@@ -156,6 +156,7 @@ import Migration0142 from "./Migrations/142_SuiteBackgroundTurnModel.ts";
 import Migration0143 from "./Migrations/143_SuiteIcon.ts";
 import Migration0144 from "./Migrations/144_GlobalSkills.ts";
 import Migration0145 from "./Migrations/145_AgentInstructions.ts";
+import Migration0146 from "./Migrations/146_SuiteSlugsAndMcpApiTokens.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -304,6 +305,7 @@ const migrationEntries = [
   [143, "SuiteIcon", Migration0143],
   [144, "GlobalSkills", Migration0144],
   [145, "AgentInstructions", Migration0145],
+  [146, "SuiteSlugsAndMcpApiTokens", Migration0146],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

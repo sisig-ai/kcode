@@ -106,6 +106,7 @@ function suiteFixture(overrides: Partial<Suite> = {}): Suite {
   return {
     id: SuiteId.make("relay-suite"),
     title: "Invoice dates",
+    slug: "invoice-dates",
     goal: "Invoice dates are right in every time zone.",
     instructions: "",
     color: "blue",

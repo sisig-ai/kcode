@@ -470,6 +470,85 @@ it.effect("renaming a Suite whose agent chat is gone still saves and publishes",
   );
 });
 
+it.effect("assigns a legible slug and counts up on a repeated title", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const first = yield* service.create({ title: "Project KCode" });
+      const second = yield* service.create({ title: "Project KCode" });
+
+      assert.equal(first.slug, "project-kcode");
+      assert.equal(second.slug, "project-kcode-2");
+    }),
+  );
+});
+
+it.effect("a title change keeps the slug", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Before" });
+      const renamed = yield* service.update({ suiteId: suite.id, title: "After" });
+
+      assert.equal(renamed.title, "After");
+      assert.equal(renamed.slug, "before");
+    }),
+  );
+});
+
+it.effect("an explicit rename keeps the old slug as an alias, and ids still resolve", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Old Name" });
+      const renamed = yield* service.update({ suiteId: suite.id, slug: "new-name" });
+
+      assert.equal(renamed.slug, "new-name");
+      assert.equal((yield* service.resolveSuite("new-name")).id, suite.id);
+      assert.equal((yield* service.resolveSuite("old-name")).id, suite.id);
+      assert.equal((yield* service.resolveSuite(suite.id)).id, suite.id);
+      assert.equal((yield* service.resolveSuite(`  ${suite.id.toUpperCase()}  `)).id, suite.id);
+
+      const back = yield* service.update({ suiteId: suite.id, slug: "old-name" });
+      assert.equal(back.slug, "old-name");
+      assert.equal((yield* service.resolveSuite("new-name")).id, suite.id);
+    }),
+  );
+});
+
+it.effect("refuses a rename to another Suite's slug or alias, and reports an unknown slug", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const first = yield* service.create({ title: "Alpha" });
+      const second = yield* service.create({ title: "Beta" });
+
+      const takenSlug = yield* service
+        .update({ suiteId: second.id, slug: "alpha" })
+        .pipe(Effect.flip);
+      assert.equal(takenSlug._tag, "SuiteInputError");
+
+      yield* service.update({ suiteId: first.id, slug: "alpha-renamed" });
+      const takenAlias = yield* service
+        .update({ suiteId: second.id, slug: "alpha" })
+        .pipe(Effect.flip);
+      assert.equal(takenAlias._tag, "SuiteInputError");
+
+      const reserved = yield* service
+        .update({ suiteId: second.id, slug: "maestro" })
+        .pipe(Effect.flip);
+      assert.equal(reserved._tag, "SuiteInputError");
+
+      const missing = yield* service.resolveSuite("no-such-suite").pipe(Effect.flip);
+      assert.equal(missing._tag, "SuiteNotFoundError");
+    }),
+  );
+});
+
 it.effect("updating a Suite refuses a title or goal outside the contract's limits", () => {
   const harness = makeHarness();
   const suites = makeLayer(harness);
