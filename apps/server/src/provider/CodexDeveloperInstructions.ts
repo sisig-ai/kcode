@@ -100,6 +100,8 @@ export function buildCodexAgentInstructionsContext(runtime: {
     replaceGlobal: runtime.replaceGlobalAgentInstructions === true,
     // Codex has no way to stop loading the user-global AGENTS.md, so the block says to ignore it.
     globalFileSkipped: false,
+    globalFileHint:
+      'Codex puts that file first in its AGENTS.md instructions: when the line "--- project-doc ---" is there, everything above it is the user-global file.',
   });
   return agentInstructions === ""
     ? {}

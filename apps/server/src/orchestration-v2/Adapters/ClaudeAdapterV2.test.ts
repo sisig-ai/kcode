@@ -355,19 +355,23 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
   });
 
-  it("adds the user's Agent Instructions and drops the user-global file when they replace it", () => {
+  it("adds the user's Agent Instructions and excludes the user-global CLAUDE.md when they replace it", () => {
     const base = {
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       nativeThreadId: "native-agent-instructions",
       resume: false,
       cwd: "/workspace",
       settings: AUTO_COMPACT_CLAUDE_SETTINGS,
+      globalInstructionFiles: ["/home/me/.claude/CLAUDE.md", "/home/me/.claude/rules/**"],
     } as const;
     const append = (options: ReturnType<typeof ClaudeAdapterV2.makeClaudeQueryOptions>) =>
       (options.systemPrompt as { readonly append?: string }).append ?? "";
+    const excludes = (options: ReturnType<typeof ClaudeAdapterV2.makeClaudeQueryOptions>) =>
+      typeof options.settings === "object" ? options.settings.claudeMdExcludes : undefined;
 
-    // Empty and unchecked changes nothing, and the SDK's default still loads every source.
+    // Empty and unchecked changes nothing.
     const defaults = ClaudeAdapterV2.makeClaudeQueryOptions(base);
+    assert.isUndefined(excludes(defaults));
     assert.isUndefined(defaults.settingSources);
     assert.notInclude(append(defaults), "<agent_instructions>");
 
@@ -376,19 +380,23 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       ...base,
       agentInstructions: "Always answer in French.",
     });
-    assert.isUndefined(alongside.settingSources);
+    assert.isUndefined(excludes(alongside));
     assert.include(
       append(alongside),
       "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. Follow them alongside your other instruction files.\n\nAlways answer in French.\n</agent_instructions>",
     );
 
-    // Checked: Claude Code skips ~/.claude/CLAUDE.md, and the block says so plainly.
+    // Checked: the user-global files are excluded, every setting source still loads.
     const replacing = ClaudeAdapterV2.makeClaudeQueryOptions({
       ...base,
       agentInstructions: "Always answer in French.",
       replaceGlobalAgentInstructions: true,
     });
-    assert.deepEqual(replacing.settingSources, ["project", "local"]);
+    assert.deepEqual(excludes(replacing), [
+      "/home/me/.claude/CLAUDE.md",
+      "/home/me/.claude/rules/**",
+    ]);
+    assert.isUndefined(replacing.settingSources);
     assert.include(
       append(replacing),
       "<agent_instructions>\nThe user's Agent Instructions from KCode Settings. They replace the user's global instruction file.\n\nAlways answer in French.\n</agent_instructions>",
@@ -397,12 +405,15 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     // The block is last, so it never clobbers the persona or orchestration text.
     assert.isTrue(append(replacing).trimEnd().endsWith("</agent_instructions>"));
 
-    // Checked with no content: nothing to add, but the global file still goes.
+    // Checked with no content: nothing to add, but the global file is still excluded.
     const replacingNothing = ClaudeAdapterV2.makeClaudeQueryOptions({
       ...base,
       replaceGlobalAgentInstructions: true,
     });
-    assert.deepEqual(replacingNothing.settingSources, ["project", "local"]);
+    assert.deepEqual(excludes(replacingNothing), [
+      "/home/me/.claude/CLAUDE.md",
+      "/home/me/.claude/rules/**",
+    ]);
     assert.equal(append(replacingNothing), append(defaults));
   });
 

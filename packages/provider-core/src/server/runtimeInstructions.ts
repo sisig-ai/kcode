@@ -158,6 +158,8 @@ export function buildAgentInstructionsBlock(input: {
   readonly content: string | undefined;
   readonly replaceGlobal: boolean;
   readonly globalFileSkipped: boolean;
+  /** Where this harness puts the user-global file, so the model can tell it from project files. */
+  readonly globalFileHint?: string;
 }): string {
   const content = input.content?.trim() ?? "";
   if (!input.replaceGlobal) {
@@ -170,7 +172,7 @@ export function buildAgentInstructionsBlock(input: {
       ? ""
       : `<agent_instructions>\nThe user's Agent Instructions from KCode Settings. They replace the user's global instruction file.\n\n${content}\n</agent_instructions>`;
   }
-  return `<agent_instructions mode="replace">\nThe user chose to replace their user-global instruction file (such as ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md, ~/.config/opencode/AGENTS.md or ~/.pi/agent/AGENTS.md). Ignore any instructions that came from that user-global file. Instruction files inside the project or repository still apply.${content === "" ? "" : `\n\nFollow these instructions instead:\n\n${content}`}\n</agent_instructions>`;
+  return `<agent_instructions mode="replace">\nThe user chose to replace their user-global instruction file (such as ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.gemini/GEMINI.md, ~/.config/opencode/AGENTS.md or ~/.pi/agent/AGENTS.md). Ignore any instructions that came from that user-global file.${input.globalFileHint === undefined ? "" : ` ${input.globalFileHint}`} Instruction files inside the project or repository still apply.${content === "" ? "" : `\n\nFollow these instructions instead:\n\n${content}`}\n</agent_instructions>`;
 }
 
 /**
