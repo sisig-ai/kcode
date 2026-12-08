@@ -1761,14 +1761,14 @@ it.effect(
         );
         expect(parentTools.filter((name) => name.startsWith("maestro_"))).toEqual([]);
 
-        // Only a thread whose turn is Maestro's can message Maestro, and every Suite agent can.
+        // Every thread but Maestro's own can message Maestro.
         expect(yield* listedTools("ownedToken")).toContain("kcode_maestro_send");
-        expect(parentTools).not.toContain("kcode_maestro_send");
+        expect(parentTools).toContain("kcode_maestro_send");
         expect(maestroTools).not.toContain("kcode_maestro_send");
 
         // Only a thread whose turn a Suite agent started can message that Suite agent.
         expect(yield* listedTools("suiteOwnedToken")).toContain("kcode_suite_send");
-        expect(yield* listedTools("suiteOwnedToken")).not.toContain("kcode_maestro_send");
+        expect(yield* listedTools("suiteOwnedToken")).toContain("kcode_maestro_send");
 
         // A Suite agent gets its own tools; a member thread reads the Suite's memory and shares its artifacts.
         const suiteAgentTools = yield* listedTools("suiteAgentToken");

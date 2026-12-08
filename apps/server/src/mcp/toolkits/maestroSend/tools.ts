@@ -1,4 +1,4 @@
-/** How a thread that Maestro owns messages it, and what a linked environment collects from here. */
+/** How a thread messages Maestro, and what a linked environment collects from here. */
 import {
   KCODE_COORDINATOR_REPORTS_WAIT_TOOL,
   OrchestratorMcpFailure,
@@ -26,7 +26,7 @@ export const MaestroSendResult = Schema.Struct({ delivery: Schema.Literal("sent"
 
 const MaestroSendTool = Tool.make(KCODE_MAESTRO_SEND_TOOL, {
   description:
-    "Message Maestro, the agent that gave you this work, only when you are blocked or need a decision only it can make, never for routine progress or status updates. KCode reports to Maestro by itself when you are blocked, or when your turn finishes with no background work left, so never send your final result with this.",
+    "Message Maestro, the KCode agent that runs the user's threads: when it gave you this work and you are blocked or need a decision, or, after the user agrees, to change a KCode setting (Maestro owns settings). Never for routine progress or your final result.",
   parameters: MaestroSendInput,
   success: MaestroSendResult,
   failure: OrchestratorMcpFailure,
@@ -42,7 +42,7 @@ const MaestroSendTool = Tool.make(KCODE_MAESTRO_SEND_TOOL, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOwnedOrSuiteAgent);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToNonMaestroThreads);
 
 const CoordinatorReportsWaitTool = Tool.make(KCODE_COORDINATOR_REPORTS_WAIT_TOOL, {
   description:

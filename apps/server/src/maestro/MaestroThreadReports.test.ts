@@ -95,6 +95,7 @@ const makeLayer = () => {
       MaestroService.MaestroService,
       Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
         return {
           workspaceRoot: "/tmp/kcode-maestro-thread-reports-test",
           latestThreadId: projections
@@ -111,7 +112,32 @@ const makeLayer = () => {
                   }),
               ),
             ),
-          ensure: () => Effect.die("These tests create their Maestro chat themselves"),
+          ensure: () =>
+            Effect.gen(function* () {
+              yield* orchestrator.dispatch({
+                type: "thread.create",
+                commandId: CommandId.make("ensure-maestro-chat"),
+                threadId: ensuredMaestroChat,
+                projectId: MAESTRO_PROJECT_ID,
+                title: "Maestro",
+                modelSelection,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdBy: "system",
+                creationSource: "server",
+              });
+              return { projectId: MAESTRO_PROJECT_ID, threadId: ensuredMaestroChat };
+            }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new MaestroService.MaestroServiceError({
+                    message: "Failed to create the Maestro conversation.",
+                    cause,
+                  }),
+              ),
+            ),
         } satisfies MaestroService.MaestroServiceShape;
       }),
     ).pipe(Layer.provide(layerRuntime)),
@@ -122,6 +148,7 @@ const makeLayer = () => {
 };
 
 const maestroChat = ThreadId.make("thread:maestro-chat");
+const ensuredMaestroChat = ThreadId.make("thread:maestro-chat-ensured");
 const worker = ThreadId.make("thread:worker");
 
 type WakeMessage =
@@ -1152,7 +1179,7 @@ it.effect("sends a Suite agent's own message to it only while it owns the turn",
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect("lets a Suite agent message Maestro even when Maestro did not start its turn", () =>
+it.effect("lets any thread message Maestro, even when Maestro did not start its turn", () =>
   Effect.gen(function* () {
     const t = yield* harness;
     yield* t.createSuiteAgent(suiteChat, suiteTitle);
@@ -1168,12 +1195,35 @@ it.effect("lets a Suite agent message Maestro even when Maestro did not start it
     assert.include(sent[0]!.text, "The Suite is one decision short.");
     assert.equal(yield* t.reports.ownerKindOf(suiteChat), null);
 
-    // An ordinary thread whose turn nobody owns cannot reach Maestro that way.
+    // An ordinary project thread reaches the latest Maestro chat the same way.
     yield* t.createThread(worker);
     yield* t.startTurn(worker);
-    assert.equal((yield* t.reports.sendToMaestro(worker, "Half done")).status, "not_owned");
+    assert.equal((yield* t.reports.sendToMaestro(worker, "Half done")).status, "sent");
+    const fromWorker = yield* t.reportsFrom(maestroChat, worker);
+    assert.equal(fromWorker.length, 1);
+    assert.include(fromWorker[0]!.text, "Message from thread [Fix the login bug]");
+    assert.include(fromWorker[0]!.text, "Half done");
     yield* t.endTurn(run);
   }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "creates a Maestro chat for a thread when Maestro has none, and refuses Maestro's own",
+  () =>
+    Effect.gen(function* () {
+      const t = yield* harness;
+      assert.equal((yield* t.reports.sendToMaestro(maestroChat, "Hi")).status, "not_owned");
+
+      // No active Maestro chat to reach: the service creates one and delivers the message to it.
+      yield* t.archive(maestroChat);
+      yield* t.createThread(worker);
+      yield* t.startTurn(worker);
+      assert.equal((yield* t.reports.sendToMaestro(worker, "Half done")).status, "sent");
+      const sent = yield* t.reportsFrom(ensuredMaestroChat, worker);
+      assert.equal(sent.length, 1);
+      assert.include(sent[0]!.text, "Message from thread [Fix the login bug]");
+      assert.include(sent[0]!.text, "Half done");
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 const environmentA = EnvironmentId.make("env-a");

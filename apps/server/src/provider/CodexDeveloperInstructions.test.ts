@@ -1,4 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
+import { MAESTRO_SETTINGS_OFFER } from "@kcode/provider-core/server/runtimeInstructions";
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -67,6 +68,14 @@ describe("buildCodexAdditionalContext", () => {
       maestroInstructions: suiteBlock,
     });
     NodeAssert.equal(regular.kcode_code_maestro_instructions, undefined);
+  });
+
+  it("tells an ordinary Codex thread to ask Maestro for a settings change, and not Maestro", () => {
+    const ordinary = buildCodexAdditionalContext({ model: "gpt-5.4" });
+    NodeAssert.ok(ordinary.kcode_code_runtime?.value.includes(MAESTRO_SETTINGS_OFFER));
+
+    const maestro = buildCodexAdditionalContext({ model: "gpt-5.4", agentRole: "maestro" });
+    NodeAssert.ok(!maestro.kcode_code_runtime?.value.includes(MAESTRO_SETTINGS_OFFER));
   });
 
   it("sends Agent Instructions in their own entries, and none at defaults", () => {

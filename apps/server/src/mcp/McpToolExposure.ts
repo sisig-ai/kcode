@@ -30,6 +30,8 @@ const THREAD_DIRECT_TOOLS: ReadonlyArray<string> = [
 export const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "maestro_memory_read",
   "maestro_memory_write",
+  "maestro_settings_read",
+  "maestro_settings_update",
   "kcode_suite_list",
   ...THREAD_DIRECT_TOOLS,
 ]);

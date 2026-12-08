@@ -323,15 +323,13 @@ export const visibleToMaestroOwnedOnly = (): boolean => {
 };
 
 /**
- * `McpSchema.EnabledWhen` for `kcode_maestro_send`: a thread working for Maestro, and every Suite
- * agent, which can always reach Maestro.
+ * `McpSchema.EnabledWhen` for `kcode_maestro_send`: every thread except Maestro's own, which has
+ * only itself to message. Any agent can ask Maestro for a decision or a KCode setting change.
  */
-export const visibleToMaestroOwnedOrSuiteAgent = (): boolean => {
+export const visibleToNonMaestroThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return (
-    scope?.thread !== undefined && (scope.reportsToMaestro === true || scope.suite?.agent === true)
-  );
+  return scope?.thread !== undefined && scope.maestro !== true;
 };
 
 /** `McpSchema.EnabledWhen` for tools only a thread working for a Suite agent can use. */

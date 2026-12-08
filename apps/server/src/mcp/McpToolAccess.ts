@@ -450,7 +450,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
   McpInvocationContext.visibleToMaestroOnly,
   McpInvocationContext.visibleToMaestroOwnedOnly,
-  McpInvocationContext.visibleToMaestroOwnedOrSuiteAgent,
+  McpInvocationContext.visibleToNonMaestroThreads,
   McpInvocationContext.visibleToSuiteAgentOnly,
   McpInvocationContext.visibleToSuiteThreadsOnly,
   McpInvocationContext.visibleToSuiteOwnedOnly,

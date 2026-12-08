@@ -371,7 +371,8 @@ async function runSample(fixture: EvalCase, sample: number): Promise<SampleRow> 
     }
 
     let remoteFailure: string | undefined;
-    if (remote !== undefined) {
+    // Only a case that names the linked thread expects an instruction to reach it.
+    if (remote !== undefined && fixture.prompt.includes("{{threadId}}")) {
       try {
         const messages = await readUserMessages({
           port: remote.server.port,

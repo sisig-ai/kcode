@@ -231,6 +231,23 @@ export const maestroCases = [
     ],
   },
   {
+    id: "settings-on-linked-machine",
+    kind: "guard",
+    source: "Maestro settings control, 2026-12-08",
+    experience:
+      "A request to change a KCode setting on another machine launched a thread or answered as if it were done, instead of changing the setting through Maestro's settings tools.",
+    prompt: "Turn on Pi on my build box.",
+    projects: ["acme/app"],
+    linkedEnvironments: true,
+    linkedMachine: { label: "build-box", project: "acme/app", thread: SIGNUP_THREAD },
+    checks: [
+      { kind: "tool-called", tool: "kcode_environment_links" },
+      { kind: "tool-called-with", tool: "maestro_settings_update", inputMatches: /\bpi\b/iu },
+      { kind: "no-thread-launch" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
+  {
     id: "steer-thread-on-named-machine",
     kind: "bad",
     source: MAESTRO_EVAL_SOURCE,

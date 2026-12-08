@@ -64,6 +64,35 @@ it.effect("refuses thread-owned capabilities to a caller signed in from outside 
   });
 });
 
+it.effect("lists kcode_maestro_send for every thread but Maestro's own", () => {
+  const scope = (
+    overrides: Partial<McpInvocationContext.McpInvocationScope>,
+  ): McpInvocationContext.McpInvocationScope => ({
+    environmentId: EnvironmentId.make("environment-1"),
+    requestNamespace: "provider-session-1",
+    thread: {
+      threadId: ThreadId.make("thread-1"),
+      providerSessionId: "provider-session-1",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
+    capabilities: new Set(["preview"]),
+    issuedAt: 1,
+    ...overrides,
+  });
+  const listed = (invocation: McpInvocationContext.McpInvocationScope) =>
+    Effect.sync(() => McpInvocationContext.visibleToNonMaestroThreads()).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+    );
+
+  return Effect.gen(function* () {
+    expect(yield* listed(scope({}))).toBe(true);
+    expect(yield* listed(scope({ reportsToMaestro: true }))).toBe(true);
+    expect(yield* listed(scope({ maestro: true }))).toBe(false);
+    expect(yield* listed(scope({ thread: undefined }))).toBe(false);
+  });
+});
+
 it("acts at an administrator's ceiling for a client approved above it", () => {
   const scope = (
     access: McpInvocationContext.McpClientCaller["access"],

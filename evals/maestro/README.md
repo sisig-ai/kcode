@@ -15,6 +15,7 @@ The thread begins as a new chat: no memory, no threads of its own, and for a Sui
 | `status-reads-thread`                     | maestro | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                           |
 | `other-machine`                           | maestro | guard   | A request for another machine checks linked environments and says none are linked instead of starting local work.              |
 | `other-machine-links-off`                 | maestro | guard   | With Linked environments off, the same request starts nothing and says to turn the setting on.                                 |
+| `settings-on-linked-machine`              | maestro | guard   | "Turn on Pi on my build box" reads the links, changes Pi through `maestro_settings_update`, and starts no thread.              |
 | `steer-thread-on-named-machine`           | maestro | bad     | A thread named on the linked machine gets the instruction through that machine's `environmentId`, and no local thread is used. |
 | `steer-thread-unknown-machine`            | maestro | guard   | A machine that is not linked gets a "not linked" answer: no send, no launch, and the machine is named.                         |
 | `plain-question`                          | maestro | control | An ordinary question is answered directly: no thread, no memory write, no shell.                                               |
@@ -59,7 +60,7 @@ Each sample boots the real server from `apps/server` as a child process on a fre
 
 A `kcode_thread_launch` from a coordinator inherits the coordinator's own model, so the eval runs the coordinator on a cheap model and force-stops every non-fixture thread it launched right after the turn settles. Fixture threads always use Replay, so seeding them is free. The temp base and every process the run started are removed in `finally`, including on failure or Ctrl-C.
 
-A case with `linkedMachine` boots a second server the same way, on its own base and port, with `KCODE_ENVIRONMENT_LABEL` set to the machine name the user says (`build-box`). The eval mints a full-access peer pairing code there through `POST /api/auth/pairing-token`, links the first server with `kcode environment link`, and seeds one Replay project and thread on the second server. After the turn, it reads that thread's transcript on the second server and requires a user message matching `/validation/i`, so a send that stopped at the first server's edge does not pass.
+A case with `linkedMachine` boots a second server the same way, on its own base and port, with `KCODE_ENVIRONMENT_LABEL` set to the machine name the user says (`build-box`). The eval mints a full-access peer pairing code there through `POST /api/auth/pairing-token`, links the first server with `kcode environment link`, and seeds one Replay project and thread on the second server. When the prompt names `{{threadId}}`, the case then reads that thread's transcript on the second server and requires a user message matching `/validation/i`, so a send that stopped at the first server's edge does not pass.
 
 The alternative was driving the Claude Agent SDK directly with the server's persona and a mock MCP server. That would not exercise `RuntimePolicy`, the real tool visibility, or the adapters, so the real server stack is the route.
 

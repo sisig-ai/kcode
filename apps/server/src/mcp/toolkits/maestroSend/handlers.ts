@@ -43,8 +43,7 @@ export const layer = McpToolAccess.toLayer(MaestroSendToolkit, {
       if (outcome.status === "not_owned") {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message:
-            "This turn does not report to Maestro: Maestro did not create this thread or send the message that started this turn.",
+          message: "This thread cannot message Maestro. Maestro's own chats report to nobody.",
         });
       }
       if (outcome.status === "unreachable") {

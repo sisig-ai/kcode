@@ -133,7 +133,8 @@ export class MaestroThreadReports extends Context.Service<
     readonly send: (threadId: ThreadId, message: string) => Effect.Effect<MaestroSendOutcome>;
     /**
      * Sends a thread agent's message to Maestro: the owner when Maestro owns the turn, otherwise
-     * the latest active Maestro chat for a Suite agent, which can always reach Maestro.
+     * the latest active Maestro chat, which any thread can reach. It creates one when Maestro has
+     * none, and `not_owned` for a thread in the Maestro project.
      */
     readonly sendToMaestro: (
       threadId: ThreadId,
@@ -709,13 +710,15 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // A Suite agent can always reach Maestro, even for a turn Maestro did not start.
+  // Any thread can reach Maestro, even for a turn Maestro did not start.
   const sendToMaestro: MaestroThreadReports["Service"]["sendToMaestro"] = Effect.fn(
     "MaestroThreadReports.sendToMaestro",
   )(
     function* (threadId, message) {
       const thread = yield* projections.getThreadShell(threadId);
-      if (thread === null) return { status: "not_owned" } satisfies MaestroSendOutcome;
+      if (thread === null || thread.projectId === MAESTRO_PROJECT_ID) {
+        return { status: "not_owned" } satisfies MaestroSendOutcome;
+      }
       const run = yield* currentRunOf(threadId);
       const owner = run === undefined ? null : yield* ownerOf(thread, run);
       const link = formatThreadLink({ environmentId, threadId }, thread.title);
@@ -740,9 +743,7 @@ const make = Effect.gen(function* () {
         return { status: "sent" } satisfies MaestroSendOutcome;
       }
       const owned = owner !== null && owner.kind === "maestro" ? yield* targetOf(owner) : null;
-      const target =
-        owned ?? (thread.projectId === SUITES_PROJECT_ID ? yield* latestMaestroChat : null);
-      if (target === null) return { status: "not_owned" } satisfies MaestroSendOutcome;
+      const target = owned ?? (yield* latestMaestroChat);
       yield* deliver({
         thread,
         target,

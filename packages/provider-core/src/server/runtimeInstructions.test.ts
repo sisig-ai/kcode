@@ -5,6 +5,7 @@ import {
   buildMaestroUserInstructions,
   buildRuntimeInstructions,
   buildSuiteBlock,
+  MAESTRO_SETTINGS_OFFER,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SUITE_SYSTEM_PROMPT,
 } from "./runtimeInstructions.ts";
@@ -13,9 +14,8 @@ describe("buildRuntimeInstructions", () => {
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });
-    assert.equal(
-      single,
-      `${buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false })}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
+    assert.isTrue(
+      single.endsWith(`${PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${MAESTRO_SETTINGS_OFFER}`),
     );
     assert.equal(
       buildRuntimeInstructions({ harness: "Codex", runtimePolicy: { ...base, cwd: "/work/app" } }),
@@ -119,6 +119,20 @@ describe("buildRuntimeInstructions", () => {
     assert.include(suite, "<suite_agent>");
     assert.notInclude(suite, "<maestro>");
     assert.notInclude(suite, "<pull_request_linking>");
+  });
+
+  it("tells a non-Maestro thread to ask Maestro for a settings change, and Maestro that settings are its own", () => {
+    const ordinary = buildRuntimeInstructions({ harness: "Claude Code" });
+    const suite = buildRuntimeInstructions({ harness: "Claude Code", agentRole: "suite" });
+    const maestro = buildRuntimeInstructions({ harness: "Claude Code", agentRole: "maestro" });
+    for (const thread of [ordinary, suite]) {
+      assert.include(thread, MAESTRO_SETTINGS_OFFER);
+      assert.include(thread, "kcode_maestro_send");
+    }
+    assert.notInclude(maestro, MAESTRO_SETTINGS_OFFER);
+    assert.include(maestro, "maestro_settings_read");
+    assert.include(maestro, "maestro_settings_update");
+    assert.include(maestro, "Linking machines");
   });
 
   it("adds a Suite agent's standing text as its own section, unwrapped", () => {
