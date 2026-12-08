@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { vi } from "vite-plus/test";
 import { historyResponseItems } from "@kcode/provider-core/server/handoffBudget";
 import { assert, describe, it } from "@effect/vitest";
@@ -24,17 +26,21 @@ import {
   ThreadId,
   TurnItemId,
   ProviderDriverKind,
+  SUITES_PROJECT_ID,
 } from "@kcode/contracts";
 import { derivePendingBackgroundWork } from "@kcode/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import {
@@ -1615,6 +1621,162 @@ describe("orchestration v2 provider switching", () => {
   );
   it.live("recovers an imported native session's history when its resume fails", () =>
     importedNativeSessionScenario("resume-fails"),
+  );
+
+  // A Suite's coordinator chat moved between machines: its projection rows arrive, its provider
+  // rows (sessions, threads, turns) do not, so the fresh session has no earlier conversation.
+  it.live("carries a transplanted coordinator chat's history into its fresh native session", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* Effect.acquireRelease(
+        fs.makeTempDirectory({ prefix: "kcode-transplanted-coordinator-" }),
+        (directory) => fs.remove(directory, { recursive: true, force: true }).pipe(Effect.orDie),
+      );
+      const cwd = yield* checkpointWorkspace("transplanted-coordinator");
+      // A file database lets the test delete the machine-local provider rows a transplant omits.
+      const databaseLayer = SqlitePersistence.layerFromPath(
+        path.join(tempDir, "state.sqlite"),
+      ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const nativeThreadGeneration = yield* Ref.make(0);
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: { 1: "Noted.", 2: "PELICAN" },
+          capturedTurns,
+          nativeThreadGeneration,
+        }),
+      ]);
+      const coordinatorThreadId = ThreadId.make("thread:transplanted-coordinator");
+      const plainThreadId = ThreadId.make("thread:transplanted-plain");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sql = yield* SqlClient.SqlClient;
+        const create = (threadId: ThreadId, project: ProjectId) =>
+          orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`transplanted:create:${threadId}`),
+            threadId,
+            projectId: project,
+            createdBy: "user",
+            creationSource: "web",
+            title: "Transplanted chat",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+        const send = (threadId: ThreadId, ordinal: number, text: string) =>
+          Effect.gen(function* () {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`transplanted:${threadId}:${ordinal}`),
+              threadId,
+              messageId: MessageId.make(`transplanted:${threadId}:${ordinal}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.threadId === threadId &&
+                  event.type === "run.updated" &&
+                  event.payload.ordinal === ordinal &&
+                  (event.payload.status === "completed" ||
+                    event.payload.status === "failed" ||
+                    event.payload.status === "interrupted"),
+              ),
+              Stream.runHead,
+            );
+            yield* worker.drain();
+            return yield* orchestrator.getThreadProjection(threadId);
+          });
+        // What the transplant keeps: runs, messages, turn items. What it drops: provider rows.
+        const transplant = Effect.gen(function* () {
+          for (const threadId of [coordinatorThreadId, plainThreadId]) {
+            yield* sql`DELETE FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${threadId}`;
+            yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${threadId}`;
+            yield* sql`DELETE FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ${threadId}`;
+            yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${threadId}`;
+          }
+        });
+        const assertTransplanted = (projection: OrchestrationV2ThreadProjection) => {
+          assert.deepEqual(projection.providerThreads, []);
+          assert.deepEqual(projection.providerTurns, []);
+          assert.equal(projection.runs[0]?.status, "completed");
+          assert.isTrue(
+            projection.turnItems.some(
+              (item) => item.type === "user_message" && item.text === "Remember PELICAN.",
+            ),
+          );
+        };
+
+        yield* create(coordinatorThreadId, SUITES_PROJECT_ID);
+        yield* create(plainThreadId, projectId);
+        yield* send(coordinatorThreadId, 1, "Remember PELICAN.");
+        yield* send(plainThreadId, 1, "Remember PELICAN.");
+        yield* transplant;
+        assertTransplanted(yield* orchestrator.getThreadProjection(coordinatorThreadId));
+        assertTransplanted(yield* orchestrator.getThreadProjection(plainThreadId));
+
+        const coordinator = yield* send(coordinatorThreadId, 2, "What was the code word?");
+        const coordinatorRun = coordinator.runs.at(-1)!;
+        assert.equal(coordinatorRun.status, "completed");
+        const coordinatorTurns = (yield* Ref.get(capturedTurns)).filter(
+          (turn) => turn.threadId === coordinatorThreadId,
+        );
+        // A fresh native thread, carrying the transplanted history in its first prompt.
+        assert.lengthOf(coordinatorTurns, 2);
+        assert.notEqual(coordinatorTurns[1]!.nativeThreadId, coordinatorTurns[0]!.nativeThreadId);
+        assert.isNotEmpty(replacementRecordsFor(coordinator, coordinatorRun.id));
+        assert.equal(
+          coordinator.turnItems.find(
+            (item) => item.type === "handoff" && item.runId === coordinatorRun.id,
+          )?.title,
+          "Recovered context",
+        );
+        assert.include(coordinatorTurns[1]!.text, "Remember PELICAN.");
+        assert.include(coordinatorTurns[1]!.text, "What was the code word?");
+
+        // A chat that is not a coordinator keeps today's behaviour: the history stays behind.
+        const plain = yield* send(plainThreadId, 2, "What was the code word?");
+        const plainRun = plain.runs.at(-1)!;
+        assert.equal(plainRun.status, "completed");
+        const plainTurn = (yield* Ref.get(capturedTurns)).findLast(
+          (turn) => turn.threadId === plainThreadId,
+        )!;
+        assert.deepEqual(replacementRecordsFor(plain, plainRun.id), []);
+        assert.notInclude(plainTurn.text, "Remember PELICAN.");
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "transplanted-coordinator-chat",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              layerRegistry,
+              { databaseLayer },
+            ),
+            databaseLayer,
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.live.each([

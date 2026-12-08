@@ -1906,6 +1906,26 @@ export const layer: Layer.Layer<
         ];
         return { handoff, turnItem: handoffTurnItem, events };
       });
+      const currentRunAttemptIds = new Set(
+        projection.attempts
+          .filter((candidate) => candidate.runId === run.id)
+          .map((candidate) => candidate.id),
+      );
+      // A coordinator chat moved here keeps its runs and items but has no provider turn of its own.
+      const transplantedCoordinatorHistory =
+        isCoordinatorProjectId(projection.thread.projectId) &&
+        projection.runs.some(
+          (source) =>
+            source.ordinal < run.ordinal &&
+            (source.status === "completed" ||
+              source.status === "failed" ||
+              source.status === "cancelled" ||
+              source.status === "interrupted" ||
+              source.status === "rolled_back"),
+        ) &&
+        !projection.providerTurns.some(
+          (turn) => turn.runAttemptId !== null && !currentRunAttemptIds.has(turn.runAttemptId),
+        );
       // A fresh session would orphan background work still running on the native thread.
       const hasPendingWork = (thread: OrchestrationV2ProviderThread) =>
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
@@ -2120,7 +2140,7 @@ export const layer: Layer.Layer<
         }
         if (providerThread.nativeThreadRef === null) {
           // Pass the stored provider row for adoption; adapter-minted duplicates make activeProviderThreadId flap.
-          return yield* loadFromProvider(
+          const loaded = yield* loadFromProvider(
             session.ensureThread({
               threadId: projection.thread.id,
               title: projection.thread.title,
@@ -2130,6 +2150,23 @@ export const layer: Layer.Layer<
               existingProviderThread: providerThread,
             }),
           );
+          // A transplanted coordinator chat kept its history in the projection but none of this
+          // machine's provider turns, so its fresh session needs the summary a recovery would send.
+          if (loaded !== undefined && transplantedCoordinatorHistory) {
+            const records = yield* recoveryRecords();
+            const recorded = yield* eventSink.writeIfRunCurrent({
+              threadId: projection.thread.id,
+              runId: run.id,
+              activeAttemptId: attempt.id,
+              expectedStatus: "starting",
+              events: records.events,
+            });
+            if (!recorded.committed) return undefined;
+            effectiveHandoffs = withRecoveryHandoff(records.handoff);
+            resumeFellBack = true;
+            recoveryTurnItem = records.turnItem;
+          }
+          return loaded;
         }
         const uncertainDelivery = projection.contextHandoffs.some(
           (handoff) =>
