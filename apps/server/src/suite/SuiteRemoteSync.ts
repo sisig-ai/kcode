@@ -134,6 +134,7 @@ interface PairEntry {
   readonly fingerprint: string;
   readonly signals: Queue.Queue<Signal>;
   readonly fiber: Fiber.Fiber<void>;
+  readonly peer: PeerState;
 }
 
 export class SuiteRemoteSync extends Context.Service<
@@ -143,16 +144,23 @@ export class SuiteRemoteSync extends Context.Service<
 
 const pairKey = (suiteId: SuiteId, target: EnvironmentId) => `${suiteId}:${target}`;
 
-/** What a loop pushes, so an unchanged Suite does not wake one up. */
-const fingerprintOf = (suite: Suite, target: EnvironmentId, memoryStamp: string) =>
+/**
+ * What a loop pushes, so an unchanged Suite does not wake one up. The goal and the memory go only
+ * to a machine that has said it shares memory, so until it says so they cannot wake the loop.
+ */
+const fingerprintOf = (
+  suite: Suite,
+  target: EnvironmentId,
+  memoryStamp: string,
+  sharesMemory: MemorySharing,
+) =>
   JSON.stringify([
     suite.title,
-    suite.goal,
     suite.members
       .filter((member) => member.environmentId === target)
       .map(({ threadId }) => threadId),
     suite.artifacts.map((artifact) => [artifact.name, artifact.revision]),
-    memoryStamp,
+    sharesMemory === "yes" ? [suite.goal, memoryStamp] : null,
   ]);
 
 /**
@@ -624,12 +632,11 @@ const make = Effect.gen(function* () {
     suiteId: SuiteId,
     target: EnvironmentId,
     signals: Queue.Queue<Signal>,
+    peer: PeerState,
   ) {
     let warned = false;
     // An iteration that ends where the last one did is not retried at once: it would spin.
     let previous: string | null = null;
-    // Which build that machine runs, kept for the life of this pair and asked again after a failure.
-    const peer: PeerState = { sharesMemory: "unknown", readsRefusals: false, readsOrigins: false };
     while (true) {
       const step = yield* syncPair(suiteId, target, signals, peer).pipe(Effect.result);
       if (step._tag === "Failure") {
@@ -689,12 +696,18 @@ const make = Effect.gen(function* () {
 
     const next = new Map<string, PairEntry>();
     for (const [key, { suite, target, memoryStamp }] of desired) {
-      const fingerprint = fingerprintOf(suite, target, memoryStamp);
       const entry = current.get(key);
+      const peer: PeerState = entry?.peer ?? {
+        // Which build that machine runs, kept for the life of this pair and asked again after a failure.
+        sharesMemory: "unknown",
+        readsRefusals: false,
+        readsOrigins: false,
+      };
+      const fingerprint = fingerprintOf(suite, target, memoryStamp, peer.sharesMemory);
       if (entry === undefined) {
         const signals = yield* Queue.sliding<Signal>(1);
-        const fiber = yield* runPair(suite.id, target, signals).pipe(Effect.forkScoped);
-        next.set(key, { suite, target, fingerprint, signals, fiber });
+        const fiber = yield* runPair(suite.id, target, signals, peer).pipe(Effect.forkScoped);
+        next.set(key, { suite, target, fingerprint, signals, fiber, peer });
         continue;
       }
       next.set(key, { ...entry, suite, fingerprint });
