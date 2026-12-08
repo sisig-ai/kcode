@@ -17,6 +17,7 @@ export const suiteFailure = (
     | SuiteService.SuiteInputError
     | SuiteService.SuiteNotFoundError
     | SuiteService.SuiteStoreError
+    | SuiteService.SuiteReadOnlyError
     | SuiteService.SuiteArtifactConflictError
     | SuiteMirror.SuiteMirrorStoreError,
 ): OrchestratorMcpFailure => {
@@ -28,6 +29,9 @@ export const suiteFailure = (
         code: "invalid_request",
         message: "That Suite no longer exists.",
       });
+    case "SuiteReadOnlyError":
+      // A standby copy of the Suite: the message names the machine that owns it.
+      return new OrchestratorMcpFailure({ code: "capability_denied", message: error.message });
     case "SuiteArtifactConflictError":
       return new OrchestratorMcpFailure({
         code: "invalid_request",

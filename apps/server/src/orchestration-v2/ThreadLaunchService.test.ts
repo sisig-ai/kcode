@@ -54,6 +54,8 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -157,6 +159,19 @@ interface HarnessOptions {
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
 }
+
+/** The lease service the Suite background-work checks read; the test owns everything it holds. */
+const layerControlPlaneTest = ControlPlane.layer.pipe(
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironmentIdentity,
+      ServerEnvironment.ServerEnvironmentIdentity.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+      }),
+    ),
+  ),
+);
 
 function makeHarness(options: HarnessOptions = {}) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -416,6 +431,7 @@ it.effect.each(
         Layer.mergeAll(
           harness.layer,
           NodeCrypto.layer,
+          layerControlPlaneTest,
           Scheduler.layer,
           Layer.mock(SecretRequests.SecretRequests)({}),
           ManagedPolicy.layerTest(),
@@ -524,6 +540,7 @@ it.effect("runs a thread-bound automation on the provider the thread uses now", 
       Layer.mergeAll(
         harness.layer,
         NodeCrypto.layer,
+        layerControlPlaneTest,
         Scheduler.layer,
         Layer.mock(SecretRequests.SecretRequests)({}),
         ManagedPolicy.layerTest(),
@@ -1093,6 +1110,7 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
       Layer.mergeAll(
         harness.layer,
         NodeCrypto.layer,
+        layerControlPlaneTest,
         Scheduler.layer,
         Layer.mock(SecretRequests.SecretRequests)({}),
         ManagedPolicy.layerTest(),

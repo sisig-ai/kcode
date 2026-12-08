@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ClaudeSettings,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -28,6 +29,8 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -353,7 +356,25 @@ it.effect.each(deliveries)(
                   CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
                 ),
                 Layer.provide(
-                  Layer.mergeAll(NodeCrypto.layer, Scheduler.layer, SqlitePersistence.layerMemory),
+                  Layer.mergeAll(
+                    NodeCrypto.layer,
+                    Scheduler.layer,
+                    SqlitePersistence.layerMemory,
+                    // The Suite background-work checks read who owns a Suite.
+                    ControlPlane.layer.pipe(
+                      Layer.provide(SqlitePersistence.layerMemory),
+                      Layer.provide(
+                        Layer.succeed(
+                          ServerEnvironment.ServerEnvironmentIdentity,
+                          ServerEnvironment.ServerEnvironmentIdentity.of({
+                            getEnvironmentId: Effect.succeed(
+                              EnvironmentId.make("environment:automatic-delivery"),
+                            ),
+                          }),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),

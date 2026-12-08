@@ -11,6 +11,7 @@ import {
   type SuiteId,
   type SuiteMemoryEntry,
   type SuitesSnapshot,
+  suiteScopeId,
 } from "@kcode/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the memory already in hand.
 import * as NodeCrypto from "node:crypto";
@@ -25,6 +26,7 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { SuiteSyncToolkit } from "../mcp/toolkits/suiteSync/tools.ts";
@@ -186,6 +188,7 @@ const make = Effect.gen(function* () {
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
     .getEnvironmentId;
+  const controlPlane = yield* ControlPlane.ControlPlane;
   const loops = yield* Ref.make(new Map<string, PairEntry>());
 
   // No calling thread here: the Suite's own environment drives the sync for itself.
@@ -670,6 +673,8 @@ const make = Effect.gen(function* () {
     >();
     for (const suite of snapshot.suites) {
       if (suite.archivedAt !== null) continue;
+      // A machine that only holds a standby copy has nothing to push to the Suite's members.
+      if (!(yield* controlPlane.isOwnedHere(suiteScopeId(suite.id)))) continue;
       const targets = new Set(
         suite.members
           .filter((member) => member.environmentId !== environmentId)

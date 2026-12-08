@@ -27,6 +27,7 @@ import {
   managedPolicyDeniedMessage,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
+  suiteScopeId,
 } from "@kcode/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -50,6 +51,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -508,6 +510,7 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const controlPlane = yield* ControlPlane.ControlPlane;
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -1039,6 +1042,19 @@ export const layer = Layer.effect(
         Effect.asVoid,
       );
 
+    /**
+     * A Suite's background work belongs to the machine that owns the Suite. A coordinator chat on a
+     * machine holding only a standby copy is read-only, so its tasks are skipped here.
+     */
+    const isStandbySuiteChat = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const rows = yield* sql<{ readonly suiteId: string }>`
+        SELECT suite_id AS "suiteId" FROM suites WHERE coordinator_thread_id = ${threadId}
+      `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly suiteId: string }>));
+      const suiteId = rows[0]?.suiteId;
+      // No lease row means the Suite has never moved, so this machine still owns it.
+      return suiteId !== undefined && !(yield* controlPlane.isOwnedHere(suiteScopeId(suiteId)));
+    });
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1124,6 +1140,18 @@ export const layer = Layer.effect(
                     ? "The task was paused before this delivery ran."
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
+        }
+
+        if (
+          active.threadId !== null &&
+          (yield* isStandbySuiteChat(ThreadId.make(active.threadId)))
+        ) {
+          if (webhook !== undefined) {
+            return yield* new WebhookDeliverySkipped({
+              reason: "The Suite this task belongs to runs on another machine.",
+            });
+          }
+          return { task: active, threadId: null, dispatchFailed: false };
         }
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);

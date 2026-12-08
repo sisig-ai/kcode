@@ -14,6 +14,8 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Schedules from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Secrets from "../secrets/SecretRequests.ts";
@@ -22,8 +24,22 @@ import * as Git from "../vcs/GitVcsDriver.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as Mcp from "./OrchestratorMcpService.ts";
 
+/** The lease service the Suite background-work checks read; the test owns everything it holds. */
+const layerControlPlaneTest = ControlPlane.layer.pipe(
+  Layer.provide(Sqlite.layerMemory),
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironmentIdentity,
+      ServerEnvironment.ServerEnvironmentIdentity.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+      }),
+    ),
+  ),
+);
+
 const dependencies = Layer.mergeAll(
   NodeCrypto.layer,
+  layerControlPlaneTest,
   NodeServices.layer,
   Sqlite.layerMemory,
   ServerSettings.layerTest(),

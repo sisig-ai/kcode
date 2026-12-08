@@ -29,6 +29,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import { runMigrations } from "../../../persistence/Migrations.ts";
+import * as ControlPlane from "../../../controlPlane/ControlPlane.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -65,8 +66,19 @@ const makeHarness = (scope: McpInvocationContext.McpInvocationScope) => {
   }> = [];
   const reads: Array<{ readonly threadId: ThreadId }> = [];
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  // A lease is adopted when the layer is built, so the schema is there before it.
+  const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+  const controlPlane = ControlPlane.layer.pipe(
+    Layer.provide(Layer.merge(database, migrations)),
+    Layer.provide(
+      Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    ),
+  );
   const suiteService = SuiteService.layer.pipe(
     Layer.provide(database),
+    Layer.provide(controlPlane),
     Layer.provide(
       Layer.succeed(ServerConfig.ServerConfig, {
         baseDir: "/tmp/kcode-control-plane-test",

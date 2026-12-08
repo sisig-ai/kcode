@@ -1482,12 +1482,15 @@ const toSuiteRpcError = (
     | SuiteService.SuiteStoreError
     | SuiteService.SuiteNotFoundError
     | SuiteService.SuiteInputError
+    | SuiteService.SuiteReadOnlyError
     | SuiteService.SuiteArtifactConflictError
     | ServerRuntimeStartup.ServerRuntimeStartupError,
 ): SuiteError => {
   switch (cause._tag) {
     case "SuiteInputError":
       return new SuiteError({ message: cause.reason, cause });
+    case "SuiteReadOnlyError":
+      return new SuiteError({ message: cause.message, cause });
     case "SuiteArtifactConflictError":
       return new SuiteError({
         message: "The artifact changed. Read it again, then save.",

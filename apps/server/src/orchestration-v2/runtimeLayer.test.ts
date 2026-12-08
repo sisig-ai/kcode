@@ -1,3 +1,4 @@
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -408,6 +409,8 @@ const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionRep
 const layerScheduledTasksTest = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      // The Suite background-work checks read who owns a Suite; tests own everything they hold.
+      ControlPlane.layer.pipe(Layer.provide(layerServerEnvironmentIdentityTest)),
       ManagedPolicy.layerTest(),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       // The orchestrator depends on this layer, so read the shell from its projection.

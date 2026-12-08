@@ -50,6 +50,7 @@ import {
   type SuiteThreadSource,
   SuiteUpdateInput,
   type SuitesSnapshot,
+  suiteScopeId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
@@ -82,6 +83,7 @@ import {
   outcomeOf,
   toCommitment,
 } from "./commitments.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -131,6 +133,19 @@ export class SuiteStoreError extends Schema.TaggedError<SuiteStoreError>()("Suit
   cause: Schema.Defect(),
 }) {}
 
+/**
+ * A standby copy is read-only, so a write here would be overwritten by the machine that owns the
+ * Suite: the refusal names that machine.
+ */
+export class SuiteReadOnlyError extends Schema.TaggedError<SuiteReadOnlyError>()(
+  "SuiteReadOnlyError",
+  {
+    suiteId: SuiteId,
+    ownerEnvironmentId: Schema.NullOr(EnvironmentId),
+    message: Schema.String,
+  },
+) {}
+
 export interface SuiteServiceShape {
   /** Every Suite, archived ones included, newest first. */
   readonly list: Effect.Effect<ReadonlyArray<Suite>, SuiteStoreError>;
@@ -146,7 +161,10 @@ export interface SuiteServiceShape {
   ) => Effect.Effect<Suite, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
   readonly update: (
     input: SuiteUpdateInput,
-  ) => Effect.Effect<Suite, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  ) => Effect.Effect<
+    Suite,
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   readonly suiteOfCoordinator: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<Suite>, SuiteStoreError>;
@@ -163,14 +181,17 @@ export interface SuiteServiceShape {
     readonly threadId: ThreadId;
     readonly title: string;
     readonly source: SuiteThreadSource;
-  }) => Effect.Effect<Suite, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  }) => Effect.Effect<
+    Suite,
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   readonly removeThread: (input: {
     readonly suiteId: SuiteId;
     readonly environmentId?: EnvironmentId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<
     { readonly removed: boolean; readonly suite: Suite },
-    SuiteNotFoundError | SuiteStoreError
+    SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
   >;
   readonly readMemories: (input: {
     readonly suiteId: SuiteId;
@@ -193,7 +214,7 @@ export interface SuiteServiceShape {
       /** Set when a member's change to an owner entry was kept as a proposal instead. */
       readonly proposalFor?: string;
     },
-    SuiteInputError | SuiteNotFoundError | SuiteStoreError
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
   >;
   readonly forgetMemory: (input: {
     readonly suiteId: SuiteId;
@@ -203,7 +224,7 @@ export interface SuiteServiceShape {
     readonly origin?: SuiteMemoryOrigin;
   }) => Effect.Effect<
     { readonly removed: boolean; readonly total: number },
-    SuiteInputError | SuiteNotFoundError | SuiteStoreError
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
   >;
   /** Every entry with how many older versions it keeps, for the Memories tab. */
   readonly listMemories: (
@@ -215,7 +236,7 @@ export interface SuiteServiceShape {
     readonly key: string;
   }) => Effect.Effect<
     { readonly entry: SuiteMemoryEntry | null },
-    SuiteNotFoundError | SuiteStoreError
+    SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
   >;
   readonly listCommitments: (input: {
     readonly suiteId: SuiteId;
@@ -233,7 +254,10 @@ export interface SuiteServiceShape {
     readonly reliesOn?: ReadonlyArray<string>;
     /** What started it, so the same message never opens it twice. */
     readonly sourceRef?: string;
-  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  }) => Effect.Effect<
+    SuiteCommitment,
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   readonly updateCommitment: (input: {
     readonly suiteId: SuiteId;
     readonly commitmentId: string;
@@ -244,7 +268,10 @@ export interface SuiteServiceShape {
     readonly dueAt?: string | null;
     readonly retryAt?: string | null;
     readonly evidence?: string;
-  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  }) => Effect.Effect<
+    SuiteCommitment,
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   /**
    * Done needs evidence that answers the done rule, unless the user closes it. Dropped needs a
    * reason. Reopening is an update to `open` by the user.
@@ -256,18 +283,27 @@ export interface SuiteServiceShape {
     readonly resolution: string;
     readonly evidence?: string;
     readonly byUser?: boolean;
-  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  }) => Effect.Effect<
+    SuiteCommitment,
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   /** The user's change from the Commitments tab: done or dropped without the guard, or reopen. */
   readonly setCommitmentStateByUser: (input: {
     readonly suiteId: SuiteId;
     readonly commitmentId: string;
     readonly state: SuiteCommitmentState;
     readonly resolution?: string;
-  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  }) => Effect.Effect<
+    SuiteCommitment,
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   /** The user closes one item a background turn left in "Needs you"; only those can be closed. */
   readonly dismissNeedsYou: (
     input: SuiteDismissNeedsYouInput,
-  ) => Effect.Effect<SuiteDismissNeedsYouResult, SuiteNotFoundError | SuiteStoreError>;
+  ) => Effect.Effect<
+    SuiteDismissNeedsYouResult,
+    SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   /** Publishes the current snapshot, after the sweep changed rows behind the service's back. */
   readonly refresh: Effect.Effect<void, SuiteStoreError>;
   /**
@@ -281,7 +317,10 @@ export interface SuiteServiceShape {
     readonly message: string;
     readonly kind: "launch" | "steer";
     readonly reliesOn: ReadonlyArray<string>;
-  }) => Effect.Effect<SuiteCommitment, SuiteInputError | SuiteNotFoundError | SuiteStoreError>;
+  }) => Effect.Effect<
+    SuiteCommitment,
+    SuiteInputError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
   /** A member thread's report arrived: its open commitments wait for review or for the user. */
   readonly noteThreadReport: (input: {
     readonly environmentId: EnvironmentId;
@@ -289,7 +328,7 @@ export interface SuiteServiceShape {
     readonly runId: string;
     readonly blocked: boolean;
     readonly summary: string;
-  }) => Effect.Effect<ReadonlyArray<SuiteCommitment>, SuiteStoreError>;
+  }) => Effect.Effect<ReadonlyArray<SuiteCommitment>, SuiteReadOnlyError | SuiteStoreError>;
   readonly listArtifacts: (
     suiteId: SuiteId,
   ) => Effect.Effect<ReadonlyArray<SuiteArtifactSummary>, SuiteNotFoundError | SuiteStoreError>;
@@ -305,12 +344,19 @@ export interface SuiteServiceShape {
     readonly threadId?: ThreadId;
   }) => Effect.Effect<
     SuiteArtifact,
-    SuiteInputError | SuiteArtifactConflictError | SuiteNotFoundError | SuiteStoreError
+    | SuiteInputError
+    | SuiteArtifactConflictError
+    | SuiteNotFoundError
+    | SuiteReadOnlyError
+    | SuiteStoreError
   >;
   readonly deleteArtifact: (input: {
     readonly suiteId: SuiteId;
     readonly name: string;
-  }) => Effect.Effect<{ readonly removed: boolean }, SuiteNotFoundError | SuiteStoreError>;
+  }) => Effect.Effect<
+    { readonly removed: boolean },
+    SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
 }
 
 export class SuiteService extends Context.Service<SuiteService, SuiteServiceShape>()(
@@ -456,6 +502,7 @@ export const toMemoryKind = (value: string): MaestroMemoryKind =>
   value === "preference" || value === "project" || value === "thread" ? value : "fact";
 
 const isSuiteColor = Schema.is(SuiteColor);
+const isSuiteReadOnlyError = Schema.is(SuiteReadOnlyError);
 
 const toSuiteColor = (value: string): SuiteColor => (isSuiteColor(value) ? value : "blue");
 
@@ -562,6 +609,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const controlPlane = yield* ControlPlane.ControlPlane;
 
   const workspaceRoot = path.join(serverConfig.baseDir, SUITES_WORKSPACE_DIRNAME);
   const createPermit = yield* Semaphore.make(1);
@@ -572,6 +620,34 @@ const make = Effect.gen(function* () {
 
   const storeError = (operation: SuiteStoreError["operation"]) => (cause: unknown) =>
     new SuiteStoreError({ operation, cause });
+
+  /** The read-only refusal a transaction raises passes through the store mapper unchanged. */
+  const storeErrorUnlessReadOnly =
+    (operation: SuiteStoreError["operation"]) =>
+    (cause: unknown): SuiteStoreError | SuiteReadOnlyError =>
+      isSuiteReadOnlyError(cause) ? cause : new SuiteStoreError({ operation, cause });
+
+  /**
+   * A machine that does not own the Suite holds a read-only standby copy, so a write here would be
+   * overwritten by the owner.
+   */
+  const assertWritable = (suiteId: SuiteId): Effect.Effect<void, SuiteReadOnlyError> =>
+    controlPlane.assertWritable(suiteScopeId(suiteId)).pipe(
+      Effect.catchTags({
+        ControlPlaneError: (error) =>
+          Effect.fail(
+            new SuiteReadOnlyError({
+              suiteId,
+              ownerEnvironmentId: error.ownerEnvironmentId ?? null,
+              message: `This Suite is active on ${error.ownerEnvironmentId ?? "another machine"}. It is read-only here.`,
+            }),
+          ),
+      }),
+    );
+
+  /** One shared gate holder per mutation, so a move's seal cannot land in the middle of one. */
+  const withSuiteGate = <A, E, R>(suiteId: SuiteId, effect: Effect.Effect<A, E, R>) =>
+    controlPlane.withGate(suiteScopeId(suiteId), "shared")(effect);
 
   const loadMembers = Effect.fnUntraced(function* (suiteId: SuiteId) {
     const localEnvironmentId = yield* environment.getEnvironmentId;
@@ -891,6 +967,7 @@ const make = Effect.gen(function* () {
             (${suiteId}, ${decoded.title}, ${slug}, ${decoded.goal ?? ""},
              ${decoded.color ?? "blue"}, ${decoded.icon ?? null}, ${threadId}, ${createdAt}, NULL)
         `.pipe(Effect.mapError(storeError("create")));
+        yield* controlPlane.ensureLease(suiteScopeId(suiteId));
 
         yield* publish;
         yield* Effect.logInfo("Suite created", { suiteId, threadId });
@@ -903,7 +980,7 @@ const make = Effect.gen(function* () {
   const isDailyLimit = (value: number) =>
     Number.isInteger(value) && value >= 1 && value <= SUITE_BACKGROUND_DAILY_LIMIT_MAX;
 
-  const update: SuiteServiceShape["update"] = Effect.fn("SuiteService.update")(function* (input) {
+  const updateBody = Effect.fn("SuiteService.update")(function* (input: SuiteUpdateInput) {
     const requestedLimit = input.autonomy?.dailyLimit;
     if (requestedLimit !== undefined && !isDailyLimit(requestedLimit)) {
       return yield* new SuiteInputError({ reason: SUITE_AUTONOMY_REASON });
@@ -915,6 +992,7 @@ const make = Effect.gen(function* () {
     const decoded = yield* decodeSuiteUpdate(input).pipe(
       Effect.mapError(() => new SuiteInputError({ reason: invalidReason })),
     );
+    yield* assertWritable(decoded.suiteId);
     const current = yield* get(decoded.suiteId);
     const requestedSlug = decoded.slug;
     const slugChanged = requestedSlug !== undefined && requestedSlug !== current.slug;
@@ -1089,6 +1167,9 @@ const make = Effect.gen(function* () {
     return yield* get(decoded.suiteId);
   });
 
+  const update: SuiteServiceShape["update"] = (input) =>
+    withSuiteGate(input.suiteId, updateBody(input));
+
   const suiteIdOfCoordinator = Effect.fnUntraced(function* (threadId: ThreadId) {
     const rows = yield* sql<IdRow>`
       SELECT suite_id AS "id" FROM suites WHERE coordinator_thread_id = ${threadId}
@@ -1147,69 +1228,77 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const addThread: SuiteServiceShape["addThread"] = Effect.fn("SuiteService.addThread")(
-    function* (input) {
-      const suite = yield* get(input.suiteId);
-      const environmentId = input.environmentId ?? (yield* environment.getEnvironmentId);
-      const coordinatorSuiteId = yield* suiteIdOfCoordinator(input.threadId).pipe(
-        Effect.mapError(storeError("read")),
-      );
-      if (Option.isSome(coordinatorSuiteId)) {
-        return yield* new SuiteInputError({
-          reason: "That thread is a Suite agent, so it cannot join a Suite.",
-        });
+  const addThreadBody = Effect.fn("SuiteService.addThread")(function* (
+    input: Parameters<SuiteServiceShape["addThread"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
+    const suite = yield* get(input.suiteId);
+    const environmentId = input.environmentId ?? (yield* environment.getEnvironmentId);
+    const coordinatorSuiteId = yield* suiteIdOfCoordinator(input.threadId).pipe(
+      Effect.mapError(storeError("read")),
+    );
+    if (Option.isSome(coordinatorSuiteId)) {
+      return yield* new SuiteInputError({
+        reason: "That thread is a Suite agent, so it cannot join a Suite.",
+      });
+    }
+    const memberSuiteId = yield* suiteIdOfMember(environmentId, input.threadId).pipe(
+      Effect.mapError(storeError("read")),
+    );
+    if (Option.isSome(memberSuiteId)) {
+      if (memberSuiteId.value === input.suiteId) {
+        return suite;
       }
-      const memberSuiteId = yield* suiteIdOfMember(environmentId, input.threadId).pipe(
-        Effect.mapError(storeError("read")),
-      );
-      if (Option.isSome(memberSuiteId)) {
-        if (memberSuiteId.value === input.suiteId) {
-          return suite;
-        }
-        return yield* alreadyInSuite(memberSuiteId.value);
-      }
+      return yield* alreadyInSuite(memberSuiteId.value);
+    }
 
-      // Two adds of one thread race here, and the primary key decides: the loser reads where the
-      // thread went and says the same sentence as the check above.
-      yield* sql`
-        INSERT INTO suite_threads (suite_id, environment_id, thread_id, title, source, added_at)
-        VALUES (
-          ${input.suiteId}, ${environmentId}, ${input.threadId}, ${input.title.trim()},
-          ${input.source}, ${yield* nowIso}
-        )
-        ON CONFLICT (environment_id, thread_id) DO NOTHING
-      `.pipe(Effect.mapError(storeError("add-thread")));
+    // Two adds of one thread race here, and the primary key decides: the loser reads where the
+    // thread went and says the same sentence as the check above.
+    yield* sql`
+      INSERT INTO suite_threads (suite_id, environment_id, thread_id, title, source, added_at)
+      VALUES (
+        ${input.suiteId}, ${environmentId}, ${input.threadId}, ${input.title.trim()},
+        ${input.source}, ${yield* nowIso}
+      )
+      ON CONFLICT (environment_id, thread_id) DO NOTHING
+    `.pipe(Effect.mapError(storeError("add-thread")));
 
-      const stored = yield* suiteIdOfMember(environmentId, input.threadId).pipe(
-        Effect.mapError(storeError("read")),
-      );
-      if (Option.isSome(stored) && stored.value !== input.suiteId) {
-        return yield* alreadyInSuite(stored.value);
-      }
+    const stored = yield* suiteIdOfMember(environmentId, input.threadId).pipe(
+      Effect.mapError(storeError("read")),
+    );
+    if (Option.isSome(stored) && stored.value !== input.suiteId) {
+      return yield* alreadyInSuite(stored.value);
+    }
 
+    yield* publish;
+    return yield* get(input.suiteId);
+  });
+
+  const addThread: SuiteServiceShape["addThread"] = (input) =>
+    withSuiteGate(input.suiteId, addThreadBody(input));
+
+  const removeThreadBody = Effect.fn("SuiteService.removeThread")(function* (
+    input: Parameters<SuiteServiceShape["removeThread"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
+    const suite = yield* get(input.suiteId);
+    const environmentId = input.environmentId ?? (yield* environment.getEnvironmentId);
+    const removed = yield* sql<{ readonly threadId: string }>`
+      DELETE FROM suite_threads
+      WHERE suite_id = ${input.suiteId}
+        AND environment_id = ${environmentId}
+        AND thread_id = ${input.threadId}
+      RETURNING thread_id AS "threadId"
+    `.pipe(Effect.mapError(storeError("remove-thread")));
+    if (removed.length > 0) {
       yield* publish;
-      return yield* get(input.suiteId);
-    },
-  );
+      return { removed: true, suite: yield* get(input.suiteId) };
+    }
+    return { removed: false, suite };
+  });
 
-  const removeThread: SuiteServiceShape["removeThread"] = Effect.fn("SuiteService.removeThread")(
-    function* (input) {
-      const suite = yield* get(input.suiteId);
-      const environmentId = input.environmentId ?? (yield* environment.getEnvironmentId);
-      const removed = yield* sql<{ readonly threadId: string }>`
-        DELETE FROM suite_threads
-        WHERE suite_id = ${input.suiteId}
-          AND environment_id = ${environmentId}
-          AND thread_id = ${input.threadId}
-        RETURNING thread_id AS "threadId"
-      `.pipe(Effect.mapError(storeError("remove-thread")));
-      if (removed.length > 0) {
-        yield* publish;
-        return { removed: true, suite: yield* get(input.suiteId) };
-      }
-      return { removed: false, suite };
-    },
-  );
+  const removeThread: SuiteServiceShape["removeThread"] = (input) =>
+    withSuiteGate(input.suiteId, removeThreadBody(input));
 
   const readAllMemories = (suiteId: SuiteId) =>
     sql<MemoryRow>`
@@ -1322,160 +1411,172 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const writeMemory: SuiteServiceShape["writeMemory"] = Effect.fn("SuiteService.writeMemory")(
-    function* (input) {
-      const suite = yield* get(input.suiteId);
-      const decoded = yield* decodeMemoryWrite({
-        key: input.key.trim().toLowerCase(),
-        text: input.text.trim(),
-        kind: input.kind ?? "fact",
-      }).pipe(Effect.mapError(() => new SuiteInputError({ reason: SUITE_MEMORY_INPUT_REASON })));
-      const origin = originOfWrite(suite, input, decoded.kind);
+  const writeMemoryBody = Effect.fn("SuiteService.writeMemory")(function* (
+    input: Parameters<SuiteServiceShape["writeMemory"]>[0],
+  ) {
+    const suite = yield* get(input.suiteId);
+    const decoded = yield* decodeMemoryWrite({
+      key: input.key.trim().toLowerCase(),
+      text: input.text.trim(),
+      kind: input.kind ?? "fact",
+    }).pipe(Effect.mapError(() => new SuiteInputError({ reason: SUITE_MEMORY_INPUT_REASON })));
+    const origin = originOfWrite(suite, input, decoded.kind);
 
-      return yield* memoryPermit.withPermits(1)(
-        Effect.gen(function* () {
-          const current = yield* readAllMemories(input.suiteId).pipe(
+    return yield* memoryPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* readAllMemories(input.suiteId).pipe(
+          Effect.mapError(storeError("write-memory")),
+        );
+        // A write from a linked machine made before a forget must not bring the fact back.
+        if (input.updatedAt !== undefined) {
+          const forgotten = yield* forgottenAt(input.suiteId, decoded.key).pipe(
             Effect.mapError(storeError("write-memory")),
           );
-          // A write from a linked machine made before a forget must not bring the fact back.
-          if (input.updatedAt !== undefined) {
-            const forgotten = yield* forgottenAt(input.suiteId, decoded.key).pipe(
-              Effect.mapError(storeError("write-memory")),
-            );
-            if (forgotten !== undefined && input.updatedAt <= forgotten) {
-              return yield* new SuiteInputError({
-                reason: `"${decoded.key}" was forgotten after this change was made.`,
-              });
-            }
-          }
-          const existing = current.find((entry) => entry.key === decoded.key);
-          // A member's change to the user's decision waits as a proposal for the agent or the user.
-          const proposal = existing?.origin === "owner" && origin === "member";
-          const key = proposal ? proposalKeyOf(decoded.key) : decoded.key;
-          const replaced = proposal ? current.find((entry) => entry.key === key) : existing;
-          // Nothing is evicted: a new key waits until someone forgets one.
-          if (replaced === undefined && current.length >= SUITE_MEMORY_MAX_ENTRIES) {
+          if (forgotten !== undefined && input.updatedAt <= forgotten) {
             return yield* new SuiteInputError({
-              reason: memoryFullReason("Suite", SUITE_MEMORY_MAX_ENTRIES, current),
+              reason: `"${decoded.key}" was forgotten after this change was made.`,
             });
           }
-          const entry = {
-            key,
-            text: decoded.text,
-            kind: proposal ? "fact" : decoded.kind,
-            origin,
-            updatedAt: input.updatedAt ?? (yield* nowIso),
-            updatedByThreadId: input.threadId ?? null,
-          } satisfies SuiteMemoryEntry;
-          yield* Effect.gen(function* () {
-            if (replaced !== undefined) yield* keepHistory(input.suiteId, replaced);
-            yield* upsertMemory(input.suiteId, entry);
-            yield* sql`
-              DELETE FROM suite_memory_tombstones
-              WHERE suite_id = ${input.suiteId} AND key = ${key}
-            `;
-            if (!proposal && existing !== undefined && existing.text !== entry.text) {
-              yield* flagCommitmentsRelyingOn(input.suiteId, key, "corrected");
-            }
-          }).pipe(sql.withTransaction, Effect.mapError(storeError("write-memory")));
-          const total = yield* countMemories(input.suiteId).pipe(
-            Effect.mapError(storeError("write-memory")),
-          );
-          yield* publish;
-          return proposal ? { entry, total, proposalFor: decoded.key } : { entry, total };
-        }),
-      );
-    },
-  );
-
-  const forgetMemory: SuiteServiceShape["forgetMemory"] = Effect.fn("SuiteService.forgetMemory")(
-    function* (input) {
-      const suite = yield* get(input.suiteId);
-      const key = input.key.trim().toLowerCase();
-      const origin = originOfWrite(suite, input, "fact");
-      return yield* memoryPermit.withPermits(1)(
-        Effect.gen(function* () {
-          const current = yield* readAllMemories(input.suiteId).pipe(
-            Effect.mapError(storeError("forget-memory")),
-          );
-          const existing = current.find((entry) => entry.key === key);
-          if (existing?.origin === "owner" && origin === "member") {
-            return yield* new SuiteInputError({
-              reason: ownerForgetRefusal(key),
-            });
-          }
-          const at = yield* nowIso;
-          const removed = yield* Effect.gen(function* () {
-            const rows = yield* sql<{ readonly key: string }>`
-              DELETE FROM suite_memories
-              WHERE suite_id = ${input.suiteId} AND key = ${key}
-              RETURNING key
-            `;
-            yield* sql`
-              DELETE FROM suite_memory_history WHERE suite_id = ${input.suiteId} AND key = ${key}
-            `;
-            yield* sql`
-              INSERT INTO suite_memory_tombstones (suite_id, key, forgotten_at)
-              VALUES (${input.suiteId}, ${key}, ${at})
-              ON CONFLICT (suite_id, key) DO UPDATE SET forgotten_at = excluded.forgotten_at
-            `;
-            if (rows.length > 0) yield* flagCommitmentsRelyingOn(input.suiteId, key, "forgotten");
-            return rows.length > 0;
-          }).pipe(sql.withTransaction, Effect.mapError(storeError("forget-memory")));
-          const total = yield* countMemories(input.suiteId).pipe(
-            Effect.mapError(storeError("forget-memory")),
-          );
-          if (removed) yield* publish;
-          return { removed, total };
-        }),
-      );
-    },
-  );
-
-  const undoMemory: SuiteServiceShape["undoMemory"] = Effect.fn("SuiteService.undoMemory")(
-    function* (input) {
-      yield* get(input.suiteId).pipe(Effect.asVoid);
-      const key = input.key.trim().toLowerCase();
-      return yield* memoryPermit.withPermits(1)(
-        Effect.gen(function* () {
-          const restored = yield* Effect.gen(function* () {
-            const rows = yield* sql<MemoryRow & { readonly historyId: number }>`
-              SELECT history_id AS "historyId", key, text, kind, origin, updated_at AS "updatedAt",
-                     updated_by_thread_id AS "updatedByThreadId"
-              FROM suite_memory_history
-              WHERE suite_id = ${input.suiteId} AND key = ${key}
-              ORDER BY history_id DESC
-              LIMIT 1
-            `;
-            const previous = rows[0];
-            if (previous === undefined) return null;
-            const entry = toMemoryEntry(previous);
-            const current = (yield* readAllMemories(input.suiteId)).find(
-              (candidate) => candidate.key === key,
-            );
-            yield* sql`DELETE FROM suite_memory_history WHERE history_id = ${previous.historyId}`;
-            // The replaced text goes to the oldest end, so undo walks back and nothing is lost.
-            if (current !== undefined) {
-              yield* sql`
-                INSERT INTO suite_memory_history
-                  (history_id, suite_id, key, text, kind, origin, updated_at, updated_by_thread_id,
-                   replaced_at)
-                SELECT COALESCE(MIN(history_id), 1) - 1, ${input.suiteId}, ${key}, ${current.text},
-                       ${current.kind}, ${current.origin ?? "coordinator"}, ${current.updatedAt},
-                       ${current.updatedByThreadId ?? null}, ${yield* nowIso}
-                FROM suite_memory_history
-              `;
-            }
-            yield* upsertMemory(input.suiteId, entry);
+        }
+        const existing = current.find((entry) => entry.key === decoded.key);
+        // A member's change to the user's decision waits as a proposal for the agent or the user.
+        const proposal = existing?.origin === "owner" && origin === "member";
+        const key = proposal ? proposalKeyOf(decoded.key) : decoded.key;
+        const replaced = proposal ? current.find((entry) => entry.key === key) : existing;
+        // Nothing is evicted: a new key waits until someone forgets one.
+        if (replaced === undefined && current.length >= SUITE_MEMORY_MAX_ENTRIES) {
+          return yield* new SuiteInputError({
+            reason: memoryFullReason("Suite", SUITE_MEMORY_MAX_ENTRIES, current),
+          });
+        }
+        const entry = {
+          key,
+          text: decoded.text,
+          kind: proposal ? "fact" : decoded.kind,
+          origin,
+          updatedAt: input.updatedAt ?? (yield* nowIso),
+          updatedByThreadId: input.threadId ?? null,
+        } satisfies SuiteMemoryEntry;
+        yield* Effect.gen(function* () {
+          yield* assertWritable(input.suiteId);
+          if (replaced !== undefined) yield* keepHistory(input.suiteId, replaced);
+          yield* upsertMemory(input.suiteId, entry);
+          yield* sql`
+            DELETE FROM suite_memory_tombstones
+            WHERE suite_id = ${input.suiteId} AND key = ${key}
+          `;
+          if (!proposal && existing !== undefined && existing.text !== entry.text) {
             yield* flagCommitmentsRelyingOn(input.suiteId, key, "corrected");
-            return entry;
-          }).pipe(sql.withTransaction, Effect.mapError(storeError("write-memory")));
-          if (restored !== null) yield* publish;
-          return { entry: restored };
-        }),
-      );
-    },
-  );
+          }
+        }).pipe(sql.withTransaction, Effect.mapError(storeErrorUnlessReadOnly("write-memory")));
+        const total = yield* countMemories(input.suiteId).pipe(
+          Effect.mapError(storeError("write-memory")),
+        );
+        yield* publish;
+        return proposal ? { entry, total, proposalFor: decoded.key } : { entry, total };
+      }),
+    );
+  });
+
+  const writeMemory: SuiteServiceShape["writeMemory"] = (input) =>
+    withSuiteGate(input.suiteId, writeMemoryBody(input));
+
+  const forgetMemoryBody = Effect.fn("SuiteService.forgetMemory")(function* (
+    input: Parameters<SuiteServiceShape["forgetMemory"]>[0],
+  ) {
+    const suite = yield* get(input.suiteId);
+    const key = input.key.trim().toLowerCase();
+    const origin = originOfWrite(suite, input, "fact");
+    return yield* memoryPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* readAllMemories(input.suiteId).pipe(
+          Effect.mapError(storeError("forget-memory")),
+        );
+        const existing = current.find((entry) => entry.key === key);
+        if (existing?.origin === "owner" && origin === "member") {
+          return yield* new SuiteInputError({
+            reason: ownerForgetRefusal(key),
+          });
+        }
+        const at = yield* nowIso;
+        const removed = yield* Effect.gen(function* () {
+          yield* assertWritable(input.suiteId);
+          const rows = yield* sql<{ readonly key: string }>`
+            DELETE FROM suite_memories
+            WHERE suite_id = ${input.suiteId} AND key = ${key}
+            RETURNING key
+          `;
+          yield* sql`
+            DELETE FROM suite_memory_history WHERE suite_id = ${input.suiteId} AND key = ${key}
+          `;
+          yield* sql`
+            INSERT INTO suite_memory_tombstones (suite_id, key, forgotten_at)
+            VALUES (${input.suiteId}, ${key}, ${at})
+            ON CONFLICT (suite_id, key) DO UPDATE SET forgotten_at = excluded.forgotten_at
+          `;
+          if (rows.length > 0) yield* flagCommitmentsRelyingOn(input.suiteId, key, "forgotten");
+          return rows.length > 0;
+        }).pipe(sql.withTransaction, Effect.mapError(storeErrorUnlessReadOnly("forget-memory")));
+        const total = yield* countMemories(input.suiteId).pipe(
+          Effect.mapError(storeError("forget-memory")),
+        );
+        if (removed) yield* publish;
+        return { removed, total };
+      }),
+    );
+  });
+
+  const forgetMemory: SuiteServiceShape["forgetMemory"] = (input) =>
+    withSuiteGate(input.suiteId, forgetMemoryBody(input));
+
+  const undoMemoryBody = Effect.fn("SuiteService.undoMemory")(function* (
+    input: Parameters<SuiteServiceShape["undoMemory"]>[0],
+  ) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const key = input.key.trim().toLowerCase();
+    return yield* memoryPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const restored = yield* Effect.gen(function* () {
+          yield* assertWritable(input.suiteId);
+          const rows = yield* sql<MemoryRow & { readonly historyId: number }>`
+            SELECT history_id AS "historyId", key, text, kind, origin, updated_at AS "updatedAt",
+                   updated_by_thread_id AS "updatedByThreadId"
+            FROM suite_memory_history
+            WHERE suite_id = ${input.suiteId} AND key = ${key}
+            ORDER BY history_id DESC
+            LIMIT 1
+          `;
+          const previous = rows[0];
+          if (previous === undefined) return null;
+          const entry = toMemoryEntry(previous);
+          const current = (yield* readAllMemories(input.suiteId)).find(
+            (candidate) => candidate.key === key,
+          );
+          yield* sql`DELETE FROM suite_memory_history WHERE history_id = ${previous.historyId}`;
+          // The replaced text goes to the oldest end, so undo walks back and nothing is lost.
+          if (current !== undefined) {
+            yield* sql`
+              INSERT INTO suite_memory_history
+                (history_id, suite_id, key, text, kind, origin, updated_at, updated_by_thread_id,
+                 replaced_at)
+              SELECT COALESCE(MIN(history_id), 1) - 1, ${input.suiteId}, ${key}, ${current.text},
+                     ${current.kind}, ${current.origin ?? "coordinator"}, ${current.updatedAt},
+                     ${current.updatedByThreadId ?? null}, ${yield* nowIso}
+              FROM suite_memory_history
+            `;
+          }
+          yield* upsertMemory(input.suiteId, entry);
+          yield* flagCommitmentsRelyingOn(input.suiteId, key, "corrected");
+          return entry;
+        }).pipe(sql.withTransaction, Effect.mapError(storeErrorUnlessReadOnly("write-memory")));
+        if (restored !== null) yield* publish;
+        return { entry: restored };
+      }),
+    );
+  });
+
+  const undoMemory: SuiteServiceShape["undoMemory"] = (input) =>
+    withSuiteGate(input.suiteId, undoMemoryBody(input));
 
   const commitmentPermit = yield* Semaphore.make(1);
 
@@ -1588,18 +1689,23 @@ const make = Effect.gen(function* () {
     return commitment;
   });
 
-  const openCommitment: SuiteServiceShape["openCommitment"] = Effect.fn(
-    "SuiteService.openCommitment",
-  )(function* (input) {
+  const openCommitmentBody = Effect.fn("SuiteService.openCommitment")(function* (
+    input: Parameters<SuiteServiceShape["openCommitment"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
     yield* get(input.suiteId).pipe(Effect.asVoid);
     const commitment = yield* commitmentPermit.withPermits(1)(insertCommitment(input));
     yield* publish;
     return commitment;
   });
 
-  const updateCommitment: SuiteServiceShape["updateCommitment"] = Effect.fn(
-    "SuiteService.updateCommitment",
-  )(function* (input) {
+  const openCommitment: SuiteServiceShape["openCommitment"] = (input) =>
+    withSuiteGate(input.suiteId, openCommitmentBody(input));
+
+  const updateCommitmentBody = Effect.fn("SuiteService.updateCommitment")(function* (
+    input: Parameters<SuiteServiceShape["updateCommitment"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
     yield* get(input.suiteId).pipe(Effect.asVoid);
     const updated = yield* commitmentPermit.withPermits(1)(
       Effect.gen(function* () {
@@ -1654,6 +1760,9 @@ const make = Effect.gen(function* () {
     return updated;
   });
 
+  const updateCommitment: SuiteServiceShape["updateCommitment"] = (input) =>
+    withSuiteGate(input.suiteId, updateCommitmentBody(input));
+
   const writeClose = Effect.fnUntraced(function* (
     suiteId: SuiteId,
     current: SuiteCommitment,
@@ -1691,9 +1800,10 @@ const make = Effect.gen(function* () {
     return next;
   });
 
-  const closeCommitment: SuiteServiceShape["closeCommitment"] = Effect.fn(
-    "SuiteService.closeCommitment",
-  )(function* (input) {
+  const closeCommitmentBody = Effect.fn("SuiteService.closeCommitment")(function* (
+    input: Parameters<SuiteServiceShape["closeCommitment"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
     yield* get(input.suiteId).pipe(Effect.asVoid);
     const closed = yield* commitmentPermit.withPermits(1)(
       Effect.gen(function* () {
@@ -1721,30 +1831,38 @@ const make = Effect.gen(function* () {
     return closed;
   });
 
-  const setCommitmentStateByUser: SuiteServiceShape["setCommitmentStateByUser"] = Effect.fn(
-    "SuiteService.setCommitmentStateByUser",
-  )(function* (input) {
-    if (input.state === "done" || input.state === "dropped") {
-      return yield* closeCommitment({
+  const closeCommitment: SuiteServiceShape["closeCommitment"] = (input) =>
+    withSuiteGate(input.suiteId, closeCommitmentBody(input));
+
+  const setCommitmentStateByUserBody = Effect.fn("SuiteService.setCommitmentStateByUser")(
+    function* (input: Parameters<SuiteServiceShape["setCommitmentStateByUser"]>[0]) {
+      yield* assertWritable(input.suiteId);
+      if (input.state === "done" || input.state === "dropped") {
+        return yield* closeCommitment({
+          suiteId: input.suiteId,
+          commitmentId: input.commitmentId,
+          state: input.state,
+          resolution:
+            input.resolution?.trim() ||
+            (input.state === "done" ? "Closed by the user." : "Dropped by the user."),
+          byUser: true,
+        });
+      }
+      return yield* updateCommitment({
         suiteId: input.suiteId,
         commitmentId: input.commitmentId,
         state: input.state,
-        resolution:
-          input.resolution?.trim() ||
-          (input.state === "done" ? "Closed by the user." : "Dropped by the user."),
-        byUser: true,
       });
-    }
-    return yield* updateCommitment({
-      suiteId: input.suiteId,
-      commitmentId: input.commitmentId,
-      state: input.state,
-    });
-  });
+    },
+  );
 
-  const dismissNeedsYou: SuiteServiceShape["dismissNeedsYou"] = Effect.fn(
-    "SuiteService.dismissNeedsYou",
-  )(function* (input) {
+  const setCommitmentStateByUser: SuiteServiceShape["setCommitmentStateByUser"] = (input) =>
+    withSuiteGate(input.suiteId, setCommitmentStateByUserBody(input));
+
+  const dismissNeedsYouBody = Effect.fn("SuiteService.dismissNeedsYou")(function* (
+    input: Parameters<SuiteServiceShape["dismissNeedsYou"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
     yield* get(input.suiteId).pipe(Effect.asVoid);
     // Every other kind goes away when its own source resolves, so only a turn's item is deleted.
     const rows = yield* sql<{ readonly activityId: string | null }>`
@@ -1765,11 +1883,15 @@ const make = Effect.gen(function* () {
     return { removed: true };
   });
 
+  const dismissNeedsYou: SuiteServiceShape["dismissNeedsYou"] = (input) =>
+    withSuiteGate(input.suiteId, dismissNeedsYouBody(input));
+
   const refresh: SuiteServiceShape["refresh"] = publish;
 
-  const noteThreadDispatch: SuiteServiceShape["noteThreadDispatch"] = Effect.fn(
-    "SuiteService.noteThreadDispatch",
-  )(function* (input) {
+  const noteThreadDispatchBody = Effect.fn("SuiteService.noteThreadDispatch")(function* (
+    input: Parameters<SuiteServiceShape["noteThreadDispatch"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
     yield* get(input.suiteId).pipe(Effect.asVoid);
     const commitment = yield* commitmentPermit.withPermits(1)(
       Effect.gen(function* () {
@@ -1813,6 +1935,13 @@ const make = Effect.gen(function* () {
     return commitment;
   });
 
+  const noteThreadDispatch: SuiteServiceShape["noteThreadDispatch"] = (input) =>
+    withSuiteGate(input.suiteId, noteThreadDispatchBody(input));
+
+  /**
+   * A member thread belongs to one Suite, so its report reaches the commitments of the Suites it is
+   * in. A Suite this machine only holds a standby copy of stays untouched.
+   */
   const noteThreadReport: SuiteServiceShape["noteThreadReport"] = Effect.fn(
     "SuiteService.noteThreadReport",
   )(function* (input) {
@@ -1821,15 +1950,33 @@ const make = Effect.gen(function* () {
     const state = input.blocked ? "waiting_user" : "ready_for_review";
     const evidence = input.summary.slice(0, SUITE_COMMITMENT_TEXT_MAX_LENGTH);
     const rows = yield* commitmentPermit.withPermits(1)(
-      sql<CommitmentRow>`
-        UPDATE suite_commitments
-        SET state = ${state}, run_id = ${input.runId}, evidence = ${evidence}, updated_at = ${at}
-        WHERE thread_id = ${input.threadId}
-          AND COALESCE(thread_environment_id, ${environmentId}) = ${input.environmentId}
-          AND state IN ('open', 'ready_for_review', 'waiting_user')
-          AND COALESCE(run_id, '') != ${input.runId}
-        RETURNING ${sql.literal(COMMITMENT_COLUMNS)}
-      `.pipe(Effect.mapError(storeError("commitment"))),
+      Effect.gen(function* () {
+        const candidates = yield* sql<IdRow>`
+          SELECT DISTINCT suite_id AS "id" FROM suite_commitments
+          WHERE thread_id = ${input.threadId}
+            AND COALESCE(thread_environment_id, ${environmentId}) = ${input.environmentId}
+        `.pipe(Effect.mapError(storeError("commitment")));
+        const writable: Array<SuiteId> = [];
+        for (const candidate of candidates) {
+          const suiteId = SuiteId.make(candidate.id);
+          const allowed = yield* assertWritable(suiteId).pipe(
+            Effect.as(true),
+            Effect.catchTags({ SuiteReadOnlyError: () => Effect.succeed(false) }),
+          );
+          if (allowed) writable.push(suiteId);
+        }
+        if (writable.length === 0) return [] as ReadonlyArray<CommitmentRow>;
+        return yield* sql<CommitmentRow>`
+          UPDATE suite_commitments
+          SET state = ${state}, run_id = ${input.runId}, evidence = ${evidence}, updated_at = ${at}
+          WHERE thread_id = ${input.threadId}
+            AND COALESCE(thread_environment_id, ${environmentId}) = ${input.environmentId}
+            AND suite_id IN ${sql.in(writable)}
+            AND state IN ('open', 'ready_for_review', 'waiting_user')
+            AND COALESCE(run_id, '') != ${input.runId}
+          RETURNING ${sql.literal(COMMITMENT_COLUMNS)}
+        `.pipe(Effect.mapError(storeError("commitment")));
+      }),
     );
     if (rows.length > 0) yield* publish;
     return rows.map(toCommitment);
@@ -1868,64 +2015,69 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const writeArtifact: SuiteServiceShape["writeArtifact"] = Effect.fn("SuiteService.writeArtifact")(
-    function* (input) {
-      yield* get(input.suiteId).pipe(Effect.asVoid);
-      const name = yield* decodeArtifactName(input.name.trim()).pipe(
-        Effect.mapError(() => new SuiteInputError({ reason: SUITE_ARTIFACT_NAME_REASON })),
-      );
-      const content = yield* decodeArtifactContent(input.content).pipe(
-        Effect.mapError(() => new SuiteInputError({ reason: SUITE_ARTIFACT_CONTENT_REASON })),
-      );
+  const writeArtifactBody = Effect.fn("SuiteService.writeArtifact")(function* (
+    input: Parameters<SuiteServiceShape["writeArtifact"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const name = yield* decodeArtifactName(input.name.trim()).pipe(
+      Effect.mapError(() => new SuiteInputError({ reason: SUITE_ARTIFACT_NAME_REASON })),
+    );
+    const content = yield* decodeArtifactContent(input.content).pipe(
+      Effect.mapError(() => new SuiteInputError({ reason: SUITE_ARTIFACT_CONTENT_REASON })),
+    );
 
-      return yield* artifactPermit.withPermits(1)(
-        Effect.gen(function* () {
-          const existing = yield* readArtifactRow(input.suiteId, name).pipe(
-            Effect.mapError(storeError("write-artifact")),
-          );
-          const currentRevision = Option.match(existing, {
-            onNone: () => 0,
-            onSome: (row) => row.revision,
-          });
-          if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
-            return yield* new SuiteArtifactConflictError({ artifactName: name, currentRevision });
+    return yield* artifactPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const existing = yield* readArtifactRow(input.suiteId, name).pipe(
+          Effect.mapError(storeError("write-artifact")),
+        );
+        const currentRevision = Option.match(existing, {
+          onNone: () => 0,
+          onSome: (row) => row.revision,
+        });
+        if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
+          return yield* new SuiteArtifactConflictError({ artifactName: name, currentRevision });
+        }
+
+        const updatedAt = yield* nowIso;
+        const threadId = input.threadId ?? null;
+        if (Option.isNone(existing)) {
+          const rows = yield* sql<CountRow>`
+            SELECT COUNT(*) AS "count" FROM suite_artifacts WHERE suite_id = ${input.suiteId}
+          `.pipe(Effect.mapError(storeError("write-artifact")));
+          if ((rows[0]?.count ?? 0) >= SUITE_ARTIFACT_MAX_COUNT) {
+            return yield* new SuiteInputError({
+              reason: `This Suite already has ${SUITE_ARTIFACT_MAX_COUNT} artifacts, so '${name}' was not added. Delete one first.`,
+            });
           }
+          yield* sql`
+            INSERT INTO suite_artifacts
+              (suite_id, name, content, revision, updated_at, updated_by_thread_id)
+            VALUES (${input.suiteId}, ${name}, ${content}, 1, ${updatedAt}, ${threadId})
+          `.pipe(Effect.mapError(storeError("write-artifact")));
+        } else {
+          yield* sql`
+            UPDATE suite_artifacts
+            SET content = ${content}, revision = ${currentRevision + 1},
+                updated_at = ${updatedAt}, updated_by_thread_id = ${threadId}
+            WHERE suite_id = ${input.suiteId} AND name = ${name}
+          `.pipe(Effect.mapError(storeError("write-artifact")));
+        }
 
-          const updatedAt = yield* nowIso;
-          const threadId = input.threadId ?? null;
-          if (Option.isNone(existing)) {
-            const rows = yield* sql<CountRow>`
-              SELECT COUNT(*) AS "count" FROM suite_artifacts WHERE suite_id = ${input.suiteId}
-            `.pipe(Effect.mapError(storeError("write-artifact")));
-            if ((rows[0]?.count ?? 0) >= SUITE_ARTIFACT_MAX_COUNT) {
-              return yield* new SuiteInputError({
-                reason: `This Suite already has ${SUITE_ARTIFACT_MAX_COUNT} artifacts, so '${name}' was not added. Delete one first.`,
-              });
-            }
-            yield* sql`
-              INSERT INTO suite_artifacts
-                (suite_id, name, content, revision, updated_at, updated_by_thread_id)
-              VALUES (${input.suiteId}, ${name}, ${content}, 1, ${updatedAt}, ${threadId})
-            `.pipe(Effect.mapError(storeError("write-artifact")));
-          } else {
-            yield* sql`
-              UPDATE suite_artifacts
-              SET content = ${content}, revision = ${currentRevision + 1},
-                  updated_at = ${updatedAt}, updated_by_thread_id = ${threadId}
-              WHERE suite_id = ${input.suiteId} AND name = ${name}
-            `.pipe(Effect.mapError(storeError("write-artifact")));
-          }
+        yield* publish;
+        return yield* readArtifact({ suiteId: input.suiteId, name });
+      }),
+    );
+  });
 
-          yield* publish;
-          return yield* readArtifact({ suiteId: input.suiteId, name });
-        }),
-      );
-    },
-  );
+  const writeArtifact: SuiteServiceShape["writeArtifact"] = (input) =>
+    withSuiteGate(input.suiteId, writeArtifactBody(input));
 
-  const deleteArtifact: SuiteServiceShape["deleteArtifact"] = Effect.fn(
-    "SuiteService.deleteArtifact",
-  )(function* (input) {
+  const deleteArtifactBody = Effect.fn("SuiteService.deleteArtifact")(function* (
+    input: Parameters<SuiteServiceShape["deleteArtifact"]>[0],
+  ) {
+    yield* assertWritable(input.suiteId);
     yield* get(input.suiteId).pipe(Effect.asVoid);
     // The same permit as a write, so a delete cannot land between a caller's read and its save.
     return yield* artifactPermit.withPermits(1)(
@@ -1941,6 +2093,9 @@ const make = Effect.gen(function* () {
       }),
     );
   });
+
+  const deleteArtifact: SuiteServiceShape["deleteArtifact"] = (input) =>
+    withSuiteGate(input.suiteId, deleteArtifactBody(input));
 
   return {
     list,

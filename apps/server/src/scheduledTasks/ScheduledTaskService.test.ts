@@ -10,7 +10,9 @@ import {
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
   SecretRef,
+  suiteScopeId,
   ThreadId,
+  EnvironmentId,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,8 +33,22 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+
+/** The lease service the Suite background-work checks read; every test Suite is this machine's. */
+const layerControlPlaneTest = ControlPlane.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironmentIdentity,
+      ServerEnvironment.ServerEnvironmentIdentity.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+      }),
+    ),
+  ),
+);
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 
@@ -219,6 +235,7 @@ it.effect(
                 Layer.mock(ThreadManagementService.ThreadManagementService)({}),
                 Layer.mock(SecretRequests.SecretRequests)({}),
                 NodeCrypto.layer,
+                layerControlPlaneTest,
                 Scheduler.layer,
               ),
             ),
@@ -319,6 +336,7 @@ const restartAfterInterruptedOnceRun = (accepted: boolean) =>
               Layer.mock(ThreadManagementService.ThreadManagementService)({}),
               Layer.mock(SecretRequests.SecretRequests)({}),
               NodeCrypto.layer,
+              layerControlPlaneTest,
               Scheduler.layer,
             ),
           ),
@@ -376,6 +394,7 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          layerControlPlaneTest,
           Scheduler.layer,
         ),
       ),
@@ -477,6 +496,7 @@ it.effect.each([
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          layerControlPlaneTest,
           Scheduler.layer,
         ),
       ),
@@ -548,6 +568,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          layerControlPlaneTest,
           Scheduler.layer,
         ),
       ),
@@ -625,6 +646,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          layerControlPlaneTest,
           Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
         ),
       ),
@@ -706,6 +728,7 @@ it.effect("refuses saving an enabled task above the policy ceiling", () =>
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          layerControlPlaneTest,
           Scheduler.layer,
         ),
       ),
@@ -788,6 +811,7 @@ it.effect("checks a task's destination thread only when the destination changes"
             isScratchProject: () => Effect.succeed(false),
           }),
           NodeCrypto.layer,
+          layerControlPlaneTest,
           Scheduler.layer,
         ),
       ),
@@ -842,6 +866,83 @@ it.effect("checks a task's destination thread only when the destination changes"
         new Map(all).set(destination, threadShell(project, { archivedAt })),
       );
       assert.equal((yield* save(destination)).task.threadId, destination);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task bound to a standby Suite's chat is skipped without dispatching", () =>
+  Effect.gen(function* () {
+    const coordinator = ThreadId.make("thread:suite-coordinator");
+    const launches = yield* Ref.make(0);
+    const sends = yield* Ref.make(0);
+    const layer = Layer.merge(
+      ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launch: () =>
+                Ref.update(launches, (n) => n + 1).pipe(
+                  Effect.as({
+                    threadId: ThreadId.make("thread:launched"),
+                    resumed: false,
+                  } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
+              sendToThread: () => Ref.update(sends, (n) => n + 1).pipe(Effect.as({} as never)),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            layerControlPlaneTest,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      ),
+      layerControlPlaneTest,
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const controlPlane = yield* ControlPlane.ControlPlane;
+      const sql = yield* SqlClient.SqlClient;
+      const suiteId = "suite:standby";
+      const now = "2026-09-09T12:00:00.000Z";
+      yield* sql`
+        INSERT INTO suites
+          (suite_id, title, goal, color, coordinator_thread_id, created_at, archived_at)
+        VALUES (${suiteId}, 'Standby', '', 'blue', ${coordinator}, ${now}, NULL)
+      `;
+      yield* controlPlane.installStandby({
+        scopeId: suiteScopeId(suiteId),
+        epoch: 2,
+        ownerEnvironmentId: EnvironmentId.make("environment-owner"),
+      });
+      const id = ScheduledTaskId.make("task:standby-suite");
+      yield* service.upsert({
+        id,
+        title: "Check the Suite",
+        prompt: "Check progress",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadId: coordinator,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+
+      const run = yield* service.runNow({ id });
+      assert.isNull(run.threadId);
+      assert.equal(yield* Ref.get(sends), 0);
+      assert.equal(yield* Ref.get(launches), 0);
+      const stored = (yield* service.list()).tasks.find((task) => task.id === id);
+      assert.notEqual(stored?.lastRunStatus, "running");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

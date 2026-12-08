@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { SuiteSyncToolkit } from "../mcp/toolkits/suiteSync/tools.ts";
@@ -112,6 +113,13 @@ const makeHarness = (
   const environment = Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
     getEnvironmentId: Effect.succeed(environmentId),
   });
+  // A lease is adopted when the layer is built, so the schema is there before it.
+  const controlPlaneLayer = ControlPlane.layer.pipe(
+    Layer.provide(
+      Layer.merge(database, Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database))),
+    ),
+    Layer.provide(environment),
+  );
   const suitesLayer = SuiteService.layer.pipe(
     Layer.provide(database),
     Layer.provide(
@@ -132,6 +140,7 @@ const makeHarness = (
       Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
     ),
     Layer.provide(environment),
+    Layer.provide(controlPlaneLayer),
     Layer.provide(NodeServices.layer),
   );
   const mirrorLayer = SuiteMirror.layer.pipe(Layer.provide(database), Layer.provide(threadService));
@@ -192,6 +201,7 @@ const makeHarness = (
     Layer.provide(suitesLayer),
     Layer.provide(forwardingLayer),
     Layer.provide(environment),
+    Layer.provide(controlPlaneLayer),
   );
 
   return {
@@ -215,7 +225,6 @@ const makeHarness = (
       }) => Effect.Effect<A, E>,
     ) =>
       Effect.gen(function* () {
-        yield* runMigrations();
         const sync = yield* SuiteRemoteSync.SuiteRemoteSync;
         const suites = yield* SuiteService.SuiteService;
         const mirror = yield* SuiteMirror.SuiteMirror;
@@ -234,6 +243,7 @@ const makeHarness = (
             forwardingLayer,
             syncLayer,
             environment,
+            controlPlaneLayer,
           ),
         ),
       ),

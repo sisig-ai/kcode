@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { ScheduledTaskUpsertInput } from "@kcode/contracts";
+import { ScheduledTaskUpsertInput, EnvironmentId } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -14,13 +14,28 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { ServerActivation } from "../serverActivation.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+
+/** The lease service the Suite background-work checks read; every test Suite is this machine's. */
+const layerControlPlaneTest = ControlPlane.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironmentIdentity,
+      ServerEnvironment.ServerEnvironmentIdentity.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+      }),
+    ),
+  ),
+);
 
 afterEach(() => vi.unstubAllEnvs());
 
 const dependencies = Layer.mergeAll(
   NodeCrypto.layer,
+  layerControlPlaneTest,
   Scheduler.layer,
   ManagedPolicy.layerTest(),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({

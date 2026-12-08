@@ -9,6 +9,7 @@ import {
   SUITES_PROJECT_ID,
   SUITES_PROJECT_TITLE,
   SuiteId,
+  suiteScopeId,
   ThreadId,
 } from "@kcode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -26,6 +27,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -90,91 +92,100 @@ const makeLayer = (
   },
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
-  const service = SuiteService.layer.pipe(
-    Layer.provide(database),
-    Layer.provide(
-      Layer.succeed(ServerConfig.ServerConfig, {
-        baseDir: "/tmp/kcode-suite-service-test",
-        stateDir: "/tmp/kcode-suite-service-test/userdata",
-      } as never),
-    ),
-    Layer.provide(ServerSettings.layerTest(settings)),
-    Layer.provide(
-      Layer.mock(ProjectService.ProjectService)({
-        getById: (projectId: ProjectId) =>
-          Effect.sync(() =>
-            Option.fromUndefinedOr(harness.projects.find((entry) => entry.projectId === projectId)),
-          ) as never,
-        create: (input: { readonly projectId: ProjectId; readonly title: string }) =>
-          Effect.sync(() => {
-            harness.createdProjects.push({ projectId: input.projectId, title: input.title });
-            harness.projects.push({ projectId: input.projectId, deletedAt: null });
-            return { id: input.projectId, title: input.title } as never;
-          }),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        dispatch: (command) =>
-          command.type === "thread.metadata.update" && harness.threadUpdatesFail
-            ? (Effect.fail(
-                new Orchestrator.OrchestratorCommandRejectedError({
-                  commandId: command.commandId,
-                  commandType: command.type,
-                  cause: new Error("Thread is deleted."),
-                }),
-              ) as never)
-            : Effect.sync(() => {
-                switch (command.type) {
-                  case "thread.create":
-                    harness.dispatched.push({
-                      type: command.type,
-                      threadId: command.threadId,
-                      projectId: command.projectId,
-                      title: command.title,
-                      titleRenamed: command.titleRenamed,
-                      modelSelection: command.modelSelection,
-                      runtimeMode: command.runtimeMode,
-                    });
-                    break;
-                  case "thread.metadata.update":
-                    harness.dispatched.push({
-                      type: command.type,
-                      threadId: command.threadId,
-                      title: command.title,
-                    });
-                    break;
-                }
-                return { sequence: harness.dispatched.length } as never;
-              }),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(WorkspacePaths.WorkspacePaths)({
-        normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed(harness.providers) as never,
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
-        getEnvironmentId: Effect.succeed(environmentId),
-      }),
-    ),
-    Layer.provide(NodeServices.layer),
+  const environment = Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+    getEnvironmentId: Effect.succeed(environmentId),
+  });
+  // A lease is adopted when the layer is built, so the schema is there before it.
+  const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+  const controlPlane = ControlPlane.layer.pipe(
+    Layer.provide(Layer.merge(database, migrations)),
+    Layer.provide(environment),
   );
+  const serviceLayer = (controlPlaneLayer: typeof controlPlane) =>
+    SuiteService.layer.pipe(
+      Layer.provide(database),
+      Layer.provide(
+        Layer.succeed(ServerConfig.ServerConfig, {
+          baseDir: "/tmp/kcode-suite-service-test",
+          stateDir: "/tmp/kcode-suite-service-test/userdata",
+        } as never),
+      ),
+      Layer.provide(ServerSettings.layerTest(settings)),
+      Layer.provide(
+        Layer.mock(ProjectService.ProjectService)({
+          getById: (projectId: ProjectId) =>
+            Effect.sync(() =>
+              Option.fromUndefinedOr(
+                harness.projects.find((entry) => entry.projectId === projectId),
+              ),
+            ) as never,
+          create: (input: { readonly projectId: ProjectId; readonly title: string }) =>
+            Effect.sync(() => {
+              harness.createdProjects.push({ projectId: input.projectId, title: input.title });
+              harness.projects.push({ projectId: input.projectId, deletedAt: null });
+              return { id: input.projectId, title: input.title } as never;
+            }),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          dispatch: (command) =>
+            command.type === "thread.metadata.update" && harness.threadUpdatesFail
+              ? (Effect.fail(
+                  new Orchestrator.OrchestratorCommandRejectedError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause: new Error("Thread is deleted."),
+                  }),
+                ) as never)
+              : Effect.sync(() => {
+                  switch (command.type) {
+                    case "thread.create":
+                      harness.dispatched.push({
+                        type: command.type,
+                        threadId: command.threadId,
+                        projectId: command.projectId,
+                        title: command.title,
+                        titleRenamed: command.titleRenamed,
+                        modelSelection: command.modelSelection,
+                        runtimeMode: command.runtimeMode,
+                      });
+                      break;
+                    case "thread.metadata.update":
+                      harness.dispatched.push({
+                        type: command.type,
+                        threadId: command.threadId,
+                        title: command.title,
+                      });
+                      break;
+                  }
+                  return { sequence: harness.dispatched.length } as never;
+                }),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(WorkspacePaths.WorkspacePaths)({
+          normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(harness.providers) as never,
+        }),
+      ),
+      Layer.provide(environment),
+      Layer.provide(controlPlaneLayer),
+      Layer.provide(NodeServices.layer),
+    );
+  const service = serviceLayer(controlPlane);
   return {
     run: <A, E, R>(
       body: (service: SuiteService.SuiteService["Service"]) => Effect.Effect<A, E, R>,
     ) =>
       Effect.gen(function* () {
-        yield* runMigrations();
         const suites = yield* SuiteService.SuiteService;
         return yield* body(suites);
-      }).pipe(Effect.provide(Layer.merge(database, service))),
+      }).pipe(Effect.provide(Layer.mergeAll(database, service, controlPlane))),
     /** Seeds rows an older build wrote, then upgrades to the current schema and runs `body`. */
     upgrade: <A, E>(
       seed: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
@@ -182,12 +193,32 @@ const makeLayer = (
       fromMigration = 135,
     ) =>
       Effect.gen(function* () {
-        yield* runMigrations({ toMigrationInclusive: fromMigration });
-        yield* seed;
-        yield* runMigrations();
         const suites = yield* SuiteService.SuiteService;
         return yield* body(suites);
-      }).pipe(Effect.provide(Layer.merge(database, service))),
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            database,
+            serviceLayer(
+              ControlPlane.layer.pipe(
+                Layer.provide(
+                  Layer.merge(
+                    database,
+                    Layer.effectDiscard(
+                      Effect.gen(function* () {
+                        yield* runMigrations({ toMigrationInclusive: fromMigration });
+                        yield* seed;
+                        yield* runMigrations();
+                      }),
+                    ).pipe(Layer.provide(database)),
+                  ),
+                ),
+                Layer.provide(environment),
+              ),
+            ),
+          ),
+        ),
+      ),
   };
 };
 
@@ -1770,6 +1801,82 @@ it.effect("dismissing a needs-you item removes only a background turn's own item
         itemId: "turn:turn-1",
       });
       assert.equal(again.removed, false);
+    }),
+  );
+});
+
+it.effect("a standby Suite is read-only until the user takes it back", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const controlPlane = yield* ControlPlane.ControlPlane;
+      const suite = yield* service.create({ title: "Moves away" });
+      yield* service.writeMemory({ suiteId: suite.id, key: "tone", text: "Plain" });
+      yield* service.writeArtifact({ suiteId: suite.id, name: "plan", content: "Step one" });
+      const commitment = yield* service.openCommitment({
+        suiteId: suite.id,
+        outcome: "Ship it",
+        doneWhen: "It is live.",
+        owner: "coordinator",
+        source: "agent",
+      });
+
+      const owner = EnvironmentId.make("env-other");
+      yield* controlPlane.installStandby({
+        scopeId: suiteScopeId(suite.id),
+        epoch: 2,
+        ownerEnvironmentId: owner,
+      });
+
+      const refused = yield* Effect.all([
+        service.update({ suiteId: suite.id, title: "Renamed" }).pipe(Effect.flip),
+        service.writeMemory({ suiteId: suite.id, key: "tone", text: "Loud" }).pipe(Effect.flip),
+        service
+          .writeArtifact({ suiteId: suite.id, name: "plan", content: "Step two" })
+          .pipe(Effect.flip),
+        service
+          .openCommitment({
+            suiteId: suite.id,
+            outcome: "Another",
+            doneWhen: "It is done.",
+            owner: "coordinator",
+            source: "agent",
+          })
+          .pipe(Effect.flip),
+        service.dismissNeedsYou({ suiteId: suite.id, itemId: "turn:1" }).pipe(Effect.flip),
+        service
+          .closeCommitment({
+            suiteId: suite.id,
+            commitmentId: commitment.id,
+            state: "dropped",
+            resolution: "Not now.",
+          })
+          .pipe(Effect.flip),
+        service
+          .removeThread({ suiteId: suite.id, threadId: ThreadId.make("thread:x") })
+          .pipe(Effect.flip),
+      ]);
+      for (const error of refused) {
+        assert.instanceOf(error, SuiteService.SuiteReadOnlyError);
+        assert.equal(error.ownerEnvironmentId, owner);
+        assert.equal(error.message, "This Suite is active on env-other. It is read-only here.");
+      }
+
+      // The standby copy stays readable, so a client still shows the Suite.
+      assert.equal((yield* service.get(suite.id)).title, "Moves away");
+      assert.deepEqual(
+        (yield* service.listMemories(suite.id)).map((entry) => entry.key),
+        ["tone"],
+      );
+      assert.deepEqual(
+        (yield* service.listArtifacts(suite.id)).map((artifact) => artifact.name),
+        ["plan"],
+      );
+
+      yield* controlPlane.breakGlass(suiteScopeId(suite.id));
+      const updated = yield* service.update({ suiteId: suite.id, title: "Back home" });
+      assert.equal(updated.title, "Back home");
     }),
   );
 });

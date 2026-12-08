@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RunId,
   type Suite,
+  suiteScopeId,
   ThreadId,
 } from "@kcode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -62,6 +64,7 @@ interface Harness {
 interface TestContext {
   readonly suites: SuiteService.SuiteService["Service"];
   readonly sweep: SuiteSweep.SuiteSweepShape;
+  readonly controlPlane: ControlPlane.ControlPlane["Service"];
   readonly sql: SqlClient.SqlClient;
   readonly harness: Harness;
 }
@@ -191,10 +194,18 @@ const makeTest = () => {
     }),
     environment,
   );
+  // A lease is adopted when the layer is built, so the schema is there before it.
+  const controlPlane = ControlPlane.layer.pipe(
+    Layer.provide(
+      Layer.merge(database, Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database))),
+    ),
+    Layer.provide(environment),
+  );
   const suiteLayer = SuiteService.layer.pipe(
     Layer.provide(database),
     Layer.provide(dependencies),
     Layer.provide(platform),
+    Layer.provide(controlPlane),
   );
   const sweepLayer = () =>
     SuiteSweep.layerService.pipe(
@@ -202,6 +213,7 @@ const makeTest = () => {
       Layer.provide(suiteLayer),
       Layer.provide(dependencies),
       Layer.provide(platform),
+      Layer.provide(controlPlane),
       Layer.provide(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: ((threadId: ThreadId) =>
@@ -228,12 +240,18 @@ const makeTest = () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(START_MS);
       return yield* Effect.gen(function* () {
-        yield* runMigrations();
         const suites = yield* SuiteService.SuiteService;
         const sweep = yield* SuiteSweep.SuiteSweep;
+        const controlPlaneService = yield* ControlPlane.ControlPlane;
         const sql = yield* SqlClient.SqlClient;
-        return yield* body({ suites, sweep, sql, harness });
-      }).pipe(Effect.provide(Layer.mergeAll(database, suiteLayer, sweepLayer())));
+        return yield* body({
+          suites,
+          sweep,
+          controlPlane: controlPlaneService,
+          sql,
+          harness,
+        });
+      }).pipe(Effect.provide(Layer.mergeAll(database, suiteLayer, sweepLayer(), controlPlane)));
     });
   return {
     harness,
@@ -985,6 +1003,45 @@ it.effect("no restore when the chat's model is no longer the background model", 
       yield* sweep.sweep;
 
       assert.lengthOf(modelSets(harness), 0);
+    }),
+  );
+});
+
+it.effect("a Suite this machine does not own is never swept", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.fnUntraced(function* ({ suites, sweep, controlPlane, sql, harness }) {
+      const member = ThreadId.make("thread:standby");
+      const suite = yield* seedSuite(suites, {
+        title: "Standby",
+        members: [{ threadId: member, title: "Standby member" }],
+      });
+      harness.shells.set(
+        member,
+        shell({
+          id: member,
+          pendingRequest: { id: "request:standby", kind: "approval", createdAtMs: START_MS },
+        }),
+      );
+      yield* controlPlane.installStandby({
+        scopeId: suiteScopeId(suite.id),
+        epoch: 2,
+        ownerEnvironmentId: EnvironmentId.make("environment-owner"),
+      });
+
+      yield* sweep.sweep;
+      yield* TestClock.adjust("11 minutes");
+      yield* sweep.sweep;
+
+      assert.lengthOf(dispatches(harness), 0);
+      const needsYou = yield* sql<{ readonly itemId: string }>`
+        SELECT item_id AS "itemId" FROM suite_needs_you WHERE suite_id = ${suite.id}
+      `;
+      assert.lengthOf(needsYou, 0);
+      const conditions = yield* sql<{ readonly key: string }>`
+        SELECT condition_key AS "key" FROM suite_wake_conditions WHERE suite_id = ${suite.id}
+      `;
+      assert.lengthOf(conditions, 0);
     }),
   );
 });

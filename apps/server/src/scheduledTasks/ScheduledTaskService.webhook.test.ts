@@ -7,6 +7,7 @@ import {
   type ManagedPolicyDocument,
   ScheduledTaskUpsertInput,
   SecretRequestError,
+  EnvironmentId,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -26,7 +27,21 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+
+/** The lease service the Suite background-work checks read; every test Suite is this machine's. */
+const layerControlPlaneTest = ControlPlane.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironmentIdentity,
+      ServerEnvironment.ServerEnvironmentIdentity.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+      }),
+    ),
+  ),
+);
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
@@ -114,6 +129,7 @@ const withService = <A, E>(
     const layerDependencies = Layer.mergeAll(
       NodePlatformCrypto.layerDigest,
       NodePlatformCrypto.layerMac,
+      layerControlPlaneTest,
       options.frameGate === undefined && options.onFrame === undefined
         ? NodePlatformCrypto.layer
         : Layer.effect(

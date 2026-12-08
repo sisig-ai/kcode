@@ -7,6 +7,7 @@ import {
   MessageId,
   RunId,
   ScheduledTaskUpsertInput,
+  EnvironmentId,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -22,8 +23,22 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+
+/** The lease service the Suite background-work checks read; every test Suite is this machine's. */
+const layerControlPlaneTest = ControlPlane.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironmentIdentity,
+      ServerEnvironment.ServerEnvironmentIdentity.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+      }),
+    ),
+  ),
+);
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
@@ -46,6 +61,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
     const outcomeDuringLookup = yield* Ref.make(false);
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
+      layerControlPlaneTest,
       ManagedPolicy.layerTest(),
       // Capture the poll pass so the test drives each due interval directly.
       Layer.mock(Scheduler.Scheduler)({
@@ -230,6 +246,7 @@ it.effect(
       const launched = yield* Deferred.make<string>();
       const layerDependencies = Layer.mergeAll(
         NodeCrypto.layer,
+        layerControlPlaneTest,
         Scheduler.layer,
         ManagedPolicy.layerTest(),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
@@ -295,6 +312,7 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
     const launches = yield* Ref.make(0);
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
+      layerControlPlaneTest,
       Scheduler.layer,
       ManagedPolicy.layerTest(),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({

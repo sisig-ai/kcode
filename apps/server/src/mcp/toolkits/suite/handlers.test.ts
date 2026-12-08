@@ -21,6 +21,7 @@ import type * as Schema from "effect/Schema";
 import type { Tool, Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../../../config.ts";
+import * as ControlPlane from "../../../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -213,6 +214,13 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
           : Option.none(),
       ),
   });
+  // A lease is adopted when the layer is built, so the schema is there before it.
+  const controlPlaneLayer = ControlPlane.layer.pipe(
+    Layer.provide(
+      Layer.merge(database, Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database))),
+    ),
+    Layer.provide(environment),
+  );
   const suitesLayer = SuiteService.layer.pipe(
     Layer.provide(database),
     Layer.provide(
@@ -227,6 +235,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
     Layer.provide(workspacePaths),
     Layer.provide(providerRegistry),
     Layer.provide(environment),
+    Layer.provide(controlPlaneLayer),
     Layer.provide(NodeServices.layer),
   );
   const mirrorLayer = SuiteMirror.layer.pipe(Layer.provide(database), Layer.provide(threadService));
@@ -234,6 +243,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
     database,
     suitesLayer,
     mirrorLayer,
+    controlPlaneLayer,
     projectService,
     threadService,
     workspacePaths,
@@ -262,7 +272,6 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
       }) => Effect.Effect<A, E, HandlerServices>,
     ) =>
       Effect.gen(function* () {
-        yield* runMigrations();
         const suites = yield* SuiteService.SuiteService;
         const memory = yield* SuiteMemoryToolkit.pipe(
           Effect.provide(

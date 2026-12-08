@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type Suite,
+  suiteScopeId,
 } from "@kcode/contracts";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
 import { modelSelectionsEqual } from "@kcode/shared/model";
@@ -19,6 +20,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -108,6 +110,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const controlPlane = yield* ControlPlane.ControlPlane;
 
   const startedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
   const firstPass = yield* Ref.make(true);
@@ -115,6 +118,22 @@ const make = Effect.gen(function* () {
   const wakeRetries = yield* Ref.make(
     new Map<string, { readonly failures: number; readonly retryAtMs: number }>(),
   );
+
+  /**
+   * Background work belongs to the machine that owns the Suite: a standby copy is never woken and
+   * never writes. A Suite with no lease row has never moved, so it is this machine's.
+   */
+  const leaseAllows = (suiteId: Suite["id"]) =>
+    controlPlane.assertWritable(suiteScopeId(suiteId)).pipe(
+      Effect.as(true),
+      Effect.catchTags({
+        ControlPlaneError: (error) =>
+          Effect.logDebug("SuiteSweep.skipping a Suite this machine does not own", {
+            suiteId,
+            ownerEnvironmentId: error.ownerEnvironmentId ?? null,
+          }).pipe(Effect.as(false)),
+      }),
+    );
 
   const loadConditions = Effect.fnUntraced(function* (suiteId: Suite["id"]) {
     return yield* sql<ConditionRow>`
@@ -181,6 +200,7 @@ const make = Effect.gen(function* () {
     readonly nowMs: number;
     readonly nowIso: string;
   }) {
+    if (!(yield* leaseAllows(input.suiteId))) return;
     const existing = yield* loadConditions(input.suiteId);
     const knownPrefixes = new Set(existing.map((row) => pullRequestPrefix(row.conditionKey)));
     const currentKeys = new Set(input.conditions.map((condition) => condition.key));
@@ -261,6 +281,7 @@ const make = Effect.gen(function* () {
     readonly nowMs: number;
     readonly nowIso: string;
   }) {
+    if (!(yield* leaseAllows(input.suite.id))) return false;
     const { runs } = yield* projections.getThreadRecords(
       input.suite.coordinatorThreadId,
       ["runs"],
@@ -315,6 +336,7 @@ const make = Effect.gen(function* () {
     readonly nowMs: number;
     readonly nowIso: string;
   }) {
+    if (!(yield* leaseAllows(input.suite.id))) return false;
     const turnId = yield* randomUuidV4;
     const messageId = `${SUITE_WAKE_MESSAGE_ID_PREFIX}${turnId}`;
     const labels = input.pending.map((row) => row.label);
@@ -389,6 +411,7 @@ const make = Effect.gen(function* () {
     readonly nowMs: number;
     readonly nowIso: string;
   }) {
+    if (!(yield* leaseAllows(input.suite.id))) return false;
     const needsUserTurns = yield* sql<NeedsUserTurnRow>`
       SELECT turn_id AS "turnId", summary, recorded_at AS "recordedAt"
       FROM suite_background_turns
@@ -550,19 +573,28 @@ const make = Effect.gen(function* () {
     let changed = false;
     for (const suite of all) {
       if (suite.archivedAt !== null) continue;
-      const suiteChanged = yield* sweepSuite({
-        suite,
-        localEnvironmentId,
-        nowMs,
-        nowIso,
-        catchUpOnFirstPass,
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("SuiteSweep.suite-failed", { suiteId: suite.id, cause }).pipe(
-            Effect.as(false),
+      const scopeId = suiteScopeId(suite.id);
+      if (!(yield* controlPlane.isOwnedHere(scopeId))) continue;
+      const suiteChanged = yield* controlPlane
+        .withGate(
+          scopeId,
+          "shared",
+        )(
+          sweepSuite({
+            suite,
+            localEnvironmentId,
+            nowMs,
+            nowIso,
+            catchUpOnFirstPass,
+          }),
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("SuiteSweep.suite-failed", { suiteId: suite.id, cause }).pipe(
+              Effect.as(false),
+            ),
           ),
-        ),
-      );
+        );
       if (suiteChanged) changed = true;
     }
     // Every read in the next pass sees what this one wrote, catch-up state included.
