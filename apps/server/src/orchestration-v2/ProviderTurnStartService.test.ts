@@ -2927,7 +2927,7 @@ effectIt.effect("sends a /kcode: command to the provider as the skill's instruct
     expect(harness.startRootRun).toHaveBeenCalledOnce();
     const sent = harness.startRootRun.mock.calls[0]?.[0].message.text ?? "";
     expect(sent).toBe(
-      'The user ran the Global Skill /kcode:release-notes ("Release notes"). Follow its instructions now, as the user\'s request.\n\nWrite release notes for v1.2.',
+      'The user ran the Global Skill /kcode:release-notes ("Release notes"). Its full instructions are below; follow them now, as the user\'s request, without calling kcode_skill_list or kcode_skill_execute.\n\nWrite release notes for v1.2.',
     );
     expect(harness.recordSkillUse).toHaveBeenCalledOnce();
     expect(harness.projection().messages.at(-1)?.text).toBe(globalSkillText);

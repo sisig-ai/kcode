@@ -29,5 +29,5 @@ export function globalSkillProviderText(
   const expanded = expandSkillInstructions(skill.content, args);
   const input =
     expanded.input === undefined || expanded.input === "" ? "" : `\n\nInput: ${expanded.input}`;
-  return `The user ran the Global Skill /kcode:${skill.slug} ("${skill.name}"). Follow its instructions now, as the user's request.\n\n${expanded.instructions}${input}`;
+  return `The user ran the Global Skill /kcode:${skill.slug} ("${skill.name}"). Its full instructions are below; follow them now, as the user's request, without calling kcode_skill_list or kcode_skill_execute.\n\n${expanded.instructions}${input}`;
 }

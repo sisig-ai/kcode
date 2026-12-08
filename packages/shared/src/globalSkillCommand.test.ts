@@ -74,7 +74,7 @@ describe("globalSkillProviderText", () => {
         "v1.2",
       ),
     ).toBe(
-      'The user ran the Global Skill /kcode:release-notes ("Release notes"). Follow its instructions now, as the user\'s request.\n\nWrite notes for v1.2.',
+      'The user ran the Global Skill /kcode:release-notes ("Release notes"). Its full instructions are below; follow them now, as the user\'s request, without calling kcode_skill_list or kcode_skill_execute.\n\nWrite notes for v1.2.',
     );
   });
 
@@ -85,7 +85,7 @@ describe("globalSkillProviderText", () => {
         "the API work",
       ),
     ).toBe(
-      'The user ran the Global Skill /kcode:standup ("Standup"). Follow its instructions now, as the user\'s request.\n\nSummarize yesterday.\n\nInput: the API work',
+      'The user ran the Global Skill /kcode:standup ("Standup"). Its full instructions are below; follow them now, as the user\'s request, without calling kcode_skill_list or kcode_skill_execute.\n\nSummarize yesterday.\n\nInput: the API work',
     );
     expect(
       globalSkillProviderText(
@@ -93,7 +93,7 @@ describe("globalSkillProviderText", () => {
         "",
       ),
     ).toBe(
-      'The user ran the Global Skill /kcode:standup ("Standup"). Follow its instructions now, as the user\'s request.\n\nSummarize yesterday.',
+      'The user ran the Global Skill /kcode:standup ("Standup"). Its full instructions are below; follow them now, as the user\'s request, without calling kcode_skill_list or kcode_skill_execute.\n\nSummarize yesterday.',
     );
   });
 });
