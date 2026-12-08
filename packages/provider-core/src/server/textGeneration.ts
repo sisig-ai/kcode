@@ -118,10 +118,24 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface AdviceGenerationInput {
+  cwd: string;
+  prompt: string;
+  modelSelection: ModelSelection;
+}
+
+export interface AdviceGenerationResult {
+  advice: string;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;
+
+  readonly generateAdvice: (
+    input: AdviceGenerationInput,
+  ) => Effect.Effect<AdviceGenerationResult, TextGenerationError>;
 
   readonly generateCommitMessage: (
     input: CommitMessageGenerationInput,

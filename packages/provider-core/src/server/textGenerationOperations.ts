@@ -21,6 +21,8 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
+export const AdviceOutput = Schema.Struct({ advice: Schema.String });
+
 export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
@@ -189,6 +191,18 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       });
     });
 
+  const generateAdvice: ProviderTextGeneration["generateAdvice"] = Effect.fn(
+    `${name}.generateAdvice`,
+  )(function* (input) {
+    return yield* run({
+      operation: "generateAdvice",
+      cwd: input.cwd,
+      prompt: input.prompt,
+      outputSchema: AdviceOutput,
+      modelSelection: input.modelSelection,
+    });
+  });
+
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
     `${name}.generateReviewGuide`,
   )(function* (input) {
@@ -208,5 +222,6 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     generateThreadTitle,
     generateReviewGuide,
     generateTranscriptionPostProcessing,
+    generateAdvice,
   } satisfies ProviderTextGeneration;
 }

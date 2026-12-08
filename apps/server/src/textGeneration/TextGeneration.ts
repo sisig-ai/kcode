@@ -23,6 +23,8 @@ import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@kcode/provider-core/server/textGenerationOperations";
 
 export type {
+  AdviceGenerationInput,
+  AdviceGenerationResult,
   BranchNameGenerationInput,
   BranchNameGenerationResult,
   CommitMessageGenerationInput,
@@ -47,7 +49,8 @@ type TextGenerationOp =
   | "generateBranchName"
   | "generateThreadTitle"
   | "generateReviewGuide"
-  | "generateTranscriptionPostProcessing";
+  | "generateTranscriptionPostProcessing"
+  | "generateAdvice";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -115,6 +118,19 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
+    // The caller resolved the advisor model and reports its name; a fallback would mislabel the advice.
+    if (
+      operation === "generateAdvice" &&
+      (selected === undefined ||
+        selected.enabled !== true ||
+        unusable ||
+        exhaustedUsageWindow(selected, now, selection.model))
+    ) {
+      return yield* new TextGenerationError({
+        operation,
+        detail: "The advisor model is not available.",
+      });
+    }
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
@@ -215,6 +231,11 @@ export const make = Effect.gen(function* () {
         null,
         (service, modelSelection) =>
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+      );
+    }),
+    generateAdvice: Effect.fn("TextGeneration.generateAdvice")(function (input) {
+      return generate("generateAdvice", input.modelSelection, null, (service, modelSelection) =>
+        service.generateAdvice({ ...input, modelSelection }),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

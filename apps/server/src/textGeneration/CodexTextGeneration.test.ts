@@ -571,6 +571,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           generateBranchName: () => Effect.die("unused"),
           generateReviewGuide: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
+          generateAdvice: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
@@ -682,6 +683,7 @@ it.effect(
           generateBranchName: () => Effect.die("unused"),
           generateThreadTitle: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
+          generateAdvice: () => Effect.die("unused"),
           generateReviewGuide: (input) =>
             Effect.sync(() => {
               calls.push(input.modelSelection);
@@ -734,4 +736,91 @@ it.effect(
         /^Review guides need a coding agent that can read the checkout/,
       );
     }),
+);
+
+it.effect("advisor generation fails instead of falling back when its model is unusable", () =>
+  Effect.gen(function* () {
+    const advisor = ProviderInstanceId.make("codex");
+    const fallback = ProviderInstanceId.make("claude_work");
+    const fallbackSelection = {
+      instanceId: fallback,
+      model: "z-ai/glm-5.3-flash",
+    };
+    const driverFor = (instanceId: ProviderInstanceId) =>
+      ProviderDriverKind.make(instanceId === advisor ? "codex" : "claudeAgent");
+    const snapshotFor = (instanceId: ProviderInstanceId, enabled: boolean): ServerProvider => ({
+      instanceId,
+      driver: driverFor(instanceId),
+      enabled,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+      version: null,
+      checkedAt: "1970-01-01T00:00:00Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    });
+    const calls: ModelSelection[] = [];
+    const makeInstance = (instanceId: ProviderInstanceId, enabled: boolean): ProviderInstance => ({
+      instanceId,
+      driverKind: driverFor(instanceId),
+      continuationIdentity: { driverKind: driverFor(instanceId), continuationKey: instanceId },
+      displayName: undefined,
+      enabled,
+      snapshot: {
+        getSnapshot: Effect.succeed(snapshotFor(instanceId, enabled)),
+      } as ProviderInstance["snapshot"],
+      orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+      textGeneration: TextGeneration.TextGeneration.of({
+        generateCommitMessage: () => Effect.die("unused"),
+        generatePrContent: () => Effect.die("unused"),
+        generateBranchName: () => Effect.die("unused"),
+        generateThreadTitle: () => Effect.die("unused"),
+        generateReviewGuide: () => Effect.die("unused"),
+        generateTranscriptionPostProcessing: () => Effect.die("unused"),
+        generateAdvice: (input) =>
+          Effect.sync(() => {
+            calls.push(input.modelSelection);
+            return { advice: "Fallback advice" };
+          }),
+      }),
+    });
+    const instances = [makeInstance(advisor, false), makeInstance(fallback, true)];
+    const service = yield* TextGeneration.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+            listInstances: Effect.succeed(instances),
+            getInstance: (id) =>
+              Effect.succeed(instances.find((candidate) => candidate.instanceId === id)),
+          }),
+          ServerSettings.layerTest({
+            providerInstances: {
+              [fallback]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                config: { customModels: [fallbackSelection.model] },
+              },
+            },
+            defaultModelSelection: fallbackSelection,
+          }),
+          Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+          Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+            resolveLink: () => Effect.die("unused"),
+          }),
+          ProviderInstallationGate.layer,
+        ),
+      ),
+    );
+    const failure = yield* Effect.flip(
+      service.generateAdvice({
+        cwd: "/tmp",
+        prompt: "What should I do next?",
+        modelSelection: { instanceId: advisor, model: "chat-model" },
+      }),
+    );
+
+    expect(failure.detail).toBe("The advisor model is not available.");
+    expect(calls).toEqual([]);
+  }),
 );

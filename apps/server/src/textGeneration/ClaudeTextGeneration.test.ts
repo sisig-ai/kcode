@@ -326,6 +326,29 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
+  it.effect("runs advisor generation with no tools and no MCP config", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { advice: "Fix the failing test first." } }),
+        expectedTools: "",
+        argsMustNotContain: "--mcp-config",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generated = yield* textGeneration.generateAdvice({
+            cwd: process.cwd(),
+            prompt: "What should I do next?",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            },
+          });
+
+          expect(generated.advice).toBe("Fix the failing test first.");
+        }),
+    ),
+  );
+
   it.effect.each([{ previousTitle: undefined, label: "generating" }])(
     "reads the result from verbose Claude output when $label a title",
     ({ previousTitle }) =>
