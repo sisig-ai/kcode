@@ -2503,6 +2503,10 @@ export const layerWsRpc = (
         [WS_METHODS.globalSkillsUpdate]: (input) =>
           Effect.map(globalSkills.update(input), (skill) => ({ skill })),
         [WS_METHODS.globalSkillsDelete]: (input) => globalSkills.remove(input),
+        [WS_METHODS.agentInstructionsSubscribe]: (_input) =>
+          globalSkills.subscribeAgentInstructions(),
+        [WS_METHODS.agentInstructionsUpdate]: (input) =>
+          globalSkills.updateAgentInstructions(input),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>

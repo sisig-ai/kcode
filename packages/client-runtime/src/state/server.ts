@@ -1864,6 +1864,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:global-skills:live",
       tag: WS_METHODS.globalSkillsSubscribe,
     }),
+    agentInstructionsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agent-instructions:live",
+      tag: WS_METHODS.agentInstructionsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2200,6 +2204,12 @@ export function createServerEnvironmentAtoms<R, E>(
     deleteGlobalSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:global-skill:delete",
       tag: WS_METHODS.globalSkillsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    updateAgentInstructions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agent-instructions:update",
+      tag: WS_METHODS.agentInstructionsUpdate,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

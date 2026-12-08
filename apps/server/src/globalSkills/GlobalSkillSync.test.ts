@@ -27,6 +27,8 @@ interface HarnessOptions {
   readonly missingTool?: boolean;
   /** A machine whose Linked environments beta is off, so it runs no loops at all. */
   readonly linksOff?: boolean;
+  /** A peer that predates Agent Instructions: it drops the new fields and holds by skills only. */
+  readonly oldInstructionsFields?: boolean;
 }
 
 const machineLayer = (environmentId: string) =>
@@ -68,6 +70,22 @@ const forwardingTo = (peer: Machine, calls: Array<GlobalSkillSyncInput>, options
             code: "invalid_request",
             message: "Unknown tool 'kcode_global_skill_sync': this environment does not offer it.",
           });
+        }
+        if (options.oldInstructionsFields === true) {
+          const {
+            agentInstructionsStamp: _stamp,
+            agentInstructions: _instructions,
+            ...legacy
+          } = input;
+          const result = yield* GlobalSkillSync.answerSync(legacy).pipe(
+            Effect.provideService(GlobalSkillService.GlobalSkillService, peer.skills),
+          );
+          const {
+            agentInstructionsStamp: _resultStamp,
+            agentInstructions: _resultInstructions,
+            ...legacyResult
+          } = result;
+          return legacyResult;
         }
         return yield* GlobalSkillSync.answerSync(input).pipe(
           Effect.provideService(GlobalSkillService.GlobalSkillService, peer.skills),
@@ -313,6 +331,7 @@ it.effect("a record from a newer peer decodes without the fields this build does
   Effect.gen(function* () {
     const decoded = yield* decodeGlobalSkillSyncInput({
       stamp: "stamp",
+      agentInstructionsStamp: "2026-01-01T00:00:00.000Z|environment-a",
       addedLater: true,
       skills: [
         {
@@ -337,7 +356,89 @@ it.effect("a record from a newer peer decodes without the fields this build does
       decoded.skills?.map(({ slug }) => slug),
       ["deploy-check"],
     );
+    assert.strictEqual(decoded.agentInstructionsStamp, "2026-01-01T00:00:00.000Z|environment-a");
     assert.notProperty(decoded, "addedLater");
     assert.notProperty(decoded.skills?.[0] ?? {}, "originMachine");
+  }),
+);
+
+it.effect("Agent Instructions set on one machine reach the other, and the later edit wins", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness();
+    yield* harness.start(harness.a, harness.b);
+    yield* drain();
+
+    yield* harness.a.skills.updateAgentInstructions({ content: "from a", replaceGlobal: false });
+    yield* drain();
+    assert.strictEqual((yield* harness.b.skills.agentInstructions()).content, "from a");
+
+    yield* harness.b.skills.updateAgentInstructions({ content: "from b", replaceGlobal: true });
+    yield* drain(400);
+    for (const machine of [harness.a, harness.b]) {
+      const instructions = yield* machine.skills.agentInstructions();
+      assert.strictEqual(instructions.content, "from b");
+      assert.strictEqual(instructions.replaceGlobal, true);
+    }
+    assert.strictEqual(
+      GlobalSkillService.agentInstructionsStamp(yield* harness.a.skills.agentInstructionsRecord()),
+      GlobalSkillService.agentInstructionsStamp(yield* harness.b.skills.agentInstructionsRecord()),
+    );
+  }),
+);
+
+it.effect(
+  "a peer older than Agent Instructions is never sent them twice and local edits work",
+  () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ oldInstructionsFields: true });
+      yield* harness.start(harness.a, harness.b);
+      yield* drain();
+      const callsBefore = harness.calls.length;
+
+      yield* harness.a.skills.updateAgentInstructions({
+        content: "local only",
+        replaceGlobal: false,
+      });
+      yield* drain(200);
+
+      // One held call ends and one replaces it; the record is not offered again to a peer that
+      // dropped it the first time.
+      assert.isAtMost(harness.calls.length - callsBefore, 2);
+      assert.isTrue(
+        harness.calls.slice(callsBefore).every((call) => call.agentInstructions === undefined),
+      );
+      assert.strictEqual((yield* harness.a.skills.agentInstructions()).content, "local only");
+      assert.isUndefined(yield* harness.b.skills.agentInstructionsRecord());
+    }),
+);
+
+it.effect("a caller older than Agent Instructions is still held until this machine changes", () =>
+  Effect.gen(function* () {
+    const machine = yield* buildMachine("environment-local");
+    const empty = yield* machine.skills.snapshot();
+    const answer = yield* GlobalSkillSync.answerSync({
+      stamp: empty.stamp,
+      waitMs: 120_000,
+    }).pipe(
+      Effect.provideService(GlobalSkillService.GlobalSkillService, machine.skills),
+      Effect.forkScoped,
+    );
+    yield* drain();
+    assert.isUndefined(answer.pollUnsafe(), "the call is still holding");
+
+    yield* machine.skills.updateAgentInstructions({ content: "# Rules", replaceGlobal: false });
+    yield* drain();
+
+    const settled = answer.pollUnsafe();
+    assert.isDefined(settled, "the change ended the hold");
+    if (settled === undefined || !Exit.isSuccess(settled)) return;
+    assert.strictEqual(
+      settled.value.agentInstructionsStamp,
+      GlobalSkillService.agentInstructionsStamp(yield* machine.skills.agentInstructionsRecord()),
+    );
+    assert.isUndefined(
+      settled.value.agentInstructions,
+      "the caller never asked about them, so they are not sent",
+    );
   }),
 );

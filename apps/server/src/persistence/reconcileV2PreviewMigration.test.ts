@@ -123,6 +123,7 @@ describe("V2 preview upgrade", () => {
         [142, "SuiteBackgroundTurnModel"],
         [143, "SuiteIcon"],
         [144, "GlobalSkills"],
+        [145, "AgentInstructions"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

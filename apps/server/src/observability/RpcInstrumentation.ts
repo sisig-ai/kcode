@@ -154,6 +154,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.globalSkillsCreate]: "globalSkills",
   [WS_METHODS.globalSkillsUpdate]: "globalSkills",
   [WS_METHODS.globalSkillsDelete]: "globalSkills",
+  [WS_METHODS.agentInstructionsSubscribe]: "agentInstructions",
+  [WS_METHODS.agentInstructionsUpdate]: "agentInstructions",
   [WS_METHODS.secretsAnswerRequest]: "secrets",
   [WS_METHODS.agentFeedbackAnswerRequest]: "agentFeedback",
   [WS_METHODS.guestShareCreate]: "guest-share",

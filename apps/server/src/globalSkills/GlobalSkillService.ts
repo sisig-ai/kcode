@@ -5,6 +5,8 @@
  * machine and summed on read, which lets peers merge counts without losing either side's history.
  */
 import {
+  type AgentInstructions,
+  type AgentInstructionsUpdateInput,
   type EnvironmentId,
   EnvironmentId as EnvironmentIdSchema,
   type GlobalSkill,
@@ -69,6 +71,19 @@ export const GlobalSkillMergeInput = Schema.Struct({
 });
 export type GlobalSkillMergeInput = typeof GlobalSkillMergeInput.Type;
 
+export const AgentInstructionsRecord = Schema.Struct({
+  content: Schema.String,
+  replaceGlobal: Schema.Boolean,
+  updatedAt: Schema.String,
+  updatedByThreadId: Schema.NullOr(ThreadIdSchema),
+  sourceEnvironmentId: EnvironmentIdSchema,
+});
+export type AgentInstructionsRecord = typeof AgentInstructionsRecord.Type;
+
+/** Two machines agree on the instructions exactly when this matches. */
+export const agentInstructionsStamp = (record: AgentInstructionsRecord | undefined): string =>
+  record === undefined ? "" : `${record.updatedAt}|${record.sourceEnvironmentId}`;
+
 export interface GlobalSkillServiceShape {
   readonly list: (input?: {
     readonly includeDisabled?: boolean;
@@ -90,6 +105,18 @@ export interface GlobalSkillServiceShape {
   readonly snapshot: () => Effect.Effect<GlobalSkillSnapshot, GlobalSkillError>;
   readonly merge: (
     input: GlobalSkillMergeInput,
+  ) => Effect.Effect<{ readonly changed: boolean }, GlobalSkillError>;
+  readonly agentInstructions: () => Effect.Effect<AgentInstructions, GlobalSkillError>;
+  readonly updateAgentInstructions: (
+    input: AgentInstructionsUpdateInput & { readonly threadId?: ThreadId },
+  ) => Effect.Effect<AgentInstructions, GlobalSkillError>;
+  readonly subscribeAgentInstructions: () => Stream.Stream<AgentInstructions, GlobalSkillError>;
+  readonly agentInstructionsRecord: () => Effect.Effect<
+    AgentInstructionsRecord | undefined,
+    GlobalSkillError
+  >;
+  readonly mergeAgentInstructions: (
+    record: AgentInstructionsRecord,
   ) => Effect.Effect<{ readonly changed: boolean }, GlobalSkillError>;
 }
 
@@ -134,6 +161,14 @@ interface UsageRecordRow {
   readonly environmentId: string;
   readonly useCount: number;
   readonly lastUsedAt: string;
+}
+
+interface AgentInstructionsRow {
+  readonly content: string;
+  readonly replaceGlobal: number;
+  readonly updatedAt: string;
+  readonly updatedByThreadId: string | null;
+  readonly sourceEnvironmentId: string;
 }
 
 const SKILL_COLUMNS = `
@@ -185,6 +220,28 @@ const toUsageRecord = (row: UsageRecordRow): GlobalSkillUsageRecord => ({
   useCount: row.useCount,
   lastUsedAt: row.lastUsedAt,
 });
+
+const toAgentInstructionsRecord = (row: AgentInstructionsRow): AgentInstructionsRecord => ({
+  content: row.content,
+  replaceGlobal: row.replaceGlobal === 1,
+  updatedAt: row.updatedAt,
+  updatedByThreadId: row.updatedByThreadId === null ? null : (row.updatedByThreadId as ThreadId),
+  sourceEnvironmentId: row.sourceEnvironmentId as EnvironmentId,
+});
+
+const toAgentInstructions = (record: AgentInstructionsRecord | undefined): AgentInstructions =>
+  record === undefined
+    ? { content: "", replaceGlobal: false, updatedAt: null }
+    : { content: record.content, replaceGlobal: record.replaceGlobal, updatedAt: record.updatedAt };
+
+/** The later write wins; the greater environment id breaks a tie, so both machines keep one row. */
+const agentInstructionsWin = (
+  incoming: AgentInstructionsRecord,
+  current: AgentInstructionsRecord,
+): boolean =>
+  incoming.updatedAt === current.updatedAt
+    ? incoming.sourceEnvironmentId > current.sourceEnvironmentId
+    : incoming.updatedAt > current.updatedAt;
 
 const byName = (left: GlobalSkill, right: GlobalSkill) => {
   const byLowerName = left.name.toLowerCase().localeCompare(right.name.toLowerCase());
@@ -317,6 +374,15 @@ const make = Effect.gen(function* () {
       SELECT slug, environment_id AS "environmentId", use_count AS "useCount",
              last_used_at AS "lastUsedAt"
       FROM global_skill_usage
+    `.pipe(Effect.mapError(storeError("read")));
+
+  const readAgentInstructionsRow = () =>
+    sql<AgentInstructionsRow>`
+      SELECT content, replace_global AS "replaceGlobal", updated_at AS "updatedAt",
+             updated_by_thread_id AS "updatedByThreadId",
+             source_environment_id AS "sourceEnvironmentId"
+      FROM agent_instructions
+      WHERE id = 1
     `.pipe(Effect.mapError(storeError("read")));
 
   const readBySlug = (slug: string) =>
@@ -531,6 +597,31 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const agentInstructionsRecord: GlobalSkillServiceShape["agentInstructionsRecord"] = Effect.fn(
+    "GlobalSkillService.agentInstructionsRecord",
+  )(function* () {
+    const row = (yield* readAgentInstructionsRow())[0];
+    return row === undefined ? undefined : toAgentInstructionsRecord(row);
+  });
+
+  const agentInstructions: GlobalSkillServiceShape["agentInstructions"] = Effect.fn(
+    "GlobalSkillService.agentInstructions",
+  )(function* () {
+    return toAgentInstructions(yield* agentInstructionsRecord());
+  });
+
+  const subscribeAgentInstructions: GlobalSkillServiceShape["subscribeAgentInstructions"] = () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        // Subscribe before reading to buffer concurrent changes.
+        const subscription = yield* PubSub.subscribe(changesPubSub);
+        return Stream.concat(
+          Stream.fromEffect(agentInstructions()),
+          Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => agentInstructions())),
+        );
+      }),
+    );
+
   const snapshot: GlobalSkillServiceShape["snapshot"] = Effect.fn("GlobalSkillService.snapshot")(
     function* () {
       const skills = (yield* readRecordRows()).map(toRecord);
@@ -634,6 +725,71 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const upsertAgentInstructions = (record: AgentInstructionsRecord) =>
+    sql`
+      INSERT INTO agent_instructions
+        (id, content, replace_global, updated_at, updated_by_thread_id, source_environment_id)
+      VALUES
+        (1, ${record.content}, ${record.replaceGlobal ? 1 : 0}, ${record.updatedAt},
+         ${record.updatedByThreadId}, ${record.sourceEnvironmentId})
+      ON CONFLICT (id) DO UPDATE SET
+        content = excluded.content,
+        replace_global = excluded.replace_global,
+        updated_at = excluded.updated_at,
+        updated_by_thread_id = excluded.updated_by_thread_id,
+        source_environment_id = excluded.source_environment_id
+    `;
+
+  const updateAgentInstructions: GlobalSkillServiceShape["updateAgentInstructions"] = Effect.fn(
+    "GlobalSkillService.updateAgentInstructions",
+  )(function* (input) {
+    return yield* writePermit.withPermits(1)(
+      Effect.gen(function* () {
+        const now = yield* nowIso;
+        yield* sql`
+          INSERT INTO agent_instructions
+            (id, content, replace_global, updated_at, updated_by_thread_id, source_environment_id)
+          VALUES
+            (1, ${input.content}, ${input.replaceGlobal ? 1 : 0}, ${now}, ${input.threadId ?? null},
+             ${environmentId})
+          ON CONFLICT (id) DO UPDATE SET
+            content = excluded.content,
+            replace_global = excluded.replace_global,
+            updated_at = excluded.updated_at,
+            updated_by_thread_id = excluded.updated_by_thread_id,
+            source_environment_id = excluded.source_environment_id
+        `.pipe(Effect.mapError(storeError("update")));
+        return toAgentInstructions(yield* agentInstructionsRecord());
+      }).pipe(
+        sql.withTransaction,
+        Effect.catchTags({ SqlError: (cause) => Effect.fail(storeError("update")(cause)) }),
+        Effect.tap(() => notifyChanged),
+      ),
+    );
+  });
+
+  const mergeAgentInstructions: GlobalSkillServiceShape["mergeAgentInstructions"] = Effect.fn(
+    "GlobalSkillService.mergeAgentInstructions",
+  )(function* (record) {
+    return yield* writePermit.withPermits(1)(
+      Effect.gen(function* () {
+        const currentRow = (yield* readAgentInstructionsRow())[0];
+        if (
+          currentRow !== undefined &&
+          !agentInstructionsWin(record, toAgentInstructionsRecord(currentRow))
+        ) {
+          return { changed: false };
+        }
+        yield* upsertAgentInstructions(record).pipe(Effect.mapError(storeError("merge")));
+        return { changed: true };
+      }).pipe(
+        sql.withTransaction,
+        Effect.catchTags({ SqlError: (cause) => Effect.fail(storeError("merge")(cause)) }),
+        Effect.tap((result) => (result.changed ? notifyChanged : Effect.void)),
+      ),
+    );
+  });
+
   return {
     list,
     get,
@@ -645,6 +801,11 @@ const make = Effect.gen(function* () {
     changes,
     snapshot,
     merge,
+    agentInstructions,
+    updateAgentInstructions,
+    subscribeAgentInstructions,
+    agentInstructionsRecord,
+    mergeAgentInstructions,
   } satisfies GlobalSkillServiceShape;
 });
 

@@ -13,6 +13,9 @@ export const GlobalSkillSyncInput = Schema.Struct({
   stamp: Schema.String,
   skills: Schema.optional(Schema.Array(GlobalSkillService.GlobalSkillRecord)),
   usage: Schema.optional(Schema.Array(GlobalSkillService.GlobalSkillUsageRecord)),
+  /** The caller's instructions stamp: a callee holding another one answers with its own at once. */
+  agentInstructionsStamp: Schema.optional(Schema.String),
+  agentInstructions: Schema.optional(GlobalSkillService.AgentInstructionsRecord),
   /** 0..120000: hold the call until something changes here, so a change arrives in seconds. */
   waitMs: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 120_000 }))),
 });
@@ -22,12 +25,15 @@ export const GlobalSkillSyncResult = Schema.Struct({
   stamp: Schema.String,
   skills: Schema.optional(Schema.Array(GlobalSkillService.GlobalSkillRecord)),
   usage: Schema.optional(Schema.Array(GlobalSkillService.GlobalSkillUsageRecord)),
+  /** Absent on an older build, which tells the caller to stop sending instructions to it. */
+  agentInstructionsStamp: Schema.optional(Schema.String),
+  agentInstructions: Schema.optional(GlobalSkillService.AgentInstructionsRecord),
 });
 export type GlobalSkillSyncResult = typeof GlobalSkillSyncResult.Type;
 
 const GlobalSkillSyncTool = Tool.make("kcode_global_skill_sync", {
   description:
-    "Sync Global Skills between linked environments. It merges the snapshot it is given, answers with its own when the stamps differ, and otherwise holds the call until something changes here. A linked environment calls it; nothing else is offered it.",
+    "Sync Global Skills and Agent Instructions between linked environments. It merges what it is given, answers with its own when the stamps differ, and otherwise holds the call until something changes here. A linked environment calls it; nothing else is offered it.",
   parameters: GlobalSkillSyncInput,
   success: GlobalSkillSyncResult,
   failure: OrchestratorMcpFailure,
@@ -38,7 +44,7 @@ const GlobalSkillSyncTool = Tool.make("kcode_global_skill_sync", {
     ThreadManagementService.ThreadManagementService,
   ],
 })
-  .annotate(Tool.Title, "Sync Global Skills")
+  .annotate(Tool.Title, "Sync Global Skills and Agent Instructions")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)

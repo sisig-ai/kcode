@@ -82,18 +82,38 @@ export const answerSync = Effect.fn("GlobalSkillSync.answerSync")(function* (
       if (input.skills !== undefined || input.usage !== undefined) {
         yield* skills.merge({ skills: input.skills ?? [], usage: input.usage ?? [] });
       }
-      const first = yield* skills.snapshot();
-      if (first.stamp !== input.stamp) {
-        return { stamp: first.stamp, skills: first.skills, usage: first.usage };
+      if (input.agentInstructions !== undefined) {
+        yield* skills.mergeAgentInstructions(input.agentInstructions);
       }
+
+      // An older caller never sends a stamp, and then instructions do not affect the hold.
+      const instructionsDiffer = (record: GlobalSkillService.AgentInstructionsRecord | undefined) =>
+        input.agentInstructionsStamp !== undefined &&
+        input.agentInstructionsStamp !== GlobalSkillService.agentInstructionsStamp(record);
+      const answer = (
+        snapshot: GlobalSkillService.GlobalSkillSnapshot,
+        record: GlobalSkillService.AgentInstructionsRecord | undefined,
+        includeSkills: boolean,
+      ): GlobalSkillSyncResult => ({
+        stamp: snapshot.stamp,
+        agentInstructionsStamp: GlobalSkillService.agentInstructionsStamp(record),
+        ...(includeSkills ? { skills: snapshot.skills, usage: snapshot.usage } : {}),
+        ...(instructionsDiffer(record) && record !== undefined
+          ? { agentInstructions: record }
+          : {}),
+      });
+
+      const first = yield* skills.snapshot();
+      const firstInstructions = yield* skills.agentInstructionsRecord();
+      if (first.stamp !== input.stamp) return answer(first, firstInstructions, true);
+      if (instructionsDiffer(firstInstructions)) return answer(first, firstInstructions, false);
       const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, input.waitMs ?? 0));
-      if (waitMs === 0) return { stamp: first.stamp };
+      if (waitMs === 0) return answer(first, firstInstructions, false);
 
       yield* Effect.raceFirst(Queue.take(signals), Effect.sleep(Duration.millis(waitMs)));
       const after = yield* skills.snapshot();
-      return after.stamp === input.stamp
-        ? { stamp: after.stamp }
-        : { stamp: after.stamp, skills: after.skills, usage: after.usage };
+      const afterInstructions = yield* skills.agentInstructionsRecord();
+      return answer(after, afterInstructions, after.stamp !== input.stamp);
     }),
   );
 });
@@ -140,27 +160,49 @@ const make = Effect.gen(function* () {
   const inputFor = (
     snapshot: GlobalSkillService.GlobalSkillSnapshot,
     peerStamp: string | undefined,
-  ): GlobalSkillSyncInput => ({
-    stamp: snapshot.stamp,
-    // The first call to a peer, and the first after a failure, answers at once instead of holding.
-    waitMs: peerStamp === undefined ? 0 : HOLD_MS,
-    ...(peerStamp === snapshot.stamp ? {} : { skills: snapshot.skills, usage: snapshot.usage }),
-  });
+    instructions: GlobalSkillService.AgentInstructionsRecord | undefined,
+    peerInstructionsStamp: string | undefined,
+    instructionsSupported: boolean,
+  ): GlobalSkillSyncInput => {
+    const instructionsStamp = GlobalSkillService.agentInstructionsStamp(instructions);
+    const sendInstructions =
+      instructionsSupported &&
+      instructions !== undefined &&
+      (peerInstructionsStamp === undefined || peerInstructionsStamp !== instructionsStamp);
+    return {
+      stamp: snapshot.stamp,
+      // The first call to a peer, and the first after a failure, answers at once instead of holding.
+      waitMs: peerStamp === undefined ? 0 : HOLD_MS,
+      agentInstructionsStamp: instructionsStamp,
+      ...(peerStamp === snapshot.stamp ? {} : { skills: snapshot.skills, usage: snapshot.usage }),
+      ...(sendInstructions ? { agentInstructions: instructions } : {}),
+    };
+  };
+
+  interface Exchange {
+    readonly stamp: string;
+    /** Absent on an older peer, which knows nothing of Agent Instructions. */
+    readonly agentInstructionsStamp: string | undefined;
+  }
 
   /** One call there, applied here: what the peer now holds, or nothing when a change cut it short. */
   const exchange = Effect.fnUntraced(function* (
     target: EnvironmentId,
     signals: Queue.Queue<void>,
     peerStamp: string | undefined,
-  ): Effect.fn.Return<string | undefined, GlobalSkillError | OrchestratorMcpFailure> {
+    peerInstructionsStamp: string | undefined,
+    instructionsSupported: boolean,
+  ): Effect.fn.Return<Exchange | undefined, GlobalSkillError | OrchestratorMcpFailure> {
     // A signal left from an earlier iteration must not drop this call's answer, so it is cleared
     // before the state below is read: one that lands after this point is a real change.
     yield* Queue.clear(signals);
     const snapshot = yield* skills.snapshot();
+    const instructions = yield* skills.agentInstructionsRecord();
     const answered = yield* Effect.raceFirst(
-      callPeer(target, inputFor(snapshot, peerStamp)).pipe(
-        Effect.map((result) => ({ _tag: "result", result }) as const),
-      ),
+      callPeer(
+        target,
+        inputFor(snapshot, peerStamp, instructions, peerInstructionsStamp, instructionsSupported),
+      ).pipe(Effect.map((result) => ({ _tag: "result", result }) as const)),
       Queue.take(signals).pipe(Effect.map(() => ({ _tag: "change" }) as const)),
     );
     if (answered._tag === "change") return undefined;
@@ -168,7 +210,10 @@ const make = Effect.gen(function* () {
     if (result.skills !== undefined || result.usage !== undefined) {
       yield* skills.merge({ skills: result.skills ?? [], usage: result.usage ?? [] });
     }
-    return result.stamp;
+    if (result.agentInstructions !== undefined) {
+      yield* skills.mergeAgentInstructions(result.agentInstructions);
+    }
+    return { stamp: result.stamp, agentInstructionsStamp: result.agentInstructionsStamp };
   });
 
   const runLoop = (target: EnvironmentId) =>
@@ -181,13 +226,24 @@ const make = Effect.gen(function* () {
           Effect.forkScoped,
         );
         let peerStamp: string | undefined;
+        let peerInstructionsStamp: string | undefined;
+        let instructionsSupported = true;
         let failures = 0;
         let warned = false;
         while (true) {
-          const step = yield* exchange(target, signals, peerStamp).pipe(Effect.result);
+          const step = yield* exchange(
+            target,
+            signals,
+            peerStamp,
+            peerInstructionsStamp,
+            instructionsSupported,
+          ).pipe(Effect.result);
           if (step._tag === "Failure") {
             failures += 1;
             peerStamp = undefined;
+            peerInstructionsStamp = undefined;
+            // An older peer restarts to upgrade, so it is offered the instructions again.
+            instructionsSupported = true;
             if (!warned) {
               warned = true;
               yield* Effect.logWarning(
@@ -203,7 +259,15 @@ const make = Effect.gen(function* () {
           failures = 0;
           warned = false;
           // A change here cut the call short: the next one carries the new state.
-          if (step.success !== undefined) peerStamp = step.success;
+          if (step.success !== undefined) {
+            peerStamp = step.success.stamp;
+            if (step.success.agentInstructionsStamp === undefined) {
+              // An older peer would only ignore them, so they are never sent to it again.
+              instructionsSupported = false;
+            } else {
+              peerInstructionsStamp = step.success.agentInstructionsStamp;
+            }
+          }
         }
       }),
     );

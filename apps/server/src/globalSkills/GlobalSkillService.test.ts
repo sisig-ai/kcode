@@ -302,3 +302,101 @@ it.effect("drops invalid incoming slugs and records thread ids", () =>
     assert.strictEqual(created.updatedByThreadId, "thread-1");
   }).pipe(Effect.scoped),
 );
+
+it.effect("reads empty Agent Instructions until one is saved, then publishes the save", () =>
+  Effect.gen(function* () {
+    const service = yield* makeMachine("environment-a");
+    assert.deepStrictEqual(yield* service.agentInstructions(), {
+      content: "",
+      replaceGlobal: false,
+      updatedAt: null,
+    });
+    assert.isUndefined(yield* service.agentInstructionsRecord());
+
+    const subscribed = yield* Deferred.make<void>();
+    const changed = yield* Deferred.make<void>();
+    yield* service.subscribeAgentInstructions().pipe(
+      Stream.runForEach((instructions) => {
+        const waiting = instructions.updatedAt === null ? subscribed : changed;
+        return Deferred.succeed(waiting, undefined);
+      }),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(subscribed);
+
+    const saved = yield* service.updateAgentInstructions({
+      content: "# House rules",
+      replaceGlobal: true,
+      threadId: ThreadIdSchema.make("thread-1"),
+    });
+    assert.strictEqual(saved.content, "# House rules");
+    assert.strictEqual(saved.replaceGlobal, true);
+    assert.notStrictEqual(saved.updatedAt, null);
+    yield* Deferred.await(changed);
+
+    const stored = yield* service.agentInstructionsRecord();
+    assert.strictEqual(stored?.updatedByThreadId, "thread-1");
+    assert.strictEqual(stored?.sourceEnvironmentId, "environment-a");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("merges Agent Instructions by newness and breaks a tie by environment id", () =>
+  Effect.gen(function* () {
+    const service = yield* makeMachine("environment-a");
+    const instructions = (overrides: Partial<GlobalSkillService.AgentInstructionsRecord> = {}) =>
+      ({
+        content: "from-a",
+        replaceGlobal: false,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        updatedByThreadId: null,
+        sourceEnvironmentId: EnvironmentId.make("environment-a"),
+        ...overrides,
+      }) satisfies GlobalSkillService.AgentInstructionsRecord;
+
+    assert.deepStrictEqual(yield* service.mergeAgentInstructions(instructions()), {
+      changed: true,
+    });
+    assert.strictEqual((yield* service.agentInstructions()).content, "from-a");
+
+    assert.deepStrictEqual(
+      yield* service.mergeAgentInstructions(instructions({ content: "older" })),
+      { changed: false },
+    );
+    assert.strictEqual((yield* service.agentInstructions()).content, "from-a");
+
+    assert.deepStrictEqual(
+      yield* service.mergeAgentInstructions(
+        instructions({
+          content: "newer",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          sourceEnvironmentId: EnvironmentId.make("environment-b"),
+        }),
+      ),
+      { changed: true },
+    );
+    assert.strictEqual((yield* service.agentInstructions()).content, "newer");
+
+    // Equal timestamps: the greater environment id wins, so both machines settle on b's row.
+    assert.deepStrictEqual(
+      yield* service.mergeAgentInstructions(
+        instructions({
+          content: "from-b-tie",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          sourceEnvironmentId: EnvironmentId.make("environment-b"),
+        }),
+      ),
+      { changed: false },
+    );
+    assert.deepStrictEqual(
+      yield* service.mergeAgentInstructions(
+        instructions({
+          content: "from-c-tie",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          sourceEnvironmentId: EnvironmentId.make("environment-c"),
+        }),
+      ),
+      { changed: true },
+    );
+    assert.strictEqual((yield* service.agentInstructions()).content, "from-c-tie");
+  }).pipe(Effect.scoped),
+);

@@ -174,6 +174,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.globalSkillsCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.globalSkillsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.globalSkillsDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agentInstructionsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.agentInstructionsUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.cloudGetRelayClientStatus]: AuthRelayReadScope,
   [WS_METHODS.cloudInstallRelayClient]: AuthRelayWriteScope,
   [WS_METHODS.pullRequestsList]: AuthOrchestrationReadScope,
