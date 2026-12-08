@@ -1447,6 +1447,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou habilidades globais ", ["count"], " vez"],
+        "other": ["Listou habilidades globais ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar habilidades globais ", ["count"], " vez"],
+        "other": ["Tentou listar habilidades globais ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Leu uma habilidade global ", ["count"], " vez"],
+        "other": ["Leu uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou ler uma habilidade global ", ["count"], " vez"],
+        "other": ["Tentou ler uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Criou uma habilidade global ", ["count"], " vez"],
+        "other": ["Criou uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou criar uma habilidade global ", ["count"], " vez"],
+        "other": ["Tentou criar uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Atualizou uma habilidade global ", ["count"], " vez"],
+        "other": ["Atualizou uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou atualizar uma habilidade global ", ["count"], " vez"],
+        "other": ["Tentou atualizar uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu uma habilidade global ", ["count"], " vez"],
+        "other": ["Excluiu uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir uma habilidade global ", ["count"], " vez"],
+        "other": ["Tentou excluir uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Executou uma habilidade global ", ["count"], " vez"],
+        "other": ["Executou uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou executar uma habilidade global ", ["count"], " vez"],
+        "other": ["Tentou executar uma habilidade global ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -16724,6 +16844,51 @@
   "b1137657751dd7f0": "Copiar de…",
   "5bcce79726ce6ad8": "Nenhuma opção personalizada. O editor de mensagens usa as opções padrão do provedor.",
   "b584f8e39d1179c7": "Opção personalizada",
+  "a350af6c18e924e4": "Buscar habilidades globais",
+  "5c4405f63f1e27a5": "Não foi possível carregar as habilidades globais",
+  "11d0745834edc2c5": "Carregando habilidades globais…",
+  "cba434219f85aa4a": "Não foi possível atualizar a habilidade global",
+  "bbe0206d49272e4b": ["Excluir \"", ["name"], "\"?"],
+  "916cac37cfe13e64": "Isso não pode ser desfeito.",
+  "611f7156130cd35f": "Não foi possível excluir a habilidade global",
+  "2f2ea701220e5166": ["Atualizado em ", ["time"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usado ", ["count"], " vez"],
+        "other": ["Usado ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "1d487dc5b3bc2704": ["Ativar ", ["name"]],
+  "263a68303cccdf1c": ["Ações de ", ["name"]],
+  "7b421fa00833aeca": "Insira um nome.",
+  "4a09c2ed031bc4e1": "Use letras minúsculas, números e hífens simples.",
+  "e91b9e7af0716c22": "Insira instruções.",
+  "1667c4ad1f90ee58": "Não foi possível criar a habilidade global",
+  "af5e8af59e2dc399": "Não foi possível salvar a habilidade global",
+  "915e96a9d2836494": "Passos que o agente segue, em markdown.",
+  "72dcc863aa0d4bd8": "As habilidades globais são procedimentos salvos que qualquer thread pode executar, em todas as máquinas vinculadas. Os agentes as usam por meio das ferramentas do KCode.",
+  "6f7ebc0f896e85d8": "Nenhum ambiente disponível",
+  "1d354e14f3472df3": "Conecte um ambiente para gerenciar as habilidades globais.",
+  "188008e0210539e9": "Nova habilidade",
+  "56b8f8208a16fe77": "Ainda não há habilidades globais.",
+  "30aa711ea2ea8129": "Nenhuma habilidade global corresponde à sua busca.",
+  "2058979682552edc": "Crie um procedimento que qualquer thread possa executar pelo nome.",
+  "51c87bed9baa7fbd": "Tente outro nome, slug ou descrição.",
+  "f5b66c481aa3e4df": "Editar",
+  "0c1bc1ab6a1c8954": "Excluir",
+  "93cbe1401333a0d2": "Nova habilidade global",
+  "ddc793b6ce899a51": "Editar habilidade global",
+  "f41a6d33a4fe2b67": "Os agentes executam uma habilidade global pelo slug, de qualquer thread em todas as máquinas vinculadas.",
+  "05fee01450a2c460": "Slug",
+  "853bb09acfd8547e": "Palavras em minúsculas unidas por hífens simples, como deploy-check.",
+  "d4b3fe97dd0501a8": "Instruções",
+  "a64cd4ce499fb678": "Ativado",
+  "fc54d2660eaa4264": "Criar habilidade",
+  "f542b03573fb0a55": "Salvar habilidade",
   "eb7bc66b7b9b37bf": "Banco de dados",
   "42753134eeeb6c33": "Recuperar espaço liberado do banco de dados",
   "28a7fc63df8afd24": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico.",
@@ -16835,7 +17000,6 @@
   "28ae40441a7b3ab3": [["platform"], " disponível em alguns"],
   "d12a179efc5bf053": [["platform"], " indisponível"],
   "66d57dda38bd60f6": "Não configurado nesta máquina.",
-  "f5b66c481aa3e4df": "Editar",
   "3b20ef0670ae4b0b": "Máquina via SSH",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Pool do Simlock (alfa)",
@@ -18805,7 +18969,6 @@
   "fc29cdce9f0c7403": "Não foi possível carregar as tarefas agendadas",
   "cb7082b43eca91e3": "Carregando tarefas agendadas…",
   "5c31830a0107114a": ["Excluir \"", ["title"], "\"?"],
-  "916cac37cfe13e64": "Isso não pode ser desfeito.",
   "b0526919863fa87e": "Não foi possível atualizar a tarefa agendada",
   "93efe2d31392f93f": "Pausada",
   "1c4e8f979f5fe1f0": "Aguardando",
@@ -18962,11 +19125,9 @@
   "aceef99b454c3fd2": "Executar às",
   "06c1387ed52a09c7": "em",
   "c252355a8f2e8f2d": "Executar a cada",
-  "a64cd4ce499fb678": "Ativado",
   "a8fad08ceff4e04f": "Tarefas desativadas continuam salvas, mas não são executadas.",
   "defe064067aaf23a": "Segredo armazenado, informe um novo valor para substituir",
   "baae238d32303934": "Não definido",
-  "7b421fa00833aeca": "Informe um nome.",
   "ee817488b5716bc0": "Informe a conta do 1Password.",
   "75302d75e5939d6a": "Já existe um provedor de segredos com este nome.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
@@ -20373,7 +20534,6 @@
   "797a847b60405422": "Adicione uma API de modelo para escrever títulos de threads, mensagens de commit e outros textos curtos sem iniciar um agente de código.",
   "6cd8b646b9e46f4f": "Desativado · ",
   "9f06f839d33cb550": ["Mais ações para ", ["name"]],
-  "1d487dc5b3bc2704": ["Ativar ", ["name"]],
   "0faf99576edf98ea": "Adicionar um gerador de texto",
   "cb48e98d00817f82": "Escreve títulos de threads, mensagens de commit e outros textos curtos sem iniciar um agente de código. Sua chave de API é armazenada neste ambiente.",
   "cb36fd455e309749": "Serviço",
@@ -21153,6 +21313,7 @@
   "8eca3b3157667205": "Suites",
   "c1d65ff684515b18": "Tarefas agendadas",
   "6d094f19f872ffda": "Ferramentas",
+  "eda1cb72de7370ee": "Personalização",
   "d539069ef50b4453": "Controle de versão e issues",
   "e3c934558953f8ae": "Compartilhamento e acesso",
   "cb42df13dee0dc91": "Segredos",
@@ -21319,6 +21480,9 @@
   "4789486105d5b4aa": "modelo api chave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de threads mensagens de commit",
   "ba742ef27be1950e": "Intervalo de verificação de saúde",
   "17705d2a5c2f4986": "atualizar disponibilidade versões estado de autenticação modelos verificações em segundo plano segundos desativado",
+  "90808f4722d4035a": "habilidades globais habilidades procedimentos executar por slug",
+  "e6d6d20167d20d90": "Habilidades globais",
+  "d5644506d1cafab7": "habilidades habilidades globais procedimento executar agente slug ativar desativar criar editar excluir",
   "d0a704131bf21945": "ferramentas tools mcp servidor adicionar editar remover entrar sair oauth gateway conector token revogar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração",
   "9218dce2812c9f0d": "permitir desativar ativar abrir controlar ferramentas de pré-visualização sessões substituição por projeto",
@@ -22162,7 +22326,6 @@
   "a075e8ac8ba2c9c7": "Editar Suite",
   "f821b81a03f00899": "Desarquivar Suite",
   "5994ddc9a8ec0940": "Arquivar Suite",
-  "d4b3fe97dd0501a8": "Instruções",
   "5bb127ba772dc239": "O agente do Suite lê isto em todo turno. Os fatos que ele aprende ficam em Memories.",
   "a1cf5e07cfeb4e0b": "Agente Suite",
   "856fcb645de59b5b": "Não foi possível desfazer essa alteração.",

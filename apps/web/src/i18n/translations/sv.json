@@ -1452,6 +1452,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade globala färdigheter ", ["count"], " gång"],
+        "other": ["Listade globala färdigheter ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista globala färdigheter ", ["count"], " gång"],
+        "other": ["Försökte lista globala färdigheter ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste en global färdighet ", ["count"], " gång"],
+        "other": ["Läste en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa en global färdighet ", ["count"], " gång"],
+        "other": ["Försökte läsa en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skapade en global färdighet ", ["count"], " gång"],
+        "other": ["Skapade en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skapa en global färdighet ", ["count"], " gång"],
+        "other": ["Försökte skapa en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade en global färdighet ", ["count"], " gång"],
+        "other": ["Uppdaterade en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera en global färdighet ", ["count"], " gång"],
+        "other": ["Försökte uppdatera en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort en global färdighet ", ["count"], " gång"],
+        "other": ["Tog bort en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en global färdighet ", ["count"], " gång"],
+        "other": ["Försökte ta bort en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde en global färdighet ", ["count"], " gång"],
+        "other": ["Körde en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte köra en global färdighet ", ["count"], " gång"],
+        "other": ["Försökte köra en global färdighet ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -16618,6 +16738,51 @@
   "b1137657751dd7f0": "Kopiera från…",
   "5bcce79726ce6ad8": "Inga anpassade alternativ. Inmatningsfältet använder leverantörens standardalternativ.",
   "b584f8e39d1179c7": "Anpassat alternativ",
+  "a350af6c18e924e4": "Sök globala färdigheter",
+  "5c4405f63f1e27a5": "Det gick inte att läsa in globala färdigheter",
+  "11d0745834edc2c5": "Läser in globala färdigheter…",
+  "cba434219f85aa4a": "Det gick inte att uppdatera den globala färdigheten",
+  "bbe0206d49272e4b": ["Ta bort ”", ["name"], "”?"],
+  "916cac37cfe13e64": "Det går inte att ångra.",
+  "611f7156130cd35f": "Det gick inte att ta bort den globala färdigheten",
+  "2f2ea701220e5166": ["Uppdaterad ", ["time"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använd ", ["count"], " gång"],
+        "other": ["Använd ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
+  "263a68303cccdf1c": ["Åtgärder för ", ["name"]],
+  "7b421fa00833aeca": "Ange ett namn.",
+  "4a09c2ed031bc4e1": "Använd små bokstäver, siffror och enstaka bindestreck.",
+  "e91b9e7af0716c22": "Ange instruktioner.",
+  "1667c4ad1f90ee58": "Det gick inte att skapa den globala färdigheten",
+  "af5e8af59e2dc399": "Det gick inte att spara den globala färdigheten",
+  "915e96a9d2836494": "Steg som agenten följer, i markdown.",
+  "72dcc863aa0d4bd8": "Globala färdigheter är sparade procedurer som vilken tråd som helst kan köra, på varje länkad maskin. Agenter använder dem via KCode-verktyg.",
+  "6f7ebc0f896e85d8": "Ingen miljö tillgänglig",
+  "1d354e14f3472df3": "Anslut en miljö för att hantera globala färdigheter.",
+  "188008e0210539e9": "Ny färdighet",
+  "56b8f8208a16fe77": "Inga globala färdigheter än.",
+  "30aa711ea2ea8129": "Inga globala färdigheter matchar din sökning.",
+  "2058979682552edc": "Skapa en procedur som vilken tråd som helst kan köra via namn.",
+  "51c87bed9baa7fbd": "Prova ett annat namn, en annan slug eller beskrivning.",
+  "f5b66c481aa3e4df": "Redigera",
+  "0c1bc1ab6a1c8954": "Ta bort",
+  "93cbe1401333a0d2": "Ny global färdighet",
+  "ddc793b6ce899a51": "Redigera global färdighet",
+  "f41a6d33a4fe2b67": "Agenter kör en global färdighet via dess slug, från vilken tråd som helst på varje länkad maskin.",
+  "05fee01450a2c460": "Slug",
+  "853bb09acfd8547e": "Gemena ord sammanfogade med enstaka bindestreck, till exempel deploy-check.",
+  "d4b3fe97dd0501a8": "Instruktioner",
+  "a64cd4ce499fb678": "Aktiverad",
+  "fc54d2660eaa4264": "Skapa färdighet",
+  "f542b03573fb0a55": "Spara färdighet",
   "eb7bc66b7b9b37bf": "Databas",
   "42753134eeeb6c33": "Återta frigjort databasutrymme",
   "28a7fc63df8afd24": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning.",
@@ -16733,7 +16898,6 @@
   "28ae40441a7b3ab3": [["platform"], " tillgänglig på vissa"],
   "d12a179efc5bf053": [["platform"], " inte tillgänglig"],
   "66d57dda38bd60f6": "Inte konfigurerad på den här datorn.",
-  "f5b66c481aa3e4df": "Redigera",
   "3b20ef0670ae4b0b": "Dator via SSH",
   "121ccffacb6b8c6d": "Expo-simulatorer",
   "130b55a1410a8030": "Simlock-pool (alfa)",
@@ -18688,7 +18852,6 @@
   "fc29cdce9f0c7403": "Kunde inte läsa in schemalagda uppgifter",
   "cb7082b43eca91e3": "Läser in schemalagda uppgifter…",
   "5c31830a0107114a": ["Ta bort ”", ["title"], "”?"],
-  "916cac37cfe13e64": "Det går inte att ångra.",
   "b0526919863fa87e": "Kunde inte uppdatera den schemalagda uppgiften",
   "93efe2d31392f93f": "Pausad",
   "1c4e8f979f5fe1f0": "Lyssnar",
@@ -18845,11 +19008,9 @@
   "aceef99b454c3fd2": "Kör kl.",
   "06c1387ed52a09c7": "på",
   "c252355a8f2e8f2d": "Kör var",
-  "a64cd4ce499fb678": "Aktiverad",
   "a8fad08ceff4e04f": "Inaktiverade uppgifter sparas men körs inte.",
   "defe064067aaf23a": "Sparad hemlighet, ange ett nytt värde för att ersätta den",
   "baae238d32303934": "Inte angiven",
-  "7b421fa00833aeca": "Ange ett namn.",
   "ee817488b5716bc0": "Ange 1Password-kontot.",
   "75302d75e5939d6a": "Det finns redan en hemlighetsleverantör med det här namnet.",
   "96f46fc6fb6f61f4": ["Redigera ", ["label"]],
@@ -20256,7 +20417,6 @@
   "797a847b60405422": "Lägg till ett modell-API för att skriva trådtitlar, commit-meddelanden och annan kort text utan att starta en kodagent.",
   "6cd8b646b9e46f4f": "Av · ",
   "9f06f839d33cb550": ["Fler åtgärder för ", ["name"]],
-  "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
   "0faf99576edf98ea": "Lägg till en textgenerator",
   "cb48e98d00817f82": "Skriver trådtitlar, commit-meddelanden och annan kort text utan att starta en kodagent. Din API-nyckel lagras i den här miljön.",
   "cb36fd455e309749": "Tjänst",
@@ -21038,6 +21198,7 @@
   "8eca3b3157667205": "Suites",
   "c1d65ff684515b18": "Schemalagda uppgifter",
   "6d094f19f872ffda": "Verktyg",
+  "eda1cb72de7370ee": "Anpassning",
   "d539069ef50b4453": "Versionshantering och ärenden",
   "e3c934558953f8ae": "Delning och åtkomst",
   "cb42df13dee0dc91": "Hemligheter",
@@ -21204,6 +21365,9 @@
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
+  "90808f4722d4035a": "globala färdigheter färdigheter procedurer kör via slug",
+  "e6d6d20167d20d90": "Globala färdigheter",
+  "d5644506d1cafab7": "färdigheter globala färdigheter procedur kör agent slug aktivera inaktivera skapa redigera ta bort",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
   "152ac21fae301582": "importera mcp servrar claude codex grok cursor kiro antigravity konfiguration",
   "9218dce2812c9f0d": "tillåt inaktivera aktivera öppna styr förhandsvisning verktyg sessioner projekt åsidosätt",
@@ -22042,7 +22206,6 @@
   "a075e8ac8ba2c9c7": "Redigera Suite",
   "f821b81a03f00899": "Avarkivera Suite",
   "5994ddc9a8ec0940": "Arkivera Suite",
-  "d4b3fe97dd0501a8": "Instruktioner",
   "5bb127ba772dc239": "Suitens agent läser dessa i varje tur. Fakta den lär sig stannar i Memories.",
   "a1cf5e07cfeb4e0b": "Suite-agenten",
   "856fcb645de59b5b": "Det gick inte att ångra ändringen.",

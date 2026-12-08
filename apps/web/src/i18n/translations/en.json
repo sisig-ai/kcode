@@ -1437,6 +1437,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed Global Skills ", ["count"], " time"],
+        "other": ["Listed Global Skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list Global Skills ", ["count"], " time"],
+        "other": ["Tried to list Global Skills ", ["count"], " times"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Read a Global Skill ", ["count"], " time"],
+        "other": ["Read a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to read a Global Skill ", ["count"], " time"],
+        "other": ["Tried to read a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Created a Global Skill ", ["count"], " time"],
+        "other": ["Created a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to create a Global Skill ", ["count"], " time"],
+        "other": ["Tried to create a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated a Global Skill ", ["count"], " time"],
+        "other": ["Updated a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update a Global Skill ", ["count"], " time"],
+        "other": ["Tried to update a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a Global Skill ", ["count"], " time"],
+        "other": ["Deleted a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a Global Skill ", ["count"], " time"],
+        "other": ["Tried to delete a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran a Global Skill ", ["count"], " time"],
+        "other": ["Ran a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run a Global Skill ", ["count"], " time"],
+        "other": ["Tried to run a Global Skill ", ["count"], " times"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -16502,6 +16622,51 @@
   "b1137657751dd7f0": "Copy from…",
   "5bcce79726ce6ad8": "No custom options. The composer uses the provider's default options.",
   "b584f8e39d1179c7": "Custom option",
+  "a350af6c18e924e4": "Search Global Skills",
+  "5c4405f63f1e27a5": "Could not load Global Skills",
+  "11d0745834edc2c5": "Loading Global Skills…",
+  "cba434219f85aa4a": "Could not update Global Skill",
+  "bbe0206d49272e4b": ["Delete \"", ["name"], "\"?"],
+  "916cac37cfe13e64": "This cannot be undone.",
+  "611f7156130cd35f": "Could not delete Global Skill",
+  "2f2ea701220e5166": ["Updated ", ["time"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used ", ["count"], " time"],
+        "other": ["Used ", ["count"], " times"]
+      }
+    ]
+  ],
+  "1d487dc5b3bc2704": ["Enable ", ["name"]],
+  "263a68303cccdf1c": ["Actions for ", ["name"]],
+  "7b421fa00833aeca": "Enter a name.",
+  "4a09c2ed031bc4e1": "Use lowercase letters, numbers, and single hyphens.",
+  "e91b9e7af0716c22": "Enter instructions.",
+  "1667c4ad1f90ee58": "Could not create Global Skill",
+  "af5e8af59e2dc399": "Could not save Global Skill",
+  "915e96a9d2836494": "Steps the agent follows, in markdown.",
+  "72dcc863aa0d4bd8": "Global Skills are saved procedures any thread can run, on every linked machine. Agents use them through KCode tools.",
+  "6f7ebc0f896e85d8": "No environment available",
+  "1d354e14f3472df3": "Connect an environment to manage Global Skills.",
+  "188008e0210539e9": "New skill",
+  "56b8f8208a16fe77": "No Global Skills yet.",
+  "30aa711ea2ea8129": "No Global Skills match your search.",
+  "2058979682552edc": "Create a procedure any thread can run by name.",
+  "51c87bed9baa7fbd": "Try a different name, slug, or description.",
+  "f5b66c481aa3e4df": "Edit",
+  "0c1bc1ab6a1c8954": "Delete",
+  "93cbe1401333a0d2": "New Global Skill",
+  "ddc793b6ce899a51": "Edit Global Skill",
+  "f41a6d33a4fe2b67": "Agents run a Global Skill by its slug, from any thread on every linked machine.",
+  "05fee01450a2c460": "Slug",
+  "853bb09acfd8547e": "Lowercase words joined by single hyphens, such as deploy-check.",
+  "d4b3fe97dd0501a8": "Instructions",
+  "a64cd4ce499fb678": "Enabled",
+  "fc54d2660eaa4264": "Create skill",
+  "f542b03573fb0a55": "Save skill",
   "eb7bc66b7b9b37bf": "Database",
   "42753134eeeb6c33": "Reclaim freed database space",
   "28a7fc63df8afd24": "These databases still hold space freed by history cleanup.",
@@ -16612,7 +16777,6 @@
   "28ae40441a7b3ab3": [["platform"], " available on some"],
   "d12a179efc5bf053": [["platform"], " not available"],
   "66d57dda38bd60f6": "Not set up on this machine.",
-  "f5b66c481aa3e4df": "Edit",
   "3b20ef0670ae4b0b": "Machine over SSH",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Simlock pool (alpha)",
@@ -18573,7 +18737,6 @@
   "fc29cdce9f0c7403": "Could not load scheduled tasks",
   "cb7082b43eca91e3": "Loading scheduled tasks…",
   "5c31830a0107114a": ["Delete \"", ["title"], "\"?"],
-  "916cac37cfe13e64": "This cannot be undone.",
   "b0526919863fa87e": "Could not update scheduled task",
   "93efe2d31392f93f": "Paused",
   "1c4e8f979f5fe1f0": "Listening",
@@ -18730,11 +18893,9 @@
   "aceef99b454c3fd2": "Run at",
   "06c1387ed52a09c7": "on",
   "c252355a8f2e8f2d": "Run every",
-  "a64cd4ce499fb678": "Enabled",
   "a8fad08ceff4e04f": "Disabled tasks stay saved but do not run.",
   "defe064067aaf23a": "Stored secret, enter a new value to replace",
   "baae238d32303934": "Not set",
-  "7b421fa00833aeca": "Enter a name.",
   "ee817488b5716bc0": "Enter the 1Password account.",
   "75302d75e5939d6a": "A secret provider with this name exists.",
   "96f46fc6fb6f61f4": ["Edit ", ["label"]],
@@ -20134,7 +20295,6 @@
   "797a847b60405422": "Add a model API to write thread titles, commit messages, and other short text without starting a coding agent.",
   "6cd8b646b9e46f4f": "Off · ",
   "9f06f839d33cb550": ["More actions for ", ["name"]],
-  "1d487dc5b3bc2704": ["Enable ", ["name"]],
   "0faf99576edf98ea": "Add a text generator",
   "cb48e98d00817f82": "Writes thread titles, commit messages, and other short text without starting a coding agent. Your API key is stored on this environment.",
   "cb36fd455e309749": "Service",
@@ -20887,6 +21047,7 @@
   "8eca3b3157667205": "Suites",
   "c1d65ff684515b18": "Scheduled tasks",
   "6d094f19f872ffda": "Tools",
+  "eda1cb72de7370ee": "Customization",
   "d539069ef50b4453": "Source control & issues",
   "e3c934558953f8ae": "Sharing & access",
   "cb42df13dee0dc91": "Secrets",
@@ -21053,6 +21214,9 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
+  "90808f4722d4035a": "global skills skills procedures run by slug",
+  "e6d6d20167d20d90": "Global Skills",
+  "d5644506d1cafab7": "skills global skills procedure run agent slug enable disable create edit delete",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
   "9218dce2812c9f0d": "allow disable enable open drive preview tools sessions project override",
@@ -21884,7 +22048,6 @@
   "a075e8ac8ba2c9c7": "Edit suite",
   "f821b81a03f00899": "Unarchive suite",
   "5994ddc9a8ec0940": "Archive suite",
-  "d4b3fe97dd0501a8": "Instructions",
   "5bb127ba772dc239": "The Suite's agent reads these in every turn. Facts it learns stay in Memories.",
   "a1cf5e07cfeb4e0b": "Suite agent",
   "856fcb645de59b5b": "Couldn't undo that change.",

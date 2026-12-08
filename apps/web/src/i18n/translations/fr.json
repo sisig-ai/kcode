@@ -1464,6 +1464,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A listé les compétences globales ", ["count"], " fois"],
+        "other": ["A listé les compétences globales ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de listage des compétences globales ", ["count"], " fois"],
+        "other": ["Tentative de listage des compétences globales ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A lu une compétence globale ", ["count"], " fois"],
+        "other": ["A lu une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de lecture d’une compétence globale ", ["count"], " fois"],
+        "other": ["Tentative de lecture d’une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A créé une compétence globale ", ["count"], " fois"],
+        "other": ["A créé une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de création d’une compétence globale ", ["count"], " fois"],
+        "other": ["Tentative de création d’une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A mis à jour une compétence globale ", ["count"], " fois"],
+        "other": ["A mis à jour une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de mise à jour d’une compétence globale ", ["count"], " fois"],
+        "other": ["Tentative de mise à jour d’une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A supprimé une compétence globale ", ["count"], " fois"],
+        "other": ["A supprimé une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de suppression d’une compétence globale ", ["count"], " fois"],
+        "other": ["Tentative de suppression d’une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["A exécuté une compétence globale ", ["count"], " fois"],
+        "other": ["A exécuté une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’exécution d’une compétence globale ", ["count"], " fois"],
+        "other": ["Tentative d’exécution d’une compétence globale ", ["count"], " fois"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -16773,6 +16893,51 @@
   "b1137657751dd7f0": "Copier depuis…",
   "5bcce79726ce6ad8": "Aucune option personnalisée. La zone de saisie utilise les options par défaut du fournisseur.",
   "b584f8e39d1179c7": "Option personnalisée",
+  "a350af6c18e924e4": "Rechercher des compétences globales",
+  "5c4405f63f1e27a5": "Impossible de charger les compétences globales",
+  "11d0745834edc2c5": "Chargement des compétences globales…",
+  "cba434219f85aa4a": "Impossible de mettre à jour la compétence globale",
+  "bbe0206d49272e4b": ["Supprimer « ", ["name"], " » ?"],
+  "916cac37cfe13e64": "Cette action est irréversible.",
+  "611f7156130cd35f": "Impossible de supprimer la compétence globale",
+  "2f2ea701220e5166": ["Mis à jour le ", ["time"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Utilisé ", ["count"], " fois"],
+        "other": ["Utilisé ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "1d487dc5b3bc2704": ["Activer ", ["name"]],
+  "263a68303cccdf1c": ["Actions pour ", ["name"]],
+  "7b421fa00833aeca": "Saisissez un nom.",
+  "4a09c2ed031bc4e1": "Utilisez des minuscules, des chiffres et des traits d’union simples.",
+  "e91b9e7af0716c22": "Saisissez des instructions.",
+  "1667c4ad1f90ee58": "Impossible de créer la compétence globale",
+  "af5e8af59e2dc399": "Impossible d’enregistrer la compétence globale",
+  "915e96a9d2836494": "Étapes suivies par l’agent, en markdown.",
+  "72dcc863aa0d4bd8": "Les compétences globales sont des procédures enregistrées que tout fil peut exécuter, sur chaque machine liée. Les agents les utilisent via les outils KCode.",
+  "6f7ebc0f896e85d8": "Aucun environnement disponible",
+  "1d354e14f3472df3": "Connectez un environnement pour gérer les compétences globales.",
+  "188008e0210539e9": "Nouvelle compétence",
+  "56b8f8208a16fe77": "Aucune compétence globale pour l’instant.",
+  "30aa711ea2ea8129": "Aucune compétence globale ne correspond à votre recherche.",
+  "2058979682552edc": "Créez une procédure que tout fil peut exécuter par son nom.",
+  "51c87bed9baa7fbd": "Essayez un autre nom, slug ou description.",
+  "f5b66c481aa3e4df": "Modifier",
+  "0c1bc1ab6a1c8954": "Supprimer",
+  "93cbe1401333a0d2": "Nouvelle compétence globale",
+  "ddc793b6ce899a51": "Modifier la compétence globale",
+  "f41a6d33a4fe2b67": "Les agents exécutent une compétence globale par son slug, depuis n’importe quel fil sur chaque machine liée.",
+  "05fee01450a2c460": "Slug",
+  "853bb09acfd8547e": "Des mots en minuscules reliés par des traits d’union simples, comme deploy-check.",
+  "d4b3fe97dd0501a8": "Instructions",
+  "a64cd4ce499fb678": "Activé",
+  "fc54d2660eaa4264": "Créer la compétence",
+  "f542b03573fb0a55": "Enregistrer la compétence",
   "eb7bc66b7b9b37bf": "Base de données",
   "42753134eeeb6c33": "Récupérer l’espace libéré de la base de données",
   "28a7fc63df8afd24": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique.",
@@ -16888,7 +17053,6 @@
   "28ae40441a7b3ab3": [["platform"], " disponible sur certains"],
   "d12a179efc5bf053": [["platform"], " non disponible"],
   "66d57dda38bd60f6": "Non configuré sur cette machine.",
-  "f5b66c481aa3e4df": "Modifier",
   "3b20ef0670ae4b0b": "Machine via SSH",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Pool Simlock (alpha)",
@@ -18880,7 +19044,6 @@
   "fc29cdce9f0c7403": "Impossible de charger les tâches planifiées",
   "cb7082b43eca91e3": "Chargement des tâches planifiées…",
   "5c31830a0107114a": ["Supprimer « ", ["title"], " » ?"],
-  "916cac37cfe13e64": "Cette action est irréversible.",
   "b0526919863fa87e": "Impossible de mettre à jour la tâche planifiée",
   "93efe2d31392f93f": "En pause",
   "1c4e8f979f5fe1f0": "À l’écoute",
@@ -19037,11 +19200,9 @@
   "aceef99b454c3fd2": "Exécuter à",
   "06c1387ed52a09c7": "le",
   "c252355a8f2e8f2d": "Exécuter toutes les",
-  "a64cd4ce499fb678": "Activé",
   "a8fad08ceff4e04f": "Les tâches désactivées restent enregistrées mais ne s’exécutent pas.",
   "defe064067aaf23a": "Secret enregistré, saisissez une nouvelle valeur pour le remplacer",
   "baae238d32303934": "Non défini",
-  "7b421fa00833aeca": "Saisissez un nom.",
   "ee817488b5716bc0": "Saisissez le compte 1Password.",
   "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
   "96f46fc6fb6f61f4": ["Modifier ", ["label"]],
@@ -20448,7 +20609,6 @@
   "797a847b60405422": "Ajoutez une API de modèle pour rédiger les titres des fils, les messages de commit et d’autres textes courts sans démarrer d’agent de code.",
   "6cd8b646b9e46f4f": "Désactivé · ",
   "9f06f839d33cb550": ["Plus d’actions pour ", ["name"]],
-  "1d487dc5b3bc2704": ["Activer ", ["name"]],
   "0faf99576edf98ea": "Ajouter un générateur de texte",
   "cb48e98d00817f82": "Rédige les titres des fils, les messages de commit et d’autres textes courts sans démarrer d’agent de code. Votre clé d’API est stockée dans cet environnement.",
   "cb36fd455e309749": "Service",
@@ -21250,6 +21410,7 @@
   "8eca3b3157667205": "Suites",
   "c1d65ff684515b18": "Tâches planifiées",
   "6d094f19f872ffda": "Outils",
+  "eda1cb72de7370ee": "Personnalisation",
   "d539069ef50b4453": "Gestion de versions et tickets",
   "e3c934558953f8ae": "Partage et accès",
   "cb42df13dee0dc91": "Secrets",
@@ -21416,6 +21577,9 @@
   "4789486105d5b4aa": "modèle api clé d’api openai openrouter anthropic ollama lm studio point de terminaison personnalisé url de base titres de fils messages de commit",
   "ba742ef27be1950e": "Intervalle de vérification de l’état",
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
+  "90808f4722d4035a": "compétences globales compétences procédures exécuter par slug",
+  "e6d6d20167d20d90": "Compétences globales",
+  "d5644506d1cafab7": "compétences compétences globales procédure exécuter agent slug activer désactiver créer modifier supprimer",
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
   "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
   "9218dce2812c9f0d": "autoriser désactiver activer ouvrir piloter aperçu outils sessions remplacement par projet",
@@ -22258,7 +22422,6 @@
   "a075e8ac8ba2c9c7": "Modifier la Suite",
   "f821b81a03f00899": "Désarchiver la Suite",
   "5994ddc9a8ec0940": "Archiver la Suite",
-  "d4b3fe97dd0501a8": "Instructions",
   "5bb127ba772dc239": "L'agent de la Suite les lit à chaque tour. Ce qu'il apprend reste dans Memories.",
   "a1cf5e07cfeb4e0b": "Agent Suite",
   "856fcb645de59b5b": "Impossible d’annuler cette modification.",

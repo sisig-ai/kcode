@@ -29,6 +29,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/tools"
+  | "/settings/customization"
   | "/settings/threads"
   | "/settings/maestro"
   | "/settings/suites"
@@ -119,6 +120,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
+  "/settings/customization": msg("Customization"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -164,6 +166,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/customization",
       "/settings/threads",
       "/settings/maestro",
       "/settings/suites",
@@ -1283,6 +1286,21 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "customization",
+    title: msg("Customization"),
+    to: "/settings/customization",
+    targetId: "customization-skills",
+    searchTerms: [msg("global skills skills procedures run by slug")],
+  },
+  {
+    id: "customization-skills",
+    title: msg("Global Skills"),
+    to: "/settings/customization",
+    searchTerms: [
+      msg("skills global skills procedure run agent slug enable disable create edit delete"),
+    ],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",
@@ -1729,6 +1747,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
+  "/settings/customization": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,

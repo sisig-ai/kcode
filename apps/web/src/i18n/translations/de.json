@@ -1456,6 +1456,126 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globale Skills ", ["count"], "-mal aufgelistet"],
+        "other": ["Globale Skills ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, globale Skills ", ["count"], "-mal aufzulisten"],
+        "other": ["Versucht, globale Skills ", ["count"], "-mal aufzulisten"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globalen Skill ", ["count"], "-mal gelesen"],
+        "other": ["Globalen Skill ", ["count"], "-mal gelesen"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, globalen Skill ", ["count"], "-mal zu lesen"],
+        "other": ["Versucht, globalen Skill ", ["count"], "-mal zu lesen"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globalen Skill ", ["count"], "-mal erstellt"],
+        "other": ["Globalen Skill ", ["count"], "-mal erstellt"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, globalen Skill ", ["count"], "-mal zu erstellen"],
+        "other": ["Versucht, globalen Skill ", ["count"], "-mal zu erstellen"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globalen Skill ", ["count"], "-mal aktualisiert"],
+        "other": ["Globalen Skill ", ["count"], "-mal aktualisiert"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, globalen Skill ", ["count"], "-mal zu aktualisieren"],
+        "other": ["Versucht, globalen Skill ", ["count"], "-mal zu aktualisieren"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globalen Skill ", ["count"], "-mal gelöscht"],
+        "other": ["Globalen Skill ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, globalen Skill ", ["count"], "-mal zu löschen"],
+        "other": ["Versucht, globalen Skill ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Globalen Skill ", ["count"], "-mal ausgeführt"],
+        "other": ["Globalen Skill ", ["count"], "-mal ausgeführt"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, globalen Skill ", ["count"], "-mal auszuführen"],
+        "other": ["Versucht, globalen Skill ", ["count"], "-mal auszuführen"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -16753,6 +16873,51 @@
   "b1137657751dd7f0": "Kopieren von…",
   "5bcce79726ce6ad8": "Keine benutzerdefinierten Optionen. Das Eingabefeld verwendet die Standardoptionen des Anbieters.",
   "b584f8e39d1179c7": "Benutzerdefinierte Option",
+  "a350af6c18e924e4": "Globale Skills durchsuchen",
+  "5c4405f63f1e27a5": "Globale Skills konnten nicht geladen werden",
+  "11d0745834edc2c5": "Globale Skills werden geladen…",
+  "cba434219f85aa4a": "Der globale Skill konnte nicht aktualisiert werden",
+  "bbe0206d49272e4b": ["„", ["name"], "“ löschen?"],
+  "916cac37cfe13e64": "Das kann nicht rückgängig gemacht werden.",
+  "611f7156130cd35f": "Der globale Skill konnte nicht gelöscht werden",
+  "2f2ea701220e5166": ["Aktualisiert ", ["time"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "-mal verwendet"],
+        "other": [["count"], "-mal verwendet"]
+      }
+    ]
+  ],
+  "1d487dc5b3bc2704": [["name"], " aktivieren"],
+  "263a68303cccdf1c": ["Aktionen für ", ["name"]],
+  "7b421fa00833aeca": "Gib einen Namen ein.",
+  "4a09c2ed031bc4e1": "Verwende Kleinbuchstaben, Zahlen und einzelne Bindestriche.",
+  "e91b9e7af0716c22": "Gib Anweisungen ein.",
+  "1667c4ad1f90ee58": "Der globale Skill konnte nicht erstellt werden",
+  "af5e8af59e2dc399": "Der globale Skill konnte nicht gespeichert werden",
+  "915e96a9d2836494": "Schritte, denen der Agent folgt, in Markdown.",
+  "72dcc863aa0d4bd8": "Globale Skills sind gespeicherte Abläufe, die jeder Thread auf jeder verknüpften Maschine ausführen kann. Agenten nutzen sie über KCode-Tools.",
+  "6f7ebc0f896e85d8": "Keine Umgebung verfügbar",
+  "1d354e14f3472df3": "Verbinde eine Umgebung, um globale Skills zu verwalten.",
+  "188008e0210539e9": "Neuer Skill",
+  "56b8f8208a16fe77": "Noch keine globalen Skills.",
+  "30aa711ea2ea8129": "Keine globalen Skills passen zur Suche.",
+  "2058979682552edc": "Erstelle einen Ablauf, den jeder Thread nach Namen ausführen kann.",
+  "51c87bed9baa7fbd": "Versuche einen anderen Namen, Slug oder eine andere Beschreibung.",
+  "f5b66c481aa3e4df": "Bearbeiten",
+  "0c1bc1ab6a1c8954": "Löschen",
+  "93cbe1401333a0d2": "Neuer globaler Skill",
+  "ddc793b6ce899a51": "Globalen Skill bearbeiten",
+  "f41a6d33a4fe2b67": "Agenten führen einen globalen Skill über seinen Slug aus, von jedem Thread auf jeder verknüpften Maschine.",
+  "05fee01450a2c460": "Slug",
+  "853bb09acfd8547e": "Kleinbuchstaben, durch einzelne Bindestriche verbunden, wie deploy-check.",
+  "d4b3fe97dd0501a8": "Anweisungen",
+  "a64cd4ce499fb678": "Aktiviert",
+  "fc54d2660eaa4264": "Skill erstellen",
+  "f542b03573fb0a55": "Skill speichern",
   "eb7bc66b7b9b37bf": "Datenbank",
   "42753134eeeb6c33": "Freigegebenen Datenbankspeicher zurückgewinnen",
   "28a7fc63df8afd24": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde.",
@@ -16867,7 +17032,6 @@
   "28ae40441a7b3ab3": [["platform"], " teilweise verfügbar"],
   "d12a179efc5bf053": [["platform"], " nicht verfügbar"],
   "66d57dda38bd60f6": "Auf diesem Rechner nicht eingerichtet.",
-  "f5b66c481aa3e4df": "Bearbeiten",
   "3b20ef0670ae4b0b": "Rechner über SSH",
   "121ccffacb6b8c6d": "Expo-Simulatoren",
   "130b55a1410a8030": "Simlock-Pool (Alpha)",
@@ -18833,7 +18997,6 @@
   "fc29cdce9f0c7403": "Geplante Aufgaben konnten nicht geladen werden",
   "cb7082b43eca91e3": "Geplante Aufgaben werden geladen…",
   "5c31830a0107114a": ["„", ["title"], "“ löschen?"],
-  "916cac37cfe13e64": "Das kann nicht rückgängig gemacht werden.",
   "b0526919863fa87e": "Geplante Aufgabe konnte nicht aktualisiert werden",
   "93efe2d31392f93f": "Pausiert",
   "1c4e8f979f5fe1f0": "Lauscht",
@@ -18990,11 +19153,9 @@
   "aceef99b454c3fd2": "Ausführen um",
   "06c1387ed52a09c7": "am",
   "c252355a8f2e8f2d": "Ausführen alle",
-  "a64cd4ce499fb678": "Aktiviert",
   "a8fad08ceff4e04f": "Deaktivierte Aufgaben bleiben gespeichert, werden aber nicht ausgeführt.",
   "defe064067aaf23a": "Gespeichertes Geheimnis, gib einen neuen Wert ein, um es zu ersetzen",
   "baae238d32303934": "Nicht festgelegt",
-  "7b421fa00833aeca": "Gib einen Namen ein.",
   "ee817488b5716bc0": "Gib das 1Password-Konto ein.",
   "75302d75e5939d6a": "Ein Geheimnisanbieter mit diesem Namen existiert bereits.",
   "96f46fc6fb6f61f4": [["label"], " bearbeiten"],
@@ -20404,7 +20565,6 @@
   "797a847b60405422": "Füge eine Modell-API hinzu, um Thread-Titel, Commit-Nachrichten und andere kurze Texte zu schreiben, ohne einen Coding-Agenten zu starten.",
   "6cd8b646b9e46f4f": "Aus · ",
   "9f06f839d33cb550": ["Weitere Aktionen für ", ["name"]],
-  "1d487dc5b3bc2704": [["name"], " aktivieren"],
   "0faf99576edf98ea": "Textgenerator hinzufügen",
   "cb48e98d00817f82": "Schreibt Thread-Titel, Commit-Nachrichten und andere kurze Texte, ohne einen Coding-Agenten zu starten. Dein API-Schlüssel wird in dieser Umgebung gespeichert.",
   "cb36fd455e309749": "Dienst",
@@ -21195,6 +21355,7 @@
   "8eca3b3157667205": "Suites",
   "c1d65ff684515b18": "Geplante Aufgaben",
   "6d094f19f872ffda": "Tools",
+  "eda1cb72de7370ee": "Anpassung",
   "d539069ef50b4453": "Versionskontrolle & Issues",
   "e3c934558953f8ae": "Freigabe & Zugriff",
   "cb42df13dee0dc91": "Geheimnisse",
@@ -21361,6 +21522,9 @@
   "4789486105d5b4aa": "modell api api-schlüssel openai openrouter anthropic ollama lm studio eigener endpunkt basis-url thread-titel commit-nachrichten",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
+  "90808f4722d4035a": "globale skills skills prozeduren nach slug ausführen",
+  "e6d6d20167d20d90": "Globale Skills",
+  "d5644506d1cafab7": "skills globale skills prozedur ausführen agent slug aktivieren deaktivieren erstellen bearbeiten löschen",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
   "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
   "9218dce2812c9f0d": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",
@@ -22218,7 +22382,6 @@
   "a075e8ac8ba2c9c7": "Suite bearbeiten",
   "f821b81a03f00899": "Suite aus dem Archiv holen",
   "5994ddc9a8ec0940": "Suite archivieren",
-  "d4b3fe97dd0501a8": "Anweisungen",
   "5bb127ba772dc239": "Der Agent der Suite liest sie in jedem Zug. Was er lernt, bleibt in Memories.",
   "a1cf5e07cfeb4e0b": "Suite-Agent",
   "856fcb645de59b5b": "Die Änderung konnte nicht rückgängig gemacht werden.",

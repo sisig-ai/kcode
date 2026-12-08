@@ -1708,6 +1708,150 @@
       }
     ]
   ],
+  "4181fcc06bda23de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wyświetlono globalne umiejętności ", ["count"], " raz"],
+        "few": ["Wyświetlono globalne umiejętności ", ["count"], " razy"],
+        "many": ["Wyświetlono globalne umiejętności ", ["count"], " razy"],
+        "other": ["Wyświetlono globalne umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "73795d9f4c51b83b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano wyświetlić globalne umiejętności ", ["count"], " raz"],
+        "few": ["Próbowano wyświetlić globalne umiejętności ", ["count"], " razy"],
+        "many": ["Próbowano wyświetlić globalne umiejętności ", ["count"], " razy"],
+        "other": ["Próbowano wyświetlić globalne umiejętności ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "85cd66ee1391b7f7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Odczytano globalną umiejętność ", ["count"], " raz"],
+        "few": ["Odczytano globalną umiejętność ", ["count"], " razy"],
+        "many": ["Odczytano globalną umiejętność ", ["count"], " razy"],
+        "other": ["Odczytano globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "980c22bfe267176e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano odczytać globalną umiejętność ", ["count"], " raz"],
+        "few": ["Próbowano odczytać globalną umiejętność ", ["count"], " razy"],
+        "many": ["Próbowano odczytać globalną umiejętność ", ["count"], " razy"],
+        "other": ["Próbowano odczytać globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "884d6596d6c547e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Utworzono globalną umiejętność ", ["count"], " raz"],
+        "few": ["Utworzono globalną umiejętność ", ["count"], " razy"],
+        "many": ["Utworzono globalną umiejętność ", ["count"], " razy"],
+        "other": ["Utworzono globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "08095c2cd2f2b6f9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano utworzyć globalną umiejętność ", ["count"], " raz"],
+        "few": ["Próbowano utworzyć globalną umiejętność ", ["count"], " razy"],
+        "many": ["Próbowano utworzyć globalną umiejętność ", ["count"], " razy"],
+        "other": ["Próbowano utworzyć globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7dc3666064389fca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zaktualizowano globalną umiejętność ", ["count"], " raz"],
+        "few": ["Zaktualizowano globalną umiejętność ", ["count"], " razy"],
+        "many": ["Zaktualizowano globalną umiejętność ", ["count"], " razy"],
+        "other": ["Zaktualizowano globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "106eec1d19e4c821": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zaktualizować globalną umiejętność ", ["count"], " raz"],
+        "few": ["Próbowano zaktualizować globalną umiejętność ", ["count"], " razy"],
+        "many": ["Próbowano zaktualizować globalną umiejętność ", ["count"], " razy"],
+        "other": ["Próbowano zaktualizować globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "c7a0b4d7023afd21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usunięto globalną umiejętność ", ["count"], " raz"],
+        "few": ["Usunięto globalną umiejętność ", ["count"], " razy"],
+        "many": ["Usunięto globalną umiejętność ", ["count"], " razy"],
+        "other": ["Usunięto globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "29d56afefb92cf54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano usunąć globalną umiejętność ", ["count"], " raz"],
+        "few": ["Próbowano usunąć globalną umiejętność ", ["count"], " razy"],
+        "many": ["Próbowano usunąć globalną umiejętność ", ["count"], " razy"],
+        "other": ["Próbowano usunąć globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "7fddfd48e477a103": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uruchomiono globalną umiejętność ", ["count"], " raz"],
+        "few": ["Uruchomiono globalną umiejętność ", ["count"], " razy"],
+        "many": ["Uruchomiono globalną umiejętność ", ["count"], " razy"],
+        "other": ["Uruchomiono globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "641eecc02a46714d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano uruchomić globalną umiejętność ", ["count"], " raz"],
+        "few": ["Próbowano uruchomić globalną umiejętność ", ["count"], " razy"],
+        "many": ["Próbowano uruchomić globalną umiejętność ", ["count"], " razy"],
+        "other": ["Próbowano uruchomić globalną umiejętność ", ["count"], " razy"]
+      }
+    ]
+  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -18069,6 +18213,53 @@
   "b1137657751dd7f0": "Skopiuj z…",
   "5bcce79726ce6ad8": "Brak niestandardowych opcji. Composer używa domyślnych opcji dostawcy.",
   "b584f8e39d1179c7": "Opcja niestandardowa",
+  "a350af6c18e924e4": "Szukaj globalnych umiejętności",
+  "5c4405f63f1e27a5": "Nie udało się wczytać globalnych umiejętności",
+  "11d0745834edc2c5": "Wczytywanie globalnych umiejętności…",
+  "cba434219f85aa4a": "Nie udało się zaktualizować globalnej umiejętności",
+  "bbe0206d49272e4b": ["Usunąć „", ["name"], "”?"],
+  "916cac37cfe13e64": "Tego nie można cofnąć.",
+  "611f7156130cd35f": "Nie udało się usunąć globalnej umiejętności",
+  "2f2ea701220e5166": ["Zaktualizowano ", ["time"]],
+  "bf7f334de69b49c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Użyto ", ["count"], " raz"],
+        "few": ["Użyto ", ["count"], " razy"],
+        "many": ["Użyto ", ["count"], " razy"],
+        "other": ["Użyto ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "1d487dc5b3bc2704": ["Włącz ", ["name"]],
+  "263a68303cccdf1c": ["Akcje dla ", ["name"]],
+  "7b421fa00833aeca": "Wpisz nazwę.",
+  "4a09c2ed031bc4e1": "Używaj małych liter, cyfr i pojedynczych myślników.",
+  "e91b9e7af0716c22": "Wpisz instrukcje.",
+  "1667c4ad1f90ee58": "Nie udało się utworzyć globalnej umiejętności",
+  "af5e8af59e2dc399": "Nie udało się zapisać globalnej umiejętności",
+  "915e96a9d2836494": "Kroki, których trzyma się agent, w markdownie.",
+  "72dcc863aa0d4bd8": "Globalne umiejętności to zapisane procedury, które każdy wątek może uruchomić na każdej połączonej maszynie. Agenci korzystają z nich przez narzędzia KCode.",
+  "6f7ebc0f896e85d8": "Brak dostępnego środowiska",
+  "1d354e14f3472df3": "Połącz środowisko, aby zarządzać globalnymi umiejętnościami.",
+  "188008e0210539e9": "Nowa umiejętność",
+  "56b8f8208a16fe77": "Nie ma jeszcze globalnych umiejętności.",
+  "30aa711ea2ea8129": "Żadne globalne umiejętności nie pasują do wyszukiwania.",
+  "2058979682552edc": "Utwórz procedurę, którą każdy wątek może uruchomić po nazwie.",
+  "51c87bed9baa7fbd": "Spróbuj innej nazwy, sluga lub opisu.",
+  "f5b66c481aa3e4df": "Edytuj",
+  "0c1bc1ab6a1c8954": "Usuń",
+  "93cbe1401333a0d2": "Nowa globalna umiejętność",
+  "ddc793b6ce899a51": "Edytuj globalną umiejętność",
+  "f41a6d33a4fe2b67": "Agenci uruchamiają globalną umiejętność po jej slug z dowolnego wątku na każdej połączonej maszynie.",
+  "05fee01450a2c460": "Slug",
+  "853bb09acfd8547e": "Małe litery łączone pojedynczymi myślnikami, np. deploy-check.",
+  "d4b3fe97dd0501a8": "Instrukcje",
+  "a64cd4ce499fb678": "Włączone",
+  "fc54d2660eaa4264": "Utwórz umiejętność",
+  "f542b03573fb0a55": "Zapisz umiejętność",
   "eb7bc66b7b9b37bf": "Baza danych",
   "42753134eeeb6c33": "Odzyskaj zwolnioną przestrzeń bazy danych",
   "28a7fc63df8afd24": "Te bazy danych wciąż zajmują przestrzeń zwolnioną przez czyszczenie historii.",
@@ -18181,7 +18372,6 @@
   "28ae40441a7b3ab3": [["platform"], " dostępne na niektórych"],
   "d12a179efc5bf053": [["platform"], " niedostępne"],
   "66d57dda38bd60f6": "Nie skonfigurowano na tym komputerze.",
-  "f5b66c481aa3e4df": "Edytuj",
   "3b20ef0670ae4b0b": "Komputer przez SSH",
   "121ccffacb6b8c6d": "Symulatory Expo",
   "130b55a1410a8030": "Pula Simlock (alfa)",
@@ -20210,7 +20400,6 @@
   "fc29cdce9f0c7403": "Nie udało się wczytać zaplanowanych zadań",
   "cb7082b43eca91e3": "Ładowanie zaplanowanych zadań…",
   "5c31830a0107114a": ["Usunąć „", ["title"], "”?"],
-  "916cac37cfe13e64": "Tego nie można cofnąć.",
   "b0526919863fa87e": "Nie udało się zaktualizować zaplanowanego zadania",
   "93efe2d31392f93f": "Wstrzymano",
   "1c4e8f979f5fe1f0": "Nasłuchiwanie",
@@ -20371,11 +20560,9 @@
   "aceef99b454c3fd2": "Uruchom o",
   "06c1387ed52a09c7": "w",
   "c252355a8f2e8f2d": "Uruchamiaj co",
-  "a64cd4ce499fb678": "Włączone",
   "a8fad08ceff4e04f": "Wyłączone zadania pozostają zapisane, ale się nie uruchamiają.",
   "defe064067aaf23a": "Zapisany sekret, wprowadź nową wartość, aby go zastąpić",
   "baae238d32303934": "Nie ustawiono",
-  "7b421fa00833aeca": "Podaj nazwę.",
   "ee817488b5716bc0": "Podaj konto 1Password.",
   "75302d75e5939d6a": "Dostawca sekretów o tej nazwie już istnieje.",
   "96f46fc6fb6f61f4": ["Edytuj ", ["label"]],
@@ -21819,7 +22006,6 @@
   "797a847b60405422": "Dodaj API modelu, aby pisać tytuły wątków, komunikaty commitów i inne krótkie teksty bez uruchamiania agenta kodującego.",
   "6cd8b646b9e46f4f": "Wył. · ",
   "9f06f839d33cb550": ["Więcej akcji dla ", ["name"]],
-  "1d487dc5b3bc2704": ["Włącz ", ["name"]],
   "0faf99576edf98ea": "Dodaj generator tekstu",
   "cb48e98d00817f82": "Pisze tytuły wątków, komunikaty commitów i inne krótkie teksty bez uruchamiania agenta kodującego. Twój klucz API jest przechowywany w tym środowisku.",
   "cb36fd455e309749": "Usługa",
@@ -22635,6 +22821,7 @@
   "8eca3b3157667205": "Suites",
   "c1d65ff684515b18": "Zaplanowane zadania",
   "6d094f19f872ffda": "Narzędzia",
+  "eda1cb72de7370ee": "Personalizacja",
   "d539069ef50b4453": "Kontrola wersji i zgłoszenia",
   "e3c934558953f8ae": "Udostępnianie i dostęp",
   "cb42df13dee0dc91": "Sekrety",
@@ -22801,6 +22988,9 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
+  "90808f4722d4035a": "globalne umiejętności umiejętności procedury uruchom po slug",
+  "e6d6d20167d20d90": "Globalne umiejętności",
+  "d5644506d1cafab7": "umiejętności globalne umiejętności procedura uruchom agent slug włącz wyłącz utwórz edytuj usuń",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
@@ -23779,7 +23969,6 @@
   "a075e8ac8ba2c9c7": "Edytuj Suite",
   "f821b81a03f00899": "Przywróć Suite z archiwum",
   "5994ddc9a8ec0940": "Zarchiwizuj Suite",
-  "d4b3fe97dd0501a8": "Instrukcje",
   "5bb127ba772dc239": "Agent Suite czyta je w każdej turze. Fakty, których się uczy, zostają w Memories.",
   "a1cf5e07cfeb4e0b": "Agent Suite",
   "856fcb645de59b5b": "Nie udało się cofnąć tej zmiany.",
