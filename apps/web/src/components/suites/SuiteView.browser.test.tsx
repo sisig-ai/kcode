@@ -12,7 +12,8 @@ import { AsyncResult, type Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import stylesheet from "~/index.css?inline";
+import { act, render, type Screen } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 
 const environmentId = EnvironmentId.make("environment-suites");
@@ -383,11 +384,12 @@ async function mountSuite(
     readonly unreachable?: boolean;
     readonly runs?: ReadonlyArray<unknown>;
     readonly canOperate?: boolean;
+    readonly width?: number;
   } = {},
 ) {
   reset(overrides, options);
   const container = document.createElement("div");
-  container.style.width = "1400px";
+  container.style.width = `${options.width ?? 1400}px`;
   container.style.height = "900px";
   const screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -396,6 +398,53 @@ async function mountSuite(
     { container },
   );
   return screen;
+}
+
+const DETAILS_WIDTH_STORAGE_KEY = "kcode.suiteDetailsWidth";
+
+/** The resize behaviour depends on the app's container-query width classes. */
+function appendStylesheet() {
+  const styles = document.createElement("style");
+  styles.textContent = stylesheet;
+  document.head.append(styles);
+  return styles;
+}
+
+function clearDetailsWidth(): Disposable {
+  const previous = localStorage.getItem(DETAILS_WIDTH_STORAGE_KEY);
+  localStorage.removeItem(DETAILS_WIDTH_STORAGE_KEY);
+  return {
+    [Symbol.dispose]() {
+      if (previous === null) localStorage.removeItem(DETAILS_WIDTH_STORAGE_KEY);
+      else localStorage.setItem(DETAILS_WIDTH_STORAGE_KEY, previous);
+    },
+  };
+}
+
+/** Synthetic pointer events have no active browser pointer to capture. */
+async function dragDetailsHandle(handle: HTMLElement, fromX: number, toX: number) {
+  using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+  const pointer = { bubbles: true, pointerId: 1, button: 0 };
+  await act(() => {
+    handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: fromX }));
+    handle.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: toX }));
+  });
+  await act(() => {
+    handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: toX }));
+  });
+}
+
+function detailsPane(screen: Screen) {
+  return screen.container.querySelector<HTMLElement>("[data-suite-details]")!;
+}
+
+function detailsHandle(screen: Screen) {
+  return screen.getByRole("separator", { name: "Resize Suite details" }).element() as HTMLElement;
+}
+
+function storedDetailsWidth() {
+  const value = localStorage.getItem(DETAILS_WIDTH_STORAGE_KEY);
+  return value === null ? null : (JSON.parse(value) as number);
 }
 
 it("says a Suite does not exist on an environment this client cannot reach", async () => {
@@ -755,4 +804,67 @@ it("shows the running check but no usable Stop without the operate scope", async
   await expect
     .element(screen.getByRole("button", { name: "Stop background check" }))
     .toBeDisabled();
+});
+
+it("resizes the details pane by drag and restores the saved width on mount", async () => {
+  const styles = appendStylesheet();
+  using _storage = clearDetailsWidth();
+  try {
+    await using screen = await mountSuite();
+    const aside = detailsPane(screen);
+    expect(aside.getBoundingClientRect().width).toBe(380);
+
+    // Dragging the left edge left widens the pane.
+    await dragDetailsHandle(detailsHandle(screen), 500, 400);
+
+    expect(aside.getBoundingClientRect().width).toBe(480);
+    expect(storedDetailsWidth()).toBe(480);
+
+    await screen.unmount();
+    await using restored = await mountSuite();
+    expect(detailsPane(restored).getBoundingClientRect().width).toBe(480);
+  } finally {
+    styles.remove();
+  }
+});
+
+it("clamps the details pane to the row and follows the keyboard and double-click reset", async () => {
+  const styles = appendStylesheet();
+  using _storage = clearDetailsWidth();
+  try {
+    await using screen = await mountSuite({}, { width: 1000 });
+    const aside = detailsPane(screen);
+    const row = aside.parentElement!;
+    const maxWidth = Math.max(320, Math.min(720, row.clientWidth - 480));
+    const handle = detailsHandle(screen);
+
+    await dragDetailsHandle(handle, 500, -1000);
+    expect(aside.getBoundingClientRect().width).toBe(maxWidth);
+
+    await dragDetailsHandle(handle, 500, 5000);
+    expect(aside.getBoundingClientRect().width).toBe(320);
+
+    await act(() => {
+      handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+    expect(aside.getBoundingClientRect().width).toBe(336);
+
+    await act(() => {
+      handle.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    });
+    expect(aside.getBoundingClientRect().width).toBe(maxWidth);
+
+    await act(() => {
+      handle.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    });
+    expect(aside.getBoundingClientRect().width).toBe(320);
+
+    await act(() => {
+      handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(aside.getBoundingClientRect().width).toBe(380);
+    expect(localStorage.getItem(DETAILS_WIDTH_STORAGE_KEY)).toBeNull();
+  } finally {
+    styles.remove();
+  }
 });

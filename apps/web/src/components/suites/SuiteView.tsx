@@ -11,13 +11,16 @@ import {
   type LucideIcon,
   MessagesSquareIcon,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { isElectron } from "~/env";
+import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "~/hooks/useResizableWidth";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import ChatView from "../ChatView";
+import { RightPanelResizeHandle } from "../preview/RightPanelResizeHandle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -44,6 +47,14 @@ const SUGGESTIONS = [
   msg("Take in a thread I already started"),
   msg("Show me what every thread is doing"),
 ];
+
+const DETAILS_WIDTH_STORAGE_KEY = "kcode.suiteDetailsWidth";
+const DETAILS_DEFAULT_WIDTH = 380;
+const DETAILS_MIN_WIDTH = 320;
+const DETAILS_MAX_WIDTH = 720;
+/** The chat column needs this much before the details pane may widen. */
+const CHAT_MIN_WIDTH = 480;
+const KEYBOARD_RESIZE_STEP = 16;
 
 export function SuiteView({
   environmentId,
@@ -96,6 +107,19 @@ function SuiteContent({
   // null follows the width: the pane is inline on a wide Suite and a closed sheet on a narrow one.
   const [detailsOpen, setDetailsOpen] = useState<boolean | null>(null);
   const detailsRef = useRef<HTMLElement>(null);
+  const [detailsMaxWidth, setDetailsMaxWidth] = useState(DETAILS_MAX_WIDTH);
+  const {
+    width: detailsWidth,
+    setWidth: setDetailsWidth,
+    reset: resetDetailsWidth,
+    handlers: detailsResizeHandlers,
+  } = useResizableWidth({
+    storageKey: DETAILS_WIDTH_STORAGE_KEY,
+    defaultWidth: DETAILS_DEFAULT_WIDTH,
+    minWidth: DETAILS_MIN_WIDTH,
+    maxWidth: detailsMaxWidth,
+    edge: "left",
+  });
   const threadRef = scopeThreadRef(environmentId, suite.coordinatorThreadId);
   const shell = useQuietThreadShell(threadRef);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -146,9 +170,23 @@ function SuiteContent({
         </div>
 
         <aside
-          ref={detailsRef}
+          ref={(host) => {
+            detailsRef.current = host;
+            const row = host?.parentElement;
+            if (!row) return;
+            const measure = () => {
+              setDetailsMaxWidth(
+                Math.max(
+                  DETAILS_MIN_WIDTH,
+                  Math.min(DETAILS_MAX_WIDTH, row.clientWidth - CHAT_MIN_WIDTH),
+                ),
+              );
+            };
+            measure();
+            return observeResize(row, measure);
+          }}
           className={cn(
-            "min-h-0 w-[380px] shrink-0 flex-col border-l border-border/60 bg-background",
+            "min-h-0 shrink-0 flex-col border-l border-border/60 bg-background @min-[900px]/suite:relative @min-[900px]/suite:w-(--resizable-width)",
             "@max-[899px]/suite:absolute @max-[899px]/suite:top-(--workspace-topbar-height) @max-[899px]/suite:right-0 @max-[899px]/suite:bottom-0 @max-[899px]/suite:z-20 @max-[899px]/suite:w-full @max-[899px]/suite:max-w-96 @max-[899px]/suite:shadow-lg",
             detailsOpen === null
               ? "hidden @min-[900px]/suite:flex"
@@ -156,8 +194,42 @@ function SuiteContent({
                 ? "flex"
                 : "hidden",
           )}
+          style={{ [RESIZABLE_WIDTH_PROPERTY]: `${detailsWidth}px` } as CSSProperties}
           data-suite-details=""
         >
+          <RightPanelResizeHandle
+            handlers={detailsResizeHandlers}
+            label={gt`Resize Suite details`}
+            className="@max-[899px]/suite:hidden"
+            tabIndex={0}
+            aria-valuenow={detailsWidth}
+            aria-valuemin={DETAILS_MIN_WIDTH}
+            aria-valuemax={detailsMaxWidth}
+            onDoubleClick={resetDetailsWidth}
+            onKeyDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey) return;
+              let nextWidth: number;
+              switch (event.key) {
+                case "ArrowLeft":
+                  nextWidth = detailsWidth + KEYBOARD_RESIZE_STEP;
+                  break;
+                case "ArrowRight":
+                  nextWidth = detailsWidth - KEYBOARD_RESIZE_STEP;
+                  break;
+                case "Home":
+                  nextWidth = DETAILS_MIN_WIDTH;
+                  break;
+                case "End":
+                  nextWidth = detailsMaxWidth;
+                  break;
+                default:
+                  return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              setDetailsWidth(nextWidth);
+            }}
+          />
           <SuiteDetailsTabs suite={suite} tab={tab} onTabChange={setTab} />
           {tab === "needs-you" ? (
             <SuiteNeedsYouPanel environmentId={environmentId} suite={suite} />
