@@ -17,7 +17,7 @@ const controlPlaneEnvironment = createControlPlaneEnvironmentAtoms(connectionAto
 
 export const controlPlaneCommands = controlPlaneEnvironment.commands;
 
-export const controlPlaneSnapshotAtom = controlPlaneEnvironment.snapshotAtom;
+const controlPlaneSnapshotAtom = controlPlaneEnvironment.snapshotAtom;
 
 export function useControlPlaneSnapshot(environmentId: EnvironmentId): ControlPlaneSnapshot {
   return useAtomValue(controlPlaneSnapshotAtom(environmentId));

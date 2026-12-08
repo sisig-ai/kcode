@@ -231,6 +231,7 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
+import { useSuiteLeaseBannerItem } from "./chat/SuiteLeaseBanner";
 import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
@@ -2951,8 +2952,11 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  // A Suite coordinator chat on a standby, sealed or draining lease explains itself instead.
+  const suiteLeaseBannerItem = useSuiteLeaseBannerItem(activeThreadShell);
   const composerBannerItems = (() => {
-    const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
+    const activeHandoffItem = suiteLeaseBannerItem ?? threadHandoffBannerItem;
+    const handoffItems = activeHandoffItem === null ? [] : [activeHandoffItem];
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??

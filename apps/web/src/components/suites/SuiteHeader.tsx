@@ -15,6 +15,7 @@ import { useState } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { isStandby, useSuiteLease } from "../../state/controlPlane";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -36,6 +37,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SuiteAutonomyDialog } from "./SuiteAutonomyDialog";
+import { useMachineLabel } from "./suiteLease";
 import { SuiteBackgroundCheckControl } from "./SuiteBackgroundCheckControl";
 import { SuiteSlugField } from "./SuiteSlugField";
 import { knownSuiteIcon, SuiteIconGrid, SuiteMark } from "./suiteIcons";
@@ -59,6 +61,22 @@ export function SuiteHeader({
   const [editing, setEditing] = useState(false);
   const [autonomyOpen, setAutonomyOpen] = useState(false);
   const archived = suite.archivedAt !== null;
+  const lease = useSuiteLease(environmentId, suite.id);
+  const machineLabel = useMachineLabel();
+  // A standby or sealed copy is read-only here; the server refuses these writes anyway.
+  const readOnly = lease !== null && isStandby(lease);
+  const canWrite = canUpdate && !readOnly;
+  const ownership =
+    lease === null || lease.state === "active"
+      ? null
+      : lease.state === "standby"
+        ? {
+            label: gt`Active on ${{ machine: machineLabel(lease.ownerEnvironmentId) }}`,
+            variant: "outline" as const,
+          }
+        : lease.state === "draining"
+          ? { label: gt`Moving`, variant: "warning" as const }
+          : { label: gt`Locked`, variant: "error" as const };
   // A Suite from an older server may not carry autonomy yet.
   const autonomy = suite.autonomy;
   const autonomyStatus = !autonomy.enabled
@@ -119,6 +137,11 @@ export function SuiteHeader({
               <T>Archived</T>
             </Badge>
           ) : null}
+          {ownership !== null ? (
+            <Badge size="sm" variant={ownership.variant}>
+              {ownership.label}
+            </Badge>
+          ) : null}
         </div>
         {suite.goal.length > 0 ? (
           <SharedTooltipTrigger
@@ -134,7 +157,7 @@ export function SuiteHeader({
             <T>No goal yet</T>
             <InlineButton
               tone="muted"
-              disabled={!canUpdate}
+              disabled={!canWrite}
               onClick={() => setEditing(true)}
               aria-label={gt`Add goal`}
             >
@@ -174,7 +197,7 @@ export function SuiteHeader({
           <Button
             variant="ghost"
             size="xs"
-            disabled={!canUpdate}
+            disabled={!canWrite}
             onClick={() => void setAutonomyPaused(!autonomy.paused)}
           >
             {autonomy.paused ? <T>Resume</T> : <T>Pause</T>}
@@ -183,7 +206,7 @@ export function SuiteHeader({
         <Button
           variant="ghost"
           size="xs"
-          disabled={!canUpdate}
+          disabled={!canWrite}
           aria-haspopup="dialog"
           onClick={() => setAutonomyOpen(true)}
         >
@@ -219,12 +242,12 @@ export function SuiteHeader({
             <MoreHorizontalIcon />
           </MenuTrigger>
           <MenuPopup align="end" width="content">
-            <MenuItem disabled={!canUpdate} onClick={() => setEditing(true)}>
+            <MenuItem disabled={!canWrite} onClick={() => setEditing(true)}>
               <MenuItemLabel>
                 <T>Edit suite</T>
               </MenuItemLabel>
             </MenuItem>
-            <MenuItem disabled={!canUpdate} onClick={() => void setArchived(!archived)}>
+            <MenuItem disabled={!canWrite} onClick={() => void setArchived(!archived)}>
               <MenuItemLabel>
                 {archived ? <T>Unarchive suite</T> : <T>Archive suite</T>}
               </MenuItemLabel>

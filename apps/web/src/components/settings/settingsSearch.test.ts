@@ -144,6 +144,23 @@ describe("searchSettings", () => {
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });
 
+  it("lists the control plane page in the Connections nav and in search", () => {
+    for (const [hasSecrets, hasMcp] of [
+      [false, false],
+      [true, true],
+    ] as const) {
+      const groups = settingsNavGroups(hasSecrets, hasMcp);
+      const connections = groups.find((group) => group.heading === "Connections");
+      expect(connections?.paths).toContain("/settings/control-plane");
+    }
+    expect(searchSettings("control plane").map((item) => item.to)).toContain(
+      "/settings/control-plane",
+    );
+    expect(searchSettings("linked machines").map((item) => item.id)).toContain(
+      "control-plane-machines",
+    );
+  });
+
   it("finds keybinding commands by label, command id, and default key", () => {
     expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
     expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");
