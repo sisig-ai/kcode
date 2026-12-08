@@ -1,7 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { EnvironmentId, type GlobalSkill, type GlobalSkillListResult } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  type AgentInstructions,
+  type GlobalSkill,
+  type GlobalSkillListResult,
+} from "@kcode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -11,6 +16,12 @@ import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { CustomizationSettings } from "./CustomizationSettings";
 
 const environmentId = EnvironmentId.make("laptop");
+
+const instructions: AgentInstructions = {
+  content: "Answer in plain English.",
+  replaceGlobal: false,
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
 
 const skill: GlobalSkill = {
   slug: "deploy-check",
@@ -41,9 +52,11 @@ const state = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
+  saveInstructions: vi.fn(),
 }));
 
 let skillsAtom: Atom.Writable<AsyncResult.AsyncResult<GlobalSkillListResult>>;
+let instructionsAtom: Atom.Writable<AsyncResult.AsyncResult<AgentInstructions>>;
 let permissionAtom: Atom.Writable<boolean>;
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -53,6 +66,7 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       globalSkillsLive: (() => skillsAtom) as never,
+      agentInstructionsLive: (() => instructionsAtom) as never,
       createGlobalSkill: {
         ...actual.serverEnvironment.createGlobalSkill,
         run: state.create,
@@ -66,6 +80,11 @@ vi.mock(import("../../state/server"), async (original) => {
       deleteGlobalSkill: {
         ...actual.serverEnvironment.deleteGlobalSkill,
         run: state.remove,
+        permissionAtom: () => permissionAtom,
+      },
+      updateAgentInstructions: {
+        ...actual.serverEnvironment.updateAgentInstructions,
+        run: state.saveInstructions,
         permissionAtom: () => permissionAtom,
       },
     },
@@ -84,8 +103,12 @@ function setup(skills: ReadonlyArray<GlobalSkill> = [skill]) {
   state.create.mockReset().mockReturnValue(Effect.succeed({ skill }));
   state.update.mockReset().mockReturnValue(Effect.succeed({ skill }));
   state.remove.mockReset().mockReturnValue(Effect.succeed({ slug: skill.slug, deleted: true }));
+  state.saveInstructions.mockReset().mockReturnValue(Effect.succeed({ instructions }));
   skillsAtom = Atom.make<AsyncResult.AsyncResult<GlobalSkillListResult>>(
     AsyncResult.success({ skills: [...skills] }),
+  );
+  instructionsAtom = Atom.make<AsyncResult.AsyncResult<AgentInstructions>>(
+    AsyncResult.success(instructions),
   );
   permissionAtom = Atom.make(true);
 }
@@ -228,5 +251,80 @@ describe("CustomizationSettings", () => {
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
     await expect.element(page.getByText("No Global Skills yet.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: "New skill" })).toBeVisible();
+  });
+});
+
+describe("Agent Instructions", () => {
+  it("shows the saved instructions", async () => {
+    setup();
+    const { registry, screen } = await renderPage();
+    await using _screen = screen;
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await expect.element(page.getByText("Agent Instructions", { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Agent Instructions" }))
+      .toHaveValue("Answer in plain English.");
+    await expect
+      .element(
+        screen.getByRole("checkbox", {
+          name: "Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers",
+        }),
+      )
+      .not.toBeChecked();
+  });
+
+  it("saves typed instructions when the field loses focus", async () => {
+    setup();
+    const { registry, screen } = await renderPage();
+    await using _screen = screen;
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await userEvent.fill(
+      screen.getByRole("textbox", { name: "Agent Instructions" }),
+      "Run the tests before you finish.",
+    );
+    await userEvent.tab();
+    await vi.waitFor(() =>
+      expect(state.saveInstructions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { content: "Run the tests before you finish.", replaceGlobal: false },
+      }),
+    );
+  });
+
+  it("saves the replace flag immediately with the current instructions", async () => {
+    setup();
+    const { registry, screen } = await renderPage();
+    await using _screen = screen;
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await userEvent.click(
+      screen.getByRole("checkbox", {
+        name: "Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers",
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(state.saveInstructions).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { content: "Answer in plain English.", replaceGlobal: true },
+      }),
+    );
+  });
+
+  it("shows instructions that another client saves", async () => {
+    setup();
+    const { registry, screen } = await renderPage();
+    await using _screen = screen;
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await expect
+      .element(screen.getByRole("textbox", { name: "Agent Instructions" }))
+      .toHaveValue("Answer in plain English.");
+    await act(() =>
+      registry.set(
+        instructionsAtom,
+        AsyncResult.success({ ...instructions, content: "Answer in Spanish." }),
+      ),
+    );
+    await expect
+      .element(screen.getByRole("textbox", { name: "Agent Instructions" }))
+      .toHaveValue("Answer in Spanish.");
   });
 });

@@ -59,6 +59,7 @@ KCode is an open-source control plane for coding agents. It gives the coding age
 - [Subagents and delegation](./subagents.md) — Parallel KCode-delegated and provider-native subagents.
 - [Suites](./suites.md) — A goal with its own agent, member threads, shared Artifacts, memory, and archive.
 - [Global Skills](./global-skills.md) — Saved procedures any thread can run, managed in Settings → Customization and shared across linked machines.
+- [Agent Instructions](./agent-instructions.md) — Rules every agent follows, with an option to replace your global CLAUDE.md, AGENTS.md, and GEMINI.md files.
 - [Context in portable handoffs](./portable-handoffs.md) — How conversation context transfers across provider switches and forks.
 - [Files in question answers](./question-attachments.md) — Attaching files and images when answering agent questions.
 - [Terminal](./terminal.md) — Integrated host terminals, scrollback limits, custom shells, and fish config.

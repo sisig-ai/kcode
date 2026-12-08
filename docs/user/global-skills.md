@@ -4,7 +4,7 @@ A Global Skill is a procedure you save once and any agent can run later: a relea
 
 ## Manage skills
 
-Open **Settings → Customization**. Under **Skills** you can search, create, edit, turn a skill on or off, and delete it. Each skill has:
+Open **Settings → Customization**. Above Skills, [Agent Instructions](./agent-instructions.md) set the rules every agent follows. Under **Skills** you can search, create, edit, turn a skill on or off, and delete it. Each skill has:
 
 - **Name** and **slug**. The slug is the short id agents use, such as `release-notes`: lowercase words joined by hyphens.
 - **Description**: one line on what the skill does. Agents read it to choose a skill.

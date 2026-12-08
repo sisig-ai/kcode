@@ -16874,6 +16874,13 @@
   "b1137657751dd7f0": "Kopieren von…",
   "5bcce79726ce6ad8": "Keine benutzerdefinierten Optionen. Das Eingabefeld verwendet die Standardoptionen des Anbieters.",
   "b584f8e39d1179c7": "Benutzerdefinierte Option",
+  "e6a9119b2f2b0920": "Agent-Anweisungen konnten nicht gespeichert werden",
+  "30e3e209f4d68288": "Agent-Anweisungen",
+  "02963b196b863b5b": "Agent-Anweisungen konnten nicht geladen werden",
+  "f28428a360e4fbf2": "Agent-Anweisungen werden geladen",
+  "d27ee5cd38f8b229": "Die Anweisungen werden gelesen, die jeder Agent erhält…",
+  "cf70cabd98b44e63": "Zum Beispiel: Antworte in einfacher Sprache. Führe die Tests aus, bevor du fertig bist.",
+  "d6002936c9bf687d": "Globale CLAUDE.md/AGENTS.md/GEMINI.md für alle Anbieter ersetzen",
   "a350af6c18e924e4": "Globale Skills durchsuchen",
   "5c4405f63f1e27a5": "Globale Skills konnten nicht geladen werden",
   "11d0745834edc2c5": "Globale Skills werden geladen…",
@@ -16900,8 +16907,32 @@
   "1667c4ad1f90ee58": "Der globale Skill konnte nicht erstellt werden",
   "af5e8af59e2dc399": "Der globale Skill konnte nicht gespeichert werden",
   "915e96a9d2836494": "Schritte, denen der Agent folgt, in Markdown.",
-  "72dcc863aa0d4bd8": "Globale Skills sind gespeicherte Abläufe, die jeder Thread auf jeder verknüpften Maschine ausführen kann. Agenten nutzen sie über KCode-Tools.",
+  "d01c1bb1077ac1e6": "KCode gibt diese Anweisungen jedem Agenten, den es startet, bei jedem Anbieter. Sie werden mit deinen verknüpften Umgebungen synchronisiert.",
   "6f7ebc0f896e85d8": "Keine Umgebung verfügbar",
+  "3660d1c8d05875fe": "Verbinde eine Umgebung, um Agent-Anweisungen zu verwalten.",
+  "aa9e38c03777c9d9": [
+    "Globale ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " für alle Anbieter ersetzen"
+  ],
+  "800c448fb2d0103d": [
+    "An: Agenten ignorieren ihre eigene globale Datei (etwa ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " oder",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") und verwenden stattdessen diese Anweisungen. Aus: Agenten erhalten beides. Anweisungsdateien in deinen Projekten gelten immer."
+  ],
+  "72dcc863aa0d4bd8": "Globale Skills sind gespeicherte Abläufe, die jeder Thread auf jeder verknüpften Maschine ausführen kann. Agenten nutzen sie über KCode-Tools.",
   "1d354e14f3472df3": "Verbinde eine Umgebung, um globale Skills zu verwalten.",
   "188008e0210539e9": "Neuer Skill",
   "56b8f8208a16fe77": "Noch keine globalen Skills.",
@@ -21523,7 +21554,10 @@
   "4789486105d5b4aa": "modell api api-schlüssel openai openrouter anthropic ollama lm studio eigener endpunkt basis-url thread-titel commit-nachrichten",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
-  "90808f4722d4035a": "globale skills skills prozeduren nach slug ausführen",
+  "d6ff1ee5d37ce99a": "globale Fähigkeiten Agent-Anweisungen Prozeduren nach Slug ausführen",
+  "f71eea6426060e2f": "Anweisungen jeder Agent Anbieter startet Systemprompt global ersetzen",
+  "f626fabf58547f0b": "Globale Anweisungsdateien ersetzen",
+  "ddaabb03b5e6a651": "globale Anweisungsdatei ersetzen eigene globale Datei ignorieren alle Anbieter Agenten",
   "e6d6d20167d20d90": "Globale Skills",
   "d5644506d1cafab7": "skills globale skills prozedur ausführen agent slug aktivieren deaktivieren erstellen bearbeiten löschen",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",

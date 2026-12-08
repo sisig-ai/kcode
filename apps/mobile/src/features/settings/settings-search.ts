@@ -103,6 +103,8 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsCustomization: [
     msg({ context: "settings search keyword" })`skills`,
     msg({ context: "settings search keyword" })`global skills`,
+    msg({ context: "settings search keyword" })`agent instructions`,
+    msg({ context: "settings search keyword" })`global instructions`,
     msg({ context: "settings search keyword" })`customization`,
     msg({ context: "settings search keyword" })`procedures`,
   ],

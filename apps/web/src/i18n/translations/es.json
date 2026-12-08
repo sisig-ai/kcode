@@ -16814,6 +16814,13 @@
   "b1137657751dd7f0": "Copiar de…",
   "5bcce79726ce6ad8": "No hay opciones personalizadas. El cuadro de mensaje usa las opciones predeterminadas del proveedor.",
   "b584f8e39d1179c7": "Opción personalizada",
+  "e6a9119b2f2b0920": "No se pudieron guardar las instrucciones para agentes",
+  "30e3e209f4d68288": "Instrucciones para agentes",
+  "02963b196b863b5b": "No se pudieron cargar las instrucciones para agentes",
+  "f28428a360e4fbf2": "Cargando las instrucciones para agentes",
+  "d27ee5cd38f8b229": "Leyendo las instrucciones que recibe cada agente…",
+  "cf70cabd98b44e63": "Por ejemplo: Responde en lenguaje sencillo. Ejecuta las pruebas antes de terminar.",
+  "d6002936c9bf687d": "Reemplazar CLAUDE.md/AGENTS.md/GEMINI.md globales para todos los proveedores",
   "a350af6c18e924e4": "Buscar habilidades globales",
   "5c4405f63f1e27a5": "No se pudieron cargar las habilidades globales",
   "11d0745834edc2c5": "Cargando habilidades globales…",
@@ -16840,8 +16847,32 @@
   "1667c4ad1f90ee58": "No se pudo crear la habilidad global",
   "af5e8af59e2dc399": "No se pudo guardar la habilidad global",
   "915e96a9d2836494": "Pasos que sigue el agente, en markdown.",
-  "72dcc863aa0d4bd8": "Las habilidades globales son procedimientos guardados que cualquier hilo puede ejecutar, en todas las máquinas vinculadas. Los agentes las usan mediante las herramientas de KCode.",
+  "d01c1bb1077ac1e6": "KCode da estas instrucciones a cada agente que inicia, en todos los proveedores. Se sincronizan con tus entornos vinculados.",
   "6f7ebc0f896e85d8": "No hay ningún entorno disponible",
+  "3660d1c8d05875fe": "Conecta un entorno para gestionar las instrucciones para agentes.",
+  "aa9e38c03777c9d9": [
+    "Reemplazar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " globales para todos los proveedores"
+  ],
+  "800c448fb2d0103d": [
+    "Activado: los agentes ignoran su propio archivo global (como ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " o",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") y usan estas instrucciones en su lugar. Desactivado: los agentes reciben ambos. Los archivos de instrucciones de tus proyectos siempre se aplican."
+  ],
+  "72dcc863aa0d4bd8": "Las habilidades globales son procedimientos guardados que cualquier hilo puede ejecutar, en todas las máquinas vinculadas. Los agentes las usan mediante las herramientas de KCode.",
   "1d354e14f3472df3": "Conecta un entorno para gestionar las habilidades globales.",
   "188008e0210539e9": "Nueva habilidad",
   "56b8f8208a16fe77": "Aún no hay habilidades globales.",
@@ -21460,7 +21491,10 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
-  "90808f4722d4035a": "habilidades globales habilidades procedimientos ejecutar por slug",
+  "d6ff1ee5d37ce99a": "habilidades globales instrucciones para agentes procedimientos ejecutar por slug",
+  "f71eea6426060e2f": "instrucciones cada agente proveedor inicia prompt del sistema global reemplazar",
+  "f626fabf58547f0b": "Reemplazar archivos de instrucciones globales",
+  "ddaabb03b5e6a651": "reemplazar archivo de instrucciones global ignorar archivo global propio todos los proveedores agentes",
   "e6d6d20167d20d90": "Habilidades globales",
   "d5644506d1cafab7": "habilidades habilidades globales procedimiento ejecutar agente slug activar desactivar crear editar eliminar",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",

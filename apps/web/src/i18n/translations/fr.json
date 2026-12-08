@@ -16894,6 +16894,13 @@
   "b1137657751dd7f0": "Copier depuis…",
   "5bcce79726ce6ad8": "Aucune option personnalisée. La zone de saisie utilise les options par défaut du fournisseur.",
   "b584f8e39d1179c7": "Option personnalisée",
+  "e6a9119b2f2b0920": "Impossible d'enregistrer les instructions pour les agents",
+  "30e3e209f4d68288": "Instructions pour les agents",
+  "02963b196b863b5b": "Impossible de charger les instructions pour les agents",
+  "f28428a360e4fbf2": "Chargement des instructions pour les agents",
+  "d27ee5cd38f8b229": "Lecture des instructions que reçoit chaque agent…",
+  "cf70cabd98b44e63": "Par exemple : Réponds dans un langage simple. Lance les tests avant de terminer.",
+  "d6002936c9bf687d": "Remplacer les fichiers CLAUDE.md/AGENTS.md/GEMINI.md globaux pour tous les fournisseurs",
   "a350af6c18e924e4": "Rechercher des compétences globales",
   "5c4405f63f1e27a5": "Impossible de charger les compétences globales",
   "11d0745834edc2c5": "Chargement des compétences globales…",
@@ -16920,8 +16927,32 @@
   "1667c4ad1f90ee58": "Impossible de créer la compétence globale",
   "af5e8af59e2dc399": "Impossible d’enregistrer la compétence globale",
   "915e96a9d2836494": "Étapes suivies par l’agent, en markdown.",
-  "72dcc863aa0d4bd8": "Les compétences globales sont des procédures enregistrées que tout fil peut exécuter, sur chaque machine liée. Les agents les utilisent via les outils KCode.",
+  "d01c1bb1077ac1e6": "KCode transmet ces instructions à chaque agent qu'il démarre, sur tous les fournisseurs. Elles sont synchronisées avec vos environnements liés.",
   "6f7ebc0f896e85d8": "Aucun environnement disponible",
+  "3660d1c8d05875fe": "Connectez un environnement pour gérer les instructions pour les agents.",
+  "aa9e38c03777c9d9": [
+    "Remplacer les fichiers ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " globaux pour tous les fournisseurs"
+  ],
+  "800c448fb2d0103d": [
+    "Activé : les agents ignorent leur propre fichier global (comme ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ou",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") et utilisent ces instructions à la place. Désactivé : les agents reçoivent les deux. Les fichiers d'instructions de vos projets s'appliquent toujours."
+  ],
+  "72dcc863aa0d4bd8": "Les compétences globales sont des procédures enregistrées que tout fil peut exécuter, sur chaque machine liée. Les agents les utilisent via les outils KCode.",
   "1d354e14f3472df3": "Connectez un environnement pour gérer les compétences globales.",
   "188008e0210539e9": "Nouvelle compétence",
   "56b8f8208a16fe77": "Aucune compétence globale pour l’instant.",
@@ -21578,7 +21609,10 @@
   "4789486105d5b4aa": "modèle api clé d’api openai openrouter anthropic ollama lm studio point de terminaison personnalisé url de base titres de fils messages de commit",
   "ba742ef27be1950e": "Intervalle de vérification de l’état",
   "17705d2a5c2f4986": "actualiser disponibilité versions état d’authentification modèles sondes en arrière-plan secondes désactivé",
-  "90808f4722d4035a": "compétences globales compétences procédures exécuter par slug",
+  "d6ff1ee5d37ce99a": "compétences globales instructions pour les agents procédures exécuter par slug",
+  "f71eea6426060e2f": "instructions chaque agent fournisseur démarre prompt système global remplacer",
+  "f626fabf58547f0b": "Remplacer les fichiers d'instructions globaux",
+  "ddaabb03b5e6a651": "remplacer fichier d'instructions global ignorer fichier global propre tous les fournisseurs agents",
   "e6d6d20167d20d90": "Compétences globales",
   "d5644506d1cafab7": "compétences compétences globales procédure exécuter agent slug activer désactiver créer modifier supprimer",
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",

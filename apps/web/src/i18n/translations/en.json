@@ -16623,6 +16623,13 @@
   "b1137657751dd7f0": "Copy from…",
   "5bcce79726ce6ad8": "No custom options. The composer uses the provider's default options.",
   "b584f8e39d1179c7": "Custom option",
+  "e6a9119b2f2b0920": "Could not save Agent Instructions",
+  "30e3e209f4d68288": "Agent Instructions",
+  "02963b196b863b5b": "Could not load Agent Instructions",
+  "f28428a360e4fbf2": "Loading Agent Instructions",
+  "d27ee5cd38f8b229": "Reading the instructions every agent gets…",
+  "cf70cabd98b44e63": "For example: Answer in plain English. Run the tests before you finish.",
+  "d6002936c9bf687d": "Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers",
   "a350af6c18e924e4": "Search Global Skills",
   "5c4405f63f1e27a5": "Could not load Global Skills",
   "11d0745834edc2c5": "Loading Global Skills…",
@@ -16649,8 +16656,32 @@
   "1667c4ad1f90ee58": "Could not create Global Skill",
   "af5e8af59e2dc399": "Could not save Global Skill",
   "915e96a9d2836494": "Steps the agent follows, in markdown.",
-  "72dcc863aa0d4bd8": "Global Skills are saved procedures any thread can run, on every linked machine. Agents use them through KCode tools.",
+  "d01c1bb1077ac1e6": "KCode gives these instructions to every agent it starts, on every provider. They sync to your linked environments.",
   "6f7ebc0f896e85d8": "No environment available",
+  "3660d1c8d05875fe": "Connect an environment to manage Agent Instructions.",
+  "aa9e38c03777c9d9": [
+    "Replace global ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " for all providers"
+  ],
+  "800c448fb2d0103d": [
+    "On: agents ignore their own global file (such as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " or",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") and use these instructions instead. Off: agents get both. Instruction files in your projects always apply."
+  ],
+  "72dcc863aa0d4bd8": "Global Skills are saved procedures any thread can run, on every linked machine. Agents use them through KCode tools.",
   "1d354e14f3472df3": "Connect an environment to manage Global Skills.",
   "188008e0210539e9": "New skill",
   "56b8f8208a16fe77": "No Global Skills yet.",
@@ -21215,7 +21246,10 @@
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
-  "90808f4722d4035a": "global skills skills procedures run by slug",
+  "d6ff1ee5d37ce99a": "global skills agent instructions procedures run by slug",
+  "f71eea6426060e2f": "instructions every agent provider starts system prompt global replace",
+  "f626fabf58547f0b": "Replace global instruction files",
+  "ddaabb03b5e6a651": "replace global instruction file ignore own global file all providers agents",
   "e6d6d20167d20d90": "Global Skills",
   "d5644506d1cafab7": "skills global skills procedure run agent slug enable disable create edit delete",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",

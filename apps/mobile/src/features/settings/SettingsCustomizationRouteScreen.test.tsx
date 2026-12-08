@@ -12,18 +12,27 @@ const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
     skills: [] as GlobalSkill[],
+    instructions: { content: "", replaceGlobal: false } as {
+      content: string;
+      replaceGlobal: boolean;
+    },
     create: vi.fn(),
     update: vi.fn(),
     remove: vi.fn(),
+    saveInstructions: vi.fn(),
     alert: vi.fn(),
     confirm: vi.fn(),
-    inputs: {} as Record<string, { onChangeText?: (value: string) => void } | undefined>,
+    inputs: {} as Record<
+      string,
+      { onChangeText?: (value: string) => void; onEndEditing?: () => void } | undefined
+    >,
   },
 }));
 type MockInputProps = {
   readonly accessibilityLabel?: string;
   readonly value?: string;
   readonly onChangeText?: (value: string) => void;
+  readonly onEndEditing?: () => void;
 };
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
@@ -102,14 +111,22 @@ vi.mock("./settings-environment-filter", () => ({
 vi.mock("../../state/session", () => ({ readEnvironmentScope: () => true }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
-    globalSkillsLive: () => ({}),
+    globalSkillsLive: () => ({ kind: "skills" }),
+    agentInstructionsLive: () => ({ kind: "agentInstructions" }),
     createGlobalSkill: { permissionAtom: () => Atom.make(true), run: mocks.create },
     updateGlobalSkill: { permissionAtom: () => Atom.make(true), run: mocks.update },
     deleteGlobalSkill: { permissionAtom: () => Atom.make(true), run: mocks.remove },
+    updateAgentInstructions: {
+      permissionAtom: () => Atom.make(true),
+      run: mocks.saveInstructions,
+    },
   },
 }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: () => ({ data: { skills: mocks.skills }, error: null }),
+  useEnvironmentQuery: (query: { kind?: string }) =>
+    query.kind === "agentInstructions"
+      ? { data: mocks.instructions, error: null }
+      : { data: { skills: mocks.skills }, error: null },
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: { run: (value: unknown) => Promise<unknown> }) => command.run,
@@ -181,10 +198,13 @@ beforeEach(() => {
   mocks.create.mockReset();
   mocks.update.mockReset();
   mocks.remove.mockReset();
+  mocks.saveInstructions.mockReset();
   mocks.create.mockResolvedValue({ _tag: "Success" });
   mocks.update.mockResolvedValue({ _tag: "Success" });
   mocks.remove.mockResolvedValue({ _tag: "Success" });
+  mocks.saveInstructions.mockResolvedValue({ _tag: "Success" });
   mocks.skills = [skill()];
+  mocks.instructions = { content: "Answer in plain English.", replaceGlobal: false };
   mocks.inputs = {};
   render();
 });
@@ -246,6 +266,52 @@ describe("customization skills", () => {
       button("Deploy check enabled").click();
     });
     expect(mocks.alert).toHaveBeenCalledWith("Could not update skill", "Error: Revision changed");
+  });
+});
+
+describe("agent instructions", () => {
+  it("renders the saved instructions and the replace switch", () => {
+    expect(container.textContent).toContain("Answer in plain English.");
+    expect(container.textContent).toContain(
+      "Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers",
+    );
+  });
+
+  it("saves edited instructions when editing ends", async () => {
+    act(() =>
+      mocks.inputs["Agent Instructions"]?.onChangeText?.("Run the tests before you finish."),
+    );
+    await act(async () => {
+      mocks.inputs["Agent Instructions"]?.onEndEditing?.();
+    });
+    expect(mocks.saveInstructions).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: { content: "Run the tests before you finish.", replaceGlobal: false },
+    });
+  });
+
+  it("saves the replace flag with the current instructions", async () => {
+    await act(async () => {
+      button("Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers").click();
+    });
+    expect(mocks.saveInstructions).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: { content: "Answer in plain English.", replaceGlobal: true },
+    });
+  });
+
+  it("shows the command failure message", async () => {
+    mocks.saveInstructions.mockResolvedValue({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Not allowed")),
+    });
+    await act(async () => {
+      button("Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers").click();
+    });
+    expect(mocks.alert).toHaveBeenCalledWith(
+      "Could not save Agent Instructions",
+      "Error: Not allowed",
+    );
   });
 });
 

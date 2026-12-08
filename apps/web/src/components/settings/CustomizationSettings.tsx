@@ -4,7 +4,9 @@ import {
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
 import {
+  AGENT_INSTRUCTIONS_MAX_LENGTH,
   GlobalSkillError,
+  type AgentInstructionsUpdateInput,
   type EnvironmentId,
   type GlobalSkill,
   type GlobalSkillCreateInput,
@@ -20,7 +22,7 @@ import {
   ScrollTextIcon,
 } from "lucide-react";
 import { useState } from "react";
-import { plural, part, T, useGT, useMessages } from "gt-react";
+import { plural, part, T, useGT, useMessages, Var } from "gt-react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -29,6 +31,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -76,8 +79,156 @@ export function CustomizationSettings({
     requestedEnvironmentId ?? scopedTarget?.environmentId ?? targets[0]?.environmentId;
   return (
     <SettingsPageContainer>
+      <AgentInstructionsSection environmentId={environmentId} />
       <GlobalSkillsSection environmentId={environmentId} />
     </SettingsPageContainer>
+  );
+}
+
+function AgentInstructionsSection({
+  environmentId,
+}: {
+  readonly environmentId: EnvironmentId | undefined;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const setting = useSearchableSetting();
+  const canWrite = useAtomValue(
+    serverEnvironment.updateAgentInstructions.permissionAtom(environmentId ?? null),
+  );
+  const instructionsQuery = useEnvironmentQuery(
+    environmentId === undefined
+      ? null
+      : serverEnvironment.agentInstructionsLive({ environmentId, input: {} }),
+    messages,
+  );
+  const instructions = instructionsQuery.data;
+  const update = useAtomCommand(serverEnvironment.updateAgentInstructions, {
+    label: "agent instructions update",
+  });
+
+  const save = async (input: AgentInstructionsUpdateInput) => {
+    if (environmentId === undefined) return;
+    const result = await update({ environmentId, input });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save Agent Instructions`,
+        description: String(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+
+  return (
+    <SettingsSection
+      {...setting("customization-agent-instructions")}
+      title={gt`Agent Instructions`}
+      description={
+        <T>
+          KCode gives these instructions to every agent it starts, on every provider. They sync to
+          your linked environments.
+        </T>
+      }
+    >
+      {environmentId === undefined ? (
+        <Empty size="compact">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ScrollTextIcon />
+            </EmptyMedia>
+            <EmptyTitle>
+              <T>No environment available</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>Connect an environment to manage Agent Instructions.</T>
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : instructionsQuery.error !== null ? (
+        <SettingsRow
+          title={gt`Could not load Agent Instructions`}
+          description={instructionsQuery.error}
+          role="status"
+        />
+      ) : instructions === null ? (
+        <SettingsRow
+          title={gt`Loading Agent Instructions`}
+          description={gt`Reading the instructions every agent gets…`}
+        />
+      ) : (
+        <AgentInstructionsEditor
+          key={`${environmentId}:${instructions.content}:${instructions.replaceGlobal}`}
+          content={instructions.content}
+          replaceGlobal={instructions.replaceGlobal}
+          disabled={!canWrite}
+          onSave={(input) => void save(input)}
+        />
+      )}
+    </SettingsSection>
+  );
+}
+
+function AgentInstructionsEditor({
+  content,
+  replaceGlobal,
+  disabled,
+  onSave,
+}: {
+  readonly content: string;
+  readonly replaceGlobal: boolean;
+  readonly disabled: boolean;
+  readonly onSave: (input: AgentInstructionsUpdateInput) => void;
+}) {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const [draft, setDraft] = useState(content);
+
+  const save = (next: AgentInstructionsUpdateInput) => {
+    if (next.content === content && next.replaceGlobal === replaceGlobal) return;
+    onSave(next);
+  };
+
+  return (
+    <>
+      <div className="px-3 py-3 sm:px-4">
+        <Textarea
+          aria-label={gt`Agent Instructions`}
+          value={draft}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => save({ content: draft.trim(), replaceGlobal })}
+          rows={10}
+          maxLength={AGENT_INSTRUCTIONS_MAX_LENGTH}
+          disabled={disabled}
+          placeholder={gt`For example: Answer in plain English. Run the tests before you finish.`}
+          className="[&_textarea]:max-h-none [&_textarea]:resize-y"
+        />
+      </div>
+      <SettingsRow
+        {...setting("customization-agent-instructions-replace-global")}
+        title={
+          <T>
+            Replace global <Var>CLAUDE.md/AGENTS.md/GEMINI.md</Var> for all providers
+          </T>
+        }
+        description={
+          <T>
+            On: agents ignore their own global file (such as <Var>~/.claude/CLAUDE.md</Var> or{" "}
+            <Var>~/.codex/AGENTS.md</Var>) and use these instructions instead. Off: agents get both.
+            Instruction files in your projects always apply.
+          </T>
+        }
+        control={
+          <Checkbox
+            checked={replaceGlobal}
+            disabled={disabled}
+            aria-label={gt`Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers`}
+            onCheckedChange={(checked) =>
+              save({ content: draft.trim(), replaceGlobal: Boolean(checked) })
+            }
+          />
+        }
+      />
+    </>
   );
 }
 

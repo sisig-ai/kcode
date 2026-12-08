@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { part, plural, T, useGT } from "gt-react-native";
 import {
+  AGENT_INSTRUCTIONS_MAX_LENGTH,
   AuthOrchestrationOperateScope,
   resolveEnvironmentMachineKind,
+  type AgentInstructionsUpdateInput,
   type EnvironmentId,
   type GlobalSkill,
 } from "@kcode/contracts";
@@ -98,14 +100,112 @@ export function SettingsCustomizationRouteScreen() {
               : gt`No environments match these filters. Change the filter above.`}
           </Text>
         ) : (
-          <SkillsSection
-            environment={environment}
-            onEdit={(slug) => openEditor(environment.environmentId, slug)}
-            onNew={() => openEditor(environment.environmentId, null)}
-          />
+          <>
+            <AgentInstructionsSection environment={environment} />
+            <SkillsSection
+              environment={environment}
+              onEdit={(slug) => openEditor(environment.environmentId, slug)}
+              onNew={() => openEditor(environment.environmentId, null)}
+            />
+          </>
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function AgentInstructionsSection({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const environmentId = environment.environmentId;
+  const instructions = useEnvironmentQuery(
+    serverEnvironment.agentInstructionsLive({ environmentId, input: {} }),
+  );
+  const canWrite = useAtomValue(
+    serverEnvironment.updateAgentInstructions.permissionAtom(environmentId),
+  );
+  const update = useAtomCommand(serverEnvironment.updateAgentInstructions, {
+    label: "agent instructions update",
+    reportFailure: false,
+  });
+
+  const save = async (input: AgentInstructionsUpdateInput) => {
+    const result = await update({ environmentId, input });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(gt`Could not save Agent Instructions`, String(squashAtomCommandFailure(result)));
+    }
+  };
+
+  return (
+    <SettingsSection
+      title={gt`Agent Instructions`}
+      footer={gt`KCode gives these instructions to every agent it starts, on every provider. They sync to your linked environments.`}
+    >
+      {instructions.error ? (
+        <Text className="p-4 text-base text-danger-foreground">{instructions.error}</Text>
+      ) : !instructions.data ? (
+        <Text className="p-4 text-base text-foreground-muted">
+          <T>Loading instructions…</T>
+        </Text>
+      ) : (
+        <AgentInstructionsEditor
+          key={`${instructions.data.content}:${instructions.data.replaceGlobal}`}
+          content={instructions.data.content}
+          replaceGlobal={instructions.data.replaceGlobal}
+          disabled={!canWrite}
+          onSave={(input) => void save(input)}
+        />
+      )}
+    </SettingsSection>
+  );
+}
+
+function AgentInstructionsEditor(props: {
+  readonly content: string;
+  readonly replaceGlobal: boolean;
+  readonly disabled: boolean;
+  readonly onSave: (input: AgentInstructionsUpdateInput) => void;
+}) {
+  const gt = useGT();
+  const [draft, setDraft] = useState(props.content);
+
+  const save = (next: AgentInstructionsUpdateInput) => {
+    if (next.content === props.content && next.replaceGlobal === props.replaceGlobal) return;
+    props.onSave(next);
+  };
+
+  return (
+    <>
+      <View className="px-4 py-3">
+        <AppTextInput
+          accessibilityLabel={gt`Agent Instructions`}
+          value={draft}
+          onChangeText={setDraft}
+          onEndEditing={() => save({ content: draft.trim(), replaceGlobal: props.replaceGlobal })}
+          editable={!props.disabled}
+          multiline
+          textAlignVertical="top"
+          maxLength={AGENT_INSTRUCTIONS_MAX_LENGTH}
+          placeholder={gt`For example: Answer in plain English. Run the tests before you finish.`}
+          className="min-h-40 rounded-xl px-3 py-2 font-sans text-base text-foreground"
+        />
+      </View>
+      <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+        <View className="min-w-0 flex-1 gap-1">
+          <Text textRole="body" className="text-foreground">
+            {gt`Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers`}
+          </Text>
+          <Text textRole="caption" className="text-foreground-muted">
+            {gt`On: agents ignore their own global file (such as ~/.claude/CLAUDE.md or ~/.codex/AGENTS.md) and use these instructions instead. Off: agents get both. Instruction files in your projects always apply.`}
+          </Text>
+        </View>
+        <ThemedSwitch
+          accessibilityLabel={gt`Replace global CLAUDE.md/AGENTS.md/GEMINI.md for all providers`}
+          value={props.replaceGlobal}
+          disabled={props.disabled}
+          onValueChange={(checked) => save({ content: draft.trim(), replaceGlobal: checked })}
+        />
+      </View>
+    </>
   );
 }
 

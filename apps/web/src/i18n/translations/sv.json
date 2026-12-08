@@ -16739,6 +16739,13 @@
   "b1137657751dd7f0": "Kopiera från…",
   "5bcce79726ce6ad8": "Inga anpassade alternativ. Inmatningsfältet använder leverantörens standardalternativ.",
   "b584f8e39d1179c7": "Anpassat alternativ",
+  "e6a9119b2f2b0920": "Det gick inte att spara agentinstruktionerna",
+  "30e3e209f4d68288": "Agentinstruktioner",
+  "02963b196b863b5b": "Det gick inte att läsa in agentinstruktionerna",
+  "f28428a360e4fbf2": "Läser in agentinstruktionerna",
+  "d27ee5cd38f8b229": "Läser instruktionerna som varje agent får…",
+  "cf70cabd98b44e63": "Till exempel: Svara på enkel svenska. Kör testerna innan du är klar.",
+  "d6002936c9bf687d": "Ersätt globala CLAUDE.md/AGENTS.md/GEMINI.md för alla leverantörer",
   "a350af6c18e924e4": "Sök globala färdigheter",
   "5c4405f63f1e27a5": "Det gick inte att läsa in globala färdigheter",
   "11d0745834edc2c5": "Läser in globala färdigheter…",
@@ -16765,8 +16772,32 @@
   "1667c4ad1f90ee58": "Det gick inte att skapa den globala färdigheten",
   "af5e8af59e2dc399": "Det gick inte att spara den globala färdigheten",
   "915e96a9d2836494": "Steg som agenten följer, i markdown.",
-  "72dcc863aa0d4bd8": "Globala färdigheter är sparade procedurer som vilken tråd som helst kan köra, på varje länkad maskin. Agenter använder dem via KCode-verktyg.",
+  "d01c1bb1077ac1e6": "KCode ger dessa instruktioner till varje agent den startar, hos alla leverantörer. De synkas till dina länkade miljöer.",
   "6f7ebc0f896e85d8": "Ingen miljö tillgänglig",
+  "3660d1c8d05875fe": "Anslut en miljö för att hantera agentinstruktioner.",
+  "aa9e38c03777c9d9": [
+    "Ersätt globala ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för alla leverantörer"
+  ],
+  "800c448fb2d0103d": [
+    "På: agenterna ignorerar sin egen globala fil (till exempel ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " eller",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") och använder de här instruktionerna i stället. Av: agenterna får båda. Instruktionsfiler i dina projekt gäller alltid."
+  ],
+  "72dcc863aa0d4bd8": "Globala färdigheter är sparade procedurer som vilken tråd som helst kan köra, på varje länkad maskin. Agenter använder dem via KCode-verktyg.",
   "1d354e14f3472df3": "Anslut en miljö för att hantera globala färdigheter.",
   "188008e0210539e9": "Ny färdighet",
   "56b8f8208a16fe77": "Inga globala färdigheter än.",
@@ -21366,7 +21397,10 @@
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
-  "90808f4722d4035a": "globala färdigheter färdigheter procedurer kör via slug",
+  "d6ff1ee5d37ce99a": "globala färdigheter agentinstruktioner procedurer körs via slug",
+  "f71eea6426060e2f": "instruktioner varje agent leverantör startar systemprompt global ersätt",
+  "f626fabf58547f0b": "Ersätt globala instruktionsfiler",
+  "ddaabb03b5e6a651": "ersätt global instruktionsfil ignorera egen global fil alla leverantörer agenter",
   "e6d6d20167d20d90": "Globala färdigheter",
   "d5644506d1cafab7": "färdigheter globala färdigheter procedur kör agent slug aktivera inaktivera skapa redigera ta bort",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",

@@ -1289,8 +1289,26 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "customization",
     title: msg("Customization"),
     to: "/settings/customization",
-    targetId: "customization-skills",
-    searchTerms: [msg("global skills skills procedures run by slug")],
+    targetId: "customization-agent-instructions",
+    searchTerms: [msg("global skills agent instructions procedures run by slug")],
+  },
+  {
+    id: "customization-agent-instructions",
+    title: msg("Agent Instructions"),
+    to: "/settings/customization",
+    searchTerms: [
+      msg("instructions every agent provider starts system prompt global replace"),
+      "CLAUDE.md AGENTS.md GEMINI.md",
+    ],
+  },
+  {
+    id: "customization-agent-instructions-replace-global",
+    title: msg("Replace global instruction files"),
+    to: "/settings/customization",
+    searchTerms: [
+      msg("replace global instruction file ignore own global file all providers agents"),
+      "CLAUDE.md AGENTS.md GEMINI.md .claude .codex",
+    ],
   },
   {
     id: "customization-skills",

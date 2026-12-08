@@ -18214,6 +18214,13 @@
   "b1137657751dd7f0": "Skopiuj z…",
   "5bcce79726ce6ad8": "Brak niestandardowych opcji. Composer używa domyślnych opcji dostawcy.",
   "b584f8e39d1179c7": "Opcja niestandardowa",
+  "e6a9119b2f2b0920": "Nie udało się zapisać instrukcji dla agentów",
+  "30e3e209f4d68288": "Instrukcje dla agentów",
+  "02963b196b863b5b": "Nie udało się wczytać instrukcji dla agentów",
+  "f28428a360e4fbf2": "Wczytywanie instrukcji dla agentów",
+  "d27ee5cd38f8b229": "Odczytywanie instrukcji, które otrzymuje każdy agent…",
+  "cf70cabd98b44e63": "Na przykład: Odpowiadaj prostym językiem. Uruchom testy, zanim skończysz.",
+  "d6002936c9bf687d": "Zastąp globalne CLAUDE.md/AGENTS.md/GEMINI.md dla wszystkich dostawców",
   "a350af6c18e924e4": "Szukaj globalnych umiejętności",
   "5c4405f63f1e27a5": "Nie udało się wczytać globalnych umiejętności",
   "11d0745834edc2c5": "Wczytywanie globalnych umiejętności…",
@@ -18242,8 +18249,32 @@
   "1667c4ad1f90ee58": "Nie udało się utworzyć globalnej umiejętności",
   "af5e8af59e2dc399": "Nie udało się zapisać globalnej umiejętności",
   "915e96a9d2836494": "Kroki, których trzyma się agent, w markdownie.",
-  "72dcc863aa0d4bd8": "Globalne umiejętności to zapisane procedury, które każdy wątek może uruchomić na każdej połączonej maszynie. Agenci korzystają z nich przez narzędzia KCode.",
+  "d01c1bb1077ac1e6": "KCode przekazuje te instrukcje każdemu uruchamianemu agentowi, u każdego dostawcy. Są synchronizowane z połączonymi środowiskami.",
   "6f7ebc0f896e85d8": "Brak dostępnego środowiska",
+  "3660d1c8d05875fe": "Połącz środowisko, aby zarządzać instrukcjami dla agentów.",
+  "aa9e38c03777c9d9": [
+    "Zastąp globalne ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dla wszystkich dostawców"
+  ],
+  "800c448fb2d0103d": [
+    "Włączone: agenci ignorują własny globalny plik (np. ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " lub",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ") i zamiast tego używają tych instrukcji. Wyłączone: agenci otrzymują oba. Pliki instrukcji w twoich projektach zawsze obowiązują."
+  ],
+  "72dcc863aa0d4bd8": "Globalne umiejętności to zapisane procedury, które każdy wątek może uruchomić na każdej połączonej maszynie. Agenci korzystają z nich przez narzędzia KCode.",
   "1d354e14f3472df3": "Połącz środowisko, aby zarządzać globalnymi umiejętnościami.",
   "188008e0210539e9": "Nowa umiejętność",
   "56b8f8208a16fe77": "Nie ma jeszcze globalnych umiejętności.",
@@ -22989,7 +23020,10 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
-  "90808f4722d4035a": "globalne umiejętności umiejętności procedury uruchom po slug",
+  "d6ff1ee5d37ce99a": "globalne umiejętności instrukcje dla agentów procedury uruchamiane po slug",
+  "f71eea6426060e2f": "instrukcje każdy agent dostawca uruchamia prompt systemowy globalne zastąp",
+  "f626fabf58547f0b": "Zastąp globalne pliki instrukcji",
+  "ddaabb03b5e6a651": "zastąp globalny plik instrukcji ignoruj własny globalny plik wszyscy dostawcy agenci",
   "e6d6d20167d20d90": "Globalne umiejętności",
   "d5644506d1cafab7": "umiejętności globalne umiejętności procedura uruchom agent slug włącz wyłącz utwórz edytuj usuń",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
