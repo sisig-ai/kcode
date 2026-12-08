@@ -203,6 +203,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
   /** Accepts `kcode_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
+  /** Leases a Suite to one linked machine; the others read it and cannot write it. */
+  controlPlane: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */
   mcpApprovalCodes: Schema.optionalKey(Schema.Boolean),
   peerLinkPairingCodes: Schema.optionalKey(Schema.Boolean),

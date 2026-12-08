@@ -71,6 +71,7 @@ import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -480,6 +481,8 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   // One instance for the WebSocket handlers, the MCP tools and the peer sync: one change signal.
   GlobalSkillService.layer,
+  // One instance app-wide: lease writes publish one change signal and share the per-scope gates.
+  ControlPlane.layer,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
