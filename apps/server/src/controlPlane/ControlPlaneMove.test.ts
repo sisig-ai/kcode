@@ -20,10 +20,12 @@ import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapt
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -40,6 +42,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import {
   descriptorOf,
   layerLinkingEnvironment,
@@ -83,7 +86,34 @@ const layerTestHost = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 interface MachineOptions {
   /** Makes this machine's import fail, as a payload it cannot store would. */
   readonly failImport?: boolean;
+  /** How long a seal waits inside the source, so a test need not wait the real seven seconds. */
+  readonly sealWaitMs?: number;
+  /** Answers the move steps here, for a peer whose answer this test writes itself. */
+  readonly peers?: Layer.Layer<PeerMcpClient.PeerMcpClient>;
+  /** Runs on every seal this machine serves, so a test can count a target's re-asks. */
+  readonly onSeal?: Effect.Effect<void>;
 }
+
+/** A peer whose move answers the test decides, for the shapes a real machine cannot reach. */
+const layerPeersReplying = (
+  reply: (input: {
+    readonly environmentId: string;
+    readonly arguments: Record<string, unknown>;
+  }) => unknown,
+) =>
+  Layer.succeed(PeerMcpClient.PeerMcpClient, {
+    call: <S extends Schema.Decoder<unknown>>(input: {
+      readonly environmentId: string;
+      readonly arguments: Record<string, unknown>;
+    }) =>
+      Effect.sync(
+        () =>
+          reply({
+            environmentId: input.environmentId,
+            arguments: input.arguments,
+          }) as unknown as S["Type"],
+      ),
+  });
 
 /** A snapshot store whose import always fails, as one that cannot store the payload would. */
 const layerFailingImport = <E, R>(base: Layer.Layer<SuiteSnapshot.SuiteSnapshot, E, R>) =>
@@ -193,11 +223,46 @@ const layerMachine = (
     Layer.provide(identity),
     Layer.provide(controlPlane),
   );
-  const source = ControlPlaneSource.layer.pipe(
+  const sourceBase = ControlPlaneSource.layer.pipe(
     Layer.provide(Layer.mergeAll(chat, snapshots, suites, controlPlane, identity)),
   );
+  const onSeal = options.onSeal;
+  const source =
+    onSeal === undefined
+      ? sourceBase
+      : Layer.effect(
+          ControlPlaneSource.ControlPlaneSource,
+          Effect.gen(function* () {
+            const real = yield* ControlPlaneSource.ControlPlaneSource;
+            return ControlPlaneSource.ControlPlaneSource.of({
+              ...real,
+              seal: (input) => onSeal.pipe(Effect.andThen(real.seal(input))),
+            });
+          }),
+        ).pipe(Layer.provide(sourceBase));
   const move = ControlPlaneMove.layer.pipe(
-    Layer.provide(Layer.mergeAll(chat, snapshots, source, suites, controlPlane, identity)),
+    Layer.provide(
+      options.peers === undefined
+        ? Layer.mergeAll(
+            chat,
+            snapshots,
+            source,
+            suites,
+            controlPlane,
+            identity,
+            Layer.succeed(ControlPlaneMove.SealWaitMs, options.sealWaitMs ?? 7_000),
+          )
+        : Layer.mergeAll(
+            chat,
+            snapshots,
+            source,
+            suites,
+            controlPlane,
+            identity,
+            Layer.succeed(ControlPlaneMove.SealWaitMs, options.sealWaitMs ?? 7_000),
+            options.peers,
+          ),
+    ),
   );
   // `linking` is built once here, so the links a move is driven over are the ones this machine
   // lists. Everything below shares one database, so a lease write and a projection read agree.
@@ -755,4 +820,249 @@ it.live(
         assert.strictEqual(yield* handoffOf(b), null);
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a running turn holds a move for as long as it takes, and the move finishes after it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seals = yield* Ref.make(0);
+      const askedThreeTimes = yield* Deferred.make<void>();
+      // The seal waits far less than the peer call's bound here, so the loop is what keeps the move.
+      const a = yield* makeMachine(alpha, {
+        onSeal: Ref.modify(seals, (count) => [count + 1, count + 1] as const).pipe(
+          Effect.flatMap((count) =>
+            count === 3
+              ? Deferred.succeed(askedThreeTimes, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+        ),
+      });
+      const b = yield* makeMachine(beta, { sealWaitMs: 300 });
+      yield* seedSuite(a);
+      yield* messageOn(a, "message:hold-the-move");
+      yield* linkTo(a.links, b.served, "full-access");
+      yield* linkTo(b.links, a.served, "full-access");
+
+      yield* b.move.transplantHere({ scopeId: scope, sourceEnvironmentId: alpha.environmentId });
+      const waiting = yield* awaitTransfer(b, (status) => status === "waiting_for_turn");
+      assert.strictEqual(waiting.error, null);
+      // The chat still holds the seal, so the driver asks again instead of failing on one call.
+      yield* Deferred.await(askedThreeTimes);
+      const stillWaiting = (yield* b.move.snapshot).scopes.find(
+        (candidate) => candidate.scopeId === scope,
+      )?.incomingTransfer;
+      assert.strictEqual(stillWaiting?.status, "waiting_for_turn");
+      assert.strictEqual((yield* requiredLease(a))?.state, "draining");
+
+      const run = (yield* a.orchestrator.getThreadProjection(chatThread)).runs.at(-1);
+      if (run === undefined) return yield* Effect.die("the held turn did not start");
+      yield* a.orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("command:hold-the-move-stop"),
+        threadId: chatThread,
+        runId: run.id,
+        reason: "Stopped so the move can finish.",
+        holdQueue: true,
+      });
+
+      const done = yield* awaitTransfer(b, finished);
+      assert.strictEqual(done.status, "done", done.error ?? "the move stopped");
+      const moved = yield* requiredLease(b);
+      assert.strictEqual(moved?.state, "active");
+      assert.strictEqual(moved?.epoch, 2);
+      assert.strictEqual((yield* requiredLease(a))?.state, "standby");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a force unlock yields to a peer that still owns the Suite at the new epoch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* makeMachine(alpha);
+      yield* seedSuite(a);
+      // The peer's describe is one move behind and its announce answers that it stands at epoch 1.
+      const b = yield* makeMachine(beta, {
+        peers: layerPeersReplying(({ arguments: args }) =>
+          args.action === "describe"
+            ? {
+                describe: {
+                  environmentId: alpha.environmentId,
+                  serverVersion: "1.0.0",
+                  scopes: [],
+                  fullAccessLinkTo: [beta.environmentId],
+                },
+              }
+            : {
+                steppedDown: false,
+                lease: {
+                  scopeId: scope,
+                  epoch: 1,
+                  ownerEnvironmentId: alpha.environmentId,
+                  state: "active",
+                  transferId: null,
+                  transferPeerEnvironmentId: null,
+                  updatedAt: "2026-01-02T00:00:00.000Z",
+                },
+              },
+        ),
+      });
+      yield* linkTo(b.links, a.served, "full-access");
+
+      // The tie goes to the machine that still holds the Suite: this one steps down to it.
+      const lease = yield* b.move.forceUnlock({ scopeId: scope });
+      assert.strictEqual(lease.state, "standby");
+      assert.strictEqual(lease.ownerEnvironmentId, alpha.environmentId);
+      assert.strictEqual((yield* requiredLease(b))?.ownerEnvironmentId, alpha.environmentId);
+      assert.isFalse(yield* b.controlPlane.isOwnedHere(scope));
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move that already committed cannot be kept where it was", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* makeMachine(alpha);
+      const b = yield* makeMachine(beta);
+      yield* seedSuite(a);
+      yield* linkTo(a.links, b.served, "full-access");
+      yield* linkTo(b.links, a.served, "full-access");
+      yield* b.controlPlane.installStandby({
+        scopeId: scope,
+        epoch: 1,
+        ownerEnvironmentId: alpha.environmentId,
+      });
+      yield* b.sql`
+        INSERT INTO control_plane_transfers (
+          transfer_id, scope_id, source_environment_id, expected_epoch, status, error,
+          created_at, updated_at
+        ) VALUES (
+          'transfer-committed', ${scope}, ${alpha.environmentId}, 1, 'committing', NULL,
+          '2026-01-05T00:00:00.000Z', '2026-01-05T00:00:00.000Z'
+        )
+      `;
+
+      const refused = yield* Effect.flip(
+        b.move.resolveWait({ scopeId: scope, action: "keep_here" }),
+      );
+      assert.strictEqual(refused.reason, "move_in_progress");
+      const [transfer] = yield* b.sql<{ readonly status: string }>`
+        SELECT status FROM control_plane_transfers WHERE transfer_id = 'transfer-committed'
+      `;
+      assert.strictEqual(transfer?.status, "committing");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("keeping the Suite here finishes a move whose commit already landed there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* makeMachine(alpha);
+      const b = yield* makeMachine(beta);
+      yield* seedSuite(a);
+      yield* linkTo(a.links, b.served, "full-access");
+      yield* linkTo(b.links, a.served, "full-access");
+      // The source committed the move, and the copy here never heard back from its driver.
+      yield* a.source.prepare({
+        action: "prepare",
+        callerEnvironmentId: beta.environmentId,
+        scopeId: scope,
+        transferId: "transfer-landed",
+        expectEpoch: 1,
+      });
+      yield* a.source.seal({
+        action: "seal",
+        callerEnvironmentId: beta.environmentId,
+        scopeId: scope,
+        transferId: "transfer-landed",
+        waitMs: 0,
+      });
+      const committed = yield* a.source.commit({
+        action: "commit",
+        callerEnvironmentId: beta.environmentId,
+        scopeId: scope,
+        transferId: "transfer-landed",
+        newEpoch: 2,
+      });
+      assert.strictEqual(committed.error, undefined);
+      yield* b.controlPlane.installStandby({
+        scopeId: scope,
+        epoch: 1,
+        ownerEnvironmentId: alpha.environmentId,
+      });
+      yield* b.sql`
+        INSERT INTO control_plane_transfers (
+          transfer_id, scope_id, source_environment_id, expected_epoch, status, error,
+          created_at, updated_at
+        ) VALUES (
+          'transfer-landed', ${scope}, ${alpha.environmentId}, 1, 'importing', NULL,
+          '2026-01-05T00:00:00.000Z', '2026-01-05T00:00:00.000Z'
+        )
+      `;
+
+      yield* b.move.resolveWait({ scopeId: scope, action: "keep_here" });
+      const moved = yield* requiredLease(b);
+      assert.strictEqual(moved?.state, "active");
+      assert.strictEqual(moved?.epoch, 2);
+      assert.strictEqual(moved?.ownerEnvironmentId, beta.environmentId);
+      const [transfer] = yield* b.sql<{ readonly status: string }>`
+        SELECT status FROM control_plane_transfers WHERE transfer_id = 'transfer-landed'
+      `;
+      assert.strictEqual(transfer?.status, "done");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a transplant refused at the standby install writes no transfer row", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* makeMachine(alpha);
+      const b = yield* makeMachine(beta);
+      yield* seedSuite(a);
+      yield* linkTo(a.links, b.served, "full-access");
+      yield* linkTo(b.links, a.served, "full-access");
+      // A newer claim here is not replaced by the source's older one.
+      yield* b.controlPlane.installStandby({
+        scopeId: scope,
+        epoch: 5,
+        ownerEnvironmentId: beta.environmentId,
+      });
+
+      const refused = yield* Effect.flip(
+        b.move.transplantHere({ scopeId: scope, sourceEnvironmentId: alpha.environmentId }),
+      );
+      assert.strictEqual(refused.reason, "stale_epoch");
+      const rows = yield* b.sql<{ readonly transferId: string }>`
+        SELECT transfer_id AS "transferId" FROM control_plane_transfers WHERE scope_id = ${scope}
+      `;
+      assert.deepStrictEqual(rows, []);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("preflight refuses a Suite this machine is already moving out", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* makeMachine(alpha);
+      const b = yield* makeMachine(beta);
+      yield* seedSuite(a);
+      yield* linkTo(a.links, b.served, "full-access");
+      yield* linkTo(b.links, a.served, "full-access");
+      // A move out of this machine is in flight, so another one must not start here.
+      yield* b.controlPlane.beginDrain({
+        scopeId: scope,
+        transferId: "transfer-out",
+        peerEnvironmentId: alpha.environmentId,
+        expectEpoch: 1,
+      });
+
+      const report = yield* b.move.preflight({
+        scopeId: scope,
+        sourceEnvironmentId: alpha.environmentId,
+      });
+      assert.deepStrictEqual(
+        report.blockers.map((blocker) => blocker.code),
+        ["move_in_progress"],
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );

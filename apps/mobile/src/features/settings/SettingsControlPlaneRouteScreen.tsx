@@ -95,7 +95,7 @@ function ControlPlaneEnvironmentSection(props: { readonly environment: SettingsT
   const m = useMessages();
   const environmentId = props.environment.environmentId;
   const snapshot = useControlPlaneSnapshot(environmentId);
-  const machineLabel = useMachineLabel();
+  const machineLabel = useMachineLabel(environmentId);
   const describePeers = useAtomCommand(controlPlaneCommands.describePeers, {
     reportFailure: false,
   });

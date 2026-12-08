@@ -228,6 +228,7 @@ const make = Effect.gen(function* () {
   const describe: ControlPlaneSource["Service"]["describe"] = Effect.fn(
     "ControlPlaneSource.describe",
   )(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
     const rows = yield* sql<{
       readonly suiteId: string;
       readonly title: string;
@@ -241,14 +242,15 @@ const make = Effect.gen(function* () {
     const scopes: Array<ControlPlanePeerScope> = [];
     for (const row of rows) {
       const scopeId = suiteScopeId(row.suiteId);
-      yield* controlPlane.ensureLease(scopeId);
+      // A read never adopts a lease: a Suite with no row yet is this machine's, active at epoch 1.
+      const lease = yield* controlPlane.get(scopeId);
       scopes.push({
         scopeId,
         suiteId: row.suiteId,
         title: row.title,
         color: row.color,
         icon: row.icon,
-        lease: yield* leaseOf(scopeId),
+        lease: Option.getOrElse(lease, () => ControlPlane.adoptedLease(scopeId, here, now)),
       });
     }
     const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
@@ -265,6 +267,30 @@ const make = Effect.gen(function* () {
       },
     };
   }, inResult);
+
+  /**
+   * A move belongs to the peer that prepared it, and only that peer may drive its steps on. The
+   * caller's id comes from the request body, because a peer's MCP session carries none yet; phase 2
+   * puts the authenticated peer there and this becomes a real identity check.
+   */
+  const notThisMovesPeer = Effect.fnUntraced(function* (
+    scopeId: ControlPlaneScopeId,
+    transferId: string,
+    callerEnvironmentId: EnvironmentId,
+  ): Effect.fn.Return<ControlPlaneMoveToolResult | undefined, ControlPlaneError> {
+    const lease = yield* leaseOf(scopeId);
+    // Each step reports its own mismatch for a transfer that already ended.
+    if (lease.transferId !== transferId) return undefined;
+    const peer = lease.transferPeerEnvironmentId;
+    if (peer === null || peer === callerEnvironmentId) return undefined;
+    return failure(
+      new ControlPlaneError({
+        reason: "unknown_transfer",
+        message: `"${scopeId}" is moving for ${peer}, not ${callerEnvironmentId}.`,
+        scopeId,
+      }),
+    );
+  });
 
   const prepare: ControlPlaneSource["Service"]["prepare"] = Effect.fn("ControlPlaneSource.prepare")(
     function* (input) {
@@ -365,6 +391,12 @@ const make = Effect.gen(function* () {
     function* (input) {
       const stale = yield* fenced(input.scopeId);
       if (stale !== undefined) return stale;
+      const wrongPeer = yield* notThisMovesPeer(
+        input.scopeId,
+        input.transferId,
+        input.callerEnvironmentId,
+      );
+      if (wrongPeer !== undefined) return wrongPeer;
       const threadId = yield* chatOf(input.scopeId);
       const label = yield* linkLabel(input.callerEnvironmentId);
       const touched = yield* Effect.result(
@@ -406,6 +438,12 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const stale = yield* fenced(input.scopeId);
     if (stale !== undefined) return stale;
+    const wrongPeer = yield* notThisMovesPeer(
+      input.scopeId,
+      input.transferId,
+      input.callerEnvironmentId,
+    );
+    if (wrongPeer !== undefined) return wrongPeer;
     const lease = yield* leaseOf(input.scopeId);
     if (lease.transferId !== input.transferId) {
       return failure(
@@ -468,6 +506,12 @@ const make = Effect.gen(function* () {
         ownerEnvironmentId: input.callerEnvironmentId,
       });
       if (stale !== undefined) return stale;
+      const wrongPeer = yield* notThisMovesPeer(
+        input.scopeId,
+        input.transferId,
+        input.callerEnvironmentId,
+      );
+      if (wrongPeer !== undefined) return wrongPeer;
       yield* controlPlane.commitOut({
         scopeId: input.scopeId,
         transferId: input.transferId,
@@ -523,6 +567,12 @@ const make = Effect.gen(function* () {
     function* (input) {
       const stale = yield* fenced(input.scopeId);
       if (stale !== undefined) return stale;
+      const wrongPeer = yield* notThisMovesPeer(
+        input.scopeId,
+        input.transferId,
+        input.callerEnvironmentId,
+      );
+      if (wrongPeer !== undefined) return wrongPeer;
       const aborted = yield* Effect.result(controlPlane.abort(input.scopeId, input.transferId));
       yield* releaseDeparting(input.scopeId, input.transferId);
       yield* publishSuites;
@@ -543,6 +593,12 @@ const make = Effect.gen(function* () {
     function* (input) {
       const stale = yield* fenced(input.scopeId);
       if (stale !== undefined) return stale;
+      const wrongPeer = yield* notThisMovesPeer(
+        input.scopeId,
+        input.transferId,
+        input.callerEnvironmentId,
+      );
+      if (wrongPeer !== undefined) return wrongPeer;
       const lease = yield* leaseOf(input.scopeId);
       if (lease.transferId !== input.transferId) {
         return failure(

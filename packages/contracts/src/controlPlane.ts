@@ -4,6 +4,7 @@
  * a linked machine inspect that state through.
  */
 import { EnvironmentId, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /** `suite:<suiteId>`, and later `maestro`. */
@@ -100,9 +101,21 @@ export const ControlPlaneScope = Schema.Struct({
 });
 export type ControlPlaneScope = typeof ControlPlaneScope.Type;
 
+/**
+ * A machine this server is linked to, by name. A client that sees a Suite owned elsewhere can name
+ * the owner from this without a peer listing, which asks every peer over the network.
+ */
+export const ControlPlaneMachine = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+});
+export type ControlPlaneMachine = typeof ControlPlaneMachine.Type;
+
 export const ControlPlaneSnapshot = Schema.Struct({
   environmentId: EnvironmentId,
   scopes: Schema.Array(ControlPlaneScope),
+  /** The linked machines' names, as this server stores them. */
+  machines: Schema.Array(ControlPlaneMachine).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ControlPlaneSnapshot = typeof ControlPlaneSnapshot.Type;
 

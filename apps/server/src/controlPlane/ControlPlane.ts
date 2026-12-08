@@ -84,13 +84,21 @@ export class ControlPlane extends Context.Service<
       readonly epoch: number;
       readonly previousOwnerEnvironmentId: EnvironmentId;
     }) => Effect.Effect<ControlPlaneLease, ControlPlaneError>;
-    /** The human-only escape hatch: take the scope back at an epoch above every claim. */
-    readonly breakGlass: (scopeId: ControlPlaneScopeId) => Effect.Effect<ControlPlaneLease>;
+    /**
+     * The human-only escape hatch: take the scope back at an epoch above every claim. `floorEpoch`
+     * is the highest claim this machine heard from a peer, which only the caller can ask for.
+     */
+    readonly breakGlass: (
+      scopeId: ControlPlaneScopeId,
+      floorEpoch?: number,
+    ) => Effect.Effect<ControlPlaneLease>;
     readonly observe: (input: {
       readonly scopeId: ControlPlaneScopeId;
       readonly epoch: number;
       readonly ownerEnvironmentId: EnvironmentId;
       readonly state: ControlPlaneLeaseState;
+      /** True when the peer's claim already stands, so an equal epoch goes to it, not to us. */
+      readonly force?: boolean;
     }) => Effect.Effect<{ readonly steppedDown: boolean }>;
     readonly readCursor: (
       memberEnvironmentId: EnvironmentId,
@@ -152,6 +160,24 @@ const toEpoch = (row: EpochRow): ControlPlaneEpoch => ({
 });
 
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+/**
+ * A Suite this machine holds no lease row for reads as adopted here: `adoptLocalSuites` writes the
+ * row at boot and Suite create writes it with the Suite, so a read never has to write one.
+ */
+export const adoptedLease = (
+  scopeId: ControlPlaneScopeId,
+  ownerEnvironmentId: EnvironmentId,
+  at: string,
+): ControlPlaneLease => ({
+  scopeId,
+  epoch: 1,
+  ownerEnvironmentId,
+  state: "active",
+  transferId: null,
+  transferPeerEnvironmentId: null,
+  updatedAt: at,
+});
 
 /**
  * A local store failure is not a lease conflict, so it must not arrive as one of the protocol
@@ -565,6 +591,16 @@ const make = Effect.gen(function* () {
       sql.withTransaction(
         Effect.gen(function* () {
           const local = (yield* readLeaseRows(input.scopeId))[0];
+          // A move this machine accepted or started owns its lease until it ends, so a standby
+          // install must not wipe the transfer out from under it.
+          if (local !== undefined && local.transferId !== null) {
+            return yield* new ControlPlaneError({
+              reason: "move_in_progress",
+              message: `"${input.scopeId}" has transfer ${local.transferId} in flight on this machine.`,
+              scopeId: input.scopeId,
+              ownerEnvironmentId: local.ownerEnvironmentId as EnvironmentId,
+            });
+          }
           // Whatever state the local copy is in, a newer claim must not be replaced by an older one.
           if (local !== undefined && compareLeases(local, input) > 0) {
             return yield* new ControlPlaneError({
@@ -636,16 +672,18 @@ const make = Effect.gen(function* () {
   );
 
   const breakGlass: ControlPlane["Service"]["breakGlass"] = Effect.fn("ControlPlane.breakGlass")(
-    function* (scopeId) {
+    function* (scopeId, floorEpoch = 0) {
       const now = yield* nowIso;
       const lease = yield* store(
         sql.withTransaction(
           Effect.gen(function* () {
-            // Above both the lease and every recorded claim, so no in-flight move can win after it.
+            // Above the lease, every recorded claim, and any claim a peer just told us about, so no
+            // in-flight move can win after it and no reachable owner ties with it.
             const [next] = yield* sql<{ readonly newEpoch: number }>`
               SELECT MAX(
                 COALESCE((SELECT epoch FROM control_plane_leases WHERE scope_id = ${scopeId}), 0),
-                COALESCE((SELECT MAX(epoch) FROM control_plane_epochs WHERE scope_id = ${scopeId}), 0)
+                COALESCE((SELECT MAX(epoch) FROM control_plane_epochs WHERE scope_id = ${scopeId}), 0),
+                ${floorEpoch}
               ) + 1 AS "newEpoch"
             `;
             const newEpoch = next?.newEpoch ?? 1;
@@ -676,7 +714,12 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             const local = (yield* readLeaseRows(input.scopeId))[0];
-            if (local !== undefined && compareLeases(input, local) <= 0) return false;
+            // An equal epoch is a tie: the machine already claiming it wins unless the caller says
+            // the peer's claim stands, and an older claim never replaces a newer one either way.
+            const tieGoesToPeer = input.force === true && local?.epoch === input.epoch;
+            if (!tieGoesToPeer && local !== undefined && compareLeases(input, local) <= 0) {
+              return false;
+            }
             yield* upsertLease({
               scopeId: input.scopeId,
               epoch: input.epoch,

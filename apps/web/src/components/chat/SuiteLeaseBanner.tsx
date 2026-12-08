@@ -45,9 +45,9 @@ export function useSuiteLeaseBannerItem(
   const m = useMessages();
   const navigate = useNavigate();
   const suites = useSuites();
-  const machineLabel = useMachineLabel();
-  const connected = useConnectedEnvironmentIds();
   const environmentId = shell?.environmentId ?? ("" as LeaseShell["environmentId"]);
+  const machineLabel = useMachineLabel(environmentId);
+  const connected = useConnectedEnvironmentIds();
   const suite =
     shell === null || shell === undefined
       ? null

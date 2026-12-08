@@ -107,7 +107,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
         candidate.coordinatorThreadId === thread.id,
     ) ?? null;
   const suiteLease = useSuiteLease(thread.environmentId, suite?.id ?? "");
-  const machineLabel = useMachineLabel();
+  const machineLabel = useMachineLabel(thread.environmentId);
   const canTransplant = useAtomValue(
     controlPlaneCommands.transplantHere.permissionAtom(thread.environmentId),
   );

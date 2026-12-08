@@ -23,26 +23,33 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { m, type MessageResolver } from "../../i18n/messages";
-import { controlPlaneCommands } from "../../state/controlPlane";
+import { controlPlaneCommands, useControlPlaneSnapshot } from "../../state/controlPlane";
 import { useEnvironments } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export type MachineLabel = (environmentId: EnvironmentId, peerLabel?: string | null) => string;
 
 /**
- * The machine's name as the user knows it: the peer's own label when a listing supplied one,
- * else the saved environment label, else its id.
+ * The machine's name as the user knows it: the peer's own label when a listing supplied one, else
+ * the name the viewed server holds for its linked machines, else the saved environment label, else
+ * its id. The owner of a Suite is usually linked server-to-server, so this app never saved it.
  */
-export function useMachineLabel(): MachineLabel {
+export function useMachineLabel(viewedEnvironmentId: EnvironmentId): MachineLabel {
   const { environments } = useEnvironments();
-  const labels = new Map<string, string>();
+  const machines = useControlPlaneSnapshot(viewedEnvironmentId).machines;
+  const saved = new Map<string, string>();
   for (const environment of environments) {
-    if (environment.label.length > 0) labels.set(environment.environmentId, environment.label);
+    if (environment.label.length > 0) saved.set(environment.environmentId, environment.label);
+  }
+  const linked = new Map<string, string>();
+  for (const machine of machines) {
+    const label = machine.label.trim();
+    if (label.length > 0) linked.set(machine.environmentId, label);
   }
   return (environmentId, peerLabel) => {
     const named = peerLabel?.trim();
     if (named !== undefined && named.length > 0) return named;
-    return labels.get(environmentId) ?? environmentId;
+    return linked.get(environmentId) ?? saved.get(environmentId) ?? environmentId;
   };
 }
 

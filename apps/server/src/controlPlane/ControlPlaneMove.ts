@@ -58,13 +58,28 @@ import { SuiteSnapshotPayload } from "./SuiteSnapshot.ts";
 import * as SuiteSnapshot from "./SuiteSnapshot.ts";
 
 /** How long one call to a linked machine may take before the move treats it as unreachable. */
-const PEER_TIMEOUT = Duration.seconds(10);
+export const PeerTimeout = Context.Reference<Duration.Duration>(
+  "kcode/controlPlane/ControlPlaneMove/PeerTimeout",
+  { defaultValue: () => Duration.seconds(10) },
+);
 
-/** How long one `seal` step waits inside the source for the Suite's chat to go quiet. */
-const SEAL_WAIT_MS = 20_000;
+/**
+ * How long one `seal` step waits inside the source for the Suite's chat to go quiet. It stays below
+ * `PeerTimeout` so a running turn makes the driver ask again instead of losing the move to a timeout.
+ */
+export const SealWaitMs = Context.Reference<number>(
+  "kcode/controlPlane/ControlPlaneMove/SealWait",
+  {
+    defaultValue: () => 7_000,
+  },
+);
 
 const COMMIT_ATTEMPTS = 3;
 const COMMIT_RETRY_DELAY = Duration.seconds(2);
+
+/** How long the driver waits before asking the source again about a commit it did not answer. */
+const COMMIT_BACKOFF_START = Duration.seconds(5);
+const COMMIT_BACKOFF_MAX = Duration.seconds(60);
 
 /** A finished transfer older than this is history, not a move a client should still see. */
 const RECENT_TRANSFER = Duration.minutes(10);
@@ -229,6 +244,8 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const here = yield* environment.getEnvironmentId;
+  const peerTimeout = yield* PeerTimeout;
+  const sealWaitMs = yield* SealWaitMs;
   // Subscribers re-read the snapshot, so only the newest dirty signal matters.
   const transferChanges = yield* PubSub.sliding<void>(1);
   // Drivers outlive the client that asked, so they belong to the layer's scope, not a request's.
@@ -285,9 +302,8 @@ const make = Effect.gen(function* () {
   });
 
   const snapshot = Effect.gen(function* () {
-    const recentSince = DateTime.formatIso(
-      DateTime.subtractDuration(yield* DateTime.now, RECENT_TRANSFER),
-    );
+    const now = yield* DateTime.now;
+    const recentSince = DateTime.formatIso(DateTime.subtractDuration(now, RECENT_TRANSFER));
     const rows = yield* store(sql<SuiteRow>`
       SELECT suite_id AS "suiteId", title, color, icon
       FROM suites
@@ -299,13 +315,16 @@ const make = Effect.gen(function* () {
       scopeId: ControlPlaneScopeId,
       suite: SuiteRow | undefined,
     ) {
-      // A local Suite always has a lease: one it has not adopted yet is this machine's, active.
-      if (suite !== undefined) yield* controlPlane.ensureLease(scopeId);
+      // Reading never adopts: a Suite without a lease row is this machine's, active at epoch 1, and
+      // `adoptLocalSuites` or Suite create is what writes the row.
       const transfer = (yield* recentTransfer(scopeId, recentSince))[0];
       // A scope with no Suite row is only the move in flight; once that ends, so does the entry.
       if (suite === undefined && transfer === undefined) return;
-      const lease = yield* controlPlane.get(scopeId);
-      if (Option.isNone(lease)) return;
+      const stored = yield* controlPlane.get(scopeId);
+      if (Option.isNone(stored) && suite === undefined) return;
+      const lease = Option.getOrElse(stored, () =>
+        ControlPlane.adoptedLease(scopeId, here, DateTime.formatIso(now)),
+      );
       listed.add(scopeId);
       scopes.push({
         scopeId,
@@ -313,7 +332,7 @@ const make = Effect.gen(function* () {
         // A Suite on its way here has no row yet, so its name arrives with it.
         title: suite?.title ?? "",
         ...(suite === undefined ? {} : { color: suite.color, icon: suite.icon }),
-        lease: lease.value,
+        lease,
         epochs: yield* controlPlane.epochs(scopeId),
         incomingTransfer: transfer === undefined ? null : toTransfer(transfer),
       });
@@ -326,7 +345,13 @@ const make = Effect.gen(function* () {
       if (listed.has(lease.scopeId) || suiteIdOfScope(lease.scopeId) === null) continue;
       yield* addScope(lease.scopeId, undefined);
     }
-    return { environmentId: here, scopes };
+    return {
+      environmentId: here,
+      scopes,
+      // A leased scope names its owner by id, which the other machine's client cannot resolve
+      // without asking every peer, so the stored link names travel with the lease.
+      machines: yield* links.names.pipe(Effect.orElseSucceed(() => [])),
+    };
   }).pipe(Effect.withSpan("ControlPlaneMove.snapshot"));
 
   const snapshots: Stream.Stream<ControlPlaneSnapshot> = Stream.unwrap(
@@ -356,7 +381,7 @@ const make = Effect.gen(function* () {
         success: ControlPlaneMoveToolResultSchema,
       })
       .pipe(
-        Effect.timeoutOption(PEER_TIMEOUT),
+        Effect.timeoutOption(peerTimeout),
         Effect.flatMap(
           Option.match({
             onNone: () =>
@@ -406,7 +431,7 @@ const make = Effect.gen(function* () {
           return Effect.succeed<LinkState>({ type: "limited_link" });
         }
         return links.resolve(environmentId).pipe(
-          Effect.timeoutOption(PEER_TIMEOUT),
+          Effect.timeoutOption(peerTimeout),
           Effect.map(
             Option.match({
               onNone: (): LinkState => ({
@@ -519,7 +544,15 @@ const make = Effect.gen(function* () {
       });
 
     const lease = yield* controlPlane.get(scopeId);
+    // A move this machine accepted or started holds the lease until it ends, in either direction.
     if (
+      Option.isSome(lease) &&
+      (lease.value.state === "draining" ||
+        lease.value.state === "sealed" ||
+        lease.value.transferId !== null)
+    ) {
+      block("move_in_progress", "This machine is already moving that Suite.");
+    } else if (
       Option.isSome(lease) &&
       lease.value.state === "active" &&
       lease.value.ownerEnvironmentId === here
@@ -632,17 +665,45 @@ const make = Effect.gen(function* () {
     );
 
   const setChatHandoffQuietly = (
-    threadId: ThreadId,
+    threadId: ThreadId | null,
     next: OrchestrationV2ThreadHandoff | null,
     stepName: string,
     key: string,
-  ) => chat.setChatHandoff(threadId, next, stepName, key).pipe(Effect.ignoreCause({ log: true }));
+  ) =>
+    threadId === null
+      ? Effect.void
+      : chat.setChatHandoff(threadId, next, stepName, key).pipe(Effect.ignoreCause({ log: true }));
 
   /**
    * The Suite list is read from a published snapshot, and a move changes its rows behind the
    * service's back, so clients would keep a stale list until the next Suite write without this.
    */
   const publishSuites = suiteService.refresh.pipe(Effect.ignoreCause({ log: true }));
+
+  const coordinatorThreadOf = (scopeId: ControlPlaneScopeId) => {
+    const suiteId = suiteIdOfScope(scopeId);
+    return suiteId === null
+      ? Effect.succeed<ThreadId | null>(null)
+      : chat.coordinatorThreadOf(SuiteId.make(suiteId)).pipe(Effect.orElseSucceed(() => null));
+  };
+
+  /** The commit landed there: this machine takes the Suite over and finishes, whoever got here. */
+  const finishCommitted = Effect.fnUntraced(function* (transfer: TransferRow) {
+    const scopeId = scopeOf(transfer);
+    yield* controlPlane.activate({
+      scopeId,
+      epoch: transfer.expectedEpoch + 1,
+      previousOwnerEnvironmentId: sourceOf(transfer),
+    });
+    yield* publishSuites;
+    yield* setChatHandoffQuietly(
+      yield* coordinatorThreadOf(scopeId),
+      null,
+      "activate",
+      transfer.transferId,
+    );
+    yield* setTransferStatus(transfer.transferId, "done");
+  });
 
   /**
    * Drops the provider sessions this machine had for the chat: they name processes and files here,
@@ -711,7 +772,7 @@ const make = Effect.gen(function* () {
         action: "seal",
         scopeId: scopeOf(transfer),
         transferId: transfer.transferId,
-        waitMs: SEAL_WAIT_MS,
+        waitMs: sealWaitMs,
       });
       if (sealed.aborted === true) return "aborted";
       if (sealed.sealed === true) return "sealed";
@@ -756,6 +817,22 @@ const make = Effect.gen(function* () {
       yield* Effect.sleep(COMMIT_RETRY_DELAY);
     }
     return { type: "unknown" };
+  });
+
+  /**
+   * A commit whose answer was lost stays `committing`: the move already left the source, so the
+   * driver keeps asking with a capped backoff until it hears back rather than waiting for a restart.
+   */
+  const commitToCompletion = Effect.fnUntraced(function* (
+    transfer: TransferRow,
+  ): Effect.fn.Return<CommitOutcome, never, never> {
+    let backoff = COMMIT_BACKOFF_START;
+    for (;;) {
+      const outcome = yield* commitMove(transfer);
+      if (outcome.type !== "unknown") return outcome;
+      yield* Effect.sleep(backoff);
+      backoff = Duration.min(Duration.times(backoff, 2), COMMIT_BACKOFF_MAX);
+    }
   });
 
   const driver = Effect.fn("ControlPlaneMove.driver")(function* (transfer: TransferRow) {
@@ -834,7 +911,7 @@ const make = Effect.gen(function* () {
         // it: without the row here, every turn on this machine fails to resolve the project.
         yield* suiteService.ensureSuitesProject;
         yield* publishSuites;
-        return { type: "imported", threadId: payload.coordinatorThreadId } as const;
+        return { type: "imported" } as const;
       }),
     );
 
@@ -849,27 +926,30 @@ const make = Effect.gen(function* () {
 
     // Committing is the point of no return: a failure after this call is retried, never undone.
     yield* setTransferStatus(transfer.transferId, "committing");
-    const outcome = yield* commitMove(transfer);
+    const outcome = yield* commitToCompletion(transfer);
     if (outcome.type === "refused") {
       yield* setTransferStatus(transfer.transferId, "failed", outcome.message);
       return;
     }
-    if (outcome.type === "unknown") return;
 
-    yield* controlPlane.activate({
-      scopeId,
-      epoch: transfer.expectedEpoch + 1,
-      previousOwnerEnvironmentId: sourceEnvironmentId,
-    });
-    yield* publishSuites;
-    yield* setChatHandoffQuietly(moved.success.threadId, null, "activate", transfer.transferId);
-    yield* setTransferStatus(transfer.transferId, "done");
+    yield* finishCommitted(transfer);
   });
 
-  const startDriver = Effect.fnUntraced(function* (transfer: TransferRow) {
+  /**
+   * Forks a move's work in the layer's scope and tracks it by scope, so a force unlock or a
+   * keep-it-here stops it. The entry belongs to this work only while it is the newest one, so a
+   * replaced driver cannot clear its successor's entry on the way out.
+   */
+  const startTracked = Effect.fnUntraced(function* (
+    transfer: TransferRow,
+    work: Effect.Effect<void, ControlPlaneError>,
+  ) {
     const scopeId = scopeOf(transfer);
+    // One driver per scope: a replaced one is stopped before the next is forked.
+    yield* stopDriver(scopeId);
+    const self = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
     const fiber = yield* Effect.forkIn(
-      driver(transfer).pipe(
+      work.pipe(
         Effect.catchCause((cause) =>
           Effect.logError("control-plane.move-driver-failed", {
             scopeId: transfer.scopeId,
@@ -877,13 +957,23 @@ const make = Effect.gen(function* () {
             cause,
           }),
         ),
-        // One transfer per scope, and a replaced driver is stopped first, so this is its own entry.
-        Effect.ensuring(Ref.update(drivers, (current) => without(current, scopeId))),
+        Effect.ensuring(
+          Effect.flatMap(Ref.get(self), (mine) =>
+            mine === null
+              ? Effect.void
+              : Ref.update(drivers, (current) =>
+                  current.get(scopeId) === mine ? without(current, scopeId) : current,
+                ),
+          ),
+        ),
       ),
       runtimeScope,
     );
+    yield* Ref.set(self, fiber);
     yield* Ref.update(drivers, (current) => new Map(current).set(scopeId, fiber));
   });
+
+  const startDriver = (transfer: TransferRow) => startTracked(transfer, driver(transfer));
 
   const insertTransfer = Effect.fn("ControlPlaneMove.insertTransfer")(function* (input: {
     readonly transferId: string;
@@ -931,18 +1021,19 @@ const make = Effect.gen(function* () {
         input.scopeId,
       );
     }
+    // The source still owns the Suite until it commits, so the scope is its standby here at once;
+    // that is also what a client subscribes to while the move runs. The lease comes before the
+    // transfer row, so a refused install leaves no `preparing` row to block the next move.
+    yield* controlPlane.installStandby({
+      scopeId: input.scopeId,
+      epoch: remote.lease.epoch,
+      ownerEnvironmentId: input.sourceEnvironmentId,
+    });
     const transfer = yield* insertTransfer({
       transferId: (yield* random.uuidV4()).replaceAll("-", ""),
       scopeId: input.scopeId,
       sourceEnvironmentId: input.sourceEnvironmentId,
       expectedEpoch: remote.lease.epoch,
-    });
-    // The source still owns the Suite until it commits, so the scope is its standby here at once;
-    // that is also what a client subscribes to while the move runs.
-    yield* controlPlane.installStandby({
-      scopeId: input.scopeId,
-      epoch: remote.lease.epoch,
-      ownerEnvironmentId: input.sourceEnvironmentId,
     });
     yield* startDriver(transfer);
     return { transferId: transfer.transferId };
@@ -988,23 +1079,42 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    yield* stopDriver(input.scopeId);
-    const aborted = yield* Effect.result(
-      step(sourceOf(transfer), {
-        action: "abort",
-        scopeId: input.scopeId,
-        transferId: transfer.transferId,
-      }),
-    );
-    if (aborted._tag === "Failure") {
-      // The source's watchdog takes an unreachable target's move back on its own.
-      yield* Effect.logWarning("control-plane.move-keep-here-unreached", {
-        scopeId: input.scopeId,
-        transferId: transfer.transferId,
-        message: aborted.failure.message,
-      });
+    if (input.action === "keep_here") {
+      // The commit already landed there: keeping it here would leave nobody owning the Suite.
+      if (transfer.status === "committing") {
+        return yield* moveError(
+          "move_in_progress",
+          `"${input.scopeId}" already moved to this machine and has to finish arriving.`,
+          input.scopeId,
+        );
+      }
+      yield* stopDriver(input.scopeId);
+      const aborted = yield* Effect.result(
+        step(sourceOf(transfer), {
+          action: "abort",
+          scopeId: input.scopeId,
+          transferId: transfer.transferId,
+        }),
+      );
+      if (
+        aborted._tag === "Failure" &&
+        (aborted.failure.reason === "stale_epoch" || aborted.failure.reason === "transfer_aborted")
+      ) {
+        // The source answered that the Suite is no longer its sealed one, which means the commit
+        // that this machine's driver lost the answer to already landed: finish the move instead.
+        yield* finishCommitted(transfer);
+        return;
+      }
+      if (aborted._tag === "Failure") {
+        // The source's watchdog takes an unreachable target's move back on its own.
+        yield* Effect.logWarning("control-plane.move-keep-here-unreached", {
+          scopeId: input.scopeId,
+          transferId: transfer.transferId,
+          message: aborted.failure.message,
+        });
+      }
+      yield* setTransferStatus(transfer.transferId, "aborted");
     }
-    yield* setTransferStatus(transfer.transferId, "aborted");
   });
 
   const announceTo = (environmentId: EnvironmentId, scopeId: ControlPlaneScopeId, epoch: number) =>
@@ -1015,48 +1125,111 @@ const make = Effect.gen(function* () {
       ownerEnvironmentId: here,
       state: "active",
     }).pipe(
-      Effect.asVoid,
-      Effect.catchCause((cause) =>
+      Effect.tapError((cause) =>
         Effect.logDebug("control-plane.announce-unreached", { environmentId, scopeId, cause }),
       ),
+      // A peer that is unreachable cannot stand in the way of the claim.
+      Effect.orElseSucceed(() => null),
     );
+
+  /**
+   * A peer that answered the announcement with its own active claim at this epoch or above is the
+   * current owner, and it wins: this machine steps down to it rather than writing a second active
+   * copy. A standby claim is not ownership, so it never stands in the way.
+   */
+  const standingClaim = (
+    answers: ReadonlyArray<ControlPlaneMoveToolResult | null>,
+    lease: ControlPlaneLease,
+  ): ControlPlaneLease | undefined => {
+    for (const answer of answers) {
+      const claim = answer?.lease;
+      if (claim === undefined || answer?.steppedDown === true) continue;
+      if (claim.ownerEnvironmentId === here || claim.state === "standby") continue;
+      if (claim.epoch >= lease.epoch) return claim;
+    }
+    return undefined;
+  };
 
   const forceUnlock: ControlPlaneMove["Service"]["forceUnlock"] = Effect.fn(
     "ControlPlaneMove.forceUnlock",
   )(function* (input) {
-    const lease = yield* controlPlane.breakGlass(input.scopeId);
-    yield* stopDriver(input.scopeId);
-    for (const transfer of yield* transferring) {
-      if (transfer.scopeId !== input.scopeId) continue;
-      yield* setTransferStatus(transfer.transferId, "failed", FORCE_UNLOCKED);
-    }
-    const suiteId = suiteIdOfScope(input.scopeId);
-    const threadId =
-      suiteId === null
-        ? null
-        : yield* chat
-            .coordinatorThreadOf(SuiteId.make(suiteId))
-            .pipe(Effect.orElseSucceed(() => null));
-    if (threadId !== null) {
-      yield* chat
-        .setChatHandoff(threadId, null, "force-unlock", `force-unlock:${lease.epoch}`)
-        .pipe(Effect.ignoreCause({ log: true }));
-    }
-    // Every machine that can hold a claim has to hear about it, or it keeps writing the Suite.
+    // Every machine that can hold a claim has to hear about it, or it keeps writing the Suite. One
+    // pass asks each of them what it holds, so the new epoch is above their claims too, and then
+    // carries the announcement they have to answer.
     const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
-    yield* Effect.forEach(
+    const reachable = yield* Effect.forEach(
       names,
       (name) =>
         linkStateOf(name.environmentId).pipe(
           Effect.flatMap((state) =>
             state.type === "resolved" && state.capabilities.controlPlane === true
-              ? announceTo(name.environmentId, input.scopeId, lease.epoch)
-              : Effect.void,
+              ? Effect.succeed(name.environmentId)
+              : Effect.succeed<EnvironmentId | null>(null),
           ),
         ),
-      { concurrency: "unbounded", discard: true },
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map((list) => list.filter((id): id is EnvironmentId => id !== null)));
+    const peerEpochs = yield* Effect.forEach(
+      reachable,
+      (environmentId) =>
+        describeOf(environmentId).pipe(
+          Effect.map(
+            (described) =>
+              described?.scopes.find((scope) => scope.scopeId === input.scopeId)?.lease.epoch ?? 0,
+          ),
+          Effect.orElseSucceed(() => 0),
+        ),
+      { concurrency: "unbounded" },
     );
-    return lease;
+    const lease = yield* controlPlane.breakGlass(input.scopeId, Math.max(0, ...peerEpochs));
+    yield* stopDriver(input.scopeId);
+    for (const transfer of yield* transferring) {
+      if (transfer.scopeId !== input.scopeId) continue;
+      yield* setTransferStatus(transfer.transferId, "failed", FORCE_UNLOCKED);
+    }
+    yield* setChatHandoffQuietly(
+      yield* coordinatorThreadOf(input.scopeId),
+      null,
+      "force-unlock",
+      `force-unlock:${lease.epoch}`,
+    );
+    const answers = yield* Effect.forEach(
+      reachable,
+      (environmentId) => announceTo(environmentId, input.scopeId, lease.epoch),
+      { concurrency: "unbounded" },
+    );
+    const standing = standingClaim(answers, lease);
+    if (standing === undefined) return lease;
+    const owner = standing.ownerEnvironmentId;
+    yield* Effect.logInfo("control-plane.force-unlock-yielded", {
+      scopeId: input.scopeId,
+      environmentId: owner,
+      epoch: standing.epoch,
+    });
+    yield* controlPlane.observe({
+      scopeId: input.scopeId,
+      epoch: standing.epoch,
+      ownerEnvironmentId: owner,
+      state: "active",
+      // The peer is still the owner at this epoch, so the tie is its, not this machine's.
+      force: true,
+    });
+    const threadId = yield* coordinatorThreadOf(input.scopeId);
+    if (threadId !== null) {
+      yield* setChatHandoffQuietly(
+        threadId,
+        {
+          state: "departed",
+          handoffId: `force-unlock:${lease.epoch}`,
+          environmentId: owner,
+          label: yield* labelOf(owner),
+          threadId,
+        },
+        "departed",
+        `force-unlock:${lease.epoch}`,
+      );
+    }
+    return (yield* controlPlane.get(input.scopeId)).pipe(Option.getOrElse(() => lease));
   });
 
   /** A restart can only finish a commit that already left; anything earlier never moved the Suite. */
@@ -1072,24 +1245,22 @@ const make = Effect.gen(function* () {
         yield* setTransferStatus(transfer.transferId, "failed", outcome.message);
         continue;
       }
-      if (outcome.type === "unknown") continue;
-      const scopeId = scopeOf(transfer);
-      const suiteId = suiteIdOfScope(scopeId);
-      const threadId =
-        suiteId === null
-          ? null
-          : yield* chat
-              .coordinatorThreadOf(SuiteId.make(suiteId))
-              .pipe(Effect.orElseSucceed(() => null));
-      yield* controlPlane.activate({
-        scopeId,
-        epoch: transfer.expectedEpoch + 1,
-        previousOwnerEnvironmentId: sourceOf(transfer),
-      });
-      if (threadId !== null) {
-        yield* setChatHandoffQuietly(threadId, null, "activate", transfer.transferId);
+      if (outcome.type === "unknown") {
+        // The answer is still lost: keep asking in the background instead of holding up the rest
+        // of the recovery, and let a force unlock stop it like any other driver.
+        yield* startTracked(
+          transfer,
+          commitToCompletion(transfer).pipe(
+            Effect.flatMap((settled) =>
+              settled.type === "refused"
+                ? setTransferStatus(transfer.transferId, "failed", settled.message)
+                : finishCommitted(transfer),
+            ),
+          ),
+        );
+        continue;
       }
-      yield* setTransferStatus(transfer.transferId, "done");
+      yield* finishCommitted(transfer);
     }
   });
 

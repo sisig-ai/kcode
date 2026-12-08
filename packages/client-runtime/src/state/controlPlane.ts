@@ -18,6 +18,7 @@ import {
 const emptySnapshot = (environmentId: EnvironmentId): ControlPlaneSnapshot => ({
   environmentId,
   scopes: [],
+  machines: [],
 });
 
 /** The lease that decides whether this machine may write `suiteId`, if the scope is known. */

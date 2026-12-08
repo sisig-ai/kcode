@@ -75,7 +75,7 @@ function SuiteContent(props: { readonly suite: ScopedSuite }) {
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
   const archived = suite.archivedAt !== null;
   const lease = useSuiteLease(suite.environmentId, suite.id);
-  const machineLabel = useMachineLabel();
+  const machineLabel = useMachineLabel(suite.environmentId);
   // Sealed and standby copies belong to another machine; a draining one still writes here.
   const standby = lease !== null && isStandby(lease);
 

@@ -62,7 +62,7 @@ export function SuiteHeader({
   const [autonomyOpen, setAutonomyOpen] = useState(false);
   const archived = suite.archivedAt !== null;
   const lease = useSuiteLease(environmentId, suite.id);
-  const machineLabel = useMachineLabel();
+  const machineLabel = useMachineLabel(environmentId);
   // A standby or sealed copy is read-only here; the server refuses these writes anyway.
   const readOnly = lease !== null && isStandby(lease);
   const canWrite = canUpdate && !readOnly;

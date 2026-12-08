@@ -401,3 +401,70 @@ it.effect("an exclusive gate waits out a shared holder", () =>
     assert.strictEqual(yield* controlPlane.withGate(scope, "shared")(Effect.succeed("ran")), "ran");
   }),
 );
+
+it.effect("breakGlass takes an epoch above a claim a peer told us about", () =>
+  Effect.gen(function* () {
+    const controlPlane = yield* makeMachine();
+    yield* controlPlane.installStandby({ scopeId: scope, epoch: 2, ownerEnvironmentId: peer });
+    const recovered = yield* controlPlane.breakGlass(scope, 9);
+    assert.strictEqual(recovered.state, "active");
+    assert.strictEqual(recovered.epoch, 10);
+    assert.strictEqual(recovered.ownerEnvironmentId, "environment-a");
+  }),
+);
+
+it.effect("a claim that ties an owner already standing there goes to the owner", () =>
+  Effect.gen(function* () {
+    const controlPlane = yield* makeMachine();
+    const lower = EnvironmentId.make("environment-0");
+    yield* controlPlane.activate({ scopeId: scope, epoch: 3, previousOwnerEnvironmentId: peer });
+
+    // The machine holding the epoch keeps it against a lower-sorting claim at the same epoch.
+    assert.deepStrictEqual(
+      yield* controlPlane.observe({
+        scopeId: scope,
+        epoch: 3,
+        ownerEnvironmentId: lower,
+        state: "active",
+      }),
+      { steppedDown: false },
+    );
+    // When the caller says the peer's claim already stands, the tie is the peer's.
+    assert.deepStrictEqual(
+      yield* controlPlane.observe({
+        scopeId: scope,
+        epoch: 3,
+        ownerEnvironmentId: lower,
+        state: "active",
+        force: true,
+      }),
+      { steppedDown: true },
+    );
+    const lease = (yield* controlPlane.get(scope)).pipe(Option.getOrThrow);
+    assert.strictEqual(lease.state, "standby");
+    assert.strictEqual(lease.epoch, 3);
+    assert.strictEqual(lease.ownerEnvironmentId, "environment-0");
+  }),
+);
+
+it.effect("installStandby refuses while this machine's lease has a transfer in flight", () =>
+  Effect.gen(function* () {
+    const controlPlane = yield* makeMachine();
+    yield* controlPlane.ensureLease(scope);
+    yield* controlPlane.beginDrain({
+      scopeId: scope,
+      transferId: "transfer-1",
+      peerEnvironmentId: peer,
+      expectEpoch: 1,
+    });
+    assert.strictEqual(
+      yield* failureOf(
+        controlPlane.installStandby({ scopeId: scope, epoch: 1, ownerEnvironmentId: peer }),
+      ),
+      "move_in_progress",
+    );
+    const draining = (yield* controlPlane.get(scope)).pipe(Option.getOrThrow);
+    assert.strictEqual(draining.state, "draining");
+    assert.strictEqual(draining.transferId, "transfer-1");
+  }),
+);

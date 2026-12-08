@@ -77,7 +77,7 @@ function ControlPlaneSettings({ environment }: { readonly environment: Environme
   const environmentId = environment.environmentId;
   const connected = environment.connection.phase === "connected";
   const snapshot = useControlPlaneSnapshot(environmentId);
-  const machineLabel = useMachineLabel();
+  const machineLabel = useMachineLabel(environmentId);
   const describePeers = useAtomCommand(controlPlaneCommands.describePeers, {
     reportFailure: false,
   });

@@ -616,3 +616,88 @@ it.effect("a commit answers the same when the target asks again", () =>
     }),
   ),
 );
+
+it.effect("describe reports an unadopted Suite as owned here without writing a lease", () =>
+  withMachine({}, (machine) =>
+    Effect.gen(function* () {
+      yield* seedSuite(machine);
+      const described = yield* machine.source.describe();
+      const reported = described.describe?.scopes[0];
+      assert.strictEqual(reported?.lease.state, "active");
+      assert.strictEqual(reported?.lease.epoch, 1);
+      assert.strictEqual(reported?.lease.ownerEnvironmentId, here);
+      const rows = yield* machine.sql`SELECT scope_id FROM control_plane_leases`;
+      assert.deepStrictEqual(rows, []);
+    }),
+  ),
+);
+
+it.effect("every step of a move has to come from the peer the move belongs to", () =>
+  withMachine({ links: [peerLink(target, "Target", "full-access")] }, (machine) =>
+    Effect.gen(function* () {
+      yield* seedSuite(machine);
+      yield* machine.source.prepare({
+        action: "prepare",
+        callerEnvironmentId: target,
+        scopeId: scope,
+        transferId: "transfer-1",
+        expectEpoch: 1,
+      });
+      const fromOther = [
+        yield* machine.source.seal({
+          action: "seal",
+          callerEnvironmentId: other,
+          scopeId: scope,
+          transferId: "transfer-1",
+          waitMs: 0,
+        }),
+        yield* machine.source.exportSnapshot({
+          action: "export",
+          callerEnvironmentId: other,
+          scopeId: scope,
+          transferId: "transfer-1",
+        }),
+        yield* machine.source.moveNow({
+          action: "move_now",
+          callerEnvironmentId: other,
+          scopeId: scope,
+          transferId: "transfer-1",
+        }),
+        yield* machine.source.commit({
+          action: "commit",
+          callerEnvironmentId: other,
+          scopeId: scope,
+          transferId: "transfer-1",
+          newEpoch: 2,
+        }),
+        yield* machine.source.abort({
+          action: "abort",
+          callerEnvironmentId: other,
+          scopeId: scope,
+          transferId: "transfer-1",
+        }),
+      ];
+      assert.deepStrictEqual(
+        fromOther.map((step) => step.error?.reason),
+        [
+          "unknown_transfer",
+          "unknown_transfer",
+          "unknown_transfer",
+          "unknown_transfer",
+          "unknown_transfer",
+        ],
+      );
+      // The peer the move belongs to can still drive it.
+      assert.strictEqual(
+        (yield* machine.source.seal({
+          action: "seal",
+          callerEnvironmentId: target,
+          scopeId: scope,
+          transferId: "transfer-1",
+          waitMs: 0,
+        })).sealed,
+        true,
+      );
+    }),
+  ),
+);
