@@ -274,7 +274,7 @@ function SuiteRow({
                 : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover group-hover/suite-row:text-sidebar-foreground",
             )}
           >
-            <SuiteMark suite={suite} />
+            <SuiteMark suite={suite} attention={suite.needsYou.length > 0} />
             <span className="min-w-0 truncate">{suite.title}</span>
             {archived ? (
               <span className="shrink-0 text-2xs font-normal text-sidebar-muted-foreground">

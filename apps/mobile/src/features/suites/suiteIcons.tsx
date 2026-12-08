@@ -55,9 +55,11 @@ import IconTrophy from "@tabler/icons-react-native/IconTrophy";
 import IconUsers from "@tabler/icons-react-native/IconUsers";
 import IconWorld from "@tabler/icons-react-native/IconWorld";
 import type { ComponentType } from "react";
-import { View } from "react-native";
+import { useEffect, useState } from "react";
+import { Animated, Easing, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { suiteColorDotClassName, suiteColorTextClassName } from "./suiteColors";
 
@@ -138,30 +140,91 @@ export function suiteIconLabel(name: string): string {
     .join(" ");
 }
 
+const ATTENTION_WIGGLE_INTERVAL_MS = 5_000;
+const WIGGLE_STEP_MS = 110;
+
 export function SuiteMark(props: {
   readonly suite: { readonly color: SuiteColor; readonly icon: string | null };
   readonly size: number;
   readonly dotClassName?: string;
+  readonly attention?: boolean;
 }) {
-  const color = useResolveClassNames(suiteColorTextClassName(props.suite.color)).color;
+  const color = useResolveClassNames(suiteColorTextClassName(props.suite.color));
   const name = knownSuiteIcon(props.suite.icon);
-  if (name !== null) {
-    const Icon = SUITE_ICON_COMPONENTS[name];
-    return (
-      <Icon
-        color={typeof color === "string" ? color : undefined}
-        size={props.size}
-        strokeWidth={2}
-      />
-    );
-  }
+  const Icon = name === null ? null : SUITE_ICON_COMPONENTS[name];
+  const reduceMotion = useReduceMotionEnabled();
+  const [rotate] = useState(() => new Animated.Value(0));
+  const [scale] = useState(() => new Animated.Value(1));
+  const [sway] = useState(() => new Animated.Value(0));
+  const wiggling = props.attention === true && !reduceMotion;
+  const isIcon = Icon !== null;
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- The attention wiggle is a wall-clock timer driving native-driver animations, both outside React; it stops and resets on cleanup.
+  useEffect(() => {
+    if (!wiggling) return;
+    const step = (value: Animated.Value, toValue: number) =>
+      Animated.timing(value, {
+        toValue,
+        duration: WIGGLE_STEP_MS,
+        easing: Easing.inOut(Easing.ease),
+        useNativeDriver: true,
+      });
+    const play = () =>
+      (isIcon
+        ? Animated.sequence([
+            step(rotate, -10),
+            step(rotate, 8),
+            step(rotate, -5),
+            step(rotate, 3),
+            step(rotate, 0),
+          ])
+        : Animated.sequence([
+            Animated.parallel([step(scale, 1.35), step(sway, -1)]),
+            Animated.parallel([step(scale, 0.95), step(sway, 1)]),
+            Animated.parallel([step(scale, 1.1), step(sway, 0)]),
+            step(scale, 1),
+          ])
+      ).start();
+    play();
+    const interval = setInterval(play, ATTENTION_WIGGLE_INTERVAL_MS);
+    return () => {
+      clearInterval(interval);
+      rotate.stopAnimation();
+      scale.stopAnimation();
+      sway.stopAnimation();
+      rotate.setValue(0);
+      scale.setValue(1);
+      sway.setValue(0);
+    };
+  }, [isIcon, rotate, scale, sway, wiggling]);
+
   return (
-    <View
-      className={cn(
-        props.dotClassName ?? "size-2",
-        "shrink-0 rounded-full",
-        suiteColorDotClassName(props.suite.color),
+    <Animated.View
+      style={{
+        transform: [
+          {
+            rotate: rotate.interpolate({ inputRange: [-10, 10], outputRange: ["-10deg", "10deg"] }),
+          },
+          { translateX: sway },
+          { scale },
+        ],
+      }}
+    >
+      {Icon !== null ? (
+        <Icon
+          color={typeof color.color === "string" ? color.color : undefined}
+          size={props.size}
+          strokeWidth={2}
+        />
+      ) : (
+        <View
+          className={cn(
+            props.dotClassName ?? "size-2",
+            "shrink-0 rounded-full",
+            suiteColorDotClassName(props.suite.color),
+          )}
+        />
       )}
-    />
+    </Animated.View>
   );
 }

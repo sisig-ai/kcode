@@ -56,7 +56,9 @@ import {
   ZapIcon,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
 
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { suiteIconTextClassName, suiteSwatchClassName } from "../sidebar/suiteColors";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -131,32 +133,80 @@ function iconLabel(name: string): string {
     .join(" ");
 }
 
+const SUITE_ATTENTION_INTERVAL_MS = 5_000;
+
+const ICON_WIGGLE_KEYFRAMES: Keyframe[] = [
+  { transform: "rotate(0deg)" },
+  { transform: "rotate(-10deg)" },
+  { transform: "rotate(8deg)" },
+  { transform: "rotate(-5deg)" },
+  { transform: "rotate(3deg)" },
+  { transform: "rotate(0deg)" },
+];
+
+const DOT_WIGGLE_KEYFRAMES: Keyframe[] = [
+  { transform: "translateX(0) scale(1)" },
+  { transform: "translateX(-1px) scale(1.35)" },
+  { transform: "translateX(1px) scale(0.95)" },
+  { transform: "translateX(0) scale(1.1)" },
+  { transform: "translateX(0) scale(1)" },
+];
+
 export function SuiteMark({
   suite,
+  attention = false,
   className,
 }: {
   readonly suite: { readonly color: SuiteColor; readonly icon: string | null };
+  readonly attention?: boolean;
   readonly className?: string;
 }) {
   const name = knownSuiteIcon(suite.icon);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const iconRef = useRef<SVGSVGElement | null>(null);
+  const dotRef = useRef<HTMLSpanElement | null>(null);
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- The wiggle runs on a wall-clock interval and the Web Animations API, both outside React; the timer and any running animation stop on cleanup.
+  useEffect(() => {
+    const mark = name === null ? dotRef.current : iconRef.current;
+    if (!attention || reduceMotion || mark === null) return;
+    const keyframes = name === null ? DOT_WIGGLE_KEYFRAMES : ICON_WIGGLE_KEYFRAMES;
+    let animation: Animation | null = null;
+    const wiggle = () => {
+      animation?.cancel();
+      animation = mark.animate(keyframes, { duration: 600, easing: "ease-out" });
+    };
+    wiggle();
+    const interval = window.setInterval(wiggle, SUITE_ATTENTION_INTERVAL_MS);
+    return () => {
+      window.clearInterval(interval);
+      animation?.cancel();
+    };
+  }, [attention, name, reduceMotion]);
+
+  const attentionProps = attention ? { "data-suite-attention": "" } : {};
   if (name !== null) {
     const Icon = SUITE_ICON_COMPONENTS[name];
     return (
       <Icon
         aria-hidden
+        ref={iconRef}
         data-testid="suite-icon"
         data-icon={name}
         data-color={suite.color}
         className={cn("size-3.5 shrink-0", suiteIconTextClassName(suite.color), className)}
+        {...attentionProps}
       />
     );
   }
   return (
     <span
       aria-hidden
+      ref={dotRef}
       data-testid="sidebar-suite-color-dot"
       data-color={suite.color}
       className={cn("size-2 shrink-0 rounded-full", suiteSwatchClassName(suite.color), className)}
+      {...attentionProps}
     />
   );
 }

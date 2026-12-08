@@ -206,7 +206,12 @@ function HomeSuiteRow(props: { readonly suite: ScopedSuite }) {
         )}
         onPress={openSuite}
       >
-        <SuiteMark suite={suite} size={14} dotClassName="size-2" />
+        <SuiteMark
+          suite={suite}
+          size={14}
+          dotClassName="size-2"
+          attention={suite.needsYou.length > 0}
+        />
         <Text className="min-w-0 flex-1 text-sm text-foreground" numberOfLines={1}>
           {suite.title}
         </Text>

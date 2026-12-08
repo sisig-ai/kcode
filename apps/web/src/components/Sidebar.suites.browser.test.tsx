@@ -142,6 +142,7 @@ function scopedSuite(input: {
   }>;
   readonly color?: SuiteColor;
   readonly icon?: string;
+  readonly needsYou?: ScopedSuite["needsYou"];
 }): ScopedSuite {
   return {
     id: SuiteId.make(input.id),
@@ -168,7 +169,7 @@ function scopedSuite(input: {
     authority: "conservative",
     attention: DEFAULT_SUITE_ATTENTION,
     activity: [],
-    needsYou: [],
+    needsYou: input.needsYou ?? [],
     environmentId: localEnvironmentId,
   };
 }
@@ -198,7 +199,11 @@ const suiteRowOf = (screen: Screen, title: string) =>
 async function withSidebar(
   testBody: (screen: Screen) => Promise<void>,
   path = "/",
-  options: { readonly routeThreadRef?: ScopedThreadRef; readonly suiteIcon?: string } = {},
+  options: {
+    readonly routeThreadRef?: ScopedThreadRef;
+    readonly suiteIcon?: string;
+    readonly needsYou?: ScopedSuite["needsYou"];
+  } = {},
 ): Promise<void> {
   using stack = new DisposableStack();
   const web = project("web");
@@ -221,6 +226,7 @@ async function withSidebar(
       ],
       color: "teal",
       ...(options.suiteIcon === undefined ? {} : { icon: options.suiteIcon }),
+      ...(options.needsYou === undefined ? {} : { needsYou: options.needsYou }),
     }),
     scopedSuite({
       id: "suite-archived",
@@ -538,6 +544,38 @@ describe("sidebar Suites section", () => {
         }),
       );
     });
+  });
+
+  it("marks a Suite's mark for attention only while the Suite needs you", async () => {
+    const markOf = (screen: Screen, title: string) =>
+      suiteRowOf(screen, title)!.querySelector<HTMLElement>(
+        '[data-testid="suite-icon"], [data-testid="sidebar-suite-color-dot"]',
+      )!;
+    const needsYou: ScopedSuite["needsYou"] = [
+      {
+        id: "needs-approval",
+        kind: "approval",
+        title: "Approve the release",
+        detail: null,
+        threadEnvironmentId: null,
+        threadId: null,
+        commitmentId: null,
+        activityId: null,
+        since: "2026-01-06T00:00:00.000Z",
+        notifiedAt: null,
+      },
+    ];
+
+    await withSidebar(async (screen) => {
+      expect(markOf(screen, "Ship billing").hasAttribute("data-suite-attention")).toBe(false);
+    });
+    await withSidebar(
+      async (screen) => {
+        expect(markOf(screen, "Ship billing").hasAttribute("data-suite-attention")).toBe(true);
+      },
+      "/",
+      { suiteIcon: "rocket", needsYou },
+    );
   });
 
   it("shows a Suite's icon instead of the dot and recolors it with the Suite", async () => {
