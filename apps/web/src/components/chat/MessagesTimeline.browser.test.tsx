@@ -33,7 +33,7 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import "~/index.css";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
-import { MessagesTimeline } from "./MessagesTimeline";
+import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -1815,6 +1815,236 @@ describe("MessagesTimeline thread find", () => {
       expect(top).toBeGreaterThanOrEqual(bounds.top);
       expect(top).toBeLessThan(bounds.bottom);
     });
+  });
+});
+
+describe("MessagesTimeline panel history paging", () => {
+  function panelHistoryEntries(prefix: string, count: number): Entry[] {
+    return Array.from({ length: count }, (_, index) =>
+      message(
+        `${prefix} ${index}\n\n${"The quick brown fox jumps over the lazy dog. ".repeat(8)}`,
+        { role: index % 2 === 0 ? "user" : "assistant" },
+        `${prefix}-${index}`,
+      ),
+    );
+  }
+
+  it("loads one earlier page at the top of a panel chat and never loops", async () => {
+    setup();
+    const onLoadEarlier = vi.fn();
+    const historyControls: MessagesTimelineHistoryControls = {
+      hasMoreHistory: true,
+      loading: false,
+      error: null,
+      onLoadEarlier,
+    };
+    const props = { ...baseProps(), presentation: "panel" as const };
+    const recent = panelHistoryEntries("recent", 40);
+    await using screen = await renderTimeline(recent, { ...props, historyControls });
+    const viewport = await vi.waitFor(() => {
+      const node = props.listRef.current?.getScrollableNode();
+      expect(node).toBeTruthy();
+      return node!;
+    });
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3),
+    );
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+    // Mount pins the newest rows; reaching the top is the user's move.
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+
+    await act(async () => {
+      viewport.scrollTop = Math.round(viewport.scrollHeight / 2);
+    });
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+
+    await act(async () => {
+      viewport.scrollTop = 0;
+    });
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+
+    // A request in flight and a data change at the top must not start another load.
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={recent}
+        historyControls={{ ...historyControls, loading: true }}
+      />,
+    );
+    await act(async () => {
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    const older = panelHistoryEntries("older", 10);
+    const all = [...older, ...recent];
+    await screen.rerender(
+      <MessagesTimeline {...props} timelineEntries={all} historyControls={historyControls} />,
+    );
+    await vi.waitFor(() => expect(props.listRef.current!.getState().data).toHaveLength(all.length));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("fills a panel shorter than its viewport once", async () => {
+    setup();
+    const onLoadEarlier = vi.fn();
+    const historyControls: MessagesTimelineHistoryControls = {
+      hasMoreHistory: true,
+      loading: false,
+      error: null,
+      onLoadEarlier,
+    };
+    const props = { ...baseProps(), presentation: "panel" as const };
+    const entries = [message("One", {}, "short-one"), message("Two", {}, "short-two")];
+    await using screen = await renderTimeline(entries, { ...props, historyControls });
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+    await expect
+      .element(screen.getByRole("button", { name: "Load earlier messages" }))
+      .toBeInTheDocument();
+
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await act(async () => {
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the reading position when older rows prepend, then shows the start", async () => {
+    setup();
+    const onLoadEarlier = vi.fn();
+    const recent = panelHistoryEntries("recent", 30);
+    const props = {
+      ...baseProps(),
+      presentation: "panel" as const,
+      liveFollowEnabled: false,
+    };
+    await using screen = await renderTimeline(recent, {
+      ...props,
+      historyControls: { hasMoreHistory: true, loading: false, error: null, onLoadEarlier },
+    });
+    await vi.waitFor(() =>
+      expect(props.listRef.current!.getState().data).toHaveLength(recent.length),
+    );
+    await act(async () => {
+      void props.listRef.current!.scrollToIndex({ index: 5, animated: false });
+    });
+    const rowId = "entry-recent-5";
+    const row = await vi.waitFor(() => {
+      const element = screen.container.querySelector<HTMLElement>(
+        `[data-timeline-row-id="${rowId}"]`,
+      );
+      expect(element).not.toBeNull();
+      expect(element!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        props.listRef.current!.getScrollableNode()!.getBoundingClientRect().top - 1,
+      );
+      return element!;
+    });
+    const beforeTop = row.getBoundingClientRect().top;
+
+    const older = panelHistoryEntries("older", 5);
+    const all = [...older, ...recent];
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={all}
+        historyControls={{ hasMoreHistory: false, loading: false, error: null, onLoadEarlier }}
+      />,
+    );
+    await vi.waitFor(() => {
+      const element = screen.container.querySelector<HTMLElement>(
+        `[data-timeline-row-id="${rowId}"]`,
+      );
+      expect(element).not.toBeNull();
+      expect(Math.abs(element!.getBoundingClientRect().top - beforeTop)).toBeLessThanOrEqual(2);
+    });
+    await expect.element(screen.getByText("Start of conversation")).toBeInTheDocument();
+  });
+
+  it("keeps the page button and never loads earlier history in page presentation", async () => {
+    setup();
+    const onLoadEarlier = vi.fn();
+    const props = baseProps();
+    const historyControls: MessagesTimelineHistoryControls = {
+      hasMoreHistory: true,
+      loading: false,
+      error: null,
+      onLoadEarlier,
+    };
+    const entries = panelHistoryEntries("page", 30);
+    await using screen = await renderTimeline(entries, { ...props, historyControls });
+    const viewport = await vi.waitFor(() => {
+      const node = props.listRef.current?.getScrollableNode();
+      expect(node).toBeTruthy();
+      return node!;
+    });
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3),
+    );
+    await act(async () => {
+      viewport.scrollTop = 0;
+    });
+    await expect
+      .element(screen.getByRole("button", { name: "Load earlier turns" }))
+      .toBeInTheDocument();
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+    await click(screen.button("Load earlier turns"));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a quiet panel status while loading and the start row after paging", async () => {
+    setup();
+    const onLoadEarlier = vi.fn();
+    const entries = [message("One", {}, "status-one"), message("Two", {}, "status-two")];
+    const props = { ...baseProps(), presentation: "panel" as const };
+    const historyControls: MessagesTimelineHistoryControls = {
+      hasMoreHistory: true,
+      loading: false,
+      error: null,
+      onLoadEarlier,
+    };
+    await using screen = await renderTimeline(entries, { ...props, historyControls });
+    await expect
+      .element(screen.getByRole("button", { name: "Load earlier messages" }))
+      .toBeInTheDocument();
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        historyControls={{ ...historyControls, loading: true }}
+      />,
+    );
+    const status = await vi.waitFor(() => {
+      const element = screen.getByText("Loading earlier messages…").element();
+      expect(element.closest('[role="status"]')).not.toBeNull();
+      return element;
+    });
+    expect(status.closest('[role="status"]')!.textContent).toBe("Loading earlier messages…");
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        historyControls={{ ...historyControls, hasMoreHistory: false }}
+      />,
+    );
+    await expect.element(screen.getByText("Start of conversation")).toBeInTheDocument();
+
+    // Controls with nothing to show must keep the empty state, not mount a list.
+    const emptyProps = {
+      ...baseProps(),
+      presentation: "panel" as const,
+      hideEmptyPlaceholder: true,
+    };
+    await using empty = await renderTimeline([], {
+      ...emptyProps,
+      historyControls: { hasMoreHistory: false, loading: false, error: null, onLoadEarlier },
+    });
+    await vi.waitFor(() =>
+      expect(empty.container.querySelector('[data-timeline-loading="true"]')).not.toBeNull(),
+    );
   });
 });
 

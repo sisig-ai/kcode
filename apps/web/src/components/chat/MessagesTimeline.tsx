@@ -72,6 +72,8 @@ import {
   ChevronRightIcon,
 } from "lucide-react";
 import { Skeleton } from "../ui/skeleton";
+import { Spinner } from "../ui/spinner";
+import { InlineButton } from "../ui/button";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
@@ -227,6 +229,8 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
   ...TIMELINE_MAINTAIN_SCROLL_AT_END,
   animated: true,
 } as const satisfies MaintainScrollAtEndOptions;
+/** How close to the start a panel timeline loads older history, as a fraction of the viewport. */
+const PANEL_AUTO_LOAD_THRESHOLD = 0.25;
 
 const CITED_HISTORY_LOADING: CitedHistory = { _tag: "loading" };
 
@@ -494,6 +498,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listState.rememberedPosition?.atEnd === false || findOpen ? null : listIdentityKey,
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
+  // A panel that never had older pages must not announce "Start of conversation".
+  const [pagedHistoryIdentity, setPagedHistoryIdentity] = useState<string | null>(
+    historyControls?.hasMoreHistory ? listIdentityKey : null,
+  );
+  if (historyControls?.hasMoreHistory && pagedHistoryIdentity !== listIdentityKey) {
+    setPagedHistoryIdentity(listIdentityKey);
+  }
+  const panelAutoLoadArmedRef = useRef(false);
+  const panelShortHistoryFillRef = useRef(false);
+  const panelAutoLoadIdentityRef = useRef(listIdentityKey);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
@@ -781,7 +795,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     unmatchedPendingApprovals.length === 0 &&
     !isWorking &&
     parentThreadLink === null &&
-    historyControls === undefined &&
+    (historyControls === undefined ||
+      (!historyControls.hasMoreHistory &&
+        historyControls.error === null &&
+        !historyControls.gaps?.length)) &&
     footer === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
@@ -1034,12 +1051,94 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   };
 
+  // A panel chat reveals older history as the reader reaches the top. This only
+  // arms outside the top band, so one approach loads one page; the reader must
+  // leave the band before another page can load.
+  const syncPanelAutoLoadIdentity = () => {
+    if (panelAutoLoadIdentityRef.current === listIdentityKey) return;
+    panelAutoLoadIdentityRef.current = listIdentityKey;
+    panelAutoLoadArmedRef.current = false;
+    panelShortHistoryFillRef.current = false;
+  };
+  const armPanelAutoLoad = () => {
+    syncPanelAutoLoadIdentity();
+    if (!isPanelPresentation || historyControls === undefined) return;
+    if (
+      !historyControls.hasMoreHistory ||
+      historyControls.loading ||
+      historyControls.error !== null ||
+      restoringThreadPosition ||
+      settlingListIdentity !== null ||
+      findActive ||
+      citationPositioning ||
+      citationRequest !== null
+    ) {
+      return;
+    }
+    const node = listRef.current?.getScrollableNode();
+    if (!node) return;
+    if (node.scrollHeight <= node.clientHeight + 1) {
+      // Shorter than the viewport, so no scroll can reach the top: fill once.
+      if (panelShortHistoryFillRef.current) return;
+      panelShortHistoryFillRef.current = true;
+      historyControls.onLoadEarlier();
+      return;
+    }
+    if (node.scrollTop > node.clientHeight * PANEL_AUTO_LOAD_THRESHOLD + 1) {
+      panelAutoLoadArmedRef.current = true;
+    }
+  };
+  const armPanelAutoLoadStable = useStableCallback(armPanelAutoLoad);
+  const panelAutoLoadSituation = isPanelPresentation
+    ? [
+        historyControls?.hasMoreHistory === true,
+        historyControls?.loading === true,
+        historyControls?.error !== null,
+        restoringThreadPosition,
+        settlingListIdentity !== null,
+        findActive,
+        citationPositioning,
+        citationRequest !== null,
+        listIdentityKey,
+      ].join("|")
+    : null;
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- re-arms the panel's top-reveal loader after the list settles or an earlier page finishes
+  useLayoutEffect(() => {
+    if (panelAutoLoadSituation === null) return;
+    armPanelAutoLoadStable();
+  }, [armPanelAutoLoadStable, panelAutoLoadSituation]);
+  const handleStartReached = () => {
+    syncPanelAutoLoadIdentity();
+    if (!isPanelPresentation || historyControls === undefined) return;
+    if (
+      !historyControls.hasMoreHistory ||
+      historyControls.loading ||
+      historyControls.error !== null ||
+      restoringThreadPosition ||
+      findActive ||
+      citationPositioning ||
+      citationRequest !== null
+    ) {
+      return;
+    }
+    const node = listRef.current?.getScrollableNode();
+    if (!node) return;
+    const shorterThanViewport = node.scrollHeight <= node.clientHeight + 1;
+    if (!panelAutoLoadArmedRef.current) {
+      if (!shorterThanViewport || panelShortHistoryFillRef.current) return;
+      panelShortHistoryFillRef.current = true;
+    }
+    panelAutoLoadArmedRef.current = false;
+    historyControls.onLoadEarlier();
+  };
+
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);
     }
+    armPanelAutoLoad();
     scheduleMinimapRefresh();
   };
   const handleScrollStable = useStableCallback(handleScroll);
@@ -1242,10 +1341,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
         </div>
       </div>
     );
+  const showStartOfHistory =
+    isPanelPresentation &&
+    historyControls !== undefined &&
+    historyControls.hasMoreHistory === false &&
+    historyControls.error === null &&
+    pagedHistoryIdentity === listIdentityKey;
   const listHeader = (
     <>
       {parentThreadLink === null ? listHeaderLeadingContent : null}
-      {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
+      {historyControls ? (
+        <TimelineHistoryControl
+          {...historyControls}
+          presentation={presentation}
+          showStartOfHistory={showStartOfHistory}
+        />
+      ) : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
     </>
   );
@@ -1517,6 +1628,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
               }
               maintainScrollAtEndThreshold={1}
               onScroll={handleScroll}
+              {...(isPanelPresentation && historyControls !== undefined
+                ? {
+                    onStartReached: handleStartReached,
+                    onStartReachedThreshold: PANEL_AUTO_LOAD_THRESHOLD,
+                  }
+                : {})}
               onItemSizeChanged={scheduleMinimapRefresh}
               onMetricsChange={scheduleMinimapRefresh}
               // Keyboard scrolling only moves the focused element; F6 and clicks land here.
@@ -1556,9 +1673,49 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
 });
 
-function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
+function TimelineHistoryControl(
+  props: MessagesTimelineHistoryControls & {
+    readonly presentation: "page" | "panel";
+    readonly showStartOfHistory: boolean;
+  },
+) {
   const gt = useGT();
   const messages = useMessages();
+  if (props.presentation === "panel") {
+    if (!props.hasMoreHistory && props.error === null && !props.showStartOfHistory) {
+      return null;
+    }
+    return (
+      <div className="messages-timeline-row-frame">
+        <div className="chat-content-lane flex flex-col gap-1.5 pb-2">
+          {props.hasMoreHistory && props.loading ? (
+            <div
+              role="status"
+              className="flex items-center justify-center gap-1.5 py-1.5 text-muted-foreground text-xs"
+            >
+              <Spinner size="xs" tone="muted" aria-hidden="true" />
+              <span>{gt`Loading earlier messages…`}</span>
+            </div>
+          ) : null}
+          {props.hasMoreHistory && !props.loading ? (
+            <div className="flex justify-center">
+              <InlineButton tone="muted" touchTarget="padded" onClick={() => props.onLoadEarlier()}>
+                {gt`Load earlier messages`}
+              </InlineButton>
+            </div>
+          ) : null}
+          {!props.hasMoreHistory && props.showStartOfHistory ? (
+            <p className="text-center text-muted-foreground text-xs">{gt`Start of conversation`}</p>
+          ) : null}
+          {props.error !== null ? (
+            <p role="status" className="wrap-anywhere text-center text-muted-foreground text-xs">
+              {threadErrorText(props.error, messages)}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
   if (!props.hasMoreHistory && props.error === null) {
     return null;
   }

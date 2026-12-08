@@ -695,9 +695,12 @@ export default function ChatView(props: ChatViewProps) {
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const threadHistoryControls = (() => {
     const historyGaps = serverThreadHistory.gaps ?? [];
+    // A panel chat keeps the controls so its header can show the start-of-history row.
     if (
       routeThreadDetailRef === null ||
-      (!shouldShowLoadEarlierControl(serverThreadHistory) && historyGaps.length === 0)
+      (presentation !== "panel" &&
+        !shouldShowLoadEarlierControl(serverThreadHistory) &&
+        historyGaps.length === 0)
     ) {
       return undefined;
     }
