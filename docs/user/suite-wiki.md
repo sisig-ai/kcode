@@ -1,0 +1,35 @@
+# Suite wiki
+
+The Suite wiki is a set of linked pages that KCode builds from what a Suite already knows. It reads the Suite's memory, its Artifacts, and its finished member reports, then writes pages you can review. Every sentence in a page carries a citation to the exact words it came from, so you can check the source for yourself.
+
+The wiki is available on web and desktop only for now.
+
+## Turn it on
+
+The wiki is off by default for each Suite. Turn it on in the Suite's Wiki view, or in **Settings → Suites**. Each Suite has its own wiki and its own setting.
+
+## Build or refresh it
+
+Select **Synthesize now** to read new or changed sources. KCode proposes page edits and shows each page before and after. Approve the pages you want and reject the rest. Rejecting keeps the claims waiting, so you can approve them after a later run.
+
+A first build of a large Suite can take a few days. The wiki uses the Suite chat's own model, and each Suite gets 24 model calls per local day. KCode spreads the work across days instead of running without a limit.
+
+## Read a page
+
+Open any citation to see the source and the quoted words. If a source changes later, **Lint wiki** flags the page and the citation that no longer matches.
+
+Decisions you record in Suite memory are protected. A member report or an Artifact cannot remove an owner decision, even when it rewrites the same memory entry. **Standing orders** lists every owner decision verbatim.
+
+## What it reads
+
+- Suite memory, including entries you recorded.
+- Suite Artifacts, except `memory-archive` and `(conflict)` copies.
+- Finished member reports in the Suite chat.
+
+It does not read daily refresh checkpoints, unfinished reports, or the memory archive. It never changes a source.
+
+## Fix and undo
+
+**Lint wiki** finds broken links, orphan pages, missing citations, changed sources, and stale pages.
+
+**Undo** reverts one applied synthesis run. It reverts the whole run or nothing, and it refuses when a later run has changed one of those pages.

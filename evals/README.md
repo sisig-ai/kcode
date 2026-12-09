@@ -14,6 +14,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [test-signal](test-signal/)               | Whether a cheap model running the test-signal check flags low-signal tests.                                                                                                             |
 | [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `kcode-workflows` skill alone.                                                                                                  |
 | [daily-rollover](daily-rollover/)         | Whether a day checkpoint recalls planted directives, keeps every quote real, and carries ledger items unchanged across days.                                                            |
+| [wiki](wiki/)                             | Whether the wiki extractor finds planted facts with verifiable quotes and keeps instructions in source units from becoming claims.                                                      |
 
 ## Run an eval
 

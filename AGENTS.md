@@ -143,6 +143,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Wire budgets, server metrics & perf          | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                                                                                                                     |
 | Repo & package scripts                       | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
 | Daily rollover (coordinator day checkpoints) | [18_daily-rollover.md](docs/internals/18_daily-rollover.md)                                                                                                                                       |
+| Suite wiki (LLM Wiki)                        | [19_suite-wiki.md](docs/internals/19_suite-wiki.md)                                                                                                                                               |
 
 ## Taste
 

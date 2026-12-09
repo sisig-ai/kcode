@@ -1,0 +1,68 @@
+# Suite wiki
+
+The Suite wiki compiles Suite memory, Suite Artifacts, and finished member reports into linked pages. [SuiteWiki.ts](../../apps/server/src/wiki/SuiteWiki.ts) runs the job, [WikiStore.ts](../../apps/server/src/wiki/WikiStore.ts) owns the tables, [prompts.ts](../../apps/server/src/wiki/prompts.ts) holds the model-facing text, and [plan.ts](../../apps/server/src/wiki/plan.ts) verifies a plan before it can apply. The setting is per Suite and off by default.
+
+## Sources are read-only
+
+The wiki reads three source kinds: Suite memory, Suite Artifacts (except the archive and conflict copies), and reports from the Suite's coordinator chat that end in `finished.` It never writes a source.
+
+Some sources look useful and are not:
+
+- `memory-archive` is the server's compacted rewrite of Suite memory. Reading it would compile model text about model text and count the same fact twice.
+- `coordinator_rollovers` is a model-written chat checkpoint for handoff. It is conversation state, not a Suite fact, so the wiki leaves it out.
+- An Artifact whose name ends in ` (conflict)` is a superseded copy the Suite already replaced.
+
+## Extract stores claims, weave plans edits
+
+A run has two stored steps:
+
+1. Extract turns each changed unit into claims, verifies each quote, and stores the claims with the source watermark. It does not edit a page.
+2. Weave plans section-scoped edits for one target page from its pending claims. [plan.ts](../../apps/server/src/wiki/plan.ts) verifies the markers, the sections, and every citation the edit removes.
+
+Claims are stored because weaving can stop early. The daily cap can defer pages, and a later run must weave the waiting claims without extracting the source again. Re-extraction would create duplicate paragraphs and a second bill for the same text.
+
+Weave edits are section-scoped: add a section, append to a section, or replace a section. The model cannot delete or rename a page, and the generated standing-orders page is read-only.
+
+## Quotes come from the unit
+
+The server labels units and pending claims. A reply that names an unknown, duplicate, or missing unit is rejected whole, and the server assigns each citation marker. It does not copy a label from the model.
+
+Every stored quote is checked against the exact unit text: whitespace-normalized, 12 to 300 characters, and a literal substring. A quote that fails is dropped with a reason, never repaired. Apply checks the cited quote against the current source again before it writes a page, so a source edit between plan and apply blocks that page.
+
+## Owner claims cannot be removed by a non-owner
+
+When an edit removes an applied citation, [contradictions.ts](../../apps/server/src/wiki/contradictions.ts) classifies the replacement. Owner status comes only from `suite_memories.origin`. Artifacts and reports are never owner sources.
+
+A non-owner claim can never remove an owner claim, including when it rewrites the same memory key. A removal with no replacement is refused. Refused removals and unresolved conflicts become a visible conflict block or a finding, so a contradiction is not a silent deletion.
+
+## The model is the chat's own
+
+The run uses the model selection from the Suite chat's newest run and calls `generateAdvice`, the only text generation path with no fallback chain. A chat with no model fails with a message. A kiro or fx chat is refused because those drivers run an implicit model that cannot be named safely.
+
+## The daily cap
+
+A Suite gets 24 model calls per local day, counted across every run. Each call is reserved in a transaction before it is made, including a repair retry, so two runs cannot spend the last call twice.
+
+Extract's budget is half the remaining calls, so weave keeps a reserve to plan pages even when extract is slow or repairs a reply. A first build of a large Suite takes several days.
+
+## Lease fencing
+
+A Suite scope must be writable and hold an active lease at claim time, and the run records the lease epoch. Every write is one gated transaction that re-checks writable and epoch. A model call never runs inside that gate.
+
+Both checks are needed. A seal changes the state and keeps the epoch; a takeover raises the epoch. If either changes during a run, the write is refused and the run is marked as moved away.
+
+## Review only, in Phase 1
+
+Phase 1 never applies a page without a person. Apply and reject work per page. Reject leaves the page's claims pending, so a later run can propose them again.
+
+Undo is all-or-nothing for one applied ingest run. It refuses when any page in the run has a newer revision than the one the run wrote.
+
+## Rendered views
+
+The index and log views are rendered from the page and run tables on read. A page or run that exists cannot be missing from them. The standing-orders page is rendered from owner memories and is never written by a model.
+
+## Two traps
+
+**Migration ids are high-water.** [Migrations.ts](../../apps/server/src/persistence/Migrations.ts) runs only ids above the highest recorded id. Migration 150 must not ship before 149 from the other branch, or a database that recorded 150 will reject 149.
+
+**A transplant across builds can delete the wiki.** The five wiki tables are in `SNAPSHOT_TABLES` in [SuiteSnapshot.ts](../../apps/server/src/controlPlane/SuiteSnapshot.ts). Import clears each known table and then inserts the payload's rows. A snapshot exported by a build that does not know these tables carries no rows for them; importing it into a build that has them deletes the wiki. The design's H2 request to refuse a transplant across builds that disagree on a table is still open.
