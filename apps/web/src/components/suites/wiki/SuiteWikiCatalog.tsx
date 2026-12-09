@@ -33,6 +33,10 @@ const RUN_STATE_VARIANTS = {
   undone: "outline",
 } as const;
 
+function categoryLabel(category: string) {
+  return category.charAt(0).toUpperCase() + category.slice(1);
+}
+
 export function SuiteWikiCatalog({
   environmentId,
   suiteId,
@@ -112,8 +116,8 @@ export function SuiteWikiCatalog({
   }
 
   return (
-    <div className="flex min-h-0 flex-col @min-[1100px]/wiki:overflow-y-auto">
-      <div className="flex flex-col gap-1 px-2 py-2">
+    <div className="flex flex-col @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
+      <div className="flex flex-col gap-1 px-2 py-2 @max-[767px]/wiki:pe-14">
         <Input
           size="sm"
           value={query}
@@ -137,7 +141,7 @@ export function SuiteWikiCatalog({
           return (
             <section key={category} className="flex flex-col gap-0.5">
               <h3 className="flex items-baseline justify-between gap-2 px-2 pb-1 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                <span className="truncate capitalize">{category}</span>
+                <span className="truncate">{categoryLabel(category)}</span>
                 <span className="shrink-0 tabular-nums">{pages.length}</span>
               </h3>
               <ul className="flex flex-col gap-0.5">

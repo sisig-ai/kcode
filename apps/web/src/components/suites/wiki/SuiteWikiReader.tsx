@@ -34,7 +34,7 @@ export function SuiteWikiReader({
 
   if (slug === null) {
     return (
-      <article className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[1100px]/wiki:overflow-y-auto">
+      <article className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
         <WikiHeading title={gt`Index`} />
         <ChatMarkdown
           text={wikiMarkdownToReaderMarkdown(index.indexMarkdown, knownSlugs, basePath)}
@@ -72,7 +72,7 @@ export function SuiteWikiReader({
   const compiled = page.compiledThrough.length > 0 ? page.compiledThrough : page.updatedAt;
   const markdown = wikiMarkdownToReaderMarkdown(page.body, knownSlugs, basePath);
   return (
-    <article className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[1100px]/wiki:overflow-y-auto">
+    <article className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
       <WikiHeading title={page.title} />
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge size="sm" variant="outline">

@@ -32,7 +32,7 @@ export function SuiteWikiContextPanel({
     pages.find((candidate) => candidate.slug === slug)?.title ?? slug;
 
   return (
-    <div className="flex min-h-0 flex-col @min-[1100px]/wiki:overflow-y-auto">
+    <div className="flex flex-col @min-[768px]/wiki:max-h-56 @min-[768px]/wiki:overflow-y-auto @min-[1024px]/wiki:min-h-0 @min-[1024px]/wiki:flex-1 @min-[1024px]/wiki:max-h-none">
       <div className="flex items-center justify-between gap-2 px-3 py-2">
         <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
           <T>Context</T>

@@ -359,7 +359,7 @@ it("lists categories and pages with standing orders pinned first", async () => {
 
   await expect.element(screen.getByText("Every owner decision, verbatim.")).toBeVisible();
   await expect.element(screen.getByText("The plan for the beta.")).toBeVisible();
-  expect(screen.container.textContent).toContain("decisions");
+  expect(screen.container.textContent).toContain("Decisions");
   const pages = [...screen.container.querySelectorAll("[data-wiki-page]")];
   expect(pages[0]?.getAttribute("data-wiki-page")).toBe("standing-orders");
   expect(pages.map((page) => page.getAttribute("data-wiki-page"))).toContain("beta-plan");

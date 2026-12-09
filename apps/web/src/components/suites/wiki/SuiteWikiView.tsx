@@ -250,6 +250,7 @@ function SuiteWikiContent({
     index?.enabled === true &&
     suite.wiki?.lastRunState === "planned" &&
     bannerRunId !== null;
+  const showContext = effectiveSlug !== null && runId === null && page.state.status === "ready";
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -260,7 +261,7 @@ function SuiteWikiContent({
         wikiActions={toolbar}
       />
       {showBanner ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/60 bg-warning/8 px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border/60 bg-warning/8 ps-3 pe-14 py-1.5">
           <p className="min-w-0 flex-1 text-foreground text-xs">
             <T>A synthesized edit is ready for review.</T>
           </p>
@@ -306,57 +307,59 @@ function SuiteWikiContent({
           onBuild={() => void runSynthesize()}
         />
       ) : (
-        <div
-          className={cn(
-            "grid min-h-0 flex-1 grid-cols-1 overflow-y-auto @min-[1100px]/wiki:overflow-hidden",
-            effectiveSlug === null || runId !== null
-              ? "@min-[1100px]/wiki:grid-cols-[17rem_minmax(0,1fr)]"
-              : "@min-[1100px]/wiki:grid-cols-[17rem_minmax(0,1fr)_21rem]",
-          )}
-        >
-          <aside className="min-h-0 border-b border-border/60 @min-[1100px]/wiki:border-b-0 @min-[1100px]/wiki:border-r">
-            <SuiteWikiCatalog
-              environmentId={environmentId}
-              suiteId={suiteId}
-              index={ready.index}
-              runs={ready.runs}
-              lintFindings={ready.lintFindings}
-              selectedSlug={effectiveSlug}
-              onOpenSlug={openSlug}
-              onOpenRun={openRun}
-            />
-          </aside>
-          <div className="flex min-h-0 min-w-0 flex-col">
-            {runId !== null ? (
-              <SuiteWikiRunPanel
-                environmentId={environmentId}
-                suite={suite}
-                runId={runId}
-                state={run.state}
-                onChanged={reloadOpenPage}
-                onClose={closeRun}
-              />
-            ) : (
-              <SuiteWikiReader
-                index={ready.index}
-                pageState={page.state}
-                slug={effectiveSlug}
-                basePath={basePath}
-                knownSlugs={knownSlugs}
-                onOpenSlug={openSlug}
-                onOpenIndex={openIndex}
-              />
+        <div className="@container/wiki flex min-h-0 flex-1 flex-col">
+          <div
+            className={cn(
+              "grid min-h-0 flex-1 grid-cols-1 overflow-y-auto @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:grid-cols-[17rem_minmax(0,1fr)]",
+              showContext
+                ? "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)_auto] @min-[1024px]/wiki:grid-cols-[17rem_minmax(0,1fr)_21rem] @min-[1024px]/wiki:grid-rows-[minmax(0,1fr)]"
+                : "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)]",
             )}
-          </div>
-          {effectiveSlug !== null && runId === null && page.state.status === "ready" ? (
-            <aside className="min-h-0 border-t border-border/60 @min-[1100px]/wiki:border-t-0 @min-[1100px]/wiki:border-l">
-              <SuiteWikiContextPanel
-                page={page.state.page}
-                pages={ready.index.pages}
+          >
+            <aside className="border-b border-border/60 @min-[768px]/wiki:flex @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-col @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:border-b-0 @min-[768px]/wiki:border-r">
+              <SuiteWikiCatalog
+                environmentId={environmentId}
+                suiteId={suiteId}
+                index={ready.index}
+                runs={ready.runs}
+                lintFindings={ready.lintFindings}
+                selectedSlug={effectiveSlug}
                 onOpenSlug={openSlug}
+                onOpenRun={openRun}
               />
             </aside>
-          ) : null}
+            <div className="flex min-w-0 flex-col @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:overflow-hidden">
+              {runId !== null ? (
+                <SuiteWikiRunPanel
+                  environmentId={environmentId}
+                  suite={suite}
+                  runId={runId}
+                  state={run.state}
+                  onChanged={reloadOpenPage}
+                  onClose={closeRun}
+                />
+              ) : (
+                <SuiteWikiReader
+                  index={ready.index}
+                  pageState={page.state}
+                  slug={effectiveSlug}
+                  basePath={basePath}
+                  knownSlugs={knownSlugs}
+                  onOpenSlug={openSlug}
+                  onOpenIndex={openIndex}
+                />
+              )}
+            </div>
+            {showContext ? (
+              <aside className="border-t border-border/60 @min-[768px]/wiki:col-span-2 @min-[768px]/wiki:min-h-0 @min-[1024px]/wiki:col-span-1 @min-[1024px]/wiki:flex @min-[1024px]/wiki:flex-col @min-[1024px]/wiki:overflow-hidden @min-[1024px]/wiki:border-t-0 @min-[1024px]/wiki:border-l">
+                <SuiteWikiContextPanel
+                  page={page.state.page}
+                  pages={ready.index.pages}
+                  onOpenSlug={openSlug}
+                />
+              </aside>
+            ) : null}
+          </div>
         </div>
       )}
     </SidebarInset>

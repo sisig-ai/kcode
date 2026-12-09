@@ -128,7 +128,7 @@ export function SuiteWikiRunPanel({
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[1100px]/wiki:overflow-y-auto">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
       <div className="flex items-center gap-1">
         <Button size="xs" variant="ghost" aria-label={gt`Back to the wiki`} onClick={onClose}>
           <ArrowLeftIcon />
