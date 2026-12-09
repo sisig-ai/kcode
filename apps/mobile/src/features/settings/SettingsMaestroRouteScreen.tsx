@@ -1,12 +1,16 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   MAESTRO_INSTRUCTIONS_MAX_LENGTH,
   type MaestroMemoryEntry,
   type MaestroMemoryKind,
+  type MemoryArchiveEntry,
+  type MemoryConsolidationRunSummary,
   type ModelSelection,
 } from "@kcode/contracts";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
+import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
@@ -14,11 +18,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { relativeTime } from "../../lib/time";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { suiteCommands } from "../../state/suites";
+import { runsWithProposals } from "../suites/memoryConsolidationReview";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -57,10 +64,20 @@ const clockFieldClassName =
 
 type DailyRolloverPatch = {
   readonly enabled?: boolean;
+  readonly consolidation?: "off" | "shadow" | "auto";
   readonly time?: string;
   readonly timeZone?: string | null;
   readonly modelSelection?: ModelSelection | null;
 };
+
+type ConsolidationState =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | {
+      readonly status: "ready";
+      readonly runs: ReadonlyArray<MemoryConsolidationRunSummary>;
+      readonly entries: ReadonlyArray<MemoryArchiveEntry>;
+    };
 
 type MemoriesState =
   | { readonly status: "loading" }
@@ -70,6 +87,7 @@ type MemoriesState =
 export function SettingsMaestroRouteScreen() {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
@@ -116,7 +134,9 @@ export function SettingsMaestroRouteScreen() {
     );
 
   const dailyRollover = reference?.settings.dailyRollover ?? null;
-  const mixedDailyRollover = (key: "enabled" | "time" | "timeZone" | "modelSelection") =>
+  const mixedDailyRollover = (
+    key: "enabled" | "consolidation" | "time" | "timeZone" | "modelSelection",
+  ) =>
     reference !== null &&
     targets.some(
       (target) => target.settings.dailyRollover[key] !== reference.settings.dailyRollover[key],
@@ -204,6 +224,109 @@ export function SettingsMaestroRouteScreen() {
       destructive: true,
       onConfirm: () => void forget(entry),
     });
+  };
+
+  const listConsolidationRuns = useAtomCommand(suiteCommands.listMemoryConsolidationRuns, {
+    reportFailure: false,
+  });
+  const listConsolidationJournal = useAtomCommand(suiteCommands.listMemoryConsolidationJournal, {
+    reportFailure: false,
+  });
+  const runConsolidationNow = useAtomCommand(suiteCommands.runMemoryConsolidationNow, {
+    reportFailure: false,
+  });
+  const eraseJournalEntry = useAtomCommand(suiteCommands.eraseMemoryConsolidationJournalEntry, {
+    reportFailure: false,
+  });
+  const canRunConsolidationNow = useAtomValue(
+    suiteCommands.runMemoryConsolidationNow.permissionAtom(memoriesEnvironmentId),
+  );
+  const canEraseJournalEntry = useAtomValue(
+    suiteCommands.eraseMemoryConsolidationJournalEntry.permissionAtom(memoriesEnvironmentId),
+  );
+  const [consolidation, setConsolidation] = useState<ConsolidationState>({ status: "loading" });
+  const [consolidationScope, setConsolidationScope] = useState(memoriesEnvironmentId);
+  const [consolidationReload, setConsolidationReload] = useState(0);
+  if (consolidationScope !== memoriesEnvironmentId) {
+    setConsolidationScope(memoriesEnvironmentId);
+    setConsolidation({ status: "loading" });
+  }
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the selected environment's Maestro runs and journal from the server
+  useEffect(() => {
+    if (memoriesEnvironmentId === null) return;
+    let cancelled = false;
+    void (async () => {
+      const runsResult = await listConsolidationRuns({
+        environmentId: memoriesEnvironmentId,
+        input: { scope: { kind: "maestro" } },
+      });
+      if (cancelled) return;
+      if (runsResult._tag !== "Success") {
+        setConsolidation({ status: "error" });
+        return;
+      }
+      const journalResult = await listConsolidationJournal({
+        environmentId: memoriesEnvironmentId,
+        input: { scope: { kind: "maestro" }, limit: 50 },
+      });
+      if (cancelled) return;
+      setConsolidation(
+        journalResult._tag === "Success"
+          ? { status: "ready", runs: runsResult.value.runs, entries: journalResult.value.entries }
+          : { status: "error" },
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reloads only when the environment or the reload counter changes
+  }, [listConsolidationJournal, listConsolidationRuns, memoriesEnvironmentId, consolidationReload]);
+
+  const runConsolidationNowForMaestro = async () => {
+    if (memoriesEnvironmentId === null) return;
+    const result = await runConsolidationNow({
+      environmentId: memoriesEnvironmentId,
+      input: { scope: { kind: "maestro" } },
+    });
+    if (result._tag === "Success") {
+      setConsolidationReload((count) => count + 1);
+      return;
+    }
+    Dialog.alert(gt`An error occurred.`, String(squashAtomCommandFailure(result)));
+  };
+
+  const eraseJournal = async (entry: MemoryArchiveEntry) => {
+    if (memoriesEnvironmentId === null) return;
+    const result = await eraseJournalEntry({
+      environmentId: memoriesEnvironmentId,
+      input: { archiveId: entry.archiveId },
+    });
+    if (result._tag === "Success") {
+      setConsolidationReload((count) => count + 1);
+      return;
+    }
+    Dialog.alert(gt`An error occurred.`, String(squashAtomCommandFailure(result)));
+  };
+
+  const confirmEraseJournal = (entry: MemoryArchiveEntry) => {
+    Dialog.confirm({
+      title: gt`Erase`,
+      message: entry.key,
+      confirmText: gt`Erase`,
+      destructive: true,
+      onConfirm: () => void eraseJournal(entry),
+    });
+  };
+
+  const openConsolidationRun = (run: MemoryConsolidationRunSummary) => {
+    if (memoriesEnvironmentId === null) return;
+    navigation.dispatch(
+      StackActions.push("MemoryConsolidationRun", {
+        environmentId: String(memoriesEnvironmentId),
+        runId: run.runId,
+      }),
+    );
   };
 
   if (targets.length === 0) {
@@ -333,6 +456,71 @@ export function SettingsMaestroRouteScreen() {
                   />
                 </>
               ) : null}
+              <View className="gap-2 px-4 py-3">
+                <Text className="text-sm text-foreground">{gt`Memory cleanup`}</Text>
+                {dailyRollover.consolidation === "auto" ? (
+                  <Text className="text-sm text-foreground-muted">{gt`Automatic`}</Text>
+                ) : (
+                  <View className={canWrite ? undefined : "opacity-40"}>
+                    <SegmentedControl
+                      variant="card"
+                      options={[
+                        { value: "off" as const, label: gt`Off` },
+                        { value: "shadow" as const, label: gt`Suggest only` },
+                      ]}
+                      selected={dailyRollover.consolidation}
+                      onSelect={(consolidation) => {
+                        if (canWrite) saveDailyRollover({ consolidation });
+                      }}
+                    />
+                  </View>
+                )}
+              </View>
+              {memoriesEnvironmentId === null ? null : (
+                <>
+                  <View className="px-4 pb-3">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Run cleanup now`}
+                      accessibilityState={{ disabled: !canRunConsolidationNow }}
+                      disabled={!canRunConsolidationNow}
+                      hitSlop={8}
+                      className="self-start px-1 py-1 active:opacity-60"
+                      onPress={() => void runConsolidationNowForMaestro()}
+                    >
+                      <Text className="text-sm text-primary-text">{gt`Run cleanup now`}</Text>
+                    </Pressable>
+                  </View>
+                  <View className="gap-1 px-4 py-3">
+                    <Text className="text-sm text-foreground">{gt`Suggestions`}</Text>
+                    {consolidation.status === "ready" &&
+                    runsWithProposals(consolidation.runs).length > 0
+                      ? runsWithProposals(consolidation.runs).map((run, index) => (
+                          <SuggestionRunRow
+                            key={run.runId}
+                            run={run}
+                            separated={index > 0}
+                            onOpen={() => openConsolidationRun(run)}
+                          />
+                        ))
+                      : null}
+                  </View>
+                  <View className="gap-1 px-4 py-3">
+                    <Text className="text-sm text-foreground">{gt`Journal`}</Text>
+                    {consolidation.status === "ready"
+                      ? consolidation.entries.map((entry, index) => (
+                          <JournalEntryRow
+                            key={entry.archiveId}
+                            entry={entry}
+                            separated={index > 0}
+                            canErase={canEraseJournalEntry}
+                            onErase={() => confirmEraseJournal(entry)}
+                          />
+                        ))
+                      : null}
+                  </View>
+                </>
+              )}
             </>
           )}
         </SettingsSection>
@@ -478,6 +666,70 @@ function MemoryRow(props: {
         >
           <SymbolView name="trash" size={16} tintColorClassName="accent-danger-foreground" />
         </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function SuggestionRunRow(props: {
+  readonly run: MemoryConsolidationRunSummary;
+  readonly separated: boolean;
+  readonly onOpen: () => void;
+}) {
+  const m = useMessages();
+  return (
+    <View>
+      {props.separated ? <View className="h-px bg-border-subtle" /> : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${props.run.localDate} · ${props.run.state}`}
+        className="gap-0.5 py-2 active:opacity-60"
+        onPress={props.onOpen}
+      >
+        <Text className="text-base text-foreground">
+          {props.run.localDate} · {props.run.state}
+        </Text>
+        <Text textRole="caption" className="text-foreground-muted">
+          {relativeTime(props.run.createdAt, undefined, m)}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function JournalEntryRow(props: {
+  readonly entry: MemoryArchiveEntry;
+  readonly separated: boolean;
+  readonly canErase: boolean;
+  readonly onErase: () => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <View>
+      {props.separated ? <View className="h-px bg-border-subtle" /> : null}
+      <View className="gap-1 py-2">
+        <Text className="text-base text-foreground" numberOfLines={1}>
+          {props.entry.key}
+        </Text>
+        <Text className="text-sm leading-normal text-foreground-muted">{props.entry.reason}</Text>
+        <Text className="text-sm leading-normal text-foreground-muted">{props.entry.text}</Text>
+        <View className="flex-row items-center gap-2">
+          <Text textRole="caption" className="min-w-0 flex-1 text-foreground-muted">
+            {relativeTime(props.entry.archivedAt, undefined, m)}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Erase`}
+            accessibilityState={{ disabled: !props.canErase }}
+            disabled={!props.canErase}
+            hitSlop={8}
+            className="px-1 py-1 active:opacity-60"
+            onPress={props.onErase}
+          >
+            <Text className="text-sm text-destructive">{gt`Erase`}</Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );

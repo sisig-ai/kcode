@@ -107,6 +107,16 @@ function SuiteNeedsYouList(props: { readonly suite: ScopedSuite }) {
     );
   };
 
+  const openReview = (item: SuiteNeedsYouItem) => {
+    if (item.proposalRunId === undefined) return;
+    navigation.dispatch(
+      StackActions.push("MemoryConsolidationRun", {
+        environmentId: String(environmentId),
+        runId: item.proposalRunId,
+      }),
+    );
+  };
+
   return (
     <ScreenScrollView contentContainerClassName="gap-5 px-4 pt-3">
       {suite.needsYou.length === 0 ? (
@@ -122,6 +132,7 @@ function SuiteNeedsYouList(props: { readonly suite: ScopedSuite }) {
                 canDismiss={canDismiss}
                 onOpen={openThread}
                 onDismiss={dismiss}
+                onReview={openReview}
               />
               {index < suite.needsYou.length - 1 ? (
                 <View className="ml-4 h-px bg-border-subtle" />
@@ -157,6 +168,7 @@ function NeedsYouRow(props: {
   readonly canDismiss: boolean;
   readonly onOpen: (item: SuiteNeedsYouItem) => void;
   readonly onDismiss: (item: SuiteNeedsYouItem) => void;
+  readonly onReview: (item: SuiteNeedsYouItem) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -182,6 +194,19 @@ function NeedsYouRow(props: {
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
           {m(NEEDS_YOU_KIND_LABELS[item.kind])} · {relativeTime(item.since, undefined, m)}
         </Text>
+        {item.proposalRunId === undefined ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Review`}
+            hitSlop={8}
+            className="px-1 py-1 active:opacity-60"
+            onPress={() => props.onReview(item)}
+          >
+            <Text className="text-sm text-primary-text">
+              <T>Review</T>
+            </Text>
+          </Pressable>
+        )}
         {item.kind === "needs_user" ? (
           <Pressable
             accessibilityRole="button"

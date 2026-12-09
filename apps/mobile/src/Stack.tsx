@@ -89,6 +89,7 @@ import { SuiteArtifactsScreen } from "./features/suites/SuiteArtifactsScreen";
 import { SuiteMemoriesScreen } from "./features/suites/SuiteMemoriesScreen";
 import { SuiteCommitmentsScreen } from "./features/suites/SuiteCommitmentsScreen";
 import { SuiteNeedsYouScreen } from "./features/suites/SuiteNeedsYouScreen";
+import { MemoryConsolidationRunScreen } from "./features/suites/MemoryConsolidationRunScreen";
 import { SuiteAutonomyScreen } from "./features/suites/SuiteAutonomyScreen";
 import { SuiteBackgroundModelPickerScreen } from "./features/suites/SuiteBackgroundModelPickerScreen";
 import { SuiteIconScreen } from "./features/suites/SuiteIconScreen";
@@ -216,6 +217,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SuiteMemories: msg("Memories"),
   SuiteCommitments: msg("Commitments"),
   SuiteNeedsYou: msg("Needs you"),
+  MemoryConsolidationRun: msg("Memory cleanup"),
   SuiteAutonomy: msg("Autonomy"),
   SuiteBackgroundModelPicker: msg("Background model"),
   SuiteIcon: msg("Suite icon"),
@@ -699,6 +701,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     SuiteNeedsYou: createNativeStackScreen({
       screen: SuiteNeedsYouScreen,
       linking: `${SUITE_LINKING_PREFIX}/needs-you`,
+      options: pageRoute(),
+    }),
+    MemoryConsolidationRun: createNativeStackScreen({
+      screen: MemoryConsolidationRunScreen,
+      linking: "memory-consolidation/:environmentId/:runId",
       options: pageRoute(),
     }),
     SuiteAutonomy: createNativeStackScreen({
