@@ -14,6 +14,7 @@ import {
   type WikiPagePlanOutcome,
   type WikiPagePlanView,
   type WikiPageSummary,
+  type WikiRunCounts,
   type WikiRunDetail,
   type WikiRunKind,
   type WikiRunState,
@@ -127,6 +128,7 @@ interface RunResult {
   sourcesRead: number;
   claimsExtracted: number;
   capped: boolean;
+  pagesRestored: number;
 }
 
 const emptyResult = (): RunResult => ({
@@ -136,6 +138,7 @@ const emptyResult = (): RunResult => ({
   sourcesRead: 0,
   claimsExtracted: 0,
   capped: false,
+  pagesRestored: 0,
 });
 
 const parsePlans = (json: string | null): PagePlanRecord[] => {
@@ -195,6 +198,26 @@ const toCitation = (row: WikiStore.WikiClaimRow, marker: string): WikiCitation =
   quoteState: row.quoteState as WikiCitation["quoteState"],
 });
 
+const counted = (count: number, one: string, other: string): string =>
+  `${count} ${count === 1 ? one : other}`;
+
+const countsOfRun = (row: WikiStore.WikiRunRow): WikiRunCounts => {
+  const plans = parsePlans(row.planJson);
+  const result = parseResult(row.resultJson);
+  const pending = plans.filter((plan) => plan.outcome === "pending");
+  return {
+    sources: result.sourcesRead,
+    pagesPlanned: pending.length,
+    pagesApplied: plans.filter((plan) => plan.outcome === "applied").length,
+    pagesRejected: plans.filter((plan) => plan.outcome === "rejected").length,
+    pagesRestored: plans.filter((plan) => plan.outcome === "undone").length + result.pagesRestored,
+    claimsWaiting: pending.reduce(
+      (waiting, plan) => waiting + plan.used.length + plan.unused.length,
+      0,
+    ),
+  };
+};
+
 const toRunSummary = (row: WikiStore.WikiRunRow): WikiRunSummary => ({
   runId: row.runId,
   kind: row.kind as WikiRunKind,
@@ -206,6 +229,7 @@ const toRunSummary = (row: WikiStore.WikiRunRow): WikiRunSummary => ({
   appliedAt: row.appliedAt,
   summary: row.summary,
   undoesRunId: row.undoesRunId,
+  counts: countsOfRun(row),
 });
 
 const toPagePlanView = (
@@ -1260,7 +1284,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
     const state: WikiRunState = pendingPlans.length > 0 ? "planned" : "noop";
-    const summary = `${sourcesRead} sources, ${pendingPlans.length} pages planned, ${pendingAfter} claims waiting${capped ? "; daily cap reached" : ""}`;
+    const summary = `${counted(sourcesRead, "source", "sources")}, ${counted(pendingPlans.length, "page planned", "pages planned")}, ${counted(pendingAfter, "claim waiting", "claims waiting")}${capped ? "; daily cap reached" : ""}`;
     const finalResult: RunResult = {
       dropped,
       findings,
@@ -1268,6 +1292,7 @@ const make = Effect.gen(function* () {
       sourcesRead,
       claimsExtracted,
       capped,
+      pagesRestored: 0,
     };
     const planJson = encodeJson(plans);
     const committed = yield* fence(
@@ -1529,7 +1554,8 @@ const make = Effect.gen(function* () {
     if (run.state !== "applied" || run.kind !== "ingest") {
       return yield* new SuiteWikiError({ reason: "Only an applied run can be undone." });
     }
-    const plans = parsePlans(run.planJson).filter((plan) => plan.outcome === "applied");
+    const allPlans = parsePlans(run.planJson);
+    const plans = allPlans.filter((plan) => plan.outcome === "applied");
     if (plans.length === 0) {
       return yield* new SuiteWikiError({ reason: "This run applied no pages." });
     }
@@ -1646,7 +1672,9 @@ const make = Effect.gen(function* () {
             });
           }
           yield* WikiStore.updateClaims(updates);
+          plan.outcome = "undone";
         }
+        yield* WikiStore.setRunPlanJson({ runId, planJson: encodeJson(allPlans) });
         yield* WikiStore.setRunUndone({ runId, now });
         yield* WikiStore.insertRunRow({
           runId: undoRunId,
@@ -1656,8 +1684,8 @@ const make = Effect.gen(function* () {
           localDate,
           state: "applied",
           epoch: run.epoch,
-          resultJson: null,
-          summary: `Undid ${runId.slice(0, 8)}: ${plans.length} pages restored`,
+          resultJson: encodeJson({ pagesRestored: plans.length }),
+          summary: `Undid ${runId.slice(0, 8)}: ${counted(plans.length, "page restored", "pages restored")}`,
           undoesRunId: runId,
           now,
         });
@@ -1779,7 +1807,7 @@ const make = Effect.gen(function* () {
           state: "applied",
           epoch,
           resultJson: encodeJson({ findings: lintResult.findings }),
-          summary: `${lintResult.findings.length} findings`,
+          summary: counted(lintResult.findings.length, "finding", "findings"),
           undoesRunId: null,
           now,
         });

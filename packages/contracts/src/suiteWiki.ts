@@ -99,6 +99,17 @@ export const WikiFinding = Schema.Struct({
 });
 export type WikiFinding = typeof WikiFinding.Type;
 
+/** Live counts for a run, computed from its plans so apply, reject and undo stay current. */
+export const WikiRunCounts = Schema.Struct({
+  sources: Schema.Number,
+  pagesPlanned: Schema.Number,
+  pagesApplied: Schema.Number,
+  pagesRejected: Schema.Number,
+  pagesRestored: Schema.Number,
+  claimsWaiting: Schema.Number,
+});
+export type WikiRunCounts = typeof WikiRunCounts.Type;
+
 export const WikiRunSummary = Schema.Struct({
   runId: Schema.String,
   kind: WikiRunKind,
@@ -110,10 +121,17 @@ export const WikiRunSummary = Schema.Struct({
   appliedAt: Schema.NullOr(Schema.String),
   summary: Schema.NullOr(Schema.String),
   undoesRunId: Schema.NullOr(Schema.String),
+  counts: Schema.optional(WikiRunCounts),
 });
 export type WikiRunSummary = typeof WikiRunSummary.Type;
 
-export const WikiPagePlanOutcome = Schema.Literals(["pending", "applied", "rejected", "skipped"]);
+export const WikiPagePlanOutcome = Schema.Literals([
+  "pending",
+  "applied",
+  "rejected",
+  "skipped",
+  "undone",
+]);
 export type WikiPagePlanOutcome = typeof WikiPagePlanOutcome.Type;
 
 /** One page a run proposes: the body before and after, so a reviewer can accept or reject it. */

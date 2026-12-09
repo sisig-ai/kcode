@@ -765,6 +765,8 @@ it.effect("rejects one page, applies the other, and undoes it", () => {
 
       const detail = yield* wiki.applyRun(SUITE, runId);
       assert.equal(detail.pages.find((page) => page.slug === "alpha")?.outcome, "applied");
+      assert.equal(detail.run.counts?.claimsWaiting, 0);
+      assert.equal(detail.run.counts?.pagesApplied, 1);
       const alphaPage = (yield* pageRows(sql)).find((page) => page.slug === "alpha");
       assert.equal(alphaPage?.revision, 1);
       const alphaClaims = (yield* claimRows(sql)).filter((row) => row.targetSlug === "alpha");
@@ -775,8 +777,18 @@ it.effect("rejects one page, applies the other, and undoes it", () => {
       assert.isUndefined(afterUndo.find((page) => page.slug === "alpha"));
       const undoClaims = (yield* claimRows(sql)).filter((row) => row.targetSlug === "alpha");
       assert.isTrue(undoClaims.every((row) => row.state === "pending"));
+      const undoneDetail = yield* wiki.readRun(SUITE, runId);
+      assert.equal(undoneDetail.pages.find((page) => page.slug === "alpha")?.outcome, "undone");
+      assert.equal(undoneDetail.pages.find((page) => page.slug === "beta")?.outcome, "rejected");
+      assert.equal(undoneDetail.run.counts?.pagesRestored, 1);
+      assert.equal(undoneDetail.run.counts?.claimsWaiting, 0);
       const runs = yield* wiki.listRuns(SUITE);
-      assert.isTrue(runs.some((run) => run.kind === "undo"));
+      const undoRun = runs.find((run) => run.kind === "undo");
+      assert.isDefined(undoRun);
+      assert.equal(undoRun?.counts?.pagesRestored, 1);
+      assert.equal(undoRun?.counts?.pagesApplied, 0);
+      assert.equal(undoRun?.counts?.claimsWaiting, 0);
+      assert.equal(undoRun?.summary, `Undid ${runId.slice(0, 8)}: 1 page restored`);
 
       // A later revision of the page refuses the whole undo.
       yield* seedMemory(sql, "gamma", "Gamma page fact is durable.");

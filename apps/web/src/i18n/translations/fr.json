@@ -23784,5 +23784,65 @@
   "de27201c145e7a46": "Pages obsolètes",
   "6663785cb4116d32": "Conflits de propriétaire",
   "9e130cad343ef452": "Contradictions",
-  "3621b68bdaed7854": "Ignoré"
+  "3621b68bdaed7854": "Ignoré",
+  "a7d0d6a53a6771ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " source"],
+        "other": [["count"], " sources"]
+      }
+    ]
+  ],
+  "8e9c7b6d9382558a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page planifiée"],
+        "other": [["count"], " pages planifiées"]
+      }
+    ]
+  ],
+  "839a1dce149d1c90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page mise à jour"],
+        "other": [["count"], " pages mises à jour"]
+      }
+    ]
+  ],
+  "1aed85affa350d73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page rejetée"],
+        "other": [["count"], " pages rejetées"]
+      }
+    ]
+  ],
+  "a1ce07d57de6fff8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page restaurée"],
+        "other": [["count"], " pages restaurées"]
+      }
+    ]
+  ],
+  "6046f743b3238caf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " affirmation en attente"],
+        "other": [["count"], " affirmations en attente"]
+      }
+    ]
+  ]
 }

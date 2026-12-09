@@ -19,6 +19,7 @@ import {
   WIKI_FINDING_KIND_LABELS,
   WIKI_RUN_KIND_LABELS,
   WIKI_RUN_STATE_LABELS,
+  wikiRunSummaryText,
 } from "./wikiLabels";
 
 const SEARCH_DEBOUNCE_MS = 200;
@@ -175,28 +176,31 @@ export function SuiteWikiCatalog({
           </p>
         ) : (
           <ul className="flex flex-col gap-0.5">
-            {runs.map((run) => (
-              <li key={run.runId}>
-                <button
-                  type="button"
-                  className="flex w-full cursor-pointer flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
-                  onClick={() => onOpenRun(run.runId)}
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="min-w-0 flex-1 truncate text-foreground text-xs">
-                      {m(WIKI_RUN_KIND_LABELS[run.kind])}
+            {runs.map((run) => {
+              const summary = wikiRunSummaryText(run, m) ?? run.summary;
+              return (
+                <li key={run.runId}>
+                  <button
+                    type="button"
+                    className="flex w-full cursor-pointer flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+                    onClick={() => onOpenRun(run.runId)}
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 flex-1 truncate text-foreground text-xs">
+                        {m(WIKI_RUN_KIND_LABELS[run.kind])}
+                      </span>
+                      <Badge size="sm" variant={RUN_STATE_VARIANTS[run.state]}>
+                        {m(WIKI_RUN_STATE_LABELS[run.state])}
+                      </Badge>
                     </span>
-                    <Badge size="sm" variant={RUN_STATE_VARIANTS[run.state]}>
-                      {m(WIKI_RUN_STATE_LABELS[run.state])}
-                    </Badge>
-                  </span>
-                  <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
-                    <span>{formatRelativeTimeLabel(run.createdAt, undefined, m)}</span>
-                    {run.summary === null ? null : <span className="truncate">{run.summary}</span>}
-                  </span>
-                </button>
-              </li>
-            ))}
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
+                      <span>{formatRelativeTimeLabel(run.createdAt, undefined, m)}</span>
+                      {summary === null ? null : <span className="truncate">{summary}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

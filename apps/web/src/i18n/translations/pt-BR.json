@@ -23684,5 +23684,65 @@
   "de27201c145e7a46": "Páginas desatualizadas",
   "6663785cb4116d32": "Conflitos de proprietário",
   "9e130cad343ef452": "Contradições",
-  "3621b68bdaed7854": "Ignorado"
+  "3621b68bdaed7854": "Ignorado",
+  "a7d0d6a53a6771ad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fonte"],
+        "other": [["count"], " fontes"]
+      }
+    ]
+  ],
+  "8e9c7b6d9382558a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " página planejada"],
+        "other": [["count"], " páginas planejadas"]
+      }
+    ]
+  ],
+  "839a1dce149d1c90": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " página atualizada"],
+        "other": [["count"], " páginas atualizadas"]
+      }
+    ]
+  ],
+  "1aed85affa350d73": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " página rejeitada"],
+        "other": [["count"], " páginas rejeitadas"]
+      }
+    ]
+  ],
+  "a1ce07d57de6fff8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " página restaurada"],
+        "other": [["count"], " páginas restauradas"]
+      }
+    ]
+  ],
+  "6046f743b3238caf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " alegação aguardando"],
+        "other": [["count"], " alegações aguardando"]
+      }
+    ]
+  ]
 }

@@ -29,6 +29,7 @@ import {
   WIKI_RUN_STATE_LABELS,
   WIKI_SOURCE_KIND_LABELS,
   WIKI_SOURCE_ORIGIN_LABELS,
+  wikiRunSummaryText,
 } from "./wikiLabels";
 
 const PLAN_OUTCOME_VARIANTS = {
@@ -36,6 +37,7 @@ const PLAN_OUTCOME_VARIANTS = {
   applied: "success",
   rejected: "outline",
   skipped: "outline",
+  undone: "outline",
 } as const;
 
 function groupFindings(
@@ -186,6 +188,7 @@ function RunBody({
   const pending = detail.pages.filter((page) => page.outcome === "pending");
   const findingGroups = groupFindings(detail.findings);
   const waiting = detail.pendingUnits > 0 ? detail.pendingUnits : detail.pendingClaims;
+  const summary = wikiRunSummaryText(detail.run, m) ?? detail.run.summary;
 
   return (
     <>
@@ -199,10 +202,8 @@ function RunBody({
         <span className="text-muted-foreground text-xs">
           {formatRelativeTimeLabel(detail.run.createdAt, undefined, m)}
         </span>
-        {detail.run.summary === null ? null : (
-          <span className="min-w-0 truncate text-muted-foreground text-xs">
-            {detail.run.summary}
-          </span>
+        {summary === null ? null : (
+          <span className="min-w-0 truncate text-muted-foreground text-xs">{summary}</span>
         )}
       </div>
 

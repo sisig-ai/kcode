@@ -22181,5 +22181,59 @@
   "de27201c145e7a46": "过期页面",
   "6663785cb4116d32": "所有者冲突",
   "9e130cad343ef452": "矛盾",
-  "3621b68bdaed7854": "已跳过"
+  "3621b68bdaed7854": "已跳过",
+  "a7d0d6a53a6771ad": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个来源"]
+      }
+    ]
+  ],
+  "8e9c7b6d9382558a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个页面已计划"]
+      }
+    ]
+  ],
+  "839a1dce149d1c90": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个页面已更新"]
+      }
+    ]
+  ],
+  "1aed85affa350d73": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个页面已拒绝"]
+      }
+    ]
+  ],
+  "a1ce07d57de6fff8": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个页面已恢复"]
+      }
+    ]
+  ],
+  "6046f743b3238caf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个主张等待中"]
+      }
+    ]
+  ]
 }

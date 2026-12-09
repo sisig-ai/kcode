@@ -256,6 +256,25 @@ const APPLIED_DETAIL: WikiRunDetail = {
   pages: [{ ...RUN_DETAIL.pages[0]!, outcome: "applied" }],
 };
 
+const UNDONE_DETAIL: WikiRunDetail = {
+  ...RUN_DETAIL,
+  run: {
+    ...RUN_DETAIL.run,
+    state: "undone",
+    appliedAt: ISO,
+    summary: "2 sources, 1 pages planned, 1 claims waiting",
+    counts: {
+      sources: 2,
+      pagesPlanned: 0,
+      pagesApplied: 0,
+      pagesRejected: 0,
+      pagesRestored: 1,
+      claimsWaiting: 0,
+    },
+  },
+  pages: [{ ...RUN_DETAIL.pages[0]!, outcome: "undone" }],
+};
+
 function makeSuite(): ScopedSuite {
   return {
     id: suiteId,
@@ -318,6 +337,7 @@ async function mount(
     readonly enabled?: boolean;
     readonly activeRunId?: string | null;
     readonly applied?: boolean;
+    readonly undone?: boolean;
   } = {},
   view: { readonly slug: string | null; readonly runId: string | null } = {
     slug: null,
@@ -328,6 +348,10 @@ async function mount(
   if (options.applied === true) {
     state.run = APPLIED_DETAIL;
     state.wikiReadRun.mockResolvedValue(AsyncResult.success(APPLIED_DETAIL));
+  }
+  if (options.undone === true) {
+    state.run = UNDONE_DETAIL;
+    state.wikiReadRun.mockResolvedValue(AsyncResult.success(UNDONE_DETAIL));
   }
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -421,6 +445,15 @@ it("undoes an applied run", async () => {
     environmentId,
     input: { suiteId, runId: "run-1" },
   });
+});
+
+it("shows the Undone badge and a singular restored summary for an undone run", async () => {
+  await using screen = await mount({ undone: true }, { slug: null, runId: "run-1" });
+
+  await expect.element(screen.getByText("New line")).toBeVisible();
+  expect(screen.container.textContent).toContain("Undone");
+  expect(screen.container.textContent).toContain("2 sources, 1 page restored");
+  expect(screen.container.textContent).not.toContain("claims waiting");
 });
 
 it("disables the build while a run is active", async () => {

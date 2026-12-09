@@ -22538,5 +22538,59 @@
   "de27201c145e7a46": "오래된 페이지",
   "6663785cb4116d32": "소유자 충돌",
   "9e130cad343ef452": "모순",
-  "3621b68bdaed7854": "건너뜀"
+  "3621b68bdaed7854": "건너뜀",
+  "a7d0d6a53a6771ad": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 소스"]
+      }
+    ]
+  ],
+  "8e9c7b6d9382558a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 페이지가 예정됨"]
+      }
+    ]
+  ],
+  "839a1dce149d1c90": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 페이지 업데이트됨"]
+      }
+    ]
+  ],
+  "1aed85affa350d73": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 페이지 거부됨"]
+      }
+    ]
+  ],
+  "a1ce07d57de6fff8": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 페이지 복원됨"]
+      }
+    ]
+  ],
+  "6046f743b3238caf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 주장이 대기 중"]
+      }
+    ]
+  ]
 }

@@ -4,10 +4,13 @@ import type {
   WikiQuoteState,
   WikiRunKind,
   WikiRunState,
+  WikiRunSummary,
   WikiSourceKind,
   WikiSourceOrigin,
 } from "@kcode/contracts";
-import { msg, type Msg } from "gt-react";
+import { msg, part, plural, type Msg } from "gt-react";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 
 type Label = string | Msg;
 
@@ -64,4 +67,63 @@ export const WIKI_PLAN_OUTCOME_LABELS: Record<WikiPagePlanOutcome, Label> = {
   applied: msg("Applied"),
   rejected: msg("Rejected"),
   skipped: msg("Skipped"),
+  undone: msg("Undone"),
 };
+
+const SOURCE_PART = ({ count }: { count: number }) =>
+  msg`${plural({ count }, { one: part`${{ count }} source`, other: part`${{ count }} sources` })}`;
+
+const PAGE_PLANNED_PART = ({ count }: { count: number }) =>
+  msg`${plural({ count }, { one: part`${{ count }} page planned`, other: part`${{ count }} pages planned` })}`;
+
+const PAGE_UPDATED_PART = ({ count }: { count: number }) =>
+  msg`${plural({ count }, { one: part`${{ count }} page updated`, other: part`${{ count }} pages updated` })}`;
+
+const PAGE_REJECTED_PART = ({ count }: { count: number }) =>
+  msg`${plural({ count }, { one: part`${{ count }} page rejected`, other: part`${{ count }} pages rejected` })}`;
+
+const PAGE_RESTORED_PART = ({ count }: { count: number }) =>
+  msg`${plural({ count }, { one: part`${{ count }} page restored`, other: part`${{ count }} pages restored` })}`;
+
+const CLAIM_WAITING_PART = ({ count }: { count: number }) =>
+  msg`${plural({ count }, { one: part`${{ count }} claim waiting`, other: part`${{ count }} claims waiting` })}`;
+
+/** Live summary from run counts; null means the caller shows the stored summary. */
+export function wikiRunSummaryText(
+  run: WikiRunSummary,
+  resolve: MessageResolver = m,
+): string | null {
+  const counts = run.counts;
+  if (counts === undefined || run.state === "failed") return null;
+  const parts: Array<string> = [];
+  if (run.kind === "undo") {
+    if (counts.pagesRestored > 0)
+      parts.push(resolve(PAGE_RESTORED_PART({ count: counts.pagesRestored })));
+  } else if (run.kind === "ingest") {
+    if (counts.sources > 0) parts.push(resolve(SOURCE_PART({ count: counts.sources })));
+    if (run.state === "planned") {
+      if (counts.pagesPlanned > 0)
+        parts.push(resolve(PAGE_PLANNED_PART({ count: counts.pagesPlanned })));
+      if (counts.pagesRejected > 0)
+        parts.push(resolve(PAGE_REJECTED_PART({ count: counts.pagesRejected })));
+      if (counts.claimsWaiting > 0)
+        parts.push(resolve(CLAIM_WAITING_PART({ count: counts.claimsWaiting })));
+    } else if (run.state === "applied") {
+      if (counts.pagesApplied > 0)
+        parts.push(resolve(PAGE_UPDATED_PART({ count: counts.pagesApplied })));
+      if (counts.pagesRejected > 0)
+        parts.push(resolve(PAGE_REJECTED_PART({ count: counts.pagesRejected })));
+    } else if (run.state === "undone") {
+      if (counts.pagesRestored > 0)
+        parts.push(resolve(PAGE_RESTORED_PART({ count: counts.pagesRestored })));
+      if (counts.pagesRejected > 0)
+        parts.push(resolve(PAGE_REJECTED_PART({ count: counts.pagesRejected })));
+    } else {
+      if (counts.pagesApplied > 0)
+        parts.push(resolve(PAGE_UPDATED_PART({ count: counts.pagesApplied })));
+      if (counts.pagesRejected > 0)
+        parts.push(resolve(PAGE_REJECTED_PART({ count: counts.pagesRejected })));
+    }
+  }
+  return parts.length === 0 ? null : parts.join(", ");
+}
