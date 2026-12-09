@@ -26,6 +26,8 @@ import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as MaestroService from "../maestro/MaestroService.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as SuiteSweep from "../suite/SuiteSweep.ts";
+import * as DailyRollover from "../rollover/DailyRollover.ts";
+import * as RolloverStore from "../rollover/RolloverStore.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -549,6 +551,17 @@ export const layerProduction = Layer.mergeAll(
   SuiteSweep.layer.pipe(
     Layer.provide(
       Layer.mergeAll(ProjectionStore.layer, layerSuiteProvided, layerOrchestratorProvided),
+    ),
+  ),
+  DailyRollover.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        ProjectStore.layer,
+        layerSuiteProvided,
+        RolloverStore.layer,
+        TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+      ),
     ),
   ),
   layerProviderContinuationWorkerProvided,
