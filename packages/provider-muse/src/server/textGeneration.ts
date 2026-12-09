@@ -327,6 +327,11 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     const decodeOutput = Schema.decodeEffect(input.outputSchema);
     return yield* decodeJson(extractJsonObject(response)).pipe(
       Effect.flatMap(decodeOutput),
+      // Advice is free text: a prompt that asks for its own JSON shape makes the whole reply the advice.
+      Effect.catchIf(
+        () => operation === "generateAdvice",
+        () => decodeOutput({ advice: response }),
+      ),
       Effect.mapError(
         (cause) =>
           new TextGenerationError({

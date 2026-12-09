@@ -68,6 +68,11 @@ export const decodeJsonReply = <S extends Schema.Top>(
 ) => {
   const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(request.outputSchema));
   return decodeOutput(extractJsonObject(text)).pipe(
+    // Advice is free text: a prompt that asks for its own JSON shape makes the whole reply the advice.
+    Effect.catchIf(
+      () => request.operation === "generateAdvice",
+      () => decodeOutput(JSON.stringify({ advice: text })),
+    ),
     Effect.mapError(
       (cause) =>
         new TextGenerationError({
