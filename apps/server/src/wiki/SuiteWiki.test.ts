@@ -699,6 +699,12 @@ it.effect("an epoch bump during the model call fails the run and writes no page"
       assert.lengthOf(runs, 1);
       assert.equal(runs[0]?.state, "failed");
       assert.equal(runs[0]?.summary, "This Suite moved to another machine.");
+      const summary = yield* readWikiSummary(SUITE).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      assert.equal(summary.lastRunState, "failed");
+      assert.include(summary.stamp, "failed");
+      assert.isAbove(harness.refreshCount, 0);
     }),
   );
 });

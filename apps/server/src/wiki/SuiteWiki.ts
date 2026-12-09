@@ -383,6 +383,8 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.catchCause(() => Effect.succeed({ owned: false as const })));
     if (!written.owned) {
       yield* Effect.logWarning("SuiteWiki.write-refused", { suiteId, runId });
+    } else {
+      yield* refresh;
     }
   });
 
