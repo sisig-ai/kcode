@@ -109,6 +109,7 @@ const SNAPSHOT_TABLES: ReadonlyArray<SnapshotTable> = [
   { table: "suite_wake_conditions", scope: "suite", order: ["condition_key"] },
   { table: "suite_background_turns", scope: "suite", order: ["turn_id"] },
   { table: "suite_needs_you", scope: "suite", order: ["item_id"] },
+  { table: "coordinator_rollovers", scope: "thread", order: ["thread_id", "local_date"] },
   { table: "orchestration_v2_projection_threads", scope: "thread", order: ["thread_id"] },
   { table: "orchestration_v2_projection_runs", scope: "thread", order: ["run_id"] },
   { table: "orchestration_v2_projection_messages", scope: "thread", order: ["message_id"] },

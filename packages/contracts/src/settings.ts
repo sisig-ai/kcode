@@ -1477,6 +1477,18 @@ export const AdvisorServerSettings = Schema.Struct({
 });
 export type AdvisorServerSettings = typeof AdvisorServerSettings.Type;
 
+const DailyRolloverTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+
+export const DailyRolloverServerSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  time: DailyRolloverTime.pipe(Schema.withDecodingDefault(Effect.succeed("04:00"))),
+  timeZone: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  modelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+});
+export type DailyRolloverServerSettings = typeof DailyRolloverServerSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1561,6 +1573,17 @@ export const ServerSettings = Schema.Struct({
         enabled: true,
         modelSelection: null,
         maxUses: ADVISOR_DEFAULT_MAX_USES,
+      }),
+    ),
+  ),
+  /** Server-side daily checkpoint for coordinator chats; not project-scoped. */
+  dailyRollover: DailyRolloverServerSettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({
+        enabled: false,
+        time: "04:00",
+        timeZone: null,
+        modelSelection: null,
       }),
     ),
   ),
@@ -2063,6 +2086,14 @@ export const ServerSettingsPatch = Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
       modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
       maxUses: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))),
+    }),
+  ),
+  dailyRollover: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      time: Schema.optionalKey(DailyRolloverTime),
+      timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
     }),
   ),
   maestroLaunchModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

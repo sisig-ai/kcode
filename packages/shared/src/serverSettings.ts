@@ -363,6 +363,7 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     // Shallow merge below: deepMerge would keep a modelSelection's old options.
     advisor: advisorPatch,
+    dailyRollover: dailyRolloverPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -563,6 +564,9 @@ export function applyServerSettingsPatch(
       ? { fallbackModelSelection: patch.fallbackModelSelection }
       : {}),
     ...(advisorPatch === undefined ? {} : { advisor: { ...current.advisor, ...advisorPatch } }),
+    ...(dailyRolloverPatch === undefined
+      ? {}
+      : { dailyRollover: { ...current.dailyRollover, ...dailyRolloverPatch } }),
     ...(patch.maestroModelSelection !== undefined
       ? { maestroModelSelection: patch.maestroModelSelection }
       : {}),

@@ -2233,6 +2233,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
       "manual_context",
     ]),
     summary: Schema.optional(Schema.String),
+    rollover: Schema.optional(Schema.Struct({ localDate: Schema.String })),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3149,6 +3150,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
       "manual_context",
     ]),
     summary: Schema.optional(Schema.String),
+    rollover: Schema.optional(Schema.Struct({ localDate: Schema.String })),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
