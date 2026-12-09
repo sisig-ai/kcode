@@ -30,6 +30,7 @@ export * from "./keybindings.ts";
 export * from "./maestro.ts";
 export * from "./suite.ts";
 export * from "./memoryConsolidation.ts";
+export * from "./suiteWiki.ts";
 export * from "./mcpApiToken.ts";
 export * from "./controlPlane.ts";
 export * from "./server.ts";

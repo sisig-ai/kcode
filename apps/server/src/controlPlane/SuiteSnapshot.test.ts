@@ -221,6 +221,26 @@ const seed = (sql: SqlClient.SqlClient) =>
       )
     `;
     yield* sql`
+      INSERT INTO wiki_pages (
+        page_id, suite_id, slug, title, category, summary, body, revision, state,
+        compiled_through, updated_at, updated_by, created_at
+      ) VALUES (
+        'page-1', ${suiteId}, 'release-policy', 'Release policy', 'Preference', 'Fridays only',
+        '# Release policy', 3, 'published', ${at(4)}, ${at(4)}, 'run-1', ${at(2)}
+      )
+    `;
+    yield* sql`
+      INSERT INTO wiki_claims (
+        claim_id, suite_id, run_id, source_kind, source_ref, source_version, source_origin,
+        source_at, unit, unit_hash, quote, text, target_slug, target_title, target_category, state,
+        page_id, marker, drop_reason, quote_state, created_at
+      ) VALUES (
+        'claim-1', ${suiteId}, 'run-1', 'memory', 'release-day', 'memory:1', 'owner', ${at(2)},
+        NULL, 'hash-1', 'Fridays only', 'Never merge on Fridays.', 'release-policy',
+        'Release policy', 'Preference', 'page', 'page-1', '^c1', NULL, 'valid', ${at(3)}
+      )
+    `;
+    yield* sql`
       INSERT INTO orchestration_v2_projection_threads (
         thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
         interaction_mode, active_provider_thread_id, created_at, updated_at, archived_at,
@@ -403,6 +423,11 @@ it.effect("moves one Suite, its chat and its bound tasks, then replaces them ide
           "suite_threads",
           "suite_wake_conditions",
           "suites",
+          "wiki_claims",
+          "wiki_page_revisions",
+          "wiki_pages",
+          "wiki_runs",
+          "wiki_source_state",
         ],
         "no provider or mirror table travels",
       );
@@ -434,6 +459,16 @@ it.effect("moves one Suite, its chat and its bound tasks, then replaces them ide
           table,
         );
       }
+      assert.deepStrictEqual(
+        (yield* rowsOf(targetSql, "wiki_pages")).map((row) => [row["page_id"], row["revision"]]),
+        [["page-1", 3]],
+        "a compiled wiki page travels with its revision",
+      );
+      assert.deepStrictEqual(
+        (yield* rowsOf(targetSql, "wiki_claims")).map((row) => [row["claim_id"], row["quote"]]),
+        [["claim-1", "Fridays only"]],
+        "a wiki claim travels with its verbatim quote",
+      );
       assert.deepStrictEqual(yield* threadPayloadOf(targetSql), {
         ...sourceThreadPayload,
         handoff,

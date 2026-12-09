@@ -160,6 +160,7 @@ import Migration0146 from "./Migrations/146_SuiteSlugsAndMcpApiTokens.ts";
 import Migration0147 from "./Migrations/147_ControlPlaneLeases.ts";
 import Migration0148 from "./Migrations/148_CoordinatorRollovers.ts";
 import Migration0149 from "./Migrations/149_MemoryConsolidation.ts";
+import Migration0150 from "./Migrations/150_SuiteWiki.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -312,6 +313,7 @@ const migrationEntries = [
   [147, "ControlPlaneLeases", Migration0147],
   [148, "CoordinatorRollovers", Migration0148],
   [149, "MemoryConsolidation", Migration0149],
+  [150, "SuiteWiki", Migration0150],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

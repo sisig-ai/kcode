@@ -16,6 +16,7 @@ import {
   MaestroMemoryText,
 } from "./maestro.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { SuiteWikiSummary } from "./suiteWiki.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -357,6 +358,8 @@ export const Suite = Schema.Struct({
   memoryCount: Schema.Number,
   /** Changes whenever this Suite's memories change; older servers do not send it. */
   memoryStamp: Schema.optionalKey(Schema.String),
+  /** Wiki counts and a change stamp; older servers do not send it. */
+  wiki: Schema.optionalKey(SuiteWikiSummary),
   /** Every unclosed commitment and the newest closed ones; older servers send none. */
   commitments: Schema.Array(SuiteCommitment).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   autonomy: SuiteAutonomy.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_SUITE_AUTONOMY))),

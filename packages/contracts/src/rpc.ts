@@ -82,6 +82,27 @@ import {
   MemoryDismissProposalResult,
 } from "./memoryConsolidation.ts";
 import {
+  SuiteWikiApplyRunInput,
+  SuiteWikiIndexInput,
+  SuiteWikiLintInput,
+  SuiteWikiLintResult,
+  SuiteWikiListRunsInput,
+  SuiteWikiListRunsResult,
+  SuiteWikiReadPageInput,
+  SuiteWikiReadRunInput,
+  SuiteWikiRejectRunInput,
+  SuiteWikiRunStarted,
+  SuiteWikiSearchInput,
+  SuiteWikiSearchResult,
+  SuiteWikiSetEnabledInput,
+  SuiteWikiSetEnabledResult,
+  SuiteWikiSynthesizeInput,
+  SuiteWikiUndoRunInput,
+  WikiIndex,
+  WikiPage,
+  WikiRunDetail,
+} from "./suiteWiki.ts";
+import {
   McpApiTokenCreateInput,
   McpApiTokenCreateResult,
   McpApiTokenError,
@@ -670,6 +691,17 @@ export const WS_METHODS = {
   memoryConsolidationListJournal: "memoryConsolidation.listJournal",
   memoryConsolidationEraseJournalEntry: "memoryConsolidation.eraseJournalEntry",
   memoryConsolidationRunNow: "memoryConsolidation.runNow",
+  suitesWikiIndex: "suites.wiki.index",
+  suitesWikiReadPage: "suites.wiki.readPage",
+  suitesWikiSearch: "suites.wiki.search",
+  suitesWikiListRuns: "suites.wiki.listRuns",
+  suitesWikiReadRun: "suites.wiki.readRun",
+  suitesWikiSetEnabled: "suites.wiki.setEnabled",
+  suitesWikiSynthesize: "suites.wiki.synthesize",
+  suitesWikiLint: "suites.wiki.lint",
+  suitesWikiApplyRun: "suites.wiki.applyRun",
+  suitesWikiRejectRun: "suites.wiki.rejectRun",
+  suitesWikiUndoRun: "suites.wiki.undoRun",
   mcpApiTokensList: "mcpApiTokens.list",
   mcpApiTokensCreate: "mcpApiTokens.create",
   mcpApiTokensRevoke: "mcpApiTokens.revoke",
@@ -2095,6 +2127,72 @@ const WsMemoryConsolidationRunNowRpc = Rpc.make(WS_METHODS.memoryConsolidationRu
   error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
 });
 
+const WsSuitesWikiIndexRpc = Rpc.make(WS_METHODS.suitesWikiIndex, {
+  payload: SuiteWikiIndexInput,
+  success: WikiIndex,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiReadPageRpc = Rpc.make(WS_METHODS.suitesWikiReadPage, {
+  payload: SuiteWikiReadPageInput,
+  success: WikiPage,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiSearchRpc = Rpc.make(WS_METHODS.suitesWikiSearch, {
+  payload: SuiteWikiSearchInput,
+  success: SuiteWikiSearchResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiListRunsRpc = Rpc.make(WS_METHODS.suitesWikiListRuns, {
+  payload: SuiteWikiListRunsInput,
+  success: SuiteWikiListRunsResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiReadRunRpc = Rpc.make(WS_METHODS.suitesWikiReadRun, {
+  payload: SuiteWikiReadRunInput,
+  success: WikiRunDetail,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiSetEnabledRpc = Rpc.make(WS_METHODS.suitesWikiSetEnabled, {
+  payload: SuiteWikiSetEnabledInput,
+  success: SuiteWikiSetEnabledResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiSynthesizeRpc = Rpc.make(WS_METHODS.suitesWikiSynthesize, {
+  payload: SuiteWikiSynthesizeInput,
+  success: SuiteWikiRunStarted,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiLintRpc = Rpc.make(WS_METHODS.suitesWikiLint, {
+  payload: SuiteWikiLintInput,
+  success: SuiteWikiLintResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiApplyRunRpc = Rpc.make(WS_METHODS.suitesWikiApplyRun, {
+  payload: SuiteWikiApplyRunInput,
+  success: WikiRunDetail,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiRejectRunRpc = Rpc.make(WS_METHODS.suitesWikiRejectRun, {
+  payload: SuiteWikiRejectRunInput,
+  success: WikiRunDetail,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiUndoRunRpc = Rpc.make(WS_METHODS.suitesWikiUndoRun, {
+  payload: SuiteWikiUndoRunInput,
+  success: SuiteWikiRunStarted,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpApiTokensListRpc = Rpc.make(WS_METHODS.mcpApiTokensList, {
   payload: Schema.Struct({}),
   success: McpApiTokenListResult,
@@ -3110,6 +3208,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsMemoryConsolidationListJournalRpc,
   WsMemoryConsolidationEraseJournalEntryRpc,
   WsMemoryConsolidationRunNowRpc,
+  WsSuitesWikiIndexRpc,
+  WsSuitesWikiReadPageRpc,
+  WsSuitesWikiSearchRpc,
+  WsSuitesWikiListRunsRpc,
+  WsSuitesWikiReadRunRpc,
+  WsSuitesWikiSetEnabledRpc,
+  WsSuitesWikiSynthesizeRpc,
+  WsSuitesWikiLintRpc,
+  WsSuitesWikiApplyRunRpc,
+  WsSuitesWikiRejectRunRpc,
+  WsSuitesWikiUndoRunRpc,
   WsMcpApiTokensListRpc,
   WsMcpApiTokensCreateRpc,
   WsMcpApiTokensRevokeRpc,

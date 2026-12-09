@@ -78,6 +78,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.memoryConsolidationApproveAllProposals]: AuthOrchestrationOperateScope,
   [WS_METHODS.memoryConsolidationEraseJournalEntry]: AuthOrchestrationOperateScope,
   [WS_METHODS.memoryConsolidationRunNow]: AuthOrchestrationOperateScope,
+  // A wiki run reads the Suite's sources and writes pages, as the Suite agent's own work does.
+  [WS_METHODS.suitesWikiSetEnabled]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesWikiSynthesize]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesWikiLint]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesWikiApplyRun]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesWikiRejectRun]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesWikiUndoRun]: AuthOrchestrationOperateScope,
   // Listing reveals who can reach this environment, so it needs the same grant as creating one.
   [WS_METHODS.mcpApiTokensList]: AuthAccessWriteScope,
   [WS_METHODS.mcpApiTokensCreate]: AuthAccessWriteScope,
