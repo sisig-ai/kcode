@@ -127,6 +127,7 @@ describe("V2 preview upgrade", () => {
         [146, "SuiteSlugsAndMcpApiTokens"],
         [147, "ControlPlaneLeases"],
         [148, "CoordinatorRollovers"],
+        [149, "MemoryConsolidation"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

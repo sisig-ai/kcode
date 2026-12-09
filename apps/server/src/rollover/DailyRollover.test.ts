@@ -433,7 +433,13 @@ it.effect("ships off: a pass writes no row and calls no model", () => {
 
 it.effect("the 04:00 boundary starts a new local day", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   test.harness.projections.set(
@@ -468,7 +474,13 @@ it.effect("the 04:00 boundary starts a new local day", () => {
 
 it.effect("a run completed ten minutes ago is not quiet yet", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   test.harness.projections.set(
@@ -487,7 +499,13 @@ it.effect("a run completed ten minutes ago is not quiet yet", () => {
 
 it.effect("a trivial day writes a skipped row without a model call", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   test.harness.projections.set(String(SUITE_THREAD), dayWithOneRun());
@@ -512,7 +530,13 @@ it.effect("a trivial day writes a skipped row without a model call", () => {
 
 it.effect("a standby or draining lease writes no row", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   const standbyThread = ThreadId.make("thread:standby");
   const drainingThread = ThreadId.make("thread:draining");
@@ -540,7 +564,13 @@ it.effect("a standby or draining lease writes no row", () => {
 
 it.effect("a run started while generating discards the checkpoint", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   test.harness.projections.set(String(SUITE_THREAD), dayWithOneRun());
@@ -581,7 +611,13 @@ it.effect("a run started while generating discards the checkpoint", () => {
 
 it.effect("a due day stores the checkpoint and the next pass makes no second call", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   test.harness.projections.set(String(SUITE_THREAD), dayWithOneRun());
@@ -639,7 +675,13 @@ it.effect("a due day stores the checkpoint and the next pass makes no second cal
 
 it.effect("three model failures end in a failed row", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   test.harness.projections.set(String(SUITE_THREAD), dayWithOneRun());
@@ -664,7 +706,13 @@ it.effect("three model failures end in a failed row", () => {
 
 it.effect("a wake-up after several missed days produces one rollover", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   const messages = [1, 2, 3, 4].flatMap((ordinal) => [
@@ -754,7 +802,13 @@ it.effect("a late generator cannot overwrite a ready or applied row", () => {
 
 it.effect("three new-run discards exhaust the local day and a fourth pass calls no model", () => {
   const test = makeTest({
-    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+    dailyRollover: {
+      enabled: true,
+      consolidation: "shadow",
+      time: "04:00",
+      timeZone: "UTC",
+      modelSelection: null,
+    },
   });
   test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
   test.harness.projections.set(String(SUITE_THREAD), dayWithOneRun());

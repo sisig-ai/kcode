@@ -1481,6 +1481,10 @@ const DailyRolloverTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3])
 
 export const DailyRolloverServerSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Memory consolidation only runs when `enabled` is true; off ships every install unchanged. */
+  consolidation: Schema.Literals(["off", "shadow", "auto"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("shadow" as const)),
+  ),
   time: DailyRolloverTime.pipe(Schema.withDecodingDefault(Effect.succeed("04:00"))),
   timeZone: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   modelSelection: Schema.NullOr(ModelSelection).pipe(
@@ -1581,6 +1585,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(
       Effect.succeed({
         enabled: false,
+        consolidation: "shadow" as const,
         time: "04:00",
         timeZone: null,
         modelSelection: null,
@@ -2091,6 +2096,7 @@ export const ServerSettingsPatch = Schema.Struct({
   dailyRollover: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
+      consolidation: Schema.optionalKey(Schema.Literals(["off", "shadow", "auto"])),
       time: Schema.optionalKey(DailyRolloverTime),
       timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
       modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

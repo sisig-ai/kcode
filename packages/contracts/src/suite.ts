@@ -329,6 +329,8 @@ export const SuiteNeedsYouItem = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   commitmentId: Schema.NullOr(Schema.String),
   activityId: Schema.NullOr(Schema.String),
+  /** The consolidation run a memory-cleanup item links to; older servers send none. */
+  proposalRunId: Schema.optionalKey(Schema.String),
   since: Schema.String,
   // Set once, when the server decided to notify.
   notifiedAt: Schema.NullOr(Schema.String),

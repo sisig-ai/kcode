@@ -383,6 +383,9 @@ it.effect("moves one Suite, its chat and its bound tasks, then replaces them ide
         Object.keys(payload.tables).toSorted(),
         [
           "coordinator_rollovers",
+          "memory_archive",
+          "memory_consolidation_runs",
+          "memory_proposals",
           "orchestration_v2_projection_messages",
           "orchestration_v2_projection_plans",
           "orchestration_v2_projection_runs",
