@@ -474,7 +474,35 @@ it("parses a fenced JSON object and rejects garbage or the wrong shape", () => {
 
   assert.isFalse(parseDelta("I could not produce a checkpoint.").ok);
   assert.isFalse(parseDelta("```json\n{}\n```").ok);
-  assert.isFalse(parseDelta(JSON.stringify({ ...delta(), direction: "x".repeat(801) })).ok);
+});
+
+it("clamps a 1,200-char direction instead of rejecting the checkpoint", () => {
+  const longDirection = "Ship the rollover. ".repeat(64).slice(0, 1_200);
+  assert.equal(longDirection.length, 1_200);
+  const parsed = parseDelta(JSON.stringify({ ...delta(), direction: longDirection }));
+  assert.isTrue(parsed.ok);
+  if (!parsed.ok) return;
+  assert.isTrue(parsed.delta.direction.length <= 800);
+  assert.isTrue(parsed.delta.direction.endsWith(".…"));
+  assert.isTrue(longDirection.startsWith(parsed.delta.direction.slice(0, -1)));
+
+  const longMomentum = "Steady progress. ".repeat(40).slice(0, 600);
+  const parsedMomentum = parseDelta(JSON.stringify({ ...delta(), momentum: longMomentum }));
+  assert.isTrue(parsedMomentum.ok);
+  if (!parsedMomentum.ok) return;
+  assert.isTrue(parsedMomentum.delta.momentum.length <= 400);
+  assert.isTrue(parsedMomentum.delta.momentum.endsWith(".…"));
+
+  const merged = pass(
+    validateAndMerge({
+      delta: delta({ direction: longDirection }),
+      messages: [],
+      previousCheckpoint: null,
+      localDate: "2026-01-10",
+      coveredRuns: { from: null, to: null },
+    }),
+  );
+  assert.isTrue(merged.checkpoint.direction.length <= 800);
 });
 
 it("orders the handoff by priority with prohibitions first and newest first within a rank", () => {

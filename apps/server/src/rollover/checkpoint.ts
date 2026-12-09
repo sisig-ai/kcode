@@ -68,9 +68,31 @@ export interface ContinuityCheckpoint {
 
 const boundedString = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum));
 
+const DIRECTION_MAX_LENGTH = 800;
+const MOMENTUM_MAX_LENGTH = 400;
+
+const clampSummaryText = (text: string, maximum: number): string => {
+  if (text.length <= maximum || text.trim() === "") return text;
+  const budget = maximum - 1;
+  const withinBudget = text.slice(0, budget);
+  const sentenceEnd = withinBudget.lastIndexOf(". ");
+  let cut = sentenceEnd + 1;
+  if (sentenceEnd === -1) {
+    cut = withinBudget.length;
+    for (let index = withinBudget.length - 1; index >= 0; index -= 1) {
+      if (/\s/.test(withinBudget[index] ?? "")) {
+        cut = index;
+        break;
+      }
+    }
+  }
+  const head = text.slice(0, cut).trimEnd();
+  return head === "" ? text : `${head}…`;
+};
+
 export const CheckpointDelta = Schema.Struct({
-  direction: boundedString(800),
-  momentum: boundedString(400),
+  direction: boundedString(DIRECTION_MAX_LENGTH),
+  momentum: boundedString(MOMENTUM_MAX_LENGTH),
   dayOutcomes: Schema.Array(
     Schema.Struct({
       text: boundedString(300),
@@ -288,6 +310,18 @@ export const balancedObjectAt = (text: string, start: number): string | null => 
   return null;
 };
 
+const clampDeltaSummaryFields = (parsed: unknown): unknown => {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return parsed;
+  const candidate: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
+  if (typeof candidate.direction === "string") {
+    candidate.direction = clampSummaryText(candidate.direction, DIRECTION_MAX_LENGTH);
+  }
+  if (typeof candidate.momentum === "string") {
+    candidate.momentum = clampSummaryText(candidate.momentum, MOMENTUM_MAX_LENGTH);
+  }
+  return candidate;
+};
+
 export const parseDelta = (replyText: string): ParseDeltaResult => {
   let problem = "No JSON object found in the reply.";
   let start = replyText.indexOf("{");
@@ -302,7 +336,7 @@ export const parseDelta = (replyText: string): ParseDeltaResult => {
         start = replyText.indexOf("{", start + 1);
         continue;
       }
-      const decoded = decodeCheckpointDelta(parsed);
+      const decoded = decodeCheckpointDelta(clampDeltaSummaryFields(parsed));
       if (Result.isFailure(decoded)) return { ok: false, problem: decoded.failure.message };
       return { ok: true, delta: decoded.success };
     }
@@ -465,8 +499,8 @@ export const validateAndMerge = (input: {
       localDate: input.localDate,
       previousLocalDate: input.previousCheckpoint?.localDate ?? null,
       coveredRuns: input.coveredRuns,
-      direction: input.delta.direction.trim(),
-      momentum: input.delta.momentum.trim(),
+      direction: clampSummaryText(input.delta.direction.trim(), DIRECTION_MAX_LENGTH),
+      momentum: clampSummaryText(input.delta.momentum.trim(), MOMENTUM_MAX_LENGTH),
       dayOutcomes: input.delta.dayOutcomes.map((outcome) => ({
         text: outcome.text,
         messageIds: [...outcome.messageIds],
