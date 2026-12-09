@@ -18,4 +18,12 @@ Nothing appears in the chat overnight. The checkpoint is prepared quietly, so th
 
 Your first turn of the day starts in a fresh session and shows a **New day · context refreshed** divider. The agent begins from the checkpoint and the recent conversation, and the checkpoint carries earlier decisions forward. The full transcript stays in the thread: scroll up, or ask the agent to read an earlier part.
 
+## Memory cleanup
+
+Memory cleanup tidies the memory a Suite agent or Maestro keeps between days. It looks for exact duplicates, stale entries, and entries about threads that no longer exist, and it suggests merges and shorter versions of entries that say the same thing twice.
+
+Memory cleanup is off while Daily refresh is off. With Daily refresh on, it starts in **Suggest only** mode, under **Settings → Maestro → Daily refresh → Memory cleanup**. In Suggest only mode, nothing changes without your approval. Suggestions appear in a Suite's **Needs you** list, where **Review** opens them, and for Maestro under **Settings → Maestro → Suggestions**.
+
+Every applied cleanup run can be undone. For Maestro, archived entries stay in the Journal under **Settings → Maestro → Journal**, where you can view an entry or erase it.
+
 The setting covers Suite agent chats and Maestro conversations. Other threads are unaffected.

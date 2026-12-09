@@ -20,7 +20,7 @@ A consumed row needs the covered range to end at the run before this one. Slash 
 
 ## The ledger is append-only
 
-Previous items carry forward byte-identical; only `status` and `resolution` change, and only from an `itemUpdates` entry the server accepts. New items receive a server id, the source message, and `firstSeen`. Rendered lines lead with the quote and follow with the gloss.
+Previous items carry forward byte-identical; only `status` and `resolution` change, and only from an `itemUpdates` entry the server accepts. New items receive a server id, the source message, and `firstSeen`. Rendered lines lead with the quote and follow with the gloss. `renderHandoffText` renders open items by priority within 80 items and 12,000 characters, with a `(+N older items in ledger)` footer when items are omitted.
 
 Validation in [checkpoint.ts](../../apps/server/src/rollover/checkpoint.ts): a quote must be a whitespace-normalized substring of a message in this digest, and `decision_uncaptured` or `preference_hint` need an owner message or the kind becomes `nuance`. Every owner message must be accounted for exactly once, and a `captured` disposition needs a ref.
 
@@ -37,6 +37,16 @@ Muse returns its loaded session when asked for a fresh one, and the replacement 
 ## Generation reuses generateAdvice
 
 The checkpoint call reuses `TextGeneration.generateAdvice`, a tool-free operation that fails closed, rather than adding a provider operation. The model is `dailyRollover.modelSelection`, or the latest completed run's model when unset, with no fallback chain. A kiro or fx chat without an explicit selection is skipped with `no_model`, because those drivers run an implicit model that cannot be named safely. An invalid reply gets one retry that names the rejected part.
+
+## Memory consolidation
+
+[MemoryConsolidation.ts](../../apps/server/src/consolidation/MemoryConsolidation.ts) runs beside the rollover for one scope. The model proposes one JSON plan and calls no memory or Artifact tool. The server verifies each operation against the snapshot the plan was made from, then applies the accepted lossless set in `auto` mode. A Suite apply is one transaction in `SuiteService.applyConsolidation`. `shadow`, the default, stores the verified plan and its proposals and writes no memory.
+
+In `auto`, unattended runs apply only on non-owner memory: archiving an entry, dropping an exact duplicate, or retiring an entry that points at a deleted or archived thread. Every merge, every rewrite, and every change to owner memory is a proposal. Owner memory is `origin: owner` in a Suite, or a `preference` in Maestro. A rewrite or merge writes new text, so no check on the proposed text can make it safe to apply without a person seeing the before and after.
+
+Every removed or replaced entry is archived verbatim before the change, and the run snapshot keeps the pre-run entries for undo. A consolidation removal does not flag commitments that rely on the key. A tombstone written by consolidation carries the consumed entry's `updatedAt` as `forgotten_at`, not the time of the removal, so a member write made after that version and synced later still lands. `memory_archive` rows are immutable except a human forget of the key, which erases them. The server-owned `memory-archive` Artifact is the only Artifact consolidation writes. It never writes `decisions-log` or `status-log`.
+
+Maestro has no Suite transaction. [MaestroConsolidation.ts](../../apps/server/src/consolidation/MaestroConsolidation.ts) archives in SQLite, then rewrites the memory file in one atomic write. A crash can leave the run `applying`; at boot the run is settled by comparing the file hash with the hashes recorded before and after the write. The lease epoch recorded when a Suite run is planned must still match, with the lease still active, when consolidation applies, as it must for a rollover commit.
 
 ## Snapshots
 
