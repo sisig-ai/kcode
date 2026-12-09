@@ -18,7 +18,7 @@ import * as ServerConfig from "../../apps/server/src/config.ts";
 import { makeCodexTextGeneration } from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../../apps/server/src/textGeneration/TranscriptionPostProcessing.ts";
 import { cases } from "./cases.ts";
-import { makeOpenCodeTextGeneration } from "./opencode.ts";
+import { makeOpenCodeTextGeneration } from "../shared/opencode.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {

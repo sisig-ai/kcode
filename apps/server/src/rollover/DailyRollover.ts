@@ -3,7 +3,6 @@ import {
   ControlPlaneScopeId,
   type DailyRolloverServerSettings,
   MAESTRO_PROJECT_ID,
-  type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -30,14 +29,8 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import {
-  buildDigest,
-  checkpointPrompt,
-  parseDelta,
-  validateAndMerge,
-  type ContinuityCheckpoint,
-  type RolloverDigestMessage,
-} from "./checkpoint.ts";
+import { buildDigest, checkpointPrompt, type RolloverDigestMessage } from "./checkpoint.ts";
+import { generateCheckpoint } from "./generateCheckpoint.ts";
 import * as RolloverStore from "./RolloverStore.ts";
 import { localDateOf } from "./rolloverDay.ts";
 
@@ -317,11 +310,6 @@ interface RolloverCandidate {
   readonly suiteId: Suite["id"] | null;
 }
 
-interface GenerationOutcome {
-  readonly ok: boolean;
-  readonly checkpoint?: ContinuityCheckpoint;
-}
-
 export class DailyRollover extends Context.Service<
   DailyRollover,
   {
@@ -385,65 +373,6 @@ const make = Effect.gen(function* () {
       onNone: () => NodeOS.homedir(),
       onSome: (value) => value.workspaceRoot,
     });
-  });
-
-  const generateCheckpoint = Effect.fnUntraced(function* (input: {
-    readonly cwd: string;
-    readonly prompt: string;
-    readonly modelSelection: ModelSelection;
-    readonly messages: ReadonlyArray<RolloverDigestMessage>;
-    readonly previousCheckpoint: ContinuityCheckpoint | null;
-    readonly localDate: string;
-    readonly coveredFrom: number | null;
-    readonly coveredTo: number;
-  }): Effect.fn.Return<GenerationOutcome> {
-    const ask = (prompt: string) =>
-      textGeneration
-        .generateAdvice({ cwd: input.cwd, prompt, modelSelection: input.modelSelection })
-        .pipe(
-          Effect.timeout(GENERATION_TIMEOUT),
-          Effect.map((result) => ({ ok: true as const, text: result.advice })),
-          Effect.catchTags({
-            TextGenerationError: () =>
-              Effect.succeed({ ok: false as const, problem: "The model call failed." }),
-            TimeoutError: () =>
-              Effect.succeed({ ok: false as const, problem: "The model call timed out." }),
-          }),
-        );
-    const merge = (replyText: string) => {
-      const parsed = parseDelta(replyText);
-      if (!parsed.ok) return { ok: false as const, problem: parsed.problem, missing: [] };
-      const merged = validateAndMerge({
-        delta: parsed.delta,
-        messages: input.messages,
-        previousCheckpoint: input.previousCheckpoint,
-        localDate: input.localDate,
-        coveredRuns: { from: input.coveredFrom, to: input.coveredTo },
-      });
-      if (!merged.ok) {
-        return {
-          ok: false as const,
-          problem: merged.problem,
-          missing: merged.missingMessageIds ?? [],
-        };
-      }
-      return { ok: true as const, checkpoint: merged.checkpoint };
-    };
-
-    const first = yield* ask(input.prompt);
-    if (!first.ok) return { ok: false };
-    const firstMerged = merge(first.text);
-    if (firstMerged.ok) return { ok: true, checkpoint: firstMerged.checkpoint };
-    const missing =
-      firstMerged.missing.length === 0
-        ? ""
-        : ` Missing owner message ids: ${firstMerged.missing.join(", ")}.`;
-    const retry = yield* ask(
-      `${input.prompt}\n\nYour previous reply was rejected: ${firstMerged.problem}${missing} Reply again with exactly one JSON object and no prose.`,
-    );
-    if (!retry.ok) return { ok: false };
-    const retried = merge(retry.text);
-    return retried.ok ? { ok: true, checkpoint: retried.checkpoint } : { ok: false };
   });
 
   const runCandidate = Effect.fn("DailyRollover.runCandidate")(function* (
@@ -568,17 +497,27 @@ const make = Effect.gen(function* () {
       localDate,
     });
     const cwd = yield* resolveCwd(records);
+    const ask = (promptText: string) =>
+      textGeneration.generateAdvice({ cwd, prompt: promptText, modelSelection }).pipe(
+        Effect.timeout(GENERATION_TIMEOUT),
+        Effect.map((result) => ({ ok: true as const, text: result.advice })),
+        Effect.catchTags({
+          TextGenerationError: () =>
+            Effect.succeed({ ok: false as const, problem: "The model call failed." }),
+          TimeoutError: () =>
+            Effect.succeed({ ok: false as const, problem: "The model call timed out." }),
+        }),
+      );
     const generated = yield* generateCheckpoint({
-      cwd,
+      ask,
       prompt,
-      modelSelection,
       messages: messages.filter((message) => included.has(message.messageId)),
       previousCheckpoint,
       localDate,
       coveredFrom: guard.coveredFrom,
       coveredTo: guard.coveredTo,
     });
-    if (!generated.ok || generated.checkpoint === undefined) {
+    if (!generated.ok) {
       yield* store.recordAttemptFailure({ threadId: candidate.threadId, localDate, now });
       return;
     }
