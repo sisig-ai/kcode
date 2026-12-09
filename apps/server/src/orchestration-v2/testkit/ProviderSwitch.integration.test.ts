@@ -1861,6 +1861,7 @@ describe("orchestration v2 provider switching", () => {
       readonly threadId: ThreadId;
       readonly rollovers: RolloverStore.RolloverStore["Service"];
       readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
+      readonly sql: SqlClient.SqlClient;
       readonly send: (
         ordinal: number,
         text: string,
@@ -1943,7 +1944,8 @@ describe("orchestration v2 provider switching", () => {
             yield* worker.drain();
             return yield* orchestrator.getThreadProjection(threadId);
           });
-        yield* body({ threadId, rollovers, capturedTurns, send });
+        const sql = yield* SqlClient.SqlClient;
+        yield* body({ threadId, rollovers, capturedTurns, sql, send });
       }).pipe(
         Effect.provide(
           Layer.merge(
@@ -2020,7 +2022,7 @@ describe("orchestration v2 provider switching", () => {
         enabled: true,
         responseByRunOrdinal: { 1: "Noted.", 2: "The code word is PELICAN." },
       },
-      ({ threadId, rollovers, capturedTurns, send }) =>
+      ({ threadId, rollovers, capturedTurns, sql, send }) =>
         Effect.gen(function* () {
           yield* send(1, "Set the code word.");
           const claimed = yield* rollovers.claim({
@@ -2044,7 +2046,6 @@ describe("orchestration v2 provider switching", () => {
           // The generating row is invisible to the turn, so the old session answers.
           assert.equal(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
           assert.isUndefined(newDayHandoffFor(projection, run.id));
-          const sql = yield* SqlClient.SqlClient;
           const rows = yield* sql<{ readonly state: string }>`
             SELECT state FROM coordinator_rollovers WHERE thread_id = ${threadId}
           `;

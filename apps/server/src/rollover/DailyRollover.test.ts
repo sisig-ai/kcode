@@ -406,7 +406,7 @@ const makeTest = (overrides: { readonly dailyRollover?: DailyRolloverServerSetti
     body: (context: {
       readonly daily: DailyRollover.DailyRollover["Service"];
       readonly sql: SqlClient.SqlClient;
-    }) => Effect.Effect<A, E>,
+    }) => Effect.Effect<A, E, RolloverStore.RolloverStore>,
   ) =>
     Effect.gen(function* () {
       const daily = yield* DailyRollover.DailyRollover;
