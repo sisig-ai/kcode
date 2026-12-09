@@ -255,7 +255,7 @@ export type ParseDeltaResult =
   | { readonly ok: true; readonly delta: CheckpointDelta }
   | { readonly ok: false; readonly problem: string };
 
-const balancedObjectAt = (text: string, start: number): string | null => {
+export const balancedObjectAt = (text: string, start: number): string | null => {
   let depth = 0;
   let inString = false;
   let escaped = false;
