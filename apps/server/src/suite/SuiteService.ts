@@ -4,12 +4,18 @@
  */
 import {
   CommandId,
+  type ConsolidationOp,
+  ConsolidationOp as ConsolidationOpSchema,
+  type ControlPlaneScopeId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   EnvironmentId,
   MAESTRO_RUNTIME_MODE,
   MaestroMemoryKey,
   MaestroMemoryKind,
   MaestroMemoryText,
+  MemoryConsolidationSource,
+  type MemoryProposal,
+  MemoryProposalState,
   ModelSelection,
   SUITE_ARTIFACT_MAX_COUNT,
   SUITE_BACKGROUND_DAILY_LIMIT_MAX,
@@ -30,6 +36,7 @@ import {
   type SuiteDismissNeedsYouInput,
   type SuiteDismissNeedsYouResult,
   SuiteId,
+  SuiteMemoryEntry as SuiteMemoryEntrySchema,
   type SuiteNeedsYouItem,
   SuiteNeedsYouKind,
   SuiteQuietHours,
@@ -61,6 +68,8 @@ import {
   slugifySuiteTitle,
   uniqueSuiteSlug,
 } from "@kcode/shared/suiteSlug";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of text already in hand.
+import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -74,6 +83,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
+import { memoryStamp, type ConsolidationEntry, type VerifiedOp } from "../consolidation/plan.ts";
 import {
   COMMITMENT_COLUMNS,
   type CommitmentRow,
@@ -129,6 +139,7 @@ export class SuiteStoreError extends Schema.TaggedError<SuiteStoreError>()("Suit
     "write-artifact",
     "delete-artifact",
     "needs-you",
+    "consolidation",
   ]),
   cause: Schema.Defect(),
 }) {}
@@ -143,6 +154,15 @@ export class SuiteReadOnlyError extends Schema.TaggedError<SuiteReadOnlyError>()
     suiteId: SuiteId,
     ownerEnvironmentId: Schema.NullOr(EnvironmentId),
     message: Schema.String,
+  },
+) {}
+
+/** A consolidation run or proposal that cannot be applied as stored: stale lease, wrong state. */
+export class SuiteConsolidationError extends Schema.TaggedError<SuiteConsolidationError>()(
+  "SuiteConsolidationError",
+  {
+    suiteId: SuiteId,
+    reason: TrimmedNonEmptyString,
   },
 ) {}
 
@@ -372,6 +392,56 @@ export interface SuiteServiceShape {
     { readonly removed: boolean },
     SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
   >;
+  /**
+   * Archives and removes the lossless operations of one run in a single transaction, with the
+   * version check against the snapshot the plan was made from.
+   */
+  readonly applyConsolidation: (input: {
+    readonly suiteId: SuiteId;
+    readonly runId: string;
+    readonly epoch: number;
+    readonly ops: ReadonlyArray<VerifiedOp>;
+    readonly appliedAt: string;
+  }) => Effect.Effect<
+    { readonly applied: ReadonlyArray<string>; readonly skipped: ReadonlyArray<string> },
+    SuiteConsolidationError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
+  /** Puts back what a run removed or rewrote, where the current value is still the run's. */
+  readonly undoConsolidation: (input: {
+    readonly suiteId: SuiteId;
+    readonly runId: string;
+  }) => Effect.Effect<
+    { readonly restored: ReadonlyArray<string>; readonly skipped: ReadonlyArray<string> },
+    SuiteConsolidationError | SuiteNotFoundError | SuiteReadOnlyError | SuiteStoreError
+  >;
+  /** Applies a proposed operation as the user's decision, after the same version check. */
+  readonly approveMemoryProposal: (input: {
+    readonly suiteId: SuiteId;
+    readonly proposalId: string;
+  }) => Effect.Effect<
+    MemoryProposal,
+    | SuiteConsolidationError
+    | SuiteInputError
+    | SuiteNotFoundError
+    | SuiteReadOnlyError
+    | SuiteStoreError
+  >;
+  readonly dismissMemoryProposal: (input: {
+    readonly suiteId: SuiteId;
+    readonly proposalId: string;
+  }) => Effect.Effect<
+    MemoryProposal,
+    | SuiteConsolidationError
+    | SuiteInputError
+    | SuiteNotFoundError
+    | SuiteReadOnlyError
+    | SuiteStoreError
+  >;
+  /** Fingerprints dismissed in the last 30 days, so the planner does not raise them again. */
+  readonly dismissedFingerprints: (
+    scopeId: ControlPlaneScopeId,
+    at: string,
+  ) => Effect.Effect<ReadonlySet<string>, SuiteStoreError>;
 }
 
 export class SuiteService extends Context.Service<SuiteService, SuiteServiceShape>()(
@@ -400,6 +470,19 @@ export const decodeMemoryWrite = Schema.decodeUnknownEffect(
     text: MaestroMemoryText,
     kind: MaestroMemoryKind,
   }),
+);
+
+const decodeConsolidationOp = Schema.decodeUnknownOption(
+  Schema.fromJsonString(ConsolidationOpSchema),
+);
+const decodeConsolidationOps = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(ConsolidationOpSchema)),
+);
+const decodeConsolidationSources = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(MemoryConsolidationSource)),
+);
+const decodeConsolidationSnapshot = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(SuiteMemoryEntrySchema)),
 );
 
 interface SuiteRow {
@@ -491,6 +574,36 @@ interface IdRow {
   readonly id: string;
 }
 
+interface ConsolidationRunRow {
+  readonly runId: string;
+  readonly scopeId: string;
+  readonly state: string;
+  readonly snapshotJson: string;
+  readonly appliedJson: string | null;
+}
+
+interface ProposalRow {
+  readonly proposalId: string;
+  readonly scopeId: string;
+  readonly runId: string;
+  readonly opJson: string;
+  readonly sourcesJson: string;
+  readonly state: string;
+  readonly createdAt: string;
+  readonly resolvedAt: string | null;
+}
+
+interface ArchiveEntry {
+  readonly key: string;
+  readonly text: string;
+  readonly kind: MaestroMemoryKind;
+  readonly origin: SuiteMemoryOrigin;
+  readonly updatedAt: string;
+  readonly updatedByThreadId: ThreadId | null;
+  readonly reason: string;
+  readonly replacedBy: string | null;
+}
+
 const toSuiteThread = (row: MemberRow): SuiteThread => ({
   environmentId: EnvironmentId.make(row.environmentId),
   threadId: ThreadId.make(row.threadId),
@@ -518,6 +631,8 @@ export const toMemoryKind = (value: string): MaestroMemoryKind =>
 
 const isSuiteColor = Schema.is(SuiteColor);
 const isSuiteReadOnlyError = Schema.is(SuiteReadOnlyError);
+const isSuiteConsolidationError = Schema.is(SuiteConsolidationError);
+const isMemoryProposalState = Schema.is(MemoryProposalState);
 
 const toSuiteColor = (value: string): SuiteColor => (isSuiteColor(value) ? value : "blue");
 
@@ -641,6 +756,14 @@ const make = Effect.gen(function* () {
     (operation: SuiteStoreError["operation"]) =>
     (cause: unknown): SuiteStoreError | SuiteReadOnlyError =>
       isSuiteReadOnlyError(cause) ? cause : new SuiteStoreError({ operation, cause });
+
+  /** The same for a consolidation write, whose stale-run refusal is also a plain answer. */
+  const storeErrorUnlessConsolidation =
+    (operation: SuiteStoreError["operation"]) =>
+    (cause: unknown): SuiteStoreError | SuiteReadOnlyError | SuiteConsolidationError =>
+      isSuiteReadOnlyError(cause) || isSuiteConsolidationError(cause)
+        ? cause
+        : new SuiteStoreError({ operation, cause });
 
   /**
    * A machine that does not own the Suite holds a read-only standby copy, so a write here would be
@@ -1540,6 +1663,12 @@ const make = Effect.gen(function* () {
           yield* sql`
             DELETE FROM suite_memory_history WHERE suite_id = ${input.suiteId} AND key = ${key}
           `;
+          // A hand forget is an erase, so the archive the user can read goes with it.
+          if (origin === "owner") {
+            yield* sql`
+              DELETE FROM memory_archive WHERE suite_id = ${input.suiteId} AND key = ${key}
+            `;
+          }
           yield* sql`
             INSERT INTO suite_memory_tombstones (suite_id, key, forgotten_at)
             VALUES (${input.suiteId}, ${key}, ${at})
@@ -2135,6 +2264,611 @@ const make = Effect.gen(function* () {
   const deleteArtifact: SuiteServiceShape["deleteArtifact"] = (input) =>
     withSuiteGate(input.suiteId, deleteArtifactBody(input));
 
+  /** The server-owned Artifact that keeps archived entries readable to people and member threads. */
+  const MEMORY_ARCHIVE_ARTIFACT = "memory-archive";
+  const MEMORY_ARCHIVE_MAX_CHARS = 160_000;
+  const DISMISSED_PROPOSAL_WINDOW_MS = 30 * 86_400_000;
+
+  const consolidationKeysOf = (op: ConsolidationOp): ReadonlyArray<string> =>
+    op.op === "merge" ? [...op.sourceKeys, op.newKey] : [op.key];
+
+  const consolidationSourcesOf = (op: ConsolidationOp): ReadonlyArray<string> =>
+    op.op === "merge" ? op.sourceKeys : [op.key];
+
+  const archiveReasonOf = (op: ConsolidationOp): string =>
+    op.op === "archive"
+      ? `archive: ${op.reason}`
+      : op.op === "forget"
+        ? op.reason
+        : `${op.op}: ${op.reason}`;
+
+  const archiveMarker = (entry: {
+    readonly key: string;
+    readonly text: string;
+    readonly updatedAt: string;
+  }): string =>
+    `<!-- kcode-archive:${NodeCrypto.createHash("sha256")
+      .update(`${entry.key}|${entry.text}|${entry.updatedAt}`)
+      .digest("hex")} -->`;
+
+  const toArchiveEntry = (
+    entry: SuiteMemoryEntry,
+    reason: string,
+    replacedBy: string | null,
+  ): ArchiveEntry => ({
+    key: entry.key,
+    text: entry.text,
+    kind: entry.kind,
+    origin: entry.origin ?? "coordinator",
+    updatedAt: entry.updatedAt,
+    updatedByThreadId: entry.updatedByThreadId ?? null,
+    reason,
+    replacedBy,
+  });
+
+  const toConsolidationEntry = (entry: SuiteMemoryEntry): ConsolidationEntry => ({
+    key: entry.key,
+    text: entry.text,
+    kind: entry.kind,
+    origin: entry.origin ?? "coordinator",
+    updatedAt: entry.updatedAt,
+    updatedByThreadId: entry.updatedByThreadId ?? null,
+  });
+
+  const memoryChars = (entries: ReadonlyArray<SuiteMemoryEntry>): number =>
+    entries.reduce((total, entry) => total + entry.text.length, 0);
+
+  const insertArchiveRow = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    runId: string,
+    entry: ArchiveEntry,
+    archivedAt: string,
+  ) {
+    yield* sql`
+      INSERT INTO memory_archive (
+        archive_id, scope_id, suite_id, run_id, key, text, kind, origin, updated_at,
+        updated_by_thread_id, reason, replaced_by, archived_at
+      ) VALUES (
+        ${yield* randomUuidV4}, ${suiteScopeId(suiteId)}, ${suiteId}, ${runId}, ${entry.key},
+        ${entry.text}, ${entry.kind}, ${entry.origin}, ${entry.updatedAt},
+        ${entry.updatedByThreadId}, ${entry.reason}, ${entry.replacedBy}, ${archivedAt}
+      )
+    `;
+  });
+
+  const writeTombstone = (suiteId: SuiteId, key: string, forgottenAt: string) =>
+    sql`
+      INSERT INTO suite_memory_tombstones (suite_id, key, forgotten_at)
+      VALUES (${suiteId}, ${key}, ${forgottenAt})
+      ON CONFLICT (suite_id, key) DO UPDATE SET forgotten_at = excluded.forgotten_at
+    `;
+
+  const deleteTombstone = (suiteId: SuiteId, key: string) =>
+    sql`DELETE FROM suite_memory_tombstones WHERE suite_id = ${suiteId} AND key = ${key}`;
+
+  const removeMemoryEntry = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    entry: SuiteMemoryEntry,
+  ) {
+    yield* sql`DELETE FROM suite_memories WHERE suite_id = ${suiteId} AND key = ${entry.key}`;
+    // The version that was consumed, not now: a newer synced write is still accepted.
+    yield* writeTombstone(suiteId, entry.key, entry.updatedAt);
+  });
+
+  const renderArchiveEntry = (entry: ArchiveEntry): string =>
+    [
+      `- key: ${entry.key}; kind: ${entry.kind}; origin: ${entry.origin}; reason: ${entry.reason}`,
+      ...entry.text.split("\n").map((line) => `> ${line}`),
+      archiveMarker(entry),
+    ].join("\n");
+
+  /** Drops whole dated sections from the oldest end; the deleted text stays in the table. */
+  const trimArchiveSections = (content: string): string => {
+    if (content.length <= MEMORY_ARCHIVE_MAX_CHARS) return content;
+    const sections = content.split(/\n(?=## )/u);
+    while (sections.length > 1 && sections.join("\n").length > MEMORY_ARCHIVE_MAX_CHARS) {
+      sections.shift();
+    }
+    return sections.join("\n");
+  };
+
+  const appendArchiveEntries = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    runId: string,
+    appliedAt: string,
+    entries: ReadonlyArray<ArchiveEntry>,
+  ) {
+    if (entries.length === 0) return;
+    const existing = yield* readArtifactRow(suiteId, MEMORY_ARCHIVE_ARTIFACT);
+    const current = Option.match(existing, { onNone: () => "", onSome: (row) => row.content });
+    const fresh = entries.filter((entry) => !current.includes(archiveMarker(entry)));
+    if (fresh.length === 0) return;
+    const section = [
+      `## ${appliedAt.slice(0, 10)} run ${runId}`,
+      "",
+      fresh.map(renderArchiveEntry).join("\n\n"),
+    ].join("\n");
+    const content = trimArchiveSections(
+      current.length === 0 ? section : `${current.trimEnd()}\n\n${section}`,
+    );
+    const updatedAt = yield* nowIso;
+    yield* Option.match(existing, {
+      onNone: () =>
+        sql`
+          INSERT INTO suite_artifacts
+            (suite_id, name, content, revision, updated_at, updated_by_thread_id)
+          VALUES (${suiteId}, ${MEMORY_ARCHIVE_ARTIFACT}, ${content}, 1, ${updatedAt}, NULL)
+        `,
+      onSome: (row) =>
+        sql`
+          UPDATE suite_artifacts
+          SET content = ${content}, revision = ${row.revision + 1}, updated_at = ${updatedAt},
+              updated_by_thread_id = NULL
+          WHERE suite_id = ${suiteId} AND name = ${MEMORY_ARCHIVE_ARTIFACT}
+        `,
+    });
+  });
+
+  const requireMemoryEntry = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    current: ReadonlyArray<SuiteMemoryEntry>,
+    key: string,
+  ) {
+    const entry = current.find((candidate) => candidate.key === key);
+    if (entry === undefined) {
+      return yield* new SuiteConsolidationError({
+        suiteId,
+        reason: `"${key}" is no longer in the Suite's memory.`,
+      });
+    }
+    return entry;
+  });
+
+  const writeConsolidationOp = Effect.fnUntraced(function* (input: {
+    readonly suiteId: SuiteId;
+    readonly runId: string;
+    readonly op: ConsolidationOp;
+    readonly current: ReadonlyArray<SuiteMemoryEntry>;
+    readonly writtenOrigin: SuiteMemoryOrigin;
+    readonly reason: string;
+    readonly at: string;
+    readonly archived: Array<ArchiveEntry>;
+  }) {
+    const { suiteId, op, current } = input;
+    switch (op.op) {
+      case "archive":
+      case "forget": {
+        const entry = yield* requireMemoryEntry(suiteId, current, op.key);
+        const archived = toArchiveEntry(entry, input.reason, null);
+        input.archived.push(archived);
+        yield* insertArchiveRow(suiteId, input.runId, archived, input.at);
+        yield* removeMemoryEntry(suiteId, entry);
+        return;
+      }
+      case "rewrite": {
+        const entry = yield* requireMemoryEntry(suiteId, current, op.key);
+        yield* keepHistory(suiteId, entry);
+        const archived = toArchiveEntry(entry, input.reason, op.key);
+        input.archived.push(archived);
+        yield* insertArchiveRow(suiteId, input.runId, archived, input.at);
+        yield* upsertMemory(suiteId, {
+          key: op.key,
+          text: op.text,
+          kind: entry.kind,
+          origin: input.writtenOrigin,
+          updatedAt: input.at,
+          updatedByThreadId: null,
+        });
+        yield* deleteTombstone(suiteId, op.key);
+        return;
+      }
+      case "merge": {
+        if (op.sourceKeys.includes(op.newKey)) {
+          yield* keepHistory(suiteId, yield* requireMemoryEntry(suiteId, current, op.newKey));
+        }
+        for (const key of op.sourceKeys) {
+          const entry = yield* requireMemoryEntry(suiteId, current, key);
+          const archived = toArchiveEntry(entry, input.reason, op.newKey);
+          input.archived.push(archived);
+          yield* insertArchiveRow(suiteId, input.runId, archived, input.at);
+          yield* removeMemoryEntry(suiteId, entry);
+        }
+        yield* upsertMemory(suiteId, {
+          key: op.newKey,
+          text: op.text,
+          kind: op.kind,
+          origin: input.writtenOrigin,
+          updatedAt: input.at,
+          updatedByThreadId: null,
+        });
+        yield* deleteTombstone(suiteId, op.newKey);
+        return;
+      }
+    }
+  });
+
+  const readConsolidationRun = Effect.fnUntraced(function* (runId: string) {
+    const rows = yield* sql<ConsolidationRunRow>`
+      SELECT run_id AS "runId", scope_id AS "scopeId", state,
+             snapshot_json AS "snapshotJson", applied_json AS "appliedJson"
+      FROM memory_consolidation_runs
+      WHERE run_id = ${runId}
+    `;
+    return rows[0];
+  });
+
+  const requireConsolidationRun = Effect.fnUntraced(function* (suiteId: SuiteId, runId: string) {
+    const run = yield* readConsolidationRun(runId);
+    if (run === undefined || run.scopeId !== suiteScopeId(suiteId)) {
+      return yield* new SuiteConsolidationError({
+        suiteId,
+        reason: `No consolidation run "${runId}" belongs to this Suite.`,
+      });
+    }
+    return run;
+  });
+
+  /** A move between machines bumps the lease epoch, so the run this caller planned is stale. */
+  const assertConsolidationEpoch = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    epoch: number,
+    reason: string,
+  ) {
+    const lease = yield* controlPlane.get(suiteScopeId(suiteId));
+    const unchanged = Option.match(lease, {
+      onNone: () => epoch === 0,
+      onSome: (value) => value.epoch === epoch && value.state === "active",
+    });
+    if (!unchanged) return yield* new SuiteConsolidationError({ suiteId, reason });
+  });
+
+  const rewriteReliesOn = Effect.fnUntraced(function* (
+    suiteId: SuiteId,
+    sourceKeys: ReadonlyArray<string>,
+    newKey: string,
+  ) {
+    const rows = yield* sql<{ readonly id: string; readonly reliesOn: string }>`
+      SELECT commitment_id AS "id", relies_on AS "reliesOn" FROM suite_commitments
+      WHERE suite_id = ${suiteId} AND state NOT IN ('done', 'dropped')
+        AND EXISTS (
+          SELECT 1 FROM json_each(relies_on) WHERE json_each.value IN ${sql.in(sourceKeys)}
+        )
+    `;
+    for (const row of rows) {
+      const keys = Option.getOrElse(decodeStringArrayJson(row.reliesOn), () => []);
+      const next = [...new Set(keys.map((key) => (sourceKeys.includes(key) ? newKey : key)))];
+      if (next.length === keys.length && next.every((key, index) => key === keys[index])) continue;
+      yield* sql`
+        UPDATE suite_commitments SET relies_on = ${encodeReliesOn(next)}
+        WHERE suite_id = ${suiteId} AND commitment_id = ${row.id}
+      `;
+    }
+  });
+
+  const applyConsolidationBody = Effect.fn("SuiteService.applyConsolidation")(function* (
+    input: Parameters<SuiteServiceShape["applyConsolidation"]>[0],
+  ) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    return yield* memoryPermit.withPermits(1)(
+      artifactPermit.withPermits(1)(
+        Effect.gen(function* () {
+          const outcome = yield* Effect.gen(function* () {
+            yield* assertWritable(input.suiteId);
+            yield* assertConsolidationEpoch(
+              input.suiteId,
+              input.epoch,
+              "The Suite's lease moved since this run was planned, so nothing was applied.",
+            );
+            yield* requireConsolidationRun(input.suiteId, input.runId);
+            const current = yield* readAllMemories(input.suiteId);
+            const archived: Array<ArchiveEntry> = [];
+            const applied: Array<string> = [];
+            const skipped: Array<string> = [];
+            for (const verified of input.ops) {
+              // New text always goes to a person, so a lossless run carries only these two.
+              if (verified.op.op === "rewrite" || verified.op.op === "merge") {
+                return yield* new SuiteConsolidationError({
+                  suiteId: input.suiteId,
+                  reason:
+                    "A run applies only archive and forget; a rewrite or merge waits for the user as a proposal.",
+                });
+              }
+              const unchanged = verified.sources.every(
+                (source) =>
+                  current.find((entry) => entry.key === source.key)?.updatedAt === source.updatedAt,
+              );
+              if (!unchanged) {
+                skipped.push(...consolidationSourcesOf(verified.op));
+                continue;
+              }
+              yield* writeConsolidationOp({
+                suiteId: input.suiteId,
+                runId: input.runId,
+                op: verified.op,
+                current,
+                writtenOrigin: "owner",
+                reason: archiveReasonOf(verified.op),
+                at: input.appliedAt,
+                archived,
+              });
+              applied.push(...consolidationKeysOf(verified.op));
+            }
+            yield* appendArchiveEntries(input.suiteId, input.runId, input.appliedAt, archived);
+            const after = yield* readAllMemories(input.suiteId);
+            yield* sql`
+              UPDATE memory_consolidation_runs
+              SET state = 'applied',
+                  applied_json = ${JSON.stringify(input.ops.map((verified) => verified.op))},
+                  applied_at = ${input.appliedAt},
+                  stamp_after = ${memoryStamp(after.map(toConsolidationEntry))},
+                  chars_after = ${memoryChars(after)}
+              WHERE run_id = ${input.runId}
+            `;
+            return { applied, skipped };
+          }).pipe(
+            sql.withTransaction,
+            Effect.mapError(storeErrorUnlessConsolidation("consolidation")),
+          );
+          if (outcome.applied.length > 0) yield* publish;
+          return outcome;
+        }),
+      ),
+    );
+  });
+
+  const applyConsolidation: SuiteServiceShape["applyConsolidation"] = (input) =>
+    withSuiteGate(input.suiteId, applyConsolidationBody(input));
+
+  /** True when every key still holds exactly what the run left, so restoring loses nothing. */
+  const canUndoOp = (
+    op: ConsolidationOp,
+    snapshot: ReadonlyMap<string, SuiteMemoryEntry>,
+    current: ReadonlyMap<string, SuiteMemoryEntry>,
+    tombstones: ReadonlyMap<string, string>,
+  ): boolean => {
+    if (op.op === "rewrite") {
+      return snapshot.has(op.key) && current.get(op.key)?.text === op.text;
+    }
+    const removed = consolidationSourcesOf(op).every((key) => {
+      const before = snapshot.get(key);
+      return (
+        before !== undefined &&
+        current.get(key) === undefined &&
+        tombstones.get(key) === before.updatedAt
+      );
+    });
+    if (!removed) return false;
+    return op.op !== "merge" || current.get(op.newKey)?.text === op.text;
+  };
+
+  const undoConsolidationBody = Effect.fn("SuiteService.undoConsolidation")(function* (
+    input: Parameters<SuiteServiceShape["undoConsolidation"]>[0],
+  ) {
+    yield* get(input.suiteId).pipe(Effect.asVoid);
+    const outcome = yield* memoryPermit.withPermits(1)(
+      Effect.gen(function* () {
+        const restored: Array<string> = [];
+        const skipped: Array<string> = [];
+        yield* Effect.gen(function* () {
+          yield* assertWritable(input.suiteId);
+          const run = yield* requireConsolidationRun(input.suiteId, input.runId);
+          if (run.state === "undone") return;
+          if (run.state !== "applied") {
+            return yield* new SuiteConsolidationError({
+              suiteId: input.suiteId,
+              reason: `Run "${input.runId}" is ${run.state}, so there is nothing to undo.`,
+            });
+          }
+          const snapshotEntries = Option.getOrNull(decodeConsolidationSnapshot(run.snapshotJson));
+          const ops = Option.getOrNull(decodeConsolidationOps(run.appliedJson ?? "[]"));
+          if (snapshotEntries === null || ops === null) {
+            return yield* new SuiteConsolidationError({
+              suiteId: input.suiteId,
+              reason: `Run "${input.runId}" holds a record this build cannot read.`,
+            });
+          }
+          const snapshot = new Map(snapshotEntries.map((entry) => [entry.key, entry] as const));
+          const current = new Map(
+            (yield* readAllMemories(input.suiteId)).map((entry) => [entry.key, entry] as const),
+          );
+          const tombstoneRows = yield* sql<{
+            readonly key: string;
+            readonly forgottenAt: string;
+          }>`
+            SELECT key, forgotten_at AS "forgottenAt" FROM suite_memory_tombstones
+            WHERE suite_id = ${input.suiteId}
+          `;
+          const tombstones = new Map(
+            tombstoneRows.map((row) => [row.key, row.forgottenAt] as const),
+          );
+          const at = yield* nowIso;
+          for (const op of ops) {
+            const keys = consolidationKeysOf(op);
+            if (!canUndoOp(op, snapshot, current, tombstones)) {
+              skipped.push(...keys);
+              continue;
+            }
+            if (op.op === "merge" && !snapshot.has(op.newKey)) {
+              const written = current.get(op.newKey);
+              if (written !== undefined) yield* removeMemoryEntry(input.suiteId, written);
+            }
+            for (const key of consolidationSourcesOf(op)) {
+              const before = snapshot.get(key);
+              if (before === undefined) continue;
+              yield* upsertMemory(input.suiteId, { ...before, updatedAt: at });
+              yield* deleteTombstone(input.suiteId, key);
+              restored.push(key);
+            }
+          }
+          yield* sql`
+            UPDATE memory_consolidation_runs SET state = 'undone', undone_at = ${at}
+            WHERE run_id = ${input.runId}
+          `;
+        }).pipe(
+          sql.withTransaction,
+          Effect.mapError(storeErrorUnlessConsolidation("consolidation")),
+        );
+        return { restored, skipped };
+      }),
+    );
+    if (outcome.restored.length > 0) yield* publish;
+    return outcome;
+  });
+
+  const undoConsolidation: SuiteServiceShape["undoConsolidation"] = (input) =>
+    withSuiteGate(input.suiteId, undoConsolidationBody(input));
+
+  const readProposalRow = Effect.fnUntraced(function* (suiteId: SuiteId, proposalId: string) {
+    const rows = yield* sql<ProposalRow>`
+      SELECT proposal_id AS "proposalId", scope_id AS "scopeId", run_id AS "runId",
+             op_json AS "opJson", sources_json AS "sourcesJson", state,
+             created_at AS "createdAt", resolved_at AS "resolvedAt"
+      FROM memory_proposals
+      WHERE proposal_id = ${proposalId}
+    `;
+    const row = rows[0];
+    return row === undefined || row.scopeId !== suiteScopeId(suiteId)
+      ? Option.none<ProposalRow>()
+      : Option.some(row);
+  });
+
+  const toMemoryProposal = Effect.fnUntraced(function* (suiteId: SuiteId, row: ProposalRow) {
+    const op = Option.getOrNull(decodeConsolidationOp(row.opJson));
+    const sources = Option.getOrNull(decodeConsolidationSources(row.sourcesJson));
+    if (op === null || sources === null) {
+      return yield* new SuiteConsolidationError({
+        suiteId,
+        reason: `Proposal "${row.proposalId}" holds a record this build cannot read.`,
+      });
+    }
+    return {
+      proposalId: row.proposalId,
+      runId: row.runId,
+      op,
+      sources,
+      state: isMemoryProposalState(row.state) ? row.state : "pending",
+      createdAt: row.createdAt,
+      resolvedAt: row.resolvedAt,
+    } satisfies MemoryProposal;
+  });
+
+  const requireProposal = Effect.fnUntraced(function* (suiteId: SuiteId, proposalId: string) {
+    const stored = yield* readProposalRow(suiteId, proposalId);
+    if (Option.isNone(stored)) {
+      return yield* new SuiteInputError({
+        reason: `No proposal "${proposalId}" in this Suite.`,
+      });
+    }
+    return stored.value;
+  });
+
+  const approveMemoryProposalBody = Effect.fn("SuiteService.approveMemoryProposal")(
+    function* (input: Parameters<SuiteServiceShape["approveMemoryProposal"]>[0]) {
+      yield* get(input.suiteId).pipe(Effect.asVoid);
+      const changed = yield* memoryPermit.withPermits(1)(
+        artifactPermit.withPermits(1)(
+          Effect.gen(function* () {
+            return yield* Effect.gen(function* () {
+              yield* assertWritable(input.suiteId);
+              const row = yield* requireProposal(input.suiteId, input.proposalId);
+              if (row.state !== "pending") return false;
+              const proposal = yield* toMemoryProposal(input.suiteId, row);
+              const current = yield* readAllMemories(input.suiteId);
+              const at = yield* nowIso;
+              const changedSource = proposal.sources.some(
+                (source) =>
+                  current.find((entry) => entry.key === source.key)?.updatedAt !== source.updatedAt,
+              );
+              const newKeyTaken =
+                proposal.op.op === "merge" &&
+                current.some((entry) => entry.key === proposal.op.newKey) &&
+                !proposal.op.sourceKeys.includes(proposal.op.newKey);
+              if (changedSource || newKeyTaken) {
+                yield* sql`
+                UPDATE memory_proposals SET state = 'stale', resolved_at = ${at}
+                WHERE proposal_id = ${input.proposalId}
+              `;
+                return false;
+              }
+              const archived: Array<ArchiveEntry> = [];
+              yield* writeConsolidationOp({
+                suiteId: input.suiteId,
+                runId: proposal.runId,
+                op: proposal.op,
+                current,
+                writtenOrigin: "owner",
+                reason: `approved ${proposal.op.op}`,
+                at,
+                archived,
+              });
+              // A merge claims at least two keys, so it always makes room for its new key.
+              if (proposal.op.op === "merge") {
+                yield* rewriteReliesOn(input.suiteId, proposal.op.sourceKeys, proposal.op.newKey);
+              }
+              yield* appendArchiveEntries(input.suiteId, proposal.runId, at, archived);
+              yield* sql`
+              UPDATE memory_proposals SET state = 'approved', resolved_at = ${at}
+              WHERE proposal_id = ${input.proposalId}
+            `;
+              return true;
+            }).pipe(
+              sql.withTransaction,
+              Effect.mapError(storeErrorUnlessConsolidation("consolidation")),
+            );
+          }),
+        ),
+      );
+      const row = yield* requireProposal(input.suiteId, input.proposalId);
+      if (changed) yield* publish;
+      return yield* toMemoryProposal(input.suiteId, row);
+    },
+    Effect.mapError(storeErrorUnlessConsolidation("consolidation")),
+  );
+
+  const approveMemoryProposal: SuiteServiceShape["approveMemoryProposal"] = (input) =>
+    withSuiteGate(input.suiteId, approveMemoryProposalBody(input));
+
+  const dismissMemoryProposalBody = Effect.fn("SuiteService.dismissMemoryProposal")(
+    function* (input: Parameters<SuiteServiceShape["dismissMemoryProposal"]>[0]) {
+      yield* get(input.suiteId).pipe(Effect.asVoid);
+      yield* assertWritable(input.suiteId);
+      const row = yield* requireProposal(input.suiteId, input.proposalId);
+      if (row.state === "pending") {
+        yield* sql`
+        UPDATE memory_proposals SET state = 'dismissed', resolved_at = ${yield* nowIso}
+        WHERE proposal_id = ${input.proposalId}
+      `;
+      }
+      return yield* toMemoryProposal(
+        input.suiteId,
+        yield* requireProposal(input.suiteId, input.proposalId),
+      );
+    },
+    Effect.mapError(storeErrorUnlessConsolidation("consolidation")),
+  );
+
+  const dismissMemoryProposal: SuiteServiceShape["dismissMemoryProposal"] = (input) =>
+    withSuiteGate(input.suiteId, dismissMemoryProposalBody(input));
+
+  const dismissedFingerprints: SuiteServiceShape["dismissedFingerprints"] = Effect.fn(
+    "SuiteService.dismissedFingerprints",
+  )(
+    function* (scopeId: ControlPlaneScopeId, at: string) {
+      const since = DateTime.formatIso(
+        DateTime.makeUnsafe(
+          DateTime.toEpochMillis(DateTime.makeUnsafe(at)) - DISMISSED_PROPOSAL_WINDOW_MS,
+        ),
+      );
+      const rows = yield* sql<{ readonly fingerprint: string }>`
+        SELECT DISTINCT fingerprint FROM memory_proposals
+        WHERE scope_id = ${scopeId} AND state = 'dismissed'
+          AND resolved_at IS NOT NULL AND resolved_at >= ${since}
+      `;
+      return new Set(rows.map((row) => row.fingerprint));
+    },
+    Effect.mapError(storeError("consolidation")),
+  );
+
   return {
     list,
     changes,
@@ -2165,6 +2899,11 @@ const make = Effect.gen(function* () {
     readArtifact,
     writeArtifact,
     deleteArtifact,
+    applyConsolidation,
+    undoConsolidation,
+    approveMemoryProposal,
+    dismissMemoryProposal,
+    dismissedFingerprints,
   } satisfies SuiteServiceShape;
 });
 
