@@ -84,6 +84,7 @@ import * as Stream from "effect/Stream";
 
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
 import { memoryStamp, type ConsolidationEntry, type VerifiedOp } from "../consolidation/plan.ts";
+import { readWikiSummary } from "../wiki/WikiStore.ts";
 import {
   COMMITMENT_COLUMNS,
   type CommitmentRow,
@@ -922,6 +923,7 @@ const make = Effect.gen(function* () {
       attention: toAttention(row),
       activity: yield* loadSnapshotActivity(suiteId),
       needsYou: yield* loadNeedsYou(suiteId),
+      wiki: yield* readWikiSummary(suiteId).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
     } satisfies Suite;
   });
 
@@ -957,7 +959,7 @@ const make = Effect.gen(function* () {
       WHERE suite_id = ${suiteId}
     `;
     const row = rows[0];
-    return row === undefined ? Option.none<Suite>() : Option.some(yield* toSuite(row));
+    return row === undefined ? Option.none<Suite>() : Option.some<Suite>(yield* toSuite(row));
   });
 
   const publish = Effect.gen(function* () {

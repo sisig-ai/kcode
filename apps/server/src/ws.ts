@@ -254,6 +254,7 @@ import * as MaestroConsolidation from "./consolidation/MaestroConsolidation.ts";
 import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
+import * as SuiteWiki from "./wiki/SuiteWiki.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -1489,10 +1490,13 @@ const toSuiteRpcError = (
     | SuiteService.SuiteInputError
     | SuiteService.SuiteReadOnlyError
     | SuiteService.SuiteArtifactConflictError
+    | SuiteWiki.SuiteWikiError
     | ServerRuntimeStartup.ServerRuntimeStartupError,
 ): SuiteError => {
   switch (cause._tag) {
     case "SuiteInputError":
+      return new SuiteError({ message: cause.reason, cause });
+    case "SuiteWikiError":
       return new SuiteError({ message: cause.reason, cause });
     case "SuiteReadOnlyError":
       return new SuiteError({ message: cause.message, cause });
@@ -1573,6 +1577,7 @@ export const layerWsRpc = (
       const maestroMemory = yield* MaestroMemory.MaestroMemory;
       const suiteService = yield* SuiteService.SuiteService;
       const memoryConsolidation = yield* MemoryConsolidation.MemoryConsolidation;
+      const suiteWiki = yield* SuiteWiki.SuiteWiki;
       const mcpApiTokens = yield* McpApiTokenStore.McpApiTokenStore;
       const controlPlaneMove = yield* ControlPlaneMove.ControlPlaneMove;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -3483,6 +3488,47 @@ export const layerWsRpc = (
           memoryConsolidation.runNow(input).pipe(
             Effect.map((run) => ({ run })),
             Effect.mapError(toMemoryConsolidationRpcError),
+          ),
+        [WS_METHODS.suitesWikiIndex]: (input) =>
+          suiteWiki.index(input.suiteId).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWikiReadPage]: (input) =>
+          suiteWiki.readPage(input.suiteId, input.slug).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWikiSearch]: (input) =>
+          suiteWiki.search(input.suiteId, input.query).pipe(
+            Effect.map((hits) => ({ hits })),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesWikiListRuns]: (input) =>
+          suiteWiki.listRuns(input.suiteId).pipe(
+            Effect.map((runs) => ({ runs })),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesWikiReadRun]: (input) =>
+          suiteWiki.readRun(input.suiteId, input.runId).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWikiSetEnabled]: (input) =>
+          suiteWiki.setEnabled(input.suiteId, input.enabled).pipe(
+            Effect.map((enabled) => ({ enabled })),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesWikiSynthesize]: (input) =>
+          suiteWiki.synthesize(input.suiteId).pipe(
+            Effect.map((runId) => ({ runId })),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesWikiLint]: (input) =>
+          suiteWiki.lint(input.suiteId).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWikiApplyRun]: (input) =>
+          suiteWiki
+            .applyRun(input.suiteId, input.runId, input.slugs)
+            .pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWikiRejectRun]: (input) =>
+          suiteWiki
+            .rejectRun(input.suiteId, input.runId, input.slugs)
+            .pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesWikiUndoRun]: (input) =>
+          suiteWiki.undoRun(input.suiteId, input.runId).pipe(
+            Effect.map((runId) => ({ runId })),
+            Effect.mapError(toSuiteRpcError),
           ),
         [WS_METHODS.mcpApiTokensList]: () =>
           mcpApiTokens.list().pipe(

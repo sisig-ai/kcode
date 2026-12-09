@@ -1,0 +1,970 @@
+// @effect-diagnostics globalDate:off -- fixed instants and ISO fixtures; stored strings are compared.
+import {
+  type ModelSelection,
+  EnvironmentId,
+  SuiteId,
+  ThreadId,
+  TextGenerationError,
+  suiteScopeId,
+} from "@kcode/contracts";
+import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
+import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as SuiteService from "../suite/SuiteService.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as SuiteWiki from "./SuiteWiki.ts";
+import { readWikiSummary } from "./WikiStore.ts";
+
+const BASE_MS = Date.parse("2026-07-10T04:30:00.000Z");
+const CODEX: ModelSelection = {
+  instanceId: "codex" as ModelSelection["instanceId"],
+  model: "gpt-5.4",
+};
+const SUITE = SuiteId.make("suite-1");
+const COORDINATOR = ThreadId.make("thread:coordinator");
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+interface Harness {
+  calls: Array<{ readonly prompt: string; readonly modelSelection: ModelSelection }>;
+  replies: string[];
+  fallback: ((prompt: string) => string) | null;
+  failGeneration: boolean;
+  duringGenerate: Effect.Effect<void> | null;
+  refreshCount: number;
+}
+
+const extractReply = (
+  units: ReadonlyArray<{
+    readonly unit: string;
+    readonly claims?: ReadonlyArray<unknown>;
+    readonly nothingDurable?: boolean;
+  }>,
+): string => JSON.stringify({ units });
+
+const claim = (input: {
+  readonly text: string;
+  readonly quote: string;
+  readonly target?: string;
+  readonly newPage?: { readonly slug: string; readonly title: string; readonly category: string };
+}): Record<string, unknown> => ({ ...input });
+
+const weaveReply = (input: {
+  readonly edits: ReadonlyArray<{
+    readonly op: string;
+    readonly path: string;
+    readonly text: string;
+  }>;
+  readonly uses?: ReadonlyArray<{ readonly marker: string; readonly claim: string }>;
+  readonly unused?: ReadonlyArray<{ readonly claim: string; readonly reason: string }>;
+  readonly summary?: string;
+}): string =>
+  JSON.stringify({
+    baseRevision: 0,
+    summary: input.summary ?? "Updated.",
+    edits: input.edits,
+    uses: input.uses ?? [{ marker: "c1", claim: "c1" }],
+    unused: input.unused ?? [],
+  });
+
+const newPage = (slug: string, title: string, category: string) => ({ slug, title, category });
+
+const projection = (): unknown =>
+  ({
+    thread: {
+      id: COORDINATOR,
+      projectId: "project-1",
+      worktreePath: null,
+      activeProviderThreadId: "provider-thread:1",
+    },
+    runs: [
+      {
+        id: "run:1",
+        threadId: COORDINATOR,
+        ordinal: 1,
+        status: "completed",
+        startedAt: DateTime.makeUnsafe(BASE_MS - 60_000),
+        completedAt: DateTime.makeUnsafe(BASE_MS - 30_000),
+        modelSelection: CODEX,
+      },
+    ],
+    messages: [],
+    runtimeRequests: [],
+    contextTransfers: [],
+    providerThreads: [],
+    providerTurns: [],
+    turnItems: [],
+  }) as unknown;
+
+/** Lets the forked run, its model calls and its writes run, without real time. */
+const drain = (turns = 80) =>
+  Effect.gen(function* () {
+    for (let turn = 0; turn < turns; turn += 1) {
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 millis");
+    }
+  });
+
+const makeTest = () => {
+  const harness: Harness = {
+    calls: [],
+    replies: [],
+    fallback: null,
+    failGeneration: false,
+    duringGenerate: null,
+    refreshCount: 0,
+  };
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+  const environment = Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
+  });
+  const controlPlane = ControlPlane.layer.pipe(
+    Layer.provide(Layer.merge(database, migrations)),
+    Layer.provide(environment),
+  );
+  const settings = ServerSettings.layerTest({
+    dailyRollover: { time: "04:00", timeZone: "UTC" },
+  });
+  const suites = Layer.mock(SuiteService.SuiteService)({
+    refresh: Effect.sync(() => {
+      harness.refreshCount += 1;
+    }) as never,
+  });
+  const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    getThreadProjection: (() => Effect.succeed(projection())) as never,
+  });
+  const projects = Layer.mock(ProjectStore.ProjectStoreV2)({
+    get: (() => Effect.succeedNone) as never,
+  });
+  const providers = Layer.mock(ProviderRegistry.ProviderRegistry)({
+    getProviders: Effect.succeed([{ instanceId: CODEX.instanceId, driver: "codex" }]) as never,
+  });
+  const textGeneration = Layer.mock(TextGeneration.TextGeneration)({
+    generateAdvice: ((input: {
+      readonly prompt: string;
+      readonly modelSelection: ModelSelection;
+    }) =>
+      Effect.gen(function* () {
+        harness.calls.push({ prompt: input.prompt, modelSelection: input.modelSelection });
+        if (harness.duringGenerate !== null) yield* harness.duringGenerate;
+        if (harness.failGeneration) {
+          return yield* new TextGenerationError({
+            operation: "generateAdvice",
+            detail: "boom",
+          });
+        }
+        const scripted = harness.replies.shift();
+        const advice =
+          scripted ?? (harness.fallback === null ? "" : harness.fallback(input.prompt));
+        return { advice };
+      })) as never,
+  });
+  const wikiLayer = SuiteWiki.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        database,
+        settings,
+        suites,
+        projections,
+        projects,
+        providers,
+        textGeneration,
+        controlPlane,
+      ),
+    ),
+  );
+  const run = <A, E>(
+    body: (context: {
+      readonly wiki: SuiteWiki.SuiteWiki["Service"];
+      readonly sql: SqlClient.SqlClient;
+      readonly harness: Harness;
+    }) => Effect.Effect<A, E>,
+  ) =>
+    Effect.gen(function* () {
+      const wiki = yield* SuiteWiki.SuiteWiki;
+      const sql = yield* SqlClient.SqlClient;
+      return yield* body({ wiki, sql, harness });
+    }).pipe(Effect.provide(Layer.merge(database, wikiLayer)), Effect.scoped);
+  return { harness, run };
+};
+
+const seedSuite = (sql: SqlClient.SqlClient, enabled: boolean) =>
+  sql`
+    INSERT INTO suites (suite_id, title, goal, coordinator_thread_id, created_at, archived_at,
+                        wiki_enabled)
+    VALUES ('suite-1', 'Suite', 'Ship it', ${COORDINATOR}, ${iso(BASE_MS - 86_400_000)}, NULL,
+            ${enabled ? 1 : 0})
+  `;
+
+const seedMemory = (
+  sql: SqlClient.SqlClient,
+  key: string,
+  text: string,
+  origin = "owner",
+  at = iso(BASE_MS - 3_600_000),
+) =>
+  sql`
+    INSERT INTO suite_memories (suite_id, key, text, kind, origin, updated_at)
+    VALUES ('suite-1', ${key}, ${text}, 'fact', ${origin}, ${at})
+  `;
+
+const seedArtifact = (
+  sql: SqlClient.SqlClient,
+  name: string,
+  content: string,
+  threadId: string | null = null,
+) =>
+  sql`
+    INSERT INTO suite_artifacts (suite_id, name, content, revision, updated_at,
+                                 updated_by_thread_id)
+    VALUES ('suite-1', ${name}, ${content}, 1, ${iso(BASE_MS - 3_600_000)}, ${threadId})
+  `;
+
+const seedReportText = (sql: SqlClient.SqlClient, id: string, text: string) =>
+  sql`
+    INSERT INTO orchestration_v2_projection_messages (
+      message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+      payload_json
+    ) VALUES (
+      ${id}, ${COORDINATOR}, NULL, NULL, 'user', 0, ${iso(BASE_MS - 3_600_000)},
+      ${iso(BASE_MS - 3_600_000)},
+      ${JSON.stringify({ text })}
+    )
+  `;
+
+const seedReport = (sql: SqlClient.SqlClient, id: string, body: string) =>
+  seedReportText(
+    sql,
+    id,
+    `Report from thread [Worker](kcode-thread://v2/env/t): finished. ${body}`,
+  );
+
+const seedPage = (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly pageId: string;
+    readonly slug: string;
+    readonly title?: string;
+    readonly category?: string;
+    readonly body: string;
+    readonly revision?: number;
+  },
+) =>
+  sql`
+    INSERT INTO wiki_pages (page_id, suite_id, slug, title, category, summary, body, revision,
+                            state, compiled_through, updated_at, updated_by, created_at)
+    VALUES (${input.pageId}, 'suite-1', ${input.slug}, ${input.title ?? input.slug},
+            ${input.category ?? "overview"}, 'A page.', ${input.body}, ${input.revision ?? 1},
+            'active', ${iso(BASE_MS - 86_400_000)}, ${iso(BASE_MS - 86_400_000)}, 'seed',
+            ${iso(BASE_MS - 86_400_000)})
+  `;
+
+const runRows = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly runId: string; readonly state: string; readonly summary: string | null }>`
+    SELECT run_id AS "runId", state, summary FROM wiki_runs ORDER BY created_at, rowid
+  `;
+
+const callsOnDate = (sql: SqlClient.SqlClient, localDate: string) =>
+  sql<{ readonly calls: number }>`
+    SELECT COALESCE(SUM(calls), 0) AS "calls" FROM wiki_runs
+    WHERE suite_id = 'suite-1' AND local_date = ${localDate}
+  `;
+
+const claimRows = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly claimId: string; readonly state: string; readonly targetSlug: string }>`
+    SELECT claim_id AS "claimId", state, target_slug AS "targetSlug" FROM wiki_claims
+  `;
+
+const pageRows = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly slug: string; readonly revision: number; readonly body: string }>`
+    SELECT slug, revision, body FROM wiki_pages ORDER BY slug
+  `;
+
+it.effect("two-step ingest stores verified claims and plans pages without writing them", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "merge-policy", "Never merge on Fridays.");
+      yield* seedArtifact(
+        sql,
+        "plan.md",
+        "# Plan\n\nThe parser ships first.",
+        "thread:coordinator",
+      );
+      yield* seedReport(sql, "message:suite-report:worker:run:end", "Shipped the parser.");
+      yield* seedReportText(
+        sql,
+        "message:suite-report:blocked:run:end",
+        "Report from thread [Worker](kcode-thread://v2/env/t): blocked.",
+      );
+      yield* seedArtifact(sql, "memory-archive", "ARCHIVE-CONTENT never sent.");
+      yield* sql`
+        INSERT INTO coordinator_rollovers (
+          thread_id, local_date, scope_id, state, epoch, claimed_at
+        ) VALUES (${COORDINATOR}, '2026-07-10', 'suite:suite-1', 'ready', 1,
+                  ${iso(BASE_MS - 3_600_000)})
+      `;
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Never merge on Fridays.",
+                quote: "Never merge on Fridays.",
+                newPage: newPage("merge-policy", "Merge policy", "decisions"),
+              }),
+            ],
+          },
+          {
+            unit: "u2",
+            claims: [
+              claim({
+                text: "The parser ships first.",
+                quote: "The parser ships first.",
+                newPage: newPage("merge-policy", "Merge policy", "decisions"),
+              }),
+            ],
+          },
+          {
+            unit: "u3",
+            claims: [
+              claim({
+                text: "Shipped the parser.",
+                quote: "Shipped the parser.",
+                newPage: newPage("merge-policy", "Merge policy", "decisions"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [
+            {
+              op: "add_section",
+              path: "Rules",
+              text: "Never merge on Fridays. [^c1]\n\nThe parser ships first. [^c2]\n\nShipped the parser. [^c3]",
+            },
+          ],
+          uses: [
+            { marker: "c1", claim: "c1" },
+            { marker: "c2", claim: "c2" },
+            { marker: "c3", claim: "c3" },
+          ],
+          unused: [],
+        }),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const runId = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      const rows = yield* runRows(sql);
+      assert.lengthOf(rows, 1);
+      assert.equal(rows[0]?.state, "planned");
+      assert.lengthOf(yield* pageRows(sql), 0);
+      const claims = yield* claimRows(sql);
+      assert.lengthOf(claims, 3);
+      assert.isTrue(claims.every((row) => row.state === "pending"));
+      const detail = yield* wiki.readRun(SUITE, runId);
+      assert.lengthOf(detail.pages, 1);
+      assert.equal(detail.pages[0]?.outcome, "pending");
+      assert.isTrue(detail.pages[0]?.afterBody.includes("Never merge on Fridays.") ?? false);
+      const extractPrompt = harness.calls[0]?.prompt ?? "";
+      assert.include(extractPrompt, "Never merge on Fridays.");
+      assert.include(extractPrompt, "The parser ships first.");
+      assert.include(extractPrompt, "Shipped the parser.");
+      assert.notInclude(extractPrompt, "blocked");
+      assert.notInclude(extractPrompt, "ARCHIVE-CONTENT");
+      assert.notInclude(extractPrompt, "coordinator_rollovers");
+    }),
+  );
+});
+
+it.effect("drops a fabricated quote and a quote copied from another unit", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "alpha", "Alpha fact lives here.");
+      yield* seedMemory(sql, "bravo", "Bravo fact lives here.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Bravo says something.",
+                quote: "Bravo fact lives here.",
+                newPage: newPage("bravo", "Bravo", "entities"),
+              }),
+              claim({
+                text: "Fabricated.",
+                quote: "Nowhere near this text at all.",
+                newPage: newPage("bravo", "Bravo", "entities"),
+              }),
+            ],
+          },
+          { unit: "u2", nothingDurable: true },
+        ]),
+        "{}",
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const runId = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      assert.lengthOf(yield* claimRows(sql), 0);
+      const detail = yield* wiki.readRun(SUITE, runId);
+      assert.lengthOf(detail.dropped, 2);
+    }),
+  );
+});
+
+it.effect("keeps owner text when a member plan replaces its section", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "deploy-policy", "Never deploy on Fridays.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Never deploy on Fridays.",
+                quote: "Never deploy on Fridays.",
+                newPage: newPage("deploy", "Deploy", "decisions"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [{ op: "add_section", path: "Rules", text: "Never deploy on Fridays. [^c1]" }],
+        }),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const firstRun = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* wiki.applyRun(SUITE, firstRun);
+      assert.include((yield* pageRows(sql))[0]?.body ?? "", "Never deploy on Fridays.");
+
+      yield* seedReport(sql, "message:suite-report:member:run:end", "Deploys happen on Fridays.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Deploys happen on Fridays.",
+                quote: "Deploys happen on Fridays.",
+                target: "deploy",
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [
+            { op: "replace_section", path: "Rules", text: "Deploys happen on Fridays. [^c1]" },
+            { op: "add_section", path: "Notes", text: "Member note. [^c1]" },
+          ],
+        }),
+      );
+      const secondRun = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      const planned = yield* wiki.readRun(SUITE, secondRun);
+      assert.isTrue(planned.findings.some((finding) => finding.kind === "owner_conflict"));
+      yield* wiki.applyRun(SUITE, secondRun);
+      const body = (yield* pageRows(sql))[0]?.body ?? "";
+      assert.include(body, "Never deploy on Fridays.");
+      const applied = yield* wiki.readRun(SUITE, secondRun);
+      assert.isTrue(applied.findings.some((finding) => finding.kind === "owner_conflict"));
+    }),
+  );
+});
+
+it.effect("blocks a contradiction between two non-owner sources", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedReport(sql, "message:suite-report:a:run:end", "The cache is cold.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "The cache is cold.",
+                quote: "The cache is cold.",
+                newPage: newPage("facts", "Facts", "entities"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [{ op: "add_section", path: "Facts", text: "The cache is cold. [^c1]" }],
+        }),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const firstRun = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* wiki.applyRun(SUITE, firstRun);
+
+      yield* seedReport(sql, "message:suite-report:b:run:end", "The cache is warm.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "The cache is warm.",
+                quote: "The cache is warm.",
+                target: "facts",
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [{ op: "replace_section", path: "Facts", text: "The cache is warm. [^c1]" }],
+        }),
+      );
+      const secondRun = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      const plan = yield* wiki.readRun(SUITE, secondRun);
+      assert.isTrue(plan.findings.some((finding) => finding.kind === "contradiction"));
+      yield* wiki.applyRun(SUITE, secondRun);
+      const body = (yield* pageRows(sql))[0]?.body ?? "";
+      assert.include(body, "> [!conflict] Sources disagree");
+      const index = yield* wiki.index(SUITE);
+      assert.equal(index.openConflicts, 1);
+    }),
+  );
+});
+
+it.effect("caps a local day at 24 calls, counts the repair retry, and resumes the next day", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      const units: Array<{ unit: string; claims: Array<Record<string, unknown>> }> = [];
+      for (let index = 1; index <= 30; index += 1) {
+        const key = `fact-${String(index).padStart(2, "0")}`;
+        const text = `Fact number ${index} about the wiki test.`;
+        yield* seedMemory(sql, key, text);
+        yield* seedPage(sql, {
+          pageId: `page-${index}`,
+          slug: `page-${index}`,
+          body: "## Notes\n\nOld text.",
+        });
+        units.push({
+          unit: `u${index}`,
+          claims: [claim({ text, quote: text, target: `page-${index}` })],
+        });
+      }
+      harness.fallback = (prompt) =>
+        prompt.includes("Page: [[")
+          ? weaveReply({
+              edits: [{ op: "append_to_section", path: "Notes", text: "Fresh fact. [^c1]" }],
+            })
+          : "";
+      harness.replies.push("not json", extractReply(units));
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.synthesize(SUITE);
+      yield* drain();
+      const localDate = "2026-07-10";
+      assert.equal((yield* callsOnDate(sql, localDate))[0]?.calls, 24);
+      const retried = harness.calls.some((call) =>
+        call.prompt.includes("Your previous reply was rejected"),
+      );
+      assert.isTrue(retried);
+      const first = (yield* runRows(sql))[0];
+      assert.equal(first?.state, "planned");
+      assert.include(first?.summary ?? "", "daily cap reached");
+      assert.lengthOf(yield* claimRows(sql), 30);
+
+      const callsAfterFirst = harness.calls.length;
+      yield* wiki.synthesize(SUITE);
+      yield* drain();
+      assert.lengthOf(harness.calls, callsAfterFirst);
+      const runs = yield* runRows(sql);
+      assert.lengthOf(runs, 2);
+      assert.equal(runs[1]?.state, "noop");
+      assert.include(runs[1]?.summary ?? "", "daily cap reached");
+      assert.equal((yield* callsOnDate(sql, localDate))[0]?.calls, 24);
+
+      yield* TestClock.adjust("26 hours");
+      const before = harness.calls.length;
+      yield* wiki.synthesize(SUITE);
+      yield* drain();
+      assert.isAbove(harness.calls.length, before);
+      const nextDate = "2026-07-11";
+      assert.isAtMost((yield* callsOnDate(sql, nextDate))[0]?.calls ?? 0, 24);
+    }),
+  );
+});
+
+it.effect(
+  "sends every call to the coordinator model and fails the run when the model fails",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* seedMemory(sql, "fact", "One durable fact goes here.");
+        harness.failGeneration = true;
+        yield* TestClock.setTime(BASE_MS);
+        const runId = yield* wiki.synthesize(SUITE);
+        yield* drain();
+        const runs = yield* runRows(sql);
+        assert.lengthOf(runs, 1);
+        assert.equal(runs[0]?.state, "failed");
+        assert.lengthOf(yield* pageRows(sql), 0);
+        assert.isAbove(harness.calls.length, 0);
+        assert.isTrue(
+          harness.calls.every(
+            (call) =>
+              call.modelSelection.instanceId === CODEX.instanceId &&
+              call.modelSelection.model === CODEX.model,
+          ),
+        );
+        const detail = yield* wiki.readRun(SUITE, runId);
+        assert.equal(detail.run.state, "failed");
+      }),
+    );
+  },
+);
+
+it.effect("refuses a standby lease", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* sql`
+        INSERT INTO control_plane_leases (scope_id, epoch, owner_environment_id, state, updated_at)
+        VALUES ('suite:suite-1', 1, 'environment', 'standby', ${iso(BASE_MS)})
+      `;
+      yield* TestClock.setTime(BASE_MS);
+      const refused = yield* Effect.flip(wiki.synthesize(SUITE));
+      assert.equal(refused._tag, "SuiteWikiError");
+      assert.lengthOf(yield* runRows(sql), 0);
+    }),
+  );
+});
+
+it.effect("an epoch bump during the model call fails the run and writes no page", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "fact", "One durable fact goes here.");
+      const scopeId = suiteScopeId(SUITE);
+      yield* sql`
+        INSERT INTO control_plane_leases (scope_id, epoch, owner_environment_id, state, updated_at)
+        VALUES (${scopeId}, 1, 'environment', 'active', ${iso(BASE_MS)})
+      `;
+      harness.duringGenerate = sql`
+        UPDATE control_plane_leases SET epoch = epoch + 1 WHERE scope_id = ${scopeId}
+      `.pipe(Effect.orDie);
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "One durable fact goes here.",
+                quote: "One durable fact goes here.",
+                newPage: newPage("fact", "Fact", "entities"),
+              }),
+            ],
+          },
+        ]),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.synthesize(SUITE);
+      yield* drain();
+      assert.lengthOf(yield* pageRows(sql), 0);
+      assert.lengthOf(yield* claimRows(sql), 0);
+      const runs = yield* runRows(sql);
+      assert.lengthOf(runs, 1);
+      assert.equal(runs[0]?.state, "failed");
+      assert.equal(runs[0]?.summary, "This Suite moved to another machine.");
+    }),
+  );
+});
+
+it.effect("rejects one page, applies the other, and undoes it", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "alpha", "Alpha page fact is durable.");
+      yield* seedMemory(sql, "beta", "Beta page fact is durable.");
+      harness.fallback = (prompt) =>
+        prompt.includes("Page: [[")
+          ? weaveReply({
+              edits: [{ op: "add_section", path: "Notes", text: "A durable fact. [^c1]" }],
+            })
+          : prompt.includes("Create the new page")
+            ? weaveReply({
+                edits: [{ op: "add_section", path: "Notes", text: "A durable fact. [^c1]" }],
+              })
+            : "";
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Alpha page fact is durable.",
+                quote: "Alpha page fact is durable.",
+                newPage: newPage("alpha", "Alpha", "overview"),
+              }),
+            ],
+          },
+          {
+            unit: "u2",
+            claims: [
+              claim({
+                text: "Beta page fact is durable.",
+                quote: "Beta page fact is durable.",
+                newPage: newPage("beta", "Beta", "overview"),
+              }),
+            ],
+          },
+        ]),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const runId = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      const planned = yield* wiki.readRun(SUITE, runId);
+      assert.lengthOf(planned.pages, 2);
+      const beta = planned.pages.find((page) => page.slug === "beta");
+      assert.isDefined(beta);
+      yield* wiki.rejectRun(SUITE, runId, ["beta"]);
+      const afterReject = yield* wiki.readRun(SUITE, runId);
+      assert.equal(afterReject.pages.find((page) => page.slug === "beta")?.outcome, "rejected");
+      const betaClaims = (yield* claimRows(sql)).filter((row) => row.targetSlug === "beta");
+      assert.isTrue(betaClaims.every((row) => row.state === "pending"));
+
+      const detail = yield* wiki.applyRun(SUITE, runId);
+      assert.equal(detail.pages.find((page) => page.slug === "alpha")?.outcome, "applied");
+      const alphaPage = (yield* pageRows(sql)).find((page) => page.slug === "alpha");
+      assert.equal(alphaPage?.revision, 1);
+      const alphaClaims = (yield* claimRows(sql)).filter((row) => row.targetSlug === "alpha");
+      assert.isTrue(alphaClaims.every((row) => row.state === "applied"));
+
+      yield* wiki.undoRun(SUITE, runId);
+      const afterUndo = yield* pageRows(sql);
+      assert.isUndefined(afterUndo.find((page) => page.slug === "alpha"));
+      const undoClaims = (yield* claimRows(sql)).filter((row) => row.targetSlug === "alpha");
+      assert.isTrue(undoClaims.every((row) => row.state === "pending"));
+      const runs = yield* wiki.listRuns(SUITE);
+      assert.isTrue(runs.some((run) => run.kind === "undo"));
+
+      // A later revision of the page refuses the whole undo.
+      yield* seedMemory(sql, "gamma", "Gamma page fact is durable.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Gamma page fact is durable.",
+                quote: "Gamma page fact is durable.",
+                newPage: newPage("gamma", "Gamma", "overview"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [{ op: "add_section", path: "Notes", text: "A durable fact. [^c1]" }],
+        }),
+      );
+      const gammaRun = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* wiki.applyRun(SUITE, gammaRun);
+      yield* sql`
+        UPDATE wiki_pages SET revision = revision + 1 WHERE slug = 'gamma'
+      `;
+      const refused = yield* Effect.flip(wiki.undoRun(SUITE, gammaRun));
+      assert.equal(refused._tag, "SuiteWikiError");
+      assert.include(refused.message, "gamma");
+    }),
+  );
+});
+
+it.effect("apply skips a page whose revision moved or whose cited memory changed", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "delta", "Delta needs a written page.");
+      harness.fallback = (prompt) =>
+        weaveReply({
+          edits: [
+            {
+              op: prompt.includes("Page: [[") ? "append_to_section" : "add_section",
+              path: "Notes",
+              text: "Delta text. [^c1]",
+            },
+          ],
+        });
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Delta needs a written page.",
+                quote: "Delta needs a written page.",
+                newPage: newPage("delta", "Delta", "entities"),
+              }),
+            ],
+          },
+        ]),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const moved = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* seedPage(sql, { pageId: "page-delta", slug: "delta", body: "## Notes\n\nOther." });
+      const movedDetail = yield* wiki.applyRun(SUITE, moved);
+      assert.equal(movedDetail.pages[0]?.outcome, "skipped");
+      assert.deepEqual(movedDetail.pages[0]?.problems, [
+        "The page changed after this plan was made.",
+      ]);
+
+      yield* seedMemory(sql, "epsilon", "Epsilon copy goes stale quickly.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Epsilon copy goes stale quickly.",
+                quote: "Epsilon copy goes stale quickly.",
+                newPage: newPage("epsilon", "Epsilon", "entities"),
+              }),
+            ],
+          },
+        ]),
+      );
+      yield* TestClock.adjust("1 millis");
+      const changed = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* sql`
+        UPDATE suite_memories SET text = 'Completely different words now.'
+        WHERE suite_id = 'suite-1' AND key = 'epsilon'
+      `;
+      const changedDetail = yield* wiki.applyRun(SUITE, changed);
+      const epsilon = changedDetail.pages.find((page) => page.slug === "epsilon");
+      assert.equal(epsilon?.outcome, "skipped");
+      assert.deepEqual(epsilon?.problems, ["A cited source changed after this plan was made."]);
+    }),
+  );
+});
+
+it.effect("a second synthesize while a run is claimed returns the same run id", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* sql`
+        INSERT INTO wiki_runs (run_id, suite_id, kind, trigger, local_date, state, epoch,
+                               claimed_at, created_at)
+        VALUES ('run-claimed', 'suite-1', 'ingest', 'user', '2026-07-10', 'claimed', 0,
+                ${iso(BASE_MS)}, ${iso(BASE_MS)})
+      `;
+      yield* TestClock.setTime(BASE_MS);
+      const runId = yield* wiki.synthesize(SUITE);
+      assert.equal(runId, "run-claimed");
+      assert.lengthOf(test.harness.calls, 0);
+    }),
+  );
+});
+
+it.effect("refuses synthesize while the wiki is off and renders every page and run", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, false);
+      yield* TestClock.setTime(BASE_MS);
+      const refused = yield* Effect.flip(wiki.synthesize(SUITE));
+      assert.equal(refused.message, "The wiki is off for this Suite.");
+      assert.lengthOf(yield* runRows(sql), 0);
+      assert.isTrue(yield* wiki.setEnabled(SUITE, true));
+
+      yield* seedPage(sql, { pageId: "page-one", slug: "one", body: "## Notes\n\nText." });
+      yield* sql`
+        INSERT INTO wiki_runs (run_id, suite_id, kind, trigger, local_date, state, epoch,
+                               claimed_at, created_at, summary)
+        VALUES ('run-a', 'suite-1', 'ingest', 'user', '2026-07-10', 'noop', 0,
+                ${iso(BASE_MS)}, ${iso(BASE_MS)}, 'One run')
+      `;
+      yield* sql`
+        INSERT INTO wiki_runs (run_id, suite_id, kind, trigger, local_date, state, epoch,
+                               claimed_at, created_at, summary)
+        VALUES ('run-b', 'suite-1', 'lint', 'user', '2026-07-10', 'applied', 0,
+                ${iso(BASE_MS)}, ${iso(BASE_MS)}, '0 findings')
+      `;
+      const index = yield* wiki.index(SUITE);
+      assert.isTrue(index.enabled);
+      assert.include(index.indexMarkdown, "one");
+      assert.include(index.indexMarkdown, "standing-orders");
+      assert.equal(
+        index.logMarkdown.split("\n").filter((line) => line.startsWith("## [")).length,
+        2,
+      );
+      assert.equal(index.pages[0]?.slug, "standing-orders");
+    }),
+  );
+});
+
+it.effect("the Suite wiki summary stamp changes after an apply", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "stamp", "The stamp must move after an apply.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "The stamp must move after an apply.",
+                quote: "The stamp must move after an apply.",
+                newPage: newPage("stamp", "Stamp", "overview"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [{ op: "add_section", path: "Notes", text: "Stamp text. [^c1]" }],
+        }),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const before = yield* readWikiSummary(SUITE).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      const runId = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* wiki.applyRun(SUITE, runId);
+      const after = yield* readWikiSummary(SUITE).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      assert.notEqual(before.stamp, after.stamp);
+      assert.equal(after.pageCount, 1);
+    }),
+  );
+});

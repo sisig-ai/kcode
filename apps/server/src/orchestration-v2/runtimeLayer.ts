@@ -30,6 +30,7 @@ import * as SuiteSweep from "../suite/SuiteSweep.ts";
 import * as DailyRollover from "../rollover/DailyRollover.ts";
 import * as RolloverStore from "../rollover/RolloverStore.ts";
 import * as MemoryConsolidation from "../consolidation/MemoryConsolidation.ts";
+import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -590,6 +591,17 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   layerMemoryConsolidationProvided,
+  // The wiki service reads the same projection, settings and text generation as the rollover.
+  SuiteWiki.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        ProjectStore.layer,
+        layerSuiteProvided,
+        TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+      ),
+    ),
+  ),
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

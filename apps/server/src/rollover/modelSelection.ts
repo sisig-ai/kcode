@@ -1,6 +1,6 @@
 import type { DailyRolloverServerSettings, ModelSelection } from "@kcode/contracts";
 
-const UNSUITABLE_DRIVERS: ReadonlySet<string> = new Set(["kiro", "fx"]);
+export const MODEL_UNSUITABLE_DRIVERS: ReadonlySet<string> = new Set(["kiro", "fx"]);
 
 interface ProviderDriver {
   readonly instanceId: string;
@@ -23,5 +23,5 @@ export const implicitModelIsUnsupported = (
 ): boolean => {
   if (settings.modelSelection !== null) return false;
   const driver = providers.find((provider) => provider.instanceId === selection.instanceId)?.driver;
-  return driver !== undefined && UNSUITABLE_DRIVERS.has(driver);
+  return driver !== undefined && MODEL_UNSUITABLE_DRIVERS.has(driver);
 };

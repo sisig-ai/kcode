@@ -161,6 +161,7 @@ import * as MaestroMemory from "./maestro/MaestroMemory.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
 import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
+import * as SuiteWiki from "./wiki/SuiteWiki.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -904,6 +905,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(MaestroMemory.MaestroMemory)({}),
   Layer.mock(SuiteService.SuiteService)({}),
   Layer.mock(MemoryConsolidation.MemoryConsolidation)({}),
+  Layer.mock(SuiteWiki.SuiteWiki)({}),
   Layer.mock(ControlPlaneMove.ControlPlaneMove)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
