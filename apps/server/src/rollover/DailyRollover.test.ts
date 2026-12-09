@@ -412,7 +412,7 @@ const makeTest = (overrides: { readonly dailyRollover?: DailyRolloverServerSetti
       const daily = yield* DailyRollover.DailyRollover;
       const sql = yield* SqlClient.SqlClient;
       return yield* body({ daily, sql });
-    }).pipe(Effect.provide(Layer.mergeAll(database, layer)));
+    }).pipe(Effect.provide(Layer.mergeAll(database, layer, store)));
   return { harness, run };
 };
 
@@ -713,6 +713,106 @@ it.effect("a wake-up after several missed days produces one rollover", () => {
       assert.equal(rows[1]?.state, "ready");
       const stored = decodeJson(rows[1]?.checkpointJson ?? "{}") as ContinuityCheckpoint;
       assert.deepEqual(stored.coveredRuns, { from: 0, to: 4 });
+    }),
+  );
+});
+
+it.effect("a late generator cannot overwrite a ready or applied row", () => {
+  const test = makeTest();
+  return test.run(({ sql }) =>
+    Effect.gen(function* () {
+      const store = yield* RolloverStore.RolloverStore;
+      yield* seedRollover(sql, {
+        localDate: "2026-07-09",
+        state: "applied",
+        readyAt: "2026-07-09T04:00:00.000Z",
+        checkpoint: checkpoint("2026-07-09", { coveredRuns: { from: null, to: 1 } }),
+      });
+      yield* seedRollover(sql, {
+        localDate: "2026-07-10",
+        state: "ready",
+        readyAt: "2026-07-10T04:00:00.000Z",
+        checkpoint: checkpoint("2026-07-10", { coveredRuns: { from: 1, to: 1 } }),
+      });
+      const before = yield* rolloverRows(sql);
+      for (const localDate of ["2026-07-09", "2026-07-10"]) {
+        yield* store.discardForNewRun({ threadId: SUITE_THREAD, localDate, now: iso(BASE_MS) });
+        yield* store.markReady({
+          threadId: SUITE_THREAD,
+          localDate,
+          checkpointJson: encodeJson(checkpoint(localDate)),
+          modelJson: encodeJson(CODEX),
+          inputChars: 10,
+          now: iso(BASE_MS),
+        });
+        yield* store.recordAttemptFailure({ threadId: SUITE_THREAD, localDate, now: iso(BASE_MS) });
+      }
+      assert.deepEqual(yield* rolloverRows(sql), before);
+    }),
+  );
+});
+
+it.effect("three new-run discards exhaust the local day and a fourth pass calls no model", () => {
+  const test = makeTest({
+    dailyRollover: { enabled: true, time: "04:00", timeZone: "UTC", modelSelection: null },
+  });
+  test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
+  test.harness.projections.set(String(SUITE_THREAD), dayWithOneRun());
+  let pass = 0;
+  test.harness.onGenerate = () => {
+    pass += 1;
+    const existing = test.harness.projections.get(String(SUITE_THREAD));
+    if (existing === undefined) return;
+    const atMs = BASE_MS + (pass - 1) * 31 * 60_000;
+    test.harness.projections.set(
+      String(SUITE_THREAD),
+      projectionOf({
+        runs: [
+          ...existing.runs,
+          runOf({
+            ordinal: existing.runs.length + 1,
+            messageId: `message:extra-${pass}`,
+            startedAtMs: atMs,
+            completedAtMs: atMs,
+          }),
+        ],
+        messages: existing.messages,
+      }),
+    );
+  };
+  return test.run(({ daily, sql }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(BASE_MS);
+      yield* daily.runPass;
+      assert.lengthOf(test.harness.calls, 1);
+      yield* TestClock.adjust("31 minutes");
+      yield* daily.runPass;
+      assert.lengthOf(test.harness.calls, 2);
+      yield* TestClock.adjust("121 minutes");
+      yield* daily.runPass;
+      assert.lengthOf(test.harness.calls, 3);
+      const afterThree = (yield* rolloverRows(sql)).find((row) => row.localDate === "2026-07-10");
+      assert.equal(afterThree?.state, "failed");
+      assert.equal(afterThree?.reason, "new_run");
+      assert.equal(afterThree?.attempts, 3);
+      assert.isNull(afterThree?.nextAttemptAt ?? null);
+
+      yield* TestClock.adjust("31 minutes");
+      yield* daily.runPass;
+      assert.lengthOf(test.harness.calls, 3);
+      const afterFour = (yield* rolloverRows(sql)).find((row) => row.localDate === "2026-07-10");
+      assert.equal(afterFour?.attempts, 3);
+    }),
+  );
+});
+
+it.effect("a generating row is not ready, so a wake-up is not blocked", () => {
+  const test = makeTest();
+  return test.run(({ sql }) =>
+    Effect.gen(function* () {
+      const store = yield* RolloverStore.RolloverStore;
+      yield* seedRollover(sql, { localDate: "2026-07-10", state: "generating" });
+      assert.isNull(yield* store.readyFor(SUITE_THREAD));
     }),
   );
 });

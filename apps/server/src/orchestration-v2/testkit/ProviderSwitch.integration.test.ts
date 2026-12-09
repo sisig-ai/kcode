@@ -1874,6 +1874,8 @@ describe("orchestration v2 provider switching", () => {
     Effect.gen(function* () {
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const nativeThreadGeneration = yield* Ref.make(0);
+      // The same database layer feeds the harness and the test body, so the body can inspect rows.
+      const databaseLayer = SqlitePersistence.layerMemory;
       const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
         makeTestAdapter({
           instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -1944,9 +1946,13 @@ describe("orchestration v2 provider switching", () => {
         yield* body({ threadId, rollovers, capturedTurns, send });
       }).pipe(
         Effect.provide(
-          ProviderReplayHarness.layerWithRegistry({ name: input.name }, layerRegistry, {
-            dailyRollover: { enabled: input.enabled },
-          }),
+          Layer.merge(
+            ProviderReplayHarness.layerWithRegistry({ name: input.name }, layerRegistry, {
+              dailyRollover: { enabled: input.enabled },
+              databaseLayer,
+            }),
+            databaseLayer,
+          ),
         ),
       );
     });
@@ -2003,6 +2009,46 @@ describe("orchestration v2 provider switching", () => {
           const applied = yield* rollovers.latestFinished(threadId);
           assert.equal(applied?.state, "applied");
           assert.equal(applied?.consumedByRunId, run.id);
+        }),
+    ),
+  );
+
+  it.live("resumes the native session while a day checkpoint is still generating", () =>
+    withRolloverChat(
+      {
+        name: "daily-rollover-generating",
+        enabled: true,
+        responseByRunOrdinal: { 1: "Noted.", 2: "The code word is PELICAN." },
+      },
+      ({ threadId, rollovers, capturedTurns, send }) =>
+        Effect.gen(function* () {
+          yield* send(1, "Set the code word.");
+          const claimed = yield* rollovers.claim({
+            threadId,
+            localDate: "2026-01-20",
+            scopeId: "suite:test",
+            epoch: 0,
+            coveredFromOrdinal: 1,
+            coveredToOrdinal: 1,
+            now: "2026-01-20T04:00:00.000Z",
+          });
+          assert.isTrue(claimed);
+          assert.isNull(yield* rollovers.readyFor(threadId));
+
+          const projection = yield* send(2, "What was the code word?");
+          const run = projection.runs.at(-1)!;
+          assert.equal(run.status, "completed");
+          const turns = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.threadId === threadId,
+          );
+          // The generating row is invisible to the turn, so the old session answers.
+          assert.equal(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
+          assert.isUndefined(newDayHandoffFor(projection, run.id));
+          const sql = yield* SqlClient.SqlClient;
+          const rows = yield* sql<{ readonly state: string }>`
+            SELECT state FROM coordinator_rollovers WHERE thread_id = ${threadId}
+          `;
+          assert.equal(rows[0]?.state, "generating");
         }),
     ),
   );

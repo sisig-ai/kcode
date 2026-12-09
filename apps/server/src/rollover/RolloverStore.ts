@@ -324,7 +324,9 @@ const make = Effect.gen(function* () {
             WHEN attempts = 0 THEN ${nextAttemptAt(1)}
             ELSE ${nextAttemptAt(2)}
           END
-      WHERE thread_id = ${input.threadId} AND local_date = ${input.localDate}
+      WHERE thread_id = ${input.threadId}
+        AND local_date = ${input.localDate}
+        AND state = 'generating'
     `;
   });
 
@@ -339,7 +341,9 @@ const make = Effect.gen(function* () {
             ready_at = ${input.now},
             next_attempt_at = NULL,
             reason = NULL
-        WHERE thread_id = ${input.threadId} AND local_date = ${input.localDate}
+        WHERE thread_id = ${input.threadId}
+          AND local_date = ${input.localDate}
+          AND state = 'generating'
       `;
     },
   );
@@ -349,14 +353,21 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     yield* sql`
       UPDATE coordinator_rollovers
-      SET state = 'failed',
+      SET attempts = attempts + 1,
+          state = 'failed',
           reason = 'new_run',
           checkpoint_json = NULL,
           model_json = NULL,
           input_chars = NULL,
           claimed_at = ${input.now},
-          next_attempt_at = ${isoAfter(input.now, FIRST_RETRY_MS)}
-      WHERE thread_id = ${input.threadId} AND local_date = ${input.localDate}
+          next_attempt_at = CASE
+            WHEN attempts + 1 >= ${MAX_ROLLOVER_ATTEMPTS} THEN NULL
+            WHEN attempts = 0 THEN ${isoAfter(input.now, FIRST_RETRY_MS)}
+            ELSE ${isoAfter(input.now, SECOND_RETRY_MS)}
+          END
+      WHERE thread_id = ${input.threadId}
+        AND local_date = ${input.localDate}
+        AND state = 'generating'
     `;
   });
 
@@ -390,7 +401,9 @@ const make = Effect.gen(function* () {
     yield* sql`
       UPDATE coordinator_rollovers
       SET state = 'applied', consumed_by_run_id = ${input.runId}
-      WHERE thread_id = ${input.threadId} AND local_date = ${input.localDate}
+      WHERE thread_id = ${input.threadId}
+        AND local_date = ${input.localDate}
+        AND state = 'ready'
     `;
   });
 
@@ -399,7 +412,9 @@ const make = Effect.gen(function* () {
       yield* sql`
         UPDATE coordinator_rollovers
         SET state = 'stale', reason = ${input.reason}
-        WHERE thread_id = ${input.threadId} AND local_date = ${input.localDate}
+        WHERE thread_id = ${input.threadId}
+          AND local_date = ${input.localDate}
+          AND state = 'ready'
       `;
     },
   );

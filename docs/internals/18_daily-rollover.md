@@ -6,7 +6,7 @@ Daily rollover writes one checkpoint per local day for each coordinator chat: a 
 
 A consumed row does not set `freshContext`. It forces the existing recovery branch: the server starts a replacement native session, prepends the rendered checkpoint to the recovery handoff summary, limits that summary to runs at or after `coveredFromOrdinal`, and titles the handoff item "New day". `contextBoundaryOrdinal` does not move, so earlier runs stay in scope for later handoffs and `kcode_thread_read`, and the transcript stays readable.
 
-The `/clear` path is the wrong tool. [Orchestrator.ts](../../apps/server/src/orchestration-v2/Orchestrator.ts) refuses a fresh context while a merge-back or fork transfer is pending, and a fresh-context start detaches the provider session even when it still holds background work, which retires undelivered side-chat context. The recovery branch has neither restriction, so a coordinator chat can refresh on a day when a transfer is in flight.
+The `/clear` path is the wrong tool. [Orchestrator.ts](../../apps/server/src/orchestration-v2/Orchestrator.ts) refuses a fresh context while a merge-back or fork transfer is pending, and [ProviderTurnStartService.ts](../../apps/server/src/orchestration-v2/ProviderTurnStartService.ts) retires undelivered side-chat handoffs as `superseded` when an unscheduled fresh-context run starts. The rollover path leaves the ready row in place while a transfer or background work is still pending, and a later eligible turn consumes it.
 
 The handoff item carries `rollover: { localDate }`, which is how clients draw the "New day · context refreshed" divider; older clients strip the unknown field. A `/clear` marks a ready row `stale` with reason `cleared` instead of consuming it.
 
@@ -14,7 +14,7 @@ The handoff item carries `rollover: { localDate }`, which is how clients draw th
 
 The pass writes no events, turn items, runs, or messages. A `generating` row exists in the table only, so the sidebar does not move and an open client has nothing to race. The model call happens between the claim and the commit.
 
-The commit is one transaction inside `controlPlane.withGate(scopeId, "shared")`. It re-reads the runs and turns the row into `failed` with reason `new_run` when `newestStartedOrdinal` no longer equals the claimed `coveredTo`. A turn that arrives during generation owns the next handoff, so the stale checkpoint is discarded instead of delivered late.
+The commit is one transaction inside `controlPlane.withGate(scopeId, "shared")`. It re-reads the runs and turns the row into `failed` with reason `new_run` when `newestStartedOrdinal` no longer equals the claimed `coveredTo`. The discard counts as an attempt, so repeated new runs stop at `MAX_ROLLOVER_ATTEMPTS` for that local day. A turn that arrives during generation owns the next handoff, so the stale checkpoint is discarded instead of delivered late.
 
 A consumed row needs the covered range to end at the run before this one. Slash commands, manual, restart, and usage-limit continuations, scheduled task messages, Suite background checks (`outputSchema`), and idle compaction never consume it; the checkpoint waits for an ordinary user or member turn.
 
