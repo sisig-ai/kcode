@@ -15156,5 +15156,16 @@
   "24910dc71769381f": "Doradca",
   "78c17e60e8997d5f": "Używa domyślnego modelu doradcy.",
   "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
-  "865d58fe255561cd": "Agent nie może skonsultować się z doradcą."
+  "865d58fe255561cd": "Agent nie może skonsultować się z doradcą.",
+  "e3c30987530e7451": "Nowy dzień · kontekst odświeżony",
+  "059c18eef7357000": "Codzienne odświeżanie",
+  "2e65366b5c9016ec": "Odświeżaj codziennie",
+  "2291e64c8e2f9df7": "Codziennie po półgodzinnej ciszy KCode zapisuje punkt kontrolny czatów agenta Suite i Maestro i rozpoczyna ich następną turę w nowej sesji.",
+  "3d86007075ee25ff": "Godzina odświeżania",
+  "d87441017b6e1f55": "Godzina codziennego odświeżania",
+  "a46ed730961c1afd": "Strefa czasowa",
+  "3d0f47d50dc5dc18": "Strefa czasowa systemu",
+  "77bdb268b74149b9": "Strefa czasowa codziennego odświeżania",
+  "d75a68ee60d327eb": "Model punktu kontrolnego",
+  "a8e9c77dac4c30b9": "Model własny czatu"
 }

@@ -27,9 +27,11 @@ import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { ScopedSwitch } from "./ScopedSwitch";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -54,6 +56,16 @@ const MEMORY_KIND_LABELS = {
   thread: msg("Thread"),
   fact: msg("Fact"),
 } satisfies Record<MaestroMemoryKind, string>;
+
+const CLOCK_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function isClockTime(value: string): boolean {
+  return CLOCK_TIME_PATTERN.test(value);
+}
+
+function clientTimeZone(): string {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
 
 type MemoriesState =
   | { readonly status: "loading" }
@@ -118,6 +130,61 @@ export function MaestroSettingsPanel() {
     launchSelection?.instanceId,
     launchSelection?.model,
   );
+
+  const dailyRollover = settings.dailyRollover;
+  const mixedDailyRollover = useScopedSettingsMixed(["dailyRollover"]);
+  const rolloverCandidates = entries.filter((entry) => entry.enabled && entry.isAvailable);
+  const rolloverFallbackEntry = rolloverCandidates[0] ?? null;
+  const rolloverSelection = dailyRollover.modelSelection;
+  const rolloverInstanceId =
+    rolloverSelection?.instanceId ?? rolloverFallbackEntry?.instanceId ?? null;
+  const rolloverModelOptions = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    rolloverSelection?.instanceId,
+    rolloverSelection?.model,
+  );
+  const rolloverFallbackModel =
+    rolloverFallbackEntry === null
+      ? ""
+      : (rolloverModelOptions.get(rolloverFallbackEntry.instanceId)?.[0]?.slug ??
+        rolloverFallbackEntry.models[0]?.slug ??
+        "");
+  const rolloverModel = rolloverSelection?.model ?? rolloverFallbackModel;
+  const [rolloverTimeDraft, setRolloverTimeDraft] = useState<string | null>(null);
+  const [rolloverTimeZoneDraft, setRolloverTimeZoneDraft] = useState<string | null>(null);
+  const patchRollover = (patch: Partial<typeof dailyRollover>) =>
+    updateSettings({ dailyRollover: { ...dailyRollover, ...patch } });
+
+  const commitRolloverTime = () => {
+    const draft = rolloverTimeDraft;
+    setRolloverTimeDraft(null);
+    if (draft === null || !isClockTime(draft) || draft === dailyRollover.time) return;
+    patchRollover({ time: draft });
+  };
+
+  const commitRolloverTimeZone = () => {
+    const draft = rolloverTimeZoneDraft;
+    setRolloverTimeZoneDraft(null);
+    if (draft === null) return;
+    const value = draft.trim();
+    const next = value === "" ? null : value;
+    if (next === dailyRollover.timeZone) return;
+    patchRollover({ timeZone: next });
+  };
+
+  const setRolloverModel = (value: ModelSelection | null) => {
+    const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
+    if (reason) {
+      toastManager.add({
+        type: "error",
+        title: gt`Checkpoint model not saved`,
+        description: reason,
+      });
+      return;
+    }
+    patchRollover({ modelSelection: value });
+  };
 
   const setMaestroModel = (value: ModelSelection | null) => {
     const reason = value ? modelDisabledReason(value.instanceId, value.model) : null;
@@ -342,6 +409,119 @@ export function MaestroSettingsPanel() {
       <SettingsSection id="maestro-model-settings" title={gt`Model`}>
         {modelRow}
         {launchModelRow}
+      </SettingsSection>
+
+      <SettingsSection id="maestro-daily-refresh-settings" title={gt`Daily refresh`}>
+        <SettingsRow
+          serverScoped
+          settingKeys={["dailyRollover"]}
+          mixed={mixedDailyRollover}
+          id="maestro-daily-refresh"
+          title={gt`Refresh daily`}
+          description={gt`Each day after a quiet half hour, KCode saves a checkpoint of Suite agent and Maestro chats and starts their next turn in a fresh session.`}
+          control={
+            <ScopedSwitch
+              settingKeys={["dailyRollover"]}
+              checked={dailyRollover.enabled}
+              disabled={!canWriteSettings}
+              onCheckedChange={(checked) =>
+                patchRollover({
+                  enabled: Boolean(checked),
+                  ...(checked && dailyRollover.timeZone === null
+                    ? { timeZone: clientTimeZone() }
+                    : {}),
+                })
+              }
+              aria-label={gt`Daily refresh`}
+            />
+          }
+        />
+        {dailyRollover.enabled ? (
+          <>
+            <SettingsRow
+              serverScoped
+              settingKeys={["dailyRollover"]}
+              mixed={mixedDailyRollover}
+              id="maestro-daily-refresh-time"
+              title={gt`Refresh time`}
+              control={
+                <Input
+                  type="time"
+                  className="w-28"
+                  value={rolloverTimeDraft ?? dailyRollover.time}
+                  disabled={!canWriteSettings}
+                  aria-label={gt`Daily refresh time`}
+                  onChange={(event) => setRolloverTimeDraft(event.currentTarget.value)}
+                  onBlur={commitRolloverTime}
+                />
+              }
+            />
+            <SettingsRow
+              serverScoped
+              settingKeys={["dailyRollover"]}
+              mixed={mixedDailyRollover}
+              id="maestro-daily-refresh-time-zone"
+              title={gt`Time zone`}
+              control={
+                <Input
+                  className="w-full sm:w-72"
+                  value={rolloverTimeZoneDraft ?? dailyRollover.timeZone ?? ""}
+                  placeholder={gt`System time zone`}
+                  disabled={!canWriteSettings}
+                  spellCheck={false}
+                  aria-label={gt`Daily refresh time zone`}
+                  onChange={(event) => setRolloverTimeZoneDraft(event.currentTarget.value)}
+                  onBlur={commitRolloverTimeZone}
+                />
+              }
+            />
+            <SettingsRow
+              serverScoped
+              settingKeys={["dailyRollover"]}
+              mixed={mixedDailyRollover}
+              id="maestro-daily-refresh-model"
+              title={gt`Checkpoint model`}
+              resetAction={
+                rolloverSelection !== null ? (
+                  <SettingResetButton
+                    ariaLabel={gt`Reset checkpoint model to chat's own model`}
+                    onClick={() => setRolloverModel(null)}
+                  />
+                ) : null
+              }
+              control={
+                rolloverInstanceId === null || rolloverModel === "" ? (
+                  <span className="text-sm text-muted-foreground">
+                    {gt`No providers available`}
+                  </span>
+                ) : (
+                  <ProviderModelPicker
+                    environmentId={representative?.environmentId ?? null}
+                    activeInstanceId={rolloverInstanceId}
+                    model={rolloverModel}
+                    lockedProvider={null}
+                    instanceEntries={entries}
+                    modelOptionsByInstance={rolloverModelOptions}
+                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    triggerAriaLabel={gt`Checkpoint model`}
+                    {...(rolloverSelection === null ? { triggerLabel: gt`Chat's own model` } : {})}
+                    getModelDisabledReason={modelDisabledReason}
+                    onInstanceModelChange={(instanceId, model) =>
+                      setRolloverModel(pickModelSelection(rolloverSelection, instanceId, model))
+                    }
+                    onOpenProviderSetup={(instanceId) => {
+                      if (representative)
+                        void navigate({
+                          to: "/settings/providers",
+                          search: { environmentId: representative.environmentId, instanceId },
+                        });
+                    }}
+                  />
+                )
+              }
+            />
+          </>
+        ) : null}
       </SettingsSection>
 
       <SettingsSection id="maestro-chat-settings" title={gt`Chat`}>

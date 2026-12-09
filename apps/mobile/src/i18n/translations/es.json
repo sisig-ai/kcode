@@ -14103,5 +14103,16 @@
   "24910dc71769381f": "Asesor",
   "78c17e60e8997d5f": "Usa el modelo de asesor predeterminado.",
   "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
-  "865d58fe255561cd": "El agente no puede consultar a un asesor."
+  "865d58fe255561cd": "El agente no puede consultar a un asesor.",
+  "e3c30987530e7451": "Día nuevo · contexto actualizado",
+  "059c18eef7357000": "Actualización diaria",
+  "2e65366b5c9016ec": "Actualizar a diario",
+  "2291e64c8e2f9df7": "Cada día, tras media hora de calma, KCode guarda un punto de control de los chats de Suite agent y Maestro y comienza su siguiente turno en una sesión nueva.",
+  "3d86007075ee25ff": "Hora de actualización",
+  "d87441017b6e1f55": "Hora de la actualización diaria",
+  "a46ed730961c1afd": "Zona horaria",
+  "3d0f47d50dc5dc18": "Zona horaria del sistema",
+  "77bdb268b74149b9": "Zona horaria de la actualización diaria",
+  "d75a68ee60d327eb": "Modelo del punto de control",
+  "a8e9c77dac4c30b9": "Modelo propio del chat"
 }

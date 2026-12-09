@@ -14148,5 +14148,16 @@
   "24910dc71769381f": "Conseiller",
   "78c17e60e8997d5f": "Utilise le modèle de conseiller par défaut.",
   "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
-  "865d58fe255561cd": "L'agent ne peut pas consulter de conseiller."
+  "865d58fe255561cd": "L'agent ne peut pas consulter de conseiller.",
+  "e3c30987530e7451": "Nouveau jour · contexte actualisé",
+  "059c18eef7357000": "Actualisation quotidienne",
+  "2e65366b5c9016ec": "Actualiser chaque jour",
+  "2291e64c8e2f9df7": "Chaque jour, après une demi-heure de calme, KCode enregistre un point de contrôle des chats d'agent Suite et Maestro, puis démarre leur tour suivant dans une nouvelle session.",
+  "3d86007075ee25ff": "Heure d'actualisation",
+  "d87441017b6e1f55": "Heure de l'actualisation quotidienne",
+  "a46ed730961c1afd": "Fuseau horaire",
+  "3d0f47d50dc5dc18": "Fuseau horaire du système",
+  "77bdb268b74149b9": "Fuseau horaire de l'actualisation quotidienne",
+  "d75a68ee60d327eb": "Modèle du point de contrôle",
+  "a8e9c77dac4c30b9": "Modèle propre au chat"
 }

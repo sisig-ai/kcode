@@ -13957,5 +13957,16 @@
   "24910dc71769381f": "Rådgivare",
   "78c17e60e8997d5f": "Använder standardrådgivarmodellen.",
   "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
-  "865d58fe255561cd": "Agenten kan inte rådgöra med en rådgivare."
+  "865d58fe255561cd": "Agenten kan inte rådgöra med en rådgivare.",
+  "e3c30987530e7451": "Ny dag · kontexten uppdaterad",
+  "059c18eef7357000": "Daglig uppdatering",
+  "2e65366b5c9016ec": "Uppdatera dagligen",
+  "2291e64c8e2f9df7": "Varje dag efter en lugn halvtimme sparar KCode en kontrollpunkt för Suite-agentens och Maestros chattar och startar deras nästa tur i en ny session.",
+  "3d86007075ee25ff": "Uppdateringstid",
+  "d87441017b6e1f55": "Tid för daglig uppdatering",
+  "a46ed730961c1afd": "Tidszon",
+  "3d0f47d50dc5dc18": "Systemets tidszon",
+  "77bdb268b74149b9": "Tidszon för daglig uppdatering",
+  "d75a68ee60d327eb": "Kontrollpunktens modell",
+  "a8e9c77dac4c30b9": "Chattens egen modell"
 }

@@ -23373,5 +23373,18 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "e3c30987530e7451": "Ny dag · kontexten uppdaterad",
+  "80ec1ff82846eb78": "Kontrollpunktens modell kunde inte sparas",
+  "059c18eef7357000": "Daglig uppdatering",
+  "2e65366b5c9016ec": "Uppdatera dagligen",
+  "2291e64c8e2f9df7": "Varje dag efter en lugn halvtimme sparar KCode en kontrollpunkt för Suite-agentens och Maestros chattar och startar deras nästa tur i en ny session.",
+  "3d86007075ee25ff": "Uppdateringstid",
+  "d87441017b6e1f55": "Tid för daglig uppdatering",
+  "a46ed730961c1afd": "Tidszon",
+  "3d0f47d50dc5dc18": "Systemets tidszon",
+  "77bdb268b74149b9": "Tidszon för daglig uppdatering",
+  "d75a68ee60d327eb": "Kontrollpunktens modell",
+  "475bfd11d21bfd7a": "Återställ kontrollpunktens modell till chattens egen modell",
+  "a8e9c77dac4c30b9": "Chattens egen modell"
 }

@@ -4,6 +4,7 @@ import {
   MAESTRO_INSTRUCTIONS_MAX_LENGTH,
   type MaestroMemoryEntry,
   type MaestroMemoryKind,
+  type ModelSelection,
 } from "@kcode/contracts";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -39,6 +40,27 @@ const MEMORY_KIND_LABELS = {
   thread: msg("Thread"),
   fact: msg("Fact"),
 } satisfies Record<MaestroMemoryKind, string>;
+
+const CLOCK_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function isClockTime(value: string): boolean {
+  return CLOCK_TIME_PATTERN.test(value);
+}
+
+/** The device zone fills the setting the first time daily refresh is turned on. */
+function deviceTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+const clockFieldClassName =
+  "min-h-11 w-24 rounded-xl border-continuous bg-input px-3 text-center text-base text-foreground";
+
+type DailyRolloverPatch = {
+  readonly enabled?: boolean;
+  readonly time?: string;
+  readonly timeZone?: string | null;
+  readonly modelSelection?: ModelSelection | null;
+};
 
 type MemoriesState =
   | { readonly status: "loading" }
@@ -92,6 +114,40 @@ export function SettingsMaestroRouteScreen() {
         patch: { maestroInstructions: value },
       })),
     );
+
+  const dailyRollover = reference?.settings.dailyRollover ?? null;
+  const mixedDailyRollover = (key: "enabled" | "time" | "timeZone" | "modelSelection") =>
+    reference !== null &&
+    targets.some(
+      (target) => target.settings.dailyRollover[key] !== reference.settings.dailyRollover[key],
+    );
+  const [rolloverTimeDraft, setRolloverTimeDraft] = useState<string | null>(null);
+  const [rolloverTimeZoneDraft, setRolloverTimeZoneDraft] = useState<string | null>(null);
+  const saveDailyRollover = (patch: DailyRolloverPatch) =>
+    writeSettings(
+      targets,
+      targets.map((target) => ({
+        environmentId: target.environment.environmentId,
+        patch: { dailyRollover: patch },
+      })),
+    );
+  const commitRolloverTime = () => {
+    const draft = rolloverTimeDraft;
+    setRolloverTimeDraft(null);
+    if (draft === null || dailyRollover === null) return;
+    const value = draft.trim();
+    if (!isClockTime(value) || value === dailyRollover.time) return;
+    saveDailyRollover({ time: value });
+  };
+  const commitRolloverTimeZone = () => {
+    const draft = rolloverTimeZoneDraft;
+    setRolloverTimeZoneDraft(null);
+    if (draft === null || dailyRollover === null) return;
+    const value = draft.trim();
+    const next = value === "" ? null : value;
+    if (next === dailyRollover.timeZone) return;
+    saveDailyRollover({ timeZone: next });
+  };
 
   const memoriesEnvironmentId = targets.length === 1 ? targets[0]!.environment.environmentId : null;
   const canForgetMemory = useEnvironmentScope(memoriesEnvironmentId, AuthOrchestrationOperateScope);
@@ -204,6 +260,79 @@ export function SettingsMaestroRouteScreen() {
                 value={modelValue(launchModel, mixed("maestroLaunchModelSelection"))}
                 defaultDescription={gt`Same as Maestro`}
               />
+            </>
+          )}
+        </SettingsSection>
+        <SettingsSection title={gt`Daily refresh`}>
+          {reference === null || dailyRollover === null ? null : (
+            <>
+              <SettingsSwitchRow
+                icon="clock"
+                label={gt`Refresh daily`}
+                subtitle={gt`Each day after a quiet half hour, KCode saves a checkpoint of Suite agent and Maestro chats and starts their next turn in a fresh session.`}
+                value={mixedDailyRollover("enabled") ? null : dailyRollover.enabled}
+                disabled={!canWrite}
+                onValueChange={(enabled) =>
+                  saveDailyRollover({
+                    enabled,
+                    ...(enabled && dailyRollover.timeZone === null
+                      ? { timeZone: deviceTimeZone() }
+                      : {}),
+                  })
+                }
+              />
+              {dailyRollover.enabled ? (
+                <>
+                  <View className="gap-2 px-4 py-3">
+                    <Text className="text-sm text-foreground">{gt`Refresh time`}</Text>
+                    <AppTextInput
+                      accessibilityLabel={gt`Daily refresh time`}
+                      className={clockFieldClassName}
+                      value={rolloverTimeDraft ?? dailyRollover.time}
+                      onChangeText={setRolloverTimeDraft}
+                      onEndEditing={commitRolloverTime}
+                      editable={canWrite}
+                      keyboardType="numbers-and-punctuation"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      maxLength={5}
+                      returnKeyType="done"
+                    />
+                  </View>
+                  <View className="gap-2 px-4 py-3">
+                    <Text className="text-sm text-foreground">{gt`Time zone`}</Text>
+                    <AppTextInput
+                      accessibilityLabel={gt`Daily refresh time zone`}
+                      className="min-h-11 rounded-xl border-continuous bg-input px-3 text-base text-foreground"
+                      value={rolloverTimeZoneDraft ?? dailyRollover.timeZone ?? ""}
+                      placeholder={gt`System time zone`}
+                      onChangeText={setRolloverTimeZoneDraft}
+                      onEndEditing={commitRolloverTimeZone}
+                      editable={canWrite}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                  </View>
+                  <SettingsModelSelectionRow
+                    icon="text.bubble"
+                    label={gt`Checkpoint model`}
+                    disabled={!canWrite}
+                    environmentId={reference.environment.environmentId}
+                    environmentIds={targetEnvironmentIds}
+                    setting="dailyRolloverModelSelection"
+                    selection={dailyRollover.modelSelection}
+                    value={
+                      mixedDailyRollover("modelSelection")
+                        ? gt`Mixed`
+                        : dailyRollover.modelSelection === null
+                          ? gt`Chat's own model`
+                          : settingsModelSelectionLabel(config, dailyRollover.modelSelection, m)
+                    }
+                    defaultDescription={gt`Chat's own model`}
+                    defaultTitle={gt`Chat's own model`}
+                  />
+                </>
+              ) : null}
             </>
           )}
         </SettingsSection>

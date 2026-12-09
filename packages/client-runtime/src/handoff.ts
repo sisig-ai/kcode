@@ -11,6 +11,7 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@kcode/shared/model";
+import * as DateTime from "effect/DateTime";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
@@ -113,6 +114,18 @@ export function resolveModelSwitchChange(
       ? { from: fromEffort.label, to: toEffort.label }
       : null;
   return modelChanged || effort ? { modelChanged, effort } : null;
+}
+
+/** A `YYYY-MM-DD` day as short month and day ("Dec 9"), formatted in UTC so no zone shifts it. */
+export function formatRolloverLocalDate(localDate: string, locale: string): string {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(localDate);
+  if (parts === null) return localDate;
+  const date = DateTime.makeUnsafe(`${localDate}T00:00:00.000Z`);
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(DateTime.toEpochMillis(date));
 }
 
 /** The composer's reasoning control for the model; stated values only when the catalog lacks it. */

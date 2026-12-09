@@ -14133,5 +14133,16 @@
   "24910dc71769381f": "Berater",
   "78c17e60e8997d5f": "Verwendet das Standard-Beratermodell.",
   "11bc1e31de7e3e69": ["Auto (", ["model"], ")"],
-  "865d58fe255561cd": "Der Agent kann keinen Berater befragen."
+  "865d58fe255561cd": "Der Agent kann keinen Berater befragen.",
+  "e3c30987530e7451": "Neuer Tag · Kontext aktualisiert",
+  "059c18eef7357000": "Tägliche Aktualisierung",
+  "2e65366b5c9016ec": "Täglich aktualisieren",
+  "2291e64c8e2f9df7": "Jeden Tag nach einer ruhigen halben Stunde speichert KCode einen Checkpoint der Suite-Agent- und Maestro-Chats und startet deren nächsten Turn in einer neuen Sitzung.",
+  "3d86007075ee25ff": "Aktualisierungszeit",
+  "d87441017b6e1f55": "Zeit für die tägliche Aktualisierung",
+  "a46ed730961c1afd": "Zeitzone",
+  "3d0f47d50dc5dc18": "Systemzeitzone",
+  "77bdb268b74149b9": "Zeitzone für die tägliche Aktualisierung",
+  "d75a68ee60d327eb": "Checkpoint-Modell",
+  "a8e9c77dac4c30b9": "Eigenes Modell des Chats"
 }

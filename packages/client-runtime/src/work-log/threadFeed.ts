@@ -719,7 +719,9 @@ function itemSummary(
         ? resolve(msg("Usage limit reached"))
         : resolve(msg("Provider error"));
     case "handoff":
-      return resolve(msg("Context handed off"));
+      return item.rollover === undefined
+        ? resolve(msg("Context handed off"))
+        : resolve(msg("New day · context refreshed"));
     case "fork":
       return resolve(msg("Thread forked"));
     case "thread_created":

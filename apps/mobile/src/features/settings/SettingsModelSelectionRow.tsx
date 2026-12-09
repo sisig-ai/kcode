@@ -19,7 +19,8 @@ export type SettingsModelSelectionKey =
   | "suiteModelSelection"
   | "suiteLaunchModelSelection"
   | "maestroModelSelection"
-  | "maestroLaunchModelSelection";
+  | "maestroLaunchModelSelection"
+  | "dailyRolloverModelSelection";
 
 export function settingsModelSelectionPatch(
   key: SettingsModelSelectionKey,
@@ -34,6 +35,8 @@ export function settingsModelSelectionPatch(
       return { maestroModelSelection: value };
     case "maestroLaunchModelSelection":
       return { maestroLaunchModelSelection: value };
+    case "dailyRolloverModelSelection":
+      return { dailyRollover: { modelSelection: value } };
   }
 }
 
@@ -59,6 +62,7 @@ export function SettingsModelSelectionRow(props: {
   readonly selection: ModelSelection | null;
   readonly value: string;
   readonly defaultDescription?: string;
+  readonly defaultTitle?: string;
 }) {
   const navigation = useNavigation();
   return (
@@ -75,6 +79,7 @@ export function SettingsModelSelectionRow(props: {
           selection: props.selection,
           title: props.label,
           defaultDescription: props.defaultDescription,
+          defaultTitle: props.defaultTitle,
         })
       }
     />
@@ -90,6 +95,7 @@ export function SettingsModelPickerRouteScreen({
   readonly selection: ModelSelection | null;
   readonly title: string;
   readonly defaultDescription?: string;
+  readonly defaultTitle?: string;
 }>) {
   const gt = useGT();
   const m = useMessages();
@@ -129,7 +135,7 @@ export function SettingsModelPickerRouteScreen({
   }> = [
     {
       key: "__default__",
-      title: m(msg({ context: "default model" })`Default`),
+      title: route.params.defaultTitle ?? m(msg({ context: "default model" })`Default`),
       subtitle:
         route.params.defaultDescription ??
         m(msg({ context: "default model" })`Use the default model`),

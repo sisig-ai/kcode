@@ -23232,5 +23232,18 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "e3c30987530e7451": "New day · context refreshed",
+  "80ec1ff82846eb78": "Checkpoint model not saved",
+  "059c18eef7357000": "Daily refresh",
+  "2e65366b5c9016ec": "Refresh daily",
+  "2291e64c8e2f9df7": "Each day after a quiet half hour, KCode saves a checkpoint of Suite agent and Maestro chats and starts their next turn in a fresh session.",
+  "3d86007075ee25ff": "Refresh time",
+  "d87441017b6e1f55": "Daily refresh time",
+  "a46ed730961c1afd": "Time zone",
+  "3d0f47d50dc5dc18": "System time zone",
+  "77bdb268b74149b9": "Daily refresh time zone",
+  "d75a68ee60d327eb": "Checkpoint model",
+  "475bfd11d21bfd7a": "Reset checkpoint model to chat's own model",
+  "a8e9c77dac4c30b9": "Chat's own model"
 }

@@ -2,6 +2,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@kcode/client-runtime/environment";
 import {
+  formatRolloverLocalDate,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   type HandoffEndpoints,
@@ -22,7 +23,7 @@ import type {
   ServerProvider,
 } from "@kcode/contracts";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -143,14 +144,25 @@ export function ThreadHandoffRow(props: {
   surfaceColor: string;
 }) {
   const gt = useGT();
+  const locale = useLocale();
   const { item } = props.projectedItem;
   const endpointsAtom = useMemo(
     () => handoffEndpointsAtom(props.environmentId, props.projectedItem),
     [props.environmentId, props.projectedItem],
   );
   const endpoints = useAtomValue(endpointsAtom);
-  if (item.type !== "handoff" || endpoints === null) return null;
+  if (item.type !== "handoff") return null;
   const color = item.status === "failed" ? "#e11d48" : props.iconColor;
+  if (item.rollover !== undefined) {
+    return (
+      <ThreadContextDivider label={gt`New day · context refreshed`} iconColor={color}>
+        <Text className="text-xs text-foreground-muted">
+          {formatRolloverLocalDate(item.rollover.localDate, locale)}
+        </Text>
+      </ThreadContextDivider>
+    );
+  }
+  if (endpoints === null) return null;
   return (
     <ThreadHandoffDivider
       environmentId={props.environmentId}

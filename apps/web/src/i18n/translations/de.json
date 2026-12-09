@@ -23577,5 +23577,18 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "e3c30987530e7451": "Neuer Tag · Kontext aktualisiert",
+  "80ec1ff82846eb78": "Checkpoint-Modell nicht gespeichert",
+  "059c18eef7357000": "Tägliche Aktualisierung",
+  "2e65366b5c9016ec": "Täglich aktualisieren",
+  "2291e64c8e2f9df7": "Jeden Tag nach einer ruhigen halben Stunde speichert KCode einen Checkpoint der Suite-Agent- und Maestro-Chats und startet deren nächsten Turn in einer neuen Sitzung.",
+  "3d86007075ee25ff": "Aktualisierungszeit",
+  "d87441017b6e1f55": "Zeit für die tägliche Aktualisierung",
+  "a46ed730961c1afd": "Zeitzone",
+  "3d0f47d50dc5dc18": "Systemzeitzone",
+  "77bdb268b74149b9": "Zeitzone für die tägliche Aktualisierung",
+  "d75a68ee60d327eb": "Checkpoint-Modell",
+  "475bfd11d21bfd7a": "Checkpoint-Modell auf das eigene Modell des Chats zurücksetzen",
+  "a8e9c77dac4c30b9": "Eigenes Modell des Chats"
 }

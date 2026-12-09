@@ -23526,5 +23526,18 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "e3c30987530e7451": "Novo dia · contexto atualizado",
+  "80ec1ff82846eb78": "Modelo do checkpoint não salvo",
+  "059c18eef7357000": "Atualização diária",
+  "2e65366b5c9016ec": "Atualizar diariamente",
+  "2291e64c8e2f9df7": "Todo dia, após meia hora de silêncio, o KCode salva um checkpoint dos chats do agente Suite e do Maestro e inicia o próximo turno deles em uma sessão nova.",
+  "3d86007075ee25ff": "Horário da atualização",
+  "d87441017b6e1f55": "Horário da atualização diária",
+  "a46ed730961c1afd": "Fuso horário",
+  "3d0f47d50dc5dc18": "Fuso horário do sistema",
+  "77bdb268b74149b9": "Fuso horário da atualização diária",
+  "d75a68ee60d327eb": "Modelo do checkpoint",
+  "475bfd11d21bfd7a": "Redefinir o modelo do checkpoint para o modelo próprio do chat",
+  "a8e9c77dac4c30b9": "Modelo próprio do chat"
 }

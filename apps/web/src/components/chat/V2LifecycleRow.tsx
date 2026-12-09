@@ -1,4 +1,4 @@
-import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
+import { T, Var, msg, useGT, useLocale, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@kcode/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
@@ -17,6 +17,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  formatRolloverLocalDate,
   resolveHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
@@ -109,6 +110,9 @@ export function V2LifecycleRow(props: {
     );
   }
   if (item.type === "handoff") {
+    if (item.rollover !== undefined) {
+      return <RolloverDivider localDate={item.rollover.localDate} />;
+    }
     return (
       <EnvironmentHandoffRow
         environmentId={props.environmentId}
@@ -660,6 +664,18 @@ function EnvironmentHandoffRow({
 export function FreshSessionRow() {
   const gt = useGT();
   return <TimelineSystemDivider label={gt`New session`} icon={EraserIcon} />;
+}
+
+/** Marks the first turn after a daily refresh replaced the provider session. */
+function RolloverDivider(props: { readonly localDate: string }) {
+  const gt = useGT();
+  const locale = useLocale();
+  return (
+    <TimelineSystemDivider
+      label={gt`New day · context refreshed`}
+      detail={formatRolloverLocalDate(props.localDate, locale)}
+    />
+  );
 }
 
 /** A same-harness model or effort change. Shows only what changed. */

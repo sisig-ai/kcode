@@ -1,4 +1,5 @@
 import {
+  ContextHandoffId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -51,6 +52,28 @@ it.each(["info", "warning", "error", undefined] as const)(
     expect(activity?.summary).toBe(item.message);
   },
 );
+
+it("labels a daily rollover handoff as a new day", () => {
+  const handoff = {
+    ...base("rollover", "2026-12-09T04:00:00.000Z", 1),
+    type: "handoff" as const,
+    contextHandoffId: ContextHandoffId.make("handoff-rollover"),
+    fromProviderThreadIds: [],
+    toProviderThreadId: ProviderThreadId.make("provider-thread"),
+    fromProviderInstanceIds: [],
+    toProviderInstanceId: ProviderInstanceId.make("claude"),
+    strategy: "checkpoint_summary" as const,
+    summary: "Checkpoint",
+  };
+  const summaryOf = (item: OrchestrationV2TurnItem) =>
+    buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]?.summary;
+  expect(summaryOf(handoff)).toBe("Context handed off");
+  expect(summaryOf({ ...handoff, rollover: { localDate: "2026-12-09" } })).toBe(
+    "New day · context refreshed",
+  );
+});
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {

@@ -25179,5 +25179,18 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "e3c30987530e7451": "Nowy dzień · kontekst odświeżony",
+  "80ec1ff82846eb78": "Nie zapisano modelu punktu kontrolnego",
+  "059c18eef7357000": "Codzienne odświeżanie",
+  "2e65366b5c9016ec": "Odświeżaj codziennie",
+  "2291e64c8e2f9df7": "Codziennie po półgodzinnej ciszy KCode zapisuje punkt kontrolny czatów agenta Suite i Maestro i rozpoczyna ich następną turę w nowej sesji.",
+  "3d86007075ee25ff": "Godzina odświeżania",
+  "d87441017b6e1f55": "Godzina codziennego odświeżania",
+  "a46ed730961c1afd": "Strefa czasowa",
+  "3d0f47d50dc5dc18": "Strefa czasowa systemu",
+  "77bdb268b74149b9": "Strefa czasowa codziennego odświeżania",
+  "d75a68ee60d327eb": "Model punktu kontrolnego",
+  "475bfd11d21bfd7a": "Przywróć model punktu kontrolnego na model własny czatu",
+  "a8e9c77dac4c30b9": "Model własny czatu"
 }
