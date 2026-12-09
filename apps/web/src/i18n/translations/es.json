@@ -18101,11 +18101,18 @@
   "de174f9364a71a2c": "No se pudieron cargar las ejecuciones de limpieza.",
   "78cff13bb780e3a3": "Aún no hay sugerencias",
   "ff0c90dc87e0f7f0": "Las propuestas de limpieza que necesitan tu OK aparecerán aquí.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " aplicadas · ",
-    ["proposals"],
-    " propuestas · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " propuesta"],
+        "other": [["proposals"], " propuestas"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " descartadas"
   ],

@@ -18163,11 +18163,18 @@
   "de174f9364a71a2c": "Bereinigungsläufe konnten nicht geladen werden.",
   "78cff13bb780e3a3": "Noch keine Vorschläge",
   "ff0c90dc87e0f7f0": "Vorgeschlagene Bereinigungen, die Ihre Zustimmung brauchen, werden hier angezeigt.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " angewendet · ",
-    ["proposals"],
-    " Vorschläge · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " Vorschlag"],
+        "other": [["proposals"], " Vorschläge"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " verworfen"
   ],

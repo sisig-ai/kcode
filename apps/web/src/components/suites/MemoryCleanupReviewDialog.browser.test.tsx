@@ -282,3 +282,20 @@ it("shows Undo only for an applied run", async () => {
     }),
   );
 });
+
+it("hides actions for undone and failed runs", async () => {
+  for (const runState of ["undone", "failed"] as const) {
+    reset(runState, [PROPOSAL]);
+    await using _screen = await mount(
+      <MemoryCleanupReviewDialog environmentId={environmentId} runId="run-1" onClose={() => {}} />,
+    );
+    await expect.element(page.getByText("Old rule text.")).toBeVisible();
+    const buttons = Array.from(document.body.querySelectorAll("button")).map(
+      (button) => button.textContent?.trim() ?? "",
+    );
+    expect(buttons).not.toContain("Approve");
+    expect(buttons).not.toContain("Dismiss");
+    expect(buttons).not.toContain("Approve all");
+    expect(buttons).not.toContain("Apply safe cleanups");
+  }
+});

@@ -10,7 +10,7 @@ import type {
   SuiteMemoryOrigin,
 } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, type Msg } from "gt-react";
 import { PencilIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -233,7 +233,13 @@ function CleanupRunsSection({
                 </Badge>
               </span>
               <span className="text-muted-foreground text-xs">
-                {gt`${{ applied: run.appliedCount }} applied · ${{ proposals: run.proposalCount }} proposals · ${{ dropped: run.droppedCount }} dropped`}
+                {gt`${{ applied: run.appliedCount }} applied · ${plural(
+                  { proposals: run.proposalCount },
+                  {
+                    one: part`${{ proposals: run.proposalCount }} proposal`,
+                    other: part`${{ proposals: run.proposalCount }} proposals`,
+                  },
+                )} · ${{ dropped: run.droppedCount }} dropped`}
               </span>
             </button>
           </li>

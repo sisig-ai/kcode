@@ -19541,11 +19541,18 @@
   "de174f9364a71a2c": "Nie można wczytać przebiegów czyszczenia.",
   "78cff13bb780e3a3": "Brak sugestii",
   "ff0c90dc87e0f7f0": "Propozycje czyszczenia wymagające Twojej zgody pojawią się tutaj.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " zastosowano · ",
-    ["proposals"],
-    " propozycje · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " propozycja"],
+        "other": [["proposals"], " propozycje"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " odrzucono"
   ],

@@ -16892,11 +16892,18 @@
   "de174f9364a71a2c": "无法加载清理运行记录。",
   "78cff13bb780e3a3": "暂无建议",
   "ff0c90dc87e0f7f0": "需要您确认的清理建议将显示在此处。",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " 已应用 · ",
-    ["proposals"],
-    " 建议 · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " 建议"],
+        "other": [["proposals"], " 建议"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " 已忽略"
   ],

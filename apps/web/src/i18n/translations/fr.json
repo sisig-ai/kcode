@@ -18182,11 +18182,18 @@
   "de174f9364a71a2c": "Impossible de charger les nettoyages.",
   "78cff13bb780e3a3": "Aucune suggestion pour le moment",
   "ff0c90dc87e0f7f0": "Les propositions de nettoyage qui attendent votre OK s'afficheront ici.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " appliqués · ",
-    ["proposals"],
-    " propositions · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " proposition"],
+        "other": [["proposals"], " propositions"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " ignorés"
   ],

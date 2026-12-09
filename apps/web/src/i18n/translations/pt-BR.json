@@ -18121,11 +18121,18 @@
   "de174f9364a71a2c": "Não foi possível carregar as execuções de limpeza.",
   "78cff13bb780e3a3": "Nenhuma sugestão ainda",
   "ff0c90dc87e0f7f0": "Propostas de limpeza que precisam do seu OK aparecerão aqui.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " aplicadas · ",
-    ["proposals"],
-    " propostas · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " proposta"],
+        "other": [["proposals"], " propostas"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " descartadas"
   ],

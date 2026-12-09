@@ -217,6 +217,7 @@ export function MemoryCleanupReviewDialog({
   const resolved = proposals.filter(
     (proposal) => proposal.state === "approved" || proposal.state === "dismissed",
   );
+  const actionable = run !== null && run.state !== "undone" && run.state !== "failed";
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -286,7 +287,7 @@ export function MemoryCleanupReviewDialog({
                 <Section
                   title={<T>Needs your OK</T>}
                   action={
-                    pending.length === 0 ? null : (
+                    !actionable || pending.length === 0 ? null : (
                       <Button
                         size="xs"
                         variant="outline"
@@ -354,7 +355,7 @@ export function MemoryCleanupReviewDialog({
                           <p className="text-muted-foreground text-xs">
                             <T>Stale: the entry changed since</T>
                           </p>
-                        ) : proposal.state === "pending" ? (
+                        ) : proposal.state === "pending" && actionable ? (
                           <div className="flex justify-end gap-1.5">
                             <Button
                               size="xs"

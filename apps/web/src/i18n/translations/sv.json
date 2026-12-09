@@ -18009,11 +18009,18 @@
   "de174f9364a71a2c": "Det gick inte att läsa in städningskörningar.",
   "78cff13bb780e3a3": "Inga förslag ännu",
   "ff0c90dc87e0f7f0": "Städningsförslag som behöver ditt OK visas här.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " tillämpade · ",
-    ["proposals"],
-    " förslag · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " förslag"],
+        "other": [["proposals"], " förslag"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " avvisade"
   ],

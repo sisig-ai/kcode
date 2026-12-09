@@ -12,7 +12,7 @@ import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import { createModelSelection, pickModelSelection } from "@kcode/shared/model";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -244,6 +244,7 @@ export function MaestroSettingsPanel() {
     reportFailure: false,
   });
   const [memories, setMemories] = useState<MemoriesState>({ status: "loading" });
+  const [memoriesReloadNonce, setMemoriesReloadNonce] = useState(0);
   const [memoriesScope, setMemoriesScope] = useState(memoriesEnvironmentId);
   if (memoriesScope !== memoriesEnvironmentId) {
     setMemoriesScope(memoriesEnvironmentId);
@@ -265,7 +266,8 @@ export function MaestroSettingsPanel() {
     return () => {
       cancelled = true;
     };
-  }, [listMemories, memoriesEnvironmentId]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a reload after cleanup changes re-reads the memories
+  }, [listMemories, memoriesEnvironmentId, memoriesReloadNonce]);
 
   const removeMemory = async (key: string) => {
     if (memoriesEnvironmentId === null) return;
@@ -307,6 +309,7 @@ export function MaestroSettingsPanel() {
   const [runningNow, setRunningNow] = useState(false);
 
   const reloadCleanup = () => setCleanupReloadNonce((nonce) => nonce + 1);
+  const reloadMemories = () => setMemoriesReloadNonce((nonce) => nonce + 1);
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads Maestro cleanup runs and journal entries when the selected environment changes
   useEffect(() => {
@@ -344,7 +347,8 @@ export function MaestroSettingsPanel() {
     });
     setRunningNow(false);
     if (result._tag === "Success") {
-      if (result.value.run !== null) reloadCleanup();
+      reloadCleanup();
+      reloadMemories();
       return;
     }
     toastManager.add({
@@ -664,7 +668,7 @@ export function MaestroSettingsPanel() {
                 <span className="text-sm text-muted-foreground">{gt`Automatic`}</span>
               ) : (
                 <Select
-                  disabled={!canWriteSettings}
+                  disabled={!canWriteSettings || !dailyRollover.enabled}
                   value={dailyRollover.consolidation}
                   onValueChange={(value) => {
                     if (value === "off" || value === "shadow") {
@@ -690,7 +694,12 @@ export function MaestroSettingsPanel() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={memoriesEnvironmentId === null || !canForgetMemory || runningNow}
+                disabled={
+                  memoriesEnvironmentId === null ||
+                  !canForgetMemory ||
+                  runningNow ||
+                  !dailyRollover.enabled
+                }
                 onClick={() => void runCleanup()}
               >
                 {gt`Run cleanup now`}
@@ -841,7 +850,13 @@ export function MaestroSettingsPanel() {
               key={run.runId}
               id={`maestro-cleanup-suggestion-${run.runId}`}
               title={run.localDate}
-              description={gt`${{ applied: run.appliedCount }} applied · ${{ proposals: run.proposalCount }} proposals · ${{ dropped: run.droppedCount }} dropped`}
+              description={gt`${{ applied: run.appliedCount }} applied · ${plural(
+                { proposals: run.proposalCount },
+                {
+                  one: part`${{ proposals: run.proposalCount }} proposal`,
+                  other: part`${{ proposals: run.proposalCount }} proposals`,
+                },
+              )} · ${{ dropped: run.droppedCount }} dropped`}
               status={m(MEMORY_RUN_STATE_LABELS[run.state])}
               control={
                 <Button size="xs" variant="outline" onClick={() => setSelectedRunId(run.runId)}>
@@ -908,7 +923,10 @@ export function MaestroSettingsPanel() {
           environmentId={memoriesEnvironmentId}
           runId={selectedRunId}
           onClose={() => setSelectedRunId(null)}
-          onChanged={reloadCleanup}
+          onChanged={() => {
+            reloadCleanup();
+            reloadMemories();
+          }}
         />
       )}
 

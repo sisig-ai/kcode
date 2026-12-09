@@ -170,6 +170,7 @@ function MemoryConsolidationRunBody(props: {
   const { run, proposals } = state;
   const lossless = losslessReviewItems(run);
   const pending = pendingProposals(proposals);
+  const actionable = run.state !== "undone" && run.state !== "failed";
 
   return (
     <ScreenScrollView contentContainerClassName="gap-5 px-4 pt-3">
@@ -211,8 +212,8 @@ function MemoryConsolidationRunBody(props: {
             <View key={proposal.proposalId}>
               <ProposalRow
                 proposal={proposal}
-                canApprove={canApprove}
-                canDismiss={canDismiss}
+                canApprove={canApprove && actionable}
+                canDismiss={canDismiss && actionable}
                 onApprove={() =>
                   void runMutation(() =>
                     approveProposal({
@@ -235,7 +236,7 @@ function MemoryConsolidationRunBody(props: {
               ) : null}
             </View>
           ))}
-          {pending.length === 0 ? null : (
+          {!actionable || pending.length === 0 ? null : (
             <View className="px-4 py-3">
               <ReviewAction
                 label={gt`Approve all`}

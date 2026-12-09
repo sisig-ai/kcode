@@ -17894,11 +17894,18 @@
   "de174f9364a71a2c": "I couldn't load cleanup runs.",
   "78cff13bb780e3a3": "No suggestions yet",
   "ff0c90dc87e0f7f0": "Cleanup proposals that need your OK will show here.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " applied · ",
-    ["proposals"],
-    " proposals · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " proposal"],
+        "other": [["proposals"], " proposals"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " dropped"
   ],

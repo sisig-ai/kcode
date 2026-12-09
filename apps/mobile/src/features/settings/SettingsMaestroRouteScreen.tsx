@@ -10,9 +10,9 @@ import {
   type ModelSelection,
 } from "@kcode/contracts";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
-import { StackActions, useNavigation } from "@react-navigation/native";
+import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -283,6 +283,14 @@ export function SettingsMaestroRouteScreen() {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reloads only when the environment or the reload counter changes
   }, [listConsolidationJournal, listConsolidationRuns, memoriesEnvironmentId, consolidationReload]);
 
+  // Returning from a cleanup run re-reads memories, suggestions, and the journal.
+  useFocusEffect(
+    useCallback(() => {
+      setMemoriesReload((count) => count + 1);
+      setConsolidationReload((count) => count + 1);
+    }, []),
+  );
+
   const runConsolidationNowForMaestro = async () => {
     if (memoriesEnvironmentId === null) return;
     const result = await runConsolidationNow({
@@ -291,6 +299,7 @@ export function SettingsMaestroRouteScreen() {
     });
     if (result._tag === "Success") {
       setConsolidationReload((count) => count + 1);
+      setMemoriesReload((count) => count + 1);
       return;
     }
     Dialog.alert(gt`An error occurred.`, String(squashAtomCommandFailure(result)));
@@ -461,7 +470,7 @@ export function SettingsMaestroRouteScreen() {
                 {dailyRollover.consolidation === "auto" ? (
                   <Text className="text-sm text-foreground-muted">{gt`Automatic`}</Text>
                 ) : (
-                  <View className={canWrite ? undefined : "opacity-40"}>
+                  <View className={canWrite && dailyRollover.enabled ? undefined : "opacity-40"}>
                     <SegmentedControl
                       variant="card"
                       options={[
@@ -470,7 +479,7 @@ export function SettingsMaestroRouteScreen() {
                       ]}
                       selected={dailyRollover.consolidation}
                       onSelect={(consolidation) => {
-                        if (canWrite) saveDailyRollover({ consolidation });
+                        if (canWrite && dailyRollover.enabled) saveDailyRollover({ consolidation });
                       }}
                     />
                   </View>
@@ -482,10 +491,12 @@ export function SettingsMaestroRouteScreen() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={gt`Run cleanup now`}
-                      accessibilityState={{ disabled: !canRunConsolidationNow }}
-                      disabled={!canRunConsolidationNow}
+                      accessibilityState={{
+                        disabled: !canRunConsolidationNow || !dailyRollover.enabled,
+                      }}
+                      disabled={!canRunConsolidationNow || !dailyRollover.enabled}
                       hitSlop={8}
-                      className="self-start px-1 py-1 active:opacity-60"
+                      className="self-start px-1 py-1 active:opacity-60 disabled:opacity-40"
                       onPress={() => void runConsolidationNowForMaestro()}
                     >
                       <Text className="text-sm text-primary-text">{gt`Run cleanup now`}</Text>

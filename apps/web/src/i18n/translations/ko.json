@@ -17170,11 +17170,18 @@
   "de174f9364a71a2c": "정리 실행 기록을 불러오지 못했습니다.",
   "78cff13bb780e3a3": "아직 제안이 없습니다",
   "ff0c90dc87e0f7f0": "승인이 필요한 정리 제안이 여기에 표시됩니다.",
-  "cdf9af90cd9fee75": [
+  "7c1f72aaad1cb04d": [
     ["applied"],
     " 적용됨 · ",
-    ["proposals"],
-    " 제안 · ",
+    [
+      "proposals",
+      "plural",
+      {
+        "one": [["proposals"], " 제안"],
+        "other": [["proposals"], " 제안"]
+      }
+    ],
+    " · ",
     ["dropped"],
     " 버려짐"
   ],
