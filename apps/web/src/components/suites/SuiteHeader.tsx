@@ -9,9 +9,10 @@ import {
   type SuiteIcon,
 } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { BotIcon, MoreHorizontalIcon, PanelRightIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -36,6 +37,7 @@ import { Separator } from "../ui/separator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SuiteAutonomyDialog } from "./SuiteAutonomyDialog";
 import { useMachineLabel } from "./suiteLease";
 import { SuiteBackgroundCheckControl } from "./SuiteBackgroundCheckControl";
@@ -47,15 +49,19 @@ export function SuiteHeader({
   suite,
   detailsOpen,
   onToggleDetails,
+  wikiActions,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
   /** null: the details pane follows the width (inline when wide, closed when narrow). */
   readonly detailsOpen: boolean | null;
-  readonly onToggleDetails: () => void;
+  readonly onToggleDetails?: (() => void) | undefined;
+  readonly wikiActions?: ReactNode | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const updateSuite = useAtomCommand(suiteCommands.updateSuite, { reportFailure: false });
   const canUpdate = useAtomValue(suiteCommands.updateSuite.permissionAtom(environmentId));
   const [editing, setEditing] = useState(false);
@@ -66,6 +72,22 @@ export function SuiteHeader({
   // A standby or sealed copy is read-only here; the server refuses these writes anyway.
   const readOnly = lease !== null && isStandby(lease);
   const canWrite = canUpdate && !readOnly;
+  // An older server sends no wiki field, so it gets no view switch.
+  const wikiEnabled = suite.wiki !== undefined;
+  const view = /\/wiki(?:\/|$)/u.test(pathname) ? "wiki" : "chat";
+  const openView = (next: "chat" | "wiki") => {
+    if (next === "chat") {
+      void navigate({
+        to: "/suites/$environmentId/$suiteId",
+        params: { environmentId, suiteId: suite.id },
+      });
+      return;
+    }
+    void navigate({
+      to: "/suites/$environmentId/$suiteId/wiki",
+      params: { environmentId, suiteId: suite.id },
+    });
+  };
   const ownership =
     lease === null || lease.state === "active"
       ? null
@@ -167,7 +189,26 @@ export function SuiteHeader({
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 [-webkit-app-region:no-drag]">
+        {wikiEnabled ? (
+          <ToggleGroup
+            aria-label={gt`Suite view`}
+            variant="segmented"
+            value={[view]}
+            onValueChange={(next) => {
+              const value = next[0];
+              if (value === "chat" || value === "wiki") openView(value);
+            }}
+          >
+            <Toggle value="chat">
+              <T>Chat</T>
+            </Toggle>
+            <Toggle value="wiki">
+              <T>Wiki</T>
+            </Toggle>
+          </ToggleGroup>
+        ) : null}
+        {wikiActions}
         <SharedTooltipTrigger
           render={<div className="flex h-6 shrink-0 items-center gap-2 px-1.5" />}
           label={autonomyStatus}
@@ -214,27 +255,33 @@ export function SuiteHeader({
           <T>Autonomy</T>
         </Button>
         <Separator orientation="vertical" className="mx-1 h-4" />
-        <div className="relative flex">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={gt`Details`}
-            aria-expanded={detailsOpen ?? undefined}
-            onClick={onToggleDetails}
-          >
-            <PanelRightIcon />
-          </Button>
-          {suite.needsYou.length > 0 ? (
-            <span
-              aria-hidden
-              className={cn(
-                "pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-background",
-                detailsOpen === null ? "@min-[900px]/suite:hidden" : detailsOpen ? "hidden" : null,
-              )}
-              data-suite-needs-you-cue=""
-            />
-          ) : null}
-        </div>
+        {onToggleDetails === undefined ? null : (
+          <div className="relative flex">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={gt`Details`}
+              aria-expanded={detailsOpen ?? undefined}
+              onClick={onToggleDetails}
+            >
+              <PanelRightIcon />
+            </Button>
+            {suite.needsYou.length > 0 ? (
+              <span
+                aria-hidden
+                className={cn(
+                  "pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-warning ring-2 ring-background",
+                  detailsOpen === null
+                    ? "@min-[900px]/suite:hidden"
+                    : detailsOpen
+                      ? "hidden"
+                      : null,
+                )}
+                data-suite-needs-you-cue=""
+              />
+            ) : null}
+          </div>
+        )}
         <Menu>
           <MenuTrigger
             render={<Button variant="ghost" size="icon-sm" aria-label={gt`Suite actions`} />}

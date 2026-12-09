@@ -1,0 +1,440 @@
+import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import {
+  DEFAULT_SUITE_ATTENTION,
+  DEFAULT_SUITE_AUTONOMY,
+  EnvironmentId,
+  SuiteId,
+  ThreadId,
+  type WikiIndex,
+  type WikiPage,
+  type WikiRunDetail,
+  type WikiRunSummary,
+} from "@kcode/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import type { ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../../test/render";
+import { appAtomRegistry } from "../../../rpc/atomRegistry";
+
+const environmentId = EnvironmentId.make("environment-suites");
+const suiteId = SuiteId.make("suite-beta");
+const ISO = "2026-12-09T00:00:00.000Z";
+
+const state = vi.hoisted(() => ({
+  suite: null as unknown,
+  index: null as unknown,
+  runs: [] as ReadonlyArray<WikiRunSummary>,
+  page: null as unknown,
+  run: null as unknown,
+  navigate: vi.fn(),
+  wikiIndex: vi.fn(),
+  wikiReadPage: vi.fn(),
+  wikiSearch: vi.fn(),
+  wikiListRuns: vi.fn(),
+  wikiReadRun: vi.fn(),
+  wikiSetEnabled: vi.fn(),
+  wikiSynthesize: vi.fn(),
+  wikiLint: vi.fn(),
+  wikiApplyRun: vi.fn(),
+  wikiRejectRun: vi.fn(),
+  wikiUndoRun: vi.fn(),
+}));
+
+vi.mock(import("../../../state/suites"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const command = () => ({ permissionAtom: () => allowed });
+  return {
+    useSuite: (() => state.suite) as never,
+    useSuiteSnapshotReceived: (() => true) as never,
+    useSuiteEnvironmentUnreachable: (() => false) as never,
+    suiteCommands: {
+      wikiIndex: command(),
+      wikiReadPage: command(),
+      wikiSearch: command(),
+      wikiListRuns: command(),
+      wikiReadRun: command(),
+      wikiSetEnabled: command(),
+      wikiSynthesize: command(),
+      wikiLint: command(),
+      wikiApplyRun: command(),
+      wikiRejectRun: command(),
+      wikiUndoRun: command(),
+    } as never,
+  };
+});
+
+vi.mock(import("../../../state/use-atom-command"), async () => {
+  const { suiteCommands } = await import("../../../state/suites");
+  const byCommand = new Map<unknown, unknown>([
+    [suiteCommands.wikiIndex, state.wikiIndex],
+    [suiteCommands.wikiReadPage, state.wikiReadPage],
+    [suiteCommands.wikiSearch, state.wikiSearch],
+    [suiteCommands.wikiListRuns, state.wikiListRuns],
+    [suiteCommands.wikiReadRun, state.wikiReadRun],
+    [suiteCommands.wikiSetEnabled, state.wikiSetEnabled],
+    [suiteCommands.wikiSynthesize, state.wikiSynthesize],
+    [suiteCommands.wikiLint, state.wikiLint],
+    [suiteCommands.wikiApplyRun, state.wikiApplyRun],
+    [suiteCommands.wikiRejectRun, state.wikiRejectRun],
+    [suiteCommands.wikiUndoRun, state.wikiUndoRun],
+  ]);
+  return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
+});
+
+vi.mock(import("@tanstack/react-router"), async (original) => {
+  const actual = await original();
+  return { ...actual, useNavigate: () => state.navigate };
+});
+
+vi.mock(import("../SuiteHeader"), () => ({
+  SuiteHeader: (({
+    suite,
+    wikiActions,
+  }: {
+    readonly suite: { readonly title: string };
+    readonly wikiActions?: ReactNode;
+  }) => (
+    <header>
+      <span>{suite.title}</span>
+      {wikiActions}
+    </header>
+  )) as never,
+}));
+
+vi.mock(import("../../ChatMarkdown"), () => ({
+  default: (({
+    text,
+    onWikiLink,
+  }: {
+    readonly text: string;
+    readonly onWikiLink?: (href: string) => void;
+  }) => {
+    const href = /\]\((\/suites\/[^)]+)\)/u.exec(text)?.[1];
+    return (
+      <div data-testid="wiki-markdown">
+        {text}
+        {href === undefined || onWikiLink === undefined ? null : (
+          <a
+            href={href}
+            data-testid="wiki-body-link"
+            onClick={(event) => {
+              event.preventDefault();
+              onWikiLink(href);
+            }}
+          >
+            body link
+          </a>
+        )}
+      </div>
+    );
+  }) as never,
+}));
+
+import { SuiteWikiView } from "./SuiteWikiView";
+
+const STANDING_ORDERS = {
+  pageId: "standing-orders",
+  slug: "standing-orders",
+  title: "Standing orders",
+  category: "overview",
+  summary: "Every owner decision, verbatim.",
+  revision: 0,
+  updatedAt: ISO,
+  sourceCount: 1,
+  generated: true,
+};
+
+const BETA = {
+  pageId: "page-beta",
+  slug: "beta-plan",
+  title: "Beta plan",
+  category: "decisions",
+  summary: "The plan for the beta.",
+  revision: 3,
+  updatedAt: ISO,
+  sourceCount: 2,
+  generated: false,
+};
+
+const OPS = {
+  pageId: "page-ops",
+  slug: "ops",
+  title: "Ops",
+  category: "open",
+  summary: "Open operations work.",
+  revision: 1,
+  updatedAt: ISO,
+  sourceCount: 1,
+  generated: false,
+};
+
+const CITATION = {
+  marker: "s1",
+  claimId: "claim-1",
+  sourceKind: "memory" as const,
+  sourceRef: "workspace",
+  sourceVersion: "v1",
+  sourceOrigin: "owner" as const,
+  sourceAt: ISO,
+  unit: null,
+  quote: "The real quote",
+  text: "Decision",
+  quoteState: "valid" as const,
+};
+
+const INDEX: WikiIndex = {
+  enabled: true,
+  indexMarkdown:
+    "# Index\n\n- [[standing-orders|Standing orders]]: Every owner decision.\n- [[beta-plan|Beta plan]]: The plan.",
+  logMarkdown: "",
+  pages: [BETA, STANDING_ORDERS, OPS],
+  categories: ["overview", "decisions", "runbooks", "open"],
+  pendingClaims: 0,
+  openConflicts: 0,
+  compiledThrough: ISO,
+  callsToday: 2,
+  callCap: 24,
+  activeRunId: null,
+};
+
+const PAGE: WikiPage = {
+  ...BETA,
+  body: "See [[ops]] first. Decision [^s1]. Gone [[missing-page|Gone]].",
+  compiledThrough: ISO,
+  updatedBy: "run-1",
+  citations: [CITATION],
+  linksTo: ["ops"],
+  linkedFrom: [],
+};
+
+const RUNS: ReadonlyArray<WikiRunSummary> = [
+  {
+    runId: "run-1",
+    kind: "ingest",
+    trigger: "user",
+    state: "planned",
+    localDate: "2026-12-09",
+    calls: 3,
+    createdAt: ISO,
+    appliedAt: null,
+    summary: "2 sources, 1 page planned",
+    undoesRunId: null,
+  },
+];
+
+const RUN_DETAIL: WikiRunDetail = {
+  run: RUNS[0]!,
+  pages: [
+    {
+      slug: "beta-plan",
+      title: "Beta plan",
+      category: "decisions",
+      pageId: "page-beta",
+      isNew: false,
+      baseRevision: 3,
+      beforeBody: "Old line\nShared line",
+      afterBody: "New line\nShared line",
+      summary: "The plan for the beta.",
+      citations: [CITATION],
+      outcome: "pending",
+      problems: [],
+    },
+  ],
+  dropped: [{ quote: "Dropped quote", reason: "quote_not_found" }],
+  findings: [{ kind: "owner_conflict", slug: "beta-plan", detail: "An owner claim was kept." }],
+  pendingClaims: 2,
+  pendingUnits: 1,
+};
+
+const APPLIED_DETAIL: WikiRunDetail = {
+  ...RUN_DETAIL,
+  run: { ...RUN_DETAIL.run, state: "applied", appliedAt: ISO },
+  pages: [{ ...RUN_DETAIL.pages[0]!, outcome: "applied" }],
+};
+
+function makeSuite(): ScopedSuite {
+  return {
+    id: suiteId,
+    title: "Ship the beta",
+    slug: "ship-the-beta",
+    goal: "Ship the Suites beta",
+    instructions: "",
+    color: "blue",
+    icon: null,
+    coordinatorThreadId: ThreadId.make("suite-coordinator"),
+    createdAt: ISO,
+    archivedAt: null,
+    members: [],
+    artifacts: [],
+    memoryCount: 1,
+    memoryStamp: "1",
+    commitments: [],
+    autonomy: DEFAULT_SUITE_AUTONOMY,
+    authority: "conservative",
+    attention: DEFAULT_SUITE_ATTENTION,
+    activity: [],
+    needsYou: [],
+    environmentId,
+    wiki: {
+      enabled: true,
+      pageCount: 2,
+      lastRunAt: ISO,
+      lastRunState: "planned",
+      stamp: "stamp-1",
+    },
+  };
+}
+
+function reset(options: { readonly enabled?: boolean; readonly activeRunId?: string | null } = {}) {
+  vi.clearAllMocks();
+  state.suite = makeSuite();
+  state.index = {
+    ...INDEX,
+    enabled: options.enabled ?? true,
+    activeRunId: options.activeRunId ?? null,
+  };
+  state.runs = RUNS;
+  state.page = PAGE;
+  state.run = RUN_DETAIL;
+  state.wikiIndex.mockResolvedValue(AsyncResult.success(state.index));
+  state.wikiListRuns.mockResolvedValue(AsyncResult.success({ runs: state.runs }));
+  state.wikiReadPage.mockResolvedValue(AsyncResult.success(state.page));
+  state.wikiReadRun.mockResolvedValue(AsyncResult.success(state.run));
+  state.wikiSearch.mockResolvedValue(AsyncResult.success({ hits: [] }));
+  state.wikiSetEnabled.mockResolvedValue(AsyncResult.success({ enabled: true }));
+  state.wikiSynthesize.mockResolvedValue(AsyncResult.success({ runId: "run-1" }));
+  state.wikiLint.mockResolvedValue(AsyncResult.success({ runId: "lint-1", findings: [] }));
+  state.wikiApplyRun.mockResolvedValue(AsyncResult.success(RUN_DETAIL));
+  state.wikiRejectRun.mockResolvedValue(AsyncResult.success(RUN_DETAIL));
+  state.wikiUndoRun.mockResolvedValue(AsyncResult.success({ runId: "undo-1" }));
+}
+
+async function mount(
+  options: {
+    readonly enabled?: boolean;
+    readonly activeRunId?: string | null;
+    readonly applied?: boolean;
+  } = {},
+  view: { readonly slug: string | null; readonly runId: string | null } = {
+    slug: null,
+    runId: null,
+  },
+) {
+  reset(options);
+  if (options.applied === true) {
+    state.run = APPLIED_DETAIL;
+    state.wikiReadRun.mockResolvedValue(AsyncResult.success(APPLIED_DETAIL));
+  }
+  return render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteWikiView
+        environmentId={environmentId}
+        suiteId={suiteId}
+        slug={view.slug}
+        runId={view.runId}
+      />
+    </RegistryContext.Provider>,
+    { router: `/suites/${environmentId}/${suiteId}/wiki` },
+  );
+}
+
+it("turns the wiki on from the empty state", async () => {
+  await using screen = await mount({ enabled: false });
+
+  await expect.element(screen.getByRole("button", { name: "Turn on wiki" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Turn on wiki" }));
+
+  expect(state.wikiSetEnabled).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, enabled: true },
+  });
+});
+
+it("lists categories and pages with standing orders pinned first", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByText("Every owner decision, verbatim.")).toBeVisible();
+  await expect.element(screen.getByText("The plan for the beta.")).toBeVisible();
+  expect(screen.container.textContent).toContain("decisions");
+  const pages = [...screen.container.querySelectorAll("[data-wiki-page]")];
+  expect(pages[0]?.getAttribute("data-wiki-page")).toBe("standing-orders");
+  expect(pages.map((page) => page.getAttribute("data-wiki-page"))).toContain("beta-plan");
+  expect(pages.map((page) => page.getAttribute("data-wiki-page"))).toContain("ops");
+});
+
+it("opens a wikilink in the page body inside the app", async () => {
+  await using screen = await mount({}, { slug: "beta-plan", runId: null });
+
+  await expect.element(screen.getByTestId("wiki-body-link")).toBeVisible();
+  await userEvent.click(screen.getByTestId("wiki-body-link"));
+
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/suites/$environmentId/$suiteId/wiki/$slug",
+    params: { environmentId, suiteId, slug: "ops" },
+  });
+});
+
+it("renders citation chips and the source row with its owner badge", async () => {
+  await using screen = await mount({}, { slug: "beta-plan", runId: null });
+
+  await expect.element(screen.getByText("The real quote")).toBeVisible();
+  const row = screen.container.querySelector<HTMLElement>('[data-wiki-citation="s1"]')!;
+  expect(row.id).toBe("cite-s1");
+  expect(row.textContent).toContain("workspace");
+  expect(row.querySelector("[data-wiki-owner]")?.textContent).toBe("Owner");
+  const body = screen.getByTestId("wiki-markdown").element().textContent ?? "";
+  expect(body).toContain("[1](#cite-s1)");
+  expect(body).toContain("_Gone_");
+});
+
+it("shows the run diff and applies or rejects one page", async () => {
+  await using screen = await mount({}, { slug: null, runId: "run-1" });
+
+  await expect.element(screen.getByText("New line")).toBeVisible();
+  expect(screen.container.querySelector('[data-wiki-diff="add"]')?.textContent).toBe("New line");
+  expect(screen.container.querySelector('[data-wiki-diff="remove"]')?.textContent).toBe("Old line");
+
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(state.wikiApplyRun).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, runId: "run-1", slugs: ["beta-plan"] },
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: "Reject" }));
+  expect(state.wikiRejectRun).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, runId: "run-1", slugs: ["beta-plan"] },
+  });
+});
+
+it("undoes an applied run", async () => {
+  await using screen = await mount({ applied: true }, { slug: null, runId: "run-1" });
+
+  await expect.element(screen.getByRole("button", { name: "Undo this run" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Undo this run" }));
+
+  expect(state.wikiUndoRun).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, runId: "run-1" },
+  });
+});
+
+it("disables the build while a run is active", async () => {
+  await using screen = await mount({ activeRunId: "run-active" });
+
+  await expect.element(screen.getByRole("button", { name: "Synthesizing…" })).toBeDisabled();
+});
+
+it("starts a build from the header", async () => {
+  await using screen = await mount();
+
+  await userEvent.click(screen.getByRole("button", { name: "Synthesize now" }));
+  expect(state.wikiSynthesize).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId },
+  });
+});

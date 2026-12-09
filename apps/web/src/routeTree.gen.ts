@@ -61,7 +61,11 @@ import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.a
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatSuitesEnvironmentIdSuiteIdRouteImport } from './routes/_chat.suites.$environmentId.$suiteId'
+import { Route as ChatSuitesEnvironmentIdSuiteIdIndexRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.index'
+import { Route as ChatSuitesEnvironmentIdSuiteIdWikiRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
+import { Route as ChatSuitesEnvironmentIdSuiteIdWikiIndexRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki.index'
+import { Route as ChatSuitesEnvironmentIdSuiteIdWikiSlugRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki.$slug'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
@@ -331,6 +335,18 @@ const ChatSuitesEnvironmentIdSuiteIdRoute =
     path: '/suites/$environmentId/$suiteId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatSuitesEnvironmentIdSuiteIdIndexRoute =
+  ChatSuitesEnvironmentIdSuiteIdIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdRoute,
+  } as any)
+const ChatSuitesEnvironmentIdSuiteIdWikiRoute =
+  ChatSuitesEnvironmentIdSuiteIdWikiRouteImport.update({
+    id: '/wiki',
+    path: '/wiki',
+    getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -339,6 +355,18 @@ const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
       getParentRoute: () => ChatRoute,
     } as any,
   )
+const ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute =
+  ChatSuitesEnvironmentIdSuiteIdWikiIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdWikiRoute,
+  } as any)
+const ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute =
+  ChatSuitesEnvironmentIdSuiteIdWikiSlugRouteImport.update({
+    id: '/$slug',
+    path: '/$slug',
+    getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdWikiRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
@@ -391,8 +419,12 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
-  '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRoute
+  '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
+  '/suites/$environmentId/$suiteId/': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
+  '/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
+  '/suites/$environmentId/$suiteId/wiki/': typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
 }
 export interface FileRoutesByTo {
   '/approve-agent': typeof ApproveAgentRoute
@@ -445,8 +477,10 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
-  '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
+  '/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
+  '/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -501,8 +535,12 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
-  '/_chat/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRoute
+  '/_chat/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/_chat/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
+  '/_chat/suites/$environmentId/$suiteId/': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
+  '/_chat/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
+  '/_chat/suites/$environmentId/$suiteId/wiki/': typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -559,6 +597,10 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/suites/$environmentId/$suiteId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/suites/$environmentId/$suiteId/wiki'
+    | '/suites/$environmentId/$suiteId/'
+    | '/suites/$environmentId/$suiteId/wiki/$slug'
+    | '/suites/$environmentId/$suiteId/wiki/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/approve-agent'
@@ -611,8 +653,10 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
-    | '/suites/$environmentId/$suiteId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/suites/$environmentId/$suiteId'
+    | '/suites/$environmentId/$suiteId/wiki/$slug'
+    | '/suites/$environmentId/$suiteId/wiki'
   id:
     | '__root__'
     | '/_chat'
@@ -668,6 +712,10 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/_chat/suites/$environmentId/$suiteId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/_chat/suites/$environmentId/$suiteId/wiki'
+    | '/_chat/suites/$environmentId/$suiteId/'
+    | '/_chat/suites/$environmentId/$suiteId/wiki/$slug'
+    | '/_chat/suites/$environmentId/$suiteId/wiki/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1049,12 +1097,40 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/suites/$environmentId/$suiteId/': {
+      id: '/_chat/suites/$environmentId/$suiteId/'
+      path: '/'
+      fullPath: '/suites/$environmentId/$suiteId/'
+      preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdIndexRouteImport
+      parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdRoute
+    }
+    '/_chat/suites/$environmentId/$suiteId/wiki': {
+      id: '/_chat/suites/$environmentId/$suiteId/wiki'
+      path: '/wiki'
+      fullPath: '/suites/$environmentId/$suiteId/wiki'
+      preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteImport
+      parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       fullPath: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       preLoaderRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/_chat/suites/$environmentId/$suiteId/wiki/': {
+      id: '/_chat/suites/$environmentId/$suiteId/wiki/'
+      path: '/'
+      fullPath: '/suites/$environmentId/$suiteId/wiki/'
+      preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRouteImport
+      parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRoute
+    }
+    '/_chat/suites/$environmentId/$suiteId/wiki/$slug': {
+      id: '/_chat/suites/$environmentId/$suiteId/wiki/$slug'
+      path: '/$slug'
+      fullPath: '/suites/$environmentId/$suiteId/wiki/$slug'
+      preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRouteImport
+      parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRoute
     }
   }
 }
@@ -1133,6 +1209,42 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
   ChatSettingsRouteChildren,
 )
 
+interface ChatSuitesEnvironmentIdSuiteIdWikiRouteChildren {
+  ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
+  ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
+}
+
+const ChatSuitesEnvironmentIdSuiteIdWikiRouteChildren: ChatSuitesEnvironmentIdSuiteIdWikiRouteChildren =
+  {
+    ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute:
+      ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute,
+    ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute:
+      ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute,
+  }
+
+const ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren =
+  ChatSuitesEnvironmentIdSuiteIdWikiRoute._addFileChildren(
+    ChatSuitesEnvironmentIdSuiteIdWikiRouteChildren,
+  )
+
+interface ChatSuitesEnvironmentIdSuiteIdRouteChildren {
+  ChatSuitesEnvironmentIdSuiteIdWikiRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
+  ChatSuitesEnvironmentIdSuiteIdIndexRoute: typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
+}
+
+const ChatSuitesEnvironmentIdSuiteIdRouteChildren: ChatSuitesEnvironmentIdSuiteIdRouteChildren =
+  {
+    ChatSuitesEnvironmentIdSuiteIdWikiRoute:
+      ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren,
+    ChatSuitesEnvironmentIdSuiteIdIndexRoute:
+      ChatSuitesEnvironmentIdSuiteIdIndexRoute,
+  }
+
+const ChatSuitesEnvironmentIdSuiteIdRouteWithChildren =
+  ChatSuitesEnvironmentIdSuiteIdRoute._addFileChildren(
+    ChatSuitesEnvironmentIdSuiteIdRouteChildren,
+  )
+
 interface ChatRouteChildren {
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatNewRoute: typeof ChatNewRoute
@@ -1143,7 +1255,7 @@ interface ChatRouteChildren {
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
-  ChatSuitesEnvironmentIdSuiteIdRoute: typeof ChatSuitesEnvironmentIdSuiteIdRoute
+  ChatSuitesEnvironmentIdSuiteIdRoute: typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 
@@ -1157,7 +1269,8 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,
   ChatDraftDraftIdRoute: ChatDraftDraftIdRoute,
-  ChatSuitesEnvironmentIdSuiteIdRoute: ChatSuitesEnvironmentIdSuiteIdRoute,
+  ChatSuitesEnvironmentIdSuiteIdRoute:
+    ChatSuitesEnvironmentIdSuiteIdRouteWithChildren,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
 }

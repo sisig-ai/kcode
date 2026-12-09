@@ -52,8 +52,9 @@ import {
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
   type DesktopWslState,
-  type EnvironmentId,
+  EnvironmentId,
   type FilesystemBrowseResult,
+  SuiteId,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
@@ -65,6 +66,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
+  BookOpenIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -1843,6 +1845,25 @@ function OpenCommandPaletteDialog(props: {
       openNewSuiteDialog();
     },
   });
+
+  const openSuite = /^\/suites\/([^/]+)\/([^/]+)(?:\/|$)/u.exec(pathname);
+  if (openSuite !== null && !/\/wiki(?:\/|$)/u.test(pathname)) {
+    const environmentId = EnvironmentId.make(decodeURIComponent(openSuite[1]!));
+    const suiteId = SuiteId.make(decodeURIComponent(openSuite[2]!));
+    actionItems.push({
+      kind: "action",
+      value: "action:open-suite-wiki",
+      searchTerms: ["suite", "wiki", "compiled", "pages", "open"],
+      title: gt`Open wiki`,
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/suites/$environmentId/$suiteId/wiki",
+          params: { environmentId, suiteId },
+        });
+      },
+    });
+  }
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({

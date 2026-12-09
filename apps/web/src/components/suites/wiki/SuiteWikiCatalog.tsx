@@ -1,0 +1,251 @@
+import type {
+  EnvironmentId,
+  SuiteId,
+  WikiFinding,
+  WikiFindingKind,
+  WikiIndex,
+  WikiRunSummary,
+  WikiSearchHit,
+} from "@kcode/contracts";
+import { T, useGT, useMessages } from "gt-react";
+import { useEffect, useState } from "react";
+
+import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { suiteCommands } from "../../../state/suites";
+import { useAtomCommand } from "../../../state/use-atom-command";
+import { Badge } from "../../ui/badge";
+import { Input } from "../../ui/input";
+import {
+  WIKI_FINDING_KIND_LABELS,
+  WIKI_RUN_KIND_LABELS,
+  WIKI_RUN_STATE_LABELS,
+} from "./wikiLabels";
+
+const SEARCH_DEBOUNCE_MS = 200;
+
+const RUN_STATE_VARIANTS = {
+  claimed: "info",
+  planned: "warning",
+  applied: "success",
+  noop: "outline",
+  failed: "error",
+  rejected: "outline",
+  undone: "outline",
+} as const;
+
+export function SuiteWikiCatalog({
+  environmentId,
+  suiteId,
+  index,
+  runs,
+  lintFindings,
+  selectedSlug,
+  onOpenSlug,
+  onOpenRun,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly suiteId: SuiteId;
+  readonly index: WikiIndex;
+  readonly runs: ReadonlyArray<WikiRunSummary>;
+  readonly lintFindings: ReadonlyArray<WikiFinding>;
+  readonly selectedSlug: string | null;
+  readonly onOpenSlug: (slug: string) => void;
+  readonly onOpenRun: (runId: string) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const search = useAtomCommand(suiteCommands.wikiSearch, { reportFailure: false });
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<ReadonlyArray<WikiSearchHit>>([]);
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- waits for a pause in typing, then asks the server which pages match
+  useEffect(() => {
+    const needle = query.trim();
+    if (needle.length === 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void search({ environmentId, input: { suiteId, query: needle } }).then((result) => {
+        if (cancelled) return;
+        setHits(result._tag === "Success" ? result.value.hits : []);
+      });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [environmentId, query, search, suiteId]);
+
+  const standingOrders = index.pages.find((page) => page.slug === "standing-orders");
+  const grouped = new Map<string, Array<(typeof index.pages)[number]>>();
+  for (const page of index.pages) {
+    if (page.slug === "standing-orders") continue;
+    const group = grouped.get(page.category);
+    if (group === undefined) grouped.set(page.category, [page]);
+    else group.push(page);
+  }
+  const categories = [...index.categories];
+  for (const category of grouped.keys()) {
+    if (!categories.includes(category)) categories.push(category);
+  }
+
+  const searchHits =
+    query.trim().length === 0 || hits.length === 0 ? null : (
+      <ul className="flex flex-col gap-0.5 border-b border-border/50 px-2 py-2">
+        {hits.map((hit) => (
+          <li key={hit.slug}>
+            <button
+              type="button"
+              className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => onOpenSlug(hit.slug)}
+            >
+              <span className="truncate font-medium text-foreground text-xs">{hit.title}</span>
+              <span className="line-clamp-2 text-muted-foreground text-xs">{hit.snippet}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    );
+
+  const findingCounts = new Map<WikiFindingKind, number>();
+  for (const finding of lintFindings) {
+    findingCounts.set(finding.kind, (findingCounts.get(finding.kind) ?? 0) + 1);
+  }
+
+  return (
+    <div className="flex min-h-0 flex-col @min-[1100px]/wiki:overflow-y-auto">
+      <div className="flex flex-col gap-1 px-2 py-2">
+        <Input
+          size="sm"
+          value={query}
+          placeholder={gt`Search the wiki`}
+          aria-label={gt`Search the wiki`}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      {searchHits}
+      <nav aria-label={gt`Wiki catalog`} className="flex flex-col gap-3 px-2 py-2">
+        {standingOrders === undefined ? null : (
+          <WikiCatalogPage
+            page={standingOrders}
+            selected={selectedSlug === standingOrders.slug}
+            onOpen={() => onOpenSlug(standingOrders.slug)}
+          />
+        )}
+        {categories.map((category) => {
+          const pages = grouped.get(category) ?? [];
+          if (pages.length === 0) return null;
+          return (
+            <section key={category} className="flex flex-col gap-0.5">
+              <h3 className="flex items-baseline justify-between gap-2 px-2 pb-1 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+                <span className="truncate capitalize">{category}</span>
+                <span className="shrink-0 tabular-nums">{pages.length}</span>
+              </h3>
+              <ul className="flex flex-col gap-0.5">
+                {pages.map((page) => (
+                  <li key={page.slug}>
+                    <WikiCatalogPage
+                      page={page}
+                      selected={selectedSlug === page.slug}
+                      onOpen={() => onOpenSlug(page.slug)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+        {index.pages.length === 1 && standingOrders !== undefined ? (
+          <p className="px-2 text-muted-foreground text-xs">
+            <T>No pages yet.</T>
+          </p>
+        ) : null}
+      </nav>
+
+      <section className="flex flex-col gap-1 border-t border-border/50 px-2 py-2">
+        <h3 className="px-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          <T>Activity</T>
+        </h3>
+        {runs.length === 0 ? (
+          <p className="px-2 text-muted-foreground text-xs">
+            <T>No runs yet.</T>
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-0.5">
+            {runs.map((run) => (
+              <li key={run.runId}>
+                <button
+                  type="button"
+                  className="flex w-full cursor-pointer flex-col gap-1 rounded-md px-2 py-1.5 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={() => onOpenRun(run.runId)}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 flex-1 truncate text-foreground text-xs">
+                      {m(WIKI_RUN_KIND_LABELS[run.kind])}
+                    </span>
+                    <Badge size="sm" variant={RUN_STATE_VARIANTS[run.state]}>
+                      {m(WIKI_RUN_STATE_LABELS[run.state])}
+                    </Badge>
+                  </span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
+                    <span>{formatRelativeTimeLabel(run.createdAt, undefined, m)}</span>
+                    {run.summary === null ? null : <span className="truncate">{run.summary}</span>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="flex flex-col gap-1 border-t border-border/50 px-2 py-2">
+        <h3 className="px-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+          <T>Health</T>
+        </h3>
+        {findingCounts.size === 0 ? (
+          <p className="px-2 text-muted-foreground text-xs">
+            <T>No problems found.</T>
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-0.5">
+            {[...findingCounts.entries()].map(([kind, count]) => (
+              <li
+                key={kind}
+                className="flex items-center justify-between gap-2 px-2 py-0.5 text-xs"
+              >
+                <span className="min-w-0 truncate text-foreground">
+                  {m(WIKI_FINDING_KIND_LABELS[kind])}
+                </span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{count}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function WikiCatalogPage({
+  page,
+  selected,
+  onOpen,
+}: {
+  readonly page: { readonly slug: string; readonly title: string; readonly summary: string };
+  readonly selected: boolean;
+  readonly onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-wiki-page={page.slug}
+      aria-current={selected ? "page" : undefined}
+      className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-accent"
+      onClick={onOpen}
+    >
+      <span className="truncate font-medium text-foreground text-xs">{page.title}</span>
+      {page.summary.length === 0 ? null : (
+        <span className="line-clamp-2 text-muted-foreground text-xs">{page.summary}</span>
+      )}
+    </button>
+  );
+}

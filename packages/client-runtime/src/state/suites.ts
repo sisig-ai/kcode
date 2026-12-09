@@ -190,6 +190,50 @@ export function createSuiteEnvironmentAtoms<R, E>(
         label: "environment-data:suites:list-suite-memories",
         tag: WS_METHODS.suitesListMemories,
       }),
+      wikiIndex: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-index",
+        tag: WS_METHODS.suitesWikiIndex,
+      }),
+      wikiReadPage: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-read-page",
+        tag: WS_METHODS.suitesWikiReadPage,
+      }),
+      wikiSearch: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-search",
+        tag: WS_METHODS.suitesWikiSearch,
+      }),
+      wikiListRuns: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-list-runs",
+        tag: WS_METHODS.suitesWikiListRuns,
+      }),
+      wikiReadRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-read-run",
+        tag: WS_METHODS.suitesWikiReadRun,
+      }),
+      wikiSetEnabled: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-set-enabled",
+        tag: WS_METHODS.suitesWikiSetEnabled,
+      }),
+      wikiSynthesize: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-synthesize",
+        tag: WS_METHODS.suitesWikiSynthesize,
+      }),
+      wikiLint: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-lint",
+        tag: WS_METHODS.suitesWikiLint,
+      }),
+      wikiApplyRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-apply-run",
+        tag: WS_METHODS.suitesWikiApplyRun,
+      }),
+      wikiRejectRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-reject-run",
+        tag: WS_METHODS.suitesWikiRejectRun,
+      }),
+      wikiUndoRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-undo-run",
+        tag: WS_METHODS.suitesWikiUndoRun,
+      }),
       forgetSuiteMemory: createEnvironmentRpcCommand(runtime, {
         label: "environment-data:suites:forget-suite-memory",
         tag: WS_METHODS.suitesForgetMemory,

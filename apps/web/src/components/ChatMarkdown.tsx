@@ -281,6 +281,9 @@ interface ChatMarkdownProps {
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
   headingLevelOffset?: number | undefined;
+  /** Hrefs under this prefix are app routes that open in this window, not in the browser. */
+  wikiLinkPrefix?: string | undefined;
+  onWikiLink?: ((href: string) => void) | undefined;
 }
 
 export interface ChatMarkdownContextReference {
@@ -615,6 +618,8 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    wikiLinkPrefix,
+    onWikiLink,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1157,6 +1162,8 @@ function useChatMarkdownState(
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,
+    onWikiLink,
+    wikiLinkPrefix,
     openChangeRequestLink,
     startDeferredLinkOpen,
     openIssueLink,
@@ -1393,6 +1400,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
+      wikiLinkPrefix,
+      onWikiLink,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
@@ -1429,6 +1438,22 @@ const CHAT_MARKDOWN_COMPONENTS = {
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
+    if (wikiLinkPrefix !== undefined && href !== undefined && href.startsWith(wikiLinkPrefix)) {
+      return (
+        <a
+          {...props}
+          href={href}
+          data-wiki-link=""
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            onWikiLink?.(href);
+          }}
+        >
+          <MarkdownLinkContext value>{children}</MarkdownLinkContext>
+        </a>
+      );
+    }
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
         resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd))
