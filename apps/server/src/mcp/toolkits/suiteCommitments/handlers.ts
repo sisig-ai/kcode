@@ -1,9 +1,16 @@
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 
-import type { SuiteArtifact } from "@kcode/contracts";
+import type { SuiteArtifact, SuiteId, ThreadId } from "@kcode/contracts";
+import { suiteScopeId } from "@kcode/contracts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
-import { recall } from "../../../suite/recall.ts";
+import {
+  checkpointForRecall,
+  recall,
+  type RecallArchive,
+  type RecallCheckpoint,
+} from "../../../suite/recall.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { suiteAgentOnly, suiteAgentOrExternal, suiteFailure } from "../suite/access.ts";
 import {
@@ -17,6 +24,55 @@ import {
 
 /** A Suite agent is never handed more artifacts than it can read in one recall. */
 const RECALL_ARTIFACT_LIMIT = 100;
+
+interface ArchiveRow {
+  readonly key: string;
+  readonly text: string;
+  readonly kind: string;
+  readonly reason: string;
+  readonly archivedAt: string;
+}
+
+interface CheckpointRow {
+  readonly localDate: string;
+  readonly checkpointJson: string | null;
+}
+
+/** Archive rows and checkpoints are this machine's journal; an empty journal recalls nothing. */
+const readJournal = Effect.fnUntraced(function* (suiteId: SuiteId, coordinatorThreadId: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  const archived = yield* sql<ArchiveRow>`
+    SELECT key, text, kind, reason, archived_at AS "archivedAt" FROM memory_archive
+    WHERE scope_id = ${suiteScopeId(suiteId)}
+    ORDER BY archived_at DESC
+  `.pipe(
+    Effect.mapError(
+      (cause) => new SuiteService.SuiteStoreError({ operation: "consolidation", cause }),
+    ),
+    Effect.mapError(suiteFailure),
+  );
+  const checkpoints = yield* sql<CheckpointRow>`
+    SELECT local_date AS "localDate", checkpoint_json AS "checkpointJson"
+    FROM coordinator_rollovers
+    WHERE thread_id = ${coordinatorThreadId}
+      AND scope_id = ${suiteScopeId(suiteId)}
+      AND state IN ('ready', 'applied')
+      AND checkpoint_json IS NOT NULL
+    ORDER BY local_date DESC
+  `.pipe(
+    Effect.mapError(
+      (cause) => new SuiteService.SuiteStoreError({ operation: "consolidation", cause }),
+    ),
+    Effect.mapError(suiteFailure),
+  );
+  return {
+    archived: archived satisfies ReadonlyArray<RecallArchive>,
+    checkpoints: checkpoints.flatMap((row) => {
+      const checkpoint = checkpointForRecall(row.localDate, row.checkpointJson);
+      return checkpoint === null ? [] : [checkpoint satisfies RecallCheckpoint];
+    }),
+  };
+});
 
 export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
   suite_commitment_open: McpToolAccess.actsAsCallerOrExternal((input: SuiteCommitmentOpenInput) =>
@@ -104,6 +160,7 @@ export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
         suites.listCommitments({ suiteId: suite.id, includeClosed: true }),
         suites.listArtifacts(suite.id),
       ]).pipe(Effect.mapError(suiteFailure));
+      const journal = yield* readJournal(suite.id, suite.coordinatorThreadId);
       const artifacts: Array<SuiteArtifact> = [];
       for (const summary of summaries.slice(0, RECALL_ARTIFACT_LIMIT)) {
         const artifact = yield* (
@@ -119,7 +176,14 @@ export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
         );
         if (artifact !== undefined) artifacts.push(artifact);
       }
-      return recall({ query: input.query, memories, commitments, artifacts });
+      return recall({
+        query: input.query,
+        memories,
+        commitments,
+        artifacts,
+        archived: journal.archived,
+        checkpoints: journal.checkpoints,
+      });
     }),
   ),
 });

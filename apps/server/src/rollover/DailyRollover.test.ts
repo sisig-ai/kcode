@@ -22,6 +22,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import { MemoryConsolidation } from "../consolidation/MemoryConsolidation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -54,6 +55,7 @@ interface Harness {
   readonly suites: Suite[];
   readonly projections: Map<string, RolloverProjection>;
   readonly calls: string[];
+  readonly consolidationCalls: string[];
   reply: unknown;
   failGeneration: boolean;
   onGenerate?: () => void;
@@ -325,6 +327,7 @@ const makeTest = (overrides: { readonly dailyRollover?: DailyRolloverServerSetti
     suites: [],
     projections: new Map(),
     calls: [],
+    consolidationCalls: [],
     reply: deltaFor(["message:1"]),
     failGeneration: false,
   };
@@ -387,6 +390,16 @@ const makeTest = (overrides: { readonly dailyRollover?: DailyRolloverServerSetti
     }) as never,
   });
   const store = RolloverStore.layer.pipe(Layer.provide(database));
+  const consolidation = Layer.mock(MemoryConsolidation)({
+    runForSuite: ((input: { readonly suiteId: string }) => {
+      harness.consolidationCalls.push(`suite:${input.suiteId}`);
+      return Effect.succeed(null);
+    }) as never,
+    runForMaestro: (() => {
+      harness.consolidationCalls.push("maestro");
+      return Effect.succeed(null);
+    }) as never,
+  });
   const layer = DailyRollover.layerService.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -399,6 +412,7 @@ const makeTest = (overrides: { readonly dailyRollover?: DailyRolloverServerSetti
         textGeneration,
         controlPlane,
         store,
+        consolidation,
       ),
     ),
   );
@@ -427,6 +441,20 @@ it.effect("ships off: a pass writes no row and calls no model", () => {
       yield* daily.runPass;
       assert.lengthOf(yield* rolloverRows(sql), 0);
       assert.lengthOf(test.harness.calls, 0);
+    }),
+  );
+});
+
+it.effect("consolidation never runs while the feature is off", () => {
+  const test = makeTest();
+  test.harness.suites.push(suiteOf("suite-1", SUITE_THREAD));
+  test.harness.projections.set(String(SUITE_THREAD), dayWithOneRun());
+  return test.run(({ daily, sql }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(BASE_MS);
+      yield* daily.runPass;
+      assert.lengthOf(test.harness.consolidationCalls, 0);
+      assert.lengthOf(yield* rolloverRows(sql), 0);
     }),
   );
 });

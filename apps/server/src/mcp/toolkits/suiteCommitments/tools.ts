@@ -12,6 +12,7 @@ import {
   TrimmedString,
 } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
@@ -24,6 +25,7 @@ const dependencies = [
   SuiteService.SuiteService,
   ServerEnvironment.ServerEnvironmentIdentity,
   ThreadManagementService.ThreadManagementService,
+  SqlClient.SqlClient,
 ];
 
 const Outcome = TrimmedNonEmptyString.check(
@@ -123,7 +125,7 @@ export const SuiteRecallInput = Schema.Struct({
 export type SuiteRecallInput = typeof SuiteRecallInput.Type;
 
 export const SuiteRecallHit = Schema.Struct({
-  source: Schema.Literals(["memory", "commitment", "artifact"]),
+  source: Schema.Literals(["memory", "commitment", "artifact", "archive", "checkpoint"]),
   /** The memory key, the commitment id, or the artifact name. */
   ref: Schema.String,
   /** The day it was last written, YYYY-MM-DD. */
@@ -205,7 +207,7 @@ const SuiteCommitmentListTool = Tool.make("suite_commitment_list", {
 
 const SuiteRecallTool = Tool.make("suite_recall", {
   description:
-    "Search this Suite's memory, commitments, and artifacts at once when you need to know what was already decided, promised, or written. Decisions the user made come first, then the closest matches, newest first. Returns short snippets and their refs, not whole entries: read the one you need with suite_artifact_read. Example: {query:'release date'}.",
+    "Search this Suite's memory, commitments, artifacts, archived entries, and daily checkpoints at once when you need to know what was already decided, promised, or written. Decisions the user made come first, then the closest matches, newest first. Returns short snippets and their refs, not whole entries: read the one you need with suite_artifact_read. Example: {query:'release date'}.",
   parameters: SuiteRecallInput,
   success: SuiteRecallResult,
   failure: OrchestratorMcpFailure,

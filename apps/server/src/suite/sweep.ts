@@ -29,6 +29,9 @@ export const encodeStringList = (values: ReadonlyArray<string>): string => encod
 
 export const SWEEP_DAY_MS = 24 * 60 * 60_000;
 
+/** The "Needs you" item that links to one consolidation run's proposals. */
+export const MEMORY_PROPOSAL_ITEM_PREFIX = "memory-proposals:";
+
 const MINUTE_MS = 60_000;
 const STALLED_STATUSES: ReadonlyArray<string> = ["preparing", "starting", "running", "waiting"];
 const SILENT_REQUEST_KINDS: ReadonlyArray<string> = ["auth_refresh", "dynamic_tool_call"];
@@ -273,6 +276,13 @@ export const needsYouDrafts = (input: {
     evidence?: string | null;
   }>;
   needsUserTurns: ReadonlyArray<{ id: string; summary: string | null; recordedAt: string }>;
+  memoryProposalRuns?: ReadonlyArray<{
+    runId: string;
+    state: string;
+    createdAt: string;
+    pendingProposals: number;
+    losslessOps: number;
+  }>;
 }): NeedsYouDraft[] => {
   const drafts: NeedsYouDraft[] = [];
   const decidedThreads = new Set<string>();
@@ -333,6 +343,21 @@ export const needsYouDrafts = (input: {
       commitmentId: null,
       activityId: turn.id,
       since: turn.recordedAt,
+    });
+  }
+  for (const run of input.memoryProposalRuns ?? []) {
+    const pending = run.pendingProposals + (run.state === "planned" ? run.losslessOps : 0);
+    if (pending === 0) continue;
+    drafts.push({
+      id: `${MEMORY_PROPOSAL_ITEM_PREFIX}${run.runId}`,
+      kind: "needs_user",
+      title: `${pending} memory cleanups need your OK`,
+      detail: null,
+      threadEnvironmentId: null,
+      threadId: null,
+      commitmentId: null,
+      activityId: run.runId,
+      since: run.createdAt,
     });
   }
   const seen = new Set<string>();

@@ -8,15 +8,19 @@ import {
   ThreadId,
 } from "@kcode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type * as Schema from "effect/Schema";
 
+import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as MaestroMemory from "../../../maestro/MaestroMemory.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { runMigrations } from "../../../persistence/Migrations.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as MaestroMemoryHandlers from "./handlers.ts";
@@ -79,7 +83,13 @@ const makeHarness = (
       getThreadShell: () => Effect.succeed(threadShell(projectId)),
     }),
   ).pipe(Layer.provideMerge(NodeServices.layer));
-  const services = MaestroMemory.layer.pipe(Layer.provideMerge(dependencies));
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+  const memoryServices = MaestroMemory.layer.pipe(Layer.provideMerge(dependencies));
+  const consolidationServices = MaestroConsolidation.layer.pipe(
+    Layer.provide(Layer.mergeAll(database, migrations, memoryServices)),
+  );
+  const services = Layer.mergeAll(memoryServices, consolidationServices, database);
   const toolkit = MaestroMemoryToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(MaestroMemoryHandlers.layer).pipe(Layer.provide(services)),
@@ -164,6 +174,7 @@ it.effect("refuses every memory tool outside the Maestro project", () => {
       ["maestro_memory_read", {}],
       ["maestro_memory_write", { key: "fact-one", text: "One." }],
       ["maestro_memory_forget", { key: "fact-one" }],
+      ["maestro_recall", { query: "friday" }],
     ] as const) {
       expect(yield* harness.call(name, params)).toMatchObject({
         code: "capability_denied",
@@ -193,5 +204,46 @@ it.effect("lets an outside control client read and write Maestro's memory", () =
     expect(
       yield* harness.call("maestro_memory_forget", { key: "pref-default-model" }),
     ).toMatchObject({ code: "thread_credential_required" });
+  }).pipe(Effect.provide(harness.dependencies));
+});
+
+it.effect("recalls an archived entry and a past checkpoint through maestro_recall", () => {
+  const harness = makeHarness(MAESTRO_PROJECT_ID);
+  return Effect.gen(function* () {
+    yield* harness.call("maestro_memory_write", {
+      key: "pref-friday",
+      text: "Never merge on a Friday.",
+      kind: "preference",
+    });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO memory_archive (
+        archive_id, scope_id, suite_id, run_id, key, text, kind, origin, updated_at,
+        updated_by_thread_id, reason, replaced_by, archived_at
+      ) VALUES (
+        'archive-1', 'maestro', NULL, 'run-1', 'old-release', 'The Friday release slipped.',
+        'fact', NULL, '2026-11-01T00:00:00.000Z', NULL, 'archive: stale', NULL,
+        '2026-12-01T04:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO coordinator_rollovers (
+        thread_id, local_date, scope_id, state, epoch, claimed_at, checkpoint_json
+      ) VALUES (
+        'thread:maestro', '2026-11-30', 'maestro', 'ready', 0, '2026-11-30T23:00:00.000Z',
+        ${JSON.stringify({
+          ledger: [{ quote: "We ship on Friday again.", gloss: "Owner plan." }],
+          direction: "Friday release.",
+        })}
+      )
+    `;
+
+    const result = (yield* harness.call("maestro_recall", { query: "friday" })) as {
+      readonly text: string;
+    };
+    const lines = result.text.split("\n");
+    expect(lines[0]).toContain("[preference] pref-friday");
+    expect(result.text).toContain("[archived fact] old-release: The Friday release slipped.");
+    expect(result.text).toContain('"We ship on Friday again." - Owner plan.');
   }).pipe(Effect.provide(harness.dependencies));
 });

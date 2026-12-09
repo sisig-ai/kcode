@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import type * as SqlClient from "effect/sql/SqlClient";
 import type * as Schema from "effect/Schema";
 import type { Tool, Toolkit } from "effect/ai";
 
@@ -137,6 +138,7 @@ type HandlerServices =
   | ThreadManagementService.ThreadManagementService
   | PeerLinks.PeerLinks
   | ServerEnvironment.ServerEnvironmentIdentity
+  | SqlClient.SqlClient
   | McpInvocationContext.McpInvocationContext;
 
 const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = {}) => {

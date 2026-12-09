@@ -22,6 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeOS from "node:os";
 
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import { MemoryConsolidation } from "../consolidation/MemoryConsolidation.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -31,6 +32,7 @@ import * as SuiteService from "../suite/SuiteService.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { buildDigest, checkpointPrompt, type RolloverDigestMessage } from "./checkpoint.ts";
 import { generateCheckpoint } from "./generateCheckpoint.ts";
+import { configuredOrChatModelSelection, implicitModelIsUnsupported } from "./modelSelection.ts";
 import * as RolloverStore from "./RolloverStore.ts";
 import { localDateOf } from "./rolloverDay.ts";
 
@@ -53,8 +55,6 @@ const LIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "running",
   "waiting",
 ]);
-
-const MODEL_UNSUITABLE_DRIVERS: ReadonlySet<string> = new Set(["kiro", "fx"]);
 
 export type RolloverRecords = Pick<
   OrchestrationV2ThreadProjection,
@@ -91,7 +91,7 @@ export interface RolloverGuardInput {
   readonly suiteTurnOutstanding?: boolean;
 }
 
-const newestRunOf = (runs: ReadonlyArray<OrchestrationV2Run>): OrchestrationV2Run | null =>
+export const newestRunOf = (runs: ReadonlyArray<OrchestrationV2Run>): OrchestrationV2Run | null =>
   runs
     .filter((run) => run.status !== "cancelled" || run.startedAt !== null)
     .reduce<OrchestrationV2Run | null>(
@@ -330,6 +330,7 @@ const make = Effect.gen(function* () {
   const controlPlane = yield* ControlPlane.ControlPlane;
   const store = yield* RolloverStore.RolloverStore;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const consolidation = yield* MemoryConsolidation;
 
   const lastPassMs = yield* Ref.make(0);
 
@@ -362,6 +363,67 @@ const make = Effect.gen(function* () {
       found.push({ threadId: thread.id, scopeId: MAESTRO_SCOPE, epoch: 0, suiteId: null });
     }
     return found;
+  });
+
+  /** G4: no live run, and no run or message within the last 30 minutes. */
+  const isQuiet = (records: RolloverRecords, nowMs: number): boolean => {
+    if (records.runs.some((run) => LIVE_RUN_STATUSES.has(run.status))) return false;
+    const latestRun = newestRunOf(records.runs);
+    if (
+      latestRun !== null &&
+      latestRun.completedAt !== null &&
+      nowMs - DateTime.toEpochMillis(latestRun.completedAt) < QUIET_MS
+    ) {
+      return false;
+    }
+    const messageAt = newestMessageAt(records.messages);
+    return messageAt === null || nowMs - messageAt >= QUIET_MS;
+  };
+
+  const runConsolidations = Effect.fn("DailyRollover.runConsolidations")(function* (
+    found: ReadonlyArray<RolloverCandidate>,
+    settings: DailyRolloverServerSettings,
+    nowMs: number,
+  ) {
+    const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+    const localDate = localDateOf(nowMs, settings.time, settings.timeZone);
+    for (const candidate of found) {
+      if (candidate.suiteId === null) continue;
+      const records = yield* projections
+        .getThreadProjection(candidate.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (records === null || !isQuiet(records, nowMs)) continue;
+      yield* consolidation
+        .runForSuite({ suiteId: candidate.suiteId, localDate, settings, nowIso })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("DailyRollover.consolidation-failed", {
+              scopeId: candidate.scopeId,
+              cause,
+            }),
+          ),
+        );
+    }
+
+    let maestroBusy = false;
+    for (const candidate of found) {
+      if (candidate.suiteId !== null) continue;
+      const records = yield* projections
+        .getThreadProjection(candidate.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (records !== null && !isQuiet(records, nowMs)) {
+        maestroBusy = true;
+        break;
+      }
+    }
+    if (maestroBusy) return;
+    yield* consolidation
+      .runForMaestro({ localDate, settings, nowIso })
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("DailyRollover.maestro-consolidation-failed", { cause }),
+        ),
+      );
   });
 
   const resolveCwd = Effect.fnUntraced(function* (records: RolloverRecords) {
@@ -446,7 +508,7 @@ const make = Effect.gen(function* () {
     if (!guard.due) return;
 
     const latestRun = newestRunOf(records.runs);
-    const modelSelection = settings.modelSelection ?? latestRun?.modelSelection;
+    const modelSelection = configuredOrChatModelSelection(settings, latestRun);
     if (modelSelection === undefined) {
       yield* store.markSkipped({
         threadId: candidate.threadId,
@@ -461,10 +523,7 @@ const make = Effect.gen(function* () {
     // A kiro or fx chat runs on an implicit model; only an explicit choice is safe to ask.
     if (settings.modelSelection === null) {
       const providerList = yield* providers.getProviders.pipe(Effect.orElseSucceed(() => []));
-      const driver = providerList.find(
-        (provider) => provider.instanceId === modelSelection.instanceId,
-      )?.driver;
-      if (driver !== undefined && MODEL_UNSUITABLE_DRIVERS.has(driver)) {
+      if (implicitModelIsUnsupported(settings, modelSelection, providerList)) {
         yield* store.markSkipped({
           threadId: candidate.threadId,
           localDate,
@@ -610,6 +669,11 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    yield* runConsolidations(found, settings.dailyRollover, nowMs).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("DailyRollover.consolidation-pass-failed", { cause }),
+      ),
+    );
   });
 
   const runNow: DailyRollover["Service"]["runNow"] = Effect.fn("DailyRollover.runNow")(

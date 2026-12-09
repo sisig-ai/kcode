@@ -84,7 +84,7 @@ export interface PrePassInput {
   readonly now: Date | number;
 }
 
-const mentionedThreadIds = (text: string): ReadonlyArray<string> => {
+export const mentionedThreadIds = (text: string): ReadonlyArray<string> => {
   const ids = new Set<string>();
   for (const match of text.matchAll(THREAD_MENTION_PATTERN)) {
     const raw = match[0];

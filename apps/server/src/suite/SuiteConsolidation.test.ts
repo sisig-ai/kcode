@@ -20,7 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
-import type { VerifiedOp } from "../consolidation/plan.ts";
+import type { ConsolidationSource, VerifiedOp } from "../consolidation/plan.ts";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -156,7 +156,7 @@ const seedProposal = (input: {
 const sourcesOf = (
   entries: ReadonlyArray<SuiteMemoryEntry>,
   keys: ReadonlyArray<string>,
-): ReadonlyArray<MemoryConsolidationSource> =>
+): ReadonlyArray<ConsolidationSource> =>
   keys.map((key) => {
     const entry = entries.find((candidate) => candidate.key === key);
     if (entry === undefined) throw new Error(`The test wrote no memory named ${key}.`);

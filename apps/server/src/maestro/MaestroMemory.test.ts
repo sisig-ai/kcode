@@ -156,3 +156,60 @@ it.effect("rejects a write without usable text", () =>
     assert.equal(error._tag, "MaestroMemoryInputError");
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("applyBatch skips a key whose version changed and applies the rest in one save", () =>
+  Effect.gen(function* () {
+    const memory = yield* MaestroMemory.MaestroMemory;
+    const saved = yield* memory.write({ key: "a", text: "A fact." });
+    yield* memory.write({ key: "b", text: "B fact." });
+
+    const stale = yield* memory.applyBatch({
+      ops: [{ kind: "remove", key: "a", expectedUpdatedAt: "2020-01-01T00:00:00.000Z" }],
+    });
+    assert.deepEqual(stale.applied, []);
+    assert.deepEqual(stale.skipped, ["a"]);
+    assert.equal(stale.hashAfter, stale.hashBefore);
+    assert.equal((yield* memory.read()).length, 2);
+
+    const applied = yield* memory.applyBatch({
+      ops: [
+        { kind: "remove", key: "a", expectedUpdatedAt: saved.entry.updatedAt },
+        {
+          kind: "upsert",
+          entry: {
+            key: "c",
+            text: "C fact.",
+            kind: "fact",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          expectedUpdatedAt: null,
+        },
+      ],
+    });
+    assert.deepEqual([...applied.applied].sort(), ["a", "c"]);
+    assert.deepEqual(applied.skipped, []);
+    assert.notEqual(applied.hashAfter, applied.hashBefore);
+    assert.deepEqual((yield* memory.read()).map((entry) => entry.key).sort(), ["b", "c"]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("applyBatch fails closed on an unreadable file and leaves it byte-identical", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = yield* memoryFile;
+    yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fileSystem.writeFileString(file, "{ not json");
+    const before = yield* fileSystem.readFileString(file);
+
+    const memory = yield* MaestroMemory.MaestroMemory;
+    const error = yield* memory
+      .applyBatch({
+        ops: [{ kind: "remove", key: "a", expectedUpdatedAt: "2026-01-01T00:00:00.000Z" }],
+      })
+      .pipe(Effect.flip);
+
+    assert.equal(error._tag, "MaestroMemoryStoreError");
+    assert.equal(yield* fileSystem.readFileString(file), before);
+  }).pipe(Effect.provide(layer)),
+);

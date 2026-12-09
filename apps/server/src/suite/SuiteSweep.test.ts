@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RunId,
   type Suite,
+  SuiteNeedsYouItem,
   suiteScopeId,
   ThreadId,
 } from "@kcode/contracts";
@@ -20,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -70,6 +72,7 @@ interface TestContext {
 }
 
 const iso = isoAt;
+const decodeSuiteNeedsYouItem = Schema.decodeSync(SuiteNeedsYouItem);
 
 const shell = (input: {
   readonly id: ThreadId;
@@ -479,6 +482,144 @@ it.effect("an approval notifies at once inside quiet hours", () => {
     }),
   );
 });
+
+it.effect("a pending memory proposal is one Needs you item and approves away", () => {
+  const test = makeTest();
+  const runId = "run:memory:1";
+  const updatedAt = iso(START_MS - 2 * HOUR_MS);
+  return test.run(
+    Effect.fnUntraced(function* ({ suites, sweep, sql }) {
+      const suite = yield* seedSuite(suites, { title: "Memory" });
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "note",
+        text: "A member note.",
+        kind: "fact",
+        threadId: ThreadId.make("thread:memory"),
+        updatedAt,
+      });
+      yield* seedConsolidationRun(sql, {
+        suiteId: suite.id,
+        runId,
+        state: "planned",
+        proposal: { updatedAt },
+      });
+
+      yield* sweep.sweep;
+      const item = (yield* suites.get(suite.id)).needsYou.find(
+        (candidate) => candidate.id === `memory-proposals:${runId}`,
+      );
+      assert.isDefined(item);
+      assert.equal(item?.kind, "needs_user");
+      assert.equal(item?.proposalRunId, runId);
+      assert.equal(item?.title, "1 memory cleanups need your OK");
+
+      const olderShape = { ...item! };
+      delete olderShape.proposalRunId;
+      const decoded = decodeSuiteNeedsYouItem(olderShape);
+      assert.equal(decoded.kind, "needs_user");
+
+      yield* suites.approveMemoryProposal({
+        suiteId: suite.id,
+        proposalId: `proposal:${runId}`,
+      });
+      yield* TestClock.adjust("31 seconds");
+      yield* sweep.sweep;
+      assert.isUndefined(
+        (yield* suites.get(suite.id)).needsYou.find(
+          (candidate) => candidate.id === `memory-proposals:${runId}`,
+        ),
+      );
+    }),
+  );
+});
+
+it.effect("dismissing a memory item dismisses its proposals and clears the run", () => {
+  const test = makeTest();
+  const runId = "run:memory:2";
+  const updatedAt = iso(START_MS - 2 * HOUR_MS);
+  return test.run(
+    Effect.fnUntraced(function* ({ suites, sweep, sql }) {
+      const suite = yield* seedSuite(suites, { title: "Memory dismiss" });
+      yield* seedConsolidationRun(sql, {
+        suiteId: suite.id,
+        runId,
+        state: "planned",
+        proposal: { updatedAt },
+      });
+
+      yield* sweep.sweep;
+      const itemId = `memory-proposals:${runId}`;
+      assert.isDefined(
+        (yield* suites.get(suite.id)).needsYou.find((candidate) => candidate.id === itemId),
+      );
+
+      const dismissed = yield* suites.dismissNeedsYou({ suiteId: suite.id, itemId });
+      assert.isTrue(dismissed.removed);
+      const proposals = yield* sql<{ readonly state: string }>`
+        SELECT state FROM memory_proposals WHERE run_id = ${runId}
+      `;
+      assert.deepEqual(
+        proposals.map((row) => row.state),
+        ["dismissed"],
+      );
+      const runs = yield* sql<{ readonly state: string; readonly reason: string | null }>`
+        SELECT state, reason FROM memory_consolidation_runs WHERE run_id = ${runId}
+      `;
+      assert.deepEqual(
+        runs.map((row) => [row.state, row.reason]),
+        [["noop", "dismissed"]],
+      );
+
+      yield* TestClock.adjust("31 seconds");
+      yield* sweep.sweep;
+      assert.isUndefined(
+        (yield* suites.get(suite.id)).needsYou.find((candidate) => candidate.id === itemId),
+      );
+    }),
+  );
+});
+
+const seedConsolidationRun = (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly suiteId: Suite["id"];
+    readonly runId: string;
+    readonly state: string;
+    readonly proposal: { readonly updatedAt: string };
+  },
+) =>
+  Effect.gen(function* () {
+    yield* sql`
+      INSERT INTO memory_consolidation_runs (
+        run_id, scope_id, suite_id, local_date, mode, state, epoch, stamp_before,
+        snapshot_json, plan_json, dropped_json, chars_before, created_at
+      ) VALUES (
+        ${input.runId}, ${suiteScopeId(input.suiteId)}, ${input.suiteId}, '2026-07-01',
+        'shadow', ${input.state}, 0, 'stamp', '[]',
+        '{"lossless":[],"proposals":[],"notes":[],"rejected":0}', '[]', 0, ${iso(START_MS)}
+      )
+    `;
+    yield* sql`
+      INSERT INTO memory_proposals (
+        proposal_id, scope_id, suite_id, run_id, op_json, sources_json, fingerprint,
+        state, created_at
+      ) VALUES (
+        ${`proposal:${input.runId}`}, ${suiteScopeId(input.suiteId)}, ${input.suiteId},
+        ${input.runId}, '{"op":"archive","key":"note","reason":"stale"}',
+        ${JSON.stringify([
+          {
+            key: "note",
+            text: "A member note.",
+            kind: "fact",
+            origin: "member",
+            updatedAt: input.proposal.updatedAt,
+          },
+        ])},
+        'fingerprint', 'pending', ${iso(START_MS)}
+      )
+    `;
+  });
 
 it.effect("the daily limit is never passed", () => {
   const test = makeTest();

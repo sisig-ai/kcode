@@ -420,6 +420,25 @@ const make = Effect.gen(function* () {
         AND dismissed_at IS NULL
       ORDER BY recorded_at
     `;
+    const memoryProposalRuns = yield* sql<{
+      readonly runId: string;
+      readonly state: string;
+      readonly createdAt: string;
+      readonly pendingProposals: number;
+      readonly losslessOps: number;
+    }>`
+      SELECT r.run_id AS "runId", r.state, r.created_at AS "createdAt",
+             (SELECT COUNT(*) FROM memory_proposals p
+              WHERE p.run_id = r.run_id AND p.state = 'pending') AS "pendingProposals",
+             COALESCE(json_array_length(json_extract(r.plan_json, '$.lossless')), 0) AS "losslessOps"
+      FROM memory_consolidation_runs r
+      WHERE r.scope_id = ${suiteScopeId(input.suite.id)}
+        AND (r.state = 'planned' OR EXISTS (
+          SELECT 1 FROM memory_proposals p
+          WHERE p.run_id = r.run_id AND p.state = 'pending'
+        ))
+      ORDER BY r.created_at
+    `;
     const drafts = needsYouDrafts({
       threads: input.threads,
       waitingCommitments: input.suite.commitments.filter(
@@ -430,6 +449,7 @@ const make = Effect.gen(function* () {
         summary: turn.summary,
         recordedAt: turn.recordedAt ?? input.nowIso,
       })),
+      memoryProposalRuns,
     });
     const existing = yield* loadNeedsYou(input.suite.id);
     const existingIds = new Set(existing.map((row) => row.itemId));

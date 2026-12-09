@@ -6,6 +6,7 @@ import {
   type MaestroMemoryInputError,
   type MaestroMemoryStoreError,
 } from "../../../maestro/MaestroMemory.ts";
+import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
 import * as ThreadAccess from "../../threadAccess.ts";
 import { readView } from "../memoryBrief.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -15,6 +16,7 @@ import {
   type MaestroMemoryForgetInput,
   type MaestroMemoryReadInput,
   type MaestroMemoryWriteInput,
+  type MaestroRecallInput,
 } from "./tools.ts";
 
 // Memory is Maestro's alone: its tools are useless, and confusing, in a normal project thread.
@@ -36,6 +38,13 @@ const memoryFailure = (error: MaestroMemoryInputError | MaestroMemoryStoreError)
     code: error._tag === "MaestroMemoryInputError" ? "invalid_request" : "orchestration_error",
     message: error.message,
   });
+
+const recallFailure = (
+  error: MaestroConsolidation.MaestroConsolidationError | MaestroMemoryStoreError,
+) =>
+  error._tag === "MaestroMemoryStoreError"
+    ? memoryFailure(error)
+    : new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 
 export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
   maestro_memory_read: McpToolAccess.readsAsCallerOrExternal((input: MaestroMemoryReadInput) =>
@@ -66,6 +75,16 @@ export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
       yield* maestroThreadOnly();
       const memory = yield* MaestroMemory;
       return yield* memory.forget({ key: input.key }).pipe(Effect.mapError(memoryFailure));
+    }),
+  ),
+  maestro_recall: McpToolAccess.readsAsCallerOrExternal((input: MaestroRecallInput) =>
+    Effect.gen(function* () {
+      yield* maestroThreadOnly();
+      const consolidation = yield* MaestroConsolidation.MaestroConsolidation;
+      const text = yield* consolidation
+        .recall({ query: input.query })
+        .pipe(Effect.mapError(recallFailure));
+      return { text };
     }),
   ),
 });

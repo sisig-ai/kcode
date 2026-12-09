@@ -510,6 +510,41 @@ describe("needsYouDrafts", () => {
     expect(drafts.map((draft) => draft.detail)).toEqual(["Evidence", "Resolution only"]);
   });
 
+  it("lists one memory item per run with pending work", () => {
+    const drafts = needsYouDrafts({
+      threads: [],
+      waitingCommitments: [],
+      needsUserTurns: [],
+      memoryProposalRuns: [
+        {
+          runId: "run-planned",
+          state: "planned",
+          createdAt: "2026-03-01T11:00:00.000Z",
+          pendingProposals: 2,
+          losslessOps: 3,
+        },
+        {
+          runId: "run-applied",
+          state: "applied",
+          createdAt: "2026-03-01T10:00:00.000Z",
+          pendingProposals: 1,
+          losslessOps: 4,
+        },
+        {
+          runId: "run-empty",
+          state: "noop",
+          createdAt: "2026-03-01T09:00:00.000Z",
+          pendingProposals: 0,
+          losslessOps: 0,
+        },
+      ],
+    });
+    expect(drafts.map((draft) => [draft.id, draft.title, draft.activityId])).toEqual([
+      ["memory-proposals:run-applied", "1 memory cleanups need your OK", "run-applied"],
+      ["memory-proposals:run-planned", "5 memory cleanups need your OK", "run-planned"],
+    ]);
+  });
+
   it("lists needs_user turns and dedupes by id", () => {
     const drafts = needsYouDrafts({
       threads: [],

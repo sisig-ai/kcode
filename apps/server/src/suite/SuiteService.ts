@@ -93,6 +93,7 @@ import {
   outcomeOf,
   toCommitment,
 } from "./commitments.ts";
+import { MEMORY_PROPOSAL_ITEM_PREFIX } from "./sweep.ts";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -484,6 +485,8 @@ const decodeConsolidationSources = Schema.decodeUnknownOption(
 const decodeConsolidationSnapshot = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(SuiteMemoryEntrySchema)),
 );
+/** Encodes a value this build already holds as the JSON text a run row records. */
+const encodeJsonValue = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 interface SuiteRow {
   readonly suiteId: string;
@@ -695,6 +698,9 @@ const toNeedsYouItem = (row: NeedsYouRow): SuiteNeedsYouItem => ({
   threadId: row.threadId === null ? null : ThreadId.make(row.threadId),
   commitmentId: row.commitmentId,
   activityId: row.activityId,
+  ...(row.itemId.startsWith(MEMORY_PROPOSAL_ITEM_PREFIX) && row.activityId !== null
+    ? { proposalRunId: row.activityId }
+    : {}),
   since: row.since,
   notifiedAt: row.notifiedAt,
 });
@@ -2033,11 +2039,24 @@ const make = Effect.gen(function* () {
     const row = rows[0];
     if (row === undefined) return { removed: false };
     if (row.activityId !== null) {
-      // The turn is marked so the sweep does not raise the same item from its outcome again.
-      yield* sql`
-        UPDATE suite_background_turns SET dismissed_at = ${yield* nowIso}
-        WHERE suite_id = ${input.suiteId} AND turn_id = ${row.activityId}
-      `.pipe(Effect.mapError(storeError("needs-you")));
+      if (input.itemId.startsWith(MEMORY_PROPOSAL_ITEM_PREFIX)) {
+        const at = yield* nowIso;
+        yield* sql`
+          UPDATE memory_proposals SET state = 'dismissed', resolved_at = ${at}
+          WHERE scope_id = ${suiteScopeId(input.suiteId)}
+            AND run_id = ${row.activityId} AND state = 'pending'
+        `.pipe(Effect.mapError(storeError("needs-you")));
+        yield* sql`
+          UPDATE memory_consolidation_runs SET state = 'noop', reason = 'dismissed'
+          WHERE run_id = ${row.activityId} AND state = 'planned'
+        `.pipe(Effect.mapError(storeError("needs-you")));
+      } else {
+        // The turn is marked so the sweep does not raise the same item from its outcome again.
+        yield* sql`
+          UPDATE suite_background_turns SET dismissed_at = ${yield* nowIso}
+          WHERE suite_id = ${input.suiteId} AND turn_id = ${row.activityId}
+        `.pipe(Effect.mapError(storeError("needs-you")));
+      }
     }
     yield* publish;
     return { removed: true };
@@ -2598,7 +2617,7 @@ const make = Effect.gen(function* () {
             yield* sql`
               UPDATE memory_consolidation_runs
               SET state = 'applied',
-                  applied_json = ${JSON.stringify(input.ops.map((verified) => verified.op))},
+                  applied_json = ${encodeJsonValue(input.ops.map((verified) => verified.op))},
                   applied_at = ${input.appliedAt},
                   stamp_after = ${memoryStamp(after.map(toConsolidationEntry))},
                   chars_after = ${memoryChars(after)}
@@ -2768,54 +2787,53 @@ const make = Effect.gen(function* () {
       const changed = yield* memoryPermit.withPermits(1)(
         artifactPermit.withPermits(1)(
           Effect.gen(function* () {
-            return yield* Effect.gen(function* () {
-              yield* assertWritable(input.suiteId);
-              const row = yield* requireProposal(input.suiteId, input.proposalId);
-              if (row.state !== "pending") return false;
-              const proposal = yield* toMemoryProposal(input.suiteId, row);
-              const current = yield* readAllMemories(input.suiteId);
-              const at = yield* nowIso;
-              const changedSource = proposal.sources.some(
-                (source) =>
-                  current.find((entry) => entry.key === source.key)?.updatedAt !== source.updatedAt,
-              );
-              const newKeyTaken =
-                proposal.op.op === "merge" &&
-                current.some((entry) => entry.key === proposal.op.newKey) &&
-                !proposal.op.sourceKeys.includes(proposal.op.newKey);
-              if (changedSource || newKeyTaken) {
-                yield* sql`
+            yield* assertWritable(input.suiteId);
+            const row = yield* requireProposal(input.suiteId, input.proposalId);
+            if (row.state !== "pending") return false;
+            const proposal = yield* toMemoryProposal(input.suiteId, row);
+            const op = proposal.op;
+            const current = yield* readAllMemories(input.suiteId);
+            const at = yield* nowIso;
+            const changedSource = proposal.sources.some(
+              (source) =>
+                current.find((entry) => entry.key === source.key)?.updatedAt !== source.updatedAt,
+            );
+            const newKeyTaken =
+              op.op === "merge" &&
+              current.some((entry) => entry.key === op.newKey) &&
+              !op.sourceKeys.includes(op.newKey);
+            if (changedSource || newKeyTaken) {
+              yield* sql`
                 UPDATE memory_proposals SET state = 'stale', resolved_at = ${at}
                 WHERE proposal_id = ${input.proposalId}
               `;
-                return false;
-              }
-              const archived: Array<ArchiveEntry> = [];
-              yield* writeConsolidationOp({
-                suiteId: input.suiteId,
-                runId: proposal.runId,
-                op: proposal.op,
-                current,
-                writtenOrigin: "owner",
-                reason: `approved ${proposal.op.op}`,
-                at,
-                archived,
-              });
-              // A merge claims at least two keys, so it always makes room for its new key.
-              if (proposal.op.op === "merge") {
-                yield* rewriteReliesOn(input.suiteId, proposal.op.sourceKeys, proposal.op.newKey);
-              }
-              yield* appendArchiveEntries(input.suiteId, proposal.runId, at, archived);
-              yield* sql`
+              return false;
+            }
+            const archived: Array<ArchiveEntry> = [];
+            yield* writeConsolidationOp({
+              suiteId: input.suiteId,
+              runId: proposal.runId,
+              op: proposal.op,
+              current,
+              writtenOrigin: "owner",
+              reason: `approved ${proposal.op.op}`,
+              at,
+              archived,
+            });
+            // A merge claims at least two keys, so it always makes room for its new key.
+            if (proposal.op.op === "merge") {
+              yield* rewriteReliesOn(input.suiteId, proposal.op.sourceKeys, proposal.op.newKey);
+            }
+            yield* appendArchiveEntries(input.suiteId, proposal.runId, at, archived);
+            yield* sql`
               UPDATE memory_proposals SET state = 'approved', resolved_at = ${at}
               WHERE proposal_id = ${input.proposalId}
             `;
-              return true;
-            }).pipe(
-              sql.withTransaction,
-              Effect.mapError(storeErrorUnlessConsolidation("consolidation")),
-            );
-          }),
+            return true;
+          }).pipe(
+            sql.withTransaction,
+            Effect.mapError(storeErrorUnlessConsolidation("consolidation")),
+          ),
         ),
       );
       const row = yield* requireProposal(input.suiteId, input.proposalId);

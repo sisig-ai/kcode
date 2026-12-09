@@ -24,6 +24,7 @@ import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as MaestroConsolidation from "../consolidation/MaestroConsolidation.ts";
 import * as MaestroService from "../maestro/MaestroService.ts";
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
@@ -124,6 +125,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(MaestroThreadReports)({}),
   Layer.mock(RemoteCoordinatorOutbox)({}),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
+  Layer.mock(MaestroConsolidation.MaestroConsolidation)({}),
   Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "" }),
   Layer.mock(GlobalSkillService.GlobalSkillService)({}),
   Layer.mock(SuiteService.SuiteService)({}),

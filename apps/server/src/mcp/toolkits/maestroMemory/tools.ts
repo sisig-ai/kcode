@@ -8,12 +8,14 @@ import {
   MaestroMemoryEntry,
   MaestroMemoryKind,
 } from "../../../maestro/MaestroMemory.ts";
+import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   MaestroMemory,
+  MaestroConsolidation.MaestroConsolidation,
   ThreadManagementService.ThreadManagementService,
 ];
 
@@ -55,6 +57,18 @@ export const MaestroMemoryForgetInput = Schema.Struct({
   }),
 });
 export type MaestroMemoryForgetInput = typeof MaestroMemoryForgetInput.Type;
+
+export const MaestroRecallInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description: "What to look for, as a few words. Example: 'release date'.",
+  }),
+});
+export type MaestroRecallInput = typeof MaestroRecallInput.Type;
+
+export const MaestroRecallResult = Schema.Struct({
+  text: Schema.String,
+});
+export type MaestroRecallResult = typeof MaestroRecallResult.Type;
 
 // Not capped at the entry limit: a memory an older build left over it must still read.
 const total = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -128,8 +142,25 @@ const MaestroMemoryForgetTool = Tool.make("maestro_memory_forget", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
 
+const MaestroRecallTool = Tool.make("maestro_recall", {
+  description:
+    "Search Maestro's memory, past daily checkpoints and archived memory entries at once. Use it before asking the user to repeat something. Returns short matching snippets, not whole entries. Example: {query:'release date'}.",
+  parameters: MaestroRecallInput,
+  success: MaestroRecallResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Recall what Maestro remembers")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOrExternal);
+
 export const MaestroMemoryToolkit = Toolkit.make(
   MaestroMemoryReadTool,
   MaestroMemoryWriteTool,
   MaestroMemoryForgetTool,
+  MaestroRecallTool,
 );

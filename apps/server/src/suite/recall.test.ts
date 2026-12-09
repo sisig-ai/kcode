@@ -112,3 +112,50 @@ it("counts the query's words of two or more letters and says so when nothing mat
   expect(result.results).toEqual([]);
   expect(result.note).toContain("Nothing in this Suite's memory");
 });
+
+it("searches archived entries and checkpoints below live memory", () => {
+  const result = recall({
+    query: "friday",
+    memories: [memory("status", "The last deploy was on a Friday.", "2026-01-05T00:00:00Z")],
+    commitments: [],
+    artifacts: [],
+    archived: [
+      {
+        key: "old-deploy",
+        text: "Deploy only on a Friday.",
+        kind: "project",
+        reason: "archive: stale",
+        archivedAt: "2025-12-01T04:00:00.000Z",
+      },
+    ],
+    checkpoints: [
+      {
+        localDate: "2025-11-30",
+        direction: "Ship on Friday.",
+        dayOutcomes: ["Friday deploy landed."],
+        ledger: [{ quote: "Friday deploy is fine.", gloss: "An older decision." }],
+      },
+    ],
+  });
+
+  expect(result.results.map((hit) => hit.source)).toEqual([
+    "memory",
+    "archive",
+    "checkpoint",
+    "checkpoint",
+    "checkpoint",
+  ]);
+  expect(result.results[1]).toMatchObject({
+    source: "archive",
+    ref: "old-deploy",
+    date: "2025-12-01",
+    snippet: "[archived project] old-deploy: Deploy only on a Friday.",
+  });
+  expect(result.results[0]).toMatchObject({ source: "memory", ref: "status" });
+  expect(result.results.some((hit) => hit.snippet.includes('"Friday deploy is fine."'))).toBe(true);
+  expect(
+    result.results
+      .filter((hit) => hit.source === "checkpoint")
+      .every((hit) => hit.ref === "2025-11-30"),
+  ).toBe(true);
+});

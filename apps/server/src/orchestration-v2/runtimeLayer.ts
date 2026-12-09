@@ -23,11 +23,13 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as MaestroConsolidation from "../consolidation/MaestroConsolidation.ts";
 import * as MaestroService from "../maestro/MaestroService.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as SuiteSweep from "../suite/SuiteSweep.ts";
 import * as DailyRollover from "../rollover/DailyRollover.ts";
 import * as RolloverStore from "../rollover/RolloverStore.ts";
+import * as MemoryConsolidation from "../consolidation/MemoryConsolidation.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -499,6 +501,23 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
   ),
 );
 
+// One instance for the WebSocket handlers and the rollover pass, which applies and lists runs.
+const layerMaestroConsolidationProvided = MaestroConsolidation.layer.pipe(
+  Layer.provide(MaestroMemory.layer),
+);
+const layerMemoryConsolidationProvided = MemoryConsolidation.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      layerSuiteProvided,
+      TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+      MaestroMemory.layer,
+      layerMaestroConsolidationProvided,
+    ),
+  ),
+);
+
 export const layer = Layer.mergeAll(
   layerCommandOutputHubProvided,
   layerOrchestratorProvided,
@@ -526,6 +545,8 @@ export const layerProduction = Layer.mergeAll(
   layerSuiteProvided,
   // One instance for the MCP tools and the WebSocket handlers: writes share its semaphore.
   MaestroMemory.layer,
+  // Settles a consolidation a crash left applying, then serves apply, undo, approve and recall.
+  layerMaestroConsolidationProvided,
   layerScheduledTaskProvided,
   // One instance for the WebSocket handlers, the MCP tools and the peer sync: one change signal.
   GlobalSkillService.layer,
@@ -564,9 +585,11 @@ export const layerProduction = Layer.mergeAll(
         layerSuiteProvided,
         RolloverStore.layer,
         TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+        layerMemoryConsolidationProvided,
       ),
     ),
   ),
+  layerMemoryConsolidationProvided,
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

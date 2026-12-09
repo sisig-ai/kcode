@@ -63,6 +63,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
+import * as MaestroConsolidation from "../consolidation/MaestroConsolidation.ts";
+import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import * as MaestroService from "../maestro/MaestroService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -1795,6 +1797,8 @@ it.effect(
               NodeServices.layer,
               NodeCrypto.layer,
               Layer.mock(MaestroMemory.MaestroMemory)({}),
+              Layer.mock(MaestroConsolidation.MaestroConsolidation)({}),
+              NodeSqliteClient.layer({ filename: ":memory:" }),
               Layer.mock(SuiteMirror.SuiteMirror)({
                 suiteOfThread: () => Effect.succeedNone,
               }),

@@ -1,7 +1,11 @@
 /**
- * Pure search across what a Suite remembers: its memories, its commitments, and its artifacts.
- * Plain word matching with no index, so an owner decision still outranks a newer status line.
+ * Pure search across what a Suite remembers: its memories, its commitments, its artifacts, its
+ * archived entries, and its daily checkpoints. Plain word matching with no index, so an owner
+ * decision still outranks a newer status line.
  */
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
 import { isOwnerEntry } from "../mcp/toolkits/memoryBrief.ts";
 
 /** One memory entry as search sees it. */
@@ -11,6 +15,23 @@ export interface RecallMemory {
   readonly kind: string;
   readonly origin?: string | undefined;
   readonly updatedAt: string;
+}
+
+/** One archived memory entry as search sees it. */
+export interface RecallArchive {
+  readonly key: string;
+  readonly text: string;
+  readonly kind: string;
+  readonly reason: string;
+  readonly archivedAt: string;
+}
+
+/** One daily checkpoint as search sees it, reduced to the fields recall reads. */
+export interface RecallCheckpoint {
+  readonly localDate: string;
+  readonly direction: string;
+  readonly dayOutcomes: ReadonlyArray<string>;
+  readonly ledger: ReadonlyArray<{ readonly quote: string; readonly gloss: string }>;
 }
 
 /** One commitment as search sees it. */
@@ -36,13 +57,15 @@ export interface RecallInput {
   readonly memories: ReadonlyArray<RecallMemory>;
   readonly commitments: ReadonlyArray<RecallCommitment>;
   readonly artifacts: ReadonlyArray<RecallArtifact>;
+  readonly archived?: ReadonlyArray<RecallArchive> | undefined;
+  readonly checkpoints?: ReadonlyArray<RecallCheckpoint> | undefined;
   /** How many characters of snippets to return in total. */
   readonly budget?: number | undefined;
 }
 
 /** A match, `date` being the day of its `updatedAt` (YYYY-MM-DD). */
 export interface RecallHit {
-  readonly source: "memory" | "commitment" | "artifact";
+  readonly source: "memory" | "commitment" | "artifact" | "archive" | "checkpoint";
   readonly ref: string;
   readonly date: string;
   readonly snippet: string;
@@ -56,17 +79,61 @@ export interface RecallResult {
 
 const RECALL_DEFAULT_BUDGET = 4000;
 const ARTIFACT_WINDOW = 240;
+const CHECKPOINT_QUOTE_MAX = 300;
 
 /** Query words of two or more characters, deduplicated. */
-const wordsOf = (query: string): ReadonlyArray<string> => [
+export const wordsOf = (query: string): ReadonlyArray<string> => [
   ...new Set((query.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length >= 2)),
 ];
 
 const dayOf = (updatedAt: string) => updatedAt.slice(0, 10);
 
+/** What a checkpoint row holds that recall cares about; anything else is ignored. */
+const CheckpointForRecall = Schema.Struct({
+  direction: Schema.optional(Schema.String),
+  dayOutcomes: Schema.optional(
+    Schema.Array(Schema.Struct({ text: Schema.optional(Schema.String) })),
+  ),
+  ledger: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        quote: Schema.optional(Schema.String),
+        gloss: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+});
+const decodeCheckpointForRecall = Schema.decodeUnknownOption(CheckpointForRecall);
+
+/** A stored `checkpoint_json`, or null when it is not JSON this build can read. */
+export const checkpointForRecall = (
+  localDate: string,
+  json: string | null,
+): RecallCheckpoint | null => {
+  if (json === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  const decoded = decodeCheckpointForRecall(parsed);
+  if (Option.isNone(decoded)) return null;
+  return {
+    localDate,
+    direction: decoded.value.direction ?? "",
+    dayOutcomes: (decoded.value.dayOutcomes ?? []).flatMap((outcome) =>
+      outcome.text === undefined ? [] : [outcome.text],
+    ),
+    ledger: (decoded.value.ledger ?? []).flatMap((item) =>
+      item.quote === undefined ? [] : [{ quote: item.quote, gloss: item.gloss ?? "" }],
+    ),
+  };
+};
+
 type Candidate = {
   readonly hit: RecallHit;
-  /** 0 for a decision the user stands behind, 1 for everything else. */
+  /** 0 for a decision the user stands behind, 1 for live memory, 2 for the journal, 3 after. */
   readonly ownerRank: number;
   readonly score: number;
 };
@@ -93,6 +160,9 @@ const commitmentSnippet = (commitment: RecallCommitment): string => {
     closing === null || closing.length === 0 ? "" : `; ${closing}`
   }`;
 };
+
+const quoteOf = (quote: string): string =>
+  quote.length <= CHECKPOINT_QUOTE_MAX ? quote : `${quote.slice(0, CHECKPOINT_QUOTE_MAX - 1)}…`;
 
 const candidatesOf = (
   input: RecallInput,
@@ -155,6 +225,50 @@ const candidatesOf = (
       score: matched,
     });
   }
+  for (const entry of input.archived ?? []) {
+    const text = `${entry.key} ${entry.text}`;
+    const matched = score(text);
+    if (matched === 0) continue;
+    candidates.push({
+      hit: {
+        source: "archive",
+        ref: entry.key,
+        date: dayOf(entry.archivedAt),
+        snippet: `[archived ${entry.kind}] ${entry.key}: ${entry.text}`,
+      },
+      ownerRank: 2,
+      score: matched,
+    });
+  }
+  for (const checkpoint of input.checkpoints ?? []) {
+    const push = (text: string, snippet: string) => {
+      const matched = score(text);
+      if (matched === 0) return;
+      candidates.push({
+        hit: {
+          source: "checkpoint",
+          ref: checkpoint.localDate,
+          date: checkpoint.localDate,
+          snippet,
+        },
+        ownerRank: 2,
+        score: matched,
+      });
+    };
+    push(
+      checkpoint.direction,
+      `[checkpoint ${checkpoint.localDate}] Direction: ${checkpoint.direction}`,
+    );
+    for (const outcome of checkpoint.dayOutcomes) {
+      push(outcome, `[checkpoint ${checkpoint.localDate}] Outcome: ${outcome}`);
+    }
+    for (const item of checkpoint.ledger) {
+      push(
+        `${item.quote} ${item.gloss}`,
+        `[checkpoint ${checkpoint.localDate}] "${quoteOf(item.quote)}" - ${item.gloss}`,
+      );
+    }
+  }
   return candidates.sort(
     (left, right) =>
       left.ownerRank - right.ownerRank ||
@@ -164,8 +278,8 @@ const candidatesOf = (
 };
 
 /**
- * Searches the Suite's memories, commitments and artifacts for `query`, returning whole snippets
- * until `budget` characters are used, newest and most relevant first.
+ * Searches the Suite's memories, commitments, artifacts, archive and checkpoints for `query`,
+ * returning whole snippets until `budget` characters are used, newest and most relevant first.
  */
 export const recall = (input: RecallInput): RecallResult => {
   const words = wordsOf(input.query);
@@ -177,7 +291,7 @@ export const recall = (input: RecallInput): RecallResult => {
   if (candidates.length === 0) {
     return {
       results: [],
-      note: `Nothing in this Suite's memory, commitments or artifacts matched "${input.query.trim()}".`,
+      note: `Nothing in this Suite's memory, commitments, artifacts or journal matched "${input.query.trim()}".`,
     };
   }
   const results: Array<RecallHit> = [];
