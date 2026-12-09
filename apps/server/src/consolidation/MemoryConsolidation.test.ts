@@ -999,6 +999,13 @@ it.effect("a model failure records the pre-pass operations and the reason", () =
       assert.deepEqual(applied.applied, ["b"]);
       const detail = yield* consolidation.getRun(summary!.runId);
       assert.deepEqual(detail?.planNotes, []);
+      assert.lengthOf(detail?.lossless ?? [], 1);
+      assert.deepEqual(detail?.lossless?.[0]?.op, {
+        op: "forget",
+        key: "b",
+        reason: "duplicate_of:a",
+      });
+      assert.equal(detail?.lossless?.[0]?.sources[0]?.text, "The same fact.");
     }),
   );
 });
@@ -1079,6 +1086,7 @@ it.effect("a maestro scope lists its runs instead of failing", () => {
       const detail = yield* consolidation.getRun("run-maestro");
       assert.equal(detail?.scopeId, "maestro");
       assert.deepEqual(detail?.planNotes, ["keep"]);
+      assert.deepEqual(detail?.lossless, []);
       const journal = yield* consolidation.listJournal({ kind: "maestro" }, 10);
       assert.deepEqual(journal, []);
     }),

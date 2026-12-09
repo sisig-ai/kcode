@@ -118,11 +118,20 @@ export const MemoryConsolidationDroppedOp = Schema.Struct({
 });
 export type MemoryConsolidationDroppedOp = typeof MemoryConsolidationDroppedOp.Type;
 
+/** A planned lossless operation with the entry text it was verified against. */
+export const MemoryConsolidationLosslessOp = Schema.Struct({
+  op: ConsolidationOp,
+  sources: Schema.Array(MemoryConsolidationSource),
+});
+export type MemoryConsolidationLosslessOp = typeof MemoryConsolidationLosslessOp.Type;
+
 export const MemoryConsolidationRunDetail = Schema.Struct({
   ...MemoryConsolidationRunSummary.fields,
   applied: Schema.Array(ConsolidationOp),
   dropped: Schema.Array(MemoryConsolidationDroppedOp),
   planNotes: Schema.Array(Schema.String),
+  /** The planned lossless set from plan_json; older servers send none. */
+  lossless: Schema.optionalKey(Schema.Array(MemoryConsolidationLosslessOp)),
 });
 export type MemoryConsolidationRunDetail = typeof MemoryConsolidationRunDetail.Type;
 

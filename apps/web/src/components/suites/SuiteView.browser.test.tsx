@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
   undoSuiteMemory: vi.fn(),
   updateSuiteCommitment: vi.fn(),
   dismissSuiteNeedsYou: vi.fn(),
+  listMemoryConsolidationRuns: vi.fn(),
   interruptTurn: vi.fn(),
   canOperate: true,
   runs: [] as ReadonlyArray<unknown>,
@@ -70,6 +71,14 @@ vi.mock(import("../../state/suites"), async () => {
       undoSuiteMemory: command(),
       updateSuiteCommitment: command(),
       dismissSuiteNeedsYou: command(),
+      listMemoryConsolidationRuns: command(),
+      getMemoryConsolidationRun: command(),
+      listMemoryConsolidationProposals: command(),
+      applyMemoryConsolidationLosslessSet: command(),
+      approveMemoryConsolidationProposal: command(),
+      dismissMemoryConsolidationProposal: command(),
+      approveAllMemoryConsolidationProposals: command(),
+      undoMemoryConsolidationRun: command(),
     } as never,
   };
 });
@@ -88,6 +97,14 @@ vi.mock(import("../../state/use-atom-command"), async () => {
     [suiteCommands.undoSuiteMemory, state.undoSuiteMemory],
     [suiteCommands.updateSuiteCommitment, state.updateSuiteCommitment],
     [suiteCommands.dismissSuiteNeedsYou, state.dismissSuiteNeedsYou],
+    [suiteCommands.listMemoryConsolidationRuns, state.listMemoryConsolidationRuns],
+    [suiteCommands.getMemoryConsolidationRun, vi.fn()],
+    [suiteCommands.listMemoryConsolidationProposals, vi.fn()],
+    [suiteCommands.applyMemoryConsolidationLosslessSet, vi.fn()],
+    [suiteCommands.approveMemoryConsolidationProposal, vi.fn()],
+    [suiteCommands.dismissMemoryConsolidationProposal, vi.fn()],
+    [suiteCommands.approveAllMemoryConsolidationProposals, vi.fn()],
+    [suiteCommands.undoMemoryConsolidationRun, vi.fn()],
   ]);
   return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
 });
@@ -374,6 +391,7 @@ function reset(
     }),
   );
   state.dismissSuiteNeedsYou.mockResolvedValue(AsyncResult.success({ removed: true }));
+  state.listMemoryConsolidationRuns.mockResolvedValue(AsyncResult.success({ runs: [] }));
 }
 
 async function mountSuite(

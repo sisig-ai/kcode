@@ -2,11 +2,17 @@ import { scopeThreadRef } from "@kcode/client-runtime/environment";
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
-import type { EnvironmentId, SuiteMemoryEntry, SuiteMemoryOrigin } from "@kcode/contracts";
+import type {
+  EnvironmentId,
+  MemoryConsolidationRunSummary,
+  SuiteId,
+  SuiteMemoryEntry,
+  SuiteMemoryOrigin,
+} from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PencilIcon, Trash2Icon, Undo2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { useQuietThreadShell } from "../../state/entities";
@@ -16,6 +22,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
+import { MEMORY_RUN_STATE_LABELS, MemoryCleanupReviewDialog } from "./MemoryCleanupReviewDialog";
 import { SuiteListFilter, SuiteListMore } from "./SuiteListMore";
 import { SuitePanelHeader } from "./SuitePanelHeader";
 import { useSuiteMemoryPages } from "./useSuiteMemoryEntries";
@@ -126,6 +133,7 @@ export function SuiteMemoriesPanel({
             <T>No memories yet. The Suite agent saves decisions and facts here.</T>
           )}
         </p>
+        <CleanupRunsSection environmentId={environmentId} suiteId={suiteId} />
       </div>
     );
   }
@@ -155,7 +163,90 @@ export function SuiteMemoriesPanel({
           loading={memories.loadingMore}
           onLoadMore={memories.loadMore}
         />
+        <CleanupRunsSection environmentId={environmentId} suiteId={suiteId} />
       </div>
+    </div>
+  );
+}
+
+type CleanupRunsState =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | { readonly status: "ready"; readonly runs: ReadonlyArray<MemoryConsolidationRunSummary> };
+
+function CleanupRunsSection({
+  environmentId,
+  suiteId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly suiteId: SuiteId;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const listRuns = useAtomCommand(suiteCommands.listMemoryConsolidationRuns, {
+    reportFailure: false,
+  });
+  const [state, setState] = useState<CleanupRunsState>({ status: "loading" });
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the Suite's cleanup runs from the server when the scope changes or a run changes
+  useEffect(() => {
+    let cancelled = false;
+    void listRuns({
+      environmentId,
+      input: { scope: { kind: "suite", suiteId } },
+    }).then((result) => {
+      if (cancelled) return;
+      setState(
+        result._tag === "Success"
+          ? { status: "ready", runs: result.value.runs }
+          : { status: "error" },
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a reload after a run changes re-reads the cleanup runs
+  }, [environmentId, listRuns, reloadNonce, suiteId]);
+
+  if (state.status !== "ready" || state.runs.length === 0) return null;
+  const runs = state.runs.slice(0, 10);
+
+  return (
+    <div className="flex flex-col">
+      <p className="px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
+        <T>Cleanup runs</T>
+      </p>
+      <ul className="flex flex-col divide-y divide-border/50">
+        {runs.map((run) => (
+          <li key={run.runId}>
+            <button
+              type="button"
+              onClick={() => setSelectedRunId(run.runId)}
+              className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="font-medium text-foreground text-xs">{run.localDate}</span>
+                <Badge size="sm" variant="outline">
+                  {m(MEMORY_RUN_STATE_LABELS[run.state])}
+                </Badge>
+              </span>
+              <span className="text-muted-foreground text-xs">
+                {gt`${{ applied: run.appliedCount }} applied · ${{ proposals: run.proposalCount }} proposals · ${{ dropped: run.droppedCount }} dropped`}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {selectedRunId === null ? null : (
+        <MemoryCleanupReviewDialog
+          environmentId={environmentId}
+          runId={selectedRunId}
+          onClose={() => setSelectedRunId(null)}
+          onChanged={() => setReloadNonce((nonce) => nonce + 1)}
+        />
+      )}
     </div>
   );
 }

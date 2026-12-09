@@ -1057,18 +1057,22 @@ const make = Effect.gen(function* () {
           : Option.getOrElse(decodeApplied(row.appliedJson), () => []);
     const dropped =
       row.droppedJson === null ? [] : Option.getOrElse(decodeDropped(row.droppedJson), () => []);
-    const planNotes =
-      row.planJson === null
-        ? []
-        : Option.match(decodePlan(row.planJson), {
-            onNone: () => [],
-            onSome: (plan) => [...plan.notes],
-          });
+    const plan = row.planJson === null ? Option.none() : decodePlan(row.planJson);
+    const planNotes = Option.match(plan, {
+      onNone: () => [],
+      onSome: (value) => [...value.notes],
+    });
+    const lossless = Option.match(plan, {
+      onNone: () => [],
+      onSome: (value) =>
+        value.lossless.map((entry) => ({ op: entry.op, sources: [...entry.sources] })),
+    });
     return {
       ...summary,
       applied: [...applied],
       dropped: [...dropped],
       planNotes,
+      lossless,
     } satisfies MemoryConsolidationRunDetail;
   });
 

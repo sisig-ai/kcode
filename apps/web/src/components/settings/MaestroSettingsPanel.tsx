@@ -3,6 +3,8 @@ import {
   MAESTRO_INSTRUCTIONS_MAX_LENGTH,
   type MaestroMemoryEntry,
   type MaestroMemoryKind,
+  type MemoryArchiveEntry,
+  type MemoryConsolidationRunSummary,
   type ModelSelection,
 } from "@kcode/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@kcode/contracts/settings";
@@ -23,11 +25,26 @@ import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useClientSettings } from "../../hooks/useSettings";
+import { suiteCommands } from "../../state/suites";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import {
+  MEMORY_RUN_STATE_LABELS,
+  MemoryCleanupReviewDialog,
+} from "../suites/MemoryCleanupReviewDialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
@@ -71,6 +88,16 @@ type MemoriesState =
   | { readonly status: "loading" }
   | { readonly status: "error" }
   | { readonly status: "ready"; readonly entries: ReadonlyArray<MaestroMemoryEntry> };
+
+type CleanupRunsState =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | { readonly status: "ready"; readonly runs: ReadonlyArray<MemoryConsolidationRunSummary> };
+
+type JournalState =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | { readonly status: "ready"; readonly entries: ReadonlyArray<MemoryArchiveEntry> };
 
 export function MaestroSettingsPanel() {
   const gt = useGT();
@@ -258,6 +285,109 @@ export function MaestroSettingsPanel() {
       description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
     });
   };
+
+  const listCleanupRuns = useAtomCommand(suiteCommands.listMemoryConsolidationRuns, {
+    reportFailure: false,
+  });
+  const listJournal = useAtomCommand(suiteCommands.listMemoryConsolidationJournal, {
+    reportFailure: false,
+  });
+  const runCleanupNow = useAtomCommand(suiteCommands.runMemoryConsolidationNow, {
+    reportFailure: false,
+  });
+  const eraseJournalEntry = useAtomCommand(suiteCommands.eraseMemoryConsolidationJournalEntry, {
+    reportFailure: false,
+  });
+  const [cleanupRuns, setCleanupRuns] = useState<CleanupRunsState>({ status: "loading" });
+  const [journal, setJournal] = useState<JournalState>({ status: "loading" });
+  const [cleanupReloadNonce, setCleanupReloadNonce] = useState(0);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [eraseTarget, setEraseTarget] = useState<MemoryArchiveEntry | null>(null);
+  const [erasing, setErasing] = useState(false);
+  const [runningNow, setRunningNow] = useState(false);
+
+  const reloadCleanup = () => setCleanupReloadNonce((nonce) => nonce + 1);
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads Maestro cleanup runs and journal entries when the selected environment changes
+  useEffect(() => {
+    if (memoriesEnvironmentId === null) return;
+    let cancelled = false;
+    const environmentId = memoriesEnvironmentId;
+    void Promise.all([
+      listCleanupRuns({ environmentId, input: { scope: { kind: "maestro" } } }),
+      listJournal({ environmentId, input: { scope: { kind: "maestro" }, limit: 50 } }),
+    ]).then(([runsResult, journalResult]) => {
+      if (cancelled) return;
+      setCleanupRuns(
+        runsResult._tag === "Success"
+          ? { status: "ready", runs: runsResult.value.runs }
+          : { status: "error" },
+      );
+      setJournal(
+        journalResult._tag === "Success"
+          ? { status: "ready", entries: journalResult.value.entries }
+          : { status: "error" },
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a reload after a run or erase re-reads the runs and journal
+  }, [cleanupReloadNonce, listCleanupRuns, listJournal, memoriesEnvironmentId]);
+
+  const runCleanup = async () => {
+    if (memoriesEnvironmentId === null) return;
+    setRunningNow(true);
+    const result = await runCleanupNow({
+      environmentId: memoriesEnvironmentId,
+      input: { scope: { kind: "maestro" } },
+    });
+    setRunningNow(false);
+    if (result._tag === "Success") {
+      if (result.value.run !== null) reloadCleanup();
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: gt`Couldn't run cleanup now.`,
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+    });
+  };
+
+  const eraseEntry = async () => {
+    if (eraseTarget === null || memoriesEnvironmentId === null) return;
+    const archiveId = eraseTarget.archiveId;
+    setErasing(true);
+    const result = await eraseJournalEntry({
+      environmentId: memoriesEnvironmentId,
+      input: { archiveId },
+    });
+    setErasing(false);
+    if (result._tag === "Success") {
+      setEraseTarget(null);
+      setJournal((current) =>
+        current.status === "ready"
+          ? {
+              status: "ready",
+              entries: current.entries.filter((entry) => entry.archiveId !== archiveId),
+            }
+          : current,
+      );
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title: gt`Couldn't erase that entry.`,
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+    });
+  };
+
+  const suggestionRuns =
+    cleanupRuns.status === "ready"
+      ? cleanupRuns.runs.filter((run) => run.proposalCount > 0).slice(0, 10)
+      : [];
 
   const modelRow = (
     <SettingsRow
@@ -522,6 +652,52 @@ export function MaestroSettingsPanel() {
             />
           </>
         ) : null}
+        <SettingsRow
+          serverScoped
+          settingKeys={["dailyRollover"]}
+          mixed={mixedDailyRollover}
+          id="maestro-memory-cleanup"
+          title={gt`Memory cleanup`}
+          control={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {dailyRollover.consolidation === "auto" ? (
+                <span className="text-sm text-muted-foreground">{gt`Automatic`}</span>
+              ) : (
+                <Select
+                  disabled={!canWriteSettings}
+                  value={dailyRollover.consolidation}
+                  onValueChange={(value) => {
+                    if (value === "off" || value === "shadow") {
+                      patchRollover({ consolidation: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger size="sm" className="w-44" aria-label={gt`Memory cleanup`}>
+                    <SelectValue>
+                      {dailyRollover.consolidation === "off" ? gt`Off` : gt`Suggest only`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem hideIndicator value="off">
+                      {gt`Off`}
+                    </SelectItem>
+                    <SelectItem hideIndicator value="shadow">
+                      {gt`Suggest only`}
+                    </SelectItem>
+                  </SelectPopup>
+                </Select>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={memoriesEnvironmentId === null || !canForgetMemory || runningNow}
+                onClick={() => void runCleanup()}
+              >
+                {gt`Run cleanup now`}
+              </Button>
+            </div>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="maestro-chat-settings" title={gt`Chat`}>
@@ -643,6 +819,125 @@ export function MaestroSettingsPanel() {
           ))
         )}
       </SettingsSection>
+
+      <SettingsSection id="maestro-memory-suggestions" title={gt`Suggestions`}>
+        {memoriesEnvironmentId === null ? (
+          <SettingsRow
+            title={gt`One environment at a time`}
+            description={gt`Select one environment to see its memories.`}
+          />
+        ) : cleanupRuns.status === "loading" ? (
+          <SettingsRow title={gt`Loading`} />
+        ) : cleanupRuns.status === "error" ? (
+          <SettingsRow title={gt`Could not load`} description={gt`I couldn't load cleanup runs.`} />
+        ) : suggestionRuns.length === 0 ? (
+          <SettingsRow
+            title={gt`No suggestions yet`}
+            description={gt`Cleanup proposals that need your OK will show here.`}
+          />
+        ) : (
+          suggestionRuns.map((run) => (
+            <SettingsRow
+              key={run.runId}
+              id={`maestro-cleanup-suggestion-${run.runId}`}
+              title={run.localDate}
+              description={gt`${{ applied: run.appliedCount }} applied · ${{ proposals: run.proposalCount }} proposals · ${{ dropped: run.droppedCount }} dropped`}
+              status={m(MEMORY_RUN_STATE_LABELS[run.state])}
+              control={
+                <Button size="xs" variant="outline" onClick={() => setSelectedRunId(run.runId)}>
+                  {gt`Review`}
+                </Button>
+              }
+            />
+          ))
+        )}
+      </SettingsSection>
+
+      <SettingsSection id="maestro-memory-journal" title={gt`Journal`}>
+        {memoriesEnvironmentId === null ? (
+          <SettingsRow
+            title={gt`One environment at a time`}
+            description={gt`Select one environment to see its memories.`}
+          />
+        ) : journal.status === "loading" ? (
+          <SettingsRow title={gt`Loading`} />
+        ) : journal.status === "error" ? (
+          <SettingsRow title={gt`Could not load`} description={gt`I couldn't load the journal.`} />
+        ) : journal.entries.length === 0 ? (
+          <SettingsRow
+            title={gt`No journal entries yet`}
+            description={gt`Archived entries from cleanup runs will show here.`}
+          />
+        ) : (
+          journal.entries.map((entry) => (
+            <SettingsRow
+              key={entry.archiveId}
+              id={`maestro-journal-${entry.archiveId}`}
+              title={
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="truncate">{entry.key}</span>
+                  <Badge size="sm" variant="outline">
+                    {m(MEMORY_KIND_LABELS[entry.kind])}
+                  </Badge>
+                </span>
+              }
+              description={
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="block whitespace-pre-wrap break-words">{entry.text}</span>
+                  <span className="text-muted-foreground text-xs">{entry.reason}</span>
+                </span>
+              }
+              status={formatRelativeTimeLabel(entry.archivedAt, undefined, m)}
+              control={
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={!canForgetMemory}
+                  onClick={() => setEraseTarget(entry)}
+                >
+                  {gt`Erase`}
+                </Button>
+              }
+            />
+          ))
+        )}
+      </SettingsSection>
+
+      {selectedRunId === null || memoriesEnvironmentId === null ? null : (
+        <MemoryCleanupReviewDialog
+          environmentId={memoriesEnvironmentId}
+          runId={selectedRunId}
+          onClose={() => setSelectedRunId(null)}
+          onChanged={reloadCleanup}
+        />
+      )}
+
+      <AlertDialog
+        open={eraseTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !erasing) setEraseTarget(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Erase this entry?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {gt`This removes the archived text for good.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              disabled={erasing}
+              render={<Button variant="outline" disabled={erasing} />}
+            >
+              {gt`Cancel`}
+            </AlertDialogClose>
+            <Button variant="destructive" disabled={erasing} onClick={() => void eraseEntry()}>
+              {gt`Erase`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </SettingsPageContainer>
   );
 }

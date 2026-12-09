@@ -30,6 +30,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { MemoryCleanupReviewDialog } from "./MemoryCleanupReviewDialog";
 import { SuitePanelHeader } from "./SuitePanelHeader";
 import { BACKGROUND_OUTCOME_LABELS } from "./suiteBackgroundOutcome";
 
@@ -67,6 +68,7 @@ export function SuiteNeedsYouPanel({
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
 }) {
+  const [reviewRunId, setReviewRunId] = useState<string | null>(null);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SuitePanelHeader title={<T>Needs you</T>} />
@@ -83,6 +85,7 @@ export function SuiteNeedsYouPanel({
                 environmentId={environmentId}
                 suiteId={suite.id}
                 item={item}
+                onReview={setReviewRunId}
               />
             ))}
           </ul>
@@ -102,6 +105,13 @@ export function SuiteNeedsYouPanel({
           </ul>
         )}
       </div>
+      {reviewRunId === null ? null : (
+        <MemoryCleanupReviewDialog
+          environmentId={environmentId}
+          runId={reviewRunId}
+          onClose={() => setReviewRunId(null)}
+        />
+      )}
     </div>
   );
 }
@@ -110,10 +120,12 @@ function NeedsYouRow({
   environmentId,
   suiteId,
   item,
+  onReview,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suiteId: ScopedSuite["id"];
   readonly item: SuiteNeedsYouItem;
+  readonly onReview: (runId: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -121,6 +133,7 @@ function NeedsYouRow({
   const dismiss = useAtomCommand(suiteCommands.dismissSuiteNeedsYou, { reportFailure: false });
   const canDismiss = useAtomValue(suiteCommands.dismissSuiteNeedsYou.permissionAtom(environmentId));
   const [dismissing, setDismissing] = useState(false);
+  const proposalRunId = item.proposalRunId;
   const Icon = NEEDS_YOU_KIND_ICONS[item.kind];
   const since = formatRelativeTimeLabel(item.since, undefined, m);
   const threadRef =
@@ -180,6 +193,11 @@ function NeedsYouRow({
         {threadRef === null ? null : (
           <Button size="micro" variant="link" onClick={openThread}>
             <T>Open thread</T>
+          </Button>
+        )}
+        {proposalRunId === undefined ? null : (
+          <Button size="micro" variant="outline" onClick={() => onReview(proposalRunId)}>
+            <T>Review</T>
           </Button>
         )}
         {item.kind !== "needs_user" ? null : (

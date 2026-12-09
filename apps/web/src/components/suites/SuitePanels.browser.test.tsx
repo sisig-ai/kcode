@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   undoSuiteMemory: vi.fn(),
   updateSuiteCommitment: vi.fn(),
   removeSuiteThread: vi.fn(),
+  listMemoryConsolidationRuns: vi.fn(),
 }));
 
 vi.mock(import("../../state/suites"), async () => {
@@ -43,6 +44,14 @@ vi.mock(import("../../state/suites"), async () => {
       undoSuiteMemory: command(),
       updateSuiteCommitment: command(),
       removeSuiteThread: command(),
+      listMemoryConsolidationRuns: command(),
+      getMemoryConsolidationRun: command(),
+      listMemoryConsolidationProposals: command(),
+      applyMemoryConsolidationLosslessSet: command(),
+      approveMemoryConsolidationProposal: command(),
+      dismissMemoryConsolidationProposal: command(),
+      approveAllMemoryConsolidationProposals: command(),
+      undoMemoryConsolidationRun: command(),
     } as never,
   };
 });
@@ -56,6 +65,14 @@ vi.mock(import("../../state/use-atom-command"), async () => {
     [suiteCommands.undoSuiteMemory, state.undoSuiteMemory],
     [suiteCommands.updateSuiteCommitment, state.updateSuiteCommitment],
     [suiteCommands.removeSuiteThread, state.removeSuiteThread],
+    [suiteCommands.listMemoryConsolidationRuns, state.listMemoryConsolidationRuns],
+    [suiteCommands.getMemoryConsolidationRun, vi.fn()],
+    [suiteCommands.listMemoryConsolidationProposals, vi.fn()],
+    [suiteCommands.applyMemoryConsolidationLosslessSet, vi.fn()],
+    [suiteCommands.approveMemoryConsolidationProposal, vi.fn()],
+    [suiteCommands.dismissMemoryConsolidationProposal, vi.fn()],
+    [suiteCommands.approveAllMemoryConsolidationProposals, vi.fn()],
+    [suiteCommands.undoMemoryConsolidationRun, vi.fn()],
   ]);
   return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
 });
@@ -175,6 +192,7 @@ function reset() {
   state.undoSuiteMemory.mockResolvedValue(AsyncResult.success({ entry: MEMORIES[0] }));
   state.updateSuiteCommitment.mockResolvedValue(AsyncResult.success(commitment(0)));
   state.removeSuiteThread.mockResolvedValue(AsyncResult.success(makeSuite()));
+  state.listMemoryConsolidationRuns.mockResolvedValue(AsyncResult.success({ runs: [] }));
 }
 
 async function mount(ui: ReactNode) {
