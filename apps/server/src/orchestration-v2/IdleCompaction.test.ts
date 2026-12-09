@@ -11,6 +11,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  SUITES_PROJECT_ID,
   ThreadId,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -200,8 +201,9 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
     { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
+    { mode: "beforeCacheExpires", coordinator: true, rollover: true, reads: 0 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured",
+    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$coordinator/$rollover",
     (scenario) => {
       const test = {
         override: "default",
@@ -220,6 +222,7 @@ describe("IdleCompactionService", () => {
           ...base,
           thread: {
             ...base.thread,
+            projectId: "coordinator" in test ? SUITES_PROJECT_ID : base.thread.projectId,
             providerInstanceId: selectedInstance,
             modelSelection: { ...base.thread.modelSelection, instanceId: selectedInstance },
           },
@@ -287,6 +290,10 @@ describe("IdleCompactionService", () => {
             getSettings: Effect.succeed({
               ...DEFAULT_SERVER_SETTINGS,
               idleCompaction: test.mode,
+              dailyRollover: {
+                ...DEFAULT_SERVER_SETTINGS.dailyRollover,
+                enabled: "rollover" in test && test.rollover,
+              },
               providerInstances:
                 "unconfigured" in test
                   ? {}

@@ -40,6 +40,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -61,6 +62,7 @@ import * as EffectOutbox from "../EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import { makeProviderFailure } from "@kcode/provider-core/server/failure";
+import * as RolloverStore from "../../rollover/RolloverStore.ts";
 import {
   CLAUDE_MODEL_SELECTION,
   CODEX_MODEL_SELECTION,
@@ -1777,6 +1779,341 @@ describe("orchestration v2 provider switching", () => {
         ),
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  // A ready day checkpoint is consumed by the chat's next eligible turn: the native session is
+  // replaced and the checkpoint arrives as the recovery summary.
+  const rolloverCheckpoint = (input: {
+    readonly localDate: string;
+    readonly messageId: string;
+    readonly text: string;
+  }) => ({
+    version: 1,
+    localDate: input.localDate,
+    previousLocalDate: null,
+    coveredRuns: { from: 1, to: 1 },
+    direction: "Ship the daily rollover.",
+    momentum: "The store and the setting landed.",
+    dayOutcomes: [{ text: "The owner set the code word.", messageIds: [input.messageId] }],
+    nextActions: [{ text: "Ask for the code word." }],
+    ledger: [
+      {
+        id: `L${input.localDate}-1`,
+        kind: "decision_uncaptured",
+        quote: input.text,
+        gloss: "The owner set the code word.",
+        source: { messageId: input.messageId, role: "user", at: "2026-01-19T20:00:00.000Z" },
+        firstSeen: input.localDate,
+        status: "open",
+      },
+    ],
+    userMessages: [
+      { messageId: input.messageId, at: "2026-01-19T20:00:00.000Z", text: input.text },
+    ],
+    dropped: { source: 0, quote: 0, health: 0 },
+  });
+
+  const seedReadyRollover = (
+    rollovers: RolloverStore.RolloverStore["Service"],
+    input: {
+      readonly threadId: ThreadId;
+      readonly localDate: string;
+      readonly coveredToOrdinal: number;
+      readonly messageId: string;
+      readonly text: string;
+    },
+  ) =>
+    Effect.gen(function* () {
+      const now = `${input.localDate}T04:00:00.000Z`;
+      const claimed = yield* rollovers.claim({
+        threadId: input.threadId,
+        localDate: input.localDate,
+        scopeId: "suite:test",
+        epoch: 0,
+        coveredFromOrdinal: 1,
+        coveredToOrdinal: input.coveredToOrdinal,
+        now,
+      });
+      assert.isTrue(claimed);
+      yield* rollovers.markReady({
+        threadId: input.threadId,
+        localDate: input.localDate,
+        checkpointJson: JSON.stringify(rolloverCheckpoint(input)),
+        modelJson: "{}",
+        inputChars: 200,
+        now,
+      });
+    });
+
+  // A coordinator chat on a replay adapter, a rollover store the test seeds, and a send that
+  // settles one run at a time.
+  type RolloverChatError =
+    | Orchestrator.OrchestratorV2Error
+    | EffectWorker.OrchestrationEffectWorkerError
+    | SqlError.SqlError;
+  const withRolloverChat = (
+    input: {
+      readonly name: string;
+      readonly enabled: boolean;
+      readonly responseByRunOrdinal: Readonly<Record<number, string>>;
+    },
+    body: (context: {
+      readonly threadId: ThreadId;
+      readonly rollovers: RolloverStore.RolloverStore["Service"];
+      readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
+      readonly send: (
+        ordinal: number,
+        text: string,
+        extra?: {
+          readonly scheduledTaskId?: ScheduledTaskId;
+          readonly freshContext?: boolean;
+        },
+      ) => Effect.Effect<OrchestrationV2ThreadProjection, RolloverChatError>;
+    }) => Effect.Effect<void, RolloverChatError>,
+  ) =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const nativeThreadGeneration = yield* Ref.make(0);
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: input.responseByRunOrdinal,
+          capturedTurns,
+          nativeThreadGeneration,
+        }),
+      ]);
+      const threadId = ThreadId.make(`thread:${input.name}`);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const rollovers = yield* RolloverStore.RolloverStore;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${input.name}:create`),
+          threadId,
+          projectId: SUITES_PROJECT_ID,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Rollover chat",
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const send = (
+          ordinal: number,
+          text: string,
+          extra: {
+            readonly scheduledTaskId?: ScheduledTaskId;
+            readonly freshContext?: boolean;
+          } = {},
+        ) =>
+          Effect.gen(function* () {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${input.name}:${ordinal}`),
+              threadId,
+              messageId: MessageId.make(`${input.name}:${ordinal}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "start_immediately" },
+              ...extra,
+            });
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.threadId === threadId &&
+                  event.type === "run.updated" &&
+                  event.payload.ordinal === ordinal &&
+                  (event.payload.status === "completed" ||
+                    event.payload.status === "failed" ||
+                    event.payload.status === "interrupted"),
+              ),
+              Stream.runHead,
+            );
+            yield* worker.drain();
+            return yield* orchestrator.getThreadProjection(threadId);
+          });
+        yield* body({ threadId, rollovers, capturedTurns, send });
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry({ name: input.name }, layerRegistry, {
+            dailyRollover: { enabled: input.enabled },
+          }),
+        ),
+      );
+    });
+
+  const newDayHandoffFor = (projection: OrchestrationV2ThreadProjection, runId: string) =>
+    projection.turnItems.find((item) => item.type === "handoff" && item.runId === runId);
+
+  it.live("consumes a ready day checkpoint on the next eligible coordinator turn", () =>
+    withRolloverChat(
+      {
+        name: "daily-rollover-consume",
+        enabled: true,
+        responseByRunOrdinal: { 1: "Noted.", 2: "The code word is PELICAN." },
+      },
+      ({ threadId, rollovers, capturedTurns, send }) =>
+        Effect.gen(function* () {
+          const first = yield* send(1, "Set the code word.");
+          assert.equal(first.runs.at(-1)?.status, "completed");
+          yield* seedReadyRollover(rollovers, {
+            threadId,
+            localDate: "2026-01-20",
+            coveredToOrdinal: 1,
+            messageId: "rollover-message:1",
+            text: "Remember PELICAN.",
+          });
+
+          const projection = yield* send(2, "What was the code word?");
+          const run = projection.runs.at(-1)!;
+          assert.equal(run.status, "completed");
+          const turns = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.threadId === threadId,
+          );
+          assert.lengthOf(turns, 2);
+          // The replacement session, not the session that holds run 1.
+          assert.notEqual(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
+          assert.isNotEmpty(replacementRecordsFor(projection, run.id));
+          // The checkpoint rides in the recovery summary, ahead of the rendered history.
+          const summary = projection.contextHandoffs.find(
+            (handoff) =>
+              handoff.targetRunId === run.id && handoff.strategy === "full_thread_summary",
+          )!;
+          assert.isTrue(summary.summaryText.startsWith("<day_handoff>"));
+          assert.include(
+            summary.summaryText,
+            "- 2026-01-19T20:00:00.000Z rollover-message:1\nRemember PELICAN.",
+          );
+          assert.include(turns[1]!.text, "Remember PELICAN.");
+          const handoffItem = newDayHandoffFor(projection, run.id);
+          assert.equal(handoffItem?.type === "handoff" ? handoffItem.title : null, "New day");
+          assert.deepEqual(handoffItem?.type === "handoff" ? handoffItem.rollover : undefined, {
+            localDate: "2026-01-20",
+          });
+          assert.isNull(yield* rollovers.readyFor(threadId));
+          const applied = yield* rollovers.latestFinished(threadId);
+          assert.equal(applied?.state, "applied");
+          assert.equal(applied?.consumedByRunId, run.id);
+        }),
+    ),
+  );
+
+  it.live("leaves a ready day checkpoint alone when the turn is ineligible", () =>
+    withRolloverChat(
+      {
+        name: "daily-rollover-ineligible",
+        enabled: true,
+        responseByRunOrdinal: { 1: "Noted.", 2: "Noted.", 3: "Noted.", 4: "Noted." },
+      },
+      ({ threadId, rollovers, capturedTurns, send }) =>
+        Effect.gen(function* () {
+          yield* send(1, "Set the code word.");
+          yield* send(2, "Continue.");
+          // The checkpoint covers run 1, but run 2 started after it.
+          yield* seedReadyRollover(rollovers, {
+            threadId,
+            localDate: "2026-01-20",
+            coveredToOrdinal: 1,
+            messageId: "rollover-message:1",
+            text: "Remember PELICAN.",
+          });
+          const behind = yield* send(3, "What now?");
+          const behindRun = behind.runs.at(-1)!;
+          assert.equal(behindRun.status, "completed");
+          const afterBehind = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.threadId === threadId,
+          );
+          assert.equal(afterBehind[2]!.nativeThreadId, afterBehind[1]!.nativeThreadId);
+          assert.isUndefined(newDayHandoffFor(behind, behindRun.id));
+          assert.isNotNull(yield* rollovers.readyFor(threadId));
+
+          // A scheduled task delivery is never the turn that consumes the checkpoint.
+          yield* seedReadyRollover(rollovers, {
+            threadId,
+            localDate: "2026-01-21",
+            coveredToOrdinal: 3,
+            messageId: "rollover-message:2",
+            text: "Remember PELICAN.",
+          });
+          const scheduled = yield* send(4, "Background check.", {
+            scheduledTaskId: ScheduledTaskId.make("scheduled-task:rollover"),
+          });
+          const scheduledRun = scheduled.runs.at(-1)!;
+          assert.equal(scheduledRun.status, "completed");
+          const afterScheduled = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.threadId === threadId,
+          );
+          assert.equal(afterScheduled[3]!.nativeThreadId, afterScheduled[2]!.nativeThreadId);
+          assert.isUndefined(newDayHandoffFor(scheduled, scheduledRun.id));
+          assert.equal((yield* rollovers.readyFor(threadId))?.localDate, "2026-01-21");
+        }),
+    ),
+  );
+
+  it.live("leaves a ready day checkpoint alone while the feature is off", () =>
+    withRolloverChat(
+      {
+        name: "daily-rollover-disabled",
+        enabled: false,
+        responseByRunOrdinal: { 1: "Noted.", 2: "Noted." },
+      },
+      ({ threadId, rollovers, capturedTurns, send }) =>
+        Effect.gen(function* () {
+          yield* send(1, "Set the code word.");
+          yield* seedReadyRollover(rollovers, {
+            threadId,
+            localDate: "2026-01-20",
+            coveredToOrdinal: 1,
+            messageId: "rollover-message:1",
+            text: "Remember PELICAN.",
+          });
+          const projection = yield* send(2, "What was the code word?");
+          const run = projection.runs.at(-1)!;
+          assert.equal(run.status, "completed");
+          const turns = (yield* Ref.get(capturedTurns)).filter(
+            (turn) => turn.threadId === threadId,
+          );
+          assert.equal(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
+          assert.isUndefined(newDayHandoffFor(projection, run.id));
+          assert.isNotNull(yield* rollovers.readyFor(threadId));
+        }),
+    ),
+  );
+
+  it.live("marks a ready day checkpoint stale when the user clears the context", () =>
+    withRolloverChat(
+      {
+        name: "daily-rollover-cleared",
+        enabled: true,
+        responseByRunOrdinal: { 1: "Noted.", 2: "Fresh." },
+      },
+      ({ threadId, rollovers, send }) =>
+        Effect.gen(function* () {
+          yield* send(1, "Set the code word.");
+          yield* seedReadyRollover(rollovers, {
+            threadId,
+            localDate: "2026-01-20",
+            coveredToOrdinal: 1,
+            messageId: "rollover-message:1",
+            text: "Remember PELICAN.",
+          });
+          const projection = yield* send(2, "Start over.", { freshContext: true });
+          assert.equal(projection.runs.at(-1)?.status, "completed");
+          assert.isNull(yield* rollovers.readyFor(threadId));
+          const row = yield* rollovers.latestFinished(threadId);
+          assert.equal(row?.state, "stale");
+          assert.equal(row?.reason, "cleared");
+        }),
+    ),
   );
 
   // A coordinator chat that never moved: its first run was stopped while it was still starting, so

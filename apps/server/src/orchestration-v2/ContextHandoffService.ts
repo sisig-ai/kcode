@@ -87,6 +87,8 @@ export interface ContextHandoffServiceV2Shape {
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
     readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    /** Text that precedes the rendered history and shares its budget, such as a day checkpoint. */
+    readonly preface?: string;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -526,6 +528,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
       readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly preface?: string;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -551,6 +554,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
+      const preface = input.preface ?? "";
+      // The preface shares the budget with the history, so it can never push the summary past it.
+      const prefaceBytes = preface === "" ? 0 : Buffer.byteLength(preface) + 2;
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           const message = historicalMessage(limitCommandOutput(item));
@@ -564,7 +570,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               ];
         }),
         coverage,
-        budget: historyBudget,
+        budget: Math.max(0, historyBudget - prefaceBytes),
       });
       return {
         id: handoffId,
@@ -577,7 +583,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         strategy: input.strategy,
         status: "ready",
         summaryMessageId: null,
-        summaryText: renderHistory(selected.messages, selected.context),
+        summaryText:
+          preface === ""
+            ? renderHistory(selected.messages, selected.context)
+            : `${preface}\n\n${renderHistory(selected.messages, selected.context)}`,
         history: {
           messages: selected.messages,
           coverage,

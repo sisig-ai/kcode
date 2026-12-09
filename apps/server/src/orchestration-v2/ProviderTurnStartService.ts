@@ -52,6 +52,8 @@ import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import { renderHandoffText } from "../rollover/checkpoint.ts";
+import * as RolloverStore from "../rollover/RolloverStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeRestoreMissingWorktree,
@@ -460,6 +462,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1770,6 +1773,9 @@ export const layer: Layer.Layer<
           const history = yield* projectionStore.getTurnStartHistory(input.threadId);
           const boundary = contextBoundaryOrdinal({ runs: projection.runs, turnItems: history });
           const from = Math.max(1, boundary);
+          // A consumed checkpoint already summarizes the runs it covers, so the summary carries
+          // only what came after it.
+          const rolloverFromOrdinal = rolloverToConsume?.coveredFromOrdinal ?? null;
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
             targetRunId: run.id,
@@ -1796,10 +1802,12 @@ export const layer: Layer.Layer<
                         source.id === item.runId &&
                         source.ordinal >= boundary &&
                         source.ordinal < run.ordinal &&
-                        source.status !== "rolled_back",
+                        source.status !== "rolled_back" &&
+                        (rolloverFromOrdinal === null || source.ordinal >= rolloverFromOrdinal),
                     ),
               ),
             ],
+            ...(rolloverToConsume === undefined ? {} : { preface: rolloverPreface }),
             createdAt,
           });
           return { handoff, transferId, createdAt };
@@ -1852,7 +1860,7 @@ export const layer: Layer.Layer<
             placement: "run_start",
           }),
           status: "completed",
-          title: "Recovered context",
+          title: rolloverToConsume === undefined ? "Recovered context" : "New day",
           startedAt: createdAt,
           completedAt: createdAt,
           updatedAt: createdAt,
@@ -1866,6 +1874,9 @@ export const layer: Layer.Layer<
           toModel: run.modelSelection.model,
           strategy: handoff.strategy,
           summary: handoff.summaryText,
+          ...(rolloverToConsume === undefined
+            ? {}
+            : { rollover: { localDate: rolloverToConsume.localDate } }),
         };
         const events: Array<OrchestrationV2DomainEvent> = [
           {
@@ -1927,6 +1938,90 @@ export const layer: Layer.Layer<
         session.hasPendingBackgroundWorkForThread?.(thread, { includeSubagents: true }) ??
         session.hasPendingBackgroundWork ??
         Effect.succeed(false);
+      // The day checkpoint this turn consumes, if the coordinator chat has one ready and the turn
+      // is eligible. The store is optional, as in coordinatorMemoryBrief: the orchestrator's
+      // layers do not require it, and every lookup failure only costs the rollover.
+      const rolloverToConsume = yield* Effect.gen(function* () {
+        if (!isCoordinatorProjectId(projection.thread.projectId)) return undefined;
+        const settings = yield* serverSettings.getSettings;
+        if (!settings.dailyRollover.enabled) return undefined;
+        const rolloverStore = yield* Effect.serviceOption(RolloverStore.RolloverStore);
+        if (Option.isNone(rolloverStore)) return undefined;
+        const row = yield* rolloverStore.value.readyFor(projection.thread.id);
+        if (row === null) return undefined;
+        // A /clear discards the conversation the checkpoint describes.
+        if (run.freshContext === true) {
+          yield* rolloverStore.value.markStale({
+            threadId: projection.thread.id,
+            localDate: row.localDate,
+            reason: "cleared",
+          });
+          return undefined;
+        }
+        const previousRun = previousStartedRun(run, projection.runs);
+        const pendingMergeBack = projection.contextTransfers.some(
+          (transfer) =>
+            transfer.type === "merge_back" &&
+            transfer.targetThreadId === projection.thread.id &&
+            transfer.status === "pending",
+        );
+        const eligible =
+          previousRun !== undefined &&
+          row.coveredToOrdinal === previousRun.ordinal &&
+          !slashCommand &&
+          !manualResume &&
+          run.restartContinuationOfRunId === undefined &&
+          run.usageLimitContinuationOfRunId === undefined &&
+          run.outputSchema === undefined &&
+          rawProviderMessage.scheduledTaskId === undefined &&
+          rawProviderMessage.idleCompaction === undefined &&
+          (rawProviderMessage.createdBy === "user" ||
+            rawProviderMessage.senderThreadId !== undefined) &&
+          // Muse returns its loaded session when asked for a fresh one, and the replacement
+          // guard would fail the start.
+          session.driver !== "muse" &&
+          nativeForkTransfer === undefined &&
+          !pendingMergeBack &&
+          !(yield* hasPendingWork(providerThread));
+        return eligible ? row : undefined;
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to read a coordinator's daily rollover", {
+            threadId: projection.thread.id,
+            runId,
+            cause,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      const recordRolloverApplied = Effect.fn("ProviderTurnStartService.recordRolloverApplied")(
+        function* (row: RolloverStore.ReadyRollover) {
+          const rolloverStore = yield* Effect.serviceOption(RolloverStore.RolloverStore);
+          if (Option.isNone(rolloverStore)) return;
+          yield* rolloverStore.value.markApplied({
+            threadId: projection.thread.id,
+            localDate: row.localDate,
+            runId: run.id,
+          });
+        },
+        (effect, row) =>
+          effect.pipe(
+            // A row left ready is consumed again; a failed bookkeeping write never stops the turn.
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to mark a daily rollover applied", {
+                threadId: projection.thread.id,
+                localDate: row.localDate,
+                cause,
+              }),
+            ),
+          ),
+      );
+      // The rendered checkpoint leads the prompt of the turn that replaces the native session.
+      const rolloverPreface =
+        rolloverToConsume === undefined
+          ? ""
+          : renderHandoffText(rolloverToConsume.checkpoint, {
+              now: DateTime.toDate(yield* DateTime.now),
+            });
       const loadedProviderThread = yield* Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
           let sourceProjection = yield* projectionStore.getThreadRecords(
@@ -2148,7 +2243,11 @@ export const layer: Layer.Layer<
           );
           // A transplanted coordinator chat kept its history in the projection but none of this
           // machine's provider turns, so its fresh session needs the summary a recovery would send.
-          if (loaded !== undefined && transplantedCoordinatorHistory) {
+          // A consumed day checkpoint rides in that same summary.
+          if (
+            loaded !== undefined &&
+            (transplantedCoordinatorHistory || rolloverToConsume !== undefined)
+          ) {
             const records = yield* recoveryRecords();
             const recorded = yield* eventSink.writeIfRunCurrent({
               threadId: projection.thread.id,
@@ -2158,6 +2257,7 @@ export const layer: Layer.Layer<
               events: records.events,
             });
             if (!recorded.committed) return undefined;
+            if (rolloverToConsume !== undefined) yield* recordRolloverApplied(rolloverToConsume);
             effectiveHandoffs = withRecoveryHandoff(records.handoff);
             resumeFellBack = true;
             recoveryTurnItem = records.turnItem;
@@ -2248,18 +2348,24 @@ export const layer: Layer.Layer<
               handoff.strategy === "manual_context",
           );
         const resumed = yield* Effect.result(
-          uncertainDelivery || nativeSessionLacksKeptTurns || rejectedHistory
+          uncertainDelivery ||
+            nativeSessionLacksKeptTurns ||
+            rejectedHistory ||
+            rolloverToConsume !== undefined
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
                   threadId: projection.thread.id,
                   providerThreadId: providerThread.id,
                   runId,
-                  cause: uncertainDelivery
-                    ? "Uncertain native history injection"
-                    : nativeSessionLacksKeptTurns
-                      ? "Native session holds none of the kept conversation"
-                      : "Rejected native history",
+                  cause:
+                    rolloverToConsume !== undefined
+                      ? "Daily rollover"
+                      : uncertainDelivery
+                        ? "Uncertain native history injection"
+                        : nativeSessionLacksKeptTurns
+                          ? "Native session holds none of the kept conversation"
+                          : "Rejected native history",
                 }),
               )
             : session.resumeThread({
@@ -2326,9 +2432,11 @@ export const layer: Layer.Layer<
               ? "native_session_lacks_kept_turns"
               : rejectedHistory
                 ? "rejected_native_history"
-                : resumed._tag === "Success"
-                  ? "handoff_budget_exhausted"
-                  : "resume_failed",
+                : rolloverToConsume !== undefined && resumed._tag === "Failure"
+                  ? "daily_rollover"
+                  : resumed._tag === "Success"
+                    ? "handoff_budget_exhausted"
+                    : "resume_failed",
           errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
         });
         // Until a replacement starts, a retry must not resume or prompt the abandoned native
@@ -2415,6 +2523,7 @@ export const layer: Layer.Layer<
           events: recoveryEventList,
         });
         if (!replacementWrite.committed) return undefined;
+        if (rolloverToConsume !== undefined) yield* recordRolloverApplied(rolloverToConsume);
         effectiveHandoffs = withRecoveryHandoff(handoff);
         resumeFellBack = true;
         recoveryTurnItem = handoffTurnItem;
@@ -2723,6 +2832,9 @@ export const layer: Layer.Layer<
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
           const context = [
+            // The checkpoint is the recovery summary's lead, and delivery rebuilds inline context
+            // from handoff history, so it leads the context text here.
+            recoveryTurnItem === undefined ? "" : rolloverPreface,
             delivery.context,
             sideChatContext,
             restartNote,

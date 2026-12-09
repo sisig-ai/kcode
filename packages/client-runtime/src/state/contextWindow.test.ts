@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  SUITES_PROJECT_ID,
   type ServerProvider,
   type ServerSettings,
 } from "@kcode/contracts";
@@ -43,6 +44,7 @@ function sendInput(
     readonly promptOutsideWindow?: boolean;
     readonly text?: string;
     readonly threadIdle?: boolean;
+    readonly coordinator?: boolean;
   } = {},
 ) {
   const source = overrides.source ?? claude;
@@ -85,6 +87,7 @@ function sendInput(
     ...v2Projection,
     thread: {
       ...v2Projection.thread,
+      projectId: overrides.coordinator === true ? SUITES_PROJECT_ID : v2Projection.thread.projectId,
       providerInstanceId: source,
       modelSelection: sourceSelection,
       activeProviderThreadId: ProviderThreadId.make("provider-thread-current"),
@@ -194,6 +197,26 @@ describe("compactBeforeSendTokens", () => {
       expected: false,
     },
     { name: "while the thread is working", threadIdle: false, expected: false },
+    {
+      name: "on a coordinator chat with daily rollover on",
+      coordinator: true,
+      settings: {
+        dailyRollover: { ...DEFAULT_SERVER_SETTINGS.dailyRollover, enabled: true },
+      },
+      expected: false,
+    },
+    {
+      name: "on a coordinator chat with daily rollover off",
+      coordinator: true,
+      expected: true,
+    },
+    {
+      name: "on an ordinary chat with daily rollover on",
+      settings: {
+        dailyRollover: { ...DEFAULT_SERVER_SETTINGS.dailyRollover, enabled: true },
+      },
+      expected: true,
+    },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,

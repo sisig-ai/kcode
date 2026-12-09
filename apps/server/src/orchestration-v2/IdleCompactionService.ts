@@ -1,6 +1,7 @@
 import {
   CommandId,
   IDLE_COMPACTION_TEXT,
+  isCoordinatorProjectId,
   MessageId,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -41,6 +42,8 @@ export const make = Effect.gen(function* () {
           ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
           : thread.providerInstanceId === "claudeAgent";
         if (
+          // A coordinator chat gets its day checkpoint in place of a compaction at its next turn.
+          (current.dailyRollover.enabled && isCoordinatorProjectId(thread.projectId)) ||
           !claudeInstance ||
           resolveIdleCompaction(current, thread.providerInstanceId) !== "beforeCacheExpires" ||
           !resolveProjectProviderInstanceEnabled(

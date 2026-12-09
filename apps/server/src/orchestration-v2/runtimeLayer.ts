@@ -553,6 +553,9 @@ export const layerProduction = Layer.mergeAll(
       Layer.mergeAll(ProjectionStore.layer, layerSuiteProvided, layerOrchestratorProvided),
     ),
   ),
+  // Turn start reads a ready checkpoint through an optional lookup, so the store belongs in the
+  // runtime context instead of that service's layer requirements.
+  RolloverStore.layer,
   DailyRollover.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

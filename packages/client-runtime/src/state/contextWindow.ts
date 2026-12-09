@@ -1,4 +1,5 @@
 import {
+  isCoordinatorProjectId,
   resolveIdleCompaction,
   type ModelSelection,
   type OrchestrationV2ProviderTurn,
@@ -301,13 +302,17 @@ export function compactBeforeSendTokens(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: Pick<
     ServerSettings,
-    "providerInstances" | "compactIdleThreads" | "idleCompaction"
+    "providerInstances" | "compactIdleThreads" | "idleCompaction" | "dailyRollover"
   >;
   readonly text: string;
   readonly threadIdle: boolean;
   readonly now: string;
 }): number | null {
   const { projection } = input;
+  // A coordinator chat takes its day checkpoint at its next turn instead of a compaction.
+  if (input.settings.dailyRollover.enabled && isCoordinatorProjectId(projection.thread.projectId)) {
+    return null;
+  }
   const provider = input.providers.find((entry) => entry.instanceId === input.selection.instanceId);
   if (
     provider === undefined ||
