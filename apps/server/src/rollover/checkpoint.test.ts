@@ -1,7 +1,18 @@
 import { assert, it } from "@effect/vitest";
 
-import type { CheckpointDelta, RolloverDigestMessage } from "./checkpoint.ts";
-import { buildDigest, parseDelta, renderHandoffText, validateAndMerge } from "./checkpoint.ts";
+import type {
+  CheckpointDelta,
+  ContinuityCheckpoint,
+  LedgerItem,
+  RolloverDigestMessage,
+} from "./checkpoint.ts";
+import {
+  buildDigest,
+  checkpointPrompt,
+  parseDelta,
+  renderHandoffText,
+  validateAndMerge,
+} from "./checkpoint.ts";
 
 const message = (
   overrides: Partial<RolloverDigestMessage> & Pick<RolloverDigestMessage, "messageId" | "text">,
@@ -29,6 +40,45 @@ const pass = (result: MergeResult): Extract<MergeResult, { ok: true }> => {
   if (!result.ok) throw new Error(`expected the merge to pass: ${result.problem}`);
   return result;
 };
+
+const ledgerItem = (
+  overrides: Partial<LedgerItem> & Pick<LedgerItem, "id" | "kind" | "quote">,
+): LedgerItem => ({
+  gloss: "gloss",
+  source: { messageId: "message:1", role: "user", at: "2026-01-01T09:00:00.000Z" },
+  firstSeen: "2026-01-01",
+  status: "open",
+  ...overrides,
+});
+
+const dayAfter20260101 = (offset: number): string => {
+  const monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  let month = 1;
+  let day = offset + 1;
+  while (day > (monthLengths[month - 1] ?? 31)) {
+    day -= monthLengths[month - 1] ?? 31;
+    month += 1;
+  }
+  return `2026-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+};
+
+const checkpointWithLedger = (
+  ledger: ReadonlyArray<LedgerItem>,
+  overrides: Partial<ContinuityCheckpoint> = {},
+): ContinuityCheckpoint => ({
+  version: 1,
+  localDate: "2026-03-01",
+  previousLocalDate: null,
+  coveredRuns: { from: null, to: null },
+  direction: "Direction text.",
+  momentum: "Momentum text.",
+  dayOutcomes: [],
+  nextActions: [],
+  ledger,
+  userMessages: [],
+  dropped: { source: 0, quote: 0, health: 0 },
+  ...overrides,
+});
 
 it("drops a new item whose quote is not in the cited message and counts it", () => {
   const result = validateAndMerge({
@@ -378,7 +428,7 @@ it("renders owner messages newest first and verbatim", () => {
   const alpha = text.indexOf("alpha owner text");
   assert.isAbove(charlie, -1);
   assert.isTrue(charlie < bravo && bravo < alpha);
-  assert.isTrue(text.length < 6_000 + 8_000);
+  assert.isTrue(text.length < 12_000 + 8_000);
 });
 
 it("never drops owner messages and truncates the oldest to 600 characters when over the cap", () => {
@@ -425,4 +475,244 @@ it("parses a fenced JSON object and rejects garbage or the wrong shape", () => {
   assert.isFalse(parseDelta("I could not produce a checkpoint.").ok);
   assert.isFalse(parseDelta("```json\n{}\n```").ok);
   assert.isFalse(parseDelta(JSON.stringify({ ...delta(), direction: "x".repeat(801) })).ok);
+});
+
+it("orders the handoff by priority with prohibitions first and newest first within a rank", () => {
+  const ledger: Array<LedgerItem> = [
+    ledgerItem({
+      id: "L-flight",
+      kind: "in_flight",
+      quote: "flight marker",
+      firstSeen: "2026-01-09",
+    }),
+    ledgerItem({ id: "L-nuance", kind: "nuance", quote: "nuance marker", firstSeen: "2026-01-10" }),
+    ledgerItem({
+      id: "L-promise-old",
+      kind: "promise",
+      quote: "promise marker",
+      firstSeen: "2026-01-02",
+    }),
+    ledgerItem({
+      id: "L-prohibit-old",
+      kind: "nuance",
+      quote: "Never use prohibit marker",
+      firstSeen: "2026-01-01",
+    }),
+    ledgerItem({
+      id: "L-decision",
+      kind: "decision_uncaptured",
+      quote: "decision marker",
+      firstSeen: "2026-01-05",
+    }),
+    ledgerItem({
+      id: "L-prohibit-kind",
+      kind: "do_not_redo",
+      quote: "retry loop marker",
+      firstSeen: "2026-01-03",
+    }),
+    ledgerItem({
+      id: "L-preference",
+      kind: "preference_hint",
+      quote: "preference marker",
+      firstSeen: "2026-01-08",
+    }),
+    ledgerItem({
+      id: "L-question",
+      kind: "open_question",
+      quote: "question marker",
+      firstSeen: "2026-01-07",
+    }),
+  ];
+  const text = renderHandoffText(checkpointWithLedger(ledger), {
+    now: Date.parse("2026-01-12T00:00:00.000Z"),
+  });
+  const order = [
+    "retry loop marker",
+    "Never use prohibit marker",
+    "decision marker",
+    "promise marker",
+    "preference marker",
+    "question marker",
+    "flight marker",
+    "nuance marker",
+  ].map((marker) => text.indexOf(marker));
+  assert.isTrue(order.every((index) => index >= 0));
+  assert.deepEqual(
+    order,
+    [...order].sort((left, right) => left - right),
+  );
+  assert.include(text, "Open items:\n");
+  assert.notInclude(text, "older items in ledger");
+});
+
+it("keeps every prohibition and promise or decision in a 120-item handoff and drops oldest nuances", () => {
+  const prohibitions: Array<LedgerItem> = [
+    ledgerItem({ id: "L-prohibit-0", kind: "nuance", quote: "Never use prohibit000 in prod" }),
+    ledgerItem({
+      id: "L-prohibit-1",
+      kind: "preference_hint",
+      quote: "Do not use prohibit001 in prod",
+    }),
+    ledgerItem({
+      id: "L-prohibit-2",
+      kind: "open_question",
+      quote: "Don't use prohibit002 in prod",
+    }),
+    ledgerItem({ id: "L-prohibit-3", kind: "in_flight", quote: "must not use prohibit003" }),
+    ledgerItem({ id: "L-prohibit-4", kind: "nuance", quote: "stop using prohibit004" }),
+    ledgerItem({ id: "L-prohibit-5", kind: "do_not_redo", quote: "retry loop prohibit005" }),
+  ];
+  const promised: Array<LedgerItem> = Array.from({ length: 14 }, (_, index) =>
+    ledgerItem({
+      id: `L-promised-${index}`,
+      kind: index % 2 === 0 ? "promise" : "decision_uncaptured",
+      quote: `promised marker ${String(index).padStart(3, "0")}`,
+      firstSeen: "2026-01-05",
+    }),
+  );
+  const middle: Array<LedgerItem> = [
+    ...Array.from({ length: 10 }, (_, index) =>
+      ledgerItem({
+        id: `L-preference-${index}`,
+        kind: "preference_hint",
+        quote: `preference marker ${String(index).padStart(3, "0")}`,
+        firstSeen: "2026-01-05",
+      }),
+    ),
+    ...Array.from({ length: 10 }, (_, index) =>
+      ledgerItem({
+        id: `L-question-${index}`,
+        kind: "open_question",
+        quote: `question marker ${String(index).padStart(3, "0")}`,
+        firstSeen: "2026-01-05",
+      }),
+    ),
+    ...Array.from({ length: 10 }, (_, index) =>
+      ledgerItem({
+        id: `L-flight-${index}`,
+        kind: "in_flight",
+        quote: `flight marker ${String(index).padStart(3, "0")}`,
+        firstSeen: "2026-01-05",
+      }),
+    ),
+  ];
+  const nuances: Array<LedgerItem> = Array.from({ length: 70 }, (_, index) =>
+    ledgerItem({
+      id: `L-nuance-${String(index).padStart(3, "0")}`,
+      kind: "nuance",
+      quote: `nuance marker ${String(index).padStart(3, "0")}`,
+      firstSeen: dayAfter20260101(index),
+    }),
+  );
+  const ledger = [...nuances, ...middle, ...promised, ...prohibitions];
+  assert.equal(ledger.length, 120);
+
+  const text = renderHandoffText(checkpointWithLedger(ledger), {
+    now: Date.parse("2026-01-12T00:00:00.000Z"),
+  });
+  assert.isTrue(text.length <= 12_000);
+  assert.include(text, "Open items:\n");
+  assert.notInclude(text, "of 120 shown");
+  for (const item of [...prohibitions, ...promised]) assert.include(text, item.quote);
+  assert.include(text, "nuance marker 069");
+  assert.include(text, "nuance marker 040");
+  assert.notInclude(text, "nuance marker 039");
+  assert.notInclude(text, "nuance marker 000");
+  const footers = text.match(/\(\+\d+ older items in ledger\)/g) ?? [];
+  assert.deepEqual(footers, ["(+40 older items in ledger)"]);
+
+  const lines = text.split("\n");
+  assert.equal(lines.at(-1), "</day_handoff>");
+  const itemLines = lines.filter((line) => line.startsWith("- ["));
+  assert.equal(itemLines.length, 80);
+  for (const line of itemLines) {
+    assert.match(line, /^- \[[^\]]+\] ".*" - gloss(?: \(open since \d{4}-\d{2}-\d{2}\))?$/);
+  }
+});
+
+it("trims day outcomes before items and never cuts a line when the char budget binds", () => {
+  const items: Array<LedgerItem> = Array.from({ length: 50 }, (_, index) =>
+    ledgerItem({
+      id: `L-long-${String(index).padStart(3, "0")}`,
+      kind: "in_flight",
+      quote: `item${String(index).padStart(3, "0")} ${"y".repeat(160)}`,
+      gloss: `gloss${String(index).padStart(3, "0")} endmarker`,
+      firstSeen: "2026-01-01",
+    }),
+  );
+  const outcomes = Array.from({ length: 12 }, (_, index) => ({
+    text: `outcome${String(index).padStart(2, "0")} ${"x".repeat(280)}`,
+    messageIds: ["message:1"],
+  }));
+  const text = renderHandoffText(
+    checkpointWithLedger(items, { dayOutcomes: outcomes, momentum: "Momentum text." }),
+    { now: Date.parse("2026-01-10T00:00:00.000Z") },
+  );
+  assert.isTrue(text.length <= 12_000);
+  for (const item of items) assert.include(text, item.quote);
+  assert.include(text, "outcome00");
+  assert.notInclude(text, "outcome11");
+  assert.notInclude(text, "older items in ledger");
+  const lines = text.split("\n");
+  assert.equal(lines.at(-1), "</day_handoff>");
+  for (const line of lines.filter((entry) => entry.startsWith("- ["))) {
+    assert.isTrue(line.endsWith("endmarker"), line);
+  }
+  for (const line of lines.filter((entry) => entry.startsWith("- outcome"))) {
+    assert.isTrue(line.endsWith("x".repeat(20)), line.slice(0, 40));
+  }
+});
+
+it("drops whole low-priority items under the char budget and counts them in the footer", () => {
+  const prohibitions: Array<LedgerItem> = Array.from({ length: 5 }, (_, index) =>
+    ledgerItem({
+      id: `L-long-prohibit-${index}`,
+      kind: "nuance",
+      quote: `Never use long prohibit${index} ${"y".repeat(120)}`,
+      gloss: `gloss prohibit${index} endmarker`,
+      firstSeen: "2026-01-01",
+    }),
+  );
+  const nuances: Array<LedgerItem> = Array.from({ length: 85 }, (_, index) =>
+    ledgerItem({
+      id: `L-long-nuance-${String(index).padStart(3, "0")}`,
+      kind: "nuance",
+      quote: `long nuance${String(index).padStart(3, "0")} ${"z".repeat(160)}`,
+      gloss: `gloss nuance${String(index).padStart(3, "0")} endmarker`,
+      firstSeen: dayAfter20260101(index),
+    }),
+  );
+  const ledger = [...nuances, ...prohibitions];
+  const text = renderHandoffText(checkpointWithLedger(ledger), {
+    now: Date.parse("2026-01-10T00:00:00.000Z"),
+  });
+  assert.isTrue(text.length <= 12_000);
+  for (const item of prohibitions) assert.include(text, item.quote);
+  const itemLines = text.split("\n").filter((line) => line.startsWith("- ["));
+  assert.isTrue(itemLines.length < 80);
+  for (const line of itemLines) assert.isTrue(line.endsWith("endmarker"), line);
+  const footer = text.match(/\(\+(\d+) older items in ledger\)/);
+  assert.isDefined(footer);
+  if (footer === null) return;
+  assert.equal(Number(footer[1]), ledger.length - itemLines.length);
+  assert.equal(text.split("\n").at(-1), "</day_handoff>");
+});
+
+it("keeps the recall sentence and adds the tighter inclusion rules to the checkpoint prompt", () => {
+  const prompt = checkpointPrompt({
+    digest: "digest text",
+    previousCheckpoint: null,
+    localDate: "2026-01-10",
+  });
+  assert.include(
+    prompt,
+    "Aim to recall everything that matters: a missed decision costs more than a redundant item.",
+  );
+  assert.include(prompt, "only for something the coordinator must still act on");
+  assert.include(prompt, "routine progress");
+  assert.include(prompt, "belong in dayOutcomes");
+  assert.include(prompt, "nuance only when it changes how future work must be done");
+  assert.include(prompt, "promises the assistant made to the owner");
+  assert.include(prompt, "unresolved blockers");
+  assert.include(prompt, "do_not_redo lessons");
 });

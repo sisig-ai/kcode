@@ -115,9 +115,9 @@ const decodeCheckpointDelta = Schema.decodeUnknownResult(CheckpointDelta);
 const DIGEST_CAP_CHARS = 120_000;
 const MEMBER_BODY_LIMIT = 1_500;
 const TRUNCATED_USER_LIMIT = 600;
-const DAY_HANDOFF_LIMIT = 6_000;
+const DAY_HANDOFF_LIMIT = 12_000;
 const USER_MESSAGES_LIMIT = 8_000;
-const HOT_VIEW_LIMIT = 40;
+const HOT_VIEW_LIMIT = 80;
 const STALE_AFTER_MS = 14 * 86_400_000;
 
 const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -237,6 +237,10 @@ export const checkpointPrompt = (input: {
     '- disposition "captured" needs a ref naming the ledger item that captures it.',
     "- Existing items below may only change status in itemUpdates, with a resolution text and messageId. Never reword an existing id, and never re-add one as a newItem.",
     "- newItems kind decision_uncaptured or preference_hint needs an owner message as its source. A member-sourced item must use another kind.",
+    "- Create a newItem only for something the coordinator must still act on, honour, or remember tomorrow.",
+    "- Do not record routine progress, status updates, or completed work as items; those belong in dayOutcomes.",
+    "- Use kind nuance only when it changes how future work must be done.",
+    "- For assistant- or member-sourced items, record only promises the assistant made to the owner, unresolved blockers, or do_not_redo lessons.",
     '- An empty "direction" rejects the whole reply.',
     "",
     `Local date for this checkpoint: ${input.localDate}`,
@@ -481,44 +485,21 @@ export const validateAndMerge = (input: {
   };
 };
 
-const KIND_ORDER: ReadonlyArray<LedgerItemKind> = [
-  "decision_uncaptured",
-  "preference_hint",
-  "open_question",
-  "nuance",
-  "in_flight",
-  "promise",
-  "do_not_redo",
-];
-const KIND_INDEX = new Map<LedgerItemKind, number>(
-  KIND_ORDER.map((kind, index) => [kind, index] as const),
-);
+const PROHIBITION_QUOTE = /\b(never|do not|don't|must not|mustn't|no longer|stop)\b/i;
 
-const oldestFirst = (left: LedgerItem, right: LedgerItem): number =>
-  left.firstSeen.localeCompare(right.firstSeen) || left.id.localeCompare(right.id);
-
-const hotView = (open: ReadonlyArray<LedgerItem>): ReadonlyArray<LedgerItem> => {
-  if (open.length <= HOT_VIEW_LIMIT) return open;
-  const overflow = open.length - HOT_VIEW_LIMIT;
-  const nuanceIds = new Set(
-    [...open]
-      .sort(oldestFirst)
-      .filter((item) => item.kind === "nuance")
-      .slice(0, overflow)
-      .map((item) => item.id),
-  );
-  let hot = open.filter((item) => !nuanceIds.has(item.id));
-  if (hot.length > HOT_VIEW_LIMIT) {
-    const extraIds = new Set(
-      [...hot]
-        .sort(oldestFirst)
-        .slice(0, hot.length - HOT_VIEW_LIMIT)
-        .map((item) => item.id),
-    );
-    hot = hot.filter((item) => !extraIds.has(item.id));
-  }
-  return hot;
+const itemRank = (item: LedgerItem): number => {
+  if (item.kind === "do_not_redo" || PROHIBITION_QUOTE.test(item.quote)) return 0;
+  if (item.kind === "promise" || item.kind === "decision_uncaptured") return 1;
+  if (item.kind === "preference_hint") return 2;
+  if (item.kind === "open_question") return 3;
+  if (item.kind === "in_flight") return 4;
+  return 5;
 };
+
+const byRenderPriority = (left: LedgerItem, right: LedgerItem): number =>
+  itemRank(left) - itemRank(right) ||
+  right.firstSeen.localeCompare(left.firstSeen) ||
+  left.id.localeCompare(right.id);
 
 const itemLine = (item: LedgerItem, nowMs: number): string => {
   const firstSeen = Date.parse(`${item.firstSeen}T00:00:00Z`);
@@ -529,12 +510,6 @@ const itemLine = (item: LedgerItem, nowMs: number): string => {
   return `- [${item.kind}] "${collapse(item.quote)}" - ${collapse(item.gloss)}${since}`;
 };
 
-const clampHandoff = (text: string, closing: string): string => {
-  if (text.length <= DAY_HANDOFF_LIMIT) return text;
-  const room = DAY_HANDOFF_LIMIT - closing.length - 2;
-  return `${text.slice(0, room)}…\n${closing}`;
-};
-
 export const renderHandoffText = (
   checkpoint: ContinuityCheckpoint,
   options: { readonly now: Date | number },
@@ -543,39 +518,49 @@ export const renderHandoffText = (
   const closing = "</day_handoff>";
   const nowMs = typeof options.now === "number" ? options.now : options.now.getTime();
   const open = checkpoint.ledger.filter((item) => item.status === "open");
-  const hot = hotView(open);
-  const orderedHot = [...hot].sort(
-    (left, right) =>
-      (KIND_INDEX.get(left.kind) ?? KIND_ORDER.length) -
-        (KIND_INDEX.get(right.kind) ?? KIND_ORDER.length) || oldestFirst(left, right),
-  );
+  const ordered = [...open].sort(byRenderPriority);
+  const shownItems: Array<LedgerItem> = ordered.slice(0, HOT_VIEW_LIMIT);
+  const shownOutcomes = [...checkpoint.dayOutcomes];
 
-  const lines: Array<string> = [
-    "A new day started, so KCode began a fresh provider session. The whole transcript is still in this thread; read it with kcode_thread_read.",
-  ];
-  if (checkpoint.direction !== "") lines.push(`Direction: ${checkpoint.direction}`);
-  if (checkpoint.momentum !== "") lines.push(`Momentum: ${checkpoint.momentum}`);
-  if (checkpoint.nextActions.length > 0) {
-    lines.push("Next actions:");
-    for (const action of checkpoint.nextActions) {
-      lines.push(
-        action.ref === undefined ? `- ${action.text}` : `- ${action.text} (ref: ${action.ref})`,
-      );
+  const buildHandoff = (
+    items: ReadonlyArray<LedgerItem>,
+    outcomes: ReadonlyArray<{ readonly text: string }>,
+  ): string => {
+    const lines: Array<string> = [
+      "A new day started, so KCode began a fresh provider session. The whole transcript is still in this thread; read it with kcode_thread_read.",
+    ];
+    if (checkpoint.direction !== "") lines.push(`Direction: ${checkpoint.direction}`);
+    if (checkpoint.momentum !== "") lines.push(`Momentum: ${checkpoint.momentum}`);
+    if (checkpoint.nextActions.length > 0) {
+      lines.push("Next actions:");
+      for (const action of checkpoint.nextActions) {
+        lines.push(
+          action.ref === undefined ? `- ${action.text}` : `- ${action.text} (ref: ${action.ref})`,
+        );
+      }
     }
+    if (open.length > 0) {
+      lines.push("Open items:");
+      for (const item of items) lines.push(itemLine(item, nowMs));
+      const omitted = open.length - items.length;
+      if (omitted > 0) lines.push(`(+${omitted} older items in ledger)`);
+    }
+    if (outcomes.length > 0) {
+      lines.push("Day outcomes:");
+      for (const outcome of outcomes) lines.push(`- ${outcome.text}`);
+    }
+    return [opening, ...lines, closing].join("\n");
+  };
+
+  let handoff = buildHandoff(shownItems, shownOutcomes);
+  while (handoff.length > DAY_HANDOFF_LIMIT && shownOutcomes.length > 0) {
+    shownOutcomes.pop();
+    handoff = buildHandoff(shownItems, shownOutcomes);
   }
-  if (open.length > 0) {
-    lines.push(
-      hot.length < open.length
-        ? `Open items (${hot.length} of ${open.length} shown; the rest are in the stored ledger, read with kcode_thread_read):`
-        : "Open items:",
-    );
-    for (const item of orderedHot) lines.push(itemLine(item, nowMs));
+  while (handoff.length > DAY_HANDOFF_LIMIT && shownItems.length > 0) {
+    shownItems.pop();
+    handoff = buildHandoff(shownItems, shownOutcomes);
   }
-  if (checkpoint.dayOutcomes.length > 0) {
-    lines.push("Day outcomes:");
-    for (const outcome of checkpoint.dayOutcomes) lines.push(`- ${outcome.text}`);
-  }
-  const handoff = clampHandoff([opening, ...lines, closing].join("\n"), closing);
 
   const users = [...checkpoint.userMessages].sort((left, right) => right.at.localeCompare(left.at));
   if (users.length === 0) return handoff;
