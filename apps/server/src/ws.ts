@@ -4,6 +4,7 @@ import {
   MaestroEnsureError,
   MaestroMemoryError,
   McpApiTokenError,
+  MemoryConsolidationError,
   OrchestrationDispatchCommandError,
   SuiteError,
 } from "@kcode/contracts";
@@ -249,6 +250,8 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as MaestroMemory from "./maestro/MaestroMemory.ts";
+import * as MaestroConsolidation from "./consolidation/MaestroConsolidation.ts";
+import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -283,6 +286,7 @@ import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewG
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
@@ -1506,6 +1510,40 @@ const toSuiteRpcError = (
   }
 };
 
+const toMemoryConsolidationRpcError = (
+  cause:
+    | SuiteService.SuiteStoreError
+    | SuiteService.SuiteNotFoundError
+    | SuiteService.SuiteInputError
+    | SuiteService.SuiteReadOnlyError
+    | SuiteService.SuiteConsolidationError
+    | MaestroConsolidation.MaestroConsolidationError
+    | MaestroMemory.MaestroMemoryStoreError
+    | SqlError.SqlError,
+): MemoryConsolidationError => {
+  switch (cause._tag) {
+    case "SuiteInputError":
+    case "SuiteConsolidationError":
+    case "MaestroConsolidationError":
+      return new MemoryConsolidationError({ message: cause.reason, cause });
+    case "SuiteReadOnlyError":
+    case "MaestroMemoryStoreError":
+      return new MemoryConsolidationError({ message: cause.message, cause });
+    case "SuiteNotFoundError":
+      return new MemoryConsolidationError({ message: "That Suite no longer exists.", cause });
+    case "SuiteStoreError":
+      return new MemoryConsolidationError({
+        message: "Failed to read or save Suite data.",
+        cause,
+      });
+    default:
+      return new MemoryConsolidationError({
+        message: "Failed to read or save memory consolidation data.",
+        cause,
+      });
+  }
+};
+
 const toMcpApiTokenRpcError = (cause: McpApiTokenStore.McpApiTokenStoreError): McpApiTokenError =>
   new McpApiTokenError({ message: cause.message, cause });
 
@@ -1534,6 +1572,7 @@ export const layerWsRpc = (
       const maestro = yield* MaestroService.MaestroService;
       const maestroMemory = yield* MaestroMemory.MaestroMemory;
       const suiteService = yield* SuiteService.SuiteService;
+      const memoryConsolidation = yield* MemoryConsolidation.MemoryConsolidation;
       const mcpApiTokens = yield* McpApiTokenStore.McpApiTokenStore;
       const controlPlaneMove = yield* ControlPlaneMove.ControlPlaneMove;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -3341,6 +3380,10 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.maestroForgetMemory]: (input) =>
           maestroMemory.forget(input).pipe(
+            // A hand forget is an erase, so the archive keeps no copy of this key.
+            Effect.tap(() =>
+              MaestroConsolidation.eraseArchivedEntries(input.key.trim().toLowerCase()),
+            ),
             Effect.mapError(
               (cause) =>
                 new MaestroMemoryError({
@@ -3392,6 +3435,55 @@ export const layerWsRpc = (
           suiteService.setCommitmentStateByUser(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.suitesDismissNeedsYou]: (input) =>
           suiteService.dismissNeedsYou(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.memoryConsolidationListRuns]: (input) =>
+          memoryConsolidation.listRuns(input.scope).pipe(
+            Effect.map((runs) => ({ runs: [...runs] })),
+            Effect.mapError(toMemoryConsolidationRpcError),
+          ),
+        [WS_METHODS.memoryConsolidationGetRun]: (input) =>
+          memoryConsolidation.getRun(input.runId).pipe(
+            Effect.map((run) => ({ run })),
+            Effect.mapError(toMemoryConsolidationRpcError),
+          ),
+        [WS_METHODS.memoryConsolidationListProposals]: (input) =>
+          memoryConsolidation.listProposals(input.runId).pipe(
+            Effect.map((proposals) => ({ proposals: [...proposals] })),
+            Effect.mapError(toMemoryConsolidationRpcError),
+          ),
+        [WS_METHODS.memoryConsolidationUndoRun]: (input) =>
+          memoryConsolidation.undoRun(input).pipe(Effect.mapError(toMemoryConsolidationRpcError)),
+        [WS_METHODS.memoryConsolidationApplyLosslessSet]: (input) =>
+          memoryConsolidation
+            .applyLosslessSet(input)
+            .pipe(Effect.mapError(toMemoryConsolidationRpcError)),
+        [WS_METHODS.memoryConsolidationApproveProposal]: (input) =>
+          memoryConsolidation.approveProposal(input).pipe(
+            Effect.map((proposal) => ({ proposal })),
+            Effect.mapError(toMemoryConsolidationRpcError),
+          ),
+        [WS_METHODS.memoryConsolidationDismissProposal]: (input) =>
+          memoryConsolidation.dismissProposal(input).pipe(
+            Effect.map((proposal) => ({ proposal })),
+            Effect.mapError(toMemoryConsolidationRpcError),
+          ),
+        [WS_METHODS.memoryConsolidationApproveAllProposals]: (input) =>
+          memoryConsolidation
+            .approveAllProposals(input)
+            .pipe(Effect.mapError(toMemoryConsolidationRpcError)),
+        [WS_METHODS.memoryConsolidationListJournal]: (input) =>
+          memoryConsolidation.listJournal(input.scope, input.limit).pipe(
+            Effect.map((entries) => ({ entries: [...entries] })),
+            Effect.mapError(toMemoryConsolidationRpcError),
+          ),
+        [WS_METHODS.memoryConsolidationEraseJournalEntry]: (input) =>
+          memoryConsolidation
+            .eraseJournalEntry(input.archiveId)
+            .pipe(Effect.mapError(toMemoryConsolidationRpcError)),
+        [WS_METHODS.memoryConsolidationRunNow]: (input) =>
+          memoryConsolidation.runNow(input).pipe(
+            Effect.map((run) => ({ run })),
+            Effect.mapError(toMemoryConsolidationRpcError),
+          ),
         [WS_METHODS.mcpApiTokensList]: () =>
           mcpApiTokens.list().pipe(
             Effect.map((tokens) => ({ tokens: [...tokens] })),

@@ -210,6 +210,50 @@ export function createSuiteEnvironmentAtoms<R, E>(
         label: "environment-data:suites:dismiss-suite-needs-you",
         tag: WS_METHODS.suitesDismissNeedsYou,
       }),
+      listMemoryConsolidationRuns: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:list-memory-consolidation-runs",
+        tag: WS_METHODS.memoryConsolidationListRuns,
+      }),
+      getMemoryConsolidationRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:get-memory-consolidation-run",
+        tag: WS_METHODS.memoryConsolidationGetRun,
+      }),
+      listMemoryConsolidationProposals: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:list-memory-consolidation-proposals",
+        tag: WS_METHODS.memoryConsolidationListProposals,
+      }),
+      undoMemoryConsolidationRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:undo-memory-consolidation-run",
+        tag: WS_METHODS.memoryConsolidationUndoRun,
+      }),
+      applyMemoryConsolidationLosslessSet: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:apply-memory-consolidation-lossless-set",
+        tag: WS_METHODS.memoryConsolidationApplyLosslessSet,
+      }),
+      approveMemoryConsolidationProposal: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:approve-memory-consolidation-proposal",
+        tag: WS_METHODS.memoryConsolidationApproveProposal,
+      }),
+      dismissMemoryConsolidationProposal: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:dismiss-memory-consolidation-proposal",
+        tag: WS_METHODS.memoryConsolidationDismissProposal,
+      }),
+      approveAllMemoryConsolidationProposals: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:approve-all-memory-consolidation-proposals",
+        tag: WS_METHODS.memoryConsolidationApproveAllProposals,
+      }),
+      listMemoryConsolidationJournal: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:list-memory-consolidation-journal",
+        tag: WS_METHODS.memoryConsolidationListJournal,
+      }),
+      eraseMemoryConsolidationJournalEntry: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:erase-memory-consolidation-journal-entry",
+        tag: WS_METHODS.memoryConsolidationEraseJournalEntry,
+      }),
+      runMemoryConsolidationNow: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:run-memory-consolidation-now",
+        tag: WS_METHODS.memoryConsolidationRunNow,
+      }),
     },
   };
 }

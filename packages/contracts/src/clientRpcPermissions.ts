@@ -71,6 +71,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.suitesUndoMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesUpdateCommitment]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesDismissNeedsYou]: AuthOrchestrationOperateScope,
+  [WS_METHODS.memoryConsolidationUndoRun]: AuthOrchestrationOperateScope,
+  [WS_METHODS.memoryConsolidationApplyLosslessSet]: AuthOrchestrationOperateScope,
+  [WS_METHODS.memoryConsolidationApproveProposal]: AuthOrchestrationOperateScope,
+  [WS_METHODS.memoryConsolidationDismissProposal]: AuthOrchestrationOperateScope,
+  [WS_METHODS.memoryConsolidationApproveAllProposals]: AuthOrchestrationOperateScope,
+  [WS_METHODS.memoryConsolidationEraseJournalEntry]: AuthOrchestrationOperateScope,
+  [WS_METHODS.memoryConsolidationRunNow]: AuthOrchestrationOperateScope,
   // Listing reveals who can reach this environment, so it needs the same grant as creating one.
   [WS_METHODS.mcpApiTokensList]: AuthAccessWriteScope,
   [WS_METHODS.mcpApiTokensCreate]: AuthAccessWriteScope,

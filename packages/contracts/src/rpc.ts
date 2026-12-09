@@ -57,6 +57,31 @@ import {
   SuitesSnapshot,
 } from "./suite.ts";
 import {
+  MemoryApproveAllProposalsInput,
+  MemoryApproveAllProposalsResult,
+  MemoryApproveProposalInput,
+  MemoryApproveProposalResult,
+  MemoryConsolidationApplyLosslessSetInput,
+  MemoryConsolidationApplyLosslessSetResult,
+  MemoryConsolidationEraseJournalEntryInput,
+  MemoryConsolidationEraseJournalEntryResult,
+  MemoryConsolidationError,
+  MemoryConsolidationGetRunInput,
+  MemoryConsolidationGetRunResult,
+  MemoryConsolidationListJournalInput,
+  MemoryConsolidationListJournalResult,
+  MemoryConsolidationListProposalsInput,
+  MemoryConsolidationListProposalsResult,
+  MemoryConsolidationListRunsInput,
+  MemoryConsolidationListRunsResult,
+  MemoryConsolidationRunNowInput,
+  MemoryConsolidationRunNowResult,
+  MemoryConsolidationUndoRunInput,
+  MemoryConsolidationUndoRunResult,
+  MemoryDismissProposalInput,
+  MemoryDismissProposalResult,
+} from "./memoryConsolidation.ts";
+import {
   McpApiTokenCreateInput,
   McpApiTokenCreateResult,
   McpApiTokenError,
@@ -634,6 +659,17 @@ export const WS_METHODS = {
   suitesUndoMemory: "suites.undoMemory",
   suitesUpdateCommitment: "suites.updateCommitment",
   suitesDismissNeedsYou: "suites.dismissNeedsYou",
+  memoryConsolidationListRuns: "memoryConsolidation.listRuns",
+  memoryConsolidationGetRun: "memoryConsolidation.getRun",
+  memoryConsolidationListProposals: "memoryConsolidation.listProposals",
+  memoryConsolidationUndoRun: "memoryConsolidation.undoRun",
+  memoryConsolidationApplyLosslessSet: "memoryConsolidation.applyLosslessSet",
+  memoryConsolidationApproveProposal: "memoryConsolidation.approveProposal",
+  memoryConsolidationDismissProposal: "memoryConsolidation.dismissProposal",
+  memoryConsolidationApproveAllProposals: "memoryConsolidation.approveAllProposals",
+  memoryConsolidationListJournal: "memoryConsolidation.listJournal",
+  memoryConsolidationEraseJournalEntry: "memoryConsolidation.eraseJournalEntry",
+  memoryConsolidationRunNow: "memoryConsolidation.runNow",
   mcpApiTokensList: "mcpApiTokens.list",
   mcpApiTokensCreate: "mcpApiTokens.create",
   mcpApiTokensRevoke: "mcpApiTokens.revoke",
@@ -1975,6 +2011,90 @@ const WsSuitesDismissNeedsYouRpc = Rpc.make(WS_METHODS.suitesDismissNeedsYou, {
   error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
 });
 
+const WsMemoryConsolidationListRunsRpc = Rpc.make(WS_METHODS.memoryConsolidationListRuns, {
+  payload: MemoryConsolidationListRunsInput,
+  success: MemoryConsolidationListRunsResult,
+  error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+});
+
+const WsMemoryConsolidationGetRunRpc = Rpc.make(WS_METHODS.memoryConsolidationGetRun, {
+  payload: MemoryConsolidationGetRunInput,
+  success: MemoryConsolidationGetRunResult,
+  error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+});
+
+const WsMemoryConsolidationListProposalsRpc = Rpc.make(
+  WS_METHODS.memoryConsolidationListProposals,
+  {
+    payload: MemoryConsolidationListProposalsInput,
+    success: MemoryConsolidationListProposalsResult,
+    error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsMemoryConsolidationUndoRunRpc = Rpc.make(WS_METHODS.memoryConsolidationUndoRun, {
+  payload: MemoryConsolidationUndoRunInput,
+  success: MemoryConsolidationUndoRunResult,
+  error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+});
+
+const WsMemoryConsolidationApplyLosslessSetRpc = Rpc.make(
+  WS_METHODS.memoryConsolidationApplyLosslessSet,
+  {
+    payload: MemoryConsolidationApplyLosslessSetInput,
+    success: MemoryConsolidationApplyLosslessSetResult,
+    error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsMemoryConsolidationApproveProposalRpc = Rpc.make(
+  WS_METHODS.memoryConsolidationApproveProposal,
+  {
+    payload: MemoryApproveProposalInput,
+    success: MemoryApproveProposalResult,
+    error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsMemoryConsolidationDismissProposalRpc = Rpc.make(
+  WS_METHODS.memoryConsolidationDismissProposal,
+  {
+    payload: MemoryDismissProposalInput,
+    success: MemoryDismissProposalResult,
+    error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsMemoryConsolidationApproveAllProposalsRpc = Rpc.make(
+  WS_METHODS.memoryConsolidationApproveAllProposals,
+  {
+    payload: MemoryApproveAllProposalsInput,
+    success: MemoryApproveAllProposalsResult,
+    error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsMemoryConsolidationListJournalRpc = Rpc.make(WS_METHODS.memoryConsolidationListJournal, {
+  payload: MemoryConsolidationListJournalInput,
+  success: MemoryConsolidationListJournalResult,
+  error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+});
+
+const WsMemoryConsolidationEraseJournalEntryRpc = Rpc.make(
+  WS_METHODS.memoryConsolidationEraseJournalEntry,
+  {
+    payload: MemoryConsolidationEraseJournalEntryInput,
+    success: MemoryConsolidationEraseJournalEntryResult,
+    error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsMemoryConsolidationRunNowRpc = Rpc.make(WS_METHODS.memoryConsolidationRunNow, {
+  payload: MemoryConsolidationRunNowInput,
+  success: MemoryConsolidationRunNowResult,
+  error: Schema.Union([MemoryConsolidationError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpApiTokensListRpc = Rpc.make(WS_METHODS.mcpApiTokensList, {
   payload: Schema.Struct({}),
   success: McpApiTokenListResult,
@@ -2979,6 +3099,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsSuitesUndoMemoryRpc,
   WsSuitesUpdateCommitmentRpc,
   WsSuitesDismissNeedsYouRpc,
+  WsMemoryConsolidationListRunsRpc,
+  WsMemoryConsolidationGetRunRpc,
+  WsMemoryConsolidationListProposalsRpc,
+  WsMemoryConsolidationUndoRunRpc,
+  WsMemoryConsolidationApplyLosslessSetRpc,
+  WsMemoryConsolidationApproveProposalRpc,
+  WsMemoryConsolidationDismissProposalRpc,
+  WsMemoryConsolidationApproveAllProposalsRpc,
+  WsMemoryConsolidationListJournalRpc,
+  WsMemoryConsolidationEraseJournalEntryRpc,
+  WsMemoryConsolidationRunNowRpc,
   WsMcpApiTokensListRpc,
   WsMcpApiTokensCreateRpc,
   WsMcpApiTokensRevokeRpc,

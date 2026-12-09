@@ -160,6 +160,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as MaestroMemory from "./maestro/MaestroMemory.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
+import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -902,6 +903,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "/tmp/kcode-maestro-test" }),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
   Layer.mock(SuiteService.SuiteService)({}),
+  Layer.mock(MemoryConsolidation.MemoryConsolidation)({}),
   Layer.mock(ControlPlaneMove.ControlPlaneMove)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
@@ -2156,6 +2158,142 @@ it.effect(
         ),
       ),
     ),
+);
+
+// Narrow the client to the memory consolidation RPCs under test; the full group's types are costly.
+const memoryConsolidationTags = [
+  WS_METHODS.memoryConsolidationListRuns,
+  WS_METHODS.memoryConsolidationGetRun,
+  WS_METHODS.memoryConsolidationListProposals,
+  WS_METHODS.memoryConsolidationUndoRun,
+  WS_METHODS.memoryConsolidationApplyLosslessSet,
+  WS_METHODS.memoryConsolidationApproveProposal,
+  WS_METHODS.memoryConsolidationDismissProposal,
+  WS_METHODS.memoryConsolidationApproveAllProposals,
+  WS_METHODS.memoryConsolidationListJournal,
+  WS_METHODS.memoryConsolidationEraseJournalEntry,
+  WS_METHODS.memoryConsolidationRunNow,
+] as const;
+type MemoryConsolidationRpcTag = (typeof memoryConsolidationTags)[number];
+const memoryConsolidationRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      MemoryConsolidationRpcTag
+    > => !(memoryConsolidationTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+it.effect("memory consolidation RPCs list runs, proposals and approvals", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const run = {
+      runId: "run-1",
+      scopeId: "maestro",
+      suiteId: null,
+      localDate: "2026-12-09",
+      mode: "shadow",
+      state: "planned",
+      createdAt: "2026-12-09T04:00:00.000Z",
+      appliedAt: null,
+      undoneAt: null,
+      appliedCount: 0,
+      proposalCount: 1,
+      droppedCount: 0,
+      charsBefore: 10,
+      charsAfter: null,
+      reason: null,
+    };
+    let proposalState = "pending";
+    const approvedIds: Array<string> = [];
+    const proposalOf = () => ({
+      proposalId: "proposal-1",
+      runId: "run-1",
+      op: { op: "archive", key: "a", reason: "cleanup" },
+      sources: [
+        {
+          key: "a",
+          text: "Old text",
+          kind: "preference",
+          origin: null,
+          updatedAt: "2026-12-09T04:00:00.000Z",
+        },
+      ],
+      state: proposalState,
+      createdAt: "2026-12-09T04:00:00.000Z",
+      resolvedAt: null,
+    });
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(MemoryConsolidation.MemoryConsolidation)({
+        listRuns: (() => Effect.succeed([run])) as never,
+        listProposals: (() => Effect.succeed([proposalOf()])) as never,
+        approveProposal: ((input: { readonly proposalId: string }) => {
+          approvedIds.push(input.proposalId);
+          proposalState = "approved";
+          return Effect.succeed(proposalOf());
+        }) as never,
+        runNow: (() => Effect.succeed(run)) as never,
+      }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("memory-consolidation-test"),
+        subject: "memory-consolidation-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(memoryConsolidationRpcs);
+
+      const listed = yield* client[WS_METHODS.memoryConsolidationListRuns]({
+        scope: { kind: "maestro" },
+      });
+      assert.lengthOf(listed.runs, 1);
+      assert.equal(listed.runs[0]?.runId, "run-1");
+
+      const proposals = yield* client[WS_METHODS.memoryConsolidationListProposals]({
+        runId: "run-1",
+      });
+      assert.equal(proposals.proposals[0]?.state, "pending");
+
+      const approved = yield* client[WS_METHODS.memoryConsolidationApproveProposal]({
+        proposalId: "proposal-1",
+      });
+      assert.equal(approved.proposal.state, "approved");
+      assert.deepEqual(approvedIds, ["proposal-1"]);
+
+      const now = yield* client[WS_METHODS.memoryConsolidationRunNow]({
+        scope: { kind: "maestro" },
+      });
+      assert.equal(now.run?.runId, "run-1");
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
 );
 
 it.effect("a git action that fails partway still refreshes the repository status", () =>

@@ -173,6 +173,18 @@ export const MemoryConsolidationGetRunResult = Schema.Struct({
 });
 export type MemoryConsolidationGetRunResult = typeof MemoryConsolidationGetRunResult.Type;
 
+export const MemoryConsolidationListProposalsInput = Schema.Struct({
+  runId: TrimmedNonEmptyString,
+});
+export type MemoryConsolidationListProposalsInput =
+  typeof MemoryConsolidationListProposalsInput.Type;
+
+export const MemoryConsolidationListProposalsResult = Schema.Struct({
+  proposals: Schema.Array(MemoryProposal),
+});
+export type MemoryConsolidationListProposalsResult =
+  typeof MemoryConsolidationListProposalsResult.Type;
+
 export const MemoryConsolidationUndoRunInput = Schema.Struct({
   runId: TrimmedNonEmptyString,
 });
@@ -251,3 +263,22 @@ export const MemoryConsolidationEraseJournalEntryResult = Schema.Struct({
 });
 export type MemoryConsolidationEraseJournalEntryResult =
   typeof MemoryConsolidationEraseJournalEntryResult.Type;
+
+export const MemoryConsolidationRunNowInput = Schema.Struct({
+  scope: MemoryConsolidationScope,
+});
+export type MemoryConsolidationRunNowInput = typeof MemoryConsolidationRunNowInput.Type;
+
+/** The run for today, or null when no run could be made (feature off, suite not owned, no model). */
+export const MemoryConsolidationRunNowResult = Schema.Struct({
+  run: Schema.NullOr(MemoryConsolidationRunSummary),
+});
+export type MemoryConsolidationRunNowResult = typeof MemoryConsolidationRunNowResult.Type;
+
+export class MemoryConsolidationError extends Schema.TaggedError<MemoryConsolidationError>()(
+  "MemoryConsolidationError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}

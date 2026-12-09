@@ -84,6 +84,28 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("reads memory consolidation runs with read scope and changes them only with operate scope", () => {
+    for (const method of [
+      WS_METHODS.memoryConsolidationListRuns,
+      WS_METHODS.memoryConsolidationGetRun,
+      WS_METHODS.memoryConsolidationListProposals,
+      WS_METHODS.memoryConsolidationListJournal,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+    for (const method of [
+      WS_METHODS.memoryConsolidationUndoRun,
+      WS_METHODS.memoryConsolidationApplyLosslessSet,
+      WS_METHODS.memoryConsolidationApproveProposal,
+      WS_METHODS.memoryConsolidationDismissProposal,
+      WS_METHODS.memoryConsolidationApproveAllProposals,
+      WS_METHODS.memoryConsolidationEraseJournalEntry,
+      WS_METHODS.memoryConsolidationRunNow,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
