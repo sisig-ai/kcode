@@ -85,7 +85,8 @@ export const buildMemoryBrief = <Entry extends BriefEntry>(
   let used = 0;
   for (const entry of sortMemoriesByAuthority(entries)) {
     const size = entry.key.length + entry.text.length;
-    if (used + size > budgetChars) continue;
+    // Owner entries are never omitted; the budget only covers the rest of the brief.
+    if (!isOwnerEntry(entry) && used + size > budgetChars) continue;
     used += size;
     shown.push(entry);
   }

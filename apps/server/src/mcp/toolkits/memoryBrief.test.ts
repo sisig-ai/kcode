@@ -7,11 +7,18 @@ import {
   renderMemoryBriefText,
 } from "./memoryBrief.ts";
 
-const entry = (key: string, kind: string, minute: number, text = `About ${key}.`) => ({
+const entry = (
+  key: string,
+  kind: string,
+  minute: number,
+  text = `About ${key}.`,
+  origin?: string,
+) => ({
   key,
   text,
   kind,
   updatedAt: `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`,
+  ...(origin === undefined ? {} : { origin }),
 });
 
 describe("buildMemoryBrief", () => {
@@ -51,6 +58,58 @@ describe("buildMemoryBrief", () => {
       "- [preference] never-merge-friday: About never-merge-friday.",
     );
     assert.isTrue(renderMemoryBriefText(brief).endsWith(brief.note ?? ""));
+  });
+
+  it("keeps every owner entry when the owner entries alone exceed the budget", () => {
+    const brief = buildMemoryBrief(
+      [
+        entry("thread-a", "thread", 10, "t".repeat(580)),
+        entry("owner-old", "preference", 0, "o".repeat(2_000), "owner"),
+        entry("thread-b", "thread", 11, "t".repeat(580)),
+        entry("owner-new", "fact", 1, "o".repeat(4_000), "owner"),
+      ],
+      1_000,
+    );
+
+    assert.deepEqual(
+      brief.entries.map(({ key }) => key),
+      ["owner-new", "owner-old"],
+    );
+    assert.equal(brief.omitted, 2);
+    assert.isDefined(brief.note);
+  });
+
+  it("keeps every owner entry when the remaining budget is tiny", () => {
+    const brief = buildMemoryBrief(
+      [
+        entry("rule", "preference", 0),
+        entry("decision", "fact", 1, "About decision.", "owner"),
+        entry("status", "thread", 2),
+      ],
+      10,
+    );
+
+    assert.deepEqual(
+      brief.entries.map(({ key }) => key),
+      ["decision", "rule"],
+    );
+    assert.equal(brief.omitted, 1);
+  });
+
+  it("reads a preference with no origin as the owner's and a coordinator preference as not", () => {
+    const brief = buildMemoryBrief(
+      [
+        entry("legacy-rule", "preference", 0),
+        entry("coordinator-rule", "preference", 1, "About coordinator-rule.", "coordinator"),
+      ],
+      10,
+    );
+
+    assert.deepEqual(
+      brief.entries.map(({ key }) => key),
+      ["legacy-rule"],
+    );
+    assert.equal(brief.omitted, 1);
   });
 });
 
