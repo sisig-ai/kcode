@@ -57,15 +57,25 @@ A Suite scope must be writable and hold an active lease at claim time, and the r
 
 Both checks are needed. A seal changes the state and keeps the epoch; a takeover raises the epoch. If either changes during a run, the write is refused and the run is marked as moved away.
 
-## Review only, in Phase 1
+## Review gates apply
 
-Phase 1 never applies a page without a person. Apply and reject work per page. Reject leaves the page's claims pending, so a later run can propose them again.
+A page never applies without a person. Apply and reject work per page. Reject leaves the page's claims pending, so a later run can propose them again. Agents read the pages that passed this gate, through the tools below.
 
 Undo is all-or-nothing for one applied ingest run. It refuses when any page in the run has a newer revision than the one the run wrote.
 
 ## Rendered views
 
 The index and log views are rendered from the page and run tables on read. A page or run that exists cannot be missing from them. The standing-orders page is rendered from owner memories and is never written by a model.
+
+## Agent access
+
+Agents read approved pages through the wiki tools in [tools.ts](../../apps/server/src/mcp/toolkits/suiteWiki/tools.ts). The tools are read-only and resolve the caller's Suite through the same store selection as memory and Artifacts in [store.ts](../../apps/server/src/mcp/toolkits/suiteWiki/store.ts), so a thread only reads its own Suite; an outside client names its Suite with `suite`.
+
+Retrieval order, in the prompt guidance and enforced by `suite_recall` in [recall.ts](../../apps/server/src/suite/recall.ts): what the user says now, the user's decisions in memory (`origin: owner`), compiled wiki pages, then other memory, commitments and Artifacts, then archived entries and checkpoints. Inside a page, a claim's cited quote outranks the sentence it supports.
+
+Linked machines are one way: the Suite's home machine pushes a snapshot through `kcode_suite_sync`, and the linked machine keeps it in memory only, with no table ([SuiteMirror.ts](../../apps/server/src/suite/SuiteMirror.ts)). A restart leaves that machine with no copy until the next sync pass, and the wiki tools refuse with a "no copy yet" message meanwhile. An older build is never sent the wiki argument. The snapshot is resent only when the wiki stamp or the user's decisions change, and it is bounded, with a count of pages left out ([SuiteRemoteSync.ts](../../apps/server/src/suite/SuiteRemoteSync.ts)).
+
+Prompt guidance lives in its own block and Codex entry ([runtimeInstructions.ts](../../packages/provider-core/src/server/runtimeInstructions.ts)) because Codex truncates an entry over 4,000 bytes and the personas have no room. Moving search guidance into a persona can push that entry over the cap and lose it silently.
 
 ## Two traps
 

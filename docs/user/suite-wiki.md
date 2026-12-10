@@ -22,6 +22,10 @@ Open any citation to see the source and the quoted words. If a source changes la
 
 Decisions you record in Suite memory are protected. A member report or an Artifact cannot remove an owner decision, even when it rewrites the same memory entry. **Standing orders** lists every owner decision verbatim.
 
+## How agents use the wiki
+
+The Suite agent and its threads search the wiki first and treat its pages as the record, below decisions you recorded. Agents search memory and Artifacts too, one store at a time or all at once, instead of reading through lists. A thread on a linked machine reads a copy of the wiki that arrives shortly after it connects. When the wiki is off, agents search memory and Artifacts instead.
+
 ## What it reads
 
 - Suite memory, including entries you recorded.
