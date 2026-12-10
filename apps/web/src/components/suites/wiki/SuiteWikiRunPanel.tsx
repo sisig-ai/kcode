@@ -236,7 +236,9 @@ function RunBody({
 
       {waiting > 0 ? (
         <p className="rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 text-muted-foreground text-xs">
-          {gt`${{ count: waiting }} source sections wait for the next run because of the daily limit.`}
+          {detail.run.trigger === "user"
+            ? gt`${{ count: waiting }} source sections are still waiting and will be retried on the next run.`
+            : gt`${{ count: waiting }} source sections wait for the next run because of the daily limit.`}
         </p>
       ) : null}
 

@@ -41,9 +41,9 @@ The run uses the model selection from the Suite chat's newest run and calls `gen
 
 ## The daily cap
 
-Unattended runs get 24 model calls per Suite per local day, counted across every run. A build you start yourself is not held to that and stops at a per-run ceiling of 100 calls. Each call is reserved in a transaction before it is made, including a repair retry, so two runs cannot spend the last call twice.
+Unattended runs get 24 model calls per Suite per local day, counted across every run. A build you start yourself has no call, section, or page limit and runs until every changed section is read and every touched page is composed. Each call is reserved in a transaction before it is made, including a repair retry, so two runs cannot spend the last call twice.
 
-Extract's budget is half the remaining calls, so weave keeps a reserve to plan pages even when extract is slow or repairs a reply.
+For unattended runs, extract's budget is half the remaining calls, so weave keeps a reserve to plan pages even when extract is slow or repairs a reply.
 
 ## Lease fencing
 

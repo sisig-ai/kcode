@@ -25293,6 +25293,10 @@
     ["count"],
     " sekcji źródeł czeka na następne uruchomienie z powodu dziennego limitu."
   ],
+  "0d0fd3bb336d51c8": [
+    ["count"],
+    " sekcji źródeł wciąż czeka i zostanie ponownie podjęta w następnym uruchomieniu."
+  ],
   "89a59d49a527cc1c": "Przegląd uruchomienia",
   "7aeffd69cc7621a6": "To uruchomienie jest niedostępne.",
   "a153730e91820e54": "Odrzuć wszystko",

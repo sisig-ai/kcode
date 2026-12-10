@@ -12,7 +12,7 @@ The wiki is off by default for each Suite. Turn it on in the Suite's Wiki view, 
 
 Select **Synthesize now** to read new or changed sources. KCode proposes page edits and shows each page before and after. Approve the pages you want and reject the rest. Rejecting keeps the claims waiting, so you can approve them after a later run.
 
-The wiki uses the Suite chat's own model. Unattended runs get 24 model calls per Suite per local day. A build you start yourself is not held to that and stops at a per-run ceiling of 100 calls.
+The wiki uses the Suite chat's own model. Unattended runs get 24 model calls per Suite per local day. A build you start yourself has no call, section, or page limit and runs until every changed section is read and every touched page is composed.
 
 ## Read a page
 

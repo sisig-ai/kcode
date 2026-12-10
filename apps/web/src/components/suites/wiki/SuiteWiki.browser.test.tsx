@@ -435,6 +435,17 @@ it("shows the run diff and applies or rejects one page", async () => {
   });
 });
 
+it("shows the neutral waiting line for a user run instead of the daily limit", async () => {
+  await using screen = await mount({}, { slug: null, runId: "run-1" });
+
+  await expect
+    .element(
+      screen.getByText("1 source sections are still waiting and will be retried on the next run."),
+    )
+    .toBeVisible();
+  expect(screen.container.textContent).not.toContain("daily limit");
+});
+
 it("undoes an applied run", async () => {
   await using screen = await mount({ applied: true }, { slug: null, runId: "run-1" });
 

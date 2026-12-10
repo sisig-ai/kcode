@@ -83,11 +83,29 @@ import * as WikiStore from "./WikiStore.ts";
 export const MODEL_CALL_TIMEOUT_MS = 240_000;
 // Backstop sits above the adapter timeout so the adapter's own error wins.
 export const MODEL_CALL_BACKSTOP_TIMEOUT = "260 seconds";
-// A safety ceiling per user-triggered run; unattended runs keep the daily cap.
-export const MANUAL_RUN_CALL_CAP = 100;
 const STALE_CLAIM_MS = 30 * 60_000;
 const MAX_REVISED_PAGES = 40;
 const MAX_CREATED_PAGES = 15;
+
+export const runLimits = (trigger: string, callsBefore: number) => {
+  if (trigger === "user") {
+    return {
+      callCap: Number.POSITIVE_INFINITY,
+      scope: "run" as const,
+      extractBudget: (hasChanged: boolean) => (hasChanged ? Number.POSITIVE_INFINITY : 0),
+      maxRevisedPages: Number.POSITIVE_INFINITY,
+      maxCreatedPages: Number.POSITIVE_INFINITY,
+    };
+  }
+  const remaining = Math.max(0, WIKI_DAILY_CALL_CAP - callsBefore);
+  return {
+    callCap: WIKI_DAILY_CALL_CAP,
+    scope: "day" as const,
+    extractBudget: (hasChanged: boolean) => (hasChanged ? Math.floor(remaining / 2) : 0),
+    maxRevisedPages: MAX_REVISED_PAGES,
+    maxCreatedPages: MAX_CREATED_PAGES,
+  };
+};
 const MAX_RUNS = 100;
 const MAX_SEARCH_HITS = 20;
 const KEPT_REVISIONS = 5;
@@ -318,6 +336,7 @@ const make = Effect.gen(function* () {
   const controlPlane = yield* ControlPlane.ControlPlane;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const scope = yield* Effect.scope;
+  const liveRunIds = new Set<string>();
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
@@ -700,6 +719,10 @@ const make = Effect.gen(function* () {
       settings.dailyRollover.time,
       settings.dailyRollover.timeZone,
     );
+    const liveClaimed = yield* WikiStore.claimedRun(suiteId).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+    );
+    if (liveClaimed !== null && liveRunIds.has(liveClaimed.runId)) return liveClaimed.runId;
     const staleBefore = DateTime.formatIso(DateTime.makeUnsafe(Date.parse(now) - STALE_CLAIM_MS));
     yield* WikiStore.failStaleClaims({ suiteId, before: staleBefore, now }).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
@@ -721,6 +744,7 @@ const make = Effect.gen(function* () {
       if (existing !== null) return existing.runId;
       return yield* new SuiteWikiError({ reason: "Could not start the wiki run." });
     }
+    liveRunIds.add(runId);
     yield* processRun({
       runId,
       suiteId,
@@ -729,6 +753,11 @@ const make = Effect.gen(function* () {
       coordinatorThreadId: suite.coordinatorThreadId,
     }).pipe(
       Effect.catchCause((cause) => failRunFromCause({ suiteId, runId, cause })),
+      Effect.ensuring(
+        Effect.sync(() => {
+          liveRunIds.delete(runId);
+        }),
+      ),
       Effect.forkIn(scope),
     );
     return runId;
@@ -934,11 +963,8 @@ const make = Effect.gen(function* () {
     const callsBefore = yield* WikiStore.callsOnDate(suiteId, localDate).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
-    const isManualRun = run.trigger === "user";
-    const remaining = isManualRun
-      ? MANUAL_RUN_CALL_CAP
-      : Math.max(0, WIKI_DAILY_CALL_CAP - callsBefore);
-    const extractBudget = changedUnits.length > 0 ? Math.floor(remaining / 2) : 0;
+    const limits = runLimits(run.trigger, callsBefore);
+    const extractBudget = limits.extractBudget(changedUnits.length > 0);
     let extractUsed = 0;
     let claimsExtracted = 0;
 
@@ -947,8 +973,8 @@ const make = Effect.gen(function* () {
         runId: input.runId,
         suiteId,
         localDate,
-        cap: isManualRun ? MANUAL_RUN_CALL_CAP : WIKI_DAILY_CALL_CAP,
-        scope: isManualRun ? "run" : "day",
+        cap: limits.callCap,
+        scope: limits.scope,
       }).pipe(
         Effect.mapError(() => new SuiteWikiError({ reason: "Could not reserve a model call." })),
       );
@@ -1144,8 +1170,8 @@ const make = Effect.gen(function* () {
 
     for (const [slug, slugClaims] of ranked) {
       const existing = pageBySlug.get(slug) ?? null;
-      if (existing !== null && revisedPages >= MAX_REVISED_PAGES) continue;
-      if (existing === null && createdPages >= MAX_CREATED_PAGES) continue;
+      if (existing !== null && revisedPages >= limits.maxRevisedPages) continue;
+      if (existing === null && createdPages >= limits.maxCreatedPages) continue;
       if (!(yield* reserve())) {
         capped = true;
         break;
@@ -1315,7 +1341,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
     const state: WikiRunState = pendingPlans.length > 0 ? "planned" : "noop";
-    const summary = `${counted(sourcesRead, "source", "sources")}, ${counted(pendingPlans.length, "page planned", "pages planned")}, ${counted(pendingAfter, "claim waiting", "claims waiting")}${capped ? (isManualRun ? "; call limit reached" : "; daily cap reached") : ""}`;
+    const summary = `${counted(sourcesRead, "source", "sources")}, ${counted(pendingPlans.length, "page planned", "pages planned")}, ${counted(pendingAfter, "claim waiting", "claims waiting")}${capped ? "; daily cap reached" : ""}`;
     const finalResult: RunResult = {
       dropped,
       findings,

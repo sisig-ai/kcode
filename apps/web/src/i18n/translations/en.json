@@ -23346,6 +23346,10 @@
     ["count"],
     " source sections wait for the next run because of the daily limit."
   ],
+  "0d0fd3bb336d51c8": [
+    ["count"],
+    " source sections are still waiting and will be retried on the next run."
+  ],
   "89a59d49a527cc1c": "Run review",
   "7aeffd69cc7621a6": "This run is not available.",
   "a153730e91820e54": "Reject all",

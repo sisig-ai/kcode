@@ -23691,6 +23691,10 @@
     ["count"],
     " Quellabschnitte warten wegen des Tageslimits auf den nächsten Lauf."
   ],
+  "0d0fd3bb336d51c8": [
+    ["count"],
+    " Quellabschnitte warten noch und werden beim nächsten Lauf erneut versucht."
+  ],
   "89a59d49a527cc1c": "Laufprüfung",
   "7aeffd69cc7621a6": "Dieser Lauf ist nicht verfügbar.",
   "a153730e91820e54": "Alle ablehnen",

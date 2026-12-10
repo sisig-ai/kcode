@@ -23640,6 +23640,10 @@
     ["count"],
     " seções de fontes aguardam a próxima execução por causa do limite diário."
   ],
+  "0d0fd3bb336d51c8": [
+    ["count"],
+    " seções de fontes ainda aguardam e serão tentadas novamente na próxima execução."
+  ],
   "89a59d49a527cc1c": "Revisão da execução",
   "7aeffd69cc7621a6": "Esta execução não está disponível.",
   "a153730e91820e54": "Rejeitar tudo",

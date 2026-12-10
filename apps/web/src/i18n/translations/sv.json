@@ -23484,6 +23484,10 @@
   "e0dddee71141a930": "Det gick inte att ångra körningen.",
   "bbf1549a705ce0cc": "Tillbaka till wikin",
   "394602c7047423af": [["count"], " källavsnitt väntar på nästa körning på grund av dygnsgränsen."],
+  "0d0fd3bb336d51c8": [
+    ["count"],
+    " källavsnitt väntar fortfarande och kommer att försökas igen vid nästa körning."
+  ],
   "89a59d49a527cc1c": "Körningsgranskning",
   "7aeffd69cc7621a6": "Körningen är inte tillgänglig.",
   "a153730e91820e54": "Avvisa alla",

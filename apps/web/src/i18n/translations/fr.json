@@ -23740,6 +23740,10 @@
     ["count"],
     " sections de sources attendent la prochaine exécution à cause de la limite quotidienne."
   ],
+  "0d0fd3bb336d51c8": [
+    ["count"],
+    " sections de sources attendent toujours et seront réessayées lors de la prochaine exécution."
+  ],
   "89a59d49a527cc1c": "Revue de l'exécution",
   "7aeffd69cc7621a6": "Cette exécution n'est pas disponible.",
   "a153730e91820e54": "Tout rejeter",

@@ -10,6 +10,7 @@ import {
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -753,7 +754,7 @@ it.effect("reserveCall day scope refuses at the daily cap, run scope checks the 
         runId: "run-b",
         suiteId: SUITE,
         localDate: "2026-07-10",
-        cap: SuiteWiki.MANUAL_RUN_CALL_CAP,
+        cap: Number.POSITIVE_INFINITY,
         scope: "run",
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       assert.isTrue(runReserved);
@@ -766,6 +767,107 @@ it.effect("reserveCall day scope refuses at the daily cap, run scope checks the 
         scope: "run",
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       assert.isFalse(runOverCap);
+    }),
+  );
+});
+
+it("runLimits gives unattended runs the daily numbers and user runs no limits", () => {
+  const unattended = SuiteWiki.runLimits("daily", 0);
+  assert.equal(unattended.callCap, 24);
+  assert.equal(unattended.scope, "day");
+  assert.equal(unattended.extractBudget(true), 12);
+  assert.equal(unattended.extractBudget(false), 0);
+  assert.equal(unattended.maxRevisedPages, 40);
+  assert.equal(unattended.maxCreatedPages, 15);
+  assert.equal(SuiteWiki.runLimits("agent", 20).extractBudget(true), 2);
+  const user = SuiteWiki.runLimits("user", 0);
+  assert.equal(user.callCap, Number.POSITIVE_INFINITY);
+  assert.equal(user.scope, "run");
+  assert.equal(user.extractBudget(true), Number.POSITIVE_INFINITY);
+  assert.equal(user.maxRevisedPages, Number.POSITIVE_INFINITY);
+  assert.equal(user.maxCreatedPages, Number.POSITIVE_INFINITY);
+});
+
+it.effect(
+  "a user build processes every section and plans every touched page with no limits",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        for (let page = 1; page <= 45; page += 1) {
+          yield* seedPage(sql, {
+            pageId: `page-rev-${page}`,
+            slug: `rev-${page}`,
+            body: "## Notes\n\nOld text.",
+          });
+        }
+        for (let index = 1; index <= 520; index += 1) {
+          const sentence = `Durable fact number ${index} is recorded here.`;
+          yield* seedMemory(sql, `fact-${index}`, `${sentence} ${"x".repeat(13_000)}`, "member");
+        }
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            const index = Number(/ref="fact-(\d+)"/.exec(prompt)?.[1] ?? "0");
+            const sentence = `Durable fact number ${index} is recorded here.`;
+            const page = ((index - 1) % 60) + 1;
+            const target = page <= 45 ? `rev-${page}` : `new-${page}`;
+            return extractReply([
+              { unit: "u1", claims: [claim({ text: sentence, quote: sentence, target })] },
+            ]);
+          }
+          return weaveReply({
+            edits: [
+              {
+                op: prompt.includes("Page: [[") ? "append_to_section" : "add_section",
+                path: "Notes",
+                text: "A durable fact. [^c1]",
+              },
+            ],
+          });
+        };
+        yield* TestClock.setTime(BASE_MS);
+        const runId = yield* wiki.synthesize(SUITE);
+        yield* drain(20_000);
+        const detail = yield* wiki.readRun(SUITE, runId);
+        assert.equal(detail.pendingUnits, 0);
+        assert.lengthOf(detail.pages, 60);
+        assert.isTrue(detail.pages.every((page) => page.outcome === "pending"));
+        assert.isAbove(harness.calls.length, 100);
+        assert.equal(
+          harness.calls.filter((call) => call.prompt.startsWith("# Extract claims")).length,
+          520,
+        );
+        assert.lengthOf(yield* claimRows(sql), 520);
+        const summary = detail.run.summary ?? "";
+        assert.notInclude(summary, "cap reached");
+        assert.notInclude(summary, "limit reached");
+      }),
+    );
+  },
+);
+
+it.effect("a second synthesize returns a live long run instead of stale-failing it", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "fact", "One durable fact goes here.");
+      const gate = yield* Deferred.make<void>();
+      harness.duringGenerate = Deferred.await(gate);
+      yield* TestClock.setTime(BASE_MS);
+      const first = yield* wiki.synthesize(SUITE);
+      yield* drain(200);
+      assert.isAbove(harness.calls.length, 0);
+      // Age the claim directly: advancing TestClock 31 minutes would fire the 260s model timeout.
+      yield* sql`
+        UPDATE wiki_runs SET claimed_at = ${iso(BASE_MS - 31 * 60_000)} WHERE run_id = ${first}
+      `;
+      const second = yield* wiki.synthesize(SUITE);
+      assert.equal(second, first);
+      const runs = yield* runRows(sql);
+      assert.lengthOf(runs, 1);
+      assert.equal(runs[0]?.state, "claimed");
     }),
   );
 });
