@@ -18,7 +18,10 @@ import { assertOwnSuiteRef, suiteFailure, suiteForCall } from "../suite/access.t
 
 export interface SuiteArtifactStore {
   readonly list: () => Effect.Effect<ReadonlyArray<SuiteArtifactSummary>, OrchestratorMcpFailure>;
-  readonly read: (name: string) => Effect.Effect<SuiteArtifact, OrchestratorMcpFailure>;
+  /** The artifact, or none when no artifact has that name. */
+  readonly read: (
+    name: string,
+  ) => Effect.Effect<Option.Option<SuiteArtifact>, OrchestratorMcpFailure>;
   readonly write: (input: {
     readonly name: string;
     readonly content: string;
@@ -46,12 +49,8 @@ export const readArtifactsUpTo = Effect.fn("suite.readArtifactsUpTo")(function* 
   const summaries = yield* store.list();
   const artifacts: Array<SuiteArtifact> = [];
   for (const summary of summaries.slice(0, limit)) {
-    const read = yield* Effect.result(store.read(summary.name));
-    if (read._tag === "Success") {
-      artifacts.push(read.success);
-    } else if (!read.failure.message.startsWith("No artifact named")) {
-      return yield* read.failure;
-    }
+    const read = yield* store.read(summary.name);
+    if (Option.isSome(read)) artifacts.push(read.value);
   }
   return { artifacts, omitted: Math.max(0, summaries.length - limit) };
 });
@@ -69,6 +68,23 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
   const suites = yield* SuiteService.SuiteService;
   const mirrors = yield* SuiteMirror.SuiteMirror;
 
+  const readLocal = (suiteId: Suite["id"], name: string) =>
+    suites.readArtifact({ suiteId, name }).pipe(
+      Effect.map(Option.some),
+      Effect.catchTags({
+        SuiteInputError: () => Effect.succeed(Option.none<SuiteArtifact>()),
+      }),
+      Effect.mapError(suiteFailure),
+    );
+  const readMirrored = (home: SuiteMirror.SuiteMirrorHome, name: string) =>
+    mirrors.read({ home, name }).pipe(
+      Effect.map(Option.some),
+      Effect.catchTags({
+        SuiteInputError: () => Effect.succeed(Option.none<SuiteArtifact>()),
+      }),
+      Effect.mapError(suiteFailure),
+    );
+
   if (threadId !== undefined) {
     const home: Option.Option<{ readonly suite: Suite; readonly agent: boolean }> = yield* suites
       .suiteOfThread({ threadId })
@@ -79,8 +95,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
       return {
         store: {
           list: () => suites.listArtifacts(suite.id).pipe(Effect.mapError(suiteFailure)),
-          read: (name) =>
-            suites.readArtifact({ suiteId: suite.id, name }).pipe(Effect.mapError(suiteFailure)),
+          read: (name) => readLocal(suite.id, name),
           write: (input) =>
             suites
               .writeArtifact({ suiteId: suite.id, ...input, threadId })
@@ -101,7 +116,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
       return {
         store: {
           list: () => mirrors.list(mirror).pipe(Effect.mapError(suiteFailure)),
-          read: (name) => mirrors.read({ home: mirror, name }).pipe(Effect.mapError(suiteFailure)),
+          read: (name) => readMirrored(mirror, name),
           write: (input) =>
             mirrors.write({ home: mirror, ...input, threadId }).pipe(Effect.mapError(suiteFailure)),
           delete: (name) =>
@@ -119,8 +134,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
   return {
     store: {
       list: () => suites.listArtifacts(suite.id).pipe(Effect.mapError(suiteFailure)),
-      read: (name) =>
-        suites.readArtifact({ suiteId: suite.id, name }).pipe(Effect.mapError(suiteFailure)),
+      read: (name) => readLocal(suite.id, name),
       write: (input) =>
         suites
           .writeArtifact({ suiteId: suite.id, ...input })

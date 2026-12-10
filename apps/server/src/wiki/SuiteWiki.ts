@@ -665,6 +665,16 @@ const make = Effect.gen(function* () {
       if (group === undefined) claimsByPage.set(claim.pageId, [claim]);
       else group.push(claim);
     }
+    const linksToBySlug = new Map(counts.pages.map((page) => [page.slug, wikilinksIn(page.body)]));
+    const linkedFromBySlug = new Map<string, Array<string>>();
+    linkedFromBySlug.set(STANDING_ORDERS_SLUG, []);
+    for (const page of counts.pages) linkedFromBySlug.set(page.slug, []);
+    for (const page of counts.pages) {
+      for (const target of linksToBySlug.get(page.slug) ?? []) {
+        if (target === page.slug) continue;
+        linkedFromBySlug.get(target)?.push(page.slug);
+      }
+    }
     const pages = counts.pages.map((row) => {
       const pageClaims = claimsByPage.get(row.pageId) ?? [];
       return {
@@ -675,8 +685,8 @@ const make = Effect.gen(function* () {
         citations: pageClaims
           .filter((claim) => claim.marker !== null)
           .map((claim) => toCitation(claim, claim.marker!)),
-        linksTo: wikilinksIn(row.body),
-        linkedFrom: linkedFrom(counts.pages, row.slug),
+        linksTo: linksToBySlug.get(row.slug) ?? [],
+        linkedFrom: linkedFromBySlug.get(row.slug) ?? [],
       } satisfies WikiPage;
     });
     const standingBody = renderStandingOrders(entries);
@@ -687,7 +697,7 @@ const make = Effect.gen(function* () {
       updatedBy: "server",
       citations: [],
       linksTo: wikilinksIn(standingBody),
-      linkedFrom: linkedFrom(counts.pages, STANDING_ORDERS_SLUG),
+      linkedFrom: linkedFromBySlug.get(STANDING_ORDERS_SLUG) ?? [],
     };
     const allPages = [standing, ...pages];
     return {

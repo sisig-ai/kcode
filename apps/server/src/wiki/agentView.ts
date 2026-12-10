@@ -1,6 +1,7 @@
 /** Pure reads over a Suite wiki snapshot: conflict blocks, category counts, index bounds, ranked search. */
 import type { WikiCitation, WikiPage, WikiPageSummary } from "@kcode/contracts";
 
+import { wordsOf } from "../suite/recall.ts";
 import { WIKI_CATEGORIES } from "./types.ts";
 
 export interface AgentCategoryCount {
@@ -102,15 +103,6 @@ export const boundIndexPages = <Page extends WikiPageSummary>(
   return { pages: kept, omittedPages, ...(note === undefined ? {} : { note }) };
 };
 
-const queryWords = (query: string): string[] => [
-  ...new Set(
-    query
-      .toLowerCase()
-      .split(/[^a-z0-9]+/u)
-      .filter(Boolean),
-  ),
-];
-
 const includesWord = (text: string, words: ReadonlyArray<string>): boolean => {
   const lower = text.toLowerCase();
   return words.some((word) => lower.includes(word));
@@ -175,7 +167,7 @@ export const searchWikiPages = (
   query: string,
   limit: number = SEARCH_HIT_LIMIT,
 ): AgentSearchHit[] => {
-  const words = queryWords(query);
+  const words = wordsOf(query);
   if (words.length === 0) return [];
   return pages
     .map((page) => ({ page, score: scoreOf(page, words) }))

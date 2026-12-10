@@ -93,6 +93,18 @@ it("caps hits at 20, windows the excerpt around the first match, and returns not
   assert.deepEqual(searchWikiPages(many, "  "), []);
 });
 
+it("ignores one-letter query words, like recall does", () => {
+  const pages = [
+    page({ slug: "alpha", title: "Alpha", body: "A harmless page about things." }),
+    page({ slug: "parser-plan", title: "Parser plan", body: "Build order." }),
+  ];
+  assert.deepEqual(searchWikiPages(pages, "a"), []);
+  assert.deepEqual(
+    searchWikiPages(pages, "a parser").map((hit) => hit.slug),
+    ["parser-plan"],
+  );
+});
+
 it("returns each conflict block whole, counted by its header", () => {
   const body = [
     "Intro.",

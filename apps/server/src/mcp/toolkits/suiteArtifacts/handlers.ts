@@ -1,4 +1,6 @@
+import { OrchestratorMcpFailure } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { searchArtifacts } from "../../../suite/artifactSearch.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -23,7 +25,14 @@ export const layer = McpToolAccess.toLayer(SuiteArtifactsToolkit, {
   suite_artifact_read: McpToolAccess.readsAsCallerOrExternal((input: SuiteArtifactReadInput) =>
     Effect.gen(function* () {
       const { store } = yield* artifactStoreOfCaller(input.suite);
-      return yield* store.read(input.name);
+      const artifact = yield* store.read(input.name);
+      if (Option.isNone(artifact)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `No artifact named '${input.name.trim()}'.`,
+        });
+      }
+      return artifact.value;
     }),
   ),
   suite_artifact_search: McpToolAccess.readsAsCallerOrExternal((input: SuiteArtifactSearchInput) =>

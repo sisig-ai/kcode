@@ -168,10 +168,6 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
     readonly lastRunState: string | null;
     readonly pageUpdatedAt: string | null;
     readonly pendingClaims: number;
-    readonly revisionSum: number;
-    readonly compiledThrough: string | null;
-    readonly appliedClaims: number;
-    readonly staleQuotes: number;
   }>`
       SELECT
         (SELECT wiki_enabled FROM suites WHERE suite_id = ${suiteId}) AS "enabled",
@@ -184,16 +180,7 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
         (SELECT MAX(updated_at) FROM wiki_pages WHERE suite_id = ${suiteId})
           AS "pageUpdatedAt",
         (SELECT COUNT(*) FROM wiki_claims WHERE suite_id = ${suiteId} AND state = 'pending')
-          AS "pendingClaims",
-        (SELECT COALESCE(SUM(revision), 0) FROM wiki_pages
-          WHERE suite_id = ${suiteId} AND state = 'active') AS "revisionSum",
-        (SELECT MAX(compiled_through) FROM wiki_pages
-          WHERE suite_id = ${suiteId} AND state = 'active') AS "compiledThrough",
-        (SELECT COUNT(*) FROM wiki_claims WHERE suite_id = ${suiteId} AND state = 'applied')
-          AS "appliedClaims",
-        (SELECT COUNT(*) FROM wiki_claims
-          WHERE suite_id = ${suiteId} AND state = 'applied' AND quote_state <> 'valid')
-          AS "staleQuotes"
+          AS "pendingClaims"
     `;
   const row = rows[0];
   const enabled = row?.enabled === 1;
@@ -214,10 +201,6 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
       lastRunState ?? "",
       pageUpdatedAt ?? "",
       row?.pendingClaims ?? 0,
-      row?.revisionSum ?? 0,
-      row?.compiledThrough ?? "",
-      row?.appliedClaims ?? 0,
-      row?.staleQuotes ?? 0,
     ].join(":"),
   };
 });

@@ -1530,3 +1530,34 @@ it.effect("the Suite wiki summary stamp changes after an apply", () => {
     }),
   );
 });
+
+it.effect("agentSnapshot derives linksTo and linkedFrom for a three-page wiki", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedPage(sql, {
+        pageId: "page-alpha",
+        slug: "alpha",
+        body: "See [[beta]] and [[alpha]].",
+      });
+      yield* seedPage(sql, { pageId: "page-beta", slug: "beta", body: "See [[gamma]]." });
+      yield* seedPage(sql, {
+        pageId: "page-gamma",
+        slug: "gamma",
+        body: "See [[alpha]] and [[standing-orders]].",
+      });
+
+      const snapshot = yield* wiki.agentSnapshot(SUITE);
+      const bySlug = new Map(snapshot.pages.map((page) => [page.slug, page]));
+      assert.deepEqual(bySlug.get("alpha")?.linksTo, ["beta", "alpha"]);
+      assert.deepEqual(bySlug.get("alpha")?.linkedFrom, ["gamma"]);
+      assert.deepEqual(bySlug.get("beta")?.linksTo, ["gamma"]);
+      assert.deepEqual(bySlug.get("beta")?.linkedFrom, ["alpha"]);
+      assert.deepEqual(bySlug.get("gamma")?.linksTo, ["alpha", "standing-orders"]);
+      assert.deepEqual(bySlug.get("gamma")?.linkedFrom, ["beta"]);
+      assert.deepEqual(bySlug.get("standing-orders")?.linksTo, []);
+      assert.deepEqual(bySlug.get("standing-orders")?.linkedFrom, ["gamma"]);
+    }),
+  );
+});
