@@ -66,7 +66,7 @@ export const coordinatorMemoryBrief = Effect.fn("coordinatorMemoryBrief")(functi
     const wiki = suite.value.wiki;
     const wikiLine =
       wiki?.enabled === true && wiki.pageCount > 0
-        ? `This Suite has a compiled wiki (${wiki.pageCount} pages): search it first with suite_recall or suite_wiki_search, then suite_wiki_read.`
+        ? `This Suite has a compiled wiki (${wiki.pageCount} pages): search it first with suite_wiki_search, then suite_wiki_read; suite_recall searches everything at once.`
         : "";
     if (entries.length === 0 && commitments.length === 0 && wikiLine === "") return "";
     const commitmentChars = commitments.reduce((sum, line) => sum + line.length, 0);

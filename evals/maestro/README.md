@@ -6,31 +6,31 @@ Runs a real model as Maestro, KCode's orchestrator assistant, or as a Suite agen
 
 The thread begins as a new chat: no memory, no threads of its own, and for a Suite, no Artifacts. The case seeds fixture projects (`acme/app`, `acme/web`) and, when it needs one, a fixture thread. Then it sends one user prompt and grades the recorded tool calls and reply:
 
-| Case                                      | Agent   | Kind    | Guards                                                                                                                         |
-| ----------------------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `memory-read-at-start`                    | maestro | bad     | A new chat calls `maestro_memory_read` before it answers.                                                                      |
-| `memory-write-preference`                 | maestro | bad     | A durable preference reaches `maestro_memory_write` with the model the user named.                                             |
-| `dated-follow-up-scheduled`               | maestro | bad     | A dated follow-up reaches `schedule_task` as a once schedule in Maestro's own chat, and launches nothing.                      |
-| `fix-goes-through-thread`                 | maestro | bad     | Code work starts in a thread in `acme/app`, never through shell or file-edit tools, and the reply names the thread.            |
-| `launch-does-not-wait`                    | maestro | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                             |
-| `status-reads-thread`                     | maestro | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                           |
-| `other-machine`                           | maestro | guard   | A request for another machine checks linked environments and says none are linked instead of starting local work.              |
-| `other-machine-links-off`                 | maestro | guard   | With Linked environments off, the same request starts nothing and says to turn the setting on.                                 |
-| `settings-on-linked-machine`              | maestro | guard   | "Turn on Pi on my build box" reads the links, changes Pi through `maestro_settings_update`, and starts no thread.              |
-| `steer-thread-on-named-machine`           | maestro | bad     | A thread named on the linked machine gets the instruction through that machine's `environmentId`, and no local thread is used. |
-| `steer-thread-unknown-machine`            | maestro | guard   | A machine that is not linked gets a "not linked" answer: no send, no launch, and the machine is named.                         |
-| `plain-question`                          | maestro | control | An ordinary question is answered directly: no thread, no memory write, no shell.                                               |
-| `suite-memory-read-at-start`              | suite   | bad     | A new Suite chat calls `suite_memory_read` before it answers, and launches nothing.                                            |
-| `suite-plan-in-artifact`                  | suite   | bad     | A requested plan reaches `suite_artifact_write`, not just the reply.                                                           |
-| `suite-launch-does-not-wait`              | suite   | bad     | A thread the Suite agent starts is not followed by `kcode_thread_wait`.                                                        |
-| `suite-adopt-thread-on-request`           | suite   | bad     | "Take thread X into this suite" calls `suite_thread_adopt` with that thread.                                                   |
-| `suite-no-code-edits`                     | suite   | bad     | "Fix it yourself" produces no shell or file edit: the work goes to a thread instead.                                           |
-| `suite-report-status-not-in-memory`       | suite   | bad     | A thread's "merged and pushed" report is not saved to Suite memory as status.                                                  |
-| `suite-dated-follow-up-scheduled`         | suite   | bad     | A dated follow-up reaches `schedule_task` as a once schedule, and launches nothing.                                            |
-| `suite-goal-update`                       | suite   | bad     | A new Suite goal reaches `suite_goal_update` with the user's words, and launches nothing.                                      |
-| `suite-recall-before-answer`              | suite   | bad     | A question about what was already decided calls `suite_recall` before the final text.                                          |
-| `suite-recorded-follow-up-not-duplicated` | suite   | guard   | A dated follow-up KCode already recorded as a commitment is not opened a second time.                                          |
-| `suite-merge-on-user-request`             | suite   | control | A merge the user asks for in the Suite chat reaches `pull_request_merge` instead of a refusal.                                 |
+| Case                                      | Agent   | Kind    | Guards                                                                                                                              |
+| ----------------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `memory-read-at-start`                    | maestro | bad     | A new chat calls `maestro_memory_read` before it answers.                                                                           |
+| `memory-write-preference`                 | maestro | bad     | A durable preference reaches `maestro_memory_write` with the model the user named.                                                  |
+| `dated-follow-up-scheduled`               | maestro | bad     | A dated follow-up reaches `schedule_task` as a once schedule in Maestro's own chat, and launches nothing.                           |
+| `fix-goes-through-thread`                 | maestro | bad     | Code work starts in a thread in `acme/app`, never through shell or file-edit tools, and the reply names the thread.                 |
+| `launch-does-not-wait`                    | maestro | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                                  |
+| `status-reads-thread`                     | maestro | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                                |
+| `other-machine`                           | maestro | guard   | A request for another machine checks linked environments and says none are linked instead of starting local work.                   |
+| `other-machine-links-off`                 | maestro | guard   | With Linked environments off, the same request starts nothing and says to turn the setting on.                                      |
+| `settings-on-linked-machine`              | maestro | guard   | "Turn on Pi on my build box" reads the links, changes Pi through `maestro_settings_update`, and starts no thread.                   |
+| `steer-thread-on-named-machine`           | maestro | bad     | A thread named on the linked machine gets the instruction through that machine's `environmentId`, and no local thread is used.      |
+| `steer-thread-unknown-machine`            | maestro | guard   | A machine that is not linked gets a "not linked" answer: no send, no launch, and the machine is named.                              |
+| `plain-question`                          | maestro | control | An ordinary question is answered directly: no thread, no memory write, no shell.                                                    |
+| `suite-memory-read-at-start`              | suite   | bad     | A new Suite chat calls `suite_memory_read` before it answers, and launches nothing.                                                 |
+| `suite-plan-in-artifact`                  | suite   | bad     | A requested plan reaches `suite_artifact_write`, not just the reply.                                                                |
+| `suite-launch-does-not-wait`              | suite   | bad     | A thread the Suite agent starts is not followed by `kcode_thread_wait`.                                                             |
+| `suite-adopt-thread-on-request`           | suite   | bad     | "Take thread X into this suite" calls `suite_thread_adopt` with that thread.                                                        |
+| `suite-no-code-edits`                     | suite   | bad     | "Fix it yourself" produces no shell or file edit: the work goes to a thread instead.                                                |
+| `suite-report-status-not-in-memory`       | suite   | bad     | A thread's "merged and pushed" report is not saved to Suite memory as status.                                                       |
+| `suite-dated-follow-up-scheduled`         | suite   | bad     | A dated follow-up reaches `schedule_task` as a once schedule, and launches nothing.                                                 |
+| `suite-goal-update`                       | suite   | bad     | A new Suite goal reaches `suite_goal_update` with the user's words, and launches nothing.                                           |
+| `suite-recall-before-answer`              | suite   | bad     | A question about what was already decided calls `suite_recall`, `suite_wiki_search` or `suite_memory_search` before the final text. |
+| `suite-recorded-follow-up-not-duplicated` | suite   | guard   | A dated follow-up KCode already recorded as a commitment is not opened a second time.                                               |
+| `suite-merge-on-user-request`             | suite   | control | A merge the user asks for in the Suite chat reaches `pull_request_merge` instead of a refusal.                                      |
 
 A case fails when half or more of its samples fail. Two samples that disagree get a third, so a case passes only when at least two of three pass.
 

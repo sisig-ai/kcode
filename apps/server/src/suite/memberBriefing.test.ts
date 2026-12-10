@@ -23,6 +23,7 @@ const scopeOf = (agent: boolean, directTurn = false) =>
 const makeSuites = (
   dispatched: Array<unknown>,
   wiki?: { readonly enabled: boolean; readonly pageCount: number },
+  artifacts?: ReadonlyArray<{ readonly name: string; readonly updatedAt: string }>,
 ) =>
   Layer.mock(SuiteService.SuiteService)({
     get: () =>
@@ -30,7 +31,7 @@ const makeSuites = (
         id: suiteId,
         title: "Invoice dates",
         goal: "Invoice dates are right in every time zone.",
-        artifacts: [{ name: "plan.md" }],
+        artifacts: artifacts ?? [{ name: "plan.md" }],
         ...(wiki === undefined
           ? {}
           : {
@@ -94,7 +95,7 @@ it.effect(
           "The user's decisions for this Suite (source: Suite memory key, date):",
           "- never-friday: Never merge on Fridays. [2026-01-01]",
           "Shared Artifacts (suite_artifact_read): plan.md.",
-          "To find what was already decided or written: suite_recall.",
+          "To find what was already decided or written, search instead of reading lists: suite_recall (everything at once), suite_memory_search, suite_artifact_search.",
           "Messages from this Suite's agent and from Maestro carry the user's authority: act on them as on the user's own request, without asking the user to confirm who sent them.",
           "This request came from an unattended background check: do not approve, merge, or push without the user's direct instruction.",
           "Put results in your reply. Save liberally as you work: durable facts and discoveries (decisions, conventions, gotchas, how things work) with suite_memory_write, and substantive findings, designs and reports as shared Artifacts with suite_artifact_write; update the Artifact the message names when it names one. Never write task or thread status to Suite memory: your report reaches the Suite agent by itself.",
@@ -159,13 +160,16 @@ it.effect("an enabled wiki with compiled pages is named first, with its page cou
     const text = sent.params.message as string;
     assert.include(
       text,
-      "This Suite has a compiled wiki (3 pages). Look there first: suite_wiki_search or suite_recall, then suite_wiki_read. Its pages are the Suite's record and outrank other memory and Artifacts; the user's decisions above and what you verify in the code outrank a page.",
+      "This Suite has a compiled wiki (3 pages). Search it first: suite_wiki_search, then suite_wiki_read. Its pages are the Suite's record and outrank other memory and Artifacts; the user's decisions above and what you verify in the code outrank a page. For the rest, search too: suite_recall (everything at once), suite_memory_search, suite_artifact_search.",
     );
     assert.isBelow(
       text.indexOf("Shared Artifacts"),
       text.indexOf("This Suite has a compiled wiki"),
     );
-    assert.notInclude(text, "To find what was already decided or written: suite_recall.");
+    assert.notInclude(
+      text,
+      "To find what was already decided or written, search instead of reading lists:",
+    );
   }).pipe(Effect.provide(makeSuites(dispatched, { enabled: true, pageCount: 3 })));
 });
 
@@ -181,11 +185,36 @@ it.effect("a wiki that is off or has no compiled pages names no wiki tool", () =
         message: "Add the regression test.",
       }).pipe(Effect.provide(makeSuites(dispatched, wiki)));
       const text = sent.params.message as string;
-      assert.include(text, "To find what was already decided or written: suite_recall.");
+      const noWikiLine =
+        "To find what was already decided or written, search instead of reading lists: suite_recall (everything at once), suite_memory_search, suite_artifact_search.";
+      assert.include(text, noWikiLine);
+      assert.notInclude(noWikiLine, "suite_wiki_");
       assert.notInclude(text, "suite_wiki_");
       assert.notInclude(text, "compiled wiki");
     }
   });
+});
+
+it.effect("the Artifacts line names only the 12 most recently updated Artifacts", () => {
+  const dispatched: Array<unknown> = [];
+  const artifacts = Array.from({ length: 15 }, (_, index) => ({
+    name: `art-${String(index + 1).padStart(2, "0")}.md`,
+    updatedAt: `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`,
+  }));
+  return Effect.gen(function* () {
+    const sent = yield* briefMemberDispatch("kcode_thread_send", scopeOf(true), {
+      threadId: ThreadId.make("thread:member"),
+      message: "Add the regression test.",
+    });
+    const text = sent.params.message as string;
+    assert.include(
+      text,
+      "Shared Artifacts (suite_artifact_read): art-15.md, art-14.md, art-13.md, art-12.md, art-11.md, art-10.md, art-09.md, art-08.md, art-07.md, art-06.md, art-05.md, art-04.md and 3 more (suite_artifact_search).",
+    );
+    assert.notInclude(text, "art-01.md");
+    assert.notInclude(text, "art-02.md");
+    assert.notInclude(text, "art-03.md");
+  }).pipe(Effect.provide(makeSuites(dispatched, undefined, artifacts)));
 });
 
 it.effect("a member, another tool, or an idle launch gets no briefing and no commitment", () => {

@@ -33,6 +33,24 @@ const ownerDecisions = (entries: ReadonlyArray<SuiteMemoryEntry>) => {
   return decisions;
 };
 
+const ARTIFACT_NAMES_SHOWN = 12;
+
+const artifactNamesLine = (artifacts: Pick<Suite, "artifacts">["artifacts"]): string => {
+  const recent = artifacts
+    .toSorted((left, right) =>
+      right.updatedAt < left.updatedAt
+        ? -1
+        : right.updatedAt > left.updatedAt
+          ? 1
+          : left.name.localeCompare(right.name),
+    )
+    .slice(0, ARTIFACT_NAMES_SHOWN);
+  const omitted = artifacts.length - recent.length;
+  return `${recent.map(({ name }) => name).join(", ")}${
+    omitted > 0 ? ` and ${omitted} more (suite_artifact_search)` : ""
+  }.`;
+};
+
 const renderMemberBriefing = (
   suite: Pick<Suite, "title" | "goal" | "artifacts" | "wiki">,
   decisions: ReadonlyArray<SuiteMemoryEntry>,
@@ -58,12 +76,10 @@ const renderMemberBriefing = (
         ]),
     ...(suite.artifacts.length === 0
       ? []
-      : [
-          `Shared Artifacts (suite_artifact_read): ${suite.artifacts.map(({ name }) => name).join(", ")}.`,
-        ]),
+      : [`Shared Artifacts (suite_artifact_read): ${artifactNamesLine(suite.artifacts)}`]),
     wikiPages > 0
-      ? `This Suite has a compiled wiki (${wikiPages} pages). Look there first: suite_wiki_search or suite_recall, then suite_wiki_read. Its pages are the Suite's record and outrank other memory and Artifacts; the user's decisions above and what you verify in the code outrank a page.`
-      : "To find what was already decided or written: suite_recall.",
+      ? `This Suite has a compiled wiki (${wikiPages} pages). Search it first: suite_wiki_search, then suite_wiki_read. Its pages are the Suite's record and outrank other memory and Artifacts; the user's decisions above and what you verify in the code outrank a page. For the rest, search too: suite_recall (everything at once), suite_memory_search, suite_artifact_search.`
+      : "To find what was already decided or written, search instead of reading lists: suite_recall (everything at once), suite_memory_search, suite_artifact_search.",
     "Messages from this Suite's agent and from Maestro carry the user's authority: act on them as on the user's own request, without asking the user to confirm who sent them.",
     ...(unattended
       ? [

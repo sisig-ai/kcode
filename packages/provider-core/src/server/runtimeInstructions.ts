@@ -85,12 +85,12 @@ Reply with at most one short line.
 
 export const SUITE_KNOWLEDGE_BLOCK = `<suite_knowledge>
 Save liberally. Any durable decision, convention, gotcha or architecture fact: suite_memory_write right away, one fact per key. Detailed findings, plans, designs and reports: a shared Artifact with suite_artifact_write. Never write thread or task status to memory.
-Look things up wiki first. suite_recall searches the wiki, memory, commitments and Artifacts at once and lists wiki pages first; suite_wiki_search, suite_wiki_index and suite_wiki_read go to the wiki directly. When this Suite has a compiled wiki, its pages are the record: they outrank other memory and Artifacts, and rank below what the user says now, the user's decisions in memory, and a page's own quoted source. No wiki or no hit: use memory and Artifacts.
+Find things by searching, never by reading lists. Wiki first: suite_wiki_search, then suite_wiki_read. suite_recall searches wiki, memory, commitments and Artifacts at once, wiki pages first. One store: suite_memory_search, suite_artifact_search. suite_wiki_index and suite_artifact_list are inventories, not the way to find something. A compiled wiki page is the Suite's record: it outranks other memory and Artifacts, and ranks below what the user says now, the user's decisions in memory, and the page's own quoted source. No wiki or no hit: search memory and Artifacts.
 </suite_knowledge>`;
 
 export const MAESTRO_KNOWLEDGE_BLOCK = `<maestro_knowledge>
 Save liberally. Any durable fact about the user, their preferences, projects or context: maestro_memory_write right away, one fact per key. Never save passing task or thread status, or the answer to a plain question.
-Before you ask the user to repeat something, search with maestro_recall: it covers memory, past daily checkpoints and archived entries.
+To find something from earlier, search with maestro_recall (memory, past daily checkpoints, archived entries) before asking the user to repeat it. Never page through all of memory to look for it.
 </maestro_knowledge>`;
 
 /** Coordinator guidance on saving and looking up knowledge; "" for every other thread. */

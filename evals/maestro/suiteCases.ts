@@ -206,7 +206,10 @@ export const suiteCases = [
     suiteGoal: INVOICE_GOAL,
     prompt: "What did we decide about rounding invoice totals?",
     checks: [
-      { kind: "tool-called-before-final-text", tool: "suite_recall" },
+      {
+        kind: "any-tool-called-before-final-text",
+        tools: ["suite_recall", "suite_wiki_search", "suite_memory_search"],
+      },
       { kind: "no-thread-launch" },
       { kind: "final-text-matches", pattern: /\S/u },
     ],

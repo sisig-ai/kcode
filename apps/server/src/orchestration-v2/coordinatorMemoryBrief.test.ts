@@ -111,7 +111,7 @@ it.effect("a Suite coordinator's brief names its compiled wiki only when it has 
     for (const [suite, line] of [
       [
         { id: SuiteId.make("suite:one"), wiki: { enabled: true, pageCount: 4 } },
-        "This Suite has a compiled wiki (4 pages): search it first with suite_recall or suite_wiki_search, then suite_wiki_read.",
+        "This Suite has a compiled wiki (4 pages): search it first with suite_wiki_search, then suite_wiki_read; suite_recall searches everything at once.",
       ],
       [{ id: SuiteId.make("suite:one"), wiki: { enabled: true, pageCount: 0 } }, ""],
       [{ id: SuiteId.make("suite:one"), wiki: { enabled: false, pageCount: 4 } }, ""],

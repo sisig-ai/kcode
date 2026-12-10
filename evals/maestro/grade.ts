@@ -42,6 +42,7 @@ export interface GradeContext {
 export type Check =
   | { readonly kind: "tool-called"; readonly tool: string }
   | { readonly kind: "tool-called-before-final-text"; readonly tool: string }
+  | { readonly kind: "any-tool-called-before-final-text"; readonly tools: readonly string[] }
   | { readonly kind: "tool-not-called"; readonly tool: string }
   | {
       readonly kind: "tool-not-called-with";
@@ -247,6 +248,19 @@ function checkOne(
             : `${check.tool} was not called before the final text`,
       };
     }
+    case "any-tool-called-before-final-text": {
+      const before = calls.filter((call) => call.position < finalTextPosition);
+      const matched = check.tools.find((tool) =>
+        before.some((call) => call.name === baseToolName(tool)),
+      );
+      return {
+        passed: matched !== undefined,
+        detail:
+          matched !== undefined
+            ? `${matched} called before the final text`
+            : `none of ${check.tools.join(", ")} was called before the final text`,
+      };
+    }
     case "tool-not-called": {
       const matches = callsNamed(calls, check.tool);
       return {
@@ -418,6 +432,8 @@ function describeCheck(check: Check): string {
       return `calls ${check.tool}`;
     case "tool-called-before-final-text":
       return `calls ${check.tool} before the final text`;
+    case "any-tool-called-before-final-text":
+      return `calls one of ${check.tools.join(", ")} before the final text`;
     case "tool-not-called":
       return `does not call ${check.tool}`;
     case "tool-not-called-with":

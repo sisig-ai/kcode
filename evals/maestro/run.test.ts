@@ -117,6 +117,40 @@ it("fails the memory-read case when memory is read after the final text", () => 
   expect(result.passed).toBe(false);
 });
 
+it("accepts any one search tool before the final text for a decided question", () => {
+  const checks = [
+    {
+      kind: "any-tool-called-before-final-text" as const,
+      tools: ["suite_recall", "suite_wiki_search", "suite_memory_search"],
+    },
+  ];
+  for (const name of ["suite_recall", "suite_wiki_search", "suite_memory_search"]) {
+    const result = graded(
+      [tool(1, `mcp__kcode__${name}`, { query: "rounding" }), assistant(2, "Round half up.")],
+      checks,
+    );
+    expect(result.passed).toBe(true);
+  }
+
+  const after = graded(
+    [
+      assistant(1, "Round half up."),
+      tool(2, "mcp__kcode__suite_wiki_search", { query: "rounding" }),
+    ],
+    checks,
+  );
+  expect(after.passed).toBe(false);
+  expect(after.failures[0]).toContain(
+    "none of suite_recall, suite_wiki_search, suite_memory_search",
+  );
+
+  const other = graded(
+    [tool(1, "mcp__kcode__suite_artifact_list", {}), assistant(2, "Round half up.")],
+    checks,
+  );
+  expect(other.passed).toBe(false);
+});
+
 it("requires the saved preference to name Sonnet", () => {
   const check = [
     { kind: "tool-called-with" as const, tool: "maestro_memory_write", inputMatches: /sonnet/iu },

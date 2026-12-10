@@ -211,7 +211,7 @@ const SuiteCommitmentListTool = Tool.make("suite_commitment_list", {
 
 const SuiteRecallTool = Tool.make("suite_recall", {
   description:
-    "Search this Suite's wiki, memory, commitments, Artifacts, archived entries and daily checkpoints at once. The user's decisions come first, then compiled wiki pages, which are the Suite's record and outrank other memory and Artifacts, then the closest other matches, newest first. Returns short snippets and refs; read a wiki page with suite_wiki_read and an Artifact with suite_artifact_read. Example: {query:'release date'}.",
+    "Search this Suite's wiki, memory, commitments, Artifacts, archived entries and daily checkpoints at once. The user's decisions come first, then compiled wiki pages, which are the Suite's record and outrank other memory and Artifacts, then the closest other matches, newest first. To search one store, use suite_wiki_search, suite_memory_search or suite_artifact_search. Returns short snippets and refs; read a wiki page with suite_wiki_read and an Artifact with suite_artifact_read. Example: {query:'release date'}.",
   parameters: SuiteRecallInput,
   success: SuiteRecallResult,
   failure: OrchestratorMcpFailure,

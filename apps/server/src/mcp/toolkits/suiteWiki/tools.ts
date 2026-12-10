@@ -106,7 +106,7 @@ export type SuiteWikiSearchResult = typeof SuiteWikiSearchResult.Type;
 
 const SuiteWikiIndexTool = Tool.make("suite_wiki_index", {
   description:
-    "List this Suite's compiled wiki pages and its overview. The wiki is KCode's compiled record of what was decided and how things work, built from memory, Artifacts and thread reports; read it first for context. Its pages outrank other memory and Artifacts, but a newer user decision in memory and a claim's verbatim quote outrank a page sentence. Example: {category:'decisions'}.",
+    "List this Suite's compiled wiki pages and its overview. This is the wiki inventory; to find something, use suite_wiki_search. The wiki is KCode's compiled record of what was decided and how things work, built from memory, Artifacts and thread reports. Its pages outrank other memory and Artifacts, but a newer user decision in memory and a claim's verbatim quote outrank a page sentence. Example: {category:'decisions'}.",
   parameters: SuiteWikiIndexInput,
   success: SuiteWikiIndexResult,
   failure: OrchestratorMcpFailure,
@@ -138,7 +138,7 @@ const SuiteWikiReadTool = Tool.make("suite_wiki_read", {
 
 const SuiteWikiSearchTool = Tool.make("suite_wiki_search", {
   description:
-    "Search this Suite's compiled wiki pages and their claims, by words in titles, summaries, page text, claim text and quotes. The wiki is KCode's compiled record, built from memory, Artifacts and thread reports; search it first for context. Its pages outrank other memory and Artifacts, but a newer user decision in memory and a claim's verbatim quote outrank a page sentence. Example: {query:'release date'}.",
+    "Search this Suite's compiled wiki pages and their claims, by words in titles, summaries, page text, claim text and quotes. Use it first, before memory and Artifacts, to find something. The wiki is KCode's compiled record, built from memory, Artifacts and thread reports. Its pages outrank other memory and Artifacts, but a newer user decision in memory and a claim's verbatim quote outrank a page sentence. Example: {query:'release date'}.",
   parameters: SuiteWikiSearchInput,
   success: SuiteWikiSearchResult,
   failure: OrchestratorMcpFailure,
