@@ -41,6 +41,31 @@ it("then ranks by how many query words match, then by how new it is", () => {
   expect(result.entries.map((hit) => hit.key)).toEqual(["newer-both", "older-both", "newer-one"]);
 });
 
+it("matches words in any order and leaves out entries with no word in them", () => {
+  const result = rankMemoryEntries(
+    [
+      entry("scattered", "The date of the release is not set.", "2026-01-01T00:00:00Z"),
+      entry("other", "The changelog ships Friday.", "2026-01-09T00:00:00Z"),
+      entry("reversed", "Release: date unknown.", "2026-01-05T00:00:00Z"),
+    ],
+    "release date",
+  );
+
+  expect(result.entries.map((hit) => hit.key)).toEqual(["reversed", "scattered"]);
+});
+
+it("ranks a full-phrase match above a newer scattered match with the same word count", () => {
+  const result = rankMemoryEntries(
+    [
+      entry("scattered-newer", "The date of the release is set.", "2026-01-09T00:00:00Z"),
+      entry("phrase-older", "The release date is set.", "2026-01-01T00:00:00Z"),
+    ],
+    "release date",
+  );
+
+  expect(result.entries.map((hit) => hit.key)).toEqual(["phrase-older", "scattered-newer"]);
+});
+
 it("caps the result at 20 and counts the rest", () => {
   const result = rankMemoryEntries(
     Array.from({ length: 25 }, (_, index) =>

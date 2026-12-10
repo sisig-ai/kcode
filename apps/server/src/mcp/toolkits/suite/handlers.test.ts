@@ -3083,6 +3083,11 @@ it.effect(
           updatedAt: "2026-01-05T00:00:00.000Z",
         });
         yield* suites.writeMemory({
+          suiteId: alpha.id,
+          key: "ship-window",
+          text: "The date of the release is set.",
+        });
+        yield* suites.writeMemory({
           suiteId: beta.id,
           key: "beta-friday",
           text: "Beta merges on a Friday.",
@@ -3105,6 +3110,29 @@ it.effect(
           query: "friday",
         })) as unknown as SuiteMemorySearchResult;
         expect(memberSearched.entries.map((entry) => entry.key)).toEqual([
+          "no-friday",
+          "status-friday",
+        ]);
+
+        const scatteredWords = (yield* invoke(
+          memory,
+          alpha.coordinatorThreadId,
+          "suite_memory_search",
+          {
+            query: "release date",
+          },
+        )) as unknown as SuiteMemorySearchResult;
+        expect(scatteredWords.entries.map((entry) => entry.key)).toEqual(["ship-window"]);
+
+        const reversedWords = (yield* invoke(
+          memory,
+          alpha.coordinatorThreadId,
+          "suite_memory_search",
+          {
+            query: "merge never",
+          },
+        )) as unknown as SuiteMemorySearchResult;
+        expect(reversedWords.entries.map((entry) => entry.key)).toEqual([
           "no-friday",
           "status-friday",
         ]);

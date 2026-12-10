@@ -1,7 +1,8 @@
 /**
- * Pure ranking for Suite memory search. The caller has already matched the entries with the same
- * store query `suite_memory_read` sends, so this only orders them: the user's decisions first,
- * then by how many of the query's words an entry holds, then newest first.
+ * Pure matching and ranking for Suite memory search. The caller reads every entry through the
+ * store, so this matches by distinct query words and orders the matches: the user's decisions
+ * first, then by how many of the query's words an entry holds, then a full-phrase match, then
+ * newest first.
  */
 import { isOwnerEntry } from "../mcp/toolkits/memoryBrief.ts";
 import { wordsOf } from "./recall.ts";
@@ -26,19 +27,26 @@ const scoreOf = (entry: MemorySearchEntry, words: ReadonlyArray<string>): number
   return words.filter((word) => lower.includes(word)).length;
 };
 
-/** Ranks entries a store query already matched, keeping at most 20 and counting the rest. */
+/** Matches entries by query word and ranks them, keeping at most 20 and counting the rest. */
 export const rankMemoryEntries = <Entry extends MemorySearchEntry>(
   entries: ReadonlyArray<Entry>,
   query: string,
 ): MemorySearchResult<Entry> => {
   const words = wordsOf(query);
+  const phrase = query.trim().toLowerCase().replaceAll(/\s+/g, " ");
   const ownerRankOf = (entry: Entry): number => (isOwnerEntry(entry) ? 0 : 1);
   const ranked = entries
-    .map((entry) => ({ entry, score: scoreOf(entry, words) }))
+    .map((entry) => ({
+      entry,
+      score: scoreOf(entry, words),
+      phraseMatch: phrase !== "" && `${entry.key} ${entry.text}`.toLowerCase().includes(phrase),
+    }))
+    .filter(({ score }) => score > 0)
     .sort(
       (left, right) =>
         ownerRankOf(left.entry) - ownerRankOf(right.entry) ||
         right.score - left.score ||
+        Number(right.phraseMatch) - Number(left.phraseMatch) ||
         (right.entry.updatedAt < left.entry.updatedAt
           ? -1
           : right.entry.updatedAt > left.entry.updatedAt

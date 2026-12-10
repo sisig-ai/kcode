@@ -50,7 +50,8 @@ export type SuiteMemoryReadInput = typeof SuiteMemoryReadInput.Type;
 export const SuiteMemorySearchInput = Schema.Struct({
   suite: SuiteRef,
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
-    description: "Only entries whose key or text contains this text, ignoring case.",
+    description:
+      "Words to look for; an entry matches when any word appears in its key or text, ignoring case.",
   }),
 });
 export type SuiteMemorySearchInput = typeof SuiteMemorySearchInput.Type;
@@ -124,7 +125,7 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
 
 const SuiteMemorySearchTool = Tool.make("suite_memory_search", {
   description:
-    "Search this Suite's memory by text instead of reading all of it. Returns matching entries, best first, with the user's decisions first. Archived entries and daily checkpoints are searched by suite_recall. Example: {query:'release'}.",
+    "Search this Suite's memory by words instead of reading all of it. An entry matches when any query word appears in its key or text. Returns matching entries, best first, with the user's decisions first. Archived entries and daily checkpoints are searched by suite_recall. Example: {query:'release date'}.",
   parameters: SuiteMemorySearchInput,
   success: SuiteMemorySearchResult,
   failure: OrchestratorMcpFailure,

@@ -35,7 +35,7 @@ export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
   suite_memory_search: McpToolAccess.readsAsCallerOrExternal((input: SuiteMemorySearchInput) =>
     Effect.gen(function* () {
       const { store } = yield* memoryStoreOfCaller(input.suite);
-      const memory = yield* store.read(input.query);
+      const memory = yield* store.read();
       const ranked = rankMemoryEntries(memory.entries, input.query);
       const omittedNote =
         ranked.omitted === 0
