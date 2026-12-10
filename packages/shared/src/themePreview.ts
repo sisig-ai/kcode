@@ -1,4 +1,8 @@
-import type { ThemeAppearance } from "./themePalettes.js";
+import {
+  KCODE_DARK_THEME_COLORS,
+  KCODE_LIGHT_THEME_COLORS,
+  type ThemeAppearance,
+} from "./themePalettes.js";
 
 export type ThemePreviewColors = Readonly<{
   canvas: string;
@@ -9,13 +13,13 @@ export type ThemePreviewColors = Readonly<{
 export const STANDARD_THEME_PREVIEW_COLORS: Readonly<Record<ThemeAppearance, ThemePreviewColors>> =
   {
     light: {
-      canvas: "#fcfcfc",
-      accent: "#f4f4f5",
+      canvas: KCODE_LIGHT_THEME_COLORS.canvas,
+      accent: KCODE_LIGHT_THEME_COLORS.accentSurface,
       messageAction: "#4f46e5",
     },
     dark: {
-      canvas: "#0a0a0a",
-      accent: "#1c1c1f",
+      canvas: KCODE_DARK_THEME_COLORS.canvas,
+      accent: KCODE_DARK_THEME_COLORS.accentSurface,
       messageAction: "#8b9cff",
     },
   };

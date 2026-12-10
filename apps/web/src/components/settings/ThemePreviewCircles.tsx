@@ -1,6 +1,7 @@
 import { useGT } from "gt-react";
 import { MoonIcon, SunIcon } from "lucide-react";
 import type { CSSProperties } from "react";
+import { KCODE_DARK_THEME_COLORS, KCODE_LIGHT_THEME_COLORS } from "@kcode/shared/themePalettes";
 import {
   STANDARD_THEME_PREVIEW_COLORS as SHARED_STANDARD_THEME_PREVIEW_COLORS,
   THEME_PREVIEW_RENDER_SPECS,
@@ -41,17 +42,17 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
   Readonly<Record<ThemePreviewRole, string>>
 > = {
   light: {
-    sidebar: "#fafafa",
-    surface: "#ffffff",
-    accentSurface: "#f4f4f5",
-    messageSurface: "#e4e4e7",
+    sidebar: KCODE_LIGHT_THEME_COLORS.sidebar,
+    surface: KCODE_LIGHT_THEME_COLORS.surface,
+    accentSurface: KCODE_LIGHT_THEME_COLORS.accentSurface,
+    messageSurface: KCODE_LIGHT_THEME_COLORS.messageSurface,
     ...SHARED_STANDARD_THEME_PREVIEW_COLORS.light,
   },
   dark: {
-    sidebar: "#0f0f10",
-    surface: "#121212",
-    accentSurface: "#27272a",
-    messageSurface: "#27272a",
+    sidebar: KCODE_DARK_THEME_COLORS.sidebar,
+    surface: KCODE_DARK_THEME_COLORS.surface,
+    accentSurface: KCODE_DARK_THEME_COLORS.accentSurface,
+    messageSurface: KCODE_DARK_THEME_COLORS.messageSurface,
     ...SHARED_STANDARD_THEME_PREVIEW_COLORS.dark,
   },
 };
