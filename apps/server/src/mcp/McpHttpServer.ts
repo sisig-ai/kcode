@@ -133,6 +133,8 @@ import { SuiteCommitmentsToolkit } from "./toolkits/suiteCommitments/tools.ts";
 import * as SuiteCommitmentsHandlers from "./toolkits/suiteCommitments/handlers.ts";
 import { SuiteArtifactsToolkit } from "./toolkits/suiteArtifacts/tools.ts";
 import * as SuiteArtifactsHandlers from "./toolkits/suiteArtifacts/handlers.ts";
+import { SuiteWikiToolkit } from "./toolkits/suiteWiki/tools.ts";
+import * as SuiteWikiHandlers from "./toolkits/suiteWiki/handlers.ts";
 import { MaestroSuitesToolkit } from "./toolkits/maestroSuites/tools.ts";
 import * as MaestroSuitesHandlers from "./toolkits/maestroSuites/handlers.ts";
 import { SuiteSyncToolkit } from "./toolkits/suiteSync/tools.ts";
@@ -1675,6 +1677,8 @@ const layerSuiteArtifactsToolkit = toolkitRegistration(
   SuiteArtifactsHandlers.layer,
 );
 
+const layerSuiteWikiToolkit = toolkitRegistration(SuiteWikiToolkit, SuiteWikiHandlers.layer);
+
 const layerMaestroSuitesToolkit = toolkitRegistration(
   MaestroSuitesToolkit,
   MaestroSuitesHandlers.layer,
@@ -1723,6 +1727,7 @@ export const layerSuiteToolkits = Layer.mergeAll(
   layerSuiteThreadsToolkit,
   layerSuiteCommitmentsToolkit,
   layerSuiteArtifactsToolkit,
+  layerSuiteWikiToolkit,
   layerSuiteSendToolkit,
   layerMaestroSuitesToolkit,
   layerSuiteSyncToolkit,

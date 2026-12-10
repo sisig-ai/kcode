@@ -45,6 +45,7 @@ import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
 import { newestRunOf } from "../rollover/DailyRollover.ts";
 import { MODEL_UNSUITABLE_DRIVERS } from "../rollover/modelSelection.ts";
 import { localDateOf } from "../rollover/rolloverDay.ts";
+import { categoryCounts, type AgentWikiSnapshot } from "./agentView.ts";
 import { lintWiki, type CurrentSource, type LintAppliedClaim } from "./lint.ts";
 import { markersIn, wikilinksIn } from "./markdown.ts";
 import { parsePagePlan, verifyPagePlan, type AppliedClaim, type PendingClaim } from "./plan.ts";
@@ -296,6 +297,7 @@ export class SuiteWiki extends Context.Service<
       suiteId: SuiteId,
       query: string,
     ) => Effect.Effect<ReadonlyArray<WikiSearchHit>, SuiteWikiError>;
+    readonly agentSnapshot: (suiteId: SuiteId) => Effect.Effect<AgentWikiSnapshot, SuiteWikiError>;
     readonly listRuns: (
       suiteId: SuiteId,
     ) => Effect.Effect<ReadonlyArray<WikiRunSummary>, SuiteWikiError>;
@@ -642,6 +644,60 @@ const make = Effect.gen(function* () {
         snippet: `${fallback.slice(0, 160)}${fallback.length > 160 ? "…" : ""}`,
       };
     });
+  });
+
+  const agentSnapshot = Effect.fn("SuiteWiki.agentSnapshot")(function* (suiteId: SuiteId) {
+    const suite = yield* WikiStore.readSuiteRow(suiteId).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "That Suite no longer exists." })),
+    );
+    if (suite === null) {
+      return yield* new SuiteWikiError({ reason: "That Suite no longer exists." });
+    }
+    const counts = yield* readPageCounts(suiteId);
+    const entries = yield* ownerEntries(suiteId);
+    const applied = yield* WikiStore.listAppliedClaims(suiteId).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki pages." })),
+    );
+    const claimsByPage = new Map<string, WikiStore.WikiClaimRow[]>();
+    for (const claim of applied) {
+      if (claim.pageId === null) continue;
+      const group = claimsByPage.get(claim.pageId);
+      if (group === undefined) claimsByPage.set(claim.pageId, [claim]);
+      else group.push(claim);
+    }
+    const pages = counts.pages.map((row) => {
+      const pageClaims = claimsByPage.get(row.pageId) ?? [];
+      return {
+        ...toSummary(row, new Set(pageClaims.map((claim) => claim.sourceRef)).size),
+        body: row.body,
+        compiledThrough: row.compiledThrough,
+        updatedBy: row.updatedBy,
+        citations: pageClaims
+          .filter((claim) => claim.marker !== null)
+          .map((claim) => toCitation(claim, claim.marker!)),
+        linksTo: wikilinksIn(row.body),
+        linkedFrom: linkedFrom(counts.pages, row.slug),
+      } satisfies WikiPage;
+    });
+    const standingBody = renderStandingOrders(entries);
+    const standing: WikiPage = {
+      ...standingOrdersSummary(entries),
+      body: standingBody,
+      compiledThrough: "",
+      updatedBy: "server",
+      citations: [],
+      linksTo: wikilinksIn(standingBody),
+      linkedFrom: linkedFrom(counts.pages, STANDING_ORDERS_SLUG),
+    };
+    const allPages = [standing, ...pages];
+    return {
+      enabled: suite.wikiEnabled === 1,
+      compiledThrough: counts.compiledThrough,
+      pendingClaims: counts.pendingClaims,
+      openConflicts: counts.openConflicts,
+      categories: categoryCounts(allPages),
+      pages: allPages,
+    } satisfies AgentWikiSnapshot;
   });
 
   const listRuns = Effect.fn("SuiteWiki.listRuns")(function* (suiteId: SuiteId) {
@@ -1947,6 +2003,9 @@ const make = Effect.gen(function* () {
     }),
     search: Effect.fnUntraced(function* (suiteId: SuiteId, query: string) {
       return yield* withSql(search(suiteId, query));
+    }),
+    agentSnapshot: Effect.fnUntraced(function* (suiteId: SuiteId) {
+      return yield* withSql(agentSnapshot(suiteId));
     }),
     listRuns: Effect.fnUntraced(function* (suiteId: SuiteId) {
       return yield* withSql(listRuns(suiteId));

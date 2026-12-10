@@ -56,6 +56,9 @@ export const SUITE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "suite_artifact_read",
   "suite_artifact_write",
   "suite_artifact_delete",
+  "suite_wiki_index",
+  "suite_wiki_read",
+  "suite_wiki_search",
   "kcode_maestro_send",
   ...THREAD_DIRECT_TOOLS,
 ]);

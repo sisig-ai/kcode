@@ -70,6 +70,7 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
+import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import { RemoteCoordinatorOutbox } from "../maestro/RemoteCoordinatorOutbox.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -1806,6 +1807,7 @@ it.effect(
               Layer.mock(ControlPlaneSource.ControlPlaneSource)({}),
               Layer.mock(PeerLinks.PeerLinks)({}),
               Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({}),
+              Layer.mock(SuiteWiki.SuiteWiki)({}),
               Layer.mock(SuiteService.SuiteService)({
                 suiteOfThread: ({ threadId }) =>
                   Effect.succeed(
@@ -1923,6 +1925,9 @@ it.effect(
             "suite_artifact_read",
             "suite_artifact_write",
             "suite_artifact_delete",
+            "suite_wiki_index",
+            "suite_wiki_read",
+            "suite_wiki_search",
             // A Suite agent can always message Maestro, whoever started its turn.
             "kcode_maestro_send",
           ]),
@@ -1937,6 +1942,9 @@ it.effect(
           "suite_artifact_read",
           "suite_artifact_write",
           "suite_artifact_delete",
+          "suite_wiki_index",
+          "suite_wiki_read",
+          "suite_wiki_search",
         ]);
         expect(parentTools.filter((name) => name.startsWith("suite_"))).toEqual([]);
         expect(parentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
