@@ -666,6 +666,45 @@ describe("advisor settings", () => {
   });
 });
 
+describe("wiki settings", () => {
+  it("replaces a patched synthesis model instead of keeping its old options", () => {
+    const withOptions = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      wiki: {
+        synthesisModel: {
+          mode: "custom",
+          modelSelection: createModelSelection(
+            ProviderInstanceId.make("opencode"),
+            "opencode-go/muse-ember-1.1-free",
+            [{ id: "effort", value: "high" }],
+          ),
+        },
+      },
+    });
+    const otherSelection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4");
+    const replaced = applyServerSettingsPatch(withOptions, {
+      wiki: { synthesisModel: { mode: "custom", modelSelection: otherSelection } },
+    });
+    expect(replaced.wiki.synthesisModel).toEqual({
+      mode: "custom",
+      modelSelection: otherSelection,
+    });
+    expect(replaced.wiki.synthesisModel).not.toHaveProperty("modelSelection.options");
+
+    const chat = applyServerSettingsPatch(replaced, {
+      wiki: { synthesisModel: { mode: "chat" } },
+    });
+    expect(chat.wiki.synthesisModel).toEqual({ mode: "chat" });
+    expect(chat.wiki.synthesisModel).not.toHaveProperty("modelSelection");
+  });
+
+  it("keeps the other wiki fields when one numeric field is patched", () => {
+    const patched = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      wiki: { callTimeoutSeconds: 300 },
+    });
+    expect(patched.wiki).toEqual({ ...DEFAULT_SERVER_SETTINGS.wiki, callTimeoutSeconds: 300 });
+  });
+});
+
 describe("resolveSpeechPostProcessingModelSelection", () => {
   it("follows the text generation model until a usable cleanup model is set", () => {
     const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");

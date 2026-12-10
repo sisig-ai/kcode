@@ -1493,6 +1493,76 @@ export const DailyRolloverServerSettings = Schema.Struct({
 });
 export type DailyRolloverServerSettings = typeof DailyRolloverServerSettings.Type;
 
+export const WIKI_SETTINGS_LIMITS = {
+  callTimeoutSeconds: { min: 60, max: 600, default: 240 },
+  extractBatchMaxChars: { min: 8_000, max: 64_000, default: 24_000 },
+  unattendedDailyCallCap: { min: 4, max: 200, default: 24 },
+  unattendedMaxRevisedPages: { min: 5, max: 200, default: 40 },
+  unattendedMaxCreatedPages: { min: 1, max: 100, default: 15 },
+  customInstructionsMaxChars: 2_000,
+} as const;
+
+export const WikiSynthesisModel = Schema.Union([
+  Schema.Struct({ mode: Schema.Literal("chat") }),
+  Schema.Struct({ mode: Schema.Literal("custom"), modelSelection: ModelSelection }),
+]);
+export type WikiSynthesisModel = typeof WikiSynthesisModel.Type;
+
+export const WikiServerSettings = Schema.Struct({
+  synthesisModel: WikiSynthesisModel.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ mode: "chat" as const })),
+  ),
+  enableForNewSuites: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  callTimeoutSeconds: Schema.Int.check(
+    Schema.isBetween({
+      minimum: WIKI_SETTINGS_LIMITS.callTimeoutSeconds.min,
+      maximum: WIKI_SETTINGS_LIMITS.callTimeoutSeconds.max,
+    }),
+  ).pipe(
+    Schema.withDecodingDefault(Effect.succeed(WIKI_SETTINGS_LIMITS.callTimeoutSeconds.default)),
+  ),
+  extractBatchMaxChars: Schema.Int.check(
+    Schema.isBetween({
+      minimum: WIKI_SETTINGS_LIMITS.extractBatchMaxChars.min,
+      maximum: WIKI_SETTINGS_LIMITS.extractBatchMaxChars.max,
+    }),
+  ).pipe(
+    Schema.withDecodingDefault(Effect.succeed(WIKI_SETTINGS_LIMITS.extractBatchMaxChars.default)),
+  ),
+  unattendedDailyCallCap: Schema.Int.check(
+    Schema.isBetween({
+      minimum: WIKI_SETTINGS_LIMITS.unattendedDailyCallCap.min,
+      maximum: WIKI_SETTINGS_LIMITS.unattendedDailyCallCap.max,
+    }),
+  ).pipe(
+    Schema.withDecodingDefault(Effect.succeed(WIKI_SETTINGS_LIMITS.unattendedDailyCallCap.default)),
+  ),
+  unattendedMaxRevisedPages: Schema.Int.check(
+    Schema.isBetween({
+      minimum: WIKI_SETTINGS_LIMITS.unattendedMaxRevisedPages.min,
+      maximum: WIKI_SETTINGS_LIMITS.unattendedMaxRevisedPages.max,
+    }),
+  ).pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed(WIKI_SETTINGS_LIMITS.unattendedMaxRevisedPages.default),
+    ),
+  ),
+  unattendedMaxCreatedPages: Schema.Int.check(
+    Schema.isBetween({
+      minimum: WIKI_SETTINGS_LIMITS.unattendedMaxCreatedPages.min,
+      maximum: WIKI_SETTINGS_LIMITS.unattendedMaxCreatedPages.max,
+    }),
+  ).pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed(WIKI_SETTINGS_LIMITS.unattendedMaxCreatedPages.default),
+    ),
+  ),
+  customInstructions: Schema.String.check(
+    Schema.isMaxLength(WIKI_SETTINGS_LIMITS.customInstructionsMaxChars),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+export type WikiServerSettings = typeof WikiServerSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1589,6 +1659,21 @@ export const ServerSettings = Schema.Struct({
         time: "04:00",
         timeZone: null,
         modelSelection: null,
+      }),
+    ),
+  ),
+  /** Suite wiki synthesis settings; not project-scoped. */
+  wiki: WikiServerSettings.pipe(
+    Schema.withDecodingDefault(
+      Effect.succeed({
+        synthesisModel: { mode: "chat" as const },
+        enableForNewSuites: false,
+        callTimeoutSeconds: WIKI_SETTINGS_LIMITS.callTimeoutSeconds.default,
+        extractBatchMaxChars: WIKI_SETTINGS_LIMITS.extractBatchMaxChars.default,
+        unattendedDailyCallCap: WIKI_SETTINGS_LIMITS.unattendedDailyCallCap.default,
+        unattendedMaxRevisedPages: WIKI_SETTINGS_LIMITS.unattendedMaxRevisedPages.default,
+        unattendedMaxCreatedPages: WIKI_SETTINGS_LIMITS.unattendedMaxCreatedPages.default,
+        customInstructions: "",
       }),
     ),
   ),
@@ -2100,6 +2185,55 @@ export const ServerSettingsPatch = Schema.Struct({
       time: Schema.optionalKey(DailyRolloverTime),
       timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
       modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+    }),
+  ),
+  wiki: Schema.optionalKey(
+    Schema.Struct({
+      synthesisModel: Schema.optionalKey(WikiSynthesisModel),
+      enableForNewSuites: Schema.optionalKey(Schema.Boolean),
+      callTimeoutSeconds: Schema.optionalKey(
+        Schema.Int.check(
+          Schema.isBetween({
+            minimum: WIKI_SETTINGS_LIMITS.callTimeoutSeconds.min,
+            maximum: WIKI_SETTINGS_LIMITS.callTimeoutSeconds.max,
+          }),
+        ),
+      ),
+      extractBatchMaxChars: Schema.optionalKey(
+        Schema.Int.check(
+          Schema.isBetween({
+            minimum: WIKI_SETTINGS_LIMITS.extractBatchMaxChars.min,
+            maximum: WIKI_SETTINGS_LIMITS.extractBatchMaxChars.max,
+          }),
+        ),
+      ),
+      unattendedDailyCallCap: Schema.optionalKey(
+        Schema.Int.check(
+          Schema.isBetween({
+            minimum: WIKI_SETTINGS_LIMITS.unattendedDailyCallCap.min,
+            maximum: WIKI_SETTINGS_LIMITS.unattendedDailyCallCap.max,
+          }),
+        ),
+      ),
+      unattendedMaxRevisedPages: Schema.optionalKey(
+        Schema.Int.check(
+          Schema.isBetween({
+            minimum: WIKI_SETTINGS_LIMITS.unattendedMaxRevisedPages.min,
+            maximum: WIKI_SETTINGS_LIMITS.unattendedMaxRevisedPages.max,
+          }),
+        ),
+      ),
+      unattendedMaxCreatedPages: Schema.optionalKey(
+        Schema.Int.check(
+          Schema.isBetween({
+            minimum: WIKI_SETTINGS_LIMITS.unattendedMaxCreatedPages.min,
+            maximum: WIKI_SETTINGS_LIMITS.unattendedMaxCreatedPages.max,
+          }),
+        ),
+      ),
+      customInstructions: Schema.optionalKey(
+        Schema.String.check(Schema.isMaxLength(WIKI_SETTINGS_LIMITS.customInstructionsMaxChars)),
+      ),
     }),
   ),
   maestroLaunchModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),

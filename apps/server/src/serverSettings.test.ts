@@ -197,6 +197,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("loads wiki defaults for a settings file that predates the wiki section", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        `{ "responseStreamingMode": "turn", "keepAwakeWhileAgentsWork": false }`,
+      );
+
+      const settings = yield* service.getSettings;
+      assert.equal(settings.responseStreamingMode, "turn");
+      assert.isFalse(settings.keepAwakeWhileAgentsWork);
+      assert.deepEqual(settings.wiki, DEFAULT_SERVER_SETTINGS.wiki);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("persists and reloads a wiki settings update", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+
+      const saved = yield* service.updateSettings({ wiki: { callTimeoutSeconds: 300 } });
+      assert.equal(saved.wiki.callTimeoutSeconds, 300);
+
+      const persisted = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.equal(persisted.wiki.callTimeoutSeconds, 300);
+      assert.equal((yield* service.getSettings).wiki.callTimeoutSeconds, 300);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("stores no secret provider of an unloaded kind or with a config its kind rejects", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

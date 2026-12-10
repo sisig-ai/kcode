@@ -307,6 +307,72 @@ describe("requiredScopesForProjectMutation", () => {
   });
 });
 
+describe("wiki server settings", () => {
+  const wikiDefaults = {
+    synthesisModel: { mode: "chat" },
+    enableForNewSuites: false,
+    callTimeoutSeconds: 240,
+    extractBatchMaxChars: 24_000,
+    unattendedDailyCallCap: 24,
+    unattendedMaxRevisedPages: 40,
+    unattendedMaxCreatedPages: 15,
+    customInstructions: "",
+  };
+
+  it("defaults every wiki field when settings omit wiki", () => {
+    expect(decodeServerSettings({}).wiki).toEqual(wikiDefaults);
+  });
+
+  it("keeps the other wiki defaults when one field is set", () => {
+    expect(decodeServerSettings({ wiki: { callTimeoutSeconds: 120 } }).wiki).toEqual({
+      ...wikiDefaults,
+      callTimeoutSeconds: 120,
+    });
+  });
+
+  it("round-trips a custom synthesis model", () => {
+    const wiki = {
+      synthesisModel: {
+        mode: "custom",
+        modelSelection: { instanceId: "opencode", model: "opencode-go/muse-ember-1.1-free" },
+      },
+    };
+    const decoded = decodeServerSettings({ wiki });
+    expect(decoded.wiki.synthesisModel).toEqual(wiki.synthesisModel);
+    expect(encodeServerSettings(decoded).wiki?.synthesisModel).toEqual(wiki.synthesisModel);
+  });
+
+  it("rejects out-of-range values and accepts the boundaries", () => {
+    const numericCases = [
+      ["callTimeoutSeconds", 59, 601, 60, 600],
+      ["extractBatchMaxChars", 7_999, 64_001, 8_000, 64_000],
+      ["unattendedDailyCallCap", 3, 201, 4, 200],
+      ["unattendedMaxRevisedPages", 4, 201, 5, 200],
+      ["unattendedMaxCreatedPages", 0, 101, 1, 100],
+    ] as const;
+    for (const [field, below, above, minimum, maximum] of numericCases) {
+      expect(() => decodeServerSettings({ wiki: { [field]: below } })).toThrow();
+      expect(() => decodeServerSettings({ wiki: { [field]: above } })).toThrow();
+      expect(decodeServerSettings({ wiki: { [field]: minimum } }).wiki[field]).toBe(minimum);
+      expect(decodeServerSettings({ wiki: { [field]: maximum } }).wiki[field]).toBe(maximum);
+    }
+    expect(() =>
+      decodeServerSettings({ wiki: { customInstructions: "x".repeat(2_001) } }),
+    ).toThrow();
+    expect(
+      decodeServerSettings({ wiki: { customInstructions: "x".repeat(2_000) } }).wiki
+        .customInstructions,
+    ).toHaveLength(2_000);
+  });
+
+  it("accepts a chat synthesis model patch and rejects an out-of-range patch", () => {
+    expect(decodeServerSettingsPatch({ wiki: { synthesisModel: { mode: "chat" } } })).toEqual({
+      wiki: { synthesisModel: { mode: "chat" } },
+    });
+    expect(() => decodeServerSettingsPatch({ wiki: { callTimeoutSeconds: 5 } })).toThrow();
+  });
+});
+
 describe("server model preferences", () => {
   it("distinguishes unmigrated lists from deliberately cleared lists", () => {
     expect(decodeServerSettings({})).toMatchObject({
