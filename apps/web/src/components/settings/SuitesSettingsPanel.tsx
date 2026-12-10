@@ -137,53 +137,6 @@ function SuiteRow({ suite }: { readonly suite: ScopedSuite }) {
   );
 }
 
-function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
-  const gt = useGT();
-  const m = useMessages();
-  const setEnabled = useAtomCommand(suiteCommands.wikiSetEnabled, { reportFailure: false });
-  const canWrite = useAtomValue(suiteCommands.wikiSetEnabled.permissionAtom(suite.environmentId));
-  const [pending, setPending] = useState(false);
-  const enabled = suite.wiki?.enabled === true;
-  const pageCount = suite.wiki?.pageCount ?? 0;
-
-  const toggle = async (next: boolean) => {
-    if (pending) return;
-    setPending(true);
-    const result = await setEnabled({
-      environmentId: suite.environmentId,
-      input: { suiteId: suite.id, enabled: next },
-    });
-    setPending(false);
-    if (result._tag === "Success") return;
-    const error = squashAtomCommandFailure(result);
-    toastManager.add({
-      type: "error",
-      title: next ? gt`Couldn't turn on the wiki.` : gt`Couldn't turn off the wiki.`,
-      description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
-    });
-  };
-
-  return (
-    <SettingsRow
-      id={`suite-wiki-${suite.environmentId}-${suite.id}`}
-      title={suite.title}
-      description={
-        enabled
-          ? gt`On · ${{ pages: pageCount }} pages. Turning it off keeps them.`
-          : gt`Off. Nothing is compiled until you ask.`
-      }
-      control={
-        <Switch
-          checked={enabled}
-          disabled={!canWrite || pending}
-          onCheckedChange={(checked) => void toggle(Boolean(checked))}
-          aria-label={gt`Wiki for ${{ suite: suite.title }}`}
-        />
-      }
-    />
-  );
-}
-
 export function SuitesSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
@@ -501,18 +454,6 @@ export function SuitesSettingsPanel() {
             />
           }
         />
-      </SettingsSection>
-
-      <SettingsSection id="suites-wiki-settings" title={gt`Wiki`}>
-        <SettingsRow
-          title={gt`Compiled wiki`}
-          description={gt`Off by default. KCode compiles a cited wiki from this Suite's memory, Artifacts and finished thread reports only when you ask, and nothing changes until you review it.`}
-        />
-        {listedSuites
-          .filter((suite) => suite.wiki !== undefined)
-          .map((suite) => (
-            <SuiteWikiSettingsRow key={`${suite.environmentId}:${suite.id}`} suite={suite} />
-          ))}
       </SettingsSection>
 
       <SettingsSection id="suites-list" title={setting("suites-list").title}>

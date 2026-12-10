@@ -3,6 +3,7 @@ import {
   DEFAULT_SUITE_ATTENTION,
   DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
+  ProviderInstanceId,
   SuiteId,
   ThreadId,
   type WikiIndex,
@@ -41,6 +42,8 @@ const state = vi.hoisted(() => ({
   wikiApplyRun: vi.fn(),
   wikiRejectRun: vi.fn(),
   wikiUndoRun: vi.fn(),
+  synthesisModel: null as unknown,
+  providers: [] as ReadonlyArray<unknown>,
 }));
 
 vi.mock(import("../../../state/suites"), async () => {
@@ -84,6 +87,15 @@ vi.mock(import("../../../state/use-atom-command"), async () => {
   ]);
   return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
 });
+
+vi.mock(import("../../../hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  useEnvironmentSettings: (() => state.synthesisModel) as never,
+}));
+vi.mock(import("../../../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironmentProviders: (() => new Map([["environment-suites", state.providers]])) as never,
+}));
 
 vi.mock(import("@tanstack/react-router"), async (original) => {
   const actual = await original();
@@ -308,8 +320,31 @@ function makeSuite(): ScopedSuite {
   };
 }
 
-function reset(options: { readonly enabled?: boolean; readonly activeRunId?: string | null } = {}) {
+function reset(
+  options: {
+    readonly enabled?: boolean;
+    readonly activeRunId?: string | null;
+    readonly synthesisModel?: unknown;
+  } = {},
+) {
   vi.clearAllMocks();
+  state.synthesisModel = options.synthesisModel ?? { mode: "chat" };
+  state.providers = [
+    {
+      instanceId: ProviderInstanceId.make("opencode"),
+      driver: "opencode",
+      displayName: "OpenCode",
+      enabled: true,
+      models: [
+        {
+          slug: "opencode-go/muse-ember-1.1-free",
+          name: "Muse Ember 1.1 Free",
+          shortName: "Muse Ember",
+          isCustom: false,
+        },
+      ],
+    },
+  ];
   state.suite = makeSuite();
   state.index = {
     ...INDEX,
@@ -338,6 +373,7 @@ async function mount(
     readonly activeRunId?: string | null;
     readonly applied?: boolean;
     readonly undone?: boolean;
+    readonly synthesisModel?: unknown;
   } = {},
   view: { readonly slug: string | null; readonly runId: string | null } = {
     slug: null,
@@ -481,4 +517,33 @@ it("starts a build from the header", async () => {
     environmentId,
     input: { suiteId },
   });
+});
+
+it("shows the Suite chat model in the toolbar by default, with a link to wiki settings", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByTestId("suite-wiki-model")).toHaveTextContent("Suite chat");
+  const link = screen.getByRole("link", {
+    name: "Wiki model: Suite chat. Open Wiki settings",
+  });
+  await expect.element(link).toBeVisible();
+  expect(link.element().getAttribute("href")).toBe("/settings/wiki");
+});
+
+it("shows the custom wiki model in the toolbar", async () => {
+  await using screen = await mount({
+    synthesisModel: {
+      mode: "custom",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("opencode"),
+        model: "opencode-go/muse-ember-1.1-free",
+      },
+    },
+  });
+
+  await expect.element(screen.getByTestId("suite-wiki-model")).toHaveTextContent("Muse Ember");
+  const link = screen.getByRole("link", {
+    name: "Wiki model: Muse Ember. Open Wiki settings",
+  });
+  expect(link.element().getAttribute("href")).toBe("/settings/wiki");
 });

@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArchiveIcon,
+  BookOpenIcon,
   FlaskConicalIcon,
   BotIcon,
   PlugIcon,
@@ -115,6 +116,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/threads": MessagesSquareIcon,
   "/settings/maestro": MaestroMonogram,
   "/settings/suites": LayersIcon,
+  "/settings/wiki": BookOpenIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
   "/settings/scheduled-tasks": CalendarClockIcon,

@@ -33,6 +33,7 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/maestro"
   | "/settings/suites"
+  | "/settings/wiki"
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
@@ -117,6 +118,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/maestro": msg("Maestro"),
   "/settings/suites": msg("Suites"),
+  "/settings/wiki": msg("Wiki"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
@@ -172,6 +174,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/threads",
       "/settings/maestro",
       "/settings/suites",
+      "/settings/wiki",
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
@@ -452,6 +455,88 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
     scope: "environment-defaults",
     searchTerms: [msg("suites list open archive unarchive threads artifacts goals")],
+  },
+  {
+    id: "wiki-model",
+    title: msg("Model for wiki builds"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki synthesis model suite chat custom provider build compile")],
+  },
+  {
+    id: "wiki-custom-model",
+    title: msg("Custom model"),
+    to: "/settings/wiki",
+    targetId: "wiki-synthesis-model",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki synthesis custom model provider pick choose suite chat")],
+  },
+  {
+    id: "wiki-timeout",
+    title: msg("Model call timeout"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki synthesis timeout seconds model call long run limit")],
+  },
+  {
+    id: "wiki-batch-size",
+    title: msg("Extract batch size"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki extract batch characters size small balanced large calls")],
+  },
+  {
+    id: "wiki-custom-instructions",
+    title: msg("Custom synthesis instructions"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki synthesis instructions style guidance prompt custom focus")],
+  },
+  {
+    id: "wiki-enable-new-suites",
+    title: msg("Turn on the wiki for new Suites"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki enable default new suites on by default compiled")],
+  },
+  {
+    id: "wiki-daily-call-cap",
+    title: msg("Unattended daily call cap"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki unattended daily cap limit scheduled calls per day")],
+  },
+  {
+    id: "wiki-revised-pages",
+    title: msg("Unattended revised pages per run"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki unattended revised pages limit scheduled run updated")],
+  },
+  {
+    id: "wiki-created-pages",
+    title: msg("Unattended new pages per run"),
+    to: "/settings/wiki",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki unattended created pages new pages limit scheduled run")],
+  },
+  {
+    id: "wiki-suites",
+    title: msg("Suite wikis"),
+    to: "/settings/wiki",
+    targetId: "wiki-suites",
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [msg("wiki per suite turn on off compiled pages open wiki suites")],
   },
   {
     id: "default-permissions",
@@ -1802,6 +1887,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/maestro": "environment-defaults",
   "/settings/suites": "environment-defaults",
+  "/settings/wiki": "environment-defaults",
   "/settings/browser": null,
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",
@@ -1836,6 +1922,7 @@ const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
   ["authorized-clients", "/settings/access"],
   ["text-generation", "/settings/threads"],
   ["about", "/settings/about"],
+  ["suites-wiki-settings", "/settings/wiki"],
 ]);
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */

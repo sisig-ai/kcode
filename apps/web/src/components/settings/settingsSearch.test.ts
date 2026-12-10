@@ -161,6 +161,22 @@ describe("searchSettings", () => {
     );
   });
 
+  it("lists the wiki page after Suites in nav and in search", () => {
+    const groups = settingsNavGroups(false, false);
+    const agents = groups.find((group) => group.heading === "Agents");
+    expect(agents?.paths).toContain("/settings/wiki");
+    expect(agents?.paths.indexOf("/settings/wiki")).toBe(
+      (agents?.paths.indexOf("/settings/suites") ?? -1) + 1,
+    );
+    expect(searchSettings("wiki").map((item) => item.to)).toContain("/settings/wiki");
+    expect(searchSettings("wiki synthesis timeout").map((item) => item.id)).toContain(
+      "wiki-timeout",
+    );
+    expect(searchSettings("wiki daily cap").map((item) => item.id)).toContain(
+      "wiki-daily-call-cap",
+    );
+  });
+
   it("finds keybinding commands by label, command id, and default key", () => {
     expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
     expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");

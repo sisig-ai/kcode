@@ -3,11 +3,15 @@ import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import type { EnvironmentId, SuiteId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Settings2Icon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { useEnvironmentSettings } from "../../../hooks/useSettings";
+import { useEnvironmentProviders } from "../../../state/environments";
+import { getTriggerDisplayModelName } from "../../chat/providerIconUtils";
 import {
   suiteCommands,
   useSuite,
@@ -16,6 +20,7 @@ import {
 } from "../../../state/suites";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { Button } from "../../ui/button";
+import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { SidebarInset } from "../../ui/sidebar";
 import { Skeleton } from "../../ui/skeleton";
 import { toastManager } from "../../ui/toast";
@@ -101,6 +106,8 @@ function SuiteWikiContent({
   const canEnable = useAtomValue(suiteCommands.wikiSetEnabled.permissionAtom(environmentId));
   const canSynthesize = useAtomValue(suiteCommands.wikiSynthesize.permissionAtom(environmentId));
   const canLint = useAtomValue(suiteCommands.wikiLint.permissionAtom(environmentId));
+  const synthesisModel = useEnvironmentSettings(environmentId, (s) => s.wiki.synthesisModel);
+  const providersByEnvironment = useEnvironmentProviders();
   const [synthesizing, setSynthesizing] = useState(false);
   const [linting, setLinting] = useState(false);
   const [enabling, setEnabling] = useState(false);
@@ -210,6 +217,23 @@ function SuiteWikiContent({
     run.reload();
   };
 
+  const customSelection = synthesisModel.mode === "custom" ? synthesisModel.modelSelection : null;
+  const customProvider = customSelection
+    ? (providersByEnvironment
+        .get(environmentId)
+        ?.find((entry) => entry.instanceId === customSelection.instanceId) ?? null)
+    : null;
+  const customModel = customProvider?.models.find((entry) => entry.slug === customSelection?.model);
+  const customModelName =
+    customSelection === null || customModel === undefined
+      ? (customSelection?.model ?? "")
+      : getTriggerDisplayModelName(customModel, customProvider?.driver);
+  const modelLabel = customSelection === null ? gt`Suite chat` : customModelName;
+  const wikiSettingsLabel =
+    customSelection === null
+      ? gt`Wiki model: Suite chat. Open Wiki settings`
+      : gt`Wiki model: ${{ model: customModelName }}. Open Wiki settings`;
+
   const toolbar =
     index === null ? undefined : (
       <div className="flex flex-wrap items-center gap-1">
@@ -237,6 +261,24 @@ function SuiteWikiContent({
             },
           )}`}
         </span>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="xs"
+              variant="ghost"
+              className="text-muted-foreground"
+              render={<Link to="/settings/wiki" />}
+              aria-label={wikiSettingsLabel}
+            />
+          }
+          label={wikiSettingsLabel}
+          side="bottom"
+        >
+          <Settings2Icon className="size-3.5" />
+          <span data-testid="suite-wiki-model" className="max-w-32 truncate">
+            {modelLabel}
+          </span>
+        </SharedTooltipTrigger>
         {index.enabled ? (
           <Button
             size="xs"
