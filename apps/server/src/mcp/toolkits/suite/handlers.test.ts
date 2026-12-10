@@ -1554,7 +1554,7 @@ it.effect("a commitment closes as done only on evidence that answers its done ru
 });
 
 it.effect(
-  "only a Suite agent opens commitments or recalls, a member thread and Maestro cannot",
+  "only a Suite agent opens commitments, a member thread and Maestro cannot, but a member can recall",
   () => {
     const worker = ThreadId.make("thread:worker");
     const maestro = ThreadId.make("thread:maestro");
@@ -1586,7 +1586,6 @@ it.effect(
             ["suite_commitment_update", { id, state: "waiting_user" }],
             ["suite_commitment_close", { id, state: "dropped", resolution: "Never mind" }],
             ["suite_commitment_list", {}],
-            ["suite_recall", { query: "changelog" }],
           ] as const) {
             expect(yield* invoke(commitments, caller, name, params)).toMatchObject({
               code: "capability_denied",
@@ -1595,6 +1594,17 @@ it.effect(
           }
         }
         expect((yield* suites.listCommitments({ suiteId: alpha.id }))[0]?.state).toBe("open");
+
+        // A local member thread recalls the same Suite, commitments included; Maestro is in no Suite.
+        expect(
+          yield* invoke(commitments, worker, "suite_recall", { query: "changelog" }),
+        ).toMatchObject({ results: [{ source: "commitment", ref: id }] });
+        expect(
+          yield* invoke(commitments, maestro, "suite_recall", { query: "changelog" }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
       }),
     );
   },
@@ -2541,3 +2551,325 @@ it.effect("a mirrored wiki that is off answers like the local off case", () => {
     }),
   );
 });
+
+interface Recalled {
+  readonly results: ReadonlyArray<{
+    readonly source: string;
+    readonly ref: string;
+    readonly snippet: string;
+    readonly origin?: string;
+  }>;
+  readonly note?: string;
+}
+
+const seedFridayRecall = (suites: SuiteService.SuiteService["Service"]) =>
+  Effect.gen(function* () {
+    const alpha = yield* suites.create({ title: "Alpha" });
+    yield* suites.writeMemory({
+      suiteId: alpha.id,
+      key: "no-friday",
+      text: "Never merge on a Friday.",
+      kind: "preference",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    yield* suites.writeMemory({
+      suiteId: alpha.id,
+      key: "status-friday",
+      text: "Thread A merged on a Friday.",
+      kind: "thread",
+      threadId: alpha.coordinatorThreadId,
+      updatedAt: "2026-01-05T00:00:00.000Z",
+    });
+    yield* suites.writeArtifact({
+      suiteId: alpha.id,
+      name: "plan.md",
+      content: "# Plan\n\nNever deploy on a Friday.",
+    });
+    return alpha;
+  });
+
+it.effect(
+  "coordinator recall puts a wiki hit after the owner's decision and before other memory and an Artifact, and a local member gets the same",
+  () => {
+    const member = ThreadId.make("thread:alpha-member");
+    const harness = makeHarness({
+      threads: [{ id: member, projectId: ProjectId.make("project:one"), title: "Member" }],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, commitments }) {
+        const sql = yield* SqlClient.SqlClient;
+        const alpha = yield* seedFridayRecall(suites);
+        yield* seedAlphaWiki(sql, alpha.id);
+
+        const recalled = (yield* invoke(commitments, alpha.coordinatorThreadId, "suite_recall", {
+          query: "friday",
+        })) as unknown as Recalled;
+        expect(recalled.results[0]).toMatchObject({
+          source: "memory",
+          ref: "no-friday",
+          origin: "owner",
+        });
+        expect(recalled.results[1]).toMatchObject({ source: "wiki", ref: "merge-policy" });
+        const refs = recalled.results.map((hit) => hit.ref);
+        expect(refs.indexOf("status-friday")).toBeGreaterThan(1);
+        expect(refs.indexOf("plan.md")).toBeGreaterThan(1);
+        expect(recalled.note).toContain("compiled record");
+        expect(recalled.note).toContain("suite_wiki_read");
+
+        yield* suites.addThread({
+          suiteId: alpha.id,
+          threadId: member,
+          title: "Member",
+          source: "adopted",
+        });
+        const memberRecalled = (yield* invoke(commitments, member, "suite_recall", {
+          query: "friday",
+        })) as unknown as Recalled;
+        expect(memberRecalled.results[0]).toMatchObject({
+          source: "memory",
+          ref: "no-friday",
+          origin: "owner",
+        });
+        expect(memberRecalled.results[1]).toMatchObject({ source: "wiki", ref: "merge-policy" });
+        expect(memberRecalled.results.map((hit) => hit.ref)).toContain("status-friday");
+        expect(memberRecalled.results.map((hit) => hit.ref)).toContain("plan.md");
+        expect(memberRecalled.note).toContain("suite_wiki_read");
+      }),
+    );
+  },
+);
+
+const mirrorRecallSync = (
+  mirrorThread: ThreadId,
+  withWiki: boolean,
+): SuiteMirror.SuiteSyncInput => ({
+  homeEnvironmentId: linkedEnvironmentId,
+  suiteId: SuiteId.make("suite:remote-recall"),
+  suiteTitle: "Remote work",
+  threadIds: [mirrorThread],
+  artifacts: [{ name: "plan.md", revision: 1 }],
+  contents: [
+    {
+      name: "plan.md",
+      revision: 1,
+      content: "# Plan\n\nNever deploy on a Friday.",
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    },
+  ],
+  memory: {
+    stamp: "stamp:one",
+    entries: [
+      {
+        key: "no-friday",
+        text: "Never merge on a Friday.",
+        kind: "preference",
+        origin: "owner",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        updatedByThreadId: null,
+      },
+      {
+        key: "status-friday",
+        text: "Thread A merged on a Friday.",
+        kind: "fact",
+        origin: "coordinator",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+        updatedByThreadId: null,
+      },
+    ],
+  },
+  ...(withWiki ? { wiki: { stamp: "wiki:one", snapshot: mirroredWikiSnapshot } } : {}),
+  waitMs: 0,
+});
+
+it.effect(
+  "a mirror member recalls owner memory, wiki, memory and an Artifact, with no commitments",
+  () => {
+    const mirrorThread = ThreadId.make("thread:mirror-recall");
+    const harness = makeHarness({
+      threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ commitments, mirror }) {
+        yield* mirror.sync(mirrorRecallSync(mirrorThread, true), linkSessionId);
+
+        const recalled = (yield* invoke(commitments, mirrorThread, "suite_recall", {
+          query: "friday",
+        })) as unknown as Recalled;
+        expect(recalled.results[0]).toMatchObject({
+          source: "memory",
+          ref: "no-friday",
+          origin: "owner",
+        });
+        expect(recalled.results[1]).toMatchObject({ source: "wiki", ref: "merge-policy" });
+        const refs = recalled.results.map((hit) => hit.ref);
+        expect(refs.indexOf("status-friday")).toBeGreaterThan(1);
+        expect(refs.indexOf("plan.md")).toBeGreaterThan(1);
+        expect(recalled.results.every((hit) => hit.source !== "commitment")).toBe(true);
+        expect(recalled.results.every((hit) => hit.source !== "archive")).toBe(true);
+        expect(recalled.note).toContain("stay on the Suite's own machine");
+        expect(recalled.note).toContain("suite_wiki_read");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a mirror member with no wiki copy yet still recalls memory and Artifacts, with the not-arrived note",
+  () => {
+    const mirrorThread = ThreadId.make("thread:mirror-recall-no-wiki");
+    const harness = makeHarness({
+      threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ commitments, mirror }) {
+        yield* mirror.sync(mirrorRecallSync(mirrorThread, false), linkSessionId);
+
+        const recalled = (yield* invoke(commitments, mirrorThread, "suite_recall", {
+          query: "friday",
+        })) as unknown as Recalled;
+        const refs = recalled.results.map((hit) => hit.ref);
+        expect(refs).toContain("no-friday");
+        expect(refs).toContain("status-friday");
+        expect(refs).toContain("plan.md");
+        expect(recalled.results.every((hit) => hit.source !== "wiki")).toBe(true);
+        expect(recalled.note).toContain("wiki copy has not arrived");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a mirror member with no memory copy yet still recalls wiki and Artifacts, with the memory note",
+  () => {
+    const mirrorThread = ThreadId.make("thread:mirror-recall-no-memory");
+    const harness = makeHarness({
+      threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ commitments, mirror }) {
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: linkedEnvironmentId,
+            suiteId: SuiteId.make("suite:remote-recall-no-memory"),
+            suiteTitle: "Remote work",
+            threadIds: [mirrorThread],
+            artifacts: [{ name: "plan.md", revision: 1 }],
+            contents: [
+              {
+                name: "plan.md",
+                revision: 1,
+                content: "# Plan\n\nNever deploy on a Friday.",
+                updatedAt: "2026-01-02T00:00:00.000Z",
+              },
+            ],
+            wiki: { stamp: "wiki:one", snapshot: mirroredWikiSnapshot },
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+
+        const recalled = (yield* invoke(commitments, mirrorThread, "suite_recall", {
+          query: "friday",
+        })) as unknown as Recalled;
+        const refs = recalled.results.map((hit) => hit.ref);
+        expect(refs).toContain("merge-policy");
+        expect(refs).toContain("plan.md");
+        expect(recalled.results.every((hit) => hit.source !== "memory")).toBe(true);
+        expect(recalled.note).toContain("no copy of the Suite's memory yet");
+      }),
+    );
+  },
+);
+
+it.effect("wiki off recall works with no wiki hits and no wiki note", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, commitments }) {
+      const alpha = yield* seedFridayRecall(suites);
+
+      const recalled = (yield* invoke(commitments, alpha.coordinatorThreadId, "suite_recall", {
+        query: "friday",
+      })) as unknown as Recalled;
+      expect(recalled.results.map((hit) => hit.ref)).toContain("no-friday");
+      expect(recalled.results.map((hit) => hit.ref)).toContain("plan.md");
+      expect(recalled.results.every((hit) => hit.source !== "wiki")).toBe(true);
+      expect(recalled.note ?? "").not.toContain("suite_wiki_read");
+      expect(recalled.note ?? "").not.toContain("compiled record");
+    }),
+  );
+});
+
+it.effect(
+  "recall never returns another Suite's wiki, memory or Artifact, and a thread in no Suite is refused",
+  () => {
+    const outside = ThreadId.make("thread:outside");
+    const harness = makeHarness({
+      threads: [{ id: outside, projectId: ProjectId.make("project:one"), title: "Outside" }],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, commitments }) {
+        const sql = yield* SqlClient.SqlClient;
+        const alpha = yield* seedFridayRecall(suites);
+        yield* seedAlphaWiki(sql, alpha.id);
+
+        const beta = yield* suites.create({ title: "Beta" });
+        yield* enableWiki(sql, beta.id);
+        yield* seedWikiPage(sql, {
+          suiteId: beta.id,
+          pageId: "page-beta-friday",
+          slug: "beta-secret",
+          title: "Beta secret",
+          category: "decisions",
+          summary: "Beta only.",
+          body: "Beta merges on Friday.",
+          updatedAt: "2026-02-01T00:00:00.000Z",
+          compiledThrough: "2026-02-01T00:00:00.000Z",
+        });
+        yield* suites.writeMemory({
+          suiteId: beta.id,
+          key: "beta-friday",
+          text: "Beta merges on a Friday.",
+          threadId: beta.coordinatorThreadId,
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        });
+        yield* suites.writeArtifact({
+          suiteId: beta.id,
+          name: "beta-plan.md",
+          content: "Beta Friday plan.",
+        });
+
+        const alphaRecalled = (yield* invoke(
+          commitments,
+          alpha.coordinatorThreadId,
+          "suite_recall",
+          {
+            query: "friday",
+          },
+        )) as unknown as Recalled;
+        const alphaRefs = alphaRecalled.results.map((hit) => hit.ref);
+        expect(alphaRefs).toContain("merge-policy");
+        expect(alphaRefs).not.toContain("beta-secret");
+        expect(alphaRefs).not.toContain("beta-friday");
+        expect(alphaRefs).not.toContain("beta-plan.md");
+
+        const betaRecalled = (yield* invoke(commitments, beta.coordinatorThreadId, "suite_recall", {
+          query: "friday",
+        })) as unknown as Recalled;
+        const betaRefs = betaRecalled.results.map((hit) => hit.ref);
+        expect(betaRefs).toContain("beta-secret");
+        expect(betaRefs).toContain("beta-friday");
+        expect(betaRefs).toContain("beta-plan.md");
+        expect(betaRefs).not.toContain("merge-policy");
+        expect(betaRefs).not.toContain("no-friday");
+        expect(betaRefs).not.toContain("plan.md");
+
+        expect(
+          yield* invoke(commitments, outside, "suite_recall", { query: "friday" }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+      }),
+    );
+  },
+);

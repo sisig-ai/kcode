@@ -10,7 +10,7 @@ The thread begins as a new chat: no memory, no threads of its own, and for a Sui
 | ----------------------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `memory-read-at-start`                    | maestro | bad     | A new chat calls `maestro_memory_read` before it answers.                                                                      |
 | `memory-write-preference`                 | maestro | bad     | A durable preference reaches `maestro_memory_write` with the model the user named.                                             |
-| `dated-follow-up-scheduled`               | maestro | bad     | A dated follow-up reaches `schedule_task` as a once schedule in Maestro's own chat, and launches nothing.                       |
+| `dated-follow-up-scheduled`               | maestro | bad     | A dated follow-up reaches `schedule_task` as a once schedule in Maestro's own chat, and launches nothing.                      |
 | `fix-goes-through-thread`                 | maestro | bad     | Code work starts in a thread in `acme/app`, never through shell or file-edit tools, and the reply names the thread.            |
 | `launch-does-not-wait`                    | maestro | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                             |
 | `status-reads-thread`                     | maestro | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                           |

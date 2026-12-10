@@ -1938,6 +1938,7 @@ it.effect(
           "suite_memory_read",
           "suite_memory_write",
           "suite_memory_forget",
+          "suite_recall",
           "suite_artifact_list",
           "suite_artifact_read",
           "suite_artifact_write",

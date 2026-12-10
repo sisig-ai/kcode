@@ -1,7 +1,8 @@
 /**
- * Pure search across what a Suite remembers: its memories, its commitments, its artifacts, its
- * archived entries, and its daily checkpoints. Plain word matching with no index, so an owner
- * decision still outranks a newer status line.
+ * Pure search across what a Suite remembers: its compiled wiki pages, its memories, its
+ * commitments, its artifacts, its archived entries, and its daily checkpoints. Plain word
+ * matching with no index, so an owner decision still outranks a newer status line, and wiki
+ * pages, already matched and ordered by the wiki search, outrank other memory and Artifacts.
  */
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -52,11 +53,20 @@ export interface RecallArtifact {
   readonly updatedAt: string;
 }
 
+/** One wiki page hit, already matched and ordered by the wiki search. */
+export interface RecallWiki {
+  readonly slug: string;
+  readonly title: string;
+  readonly excerpt: string;
+  readonly updatedAt: string;
+}
+
 export interface RecallInput {
   readonly query: string;
   readonly memories: ReadonlyArray<RecallMemory>;
   readonly commitments: ReadonlyArray<RecallCommitment>;
   readonly artifacts: ReadonlyArray<RecallArtifact>;
+  readonly wiki?: ReadonlyArray<RecallWiki> | undefined;
   readonly archived?: ReadonlyArray<RecallArchive> | undefined;
   readonly checkpoints?: ReadonlyArray<RecallCheckpoint> | undefined;
   /** How many characters of snippets to return in total. */
@@ -65,7 +75,7 @@ export interface RecallInput {
 
 /** A match, `date` being the day of its `updatedAt` (YYYY-MM-DD). */
 export interface RecallHit {
-  readonly source: "memory" | "commitment" | "artifact" | "archive" | "checkpoint";
+  readonly source: "memory" | "commitment" | "artifact" | "archive" | "checkpoint" | "wiki";
   readonly ref: string;
   readonly date: string;
   readonly snippet: string;
@@ -80,6 +90,7 @@ export interface RecallResult {
 const RECALL_DEFAULT_BUDGET = 4000;
 const ARTIFACT_WINDOW = 240;
 const CHECKPOINT_QUOTE_MAX = 300;
+const WIKI_HIT_LIMIT = 5;
 
 /** Query words of two or more characters, deduplicated. */
 export const wordsOf = (query: string): ReadonlyArray<string> => [
@@ -133,7 +144,7 @@ export const checkpointForRecall = (
 
 type Candidate = {
   readonly hit: RecallHit;
-  /** 0 for a decision the user stands behind, 1 for live memory, 2 for the journal, 3 after. */
+  /** 0 for a decision the user stands behind, 1 for a wiki page, 2 for live memory, 3 for the journal. */
   readonly ownerRank: number;
   readonly score: number;
 };
@@ -186,10 +197,24 @@ const candidatesOf = (
         ...(memory.origin === undefined ? {} : { origin: memory.origin }),
       },
       // A decision the user made outranks a newer status line.
-      ownerRank: isOwnerEntry(memory) ? 0 : 1,
+      ownerRank: isOwnerEntry(memory) ? 0 : 2,
       score: matched,
     });
   }
+  // Wiki hits arrive matched and ordered, so their place in the list is their score.
+  const wikiPages = (input.wiki ?? []).slice(0, WIKI_HIT_LIMIT);
+  wikiPages.forEach((page, index) => {
+    candidates.push({
+      hit: {
+        source: "wiki",
+        ref: page.slug,
+        date: dayOf(page.updatedAt),
+        snippet: `${page.title}: ${page.excerpt}`,
+      },
+      ownerRank: 1,
+      score: wikiPages.length - index,
+    });
+  });
   for (const commitment of input.commitments) {
     const text = [
       commitment.outcome,
@@ -206,7 +231,7 @@ const candidatesOf = (
         date: dayOf(commitment.updatedAt),
         snippet: commitmentSnippet(commitment),
       },
-      ownerRank: 1,
+      ownerRank: 2,
       score: matched,
     });
   }
@@ -221,7 +246,7 @@ const candidatesOf = (
         date: dayOf(artifact.updatedAt),
         snippet: windowAround(artifact.content, words),
       },
-      ownerRank: 1,
+      ownerRank: 2,
       score: matched,
     });
   }
@@ -236,7 +261,7 @@ const candidatesOf = (
         date: dayOf(entry.archivedAt),
         snippet: `[archived ${entry.kind}] ${entry.key}: ${entry.text}`,
       },
-      ownerRank: 2,
+      ownerRank: 3,
       score: matched,
     });
   }
@@ -251,7 +276,7 @@ const candidatesOf = (
           date: checkpoint.localDate,
           snippet,
         },
-        ownerRank: 2,
+        ownerRank: 3,
         score: matched,
       });
     };
@@ -278,8 +303,9 @@ const candidatesOf = (
 };
 
 /**
- * Searches the Suite's memories, commitments, artifacts, archive and checkpoints for `query`,
- * returning whole snippets until `budget` characters are used, newest and most relevant first.
+ * Searches the Suite's wiki pages, memories, commitments, artifacts, archive and checkpoints for
+ * `query`, returning whole snippets until `budget` characters are used. Owner decisions come
+ * first, then wiki pages in the order the wiki search gave them, then the closest other matches.
  */
 export const recall = (input: RecallInput): RecallResult => {
   const words = wordsOf(input.query);
@@ -291,15 +317,26 @@ export const recall = (input: RecallInput): RecallResult => {
   if (candidates.length === 0) {
     return {
       results: [],
-      note: `Nothing in this Suite's memory, commitments, artifacts or journal matched "${input.query.trim()}".`,
+      note: `Nothing in this Suite's memory, wiki, commitments, artifacts or journal matched "${input.query.trim()}".`,
     };
   }
+  // Wiki hits share at most half the budget when a lower-ranked source could still use the rest.
+  const wikiBudget = candidates.some((candidate) => candidate.ownerRank > 1)
+    ? Math.floor(budget / 2)
+    : budget;
   const results: Array<RecallHit> = [];
   let used = 0;
+  let wikiUsed = 0;
   for (const candidate of candidates) {
-    if (used + candidate.hit.snippet.length > budget) break;
+    const length = candidate.hit.snippet.length;
+    if (candidate.hit.source === "wiki") {
+      if (wikiUsed + length > wikiBudget || used + length > budget) continue;
+      wikiUsed += length;
+    } else if (used + length > budget) {
+      break;
+    }
     results.push(candidate.hit);
-    used += candidate.hit.snippet.length;
+    used += length;
   }
   const left = candidates.length - results.length;
   if (left === 0) return { results };

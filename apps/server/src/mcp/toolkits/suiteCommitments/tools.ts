@@ -17,12 +17,16 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
+import * as SuiteWiki from "../../../wiki/SuiteWiki.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   SuiteService.SuiteService,
+  SuiteMirror.SuiteMirror,
+  SuiteWiki.SuiteWiki,
   ServerEnvironment.ServerEnvironmentIdentity,
   ThreadManagementService.ThreadManagementService,
   SqlClient.SqlClient,
@@ -125,8 +129,8 @@ export const SuiteRecallInput = Schema.Struct({
 export type SuiteRecallInput = typeof SuiteRecallInput.Type;
 
 export const SuiteRecallHit = Schema.Struct({
-  source: Schema.Literals(["memory", "commitment", "artifact", "archive", "checkpoint"]),
-  /** The memory key, the commitment id, or the artifact name. */
+  source: Schema.Literals(["memory", "commitment", "artifact", "archive", "checkpoint", "wiki"]),
+  /** The memory key, the commitment id, the artifact name, or the wiki page slug. */
   ref: Schema.String,
   /** The day it was last written, YYYY-MM-DD. */
   date: Schema.String,
@@ -207,7 +211,7 @@ const SuiteCommitmentListTool = Tool.make("suite_commitment_list", {
 
 const SuiteRecallTool = Tool.make("suite_recall", {
   description:
-    "Search this Suite's memory, commitments, artifacts, archived entries, and daily checkpoints at once when you need to know what was already decided, promised, or written. Decisions the user made come first, then the closest matches, newest first. Returns short snippets and their refs, not whole entries: read the one you need with suite_artifact_read. Example: {query:'release date'}.",
+    "Search this Suite's wiki, memory, commitments, Artifacts, archived entries and daily checkpoints at once. The user's decisions come first, then compiled wiki pages, which are the Suite's record and outrank other memory and Artifacts, then the closest other matches, newest first. Returns short snippets and refs; read a wiki page with suite_wiki_read and an Artifact with suite_artifact_read. Example: {query:'release date'}.",
   parameters: SuiteRecallInput,
   success: SuiteRecallResult,
   failure: OrchestratorMcpFailure,
@@ -219,7 +223,7 @@ const SuiteRecallTool = Tool.make("suite_recall", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteAgentOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOnly);
 
 export const SuiteCommitmentsToolkit = Toolkit.make(
   SuiteCommitmentOpenTool,
