@@ -31,6 +31,7 @@ export interface Request<S extends Schema.Top> {
   readonly prompt: string;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
+  readonly timeoutMs?: number | undefined;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
   readonly investigate?:
@@ -205,6 +206,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       prompt: input.prompt,
       outputSchema: AdviceOutput,
       modelSelection: input.modelSelection,
+      timeoutMs: input.timeoutMs,
     });
   });
 

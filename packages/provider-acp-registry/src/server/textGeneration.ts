@@ -99,12 +99,12 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       effect.pipe(
         Effect.scoped,
         Effect.timeoutOrElse({
-          duration: TIMEOUT,
+          duration: request.timeoutMs ?? TIMEOUT,
           orElse: () =>
             Effect.fail(
               new TextGenerationError({
                 operation: request.operation,
-                detail: "The ACP agent did not answer in time.",
+                detail: "The ACP agent text generation timed out.",
               }),
             ),
         }),

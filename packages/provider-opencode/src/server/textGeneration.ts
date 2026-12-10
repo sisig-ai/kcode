@@ -390,12 +390,12 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
         : serverOwner.withServer(runAgainstServer);
     const rawOutput = yield* serverOutput.pipe(
       Effect.timeoutOrElse({
-        duration: GENERATION_TIMEOUT,
+        duration: input.timeoutMs ?? GENERATION_TIMEOUT,
         orElse: () =>
           Effect.fail(
             new TextGenerationError({
               operation: input.operation,
-              detail: "OpenCode did not finish generating in time.",
+              detail: "OpenCode text generation timed out.",
             }),
           ),
       }),

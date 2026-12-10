@@ -135,7 +135,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
       yield* TestClock.adjust("3 minutes");
       yield* TestClock.adjust("5 seconds");
       const failure = yield* Fiber.join(generation);
-      assert.equal(failure.detail, "OpenCode did not finish generating in time.");
+      assert.equal(failure.detail, "OpenCode text generation timed out.");
     }),
   );
 });

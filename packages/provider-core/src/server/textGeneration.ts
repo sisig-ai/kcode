@@ -122,6 +122,7 @@ export interface AdviceGenerationInput {
   cwd: string;
   prompt: string;
   modelSelection: ModelSelection;
+  timeoutMs?: number | undefined;
 }
 
 export interface AdviceGenerationResult {

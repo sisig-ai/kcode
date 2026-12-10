@@ -252,6 +252,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     prompt: string;
     outputSchema: S;
     modelSelection: ModelSelection;
+    timeoutMs?: number | undefined;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const { operation } = input;
     if (!settings.enabled) {
@@ -315,7 +316,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
             cause,
           }),
       ),
-      Effect.timeoutOption(180_000),
+      Effect.timeoutOption(input.timeoutMs ?? 180_000),
       Effect.flatMap(
         Option.match({
           onNone: () =>
@@ -406,6 +407,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       prompt: input.prompt,
       outputSchema: AdviceOutput,
       modelSelection: input.modelSelection,
+      timeoutMs: input.timeoutMs,
     });
   });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
