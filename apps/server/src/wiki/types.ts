@@ -44,7 +44,6 @@ export interface Finding {
 }
 
 export const UNIT_MAX_CHARS = 6000;
-export const EXTRACT_BATCH_MAX_CHARS = 24000;
 export const QUOTE_MIN_CHARS = 12;
 export const QUOTE_MAX_CHARS = 300;
 export const CLAIM_TEXT_MAX_CHARS = 300;

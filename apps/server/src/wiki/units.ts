@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- sha256 hashing is a pure local operation; Effect's crypto service would add a runtime dependency for no gain.
 import * as NodeCrypto from "node:crypto";
 
-import { EXTRACT_BATCH_MAX_CHARS, UNIT_MAX_CHARS, type Unit, type UnitMeta } from "./types.ts";
+import { UNIT_MAX_CHARS, type Unit, type UnitMeta } from "./types.ts";
 
 export function hashText(text: string): string {
   return NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -120,10 +120,7 @@ export function reportUnit(meta: UnitMeta, text: string): Unit {
   return { ...meta, path: null, text, hash: hashText(text) };
 }
 
-export function batchUnits(
-  units: ReadonlyArray<Unit>,
-  maxChars: number = EXTRACT_BATCH_MAX_CHARS,
-): Unit[][] {
+export function batchUnits(units: ReadonlyArray<Unit>, maxChars: number): Unit[][] {
   const batches: Unit[][] = [];
   let current: Unit[] = [];
   let size = 0;

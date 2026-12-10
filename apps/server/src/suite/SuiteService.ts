@@ -1108,10 +1108,11 @@ const make = Effect.gen(function* () {
         yield* sql`
           INSERT INTO suites
             (suite_id, title, slug, goal, color, icon, coordinator_thread_id, created_at,
-             archived_at)
+             archived_at, wiki_enabled)
           VALUES
             (${suiteId}, ${decoded.title}, ${slug}, ${decoded.goal ?? ""},
-             ${decoded.color ?? "blue"}, ${decoded.icon ?? null}, ${threadId}, ${createdAt}, NULL)
+             ${decoded.color ?? "blue"}, ${decoded.icon ?? null}, ${threadId}, ${createdAt}, NULL,
+             ${settings.wiki.enableForNewSuites ? 1 : 0})
         `.pipe(Effect.mapError(storeError("create")));
         yield* controlPlane.ensureLease(suiteScopeId(suiteId));
 

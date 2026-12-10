@@ -21,12 +21,12 @@ import {
   type WikiRunSummary,
   type WikiRunTrigger,
   type WikiSearchHit,
-  WIKI_DAILY_CALL_CAP,
   suiteScopeId,
 } from "@kcode/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -80,14 +80,17 @@ import {
 } from "./units.ts";
 import * as WikiStore from "./WikiStore.ts";
 
-export const MODEL_CALL_TIMEOUT_MS = 240_000;
-// Backstop sits above the adapter timeout so the adapter's own error wins.
-export const MODEL_CALL_BACKSTOP_TIMEOUT = "260 seconds";
 const STALE_CLAIM_MS = 30 * 60_000;
-const MAX_REVISED_PAGES = 40;
-const MAX_CREATED_PAGES = 15;
 
-export const runLimits = (trigger: string, callsBefore: number) => {
+export const runLimits = (
+  trigger: string,
+  callsBefore: number,
+  wiki: Readonly<{
+    unattendedDailyCallCap: number;
+    unattendedMaxRevisedPages: number;
+    unattendedMaxCreatedPages: number;
+  }>,
+) => {
   if (trigger === "user") {
     return {
       callCap: Number.POSITIVE_INFINITY,
@@ -97,13 +100,13 @@ export const runLimits = (trigger: string, callsBefore: number) => {
       maxCreatedPages: Number.POSITIVE_INFINITY,
     };
   }
-  const remaining = Math.max(0, WIKI_DAILY_CALL_CAP - callsBefore);
+  const remaining = Math.max(0, wiki.unattendedDailyCallCap - callsBefore);
   return {
-    callCap: WIKI_DAILY_CALL_CAP,
+    callCap: wiki.unattendedDailyCallCap,
     scope: "day" as const,
     extractBudget: (hasChanged: boolean) => (hasChanged ? Math.floor(remaining / 2) : 0),
-    maxRevisedPages: MAX_REVISED_PAGES,
-    maxCreatedPages: MAX_CREATED_PAGES,
+    maxRevisedPages: wiki.unattendedMaxRevisedPages,
+    maxCreatedPages: wiki.unattendedMaxCreatedPages,
   };
 };
 const MAX_RUNS = 100;
@@ -562,7 +565,7 @@ const make = Effect.gen(function* () {
       openConflicts: counts.openConflicts,
       compiledThrough: counts.compiledThrough,
       callsToday,
-      callCap: WIKI_DAILY_CALL_CAP,
+      callCap: settings.wiki.unattendedDailyCallCap,
       activeRunId: active?.runId ?? null,
     };
   });
@@ -711,8 +714,11 @@ const make = Effect.gen(function* () {
       return yield* new SuiteWikiError({ reason: "The wiki is off for this Suite." });
     }
     const epoch = yield* startEpoch(suiteId);
-    const modelSelection = yield* coordinatorModelSelection(suite.coordinatorThreadId);
     const settings = yield* readSettings;
+    const modelSelection =
+      settings.wiki.synthesisModel.mode === "custom"
+        ? yield* customModelSelection(settings.wiki.synthesisModel.modelSelection)
+        : yield* coordinatorModelSelection(suite.coordinatorThreadId);
     const now = yield* nowIso;
     const localDate = localDateOf(
       Date.parse(now),
@@ -786,6 +792,29 @@ const make = Effect.gen(function* () {
     return modelSelection;
   });
 
+  const customModelSelection = Effect.fnUntraced(function* (selection: ModelSelection) {
+    const available = yield* providers.getProviders.pipe(Effect.orElseSucceed(() => []));
+    const provider = available.find((candidate) => candidate.instanceId === selection.instanceId);
+    if (provider === undefined || provider.enabled !== true) {
+      return yield* new SuiteWikiError({
+        reason: `The custom wiki model's provider (${selection.instanceId}) is off or missing. Pick another model in Settings → Wiki.`,
+      });
+    }
+    if (MODEL_UNSUITABLE_DRIVERS.has(provider.driver)) {
+      return yield* new SuiteWikiError({
+        reason:
+          "The custom wiki model's provider cannot answer text requests. Pick another model in Settings → Wiki.",
+      });
+    }
+    const model = provider.models.find((candidate) => candidate.slug === selection.model);
+    if (model?.supportsTextGeneration === false) {
+      return yield* new SuiteWikiError({
+        reason: `The custom wiki model (${selection.model}) cannot answer text requests. Pick another model in Settings → Wiki.`,
+      });
+    }
+    return selection;
+  });
+
   const failRunFromCause = Effect.fnUntraced(function* (input: {
     readonly suiteId: SuiteId;
     readonly runId: string;
@@ -817,6 +846,7 @@ const make = Effect.gen(function* () {
     readonly cwd: string;
     readonly prompt: string;
     readonly modelSelection: ModelSelection;
+    readonly callTimeoutSeconds: number;
   }) {
     yield* WikiStore.addRunInputChars({ runId: input.runId, chars: input.prompt.length }).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not record the wiki run." })),
@@ -826,10 +856,11 @@ const make = Effect.gen(function* () {
         cwd: input.cwd,
         prompt: input.prompt,
         modelSelection: input.modelSelection,
-        timeoutMs: MODEL_CALL_TIMEOUT_MS,
+        timeoutMs: input.callTimeoutSeconds * 1000,
       })
       .pipe(
-        Effect.timeout(MODEL_CALL_BACKSTOP_TIMEOUT),
+        // Backstop sits above the adapter timeout so the adapter's own error wins.
+        Effect.timeout(Duration.seconds(input.callTimeoutSeconds + 20)),
         Effect.map((result) => ({ ok: true as const, text: result.advice })),
         Effect.catchTags({
           TextGenerationError: (error) =>
@@ -876,6 +907,8 @@ const make = Effect.gen(function* () {
     );
     if (run === null) return;
     const localDate = run.localDate;
+    const settings = yield* readSettings;
+    const wiki = settings.wiki;
     const cwd = yield* resolveCwd(input.coordinatorThreadId);
     const nowAtStart = yield* nowIso;
 
@@ -963,7 +996,7 @@ const make = Effect.gen(function* () {
     const callsBefore = yield* WikiStore.callsOnDate(suiteId, localDate).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
-    const limits = runLimits(run.trigger, callsBefore);
+    const limits = runLimits(run.trigger, callsBefore, wiki);
     const extractBudget = limits.extractBudget(changedUnits.length > 0);
     let extractUsed = 0;
     let claimsExtracted = 0;
@@ -979,7 +1012,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => new SuiteWikiError({ reason: "Could not reserve a model call." })),
       );
 
-    const extractBatches = batchUnits(changedUnits);
+    const extractBatches = batchUnits(changedUnits, wiki.extractBatchMaxChars);
     for (const batch of extractBatches) {
       if (extractUsed >= extractBudget) break;
       if (!(yield* reserve())) {
@@ -999,12 +1032,14 @@ const make = Effect.gen(function* () {
         units: promptUnits,
         indexMarkdown,
         rules: DEFAULT_WIKI_RULES,
+        customInstructions: wiki.customInstructions,
       });
       const reply = yield* askModel({
         runId: input.runId,
         cwd,
         prompt,
         modelSelection: input.modelSelection,
+        callTimeoutSeconds: wiki.callTimeoutSeconds,
       });
       if (!reply.ok) {
         return yield* new SuiteWikiError({ reason: reply.problem });
@@ -1023,6 +1058,7 @@ const make = Effect.gen(function* () {
           cwd,
           prompt: rewrittenPrompt(prompt, parsed.problem),
           modelSelection: input.modelSelection,
+          callTimeoutSeconds: wiki.callTimeoutSeconds,
         });
         if (!retryReply.ok) {
           return yield* new SuiteWikiError({ reason: retryReply.problem });
@@ -1243,12 +1279,14 @@ const make = Effect.gen(function* () {
         ownerEntries: entries,
         indexMarkdown,
         rules: DEFAULT_WIKI_RULES,
+        customInstructions: wiki.customInstructions,
       });
       const reply = yield* askModel({
         runId: input.runId,
         cwd,
         prompt,
         modelSelection: input.modelSelection,
+        callTimeoutSeconds: wiki.callTimeoutSeconds,
       });
       if (!reply.ok) {
         return yield* new SuiteWikiError({ reason: reply.problem });
@@ -1265,6 +1303,7 @@ const make = Effect.gen(function* () {
           cwd,
           prompt: rewrittenPrompt(prompt, parsed.problem),
           modelSelection: input.modelSelection,
+          callTimeoutSeconds: wiki.callTimeoutSeconds,
         });
         if (!retryReply.ok) {
           return yield* new SuiteWikiError({ reason: retryReply.problem });

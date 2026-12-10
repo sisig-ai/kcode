@@ -3,9 +3,6 @@ import * as Schema from "effect/Schema";
 
 import { SuiteId, TrimmedString } from "./baseSchemas.ts";
 
-/** Calls one Suite's daily run may make before it stops until tomorrow. */
-export const WIKI_DAILY_CALL_CAP = 24;
-
 /** Where a claim came from: a Suite memory, a Suite artifact, or a finished member report. */
 export const WikiSourceKind = Schema.Literals(["memory", "artifact", "report"]);
 export type WikiSourceKind = typeof WikiSourceKind.Type;

@@ -211,6 +211,16 @@ it.effect("reads every server setting except the linking switches by default", (
       expect(settings).not.toHaveProperty("clientSettings");
       expect(settings).not.toHaveProperty("linkedEnvironmentsEnabled");
       expect(settings).not.toHaveProperty("requireConnectDeviceApproval");
+      expect(settings.wiki).toEqual({
+        synthesisModel: { mode: "chat" },
+        enableForNewSuites: false,
+        callTimeoutSeconds: 240,
+        extractBatchMaxChars: 24_000,
+        unattendedDailyCallCap: 24,
+        unattendedMaxRevisedPages: 40,
+        unattendedMaxCreatedPages: 15,
+        customInstructions: "",
+      });
     }),
   ),
 );
@@ -318,6 +328,56 @@ it.effect("writes nothing when a value does not decode", () =>
         yield* harness.call("maestro_settings_update", { patch: { defaultRuntimeMode: "nope" } }),
       ).toMatchObject({ code: "invalid_request" });
       expect((yield* harness.settings.getSettings).defaultRuntimeMode).toBe(DEFAULT_RUNTIME_MODE);
+      expect(
+        yield* harness.call("maestro_settings_update", {
+          patch: { wiki: { callTimeoutSeconds: 5 } },
+        }),
+      ).toMatchObject({ code: "invalid_request" });
+      expect((yield* harness.settings.getSettings).wiki.callTimeoutSeconds).toBe(240);
+    }),
+  ),
+);
+
+it.effect("reads and updates the wiki settings and a following read returns them", () =>
+  withHarness({}, (harness) =>
+    Effect.gen(function* () {
+      const updated = yield* harness.call("maestro_settings_update", {
+        patch: {
+          wiki: {
+            synthesisModel: {
+              mode: "custom",
+              modelSelection: {
+                instanceId: "opencode",
+                model: "opencode-go/muse-ember-1.1-free",
+              },
+            },
+            callTimeoutSeconds: 300,
+          },
+        },
+      });
+      expect(updated).toMatchObject({ updated: ["wiki"] });
+      const saved = (yield* harness.settings.getSettings).wiki;
+      expect(saved.synthesisModel).toEqual({
+        mode: "custom",
+        modelSelection: {
+          instanceId: "opencode",
+          model: "opencode-go/muse-ember-1.1-free",
+        },
+      });
+      expect(saved.callTimeoutSeconds).toBe(300);
+
+      const read = yield* harness.call("maestro_settings_read", { keys: ["wiki"] });
+      const settings = harness.settingsOf(read);
+      expect(settings.wiki).toMatchObject({
+        synthesisModel: {
+          mode: "custom",
+          modelSelection: {
+            instanceId: "opencode",
+            model: "opencode-go/muse-ember-1.1-free",
+          },
+        },
+        callTimeoutSeconds: 300,
+      });
     }),
   ),
 );

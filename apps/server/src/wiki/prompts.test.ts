@@ -91,6 +91,85 @@ it("rejects claims with the wrong shape", () => {
   assert.include(result.problem, "text and quote");
 });
 
+it("omits owner style guidance for empty or whitespace-only custom instructions", () => {
+  const extractInput = {
+    units: [{ id: "u1", kind: "memory" as const, ref: "memory:1", path: null, text: "Unit text." }],
+    indexMarkdown: "# Index",
+    rules: DEFAULT_WIKI_RULES,
+  };
+  const baseExtract = extractPrompt(extractInput);
+  for (const customInstructions of ["", "   \n\t  "]) {
+    assert.equal(extractPrompt({ ...extractInput, customInstructions }), baseExtract);
+  }
+
+  const weaveInput = {
+    page: null,
+    newPage: { slug: "overview", title: "Overview", category: "overview" },
+    pending: [
+      {
+        label: "c1",
+        text: "A claim.",
+        quote: "A long enough quote.",
+        sourceKind: "memory" as const,
+        sourceOrigin: "member" as const,
+        sourceAt: "2026-01-01T00:00:00Z",
+      },
+    ],
+    ownerEntries: [{ key: "deploy", text: "Deploy on Fridays." }],
+    indexMarkdown: "# Index",
+    rules: DEFAULT_WIKI_RULES,
+  };
+  const baseWeave = weavePrompt(weaveInput);
+  for (const customInstructions of ["", "   \n\t  "]) {
+    assert.equal(weavePrompt({ ...weaveInput, customInstructions }), baseWeave);
+  }
+});
+
+it("adds owner style guidance after Suite rules and before the reply format", () => {
+  const extract = extractPrompt({
+    units: [{ id: "u1", kind: "memory", ref: "memory:1", path: null, text: "Unit text." }],
+    indexMarkdown: "# Index",
+    rules: DEFAULT_WIKI_RULES,
+    customInstructions: "  Prefer short headings focused on decisions.  ",
+  });
+  const rulesAt = extract.indexOf("## Suite rules");
+  const guidanceAt = extract.indexOf("## Owner style guidance");
+  const replyAt = extract.indexOf("## Reply format");
+  assert.isAbove(guidanceAt, rulesAt);
+  assert.isAbove(replyAt, guidanceAt);
+  assert.include(extract, "Prefer short headings focused on decisions.");
+  assert.notInclude(extract, "  Prefer short headings focused on decisions.  ");
+  assert.include(
+    extract,
+    '"quote" must be copied character for character from that unit, 12 to 300 characters.',
+  );
+  assert.include(extract, "Return exactly one JSON object");
+
+  const weave = weavePrompt({
+    page: null,
+    newPage: { slug: "overview", title: "Overview", category: "overview" },
+    pending: [
+      {
+        label: "c1",
+        text: "A claim.",
+        quote: "A long enough quote.",
+        sourceKind: "memory",
+        sourceOrigin: "member",
+        sourceAt: "2026-01-01T00:00:00Z",
+      },
+    ],
+    ownerEntries: [{ key: "deploy", text: "Deploy on Fridays." }],
+    indexMarkdown: "# Index",
+    rules: DEFAULT_WIKI_RULES,
+    customInstructions: "  Prefer short headings focused on decisions.  ",
+  });
+  assert.isAbove(weave.indexOf("## Owner style guidance"), weave.indexOf("## Suite rules"));
+  assert.isAbove(weave.indexOf("## Reply format"), weave.indexOf("## Owner style guidance"));
+  assert.include(weave, "Prefer short headings focused on decisions.");
+  assert.include(weave, "Return exactly one JSON object");
+  assert.include(weave, "## Owner entries (never contradict these)");
+});
+
 it("builds a weave prompt that requires markers and protects standing orders", () => {
   const prompt = weavePrompt({
     page: {

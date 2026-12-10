@@ -101,6 +101,7 @@ const makeLayer = (
     Layer.provide(Layer.merge(database, migrations)),
     Layer.provide(environment),
   );
+  const settingsLayer = ServerSettings.layerTest(settings);
   const serviceLayer = (controlPlaneLayer: typeof controlPlane) =>
     SuiteService.layer.pipe(
       Layer.provide(database),
@@ -110,7 +111,7 @@ const makeLayer = (
           stateDir: "/tmp/kcode-suite-service-test/userdata",
         } as never),
       ),
-      Layer.provide(ServerSettings.layerTest(settings)),
+      Layer.provide(settingsLayer),
       Layer.provide(
         Layer.mock(ProjectService.ProjectService)({
           getById: (projectId: ProjectId) =>
@@ -185,7 +186,7 @@ const makeLayer = (
       Effect.gen(function* () {
         const suites = yield* SuiteService.SuiteService;
         return yield* body(suites);
-      }).pipe(Effect.provide(Layer.mergeAll(database, service, controlPlane))),
+      }).pipe(Effect.provide(Layer.mergeAll(database, service, controlPlane, settingsLayer))),
     /** Seeds rows an older build wrote, then upgrades to the current schema and runs `body`. */
     upgrade: <A, E>(
       seed: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
@@ -238,6 +239,11 @@ it.effect("creates the Suites project and a coordinator thread titled after the 
       assert.equal(suite.title, "Ship the release");
       assert.equal(suite.goal, "Cut 1.0");
       assert.equal(suite.archivedAt, null);
+      const sql = yield* SqlClient.SqlClient;
+      const createdRow = (yield* sql<{ readonly wikiEnabled: number }>`
+          SELECT wiki_enabled AS "wikiEnabled" FROM suites WHERE suite_id = ${suite.id}
+        `)[0];
+      assert.equal(createdRow?.wikiEnabled, 0);
       assert.deepEqual(suite.members, []);
       assert.deepEqual(suite.artifacts, []);
       assert.equal(suite.memoryCount, 0);
@@ -258,6 +264,34 @@ it.effect("creates the Suites project and a coordinator thread titled after the 
       assert.lengthOf(listed, 1);
       assert.equal(listed[0]?.id, suite.id);
       assert.lengthOf(harness.createdProjects, 1);
+    }),
+  );
+});
+
+it.effect("new Suites inherit wiki_enabled from settings and existing Suites keep theirs", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness, {
+    defaultModelSelection: modelSelection,
+    wiki: { enableForNewSuites: true },
+  });
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const sql = yield* SqlClient.SqlClient;
+      const settingsService = yield* ServerSettings.ServerSettingsService;
+      const wikiEnabledOf = (suiteId: SuiteId) =>
+        sql<{ readonly wikiEnabled: number }>`
+          SELECT wiki_enabled AS "wikiEnabled" FROM suites WHERE suite_id = ${suiteId}
+        `.pipe(Effect.map((rows) => rows[0]?.wikiEnabled));
+
+      const first = yield* service.create({ title: "Wiki from settings" });
+      assert.equal(yield* wikiEnabledOf(first.id), 1);
+
+      yield* settingsService.updateSettings({ wiki: { enableForNewSuites: false } });
+      assert.equal(yield* wikiEnabledOf(first.id), 1);
+
+      const second = yield* service.create({ title: "No wiki from settings" });
+      assert.equal(yield* wikiEnabledOf(second.id), 0);
+      assert.equal(yield* wikiEnabledOf(first.id), 1);
     }),
   );
 });
