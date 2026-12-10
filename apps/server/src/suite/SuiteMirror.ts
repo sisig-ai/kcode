@@ -328,7 +328,8 @@ const toHome = (row: MirrorThreadRow): SuiteMirrorHome => ({
   linkSessionId: row.linkSessionId,
 });
 
-const wikiKeyOf = (home: SuiteMirrorHome): string => `${home.homeEnvironmentId}:${home.suiteId}`;
+const wikiKeyOf = (home: SuiteMirrorHome): string =>
+  `${home.homeEnvironmentId}:${home.suiteId}:${home.linkSessionId}`;
 
 const summaryOf = (row: MirrorArtifactRow): SuiteArtifactSummary => ({
   name: row.name,
@@ -1011,7 +1012,8 @@ const make = Effect.gen(function* () {
       }
 
       // The wiki stamp held before this call, and the copy this call may carry. A Suite with no
-      // members left here keeps neither: its threads have left, so the copy goes with them.
+      // members left here keeps neither: its threads have left, so the copy goes with them. It
+      // answers the stamp it was sent instead, so the home side does not resend a snapshot.
       const storedWikiStamp = (yield* Ref.get(wikiCopies)).get(wikiKeyOf(home))?.stamp ?? null;
       if (input.wiki?.snapshot !== undefined) {
         const { stamp, snapshot } = input.wiki;
@@ -1032,7 +1034,11 @@ const make = Effect.gen(function* () {
       const firstMemory = yield* collectMemory(home, input.memory !== undefined);
       const wikiStampNow = (): Effect.Effect<string | null> =>
         Ref.get(wikiCopies).pipe(
-          Effect.map((copies) => copies.get(wikiKeyOf(home))?.stamp ?? null),
+          Effect.map((copies) =>
+            members.length === 0 && input.wiki !== undefined
+              ? input.wiki.stamp
+              : (copies.get(wikiKeyOf(home))?.stamp ?? null),
+          ),
         );
       const result = (memory: CollectedMemory, wikiStamp: string | null): SuiteSyncResult => ({
         need: first.need,
@@ -1056,7 +1062,10 @@ const make = Effect.gen(function* () {
         return result(firstMemory, yield* wikiStampNow());
       }
       // A wiki stamp this copy does not hold needs its snapshot next call, so do not hold for it.
-      if (input.wiki !== undefined && input.wiki.stamp !== storedWikiStamp) {
+      // With no members here there is nothing to ask for, so the sent stamp counts as held.
+      const heldWikiStamp =
+        members.length === 0 && input.wiki !== undefined ? input.wiki.stamp : storedWikiStamp;
+      if (input.wiki !== undefined && input.wiki.stamp !== heldWikiStamp) {
         return result(firstMemory, yield* wikiStampNow());
       }
       yield* holdForLocalChange(waitMs, seen, input.memory !== undefined);

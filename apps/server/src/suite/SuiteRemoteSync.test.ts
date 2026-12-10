@@ -1649,6 +1649,59 @@ it.effect("a null wiki stamp answer makes the home side send the snapshot again"
   );
 });
 
+it.effect("a peer with no member threads here is not sent a second wiki snapshot", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror, wiki, sql }) {
+      const suite = yield* suites.create({ title: "Alpha" });
+      yield* suites.addThread({
+        suiteId: suite.id,
+        environmentId: linkedEnvironmentId,
+        threadId: ThreadId.make("thread:ghost-remote"),
+        title: "Ghost remote",
+        source: "launched",
+      });
+      yield* seedWikiPage(sql, {
+        suiteId: suite.id,
+        pageId: "page-merge",
+        slug: "merge-policy",
+        updatedAt: "2026-02-01T00:00:00.000Z",
+        body: "Never merge on Fridays.",
+      });
+      yield* wiki.setEnabled(suite.id, true);
+      yield* suites.writeMemory({
+        suiteId: suite.id,
+        key: "merge-day",
+        text: "Never merge on Fridays.",
+        kind: "preference",
+        threadId: suite.coordinatorThreadId,
+      });
+      yield* drain;
+      yield* drain;
+      const enabledCount = () =>
+        wikiSnapshotsOf(harness.calls).filter(({ snapshot }) => snapshot.enabled).length;
+      assert.strictEqual(enabledCount(), 1, "the snapshot is sent once");
+
+      yield* TestClock.adjust("61 seconds");
+      yield* drain;
+      yield* drain;
+      yield* TestClock.adjust("61 seconds");
+      yield* drain;
+      yield* drain;
+      assert.strictEqual(
+        enabledCount(),
+        1,
+        "a peer with no members here answers the sent stamp, so no second snapshot rides",
+      );
+      assert.deepStrictEqual(
+        yield* mirror.readWiki(homeOf(suite.id)),
+        Option.none(),
+        "that machine holds no wiki copy",
+      );
+    }),
+  );
+});
+
 it.effect("an over-budget wiki sends the newest pages and counts the rest", () => {
   const harness = makeHarness();
   return harness.run(

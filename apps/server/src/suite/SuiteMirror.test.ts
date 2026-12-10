@@ -1081,3 +1081,103 @@ it.effect("dropping the mirror drops its wiki copy", () =>
     }),
   ),
 );
+
+it.effect(
+  "another link naming the same home can neither read, replace nor drop the wiki copy",
+  () =>
+    withMirror(
+      Effect.fnUntraced(function* (mirror) {
+        const otherLink = "link:two";
+        const otherHome: SuiteMirror.SuiteMirrorHome = { ...home, linkSessionId: otherLink };
+        const otherSnapshot: SuiteMirror.SuiteSyncWikiSnapshot = {
+          enabled: false,
+          compiledThrough: null,
+          pendingClaims: 0,
+          openConflicts: 0,
+          categories: [],
+          pages: [],
+          omittedPages: 0,
+        };
+        yield* sync(mirror, syncInput({ wiki: { stamp: "wiki:one", snapshot: sentWikiSnapshot } }));
+        assert.deepStrictEqual(yield* mirror.readWiki(home), Option.some(sentWikiSnapshot));
+        assert.deepStrictEqual(
+          yield* mirror.readWiki(otherHome),
+          Option.none(),
+          "the second link reads none of the first link's copy",
+        );
+
+        const replaced = yield* sync(
+          mirror,
+          syncInput({ wiki: { stamp: "wiki:evil", snapshot: otherSnapshot } }),
+          otherLink,
+        );
+        assert.strictEqual(replaced.wikiStamp, "wiki:evil");
+        assert.deepStrictEqual(
+          yield* mirror.readWiki(home),
+          Option.some(sentWikiSnapshot),
+          "the second link's snapshot does not replace the first link's copy",
+        );
+        assert.deepStrictEqual(yield* mirror.readWiki(otherHome), Option.some(otherSnapshot));
+
+        yield* sync(mirror, syncInput({ threadIds: [] }), otherLink);
+        assert.deepStrictEqual(yield* mirror.readWiki(otherHome), Option.none());
+        assert.deepStrictEqual(
+          yield* mirror.readWiki(home),
+          Option.some(sentWikiSnapshot),
+          "the second link dropping its members does not drop the first link's copy",
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "a sync with no member threads here answers the stamp it was sent and keeps no copy",
+  () =>
+    withMirror(
+      Effect.fnUntraced(function* (mirror) {
+        const synced = yield* sync(
+          mirror,
+          syncInput({ threadIds: [], wiki: { stamp: "wiki:one" } }),
+        );
+        assert.strictEqual(synced.wikiStamp, "wiki:one", "the sent stamp counts as current");
+        assert.deepStrictEqual(yield* mirror.readWiki(home), Option.none());
+
+        const ghost = yield* sync(
+          mirror,
+          syncInput({
+            threadIds: [ThreadId.make("thread:ghost")],
+            wiki: { stamp: "wiki:two" },
+          }),
+        );
+        assert.strictEqual(ghost.wikiStamp, "wiki:two");
+        assert.deepStrictEqual(yield* mirror.readWiki(home), Option.none());
+      }),
+    ),
+);
+
+it.effect("a sync with no member threads here does not return early for the wiki", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      const waiting = yield* sync(
+        mirror,
+        syncInput({ threadIds: [], wiki: { stamp: "wiki:one" }, waitMs: 240_000 }),
+      ).pipe(Effect.forkChild);
+      yield* settle;
+      assert.isUndefined(waiting.pollUnsafe(), "the sent stamp is held like a copy's stamp");
+
+      yield* TestClock.adjust("241 seconds");
+      const result = yield* Fiber.join(waiting);
+      assert.strictEqual(result.wikiStamp, "wiki:one");
+    }),
+  ),
+);
+
+it.effect("a machine with members but no wiki copy answers null for the stamp it was sent", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      const synced = yield* sync(mirror, syncInput({ wiki: { stamp: "wiki:one" } }));
+      assert.strictEqual(synced.wikiStamp, null, "a lost copy still asks for the snapshot");
+      assert.deepStrictEqual(yield* mirror.readWiki(home), Option.none());
+    }),
+  ),
+);
