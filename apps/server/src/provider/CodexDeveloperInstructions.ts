@@ -62,11 +62,12 @@ function splitAcrossEntries(
   key: string,
   text: string,
 ): ReadonlyArray<readonly [string, V2TurnStartParams__AdditionalContextEntry]> {
-  if (byteLength(text) <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) return [[key, entry(text)]];
+  const maxBytes = CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES - 1;
+  if (byteLength(text) <= maxBytes) return [[key, entry(text)]];
   const pieces: Array<string> = [];
   let rest = text;
   while (rest !== "") {
-    if (byteLength(rest) <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) {
+    if (byteLength(rest) <= maxBytes) {
       pieces.push(rest);
       break;
     }
@@ -75,7 +76,7 @@ function splitAcrossEntries(
     let lastLineBreak = -1;
     for (const character of rest) {
       const size = byteLength(character);
-      if (bytes + size > CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) break;
+      if (bytes + size > maxBytes) break;
       bytes += size;
       cut += character.length;
       if (character === "\n") lastLineBreak = cut;
@@ -143,13 +144,16 @@ export function buildCodexAdditionalContext(
         entry(section),
       ]),
     ),
-    kcode_code_runtime: entry(
-      buildRuntimeInstructions({
-        harness: "Codex",
-        coordinatorKnowledge: false,
-        ...(advisor === undefined || coordinator ? {} : { advisor }),
-        ...runtimeInfo,
-      }),
+    ...Object.fromEntries(
+      splitAcrossEntries(
+        "kcode_code_runtime",
+        buildRuntimeInstructions({
+          harness: "Codex",
+          coordinatorKnowledge: false,
+          ...(advisor === undefined || coordinator ? {} : { advisor }),
+          ...runtimeInfo,
+        }),
+      ),
     ),
     ...(advisorBlock === ""
       ? {}

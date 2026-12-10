@@ -1,6 +1,9 @@
 import * as NodeAssert from "node:assert/strict";
 import type { AgentFeedbackMode, AgentRole } from "@kcode/contracts";
-import { MAESTRO_SETTINGS_OFFER } from "@kcode/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  MAESTRO_SETTINGS_OFFER,
+} from "@kcode/provider-core/server/runtimeInstructions";
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -22,8 +25,8 @@ describe("buildCodexAdditionalContext", () => {
           const bytes = Buffer.byteLength(entry.value, "utf8");
           const limit = CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES;
           NodeAssert.ok(
-            bytes <= limit,
-            `${key}: ${bytes} UTF-8 bytes exceeds Codex's ${limit}-byte per-entry cap by ${bytes - limit} bytes; split the instructions into separate entries to avoid silent truncation`,
+            bytes < limit,
+            `${key}: ${bytes} UTF-8 bytes is not under Codex's ${limit}-byte per-entry cap; split the instructions into separate entries to avoid silent truncation`,
           );
         }
       },
@@ -120,54 +123,119 @@ describe("buildCodexAdditionalContext", () => {
     NodeAssert.ok(entries.length > 1, `expected more than one entry, got ${entries.length}`);
     for (const [key, entry] of entries) {
       NodeAssert.ok(
-        Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
-        `${key} exceeds the cap`,
+        Buffer.byteLength(entry.value, "utf8") < CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+        `${key} is not under the cap`,
       );
     }
     const joined = entries.map(([, entry]) => entry.value).join("");
     for (const line of lines) NodeAssert.ok(joined.includes(line), `lost line: ${line}`);
   });
 
-  it("keeps every entry under the cap for every coordinator, feedback, advisor and long-instructions combination", () => {
+  it("keeps every entry under the cap for every coordinator, feedback, advisor, model and instructions combination", () => {
     const roles: ReadonlyArray<AgentRole | undefined> = [undefined, "maestro", "suite"];
     const feedbackModes: ReadonlyArray<AgentFeedbackMode> = ["off", "on-request", "auto"];
     const advisors = [undefined, { displayName: "Claude Fable 5.2", maxUses: 3 }] as const;
     const longInstructions = "é".repeat(5_000);
+    const modelVariants = [
+      { label: "standard", model: "gpt-5.4", modelName: "GPT-5.4", reasoningEffort: "high" },
+      {
+        label: "spark-xhigh",
+        model: "gpt-5.3-codex-spark",
+        modelName: "GPT-5.3-Codex-Spark",
+        reasoningEffort: "xhigh",
+      },
+    ] as const;
+    const probe = buildCodexAdditionalContext({ model: "gpt-5.4", agentInstructions: "x" });
+    const probeEntry = probe.kcode_code_agent_instructions;
+    NodeAssert.ok(probeEntry !== undefined, "probe agent instructions entry");
+    const overhead = Buffer.byteLength(probeEntry.value, "utf8") - 1;
+    const instructionVariants: ReadonlyArray<{
+      readonly label: string;
+      readonly content?: string | undefined;
+    }> = [
+      { label: "none" },
+      ...[3_999, 4_000, 4_001].map((target) => ({
+        label: `boundary-${target}`,
+        content: "x".repeat(target - overhead),
+      })),
+    ];
     for (const agentRole of roles) {
       for (const agentFeedback of feedbackModes) {
         for (const advisor of advisors) {
           for (const maestroInstructions of [undefined, longInstructions]) {
-            const label = `role=${agentRole ?? "none"} feedback=${agentFeedback} advisor=${advisor === undefined ? "none" : "set"} longInstructions=${maestroInstructions === undefined ? "no" : "yes"}`;
-            const context = buildCodexAdditionalContext({
-              model: "gpt-5.4",
-              modelName: "GPT-5.4",
-              reasoningEffort: "high",
-              agentFeedback,
-              ...(agentRole === undefined ? {} : { agentRole }),
-              ...(advisor === undefined ? {} : { advisor }),
-              ...(maestroInstructions === undefined ? {} : { maestroInstructions }),
-            });
-            for (const [key, entry] of Object.entries(context)) {
-              const bytes = Buffer.byteLength(entry.value, "utf8");
-              NodeAssert.ok(
-                bytes < CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
-                `${label} ${key}: ${bytes} bytes is not under the ${CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES}-byte cap`,
-              );
-            }
-            if (agentRole === undefined) {
-              NodeAssert.equal(context.kcode_code_runtime_knowledge, undefined, label);
-              NodeAssert.equal(context.kcode_code_runtime_advisor, undefined, label);
-            } else {
-              NodeAssert.ok(context.kcode_code_runtime_knowledge !== undefined, label);
-              NodeAssert.doesNotMatch(
-                context.kcode_code_runtime?.value ?? "",
-                /<suite_knowledge>|<maestro_knowledge>/,
-              );
-              if (advisor === undefined) {
-                NodeAssert.equal(context.kcode_code_runtime_advisor, undefined, label);
-              } else {
-                NodeAssert.ok(context.kcode_code_runtime_advisor !== undefined, label);
-                NodeAssert.doesNotMatch(context.kcode_code_runtime?.value ?? "", /<advisor>/);
+            for (const modelVariant of modelVariants) {
+              for (const instructionVariant of instructionVariants) {
+                const label = `role=${agentRole ?? "none"} feedback=${agentFeedback} advisor=${advisor === undefined ? "none" : "set"} longInstructions=${maestroInstructions === undefined ? "no" : "yes"} model=${modelVariant.label} instructions=${instructionVariant.label}`;
+                const context = buildCodexAdditionalContext({
+                  model: modelVariant.model,
+                  modelName: modelVariant.modelName,
+                  reasoningEffort: modelVariant.reasoningEffort,
+                  agentFeedback,
+                  ...(agentRole === undefined ? {} : { agentRole }),
+                  ...(advisor === undefined ? {} : { advisor }),
+                  ...(maestroInstructions === undefined ? {} : { maestroInstructions }),
+                  ...(instructionVariant.content === undefined
+                    ? {}
+                    : { agentInstructions: instructionVariant.content }),
+                });
+                for (const [key, entry] of Object.entries(context)) {
+                  const bytes = Buffer.byteLength(entry.value, "utf8");
+                  NodeAssert.ok(
+                    bytes < CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+                    `${label} ${key}: ${bytes} bytes is not under the ${CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES}-byte cap`,
+                  );
+                }
+                const coordinator = agentRole !== undefined;
+                const expectedRuntime = buildRuntimeInstructions({
+                  harness: "Codex",
+                  coordinatorKnowledge: false,
+                  ...(advisor === undefined || coordinator ? {} : { advisor }),
+                  model: modelVariant.model,
+                  modelName: modelVariant.modelName,
+                  reasoningEffort: modelVariant.reasoningEffort,
+                  agentFeedback,
+                  ...(agentRole === undefined ? {} : { agentRole }),
+                });
+                const personaKey = (key: string): number | null =>
+                  key === "kcode_code_runtime"
+                    ? 1
+                    : /^kcode_code_runtime_(\d+)$/.exec(key) === null
+                      ? null
+                      : Number(/^kcode_code_runtime_(\d+)$/.exec(key)?.[1]);
+                const personaPieces = Object.entries(context)
+                  .filter(([key]) => personaKey(key) !== null)
+                  .sort(([left], [right]) => (personaKey(left) ?? 0) - (personaKey(right) ?? 0))
+                  .map(([, entry]) => entry.value)
+                  .join("");
+                NodeAssert.equal(personaPieces, expectedRuntime, label);
+                const sortedKeys = Object.keys(context).sort();
+                const lastPersonaAt = Math.max(
+                  ...sortedKeys.flatMap((key, index) => (personaKey(key) === null ? [] : [index])),
+                );
+                if (agentRole === undefined) {
+                  NodeAssert.equal(context.kcode_code_runtime_knowledge, undefined, label);
+                  NodeAssert.equal(context.kcode_code_runtime_advisor, undefined, label);
+                } else {
+                  NodeAssert.ok(context.kcode_code_runtime_knowledge !== undefined, label);
+                  NodeAssert.ok(
+                    lastPersonaAt < sortedKeys.indexOf("kcode_code_runtime_knowledge"),
+                    `${label}: persona pieces sort ahead of knowledge`,
+                  );
+                  NodeAssert.doesNotMatch(
+                    context.kcode_code_runtime?.value ?? "",
+                    /<suite_knowledge>|<maestro_knowledge>/,
+                  );
+                  if (advisor === undefined) {
+                    NodeAssert.equal(context.kcode_code_runtime_advisor, undefined, label);
+                  } else {
+                    NodeAssert.ok(context.kcode_code_runtime_advisor !== undefined, label);
+                    NodeAssert.ok(
+                      lastPersonaAt < sortedKeys.indexOf("kcode_code_runtime_advisor"),
+                      `${label}: persona pieces sort ahead of advisor`,
+                    );
+                    NodeAssert.doesNotMatch(context.kcode_code_runtime?.value ?? "", /<advisor>/);
+                  }
+                }
               }
             }
           }
