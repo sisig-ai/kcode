@@ -70,7 +70,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
 
   const readLocal = (suiteId: Suite["id"], name: string) =>
     suites.readArtifact({ suiteId, name }).pipe(
-      Effect.map(Option.some),
+      Effect.asSome,
       Effect.catchTags({
         SuiteInputError: () => Effect.succeed(Option.none<SuiteArtifact>()),
       }),
@@ -78,7 +78,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
     );
   const readMirrored = (home: SuiteMirror.SuiteMirrorHome, name: string) =>
     mirrors.read({ home, name }).pipe(
-      Effect.map(Option.some),
+      Effect.asSome,
       Effect.catchTags({
         SuiteInputError: () => Effect.succeed(Option.none<SuiteArtifact>()),
       }),
