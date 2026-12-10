@@ -35,6 +35,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as TextGeneration from "../../../textGeneration/TextGeneration.ts";
 import * as SuiteWiki from "../../../wiki/SuiteWiki.ts";
+import { categoryCounts } from "../../../wiki/agentView.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -1229,6 +1230,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
 
       // Another link naming the same home and Suite works in its own empty copy.
@@ -1238,6 +1240,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
       // Its acknowledgement deletes nothing of the first link's copy.
       expect(
@@ -1252,6 +1255,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
       // And what it pushes lands in its own copy too.
       expect(
@@ -1265,6 +1269,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
 
       const read = (link: string) =>
@@ -1443,6 +1448,7 @@ it.effect("kcode_suite_sync is only for a linked environment", () => {
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
     }),
   );
@@ -2204,7 +2210,137 @@ it.effect("an outside client reads a named Suite's wiki and must name one", () =
   );
 });
 
-it.effect("a mirror member is told this machine has no copy of the Suite's wiki", () => {
+const mirroredWikiPages: SuiteMirror.SuiteSyncWikiSnapshot["pages"] = [
+  {
+    pageId: "standing-orders",
+    slug: "standing-orders",
+    title: "Standing orders",
+    category: "overview",
+    summary: "Every owner decision, verbatim.",
+    revision: 0,
+    updatedAt: "2026-01-15T00:00:00.000Z",
+    sourceCount: 1,
+    generated: true,
+    body: "# Standing orders\n\n- Never merge on Fridays.",
+    compiledThrough: "",
+    updatedBy: "server",
+    citations: [],
+    linksTo: [],
+    linkedFrom: [],
+  },
+  {
+    pageId: "page-merge",
+    slug: "merge-policy",
+    title: "Merge policy",
+    category: "decisions",
+    summary: "When merging is allowed.",
+    revision: 2,
+    updatedAt: "2026-02-01T00:00:00.000Z",
+    sourceCount: 2,
+    generated: false,
+    body: [
+      "Never merge on Fridays. [^s1]",
+      "",
+      "> [!conflict] Sources disagree",
+      '> "Never merge on Fridays." [^s1]',
+      '> "Merging on Tuesdays is fine." [^s2]',
+      "",
+      "See [[release-date]].",
+    ].join("\n"),
+    compiledThrough: "2026-02-01T00:00:00.000Z",
+    updatedBy: "seed",
+    citations: [
+      {
+        marker: "s1",
+        claimId: "claim-merge-1",
+        sourceKind: "memory",
+        sourceRef: "merge-day",
+        sourceVersion: "v1",
+        sourceOrigin: "owner",
+        sourceAt: "2026-01-15T00:00:00.000Z",
+        unit: null,
+        quote: "Never merge on Fridays.",
+        text: "Never merge on Fridays.",
+        quoteState: "valid",
+      },
+      {
+        marker: "s2",
+        claimId: "claim-merge-2",
+        sourceKind: "artifact",
+        sourceRef: "plan.md",
+        sourceVersion: "v1",
+        sourceOrigin: "member",
+        sourceAt: "2026-01-20T00:00:00.000Z",
+        unit: null,
+        quote: "Merging on Tuesdays is fine.",
+        text: "Merging on Tuesdays is fine.",
+        quoteState: "valid",
+      },
+    ],
+    linksTo: ["release-date"],
+    linkedFrom: [],
+  },
+  {
+    pageId: "page-release",
+    slug: "release-date",
+    title: "Release",
+    category: "decisions",
+    summary: "Release notes.",
+    revision: 1,
+    updatedAt: "2026-01-05T00:00:00.000Z",
+    sourceCount: 1,
+    generated: false,
+    body: "See the checklist.",
+    compiledThrough: "2026-01-05T00:00:00.000Z",
+    updatedBy: "seed",
+    citations: [
+      {
+        marker: "s1",
+        claimId: "claim-release-1",
+        sourceKind: "report",
+        sourceRef: "message-1",
+        sourceVersion: "v1",
+        sourceOrigin: "member",
+        sourceAt: "2026-01-06T00:00:00.000Z",
+        unit: null,
+        quote: "Ships on the fourteenth of June.",
+        text: "The release ships in June.",
+        quoteState: "valid",
+      },
+    ],
+    linksTo: [],
+    linkedFrom: ["merge-policy"],
+  },
+  {
+    pageId: "page-parser",
+    slug: "parser-plan",
+    title: "Parser plan",
+    category: "architecture",
+    summary: "Build order.",
+    revision: 1,
+    updatedAt: "2026-01-10T00:00:00.000Z",
+    sourceCount: 0,
+    generated: false,
+    body: "The parser ships before the renderer.",
+    compiledThrough: "2026-01-10T00:00:00.000Z",
+    updatedBy: "seed",
+    citations: [],
+    linksTo: [],
+    linkedFrom: [],
+  },
+];
+
+const mirroredWikiSnapshot: SuiteMirror.SuiteSyncWikiSnapshot = {
+  enabled: true,
+  compiledThrough: "2026-02-01T00:00:00.000Z",
+  pendingClaims: 1,
+  openConflicts: 1,
+  categories: categoryCounts(mirroredWikiPages),
+  pages: mirroredWikiPages,
+  omittedPages: 0,
+};
+
+it.effect("a mirror member reads the wiki copy its home machine sent, once it arrives", () => {
   const mirrorThread = ThreadId.make("thread:mirror-wiki");
   const harness = makeHarness({
     threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
@@ -2233,6 +2369,175 @@ it.effect("a mirror member is told this machine has no copy of the Suite's wiki"
           message: WIKI_NOT_SHARED,
         });
       }
+
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: linkedEnvironmentId,
+          suiteId: SuiteId.make("suite:remote-wiki"),
+          suiteTitle: "Remote work",
+          threadIds: [mirrorThread],
+          artifacts: [],
+          wiki: { stamp: "wiki:one", snapshot: mirroredWikiSnapshot },
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+
+      const index = (yield* invoke(
+        wiki,
+        mirrorThread,
+        "suite_wiki_index",
+        {},
+      )) as unknown as SuiteWikiIndexResult;
+      expect(index.enabled).toBe(true);
+      expect(index.compiledThrough).toBe("2026-02-01T00:00:00.000Z");
+      expect(index.pendingClaims).toBe(1);
+      expect(index.openConflicts).toBe(1);
+      expect(index.categories).toContainEqual({ category: "decisions", count: 2 });
+      expect(index.pages.map((page) => page.slug)).toContain("merge-policy");
+
+      const page = (yield* invoke(wiki, mirrorThread, "suite_wiki_read", {
+        slug: "merge-policy",
+      })) as unknown as SuiteWikiReadResult;
+      expect(page).toMatchObject({
+        slug: "merge-policy",
+        title: "Merge policy",
+        category: "decisions",
+        revision: 2,
+        compiledThrough: "2026-02-01T00:00:00.000Z",
+      });
+      expect(page.body).toContain("Never merge on Fridays.");
+      expect(page.citations).toContainEqual(
+        expect.objectContaining({
+          marker: "s1",
+          quote: "Never merge on Fridays.",
+          sourceKind: "memory",
+          sourceRef: "merge-day",
+          sourceOrigin: "owner",
+        }),
+      );
+      expect(page.conflicts).toHaveLength(1);
+      expect(page.linksTo).toContain("release-date");
+
+      const byQuote = (yield* invoke(wiki, mirrorThread, "suite_wiki_search", {
+        query: "fourteenth",
+      })) as unknown as SuiteWikiSearchResult;
+      expect(byQuote.results.map((hit) => hit.slug)).toEqual(["release-date"]);
+      expect(byQuote.results[0]!.citations).toContainEqual(
+        expect.objectContaining({ marker: "s1", quote: "Ships on the fourteenth of June." }),
+      );
+
+      expect(
+        yield* invoke(wiki, mirrorThread, "suite_wiki_read", { slug: "no-such-page" }),
+      ).toMatchObject({ code: "invalid_request", message: "No wiki page with that name." });
+      expect(
+        yield* invoke(wiki, mirrorThread, "suite_wiki_index", { suite: "some-other-suite" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "A Suite thread can only use its own Suite; omit suite.",
+      });
+    }),
+  );
+});
+
+it.effect("a mirror member of one Suite cannot read another Suite's mirrored wiki", () => {
+  const betaThread = ThreadId.make("thread:mirror-wiki-beta");
+  const harness = makeHarness({
+    threads: [{ id: betaThread, projectId: ProjectId.make("project:one"), title: "Remote beta" }],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ wiki, mirror }) {
+      const betaPages = mirroredWikiPages.slice(0, 1);
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: linkedEnvironmentId,
+          suiteId: SuiteId.make("suite:remote-beta"),
+          suiteTitle: "Beta remote",
+          threadIds: [betaThread],
+          artifacts: [],
+          wiki: {
+            stamp: "wiki:beta",
+            snapshot: {
+              enabled: true,
+              compiledThrough: null,
+              pendingClaims: 0,
+              openConflicts: 0,
+              categories: categoryCounts(betaPages),
+              pages: betaPages,
+              omittedPages: 0,
+            },
+          },
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+
+      expect(
+        yield* invoke(wiki, betaThread, "suite_wiki_read", { slug: "merge-policy" }),
+      ).toMatchObject({ code: "invalid_request", message: "No wiki page with that name." });
+      const index = (yield* invoke(
+        wiki,
+        betaThread,
+        "suite_wiki_index",
+        {},
+      )) as unknown as SuiteWikiIndexResult;
+      expect(index.pages.map((page) => page.slug)).toEqual(["standing-orders"]);
+    }),
+  );
+});
+
+it.effect("a mirrored wiki that is off answers like the local off case", () => {
+  const mirrorThread = ThreadId.make("thread:mirror-wiki-off");
+  const harness = makeHarness({
+    threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote off" }],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ wiki, mirror }) {
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: linkedEnvironmentId,
+          suiteId: SuiteId.make("suite:remote-off"),
+          suiteTitle: "Remote off",
+          threadIds: [mirrorThread],
+          artifacts: [],
+          wiki: {
+            stamp: "wiki:off",
+            snapshot: {
+              enabled: false,
+              compiledThrough: null,
+              pendingClaims: 0,
+              openConflicts: 0,
+              categories: [],
+              pages: [],
+              omittedPages: 0,
+            },
+          },
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+
+      const index = (yield* invoke(
+        wiki,
+        mirrorThread,
+        "suite_wiki_index",
+        {},
+      )) as unknown as SuiteWikiIndexResult;
+      expect(index.enabled).toBe(false);
+      expect(index.pages).toEqual([]);
+      expect(index.note).toContain("The wiki is off for this Suite.");
+
+      const search = (yield* invoke(wiki, mirrorThread, "suite_wiki_search", {
+        query: "anything",
+      })) as unknown as SuiteWikiSearchResult;
+      expect(search).toMatchObject({ enabled: false, results: [] });
+
+      expect(
+        yield* invoke(wiki, mirrorThread, "suite_wiki_read", { slug: "merge-policy" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "The wiki is off for this Suite.",
+      });
     }),
   );
 });

@@ -15,6 +15,8 @@ export interface AgentWikiSnapshot {
   readonly openConflicts: number;
   readonly categories: ReadonlyArray<AgentCategoryCount>;
   readonly pages: ReadonlyArray<WikiPage>;
+  /** Pages a bounded copy left out; absent on a full snapshot from this machine. */
+  readonly omittedPages?: number | undefined;
 }
 
 export interface AgentSearchCitation {

@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
@@ -26,9 +27,13 @@ import { SuiteSyncToolkit } from "../mcp/toolkits/suiteSync/tools.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as SuiteMirror from "./SuiteMirror.ts";
 import * as SuiteRemoteSync from "./SuiteRemoteSync.ts";
@@ -47,15 +52,16 @@ const linkSessionId = "link:session";
  * A real older build does exactly this, so a newer home cannot send them until the peer says it can.
  */
 const OLDER_PEER_REFUSAL =
-  'Invalid parameters for tool \'kcode_suite_sync\': Unknown arguments "suiteGoal", "memory"';
+  'Invalid parameters for tool \'kcode_suite_sync\': Unknown arguments "suiteGoal", "memory", "wiki"';
 
-/** What an older linked machine answers: no memory fields. */
+/** What an older linked machine answers: no memory or wiki fields. */
 const asOlderResult = (result: SuiteMirror.SuiteSyncResult): SuiteMirror.SuiteSyncResult => {
   const {
     memoryStamp: _memoryStamp,
     memoryChanged: _memoryChanged,
     memoryRefusals: _memoryRefusals,
     memoryOrigins: _memoryOrigins,
+    wikiStamp: _wikiStamp,
     ...rest
   } = result;
   return rest;
@@ -120,6 +126,10 @@ const makeHarness = (
     ),
     Layer.provide(environment),
   );
+  const settings = ServerSettings.layerTest({ defaultModelSelection: modelSelection });
+  const providerRegistry = Layer.mock(ProviderRegistry.ProviderRegistry)({
+    getProviders: Effect.succeed([]),
+  });
   const suitesLayer = SuiteService.layer.pipe(
     Layer.provide(database),
     Layer.provide(
@@ -128,7 +138,7 @@ const makeHarness = (
         stateDir: "/tmp/kcode-suite-remote-sync-test/userdata",
       } as never),
     ),
-    Layer.provide(ServerSettings.layerTest({ defaultModelSelection: modelSelection })),
+    Layer.provide(settings),
     Layer.provide(projectService),
     Layer.provide(threadService),
     Layer.provide(
@@ -136,12 +146,30 @@ const makeHarness = (
         normalizeWorkspaceRoot: (workspaceRoot: string) => Effect.succeed(workspaceRoot),
       }),
     ),
-    Layer.provide(
-      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-    ),
+    Layer.provide(providerRegistry),
     Layer.provide(environment),
     Layer.provide(controlPlaneLayer),
     Layer.provide(NodeServices.layer),
+  );
+  const wikiLayer = SuiteWiki.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        database,
+        settings,
+        suitesLayer,
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadProjection: (() => Effect.succeed(null)) as never,
+        }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: (() => Effect.succeedNone) as never,
+        }),
+        providerRegistry,
+        Layer.mock(TextGeneration.TextGeneration)({
+          generateAdvice: (() => Effect.succeed({ advice: "" })) as never,
+        }),
+        controlPlaneLayer,
+      ),
+    ),
   );
   const mirrorLayer = SuiteMirror.layer.pipe(Layer.provide(database), Layer.provide(threadService));
   // The other machine's `kcode_suite_sync`, run against the same mirror a real peer keeps.
@@ -172,7 +200,9 @@ const makeHarness = (
             }
             if (
               options.legacyPeer === true &&
-              (params.suiteGoal !== undefined || params.memory !== undefined)
+              (params.suiteGoal !== undefined ||
+                params.memory !== undefined ||
+                params.wiki !== undefined)
             ) {
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
@@ -202,6 +232,7 @@ const makeHarness = (
     Layer.provide(forwardingLayer),
     Layer.provide(environment),
     Layer.provide(controlPlaneLayer),
+    Layer.provide(wikiLayer),
   );
 
   return {
@@ -222,16 +253,20 @@ const makeHarness = (
       body: (tools: {
         readonly suites: SuiteService.SuiteService["Service"];
         readonly mirror: SuiteMirror.SuiteMirror["Service"];
-      }) => Effect.Effect<A, E>,
+        readonly wiki: SuiteWiki.SuiteWiki["Service"];
+        readonly sql: SqlClient.SqlClient;
+      }) => Effect.Effect<A, E, SqlClient.SqlClient>,
     ) =>
       Effect.gen(function* () {
         const sync = yield* SuiteRemoteSync.SuiteRemoteSync;
         const suites = yield* SuiteService.SuiteService;
         const mirror = yield* SuiteMirror.SuiteMirror;
+        const wiki = yield* SuiteWiki.SuiteWiki;
+        const sql = yield* SqlClient.SqlClient;
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* sync.start();
-            return yield* body({ suites, mirror });
+            return yield* body({ suites, mirror, wiki, sql });
           }),
         );
       }).pipe(
@@ -242,6 +277,7 @@ const makeHarness = (
             mirrorLayer,
             forwardingLayer,
             syncLayer,
+            wikiLayer,
             environment,
             controlPlaneLayer,
           ),
@@ -269,6 +305,54 @@ const startSuite = Effect.fnUntraced(function* (suites: SuiteService.SuiteServic
   });
   return suite;
 });
+
+const seedWikiPage = (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly suiteId: SuiteId;
+    readonly pageId: string;
+    readonly slug: string;
+    readonly updatedAt: string;
+    readonly body: string;
+  },
+) =>
+  sql`
+    INSERT INTO wiki_pages (page_id, suite_id, slug, title, category, summary, body, revision,
+                            state, compiled_through, updated_at, updated_by, created_at)
+    VALUES (${input.pageId}, ${input.suiteId}, ${input.slug}, ${input.slug}, 'decisions', 'Seeded.',
+            ${input.body}, 1, 'active', ${input.updatedAt}, ${input.updatedAt}, 'seed',
+            ${input.updatedAt})
+  `;
+
+/** A Suite with one compiled wiki page, settled on the linked machine. */
+const startWikiSuite = Effect.fnUntraced(function* (
+  suites: SuiteService.SuiteService["Service"],
+  wiki: SuiteWiki.SuiteWiki["Service"],
+  sql: SqlClient.SqlClient,
+) {
+  const suite = yield* startSuite(suites);
+  yield* seedWikiPage(sql, {
+    suiteId: suite.id,
+    pageId: "page-merge",
+    slug: "merge-policy",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+    body: "Never merge on Fridays.",
+  });
+  yield* wiki.setEnabled(suite.id, true);
+  yield* suites.writeMemory({
+    suiteId: suite.id,
+    key: "merge-day",
+    text: "Never merge on Fridays.",
+    kind: "preference",
+    threadId: suite.coordinatorThreadId,
+  });
+  return suite;
+});
+
+const wikiSnapshotsOf = (calls: ReadonlyArray<SuiteMirror.SuiteSyncInput>) =>
+  calls.flatMap((call) =>
+    call.wiki?.snapshot === undefined ? [] : [{ call, snapshot: call.wiki.snapshot }],
+  );
 
 it.effect("a held call returns well before a relay drops an idle connection", () => {
   const harness = makeHarness();
@@ -1197,6 +1281,7 @@ it.effect("an older linked machine is sent no memory and the loop does not spin"
       for (const call of harness.calls) {
         assert.isUndefined(call.suiteGoal, "no call carried the goal");
         assert.isUndefined(call.memory, "no call carried the memory");
+        assert.isUndefined(call.wiki, "no call carried the wiki");
       }
       assert.deepStrictEqual(
         (yield* mirror.list(homeOf(suite.id))).map(({ name }) => name),
@@ -1275,6 +1360,7 @@ it.effect("a failed call asks again whether that machine shares memory", () => {
       assert.ok(retried !== undefined, "the pair called again after the wait");
       assert.isUndefined(retried.suiteGoal, "the retry asks again without the goal");
       assert.isUndefined(retried.memory, "the retry asks again without the memory");
+      assert.isUndefined(retried.wiki, "the retry asks again without the wiki");
       assert.strictEqual(retried.waitMs, 0, "the retry answers at once");
 
       yield* suites.writeMemory({
@@ -1410,3 +1496,176 @@ it.effect.each([{ noRefusals: false }, { noRefusals: true }])(
     );
   },
 );
+
+it.effect("a machine that answers a wiki stamp gets the snapshot once, then only the stamp", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror, wiki, sql }) {
+      const suite = yield* startWikiSuite(suites, wiki, sql);
+      yield* drain;
+      yield* drain;
+
+      const sent = wikiSnapshotsOf(harness.calls).filter(({ snapshot }) => snapshot.enabled);
+      assert.strictEqual(sent.length, 1, "the enabled wiki snapshot is sent once");
+      const at = harness.calls.indexOf(sent[0]!.call);
+      for (const call of harness.calls.slice(at + 1)) {
+        assert.isDefined(call.wiki, "later calls still carry the wiki stamp");
+        assert.isUndefined(call.wiki?.snapshot, "later calls carry no snapshot");
+      }
+
+      const copy = yield* mirror.readWiki(homeOf(suite.id));
+      assert.isTrue(Option.isSome(copy), "the copy there holds the wiki");
+      const snapshot = Option.getOrThrow(copy);
+      assert.isTrue(snapshot.enabled);
+      assert.deepStrictEqual(snapshot.pages.map(({ slug }) => slug).sort(), [
+        "merge-policy",
+        "standing-orders",
+      ]);
+      assert.include(
+        snapshot.pages.find(({ slug }) => slug === "standing-orders")?.body ?? "",
+        "Never merge on Fridays.",
+        "the standing-orders page rides along",
+      );
+    }),
+  );
+});
+
+it.effect(
+  "a changed wiki stamp sends the snapshot again: a new page, owner memory, wiki off",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror, wiki, sql }) {
+        const suite = yield* startWikiSuite(suites, wiki, sql);
+        const home = homeOf(suite.id);
+        yield* drain;
+        yield* drain;
+        const enabledCount = () =>
+          wikiSnapshotsOf(harness.calls).filter(({ snapshot }) => snapshot.enabled).length;
+        assert.strictEqual(enabledCount(), 1);
+
+        yield* seedWikiPage(sql, {
+          suiteId: suite.id,
+          pageId: "page-release",
+          slug: "release-date",
+          updatedAt: "2026-03-01T00:00:00.000Z",
+          body: "The release ships in June.",
+        });
+        yield* wiki.setEnabled(suite.id, true);
+        yield* drain;
+        yield* drain;
+        assert.strictEqual(
+          enabledCount(),
+          2,
+          "a new page moves the stamp, so the snapshot rides again",
+        );
+        assert.include(
+          Option.getOrThrow(yield* mirror.readWiki(home)).pages.map(({ slug }) => slug),
+          "release-date",
+        );
+
+        yield* suites.writeMemory({
+          suiteId: suite.id,
+          key: "merge-day",
+          text: "Never merge on Fridays, ever.",
+          kind: "preference",
+          threadId: suite.coordinatorThreadId,
+        });
+        yield* drain;
+        yield* drain;
+        assert.strictEqual(enabledCount(), 3, "an owner memory change moves the folded stamp");
+        assert.include(
+          Option.getOrThrow(yield* mirror.readWiki(home)).pages.find(
+            ({ slug }) => slug === "standing-orders",
+          )?.body ?? "",
+          "Never merge on Fridays, ever.",
+        );
+
+        yield* wiki.setEnabled(suite.id, false);
+        yield* drain;
+        yield* drain;
+        const off = wikiSnapshotsOf(harness.calls).filter(({ snapshot }) => !snapshot.enabled);
+        assert.strictEqual(off.length, 1, "turning the wiki off sends the tiny off snapshot");
+        const copy = Option.getOrThrow(yield* mirror.readWiki(home));
+        assert.isFalse(copy.enabled);
+        assert.deepStrictEqual(copy.pages, []);
+      }),
+    );
+  },
+);
+
+it.effect("a null wiki stamp answer makes the home side send the snapshot again", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror, wiki, sql }) {
+      const suite = yield* startWikiSuite(suites, wiki, sql);
+      yield* drain;
+      yield* drain;
+      const enabledCount = () =>
+        wikiSnapshotsOf(harness.calls).filter(({ snapshot }) => snapshot.enabled).length;
+      assert.strictEqual(enabledCount(), 1);
+
+      // The linked machine loses its copy, as a restart there would: its members drop.
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: environmentId,
+          suiteId: suite.id,
+          suiteTitle: "Alpha",
+          threadIds: [],
+          artifacts: [],
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+      assert.deepStrictEqual(yield* mirror.readWiki(homeOf(suite.id)), Option.none());
+
+      yield* TestClock.adjust("61 seconds");
+      yield* drain;
+      yield* drain;
+      assert.strictEqual(enabledCount(), 2, "the null answer is answered with the snapshot");
+      assert.isTrue(Option.isSome(yield* mirror.readWiki(homeOf(suite.id))));
+    }),
+  );
+});
+
+it.effect("an over-budget wiki sends the newest pages and counts the rest", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror, wiki, sql }) {
+      const suite = yield* startSuite(suites);
+      yield* seedWikiPage(sql, {
+        suiteId: suite.id,
+        pageId: "page-old",
+        slug: "older-page",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        body: "o".repeat(600_000),
+      });
+      yield* seedWikiPage(sql, {
+        suiteId: suite.id,
+        pageId: "page-new",
+        slug: "newest-page",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+        body: "n".repeat(600_001),
+      });
+      yield* wiki.setEnabled(suite.id, true);
+      yield* drain;
+      yield* drain;
+
+      const sent = wikiSnapshotsOf(harness.calls).filter(({ snapshot }) => snapshot.enabled);
+      assert.strictEqual(sent.length, 1);
+      assert.strictEqual(sent[0]!.snapshot.omittedPages, 1, "one page is left out and counted");
+      assert.deepStrictEqual(
+        sent[0]!.snapshot.pages.map(({ slug }) => slug),
+        ["standing-orders", "newest-page"],
+        "the newest page rides, the older one waits",
+      );
+
+      const copy = Option.getOrThrow(yield* mirror.readWiki(homeOf(suite.id)));
+      assert.strictEqual(copy.omittedPages, 1);
+      assert.deepStrictEqual(
+        copy.pages.map(({ slug }) => slug),
+        ["standing-orders", "newest-page"],
+      );
+    }),
+  );
+});

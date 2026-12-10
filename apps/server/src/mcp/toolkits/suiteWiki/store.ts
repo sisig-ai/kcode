@@ -14,6 +14,7 @@ import {
   categoryCounts,
   conflictsOf,
   searchWikiPages,
+  type AgentWikiSnapshot,
 } from "../../../wiki/agentView.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { assertOwnSuiteRef, suiteForCall } from "../suite/access.ts";
@@ -55,6 +56,102 @@ const wikiFailure = (error: SuiteWiki.SuiteWikiError): OrchestratorMcpFailure =>
     message: error.reason,
   });
 
+type SnapshotPage = AgentWikiSnapshot["pages"][number];
+
+const summaryOfPage = (page: SnapshotPage): SuiteWikiIndexResult["pages"][number] => ({
+  pageId: page.pageId,
+  slug: page.slug,
+  title: page.title,
+  category: page.category,
+  summary: page.summary,
+  revision: page.revision,
+  updatedAt: page.updatedAt,
+  sourceCount: page.sourceCount,
+  generated: page.generated,
+});
+
+/** The three answers over a snapshot, shared by the local search and a mirrored copy. */
+const indexOfSnapshot = (snapshot: AgentWikiSnapshot, category?: string): SuiteWikiIndexResult => {
+  if (!snapshot.enabled) {
+    return {
+      enabled: false,
+      compiledThrough: null,
+      pendingClaims: 0,
+      openConflicts: 0,
+      categories: categoryCounts([]),
+      pages: [],
+      omittedPages: 0,
+      note: WIKI_OFF_NOTE,
+    };
+  }
+  const listed =
+    category === undefined
+      ? snapshot.pages
+      : snapshot.pages.filter((page) => page.category === category);
+  const bounded = boundIndexPages(listed);
+  const notHere = snapshot.omittedPages ?? 0;
+  const notes = [
+    ...(snapshot.pages.some((page) => !page.generated) ? [] : [NO_COMPILED_PAGES_NOTE]),
+    ...(bounded.note === undefined ? [] : [bounded.note]),
+    ...(notHere === 0
+      ? []
+      : [`${notHere} ${notHere === 1 ? "page is" : "pages are"} not on this machine.`]),
+  ];
+  return {
+    enabled: true,
+    compiledThrough: snapshot.compiledThrough,
+    pendingClaims: snapshot.pendingClaims,
+    openConflicts: snapshot.openConflicts,
+    categories: [...snapshot.categories],
+    pages: bounded.pages.map(summaryOfPage),
+    omittedPages: bounded.omittedPages,
+    ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+  };
+};
+
+const readOfSnapshot = Effect.fn("readOfSnapshot")(function* (
+  snapshot: AgentWikiSnapshot,
+  slug: string,
+) {
+  if (!snapshot.enabled) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: WIKI_OFF_REASON,
+    });
+  }
+  const page = snapshot.pages.find((candidate) => candidate.slug === slug);
+  if (page === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "No wiki page with that name.",
+    });
+  }
+  return {
+    pageId: page.pageId,
+    slug: page.slug,
+    title: page.title,
+    category: page.category,
+    summary: page.summary,
+    revision: page.revision,
+    updatedAt: page.updatedAt,
+    sourceCount: page.sourceCount,
+    generated: page.generated,
+    body: page.body,
+    compiledThrough: page.compiledThrough,
+    citations: [...page.citations],
+    conflicts: conflictsOf(page.body),
+    linksTo: [...page.linksTo],
+    linkedFrom: [...page.linkedFrom],
+  } satisfies SuiteWikiReadResult;
+});
+
+const searchOfSnapshot = (snapshot: AgentWikiSnapshot, query: string): SuiteWikiSearchResult => {
+  if (!snapshot.enabled) {
+    return { enabled: false, results: [], note: WIKI_OFF_NOTE };
+  }
+  return { enabled: true, results: searchWikiPages(snapshot.pages, query) };
+};
+
 export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* (ref?: string) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   const threadId = scope.thread?.threadId;
@@ -62,7 +159,7 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
   const mirrors = yield* SuiteMirror.SuiteMirror;
   const wiki = yield* SuiteWiki.SuiteWiki;
 
-  const localStore = (suiteId: SuiteId): SuiteWikiStore => ({
+  const localStore = (suiteId: SuiteId, wikiEnabled?: boolean): SuiteWikiStore => ({
     index: Effect.fn("SuiteWikiStore.index")(function* (category: string | undefined) {
       const index = yield* wiki.index(suiteId).pipe(Effect.mapError(wikiFailure));
       if (!index.enabled) {
@@ -98,8 +195,17 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
       } satisfies SuiteWikiIndexResult;
     }),
     read: Effect.fn("SuiteWikiStore.read")(function* (slug: string) {
-      const index = yield* wiki.index(suiteId).pipe(Effect.mapError(wikiFailure));
-      if (!index.enabled) {
+      // The Suite object the caller already resolved carries the flag; only a Suite read
+      // another way still needs the index call to learn it.
+      if (wikiEnabled === undefined) {
+        const index = yield* wiki.index(suiteId).pipe(Effect.mapError(wikiFailure));
+        if (!index.enabled) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: WIKI_OFF_REASON,
+          });
+        }
+      } else if (!wikiEnabled) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: WIKI_OFF_REASON,
@@ -126,17 +232,7 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
     }),
     search: Effect.fn("SuiteWikiStore.search")(function* (query: string) {
       const snapshot = yield* wiki.agentSnapshot(suiteId).pipe(Effect.mapError(wikiFailure));
-      if (!snapshot.enabled) {
-        return {
-          enabled: false,
-          results: [],
-          note: WIKI_OFF_NOTE,
-        } satisfies SuiteWikiSearchResult;
-      }
-      return {
-        enabled: true,
-        results: searchWikiPages(snapshot.pages, query),
-      } satisfies SuiteWikiSearchResult;
+      return searchOfSnapshot(snapshot, query);
     }),
   });
 
@@ -147,21 +243,35 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
     if (Option.isSome(home)) {
       const { suite } = home.value;
       yield* assertOwnSuiteRef(ref, suite.id);
-      return { store: localStore(suite.id) };
+      return { store: localStore(suite.id, suite.wiki?.enabled) };
     }
 
-    // The Suite lives on another machine, and this one has no copy of its wiki yet.
+    // The Suite lives on another machine: answer from the wiki copy its own machine sends here,
+    // and refuse while no copy has arrived yet.
     const mirrored = yield* mirrors
       .suiteOfThread(threadId)
       .pipe(Effect.orElseSucceed(() => Option.none<SuiteMirror.SuiteMirrorHome>()));
     if (Option.isSome(mirrored)) {
       const mirror = mirrored.value;
       yield* assertOwnSuiteRef(ref, mirror.suiteId);
+      const copyOf = Effect.fn("SuiteWikiStore.mirroredCopy")(function* () {
+        const copy = yield* mirrors.readWiki(mirror);
+        if (Option.isNone(copy)) return yield* NOT_SHARED;
+        return copy.value;
+      });
       return {
         store: {
-          index: () => Effect.fail(NOT_SHARED),
-          read: () => Effect.fail(NOT_SHARED),
-          search: () => Effect.fail(NOT_SHARED),
+          index: Effect.fn("SuiteWikiStore.mirroredIndex")(function* (
+            category: string | undefined,
+          ) {
+            return indexOfSnapshot(yield* copyOf(), category);
+          }),
+          read: Effect.fn("SuiteWikiStore.mirroredRead")(function* (slug: string) {
+            return yield* readOfSnapshot(yield* copyOf(), slug);
+          }),
+          search: Effect.fn("SuiteWikiStore.mirroredSearch")(function* (query: string) {
+            return searchOfSnapshot(yield* copyOf(), query);
+          }),
         } satisfies SuiteWikiStore,
       };
     }
@@ -172,5 +282,5 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
   // An outside control client has no thread: it names the Suite and reads its wiki.
   if (!McpInvocationContext.externalControlClient(scope)) return yield* NO_SUITE;
   const { suite } = yield* suiteForCall(ref);
-  return { store: localStore(suite.id) };
+  return { store: localStore(suite.id, suite.wiki?.enabled) };
 });

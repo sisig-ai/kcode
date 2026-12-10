@@ -206,6 +206,7 @@ it.effect("pushed contents land here, and a local write comes back dirty", () =>
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
       const kept = yield* mirror.read({ home, name: "plan.md" });
       assert.strictEqual(kept.revision, 5);
@@ -250,6 +251,7 @@ it.effect("an acknowledgement of an earlier edit leaves a later edit here, to be
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
     }),
   ),
@@ -361,6 +363,7 @@ it.effect("a local delete is a tombstone until the home side acknowledges it", (
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
     }),
   ),
@@ -438,6 +441,7 @@ it.effect("a held sync call answers empty once the time passes", () =>
         memoryStamp: null,
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
     }),
   ),
@@ -481,6 +485,7 @@ it.effect("a stale mirror row of another environment is never touched", () =>
           memoryStamp: null,
           memoryRefusals: true,
           memoryOrigins: true,
+          wikiStamp: null,
         },
       );
       assert.deepStrictEqual(
@@ -890,6 +895,7 @@ it.effect("a dirty memory row never ends the hold of an older Suite's machine", 
         memoryStamp: "stamp:one",
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: null,
       });
     }),
   ),
@@ -908,6 +914,170 @@ it.effect("a sync carrying a new memory stamp answers at once", () =>
       assert.isDefined(waiting.pollUnsafe(), "the new memory is not held back");
       const result = yield* Fiber.join(waiting);
       assert.strictEqual(result.memoryStamp, "stamp:two");
+    }),
+  ),
+);
+
+const sentWikiSnapshot: SuiteMirror.SuiteSyncWikiSnapshot = {
+  enabled: true,
+  compiledThrough: "2026-02-01T00:00:00.000Z",
+  pendingClaims: 1,
+  openConflicts: 0,
+  categories: [
+    { category: "decisions", count: 1 },
+    { category: "overview", count: 1 },
+  ],
+  pages: [
+    {
+      pageId: "standing-orders",
+      slug: "standing-orders",
+      title: "Standing orders",
+      category: "overview",
+      summary: "Every owner decision, verbatim.",
+      revision: 0,
+      updatedAt: "2026-01-15T00:00:00.000Z",
+      sourceCount: 1,
+      generated: true,
+      body: "# Standing orders\n\n- Never merge on Fridays.",
+      compiledThrough: "",
+      updatedBy: "server",
+      citations: [],
+      linksTo: [],
+      linkedFrom: [],
+    },
+    {
+      pageId: "page-merge",
+      slug: "merge-policy",
+      title: "Merge policy",
+      category: "decisions",
+      summary: "When merging is allowed.",
+      revision: 2,
+      updatedAt: "2026-02-01T00:00:00.000Z",
+      sourceCount: 1,
+      generated: false,
+      body: "Never merge on Fridays. [^s1]",
+      compiledThrough: "2026-02-01T00:00:00.000Z",
+      updatedBy: "seed",
+      citations: [
+        {
+          marker: "s1",
+          claimId: "claim-merge-1",
+          sourceKind: "memory",
+          sourceRef: "merge-day",
+          sourceVersion: "v1",
+          sourceOrigin: "owner",
+          sourceAt: "2026-01-15T00:00:00.000Z",
+          unit: null,
+          quote: "Never merge on Fridays.",
+          text: "Never merge on Fridays.",
+          quoteState: "valid",
+        },
+      ],
+      linksTo: [],
+      linkedFrom: [],
+    },
+  ],
+  omittedPages: 0,
+};
+
+it.effect("a sync stores a wiki snapshot and answers its stamp", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      const noCopy = yield* sync(mirror, syncInput());
+      assert.strictEqual(noCopy.wikiStamp, null, "no copy answers a null wiki stamp");
+      assert.deepStrictEqual(yield* mirror.readWiki(home), Option.none());
+
+      const synced = yield* sync(
+        mirror,
+        syncInput({ wiki: { stamp: "wiki:one", snapshot: sentWikiSnapshot } }),
+      );
+      assert.strictEqual(synced.wikiStamp, "wiki:one");
+      assert.deepStrictEqual(yield* mirror.readWiki(home), Option.some(sentWikiSnapshot));
+
+      const again = yield* sync(mirror, syncInput({ wiki: { stamp: "wiki:one" } }));
+      assert.strictEqual(again.wikiStamp, "wiki:one", "the stored stamp is answered back");
+    }),
+  ),
+);
+
+it.effect("a sync whose wiki stamp this copy does not hold answers without holding", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* sync(mirror, syncInput({ wiki: { stamp: "wiki:one", snapshot: sentWikiSnapshot } }));
+
+      const waiting = yield* sync(
+        mirror,
+        syncInput({ wiki: { stamp: "wiki:two" }, waitMs: 240_000 }),
+      ).pipe(Effect.forkChild);
+      yield* settle;
+      assert.isDefined(waiting.pollUnsafe(), "the missing snapshot is not held back");
+      const result = yield* Fiber.join(waiting);
+      assert.strictEqual(result.wikiStamp, "wiki:one", "the stamp held here is the answer");
+    }),
+  ),
+);
+
+it.effect("a fresh SuiteMirror instance holds no wiki copy", () => {
+  const threadService = Layer.mock(ThreadManagementService.ThreadManagementService)({
+    getThreadShell: (threadId: ThreadId) =>
+      Effect.succeed(
+        threadId === thread
+          ? ({
+              id: threadId,
+              deletedAt: null,
+              projectId: ProjectId.make("project:one"),
+            } as never)
+          : null,
+      ),
+  });
+  const layers = () => {
+    const database = NodeSqliteClient.layer({ filename: ":memory:" });
+    return Layer.mergeAll(
+      database,
+      SuiteMirror.layer.pipe(Layer.provide(database), Layer.provide(threadService)),
+      NodeServices.layer,
+    );
+  };
+  return Effect.gen(function* () {
+    const first = yield* Effect.gen(function* () {
+      yield* runMigrations();
+      const mirror = yield* SuiteMirror.SuiteMirror;
+      yield* mirror.sync(
+        syncInput({ wiki: { stamp: "wiki:one", snapshot: sentWikiSnapshot } }),
+        linkSessionId,
+      );
+      return yield* mirror.readWiki(home);
+    }).pipe(Effect.provide(layers()));
+    assert.deepStrictEqual(first, Option.some(sentWikiSnapshot));
+
+    const second = yield* Effect.gen(function* () {
+      yield* runMigrations();
+      const mirror = yield* SuiteMirror.SuiteMirror;
+      const copy = yield* mirror.readWiki(home);
+      const answered = yield* mirror.sync(
+        syncInput({ wiki: { stamp: "wiki:one" } }),
+        linkSessionId,
+      );
+      return { copy, stamp: answered.wikiStamp };
+    }).pipe(Effect.provide(layers()));
+    assert.deepStrictEqual(second.copy, Option.none(), "a restart loses the in-memory copy");
+    assert.strictEqual(second.stamp, null, "a restart answers a null wiki stamp");
+  });
+});
+
+it.effect("dropping the mirror drops its wiki copy", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* sync(mirror, syncInput({ wiki: { stamp: "wiki:one", snapshot: sentWikiSnapshot } }));
+      assert.deepStrictEqual(yield* mirror.readWiki(home), Option.some(sentWikiSnapshot));
+
+      yield* sync(mirror, syncInput({ threadIds: [] }));
+      assert.deepStrictEqual(
+        yield* mirror.readWiki(home),
+        Option.none(),
+        "no members left here, so no wiki copy stays",
+      );
+      assert.strictEqual((yield* sync(mirror, syncInput())).wikiStamp, null);
     }),
   ),
 );

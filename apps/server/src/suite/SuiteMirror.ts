@@ -21,6 +21,7 @@ import {
   SuiteMemoryEntry,
   ThreadId,
   TrimmedNonEmptyString,
+  WikiPage,
   SUITE_MEMORY_MAX_ENTRIES,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
@@ -37,6 +38,7 @@ import * as Stream from "effect/Stream";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
+import type { AgentWikiSnapshot } from "../wiki/agentView.ts";
 import * as SuiteService from "./SuiteService.ts";
 
 /** A call carries at most this much artifact text back, and the rest comes with the next one. */
@@ -116,6 +118,18 @@ export const SuiteSyncMemoryChanged = Schema.Struct({
 });
 export type SuiteSyncMemoryChanged = typeof SuiteSyncMemoryChanged.Type;
 
+/** The Suite wiki as this machine holds a copy of it, for its member threads' wiki tools. */
+export const SuiteSyncWikiSnapshot = Schema.Struct({
+  enabled: Schema.Boolean,
+  compiledThrough: Schema.NullOr(Schema.String),
+  pendingClaims: Schema.Number,
+  openConflicts: Schema.Number,
+  categories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
+  pages: Schema.Array(WikiPage),
+  omittedPages: Schema.optional(Schema.Number),
+});
+export type SuiteSyncWikiSnapshot = typeof SuiteSyncWikiSnapshot.Type;
+
 /** The one linked-callers-only call: what the Suite has, and what changed here since the last one. */
 export const SuiteSyncInput = Schema.Struct({
   homeEnvironmentId: EnvironmentId,
@@ -135,6 +149,13 @@ export const SuiteSyncInput = Schema.Struct({
       acks: Schema.optional(Schema.Array(SuiteSyncMemoryAck)),
     }),
   ),
+  /** The Suite's wiki and its stamp; a snapshot rides only when this copy's stamp differs. */
+  wiki: Schema.optional(
+    Schema.Struct({
+      stamp: Schema.String,
+      snapshot: Schema.optional(SuiteSyncWikiSnapshot),
+    }),
+  ),
   /** 0..300000: hold the call until something changes here, so its changes arrive in seconds. */
   waitMs: Schema.optional(Schema.Number),
 });
@@ -151,6 +172,8 @@ export const SuiteSyncResult = Schema.Struct({
   memoryRefusals: Schema.optional(Schema.Boolean),
   /** True from a build that reads and sends a memory entry's `origin`. */
   memoryOrigins: Schema.optional(Schema.Boolean),
+  /** The wiki stamp this copy holds, or null when it holds no copy. Absent from older servers. */
+  wikiStamp: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type SuiteSyncResult = typeof SuiteSyncResult.Type;
 
@@ -234,6 +257,8 @@ export interface SuiteMirrorShape {
     { readonly removed: boolean; readonly total: number },
     SuiteService.SuiteInputError | SuiteMirrorStoreError
   >;
+  /** The wiki copy the Suite's own environment sent here, held only in memory. */
+  readonly readWiki: (home: SuiteMirrorHome) => Effect.Effect<Option.Option<AgentWikiSnapshot>>;
   /**
    * Applies the home side's call, and holds it until its members here change something. Only the
    * rows the calling link owns are read and written, so a link cannot name another one's copy.
@@ -303,6 +328,8 @@ const toHome = (row: MirrorThreadRow): SuiteMirrorHome => ({
   linkSessionId: row.linkSessionId,
 });
 
+const wikiKeyOf = (home: SuiteMirrorHome): string => `${home.homeEnvironmentId}:${home.suiteId}`;
+
 const summaryOf = (row: MirrorArtifactRow): SuiteArtifactSummary => ({
   name: row.name,
   revision: row.revision,
@@ -345,6 +372,10 @@ const make = Effect.gen(function* () {
   const memorySignal = yield* PubSub.unbounded<void>();
   // Bumped by every local change, so a hold that began before one returns instead of sleeping on.
   const writes = yield* Ref.make(0);
+  // The wiki copy is read-only here and refilled by the next sync, so it needs no table.
+  const wikiCopies = yield* Ref.make(
+    new Map<string, { readonly stamp: string; readonly snapshot: SuiteSyncWikiSnapshot }>(),
+  );
 
   const storeError = (operation: SuiteMirrorStoreError["operation"]) => (cause: unknown) =>
     new SuiteMirrorStoreError({ operation, cause });
@@ -979,28 +1010,54 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.mapError(storeError("sync")));
       }
 
+      // The wiki stamp held before this call, and the copy this call may carry. A Suite with no
+      // members left here keeps neither: its threads have left, so the copy goes with them.
+      const storedWikiStamp = (yield* Ref.get(wikiCopies)).get(wikiKeyOf(home))?.stamp ?? null;
+      if (input.wiki?.snapshot !== undefined) {
+        const { stamp, snapshot } = input.wiki;
+        yield* Ref.update(wikiCopies, (copies) =>
+          new Map(copies).set(wikiKeyOf(home), { stamp, snapshot }),
+        );
+      }
+      if (members.length === 0) {
+        yield* Ref.update(wikiCopies, (copies) => {
+          const next = new Map(copies);
+          next.delete(wikiKeyOf(home));
+          return next;
+        });
+      }
+
       const seen = yield* Ref.get(writes);
       const first = yield* collect(home, input);
       const firstMemory = yield* collectMemory(home, input.memory !== undefined);
-      const result = (memory: CollectedMemory): SuiteSyncResult => ({
+      const wikiStampNow = (): Effect.Effect<string | null> =>
+        Ref.get(wikiCopies).pipe(
+          Effect.map((copies) => copies.get(wikiKeyOf(home))?.stamp ?? null),
+        );
+      const result = (memory: CollectedMemory, wikiStamp: string | null): SuiteSyncResult => ({
         need: first.need,
         changed: first.changed,
         memoryStamp: memory.memoryStamp,
         ...(memory.memoryChanged === undefined ? {} : { memoryChanged: memory.memoryChanged }),
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp,
       });
       const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, input.waitMs ?? 0));
       // Nothing to hold for while the home side still has artifacts to push: it answers in one call.
       if (first.changed.length > 0 || first.need.length > 0 || waitMs === 0) {
-        return result(firstMemory);
+        return result(firstMemory, yield* wikiStampNow());
       }
       // An older home sends no memory, so a dirty memory row must never end its hold early.
       if (
         input.memory !== undefined &&
         ((firstMemory.memoryChanged?.length ?? 0) > 0 || input.memory.stamp !== storedStamp)
       ) {
-        return result(firstMemory);
+        return result(firstMemory, yield* wikiStampNow());
+      }
+      // A wiki stamp this copy does not hold needs its snapshot next call, so do not hold for it.
+      if (input.wiki !== undefined && input.wiki.stamp !== storedWikiStamp) {
+        return result(firstMemory, yield* wikiStampNow());
       }
       yield* holdForLocalChange(waitMs, seen, input.memory !== undefined);
       const after = yield* collect(home, input);
@@ -1014,9 +1071,17 @@ const make = Effect.gen(function* () {
           : { memoryChanged: afterMemory.memoryChanged }),
         memoryRefusals: true,
         memoryOrigins: true,
+        wikiStamp: yield* wikiStampNow(),
       };
     },
     Effect.mapError(storeError("sync")),
+  );
+
+  const readWiki: SuiteMirrorShape["readWiki"] = Effect.fn("SuiteMirror.readWiki")(
+    function* (home) {
+      const copy = (yield* Ref.get(wikiCopies)).get(wikiKeyOf(home));
+      return copy === undefined ? Option.none<AgentWikiSnapshot>() : Option.some(copy.snapshot);
+    },
   );
 
   return {
@@ -1029,6 +1094,7 @@ const make = Effect.gen(function* () {
     readMemories,
     writeMemory,
     forgetMemory,
+    readWiki,
     sync,
   } satisfies SuiteMirrorShape;
 });

@@ -1,5 +1,5 @@
 /**
- * Drives each linked environment's copy of a Suite's artifacts, goal and memory: one loop per
+ * Drives each linked environment's copy of a Suite's artifacts, goal, memory and wiki: one loop per
  * (active Suite, linked environment with members) pushes it and holds the call open, and stores what
  * changed there. A failure is retried, never fatal.
  */
@@ -31,6 +31,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { SuiteSyncToolkit } from "../mcp/toolkits/suiteSync/tools.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import * as SuiteMirror from "./SuiteMirror.ts";
 import * as SuiteService from "./SuiteService.ts";
 
@@ -63,6 +64,8 @@ type MemorySharing = "unknown" | "yes" | "no";
 
 interface PeerState {
   sharesMemory: MemorySharing;
+  /** Whether that machine has answered with a wiki stamp, so it takes the wiki argument. */
+  sharesWiki: MemorySharing;
   /** Whether that machine's build reads a refused memory acknowledgement. */
   readsRefusals: boolean;
   /** Whether that machine's build reads a memory entry's origin; an older one is sent none. */
@@ -78,9 +81,30 @@ type Push = {
     readonly entries: ReadonlyArray<SuiteMemoryEntry>;
     readonly acks: ReadonlyArray<SuiteMirror.SuiteSyncMemoryAck>;
   };
+  readonly wiki?: {
+    readonly stamp: string;
+    readonly snapshot: SuiteMirror.SuiteSyncWikiSnapshot;
+  };
 };
 
 const EMPTY_PUSH: Push = { acks: [], contents: [] };
+
+/** A Suite with its wiki off sends no pages, only the flag that says so. */
+const emptyWikiSnapshot = (): SuiteMirror.SuiteSyncWikiSnapshot => ({
+  enabled: false,
+  compiledThrough: null,
+  pendingClaims: 0,
+  openConflicts: 0,
+  categories: [],
+  pages: [],
+  omittedPages: 0,
+});
+
+/** The same idea as the memory signature, for the wiki stamp a peer answered with. */
+const wikiSignatureOf = (answered: string | null | undefined, current: string) =>
+  JSON.stringify([answered ?? null, current]);
+
+const jsonLengthOf = (value: unknown): number => JSON.stringify(value).length;
 
 /** What the other machine handed back, so an iteration that changes nothing can be told apart. */
 const signatureOf = (changed: ReadonlyArray<SuiteMirror.SuiteSyncChanged>) =>
@@ -149,12 +173,16 @@ const pairKey = (suiteId: SuiteId, target: EnvironmentId) => `${suiteId}:${targe
 /**
  * What a loop pushes, so an unchanged Suite does not wake one up. The goal and the memory go only
  * to a machine that has said it shares memory, so until it says so they cannot wake the loop.
+ * The wiki stamp rides the same gate for the wiki, and folds the memory stamp in because the
+ * generated standing-orders page is rendered from owner memories, which no wiki table records.
  */
 const fingerprintOf = (
   suite: Suite,
   target: EnvironmentId,
   memoryStamp: string,
   sharesMemory: MemorySharing,
+  wikiStamp: string,
+  sharesWiki: MemorySharing,
 ) =>
   JSON.stringify([
     suite.title,
@@ -163,6 +191,7 @@ const fingerprintOf = (
       .map(({ threadId }) => threadId),
     suite.artifacts.map((artifact) => [artifact.name, artifact.revision]),
     sharesMemory === "yes" ? [suite.goal, memoryStamp] : null,
+    sharesWiki === "yes" ? wikiStamp : null,
   ]);
 
 /**
@@ -183,6 +212,7 @@ const failureReason = (error: SuiteService.SuiteStoreError | OrchestratorMcpFail
 
 const make = Effect.gen(function* () {
   const suites = yield* SuiteService.SuiteService;
+  const wiki = yield* SuiteWiki.SuiteWiki;
   // The same link the MCP tools use, read from the context rather than required: without links
   // wired here there is nothing to sync, and nothing should fail.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
@@ -233,6 +263,8 @@ const make = Effect.gen(function* () {
     waitMs: number,
     stamp: string,
     includeMemory: boolean,
+    wikiStamp: string,
+    includeWiki: boolean,
   ): SuiteMirror.SuiteSyncInput => ({
     homeEnvironmentId: environmentId,
     suiteId: suite.id,
@@ -253,6 +285,15 @@ const make = Effect.gen(function* () {
                   entries: [...push.memory.entries],
                   acks: [...push.memory.acks],
                 },
+        }
+      : {}),
+    // The wiki argument is gated on that machine's own answer, like the memory above.
+    ...(includeWiki
+      ? {
+          wiki:
+            push.wiki === undefined
+              ? { stamp: wikiStamp }
+              : { stamp: push.wiki.stamp, snapshot: push.wiki.snapshot },
         }
       : {}),
     waitMs,
@@ -474,6 +515,46 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * The wiki snapshot for one call, newest pages first within the content budget. The generated
+   * standing-orders page always rides, and the pages left out are counted, not silently dropped.
+   */
+  const boundedWikiSnapshot = Effect.fnUntraced(function* (suiteId: SuiteId) {
+    const snapshot = yield* wiki.agentSnapshot(suiteId).pipe(
+      Effect.catchTags({
+        SuiteWikiError: () =>
+          Effect.logWarning("reading the Suite wiki for a linked environment failed", {
+            suiteId,
+          }).pipe(Effect.as(emptyWikiSnapshot())),
+      }),
+    );
+    if (!snapshot.enabled) return emptyWikiSnapshot();
+    const standing = snapshot.pages.find((page) => page.generated);
+    const ordered = snapshot.pages
+      .filter((page) => !page.generated)
+      .sort(
+        (left, right) =>
+          right.updatedAt.localeCompare(left.updatedAt) || left.slug.localeCompare(right.slug),
+      );
+    let budget = CONTENT_PUSH_BUDGET;
+    const kept: Array<(typeof ordered)[number]> = [];
+    for (const page of ordered) {
+      const cost = jsonLengthOf(page);
+      if (kept.length > 0 && cost > budget) break;
+      budget -= cost;
+      kept.push(page);
+    }
+    return {
+      enabled: true,
+      compiledThrough: snapshot.compiledThrough,
+      pendingClaims: snapshot.pendingClaims,
+      openConflicts: snapshot.openConflicts,
+      categories: snapshot.categories.map((entry) => ({ ...entry })),
+      pages: [...(standing === undefined ? [] : [standing]), ...kept],
+      omittedPages: ordered.length - kept.length,
+    } satisfies SuiteMirror.SuiteSyncWikiSnapshot;
+  });
+
+  /**
    * Where a losing edit is kept beside its artifact, or null when that text is already there. A name
    * a person used for their own artifact is stepped over, and the last one is reused at the bound.
    */
@@ -503,14 +584,28 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<Exchange, SuiteService.SuiteStoreError | OrchestratorMcpFailure> {
     const stamp = yield* memoryStampFor(suite.id, peer.readsOrigins);
     const shares = peer.sharesMemory;
+    const sharesWikiBefore = peer.sharesWiki;
+    const readsOriginsBefore = peer.readsOrigins;
+    // The wiki stamp folds the memory stamp in: the standing-orders page is owner memory rendered,
+    // and no wiki table moves when that memory changes.
+    const wikiStamp = `${suite.wiki?.stamp ?? ""}:${stamp}`;
     // A peer that has not said whether it shares memory is asked at once, without the arguments an
-    // older build rejects, so the answer says which build it is.
-    const holding = hold && shares !== "unknown";
+    // older build rejects, so the answer says which build it is. The wiki is asked the same way.
+    const holding = hold && shares !== "unknown" && sharesWikiBefore !== "unknown";
     const call = () =>
       callPeer(
         suite.id,
         target,
-        inputFor(suite, target, push, holding ? SYNC_WAIT_MS : 0, stamp, shares === "yes"),
+        inputFor(
+          suite,
+          target,
+          push,
+          holding ? SYNC_WAIT_MS : 0,
+          stamp,
+          shares === "yes",
+          wikiStamp,
+          sharesWikiBefore === "yes",
+        ),
       );
     // Only a hold is worth interrupting. A follow-up call answers at once, and cancelling it would
     // drop the acknowledgements and the contents it carries, which then never reach the copy there.
@@ -526,12 +621,24 @@ const make = Effect.gen(function* () {
     if (shares === "unknown") {
       peer.sharesMemory = result.memoryStamp === undefined ? "no" : "yes";
     }
+    // Only a build that knows the wiki argument answers with a wiki stamp, null or a string.
+    if (sharesWikiBefore === "unknown") {
+      peer.sharesWiki = result.wikiStamp === undefined ? "no" : "yes";
+    }
     peer.readsRefusals = result.memoryRefusals === true;
     peer.readsOrigins = result.memoryOrigins === true;
     const appliesMemory = peer.sharesMemory === "yes";
+    const appliesWiki = peer.sharesWiki === "yes";
     // A peer that just said it shares memory must be offered the goal and stamp at once, not on a
     // hold that would only end after a change it has never been able to report.
     const probed = shares === "unknown" && appliesMemory;
+    const probedWiki = sharesWikiBefore === "unknown" && appliesWiki;
+    // The stamp as this answer left the peer's variant of it, so the one sent is the one it echoes.
+    const wikiStampNow = `${suite.wiki?.stamp ?? ""}:${
+      peer.readsOrigins === readsOriginsBefore
+        ? stamp
+        : yield* memoryStampFor(suite.id, peer.readsOrigins)
+    }`;
     const applied = yield* applyChanged(suite.id, result.changed);
     const memoryAcks = appliesMemory
       ? yield* applyMemoryChanged(suite.id, result.memoryChanged ?? [], peer.readsRefusals)
@@ -555,6 +662,13 @@ const make = Effect.gen(function* () {
     const entries = pushMemory
       ? (yield* readMemoriesOrEmpty(suite.id)).map((entry) => forPeer(entry, peer.readsOrigins))
       : [];
+    // A peer that answered with no wiki stamp, or an older one, is sent the snapshot on the next
+    // call; one already holding this stamp is sent the stamp alone.
+    const pushWiki =
+      appliesWiki &&
+      (probedWiki || result.wikiStamp === undefined || result.wikiStamp !== wikiStampNow);
+    const wikiSnapshot = pushWiki ? yield* boundedWikiSnapshot(suite.id) : undefined;
+    const wikiSignature = pushWiki ? wikiSignatureOf(result.wikiStamp, wikiStampNow) : "";
     return {
       kind: "pushed",
       push: {
@@ -569,11 +683,14 @@ const make = Effect.gen(function* () {
               },
             }
           : {}),
+        ...(wikiSnapshot === undefined
+          ? {}
+          : { wiki: { stamp: wikiStampNow, snapshot: wikiSnapshot } }),
       },
       signature:
-        artifactSignature === "" && memorySignature === ""
+        artifactSignature === "" && memorySignature === "" && wikiSignature === ""
           ? ""
-          : `${artifactSignature}|${memorySignature}`,
+          : `${artifactSignature}|${memorySignature}|${wikiSignature}`,
     };
   });
 
@@ -608,6 +725,8 @@ const make = Effect.gen(function* () {
             0,
             yield* memoryStampFor(suite.id, peer.readsOrigins),
             peer.sharesMemory === "yes",
+            `${suite.wiki?.stamp ?? ""}:${yield* memoryStampFor(suite.id, peer.readsOrigins)}`,
+            peer.sharesWiki === "yes",
           ),
           threadIds: [],
         }).pipe(Effect.ignore);
@@ -623,7 +742,8 @@ const make = Effect.gen(function* () {
       if (
         step.push.acks.length === 0 &&
         step.push.contents.length === 0 &&
-        step.push.memory === undefined
+        step.push.memory === undefined &&
+        step.push.wiki === undefined
       ) {
         return { outcome: "again", signature: step.signature } as const;
       }
@@ -652,6 +772,7 @@ const make = Effect.gen(function* () {
         }
         // It may have been updated or downgraded, so the next call asks again what it understands.
         peer.sharesMemory = "unknown";
+        peer.sharesWiki = "unknown";
         peer.readsOrigins = false;
         previous = null;
         yield* Effect.sleep(RETRY_AFTER);
@@ -669,7 +790,12 @@ const make = Effect.gen(function* () {
     const current = yield* Ref.get(loops);
     const desired = new Map<
       string,
-      { readonly suite: Suite; readonly target: EnvironmentId; readonly memoryStamp: string }
+      {
+        readonly suite: Suite;
+        readonly target: EnvironmentId;
+        readonly memoryStamp: string;
+        readonly wikiStamp: string;
+      }
     >();
     for (const suite of snapshot.suites) {
       if (suite.archivedAt !== null) continue;
@@ -686,8 +812,11 @@ const make = Effect.gen(function* () {
         Effect.map(memoryStampOf),
         Effect.orElseSucceed(() => ""),
       );
+      // The Suite snapshot's wiki stamp already moves on a wiki write, an enable toggle and a
+      // claim change; folding the memory stamp in moves it on an owner memory change too.
+      const wikiStamp = `${suite.wiki?.stamp ?? ""}:${memoryStamp}`;
       for (const target of targets) {
-        desired.set(pairKey(suite.id, target), { suite, target, memoryStamp });
+        desired.set(pairKey(suite.id, target), { suite, target, memoryStamp, wikiStamp });
       }
     }
 
@@ -700,15 +829,23 @@ const make = Effect.gen(function* () {
     }
 
     const next = new Map<string, PairEntry>();
-    for (const [key, { suite, target, memoryStamp }] of desired) {
+    for (const [key, { suite, target, memoryStamp, wikiStamp }] of desired) {
       const entry = current.get(key);
       const peer: PeerState = entry?.peer ?? {
         // Which build that machine runs, kept for the life of this pair and asked again after a failure.
         sharesMemory: "unknown",
+        sharesWiki: "unknown",
         readsRefusals: false,
         readsOrigins: false,
       };
-      const fingerprint = fingerprintOf(suite, target, memoryStamp, peer.sharesMemory);
+      const fingerprint = fingerprintOf(
+        suite,
+        target,
+        memoryStamp,
+        peer.sharesMemory,
+        wikiStamp,
+        peer.sharesWiki,
+      );
       if (entry === undefined) {
         const signals = yield* Queue.sliding<Signal>(1);
         const fiber = yield* runPair(suite.id, target, signals, peer).pipe(Effect.forkScoped);
