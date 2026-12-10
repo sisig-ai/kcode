@@ -487,15 +487,21 @@ export const reserveCall = Effect.fn("WikiStore.reserveCall")(function* (input: 
   readonly suiteId: SuiteId;
   readonly localDate: string;
   readonly cap: number;
+  readonly scope: "run" | "day";
 }) {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql.withTransaction(
     Effect.gen(function* () {
-      const rows = yield* sql<{ readonly calls: number }>`
-          SELECT COALESCE(SUM(calls), 0) AS "calls"
-          FROM wiki_runs
-          WHERE suite_id = ${input.suiteId} AND local_date = ${input.localDate}
-        `;
+      const rows =
+        input.scope === "run"
+          ? yield* sql<{ readonly calls: number }>`
+              SELECT calls FROM wiki_runs WHERE run_id = ${input.runId}
+            `
+          : yield* sql<{ readonly calls: number }>`
+              SELECT COALESCE(SUM(calls), 0) AS "calls"
+              FROM wiki_runs
+              WHERE suite_id = ${input.suiteId} AND local_date = ${input.localDate}
+            `;
       if ((rows[0]?.calls ?? 0) >= input.cap) return false;
       yield* sql`
           UPDATE wiki_runs SET calls = calls + 1 WHERE run_id = ${input.runId}
@@ -503,6 +509,17 @@ export const reserveCall = Effect.fn("WikiStore.reserveCall")(function* (input: 
       return true;
     }),
   );
+});
+
+export const addRunInputChars = Effect.fn("WikiStore.addRunInputChars")(function* (input: {
+  readonly runId: string;
+  readonly chars: number;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+      UPDATE wiki_runs SET input_chars = input_chars + ${input.chars}
+      WHERE run_id = ${input.runId} AND state = 'claimed'
+    `;
 });
 
 export const insertClaim = Effect.fn("WikiStore.insertClaim")(function* (claim: NewClaim) {
@@ -549,12 +566,11 @@ export const upsertSourceState = Effect.fn("WikiStore.upsertSourceState")(functi
 export const updateRunPlan = Effect.fn("WikiStore.updateRunPlan")(function* (input: {
   readonly runId: string;
   readonly planJson: string;
-  readonly inputChars: number;
 }) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
       UPDATE wiki_runs
-      SET plan_json = ${input.planJson}, input_chars = ${input.inputChars}
+      SET plan_json = ${input.planJson}
       WHERE run_id = ${input.runId} AND state = 'claimed'
     `;
 });

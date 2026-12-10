@@ -25,7 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SuiteWiki from "./SuiteWiki.ts";
-import { readWikiSummary } from "./WikiStore.ts";
+import { readWikiSummary, reserveCall } from "./WikiStore.ts";
 
 const BASE_MS = Date.parse("2026-07-10T04:30:00.000Z");
 const CODEX: ModelSelection = {
@@ -38,10 +38,15 @@ const COORDINATOR = ThreadId.make("thread:coordinator");
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 interface Harness {
-  calls: Array<{ readonly prompt: string; readonly modelSelection: ModelSelection }>;
+  calls: Array<{
+    readonly prompt: string;
+    readonly modelSelection: ModelSelection;
+    readonly timeoutMs: number | undefined;
+  }>;
   replies: string[];
   fallback: ((prompt: string) => string) | null;
   failGeneration: boolean;
+  generationErrorDetail: string | null;
   duringGenerate: Effect.Effect<void> | null;
   refreshCount: number;
 }
@@ -123,6 +128,7 @@ const makeTest = () => {
     replies: [],
     fallback: null,
     failGeneration: false,
+    generationErrorDetail: null,
     duringGenerate: null,
     refreshCount: 0,
   };
@@ -156,14 +162,19 @@ const makeTest = () => {
     generateAdvice: ((input: {
       readonly prompt: string;
       readonly modelSelection: ModelSelection;
+      readonly timeoutMs?: number | undefined;
     }) =>
       Effect.gen(function* () {
-        harness.calls.push({ prompt: input.prompt, modelSelection: input.modelSelection });
+        harness.calls.push({
+          prompt: input.prompt,
+          modelSelection: input.modelSelection,
+          timeoutMs: input.timeoutMs,
+        });
         if (harness.duringGenerate !== null) yield* harness.duringGenerate;
         if (harness.failGeneration) {
           return yield* new TextGenerationError({
             operation: "generateAdvice",
-            detail: "boom",
+            detail: harness.generationErrorDetail ?? "boom",
           });
         }
         const scripted = harness.replies.shift();
@@ -283,6 +294,11 @@ const callsOnDate = (sql: SqlClient.SqlClient, localDate: string) =>
     WHERE suite_id = 'suite-1' AND local_date = ${localDate}
   `;
 
+const runUsage = (sql: SqlClient.SqlClient, runId: string) =>
+  sql<{ readonly inputChars: number; readonly calls: number }>`
+    SELECT input_chars AS "inputChars", calls FROM wiki_runs WHERE run_id = ${runId}
+  `;
+
 const claimRows = (sql: SqlClient.SqlClient) =>
   sql<{ readonly claimId: string; readonly state: string; readonly targetSlug: string }>`
     SELECT claim_id AS "claimId", state, target_slug AS "targetSlug" FROM wiki_claims
@@ -388,6 +404,16 @@ it.effect("two-step ingest stores verified claims and plans pages without writin
       assert.notInclude(extractPrompt, "blocked");
       assert.notInclude(extractPrompt, "ARCHIVE-CONTENT");
       assert.notInclude(extractPrompt, "coordinator_rollovers");
+      assert.equal(SuiteWiki.MODEL_CALL_TIMEOUT_MS, 240_000);
+      assert.equal(SuiteWiki.MODEL_CALL_BACKSTOP_TIMEOUT, "260 seconds");
+      assert.isTrue(harness.calls.length > 0);
+      assert.isTrue(harness.calls.every((call) => call.timeoutMs === 240_000));
+      const usage = (yield* runUsage(sql, runId))[0];
+      assert.equal(
+        usage?.inputChars,
+        harness.calls.reduce((total, call) => total + call.prompt.length, 0),
+      );
+      assert.equal(usage?.calls, harness.calls.length);
     }),
   );
 });
@@ -552,67 +578,55 @@ it.effect("blocks a contradiction between two non-owner sources", () => {
   );
 });
 
-it.effect("caps a local day at 24 calls, counts the repair retry, and resumes the next day", () => {
-  const test = makeTest();
-  return test.run(({ wiki, sql, harness }) =>
-    Effect.gen(function* () {
-      yield* seedSuite(sql, true);
-      const units: Array<{ unit: string; claims: Array<Record<string, unknown>> }> = [];
-      for (let index = 1; index <= 30; index += 1) {
-        const key = `fact-${String(index).padStart(2, "0")}`;
-        const text = `Fact number ${index} about the wiki test.`;
-        yield* seedMemory(sql, key, text);
-        yield* seedPage(sql, {
-          pageId: `page-${index}`,
-          slug: `page-${index}`,
-          body: "## Notes\n\nOld text.",
-        });
-        units.push({
-          unit: `u${index}`,
-          claims: [claim({ text, quote: text, target: `page-${index}` })],
-        });
-      }
-      harness.fallback = (prompt) =>
-        prompt.includes("Page: [[")
-          ? weaveReply({
-              edits: [{ op: "append_to_section", path: "Notes", text: "Fresh fact. [^c1]" }],
-            })
-          : "";
-      harness.replies.push("not json", extractReply(units));
-      yield* TestClock.setTime(BASE_MS);
-      yield* wiki.synthesize(SUITE);
-      yield* drain();
-      const localDate = "2026-07-10";
-      assert.equal((yield* callsOnDate(sql, localDate))[0]?.calls, 24);
-      const retried = harness.calls.some((call) =>
-        call.prompt.includes("Your previous reply was rejected"),
-      );
-      assert.isTrue(retried);
-      const first = (yield* runRows(sql))[0];
-      assert.equal(first?.state, "planned");
-      assert.include(first?.summary ?? "", "daily cap reached");
-      assert.lengthOf(yield* claimRows(sql), 30);
-
-      const callsAfterFirst = harness.calls.length;
-      yield* wiki.synthesize(SUITE);
-      yield* drain();
-      assert.lengthOf(harness.calls, callsAfterFirst);
-      const runs = yield* runRows(sql);
-      assert.lengthOf(runs, 2);
-      assert.equal(runs[1]?.state, "noop");
-      assert.include(runs[1]?.summary ?? "", "daily cap reached");
-      assert.equal((yield* callsOnDate(sql, localDate))[0]?.calls, 24);
-
-      yield* TestClock.adjust("26 hours");
-      const before = harness.calls.length;
-      yield* wiki.synthesize(SUITE);
-      yield* drain();
-      assert.isAbove(harness.calls.length, before);
-      const nextDate = "2026-07-11";
-      assert.isAtMost((yield* callsOnDate(sql, nextDate))[0]?.calls ?? 0, 24);
-    }),
-  );
-});
+it.effect(
+  "a manual build exceeds the daily cap, counts the repair retry, and finishes in one run",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        const units: Array<{ unit: string; claims: Array<Record<string, unknown>> }> = [];
+        for (let index = 1; index <= 30; index += 1) {
+          const key = `fact-${String(index).padStart(2, "0")}`;
+          const text = `Fact number ${index} about the wiki test.`;
+          yield* seedMemory(sql, key, text);
+          yield* seedPage(sql, {
+            pageId: `page-${index}`,
+            slug: `page-${index}`,
+            body: "## Notes\n\nOld text.",
+          });
+          units.push({
+            unit: `u${index}`,
+            claims: [claim({ text, quote: text, target: `page-${index}` })],
+          });
+        }
+        harness.fallback = (prompt) =>
+          prompt.includes("Page: [[")
+            ? weaveReply({
+                edits: [{ op: "append_to_section", path: "Notes", text: "Fresh fact. [^c1]" }],
+              })
+            : "";
+        harness.replies.push("not json", extractReply(units));
+        yield* TestClock.setTime(BASE_MS);
+        yield* wiki.synthesize(SUITE);
+        yield* drain(300);
+        const localDate = "2026-07-10";
+        // 1 failed extract + 1 retry + 30 weave calls, all past the 24/day unattended cap.
+        assert.equal(harness.calls.length, 32);
+        assert.equal((yield* callsOnDate(sql, localDate))[0]?.calls, 32);
+        const retried = harness.calls.some((call) =>
+          call.prompt.includes("Your previous reply was rejected"),
+        );
+        assert.isTrue(retried);
+        const first = (yield* runRows(sql))[0];
+        assert.equal(first?.state, "planned");
+        assert.notInclude(first?.summary ?? "", "daily cap reached");
+        assert.notInclude(first?.summary ?? "", "call limit reached");
+        assert.lengthOf(yield* claimRows(sql), 30);
+      }),
+    );
+  },
+);
 
 it.effect(
   "sends every call to the coordinator model and fails the run when the model fails",
@@ -640,10 +654,121 @@ it.effect(
         );
         const detail = yield* wiki.readRun(SUITE, runId);
         assert.equal(detail.run.state, "failed");
+        assert.equal(runs[0]?.summary, "The model call failed.");
+        const usage = (yield* runUsage(sql, runId))[0];
+        assert.isAbove(usage?.inputChars ?? 0, 0);
+        assert.equal(
+          usage?.inputChars,
+          harness.calls.reduce((total, call) => total + call.prompt.length, 0),
+        );
       }),
     );
   },
 );
+
+it.effect("a timeout detail maps to a timed-out summary and still records input chars", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "fact", "One durable fact goes here.");
+      harness.failGeneration = true;
+      harness.generationErrorDetail = "Antigravity text generation timed out.";
+      yield* TestClock.setTime(BASE_MS);
+      const runId = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      const runs = yield* runRows(sql);
+      assert.lengthOf(runs, 1);
+      assert.equal(runs[0]?.state, "failed");
+      assert.equal(runs[0]?.summary, "The model call timed out.");
+      const usage = (yield* runUsage(sql, runId))[0];
+      assert.isAbove(usage?.inputChars ?? 0, 0);
+      assert.equal(usage?.inputChars, harness.calls[0]?.prompt.length);
+      assert.equal(harness.calls[0]?.timeoutMs, 240_000);
+    }),
+  );
+});
+
+it.effect("a manual build makes more than 12 extract calls for more than 12 batches", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      for (let index = 1; index <= 13; index += 1) {
+        yield* seedMemory(sql, `big-${index}`, `Fact ${index} ${"x".repeat(24_000)}`);
+      }
+      harness.fallback = (prompt) =>
+        prompt.startsWith("# Extract claims")
+          ? extractReply([{ unit: "u1", nothingDurable: true }])
+          : weaveReply({
+              edits: [{ op: "add_section", path: "Notes", text: "Unused. [^c1]" }],
+            });
+      yield* TestClock.setTime(BASE_MS);
+      const runId = yield* wiki.synthesize(SUITE);
+      yield* drain(400);
+      const extractCalls = harness.calls.filter((call) =>
+        call.prompt.startsWith("# Extract claims"),
+      );
+      assert.isAbove(extractCalls.length, 12);
+      assert.equal(extractCalls.length, 13);
+      const usage = (yield* runUsage(sql, runId))[0];
+      assert.equal(usage?.calls, harness.calls.length);
+      assert.equal(
+        usage?.inputChars,
+        harness.calls.reduce((total, call) => total + call.prompt.length, 0),
+      );
+      const runs = yield* runRows(sql);
+      assert.notInclude(runs[0]?.summary ?? "", "call limit reached");
+    }),
+  );
+});
+
+it.effect("reserveCall day scope refuses at the daily cap, run scope checks the run itself", () => {
+  const test = makeTest();
+  return test.run(({ sql }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* sql`
+        INSERT INTO wiki_runs (run_id, suite_id, kind, trigger, local_date, state, epoch,
+                               claimed_at, calls, created_at)
+        VALUES ('run-a', 'suite-1', 'ingest', 'daily', '2026-07-10', 'noop', 0,
+                ${iso(BASE_MS)}, 24, ${iso(BASE_MS)})
+      `;
+      yield* sql`
+        INSERT INTO wiki_runs (run_id, suite_id, kind, trigger, local_date, state, epoch,
+                               claimed_at, calls, created_at)
+        VALUES ('run-b', 'suite-1', 'ingest', 'user', '2026-07-10', 'claimed', 0,
+                ${iso(BASE_MS)}, 0, ${iso(BASE_MS)})
+      `;
+      const dayReserved = yield* reserveCall({
+        runId: "run-b",
+        suiteId: SUITE,
+        localDate: "2026-07-10",
+        cap: 24,
+        scope: "day",
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      assert.isFalse(dayReserved);
+      assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 0);
+      const runReserved = yield* reserveCall({
+        runId: "run-b",
+        suiteId: SUITE,
+        localDate: "2026-07-10",
+        cap: SuiteWiki.MANUAL_RUN_CALL_CAP,
+        scope: "run",
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      assert.isTrue(runReserved);
+      assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 1);
+      const runOverCap = yield* reserveCall({
+        runId: "run-b",
+        suiteId: SUITE,
+        localDate: "2026-07-10",
+        cap: 1,
+        scope: "run",
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      assert.isFalse(runOverCap);
+    }),
+  );
+});
 
 it.effect("refuses a standby lease", () => {
   const test = makeTest();

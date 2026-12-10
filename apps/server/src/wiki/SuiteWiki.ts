@@ -80,7 +80,11 @@ import {
 } from "./units.ts";
 import * as WikiStore from "./WikiStore.ts";
 
-const GENERATION_TIMEOUT = "120 seconds";
+export const MODEL_CALL_TIMEOUT_MS = 240_000;
+// Backstop sits above the adapter timeout so the adapter's own error wins.
+export const MODEL_CALL_BACKSTOP_TIMEOUT = "260 seconds";
+// A safety ceiling per user-triggered run; unattended runs keep the daily cap.
+export const MANUAL_RUN_CALL_CAP = 100;
 const STALE_CLAIM_MS = 30 * 60_000;
 const MAX_REVISED_PAGES = 40;
 const MAX_CREATED_PAGES = 15;
@@ -779,27 +783,38 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const askModel = (input: {
+  const askModel = Effect.fn("SuiteWiki.askModel")(function* (input: {
+    readonly runId: string;
     readonly cwd: string;
     readonly prompt: string;
     readonly modelSelection: ModelSelection;
-  }) =>
-    textGeneration
+  }) {
+    yield* WikiStore.addRunInputChars({ runId: input.runId, chars: input.prompt.length }).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "Could not record the wiki run." })),
+    );
+    return yield* textGeneration
       .generateAdvice({
         cwd: input.cwd,
         prompt: input.prompt,
         modelSelection: input.modelSelection,
+        timeoutMs: MODEL_CALL_TIMEOUT_MS,
       })
       .pipe(
-        Effect.timeout(GENERATION_TIMEOUT),
+        Effect.timeout(MODEL_CALL_BACKSTOP_TIMEOUT),
         Effect.map((result) => ({ ok: true as const, text: result.advice })),
         Effect.catchTags({
-          TextGenerationError: () =>
-            Effect.succeed({ ok: false as const, problem: "The model call failed." }),
+          TextGenerationError: (error) =>
+            Effect.succeed({
+              ok: false as const,
+              problem: /timed out/i.test(error.detail)
+                ? "The model call timed out."
+                : "The model call failed.",
+            }),
           TimeoutError: () =>
             Effect.succeed({ ok: false as const, problem: "The model call timed out." }),
         }),
       );
+  });
 
   const resolveCwd = Effect.fnUntraced(function* (threadId: string) {
     const records = yield* projections
@@ -919,7 +934,10 @@ const make = Effect.gen(function* () {
     const callsBefore = yield* WikiStore.callsOnDate(suiteId, localDate).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
-    const remaining = Math.max(0, WIKI_DAILY_CALL_CAP - callsBefore);
+    const isManualRun = run.trigger === "user";
+    const remaining = isManualRun
+      ? MANUAL_RUN_CALL_CAP
+      : Math.max(0, WIKI_DAILY_CALL_CAP - callsBefore);
     const extractBudget = changedUnits.length > 0 ? Math.floor(remaining / 2) : 0;
     let extractUsed = 0;
     let claimsExtracted = 0;
@@ -929,7 +947,8 @@ const make = Effect.gen(function* () {
         runId: input.runId,
         suiteId,
         localDate,
-        cap: WIKI_DAILY_CALL_CAP,
+        cap: isManualRun ? MANUAL_RUN_CALL_CAP : WIKI_DAILY_CALL_CAP,
+        scope: isManualRun ? "run" : "day",
       }).pipe(
         Effect.mapError(() => new SuiteWikiError({ reason: "Could not reserve a model call." })),
       );
@@ -955,7 +974,12 @@ const make = Effect.gen(function* () {
         indexMarkdown,
         rules: DEFAULT_WIKI_RULES,
       });
-      const reply = yield* askModel({ cwd, prompt, modelSelection: input.modelSelection });
+      const reply = yield* askModel({
+        runId: input.runId,
+        cwd,
+        prompt,
+        modelSelection: input.modelSelection,
+      });
       if (!reply.ok) {
         return yield* new SuiteWikiError({ reason: reply.problem });
       }
@@ -969,6 +993,7 @@ const make = Effect.gen(function* () {
         }
         extractUsed += 1;
         const retryReply = yield* askModel({
+          runId: input.runId,
           cwd,
           prompt: rewrittenPrompt(prompt, parsed.problem),
           modelSelection: input.modelSelection,
@@ -1193,7 +1218,12 @@ const make = Effect.gen(function* () {
         indexMarkdown,
         rules: DEFAULT_WIKI_RULES,
       });
-      const reply = yield* askModel({ cwd, prompt, modelSelection: input.modelSelection });
+      const reply = yield* askModel({
+        runId: input.runId,
+        cwd,
+        prompt,
+        modelSelection: input.modelSelection,
+      });
       if (!reply.ok) {
         return yield* new SuiteWikiError({ reason: reply.problem });
       }
@@ -1205,6 +1235,7 @@ const make = Effect.gen(function* () {
           break;
         }
         const retryReply = yield* askModel({
+          runId: input.runId,
           cwd,
           prompt: rewrittenPrompt(prompt, parsed.problem),
           modelSelection: input.modelSelection,
@@ -1284,7 +1315,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
     const state: WikiRunState = pendingPlans.length > 0 ? "planned" : "noop";
-    const summary = `${counted(sourcesRead, "source", "sources")}, ${counted(pendingPlans.length, "page planned", "pages planned")}, ${counted(pendingAfter, "claim waiting", "claims waiting")}${capped ? "; daily cap reached" : ""}`;
+    const summary = `${counted(sourcesRead, "source", "sources")}, ${counted(pendingPlans.length, "page planned", "pages planned")}, ${counted(pendingAfter, "claim waiting", "claims waiting")}${capped ? (isManualRun ? "; call limit reached" : "; daily cap reached") : ""}`;
     const finalResult: RunResult = {
       dropped,
       findings,
@@ -1302,7 +1333,6 @@ const make = Effect.gen(function* () {
         yield* WikiStore.updateRunPlan({
           runId: input.runId,
           planJson,
-          inputChars: planJson.length,
         });
         yield* WikiStore.finishRun({
           runId: input.runId,
