@@ -64,6 +64,7 @@ import {
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
+  ArchiveIcon,
   ArrowLeftIcon,
   BugIcon,
   BookOpenIcon,
@@ -75,11 +76,13 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  HomeIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
   LayersIcon,
   PaletteIcon,
+  PanelsTopLeftIcon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -270,6 +273,7 @@ import {
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
+import { applySuiteThreadContext, useCommandPaletteSuiteItems } from "./CommandPaletteSuiteItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
@@ -545,6 +549,8 @@ function OpenCommandPaletteDialog(props: {
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
+  const { suiteSearchItems, wikiSearchItems, recentSuiteItems, suiteTitleByThreadKey } =
+    useCommandPaletteSuiteItems();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
@@ -1096,12 +1102,17 @@ function OpenCommandPaletteDialog(props: {
     hasInteractedWithResults:
       threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
   });
+  const suiteThreadItems = applySuiteThreadContext(allThreadItems, suiteTitleByThreadKey);
+  const suiteThreadMessageItems = applySuiteThreadContext(
+    threadMessageItems,
+    suiteTitleByThreadKey,
+  );
   // Recent means used recently: written in or opened, whichever is later. The
   // open thread would always lead that list, so it is left out.
   const activeThreadValue = activeThread
     ? `thread:${activeThread.environmentId}:${activeThread.id}`
     : null;
-  const recentThreadItems = allThreadItems
+  const recentThreadItems = suiteThreadItems
     .filter((item) => item.value !== activeThreadValue)
     .toSorted(
       (left, right) =>
@@ -1990,6 +2001,39 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:go-home",
+    searchTerms: ["home", "start", "go to home"],
+    title: gt`Go to Home`,
+    icon: <HomeIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:open-archived-threads",
+    searchTerms: ["archived", "archive", "threads"],
+    title: gt`Open archived threads`,
+    icon: <ArchiveIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/archived" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:manage-projects",
+    searchTerms: ["projects", "manage projects", "settings"],
+    title: gt`Manage projects`,
+    icon: <PanelsTopLeftIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/projects" });
+    },
+  });
+
   // Every group, so an archived project's thread still opens its own settings.
   const currentProjectGroup =
     (contextualProjectRef
@@ -2046,7 +2090,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const rootGroups = buildRootGroups(
+    { actionItems, recentThreadItems, suiteItems: recentSuiteItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2092,6 +2139,8 @@ function OpenCommandPaletteDialog(props: {
           }
         : {}),
       projectSearchItems: projectSearchItems,
+      suiteSearchItems,
+      wikiSearchItems,
       settingsSearchItems,
       threadSearchItems:
         isLinkedThreadSearch && linkedThreadSearch?.linkedThreads
@@ -2116,8 +2165,8 @@ function OpenCommandPaletteDialog(props: {
               },
               messages,
             )
-          : allThreadItems,
-      threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
+          : suiteThreadItems,
+      threadMessageItems: isLinkedThreadSearch ? [] : suiteThreadMessageItems,
       now: searchNow,
     },
     messages,

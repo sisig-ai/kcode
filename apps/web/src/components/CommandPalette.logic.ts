@@ -608,6 +608,8 @@ export function filterCommandPaletteGroups(
       readonly nestedItems: ReadonlyArray<CommandPaletteActionItem>;
     };
     projectSearchItems: ReadonlyArray<CommandPaletteActionItem>;
+    suiteSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
+    wikiSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
     settingsSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
@@ -645,7 +647,9 @@ export function filterCommandPaletteGroups(
   if (isActionsFilter) {
     baseGroups = baseGroups.filter((group) => group.value === "actions");
   } else if (!input.isInSubmenu) {
-    baseGroups = baseGroups.filter((group) => group.value !== "recent-threads");
+    baseGroups = baseGroups.filter(
+      (group) => group.value !== "recent-threads" && group.value !== "suites",
+    );
   }
 
   const searchableGroups = [...baseGroups];
@@ -665,6 +669,20 @@ export function filterCommandPaletteGroups(
         value: "threads-search",
         label: resolve(msg("Threads")),
         items: input.threadSearchItems,
+      });
+    }
+    if (input.suiteSearchItems && input.suiteSearchItems.length > 0) {
+      searchableGroups.push({
+        value: "suites-search",
+        label: resolve(msg("Suites")),
+        items: input.suiteSearchItems,
+      });
+    }
+    if (input.wikiSearchItems && input.wikiSearchItems.length > 0) {
+      searchableGroups.push({
+        value: "wiki-search",
+        label: resolve(msg("Wiki pages")),
+        items: input.wikiSearchItems,
       });
     }
     if (input.projectSearchItems.length > 0) {
@@ -837,6 +855,7 @@ export function buildRootGroups(
   input: {
     actionItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
     recentThreadItems: ReadonlyArray<CommandPaletteActionItem>;
+    suiteItems?: ReadonlyArray<CommandPaletteActionItem>;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteGroup[] {
@@ -851,6 +870,9 @@ export function buildRootGroups(
       items: input.recentThreadItems,
     });
   }
+  if (input.suiteItems && input.suiteItems.length > 0) {
+    groups.push({ value: "suites", label: resolve(msg("Suites")), items: input.suiteItems });
+  }
   return groups;
 }
 
@@ -860,7 +882,7 @@ export function getCommandPaletteInputPlaceholder(
 ): string {
   switch (mode) {
     case "root":
-      return resolve(msg("Search commands, projects, and threads..."));
+      return resolve(msg("Search threads, Suites, wiki pages, projects…"));
     case "root-browse":
       return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
     case "submenu":

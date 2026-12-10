@@ -4,6 +4,7 @@ import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
   buildProjectActionItems,
+  buildRootGroups,
   buildThreadActionItems,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
@@ -370,5 +371,83 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+});
+
+describe("suite and wiki search groups", () => {
+  const item = (value: string, title: string, searchTerms: ReadonlyArray<string> = [title]) => ({
+    kind: "action" as const,
+    value,
+    searchTerms,
+    title,
+    icon: null,
+    run: async () => undefined,
+  });
+  const threadItem = item("thread:environment-local:thread-1", "Apollo thread");
+  const suiteItem = item("suite:environment-local:suite-1", "Apollo program");
+  const wikiItem = item("wiki:environment-local:suite-1:onboarding", "Apollo onboarding", [
+    "Apollo onboarding",
+    "How Apollo onboarding works",
+    "Guides",
+    "Apollo program",
+  ]);
+  const projectItem = item("project:environment-local:project-1", "Apollo project");
+  const rootGroups = [
+    { value: "actions", label: "Actions", items: [item("action:settings", "Open settings")] },
+    { value: "suites", label: "Suites", items: [suiteItem] },
+  ];
+
+  const search = (
+    query: string,
+    overrides: Partial<Parameters<typeof filterCommandPaletteGroups>[0]> = {},
+  ) =>
+    filterCommandPaletteGroups({
+      activeGroups: rootGroups,
+      query,
+      isInSubmenu: false,
+      projectSearchItems: [projectItem],
+      suiteSearchItems: [suiteItem],
+      wikiSearchItems: [wikiItem],
+      threadSearchItems: [threadItem],
+      ...overrides,
+    });
+
+  it("orders threads, suites, wiki, then projects for a shared title word", () => {
+    const groups = search("Apollo");
+    expect(groups.map((group) => group.value)).toEqual([
+      "threads-search",
+      "suites-search",
+      "wiki-search",
+      "projects-search",
+    ]);
+    expect(groups.find((group) => group.value === "suites-search")?.label).toBe("Suites");
+    expect(groups.find((group) => group.value === "wiki-search")?.label).toBe("Wiki pages");
+  });
+
+  it("finds a Suite by its title and a wiki page by its summary", () => {
+    expect(search("program")[0]?.value).toBe("suites-search");
+    const wikiGroups = search("works");
+    expect(wikiGroups.map((group) => group.value)).toEqual(["wiki-search"]);
+    expect(wikiGroups[0]?.items.map((entry) => entry.value)).toEqual([
+      "wiki:environment-local:suite-1:onboarding",
+    ]);
+  });
+
+  it("keeps Suites and wiki pages out of the actions filter and submenus", () => {
+    expect(search(">Apollo").map((group) => group.value)).not.toContain("suites-search");
+    expect(search(">Apollo").map((group) => group.value)).not.toContain("wiki-search");
+    const submenu = search("Apollo", { isInSubmenu: true });
+    expect(submenu.map((group) => group.value)).not.toContain("suites-search");
+    expect(submenu.map((group) => group.value)).not.toContain("wiki-search");
+  });
+
+  it("lists recent Suites after recent threads in the root groups", () => {
+    const groups = buildRootGroups({
+      actionItems: [item("action:new", "New thread")],
+      recentThreadItems: [threadItem],
+      suiteItems: [suiteItem],
+    });
+    expect(groups.map((group) => group.value)).toEqual(["actions", "recent-threads", "suites"]);
+    expect(groups.at(-1)?.label).toBe("Suites");
   });
 });
