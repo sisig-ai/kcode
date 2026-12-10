@@ -3,6 +3,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, msg, useGT } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+
 import {
   useQuietThreadShells,
   useThreadShell,
@@ -232,6 +234,7 @@ export function MaestroDock() {
   const setPanelPosition = useMaestroStore((state) => state.setPanelPosition);
   const poppedOut = useMaestroStore((state) => state.poppedOut);
   const setPoppedOut = useMaestroStore((state) => state.setPoppedOut);
+  const homeEmbedded = useMaestroStore((state) => state.homeEmbedded);
   const { environmentId, environmentOptions, setActiveEnvironmentId } = useMaestroEnvironment();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const viewportWidth = useSyncExternalStore(subscribeToViewportResize, readViewportWidth);
@@ -272,12 +275,16 @@ export function MaestroDock() {
           "maestro.toggle": (event) => {
             event.preventDefault();
             event.stopPropagation();
+            if (homeEmbedded) {
+              requestWorkspaceFocus({ area: "composer" });
+              return;
+            }
             applyDockAction("toggle");
           },
         },
         { capture: true },
       ),
-    [applyDockAction],
+    [applyDockAction, homeEmbedded],
   );
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- mirrors the Maestro window's open, closed and dock messages into this window's dock
@@ -309,6 +316,9 @@ export function MaestroDock() {
   };
 
   if (environmentId === null) return null;
+
+  // Home embeds Maestro itself; the dock stays mounted for the shortcut only.
+  if (homeEmbedded) return null;
 
   if (poppedOut) {
     return (

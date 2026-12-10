@@ -76,6 +76,7 @@ export interface MaestroHeaderProps {
   readonly onHide?: (() => void) | undefined;
   readonly maximized?: boolean;
   readonly onMaximize?: (() => void) | undefined;
+  readonly focusMode?: boolean;
   readonly onPopOut?: (() => void) | undefined;
   readonly onDock?: (() => void) | undefined;
   readonly hasCustomPosition?: boolean;
@@ -322,6 +323,7 @@ export const MaestroHeader = memo(function MaestroHeader({
   onHide,
   maximized = false,
   onMaximize,
+  focusMode = false,
   onPopOut,
   onDock,
   hasCustomPosition = false,
@@ -569,7 +571,15 @@ export const MaestroHeader = memo(function MaestroHeader({
                   size="icon-sm"
                   variant="ghost-muted"
                   className={HEADER_ICON_BUTTON}
-                  aria-label={maximized ? gt`Shrink Maestro` : gt`Expand Maestro`}
+                  aria-label={
+                    focusMode
+                      ? maximized
+                        ? gt`Exit focus`
+                        : gt`Focus Maestro`
+                      : maximized
+                        ? gt`Shrink Maestro`
+                        : gt`Expand Maestro`
+                  }
                   aria-pressed={maximized}
                   onClick={onMaximize}
                 />
@@ -577,7 +587,19 @@ export const MaestroHeader = memo(function MaestroHeader({
             >
               {maximized ? <Minimize2Icon /> : <Maximize2Icon />}
             </TooltipTrigger>
-            <TooltipPopup side="bottom">{maximized ? <T>Shrink</T> : <T>Expand</T>}</TooltipPopup>
+            <TooltipPopup side="bottom">
+              {focusMode ? (
+                maximized ? (
+                  <T>Exit focus</T>
+                ) : (
+                  <T>Focus Maestro</T>
+                )
+              ) : maximized ? (
+                <T>Shrink</T>
+              ) : (
+                <T>Expand</T>
+              )}
+            </TooltipPopup>
           </Tooltip>
         ) : null}
         {onCollapse ? (

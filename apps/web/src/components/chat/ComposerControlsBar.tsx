@@ -172,24 +172,25 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
+  const advisorPicker = props.advisor ? (
+    <ComposerAdvisorPicker
+      environmentId={environmentId}
+      threadId={routeThreadRef.threadId}
+      advisor={props.advisor}
+      instanceEntries={providerInstanceEntries}
+      modelOptionsByInstance={modelOptionsByInstance}
+      size={controlSize}
+      hidden={composerControlsHidden || restingHiddenBlockCount > 1}
+      open={props.advisorPickerOpen}
+      onOpenChange={props.onAdvisorPickerOpenChange}
+    />
+  ) : null;
   const restingBlockDefs = [
-    ...(props.advisor
+    ...(advisorPicker
       ? [
           {
             id: "advisor",
-            content: (
-              <ComposerAdvisorPicker
-                environmentId={environmentId}
-                threadId={routeThreadRef.threadId}
-                advisor={props.advisor}
-                instanceEntries={providerInstanceEntries}
-                modelOptionsByInstance={modelOptionsByInstance}
-                size={controlSize}
-                hidden={composerControlsHidden || restingHiddenBlockCount > 1}
-                open={props.advisorPickerOpen}
-                onOpenChange={props.onAdvisorPickerOpenChange}
-              />
-            ),
+            content: advisorPicker,
           },
         ]
       : []),
@@ -302,7 +303,14 @@ export function ComposerControlsBar(props: {
     );
   }
   if (modelPickerOnly) {
-    return composerModelPicker;
+    return advisorPicker ? (
+      <>
+        {composerModelPicker}
+        {advisorPicker}
+      </>
+    ) : (
+      composerModelPicker
+    );
   }
   return (
     <>

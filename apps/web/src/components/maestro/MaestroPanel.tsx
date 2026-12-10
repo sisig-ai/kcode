@@ -67,21 +67,41 @@ import {
 } from "./maestro.logic";
 import { useMaestroPanelDrag } from "./useMaestroPanelDrag";
 
-export interface MaestroPanelProps {
+interface MaestroPanelBaseProps {
   readonly environmentId: EnvironmentId;
   readonly environments: ReadonlyArray<{ environmentId: EnvironmentId; label: string }>;
+  readonly onEnvironmentChange: (environmentId: EnvironmentId) => void;
+}
+
+interface MaestroFloatingPanelProps extends MaestroPanelBaseProps {
+  readonly presentation?: "floating";
   readonly viewportWidth: number;
   readonly viewportHeight: number;
   readonly pillPosition?: MaestroPillPosition | null;
   readonly panelPosition?: MaestroPillPosition | null;
-  readonly presentation?: "floating" | "window";
-  readonly onEnvironmentChange: (environmentId: EnvironmentId) => void;
   readonly onCollapse?: () => void;
   readonly onHide?: () => void;
   readonly onPopOut?: () => void;
   readonly onPanelMove?: (position: MaestroPillPosition) => void;
   readonly onResetPosition?: () => void;
 }
+
+interface MaestroWindowPanelProps extends MaestroPanelBaseProps {
+  readonly presentation: "window";
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+}
+
+interface MaestroEmbeddedPanelProps extends MaestroPanelBaseProps {
+  readonly presentation: "embedded";
+  readonly focused?: boolean;
+  readonly onToggleFocus?: () => void;
+}
+
+export type MaestroPanelProps =
+  | MaestroFloatingPanelProps
+  | MaestroWindowPanelProps
+  | MaestroEmbeddedPanelProps;
 
 function reportMaestroFailure(title: string) {
   toastManager.add({ type: "error", title });
@@ -91,21 +111,39 @@ function reportMaestroFailure(title: string) {
  * The expanded Maestro panel: chrome plus the ordinary ChatView, subscribed to
  * the environment's durable Maestro conversation.
  */
-export function MaestroPanel({
-  environmentId,
-  environments,
-  viewportWidth,
-  viewportHeight,
-  pillPosition = null,
-  panelPosition = null,
-  presentation = "floating",
-  onEnvironmentChange,
-  onCollapse,
-  onHide,
-  onPopOut,
-  onPanelMove,
-  onResetPosition,
-}: MaestroPanelProps) {
+export function MaestroPanel(props: MaestroPanelProps) {
+  const { environmentId, environments, onEnvironmentChange } = props;
+  const presentation = props.presentation ?? "floating";
+  const viewportWidth = props.presentation === "embedded" ? 0 : props.viewportWidth;
+  const viewportHeight = props.presentation === "embedded" ? 0 : props.viewportHeight;
+  const pillPosition =
+    props.presentation === "window" || props.presentation === "embedded"
+      ? null
+      : (props.pillPosition ?? null);
+  const panelPosition =
+    props.presentation === "window" || props.presentation === "embedded"
+      ? null
+      : (props.panelPosition ?? null);
+  const onCollapse =
+    props.presentation === "embedded" || props.presentation === "window"
+      ? undefined
+      : props.onCollapse;
+  const onHide =
+    props.presentation === "embedded" || props.presentation === "window" ? undefined : props.onHide;
+  const onPopOut =
+    props.presentation === "embedded" || props.presentation === "window"
+      ? undefined
+      : props.onPopOut;
+  const onPanelMove =
+    props.presentation === "embedded" || props.presentation === "window"
+      ? undefined
+      : props.onPanelMove;
+  const onResetPosition =
+    props.presentation === "embedded" || props.presentation === "window"
+      ? undefined
+      : props.onResetPosition;
+  const focused = props.presentation === "embedded" ? props.focused : undefined;
+  const onToggleFocus = props.presentation === "embedded" ? props.onToggleFocus : undefined;
   const [maximized, setMaximized] = useState(false);
   const threadRef: ScopedThreadRef | null = useMaestroStore(
     (state) => state.threadRefByEnvironment[environmentId] ?? null,
@@ -172,7 +210,7 @@ export function MaestroPanel({
     onMove: (position) => onPanelMove?.(position),
   });
   const frame =
-    presentation === "window"
+    presentation === "window" || presentation === "embedded"
       ? null
       : resolveMaestroPanelFrame({
           maximized,
@@ -403,6 +441,7 @@ export function MaestroPanel({
           threadId={threadRef.threadId}
           routeKind="server"
           presentation="panel"
+          panelModelPicker={presentation === "embedded"}
           reserveTitleBarControlInset={false}
         />
         {!hasMessages && !running ? (
@@ -432,7 +471,9 @@ export function MaestroPanel({
           "flex flex-col overflow-hidden",
           presentation === "window"
             ? "h-dvh w-full bg-background"
-            : "pointer-events-auto fixed z-(--z-maestro) rounded-xl border border-border/60 bg-background shadow-xl dark:border-white/8",
+            : presentation === "embedded"
+              ? "flex h-full min-h-0 w-full flex-col overflow-hidden bg-card"
+              : "pointer-events-auto fixed z-(--z-maestro) rounded-xl border border-border/60 bg-background shadow-xl dark:border-white/8",
           presentation === "floating" && frame === null
             ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[var(--workspace-controls-right)]"
             : null,
@@ -445,7 +486,7 @@ export function MaestroPanel({
                 width: frame.width,
                 height: frame.height,
               }
-            : presentation === "window"
+            : presentation === "window" || presentation === "embedded"
               ? undefined
               : {
                   width,
@@ -489,18 +530,25 @@ export function MaestroPanel({
           }}
           onToggleFinder={() => setFinderOpen((current) => !current)}
           onOpenSpawn={() => setSpawnOpen(true)}
-          onCollapse={presentation === "window" ? undefined : onCollapse}
-          onHide={presentation === "window" ? undefined : onHide}
-          maximized={maximized}
+          onCollapse={onCollapse}
+          onHide={onHide}
+          maximized={presentation === "embedded" ? (focused ?? false) : maximized}
           onMaximize={
-            presentation === "window" ? undefined : () => setMaximized((current) => !current)
+            presentation === "embedded"
+              ? onToggleFocus
+              : presentation === "window"
+                ? undefined
+                : () => setMaximized((current) => !current)
           }
-          onPopOut={presentation === "window" ? undefined : onPopOut}
+          focusMode={presentation === "embedded"}
+          onPopOut={onPopOut}
           onDock={presentation === "window" ? dockMaestroWindow : undefined}
           hasCustomPosition={
-            presentation === "window" ? false : pillPosition !== null || panelPosition !== null
+            presentation === "window" || presentation === "embedded"
+              ? false
+              : pillPosition !== null || panelPosition !== null
           }
-          onResetPosition={presentation === "window" ? undefined : onResetPosition}
+          onResetPosition={onResetPosition}
           dragHandlers={dragEnabled ? panelDrag.handlers : undefined}
           dragging={panelDrag.dragging}
           windowChrome={presentation === "window" && isElectron}

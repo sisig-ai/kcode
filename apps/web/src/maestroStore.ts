@@ -29,6 +29,8 @@ export interface MaestroStore {
   readonly panelPosition: MaestroPillPosition | null;
   /** Whether the panel is living in its own window. A per-tab fact, not persisted. */
   readonly poppedOut: boolean;
+  /** Whether Home embeds Maestro. A per-tab fact, not persisted. */
+  readonly homeEmbedded: boolean;
 
   readonly applyDockAction: (action: MaestroDockAction) => void;
   readonly setDockState: (state: MaestroDockState) => void;
@@ -38,6 +40,7 @@ export interface MaestroStore {
   readonly setPillPosition: (position: MaestroPillPosition | null) => void;
   readonly setPanelPosition: (position: MaestroPillPosition | null) => void;
   readonly setPoppedOut: (poppedOut: boolean) => void;
+  readonly setHomeEmbedded: (homeEmbedded: boolean) => void;
 }
 
 export const useMaestroStore = create<MaestroStore>()(
@@ -53,6 +56,7 @@ export const useMaestroStore = create<MaestroStore>()(
       pillPosition: null,
       panelPosition: null,
       poppedOut: false,
+      homeEmbedded: false,
       applyDockAction: (action) =>
         set((state) => ({ dockState: resolveMaestroDockState(state.dockState, action) })),
       setDockState: (dockState) => set({ dockState }),
@@ -74,6 +78,7 @@ export const useMaestroStore = create<MaestroStore>()(
       setPillPosition: (pillPosition) => set({ pillPosition }),
       setPanelPosition: (panelPosition) => set({ panelPosition }),
       setPoppedOut: (poppedOut) => set({ poppedOut }),
+      setHomeEmbedded: (homeEmbedded) => set({ homeEmbedded }),
     }),
     {
       name: MAESTRO_DOCK_STORAGE_KEY,
