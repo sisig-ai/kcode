@@ -114,10 +114,15 @@ export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   hidden: ["projectIcon", "branch:wide", "terminals", "subagents", "issues"],
 };
 
+const resolvedLayoutsByStored = new WeakMap<object, WeakMap<object, SidebarRowLayout>>();
+
 export function resolveSidebarRowLayout(
   stored: StoredSidebarRowLayout,
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
 ): SidebarRowLayout {
+  const cachedByDefaults = resolvedLayoutsByStored.get(stored);
+  const cached = cachedByDefaults?.get(defaults);
+  if (cached !== undefined) return cached;
   const placed = new Set<string>();
   let spacers = 0;
   const layout: MutableLayout = {
@@ -160,6 +165,8 @@ export function resolveSidebarRowLayout(
       if (token && token.id !== "spacer") place(line, token);
     }
   }
+  if (cachedByDefaults !== undefined) cachedByDefaults.set(defaults, layout);
+  else resolvedLayoutsByStored.set(stored, new WeakMap([[defaults, layout]]));
   return layout;
 }
 

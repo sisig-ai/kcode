@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 
 import { getLocalStorageItem } from "../../hooks/useLocalStorage";
 import { useSupportsMultiplePullRequests } from "../../hooks/useSupportsMultiplePullRequests";
+import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useSidebarProjectGroups } from "../../hooks/useSidebarProjectGroups";
 import {
   resolveInitialThreadSidebarWidth,
@@ -692,6 +693,7 @@ function PreviewWidthHandle(props: {
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
 function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
+  const openPrLink = useOpenPrLink();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
   const multiplePullRequestsSupported = useSupportsMultiplePullRequests(environmentId);
@@ -798,6 +800,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 isActive={sample.thread.id === selectedId}
                 isRouteThread={false}
                 readOpensPullRequestsInRightPanel={() => false}
+                openPrLink={openPrLink}
                 jumpLabel={null}
                 environmentLabel={
                   showsEnvironments && sample.remote

@@ -262,6 +262,7 @@ import {
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { threadChipCopyTarget } from "@kcode/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { Kbd } from "./ui/kbd";
@@ -1587,7 +1588,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingOriginalTitleRef.current = title;
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
-  const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
+  const commitThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     const originalTitle = renamingOriginalTitleRef.current;
     void (async () => {
       if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
@@ -1613,9 +1614,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
       }
     })();
-  };
+  });
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const openPrLink = useOpenPrLink();
+  const openPrLinkStable = useStableCallback(openPrLink);
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
@@ -3626,6 +3629,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           : undefined,
                       isRouteThread: routeThreadKey === threadKey,
                       readOpensPullRequestsInRightPanel: readOpensPullRequestsInRightPanel,
+                      openPrLink: openPrLinkStable,
                       jumpLabel:
                         isNested || !showJumpHints ? null : (jumpLabelByKey.get(threadKey) ?? null),
                       // With one environment, its name says nothing about a thread.

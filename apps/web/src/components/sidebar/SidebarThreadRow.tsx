@@ -79,7 +79,6 @@ import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { useRightPanelStore } from "../../rightPanelStore";
-import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -722,6 +721,11 @@ type SidebarThreadRowProps = {
   isRouteThread: boolean;
   // Read at click time; a prop would re-render every row on entering or leaving a thread route.
   readOpensPullRequestsInRightPanel: () => boolean;
+  openPrLink: (
+    event: ReactMouseEvent<HTMLElement>,
+    prUrl: string,
+    targetThreadRef?: ScopedThreadRef,
+  ) => boolean;
   jumpLabel: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -848,6 +852,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onUnsettle,
     onUnsnooze,
     onUnpin,
+    openPrLink,
     readOpensPullRequestsInRightPanel,
     renamingTitle,
     thread,
@@ -884,7 +889,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
-  const openPrLink = useOpenPrLink();
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
