@@ -5,7 +5,8 @@ import {
   type ThreadId,
 } from "@kcode/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopeThreadRef } from "@kcode/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@kcode/client-runtime/environment";
+import { suiteOfThreadKey } from "@kcode/client-runtime/state/suites";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -15,6 +16,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
+import { useRouter } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import {
@@ -33,12 +35,15 @@ import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
+import { useSuites } from "../../state/suites";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { openSuite } from "../../suiteRoutes";
+import { SuiteMark } from "../suites/suiteIcons";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -92,6 +97,8 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const router = useRouter();
+  const suites = useSuites();
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
@@ -104,6 +111,7 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const activeSuite = suiteOfThreadKey(suites, scopedThreadKey(activeThreadRef));
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -138,7 +146,10 @@ export const ChatHeader = memo(function ChatHeader({
     if (!list || !parentThreadLink) return;
     const measure = () => {
       const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
-      const width = Array.from(list.children).reduce(
+      const items = Array.from(list.children).filter(
+        (item) => getComputedStyle(item).display !== "none",
+      );
+      const width = items.reduce(
         (total, item) => {
           const label = item.querySelector('[data-slot="workspace-breadcrumb-text"]');
           const ellipsis = item.querySelector("[data-parent-breadcrumb-ellipsis]");
@@ -151,7 +162,7 @@ export const ChatHeader = memo(function ChatHeader({
             (ellipsis?.getBoundingClientRect().width ?? 0)
           );
         },
-        gap * (list.children.length - 1),
+        gap * Math.max(0, items.length - 1),
       );
       setCollapseParentTitle(width > list.clientWidth);
     };
@@ -167,6 +178,7 @@ export const ChatHeader = memo(function ChatHeader({
   }, [
     // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
     activeProjectName,
+    activeSuite?.title,
     activeThreadTitle,
     parentThreadLink,
     interfaceFont,
@@ -282,9 +294,40 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        <WorkspaceBreadcrumbItem className="hidden md:flex">
+          <WorkspaceBreadcrumbText>
+            {activeSuite ? <T>Suites</T> : <T>Threads</T>}
+          </WorkspaceBreadcrumbText>
+        </WorkspaceBreadcrumbItem>
+        <WorkspaceBreadcrumbSeparator className="hidden md:flex">
+          <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+        </WorkspaceBreadcrumbSeparator>
+        {activeSuite ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
+              <SharedTooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={gt`Open suite: ${{ title: activeSuite.title }}`}
+                    onClick={() => openSuite(router, activeSuite)}
+                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                }
+                label={activeSuite.title}
+              >
+                <SuiteMark suite={activeSuite} />
+                <WorkspaceBreadcrumbText>{activeSuite.title}</WorkspaceBreadcrumbText>
+              </SharedTooltipTrigger>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator>
+              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+            </WorkspaceBreadcrumbSeparator>
+          </>
+        ) : null}
+        {activeProject ? (
+          <>
+            <WorkspaceBreadcrumbItem className={activeSuite ? "shrink hidden lg:flex" : "shrink"}>
               <SharedTooltipTrigger
                 render={
                   <button
@@ -311,7 +354,7 @@ export const ChatHeader = memo(function ChatHeader({
                 />
               </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className={activeSuite ? "hidden lg:flex" : "flex"}>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>

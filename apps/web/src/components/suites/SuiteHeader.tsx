@@ -20,6 +20,12 @@ import { isStandby, useSuiteLease } from "../../state/controlPlane";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import {
@@ -152,8 +158,34 @@ export function SuiteHeader({
     >
       <div className="flex min-w-24 flex-1 flex-col justify-center">
         <div className="flex min-w-0 items-center gap-2">
-          <SuiteMark suite={suite} />
-          <h1 className="min-w-0 truncate font-medium text-sm text-foreground">{suite.title}</h1>
+          <WorkspaceBreadcrumb ariaLabel={gt`Suite breadcrumb`}>
+            <WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbText>
+                <T>Suites</T>
+              </WorkspaceBreadcrumbText>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator>
+              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+            </WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbItem current={view === "chat"}>
+              <h1 className="flex min-w-0 items-center gap-1.5">
+                <SuiteMark suite={suite} />
+                <WorkspaceBreadcrumbText>{suite.title}</WorkspaceBreadcrumbText>
+              </h1>
+            </WorkspaceBreadcrumbItem>
+            {view === "wiki" ? (
+              <>
+                <WorkspaceBreadcrumbSeparator>
+                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                </WorkspaceBreadcrumbSeparator>
+                <WorkspaceBreadcrumbItem current>
+                  <WorkspaceBreadcrumbText>
+                    <T>Wiki</T>
+                  </WorkspaceBreadcrumbText>
+                </WorkspaceBreadcrumbItem>
+              </>
+            ) : null}
+          </WorkspaceBreadcrumb>
           {archived ? (
             <Badge size="sm" variant="outline">
               <T>Archived</T>

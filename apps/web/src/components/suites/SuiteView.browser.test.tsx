@@ -484,6 +484,10 @@ it("shows the Suite title, goal, and tab counts", async () => {
   await using screen = await mountSuite();
 
   await expect.element(screen.getByText("Ship the beta")).toBeVisible();
+  await expect.element(screen.getByText("Suites")).toBeVisible();
+  const breadcrumb = screen.container.querySelector('nav[aria-label="Suite breadcrumb"]');
+  expect(breadcrumb?.textContent).toContain("Suites");
+  expect(breadcrumb?.textContent).toContain("Ship the beta");
   await expect.element(screen.getByText("Ship the Suites beta to the desktop app")).toBeVisible();
   expect(screen.getByRole("button", { name: /Artifacts/ }).element().textContent).toContain("2");
   expect(screen.getByRole("button", { name: /Memories/ }).element().textContent).toContain("1");
