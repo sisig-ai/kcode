@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { isOwnerEntry } from "../mcp/toolkits/memoryBrief.ts";
 import { SuiteSyncToolkit } from "../mcp/toolkits/suiteSync/tools.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as SuiteWiki from "../wiki/SuiteWiki.ts";
@@ -146,6 +147,20 @@ const forPeer = (entry: SuiteMemoryEntry, withOrigins: boolean): SuiteMemoryEntr
   return rest;
 };
 
+/**
+ * A short stable stamp of only the user's decisions. Owner entries are picked before any origin
+ * is stripped for a peer, so a decision of any kind still counts for a peer that reads no origin.
+ */
+const ownerStampOf = (entries: ReadonlyArray<SuiteMemoryEntry>, withOrigins = true) =>
+  memoryStampOf(
+    entries.filter(isOwnerEntry).map((entry) => forPeer(entry, withOrigins)),
+    withOrigins,
+  );
+
+/** The wiki stamp: the Suite's own wiki stamp, plus the stamp of the owner entries it renders. */
+const wikiStampOf = (suite: Suite, ownerStamp: string) =>
+  `${suite.wiki?.stamp ?? ""}:${ownerStamp}`;
+
 type Exchange =
   | { readonly kind: "signal"; readonly signal: Signal }
   | { readonly kind: "pushed"; readonly push: Push; readonly signature: string };
@@ -173,7 +188,7 @@ const pairKey = (suiteId: SuiteId, target: EnvironmentId) => `${suiteId}:${targe
 /**
  * What a loop pushes, so an unchanged Suite does not wake one up. The goal and the memory go only
  * to a machine that has said it shares memory, so until it says so they cannot wake the loop.
- * The wiki stamp rides the same gate for the wiki, and folds the memory stamp in because the
+ * The wiki stamp rides the same gate for the wiki, and folds the owner-memory stamp in because the
  * generated standing-orders page is rendered from owner memories, which no wiki table records.
  */
 const fingerprintOf = (
@@ -307,11 +322,17 @@ const make = Effect.gen(function* () {
       .readMemories({ suiteId })
       .pipe(Effect.orElseSucceed((): ReadonlyArray<SuiteMemoryEntry> => []));
 
-  const memoryStampFor = Effect.fnUntraced(function* (suiteId: SuiteId, withOrigins: boolean) {
-    return memoryStampOf(
-      (yield* readMemoriesOrEmpty(suiteId)).map((entry) => forPeer(entry, withOrigins)),
-      withOrigins,
-    );
+  /** Both memory stamps from one read: the whole memory's, and the owner entries' for the wiki. */
+  const memoryStampsFor = Effect.fnUntraced(function* (suiteId: SuiteId, withOrigins: boolean) {
+    const entries = yield* readMemoriesOrEmpty(suiteId);
+    return {
+      entries,
+      stamp: memoryStampOf(
+        entries.map((entry) => forPeer(entry, withOrigins)),
+        withOrigins,
+      ),
+      ownerStamp: ownerStampOf(entries, withOrigins),
+    };
   });
 
   /**
@@ -582,13 +603,17 @@ const make = Effect.gen(function* () {
     signals: Queue.Queue<Signal>,
     peer: PeerState,
   ): Effect.fn.Return<Exchange, SuiteService.SuiteStoreError | OrchestratorMcpFailure> {
-    const stamp = yield* memoryStampFor(suite.id, peer.readsOrigins);
+    const {
+      entries: memoryEntries,
+      stamp,
+      ownerStamp,
+    } = yield* memoryStampsFor(suite.id, peer.readsOrigins);
     const shares = peer.sharesMemory;
     const sharesWikiBefore = peer.sharesWiki;
     const readsOriginsBefore = peer.readsOrigins;
-    // The wiki stamp folds the memory stamp in: the standing-orders page is owner memory rendered,
-    // and no wiki table moves when that memory changes.
-    const wikiStamp = `${suite.wiki?.stamp ?? ""}:${stamp}`;
+    // The wiki stamp folds the owner-memory stamp in: the standing-orders page is owner memory
+    // rendered, and no wiki table moves when that memory changes.
+    const wikiStamp = wikiStampOf(suite, ownerStamp);
     // A peer that has not said whether it shares memory is asked at once, without the arguments an
     // older build rejects, so the answer says which build it is. The wiki is asked the same way.
     const holding = hold && shares !== "unknown" && sharesWikiBefore !== "unknown";
@@ -634,11 +659,13 @@ const make = Effect.gen(function* () {
     const probed = shares === "unknown" && appliesMemory;
     const probedWiki = sharesWikiBefore === "unknown" && appliesWiki;
     // The stamp as this answer left the peer's variant of it, so the one sent is the one it echoes.
-    const wikiStampNow = `${suite.wiki?.stamp ?? ""}:${
+    // Both variants come from the memory read above, so a peer that changed variant needs no reread.
+    const wikiStampNow = wikiStampOf(
+      suite,
       peer.readsOrigins === readsOriginsBefore
-        ? stamp
-        : yield* memoryStampFor(suite.id, peer.readsOrigins)
-    }`;
+        ? ownerStamp
+        : ownerStampOf(memoryEntries, peer.readsOrigins),
+    );
     const applied = yield* applyChanged(suite.id, result.changed);
     const memoryAcks = appliesMemory
       ? yield* applyMemoryChanged(suite.id, result.memoryChanged ?? [], peer.readsRefusals)
@@ -717,15 +744,16 @@ const make = Effect.gen(function* () {
       const step = yield* exchange(suite, target, push, hold, signals, peer);
       if (step.kind === "signal") {
         if (step.signal === "changed") return { outcome: "again", signature: previous } as const;
+        const finalStamps = yield* memoryStampsFor(suite.id, peer.readsOrigins);
         yield* callPeer(suite.id, target, {
           ...inputFor(
             suite,
             target,
             EMPTY_PUSH,
             0,
-            yield* memoryStampFor(suite.id, peer.readsOrigins),
+            finalStamps.stamp,
             peer.sharesMemory === "yes",
-            `${suite.wiki?.stamp ?? ""}:${yield* memoryStampFor(suite.id, peer.readsOrigins)}`,
+            wikiStampOf(suite, finalStamps.ownerStamp),
             peer.sharesWiki === "yes",
           ),
           threadIds: [],
@@ -807,14 +835,14 @@ const make = Effect.gen(function* () {
           .map((member) => member.environmentId),
       );
       if (targets.size === 0) continue;
-      // The snapshot carries no memory text, so the stamp is read here to wake a loop on a change.
-      const memoryStamp = yield* suites.readMemories({ suiteId: suite.id }).pipe(
-        Effect.map(memoryStampOf),
-        Effect.orElseSucceed(() => ""),
-      );
+      // The snapshot carries no memory text, so the stamps are read here to wake a loop on a change.
+      const memoryEntries = yield* suites
+        .readMemories({ suiteId: suite.id })
+        .pipe(Effect.orElseSucceed((): ReadonlyArray<SuiteMemoryEntry> => []));
+      const memoryStamp = memoryStampOf(memoryEntries);
       // The Suite snapshot's wiki stamp already moves on a wiki write, an enable toggle and a
-      // claim change; folding the memory stamp in moves it on an owner memory change too.
-      const wikiStamp = `${suite.wiki?.stamp ?? ""}:${memoryStamp}`;
+      // claim change; folding the owner-memory stamp in moves it on an owner memory change too.
+      const wikiStamp = wikiStampOf(suite, ownerStampOf(memoryEntries));
       for (const target of targets) {
         desired.set(pairKey(suite.id, target), { suite, target, memoryStamp, wikiStamp });
       }

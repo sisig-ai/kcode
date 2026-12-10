@@ -1531,7 +1531,7 @@ it.effect("a machine that answers a wiki stamp gets the snapshot once, then only
 });
 
 it.effect(
-  "a changed wiki stamp sends the snapshot again: a new page, owner memory, wiki off",
+  "a changed wiki stamp sends the snapshot again: a new page, owner memory, wiki off; a non-owner memory does not",
   () => {
     const harness = makeHarness();
     return harness.run(
@@ -1562,6 +1562,27 @@ it.effect(
         assert.include(
           Option.getOrThrow(yield* mirror.readWiki(home)).pages.map(({ slug }) => slug),
           "release-date",
+        );
+
+        yield* suites.writeMemory({
+          suiteId: suite.id,
+          key: "release-status",
+          text: "The release thread is waiting on CI.",
+          kind: "project",
+          threadId: suite.coordinatorThreadId,
+        });
+        yield* drain;
+        yield* drain;
+        assert.strictEqual(
+          enabledCount(),
+          2,
+          "a non-owner memory change does not move the folded stamp, so the snapshot does not ride again",
+        );
+        assert.isTrue(
+          (yield* mirror.readMemories({ home })).entries.some(
+            ({ key }) => key === "release-status",
+          ),
+          "the non-owner entry itself still reaches that machine",
         );
 
         yield* suites.writeMemory({
