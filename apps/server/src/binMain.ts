@@ -1,10 +1,16 @@
 import { enableCliCompileCache } from "./cliCompileCache.ts";
+import { suppressSqliteExperimentalWarnings } from "./cli/maestroSqliteWarning.ts";
 
 // Packaged builds load this graph with require(esm): top-level await anywhere in it breaks them.
 // ACP agents spawn `acp-mcp-bridge` per session and `acp-mcp-call` per tool call, so those fast
 // paths dispatch before the full CLI module graph (seconds of evaluation) loads.
 export async function runCliCommand() {
   const command = process.argv[2];
+  // The CLI graph imports node:sqlite at load time, before any handler runs.
+  // Maestro only: take over the warning event before importing that graph.
+  if (command === "maestro") {
+    suppressSqliteExperimentalWarnings();
+  }
   // Install the socket guards before importing code that can open outbound connections.
   // Fast paths such as the Cursor SDK worker never reach runCli, so they need these here too.
   const { extendConnectionAttemptTimeout, ignoreMacosTypeOfServiceEinval } =

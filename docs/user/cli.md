@@ -29,8 +29,26 @@ See [Install KCode](./install.md#command-line) for installation (`curl -fsSL htt
 | Command          | Description                                                                                                                                                                                                      |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `kcode thread`   | Script threads on the host (`start`, `send`, `show`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-kcode-thread). |
+| `kcode maestro`  | Chat with Maestro from your terminal, on the persistent Maestro thread (`-p` for one printed reply). See [Maestro in the terminal](#maestro-in-the-terminal-kcode-maestro).                                      |
 | `kcode project`  | Manage projects on the host (e.g. `kcode project add <path> --track <folder>`).                                                                                                                                  |
 | `kcode workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                           |
+
+## Maestro in the terminal (`kcode maestro`)
+
+`kcode maestro` chats with Maestro in your terminal, on the same persistent Maestro thread the app uses. Streaming answers, tool calls, approvals, questions, and secret requests render inline; your terminal scrollback keeps the conversation. Run it bare for the interactive chat, with a prompt (`kcode maestro "what shipped today?"`) to send one right away, or with `-p` to print one reply and exit:
+
+```sh
+kcode maestro -p "summarize the open threads"
+echo "review this diff" | kcode maestro -p
+```
+
+Print mode exits `0` when the reply completes, `1` on failure, `2` when the run waits for an answer, and `130` when you interrupt it. Piped stdin becomes the prompt, or context after the `-p` prompt. With a `-p` or positional prompt, stdin gets 3 seconds to deliver a first byte, then the prompt runs alone with a notice on stderr (`</dev/null` skips the wait). `--verbose` prints tool and thinking detail to stderr.
+
+By default the CLI finds the running local server and signs in as a short-lived session it revokes on exit. To talk to another server, pass `--url` and `--token` (or set `KCODE_URL` and `KCODE_TOKEN`); mint a token on that host with `kcode auth session issue --token-only`. `--model provider/model` or a bare slug picks a model, `--new` starts a fresh Maestro conversation, and `--no-color` (or `NO_COLOR`) turns colour off.
+
+Keys: Enter sends, Shift+Enter adds a line, Up/Down moves through history or a menu, Esc interrupts a running turn, Ctrl+C clears the input (press again to exit), Ctrl+L redraws, and Ctrl+O toggles verbose detail. Approval, question, and secret prompts take over the input line until you answer. `/model` and `/advisor` open a list that starts on the current choice and marks it `(current)`; type in those lists to filter them, and press Backspace to widen the list again. Local commands such as `/status` echo back and print their output below.
+
+Slash commands: `/help`, `/model`, `/advisor`, `/status`, `/history`, `/verbose`, `/skills`, `/kcode:<skill>`, `/clear`, `/new`, `/exit`, and `/quit`.
 
 ## Environments, auth, themes, and policy
 
