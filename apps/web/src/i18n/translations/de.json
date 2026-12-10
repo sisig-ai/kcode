@@ -6836,13 +6836,15 @@
   "ca2d1b0ec390a5b5": "Remote",
   "85d5e261e96d9d94": "Aktueller Thread",
   "c3d067503b300cdb": "Vorschläge",
+  "8eca3b3157667205": "Suites",
+  "9613d18a701443fe": "Wiki-Seiten",
   "ecba5df38e97ffdd": "Projekte",
   "5c9546c1890c92e4": "Einstellungen",
   "12f9d264060c664a": "In Nachrichten",
   "f201ccf0028e4ba8": "Verzeichnisse",
   "21909c9df33e218b": "Aktionen",
   "3ec25100b0f3be83": "Letzte Threads",
-  "44f7c61f6dae5296": "Befehle, Projekte und Threads durchsuchen...",
+  "dd6a4560ad05f3b5": "Threads, Suites, Wiki-Seiten und Projekte suchen…",
   "12e3af154119250d": "Projektpfad eingeben (z. B. ~/projects/my-app)",
   "01130a32d8feeee2": "Suchen...",
   "775104da56d9c000": "Pfad eingeben (z. B. ~/projects/my-app)",
@@ -6898,6 +6900,9 @@
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
   "534ca1f3a56c84db": "Einstellungen öffnen",
+  "736a58cb2a0d76ed": "Zur Startseite",
+  "685970c6a888a8cd": "Archivierte Threads öffnen",
+  "3fc4b3301a042d4d": "Projekte verwalten",
   "61baf378ec5ec79b": "Projekt loslösen",
   "518bcedca1107e81": "Projekt anheften",
   "48ac658eee08010e": "Projekteinstellungen",
@@ -6997,6 +7002,26 @@
   "69154433587763c0": "Keine passenden Aktionen.",
   "90c3a382ecefa0ce": "Keine passenden Befehle, Projekte oder Threads.",
   "55d9530a0a1374e0": ["Einstellungen · ", ["section"]],
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
+  "879595af6e8dae25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wiki · ", ["count"], " Seite"],
+        "other": ["Wiki · ", ["count"], " Seiten"]
+      }
+    ]
+  ],
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Hell",
   "cfa1cbe98de1978a": "Dunkel",
@@ -8105,13 +8130,14 @@
   "5e26a7ec14a66804": ["Thread „", ["title"], "“ löschen?"],
   "58be89b53188dea6": "Dadurch wird der Gesprächsverlauf dieses Threads dauerhaft gelöscht.",
   "2713f967f437f01d": "Thread konnte nicht gelöscht werden",
+  "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
   "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
   "985e9f1dac7c604e": "Projekte durchsuchen",
   "c5411f9b4e5753a8": "Projekte durchsuchen...",
   "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
-  "67869bdb794465ef": "Suchergebnisse für Threads",
-  "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
-  "783b07af89f80cc1": "Keine Threads gefunden",
+  "c3f232dde5df8094": "Alle Projekte anzeigen",
+  "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
+  "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
   "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
@@ -8135,6 +8161,9 @@
   "3fa8f2db539948b2": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
+  "d05f56d2129e990b": "Suchen",
+  "ca749b12449e9284": "Start",
+  "7de6cc7b1fe0d9e6": "Threads",
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
   "84fa7d3765db7e84": "Noch keine Threads",
@@ -8803,7 +8832,6 @@
   "9d28d58651b90271": "Als ungelesen markieren",
   "37217296b2d03faf": "In ein Projekt verschieben…",
   "73b1134b02efda15": "Auf einem anderen Rechner fortsetzen…",
-  "c3f232dde5df8094": "Alle Projekte anzeigen",
   "67e4f470a455ad23": ["Nach ", ["project"], " filtern"],
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
@@ -9298,9 +9326,6 @@
   "a76e3ae104cb075e": "Zur Startseite",
   "32f0bf2767460473": "App neu laden",
   "e1ee7933d7e81c9e": "Fehlerbericht",
-  "dc51ec5b41e61ba0": "Start",
-  "a1c2e064ead9e88d": "Neuer Thread konnte nicht gestartet werden",
-  "c9f0735ef91f895b": "Das Projekt ist noch verfügbar. Versuche, den Entwurf erneut zu öffnen.",
   "b3036052b23a9f21": "Der Link konnte nicht geöffnet werden",
   "967eb96bfc72256f": ["Verbinde ", ["label"], " neu, um die Anbieter einzurichten."],
   "e005ab50ede7a5e6": "Verbinde eine Umgebung, um ihre Anbieter einzurichten.",
@@ -9677,8 +9702,10 @@
   "bb5a5ea74c0d66a4": "Fast und Ultrafast sind mit dieser ChatGPT-Verbindung nicht verfügbar. Verwende ein vorhandenes Codex-CLI-Login für die Geschwindigkeitsoptionen, die dein Konto unterstützt.",
   "5c0eb4217bb673bd": "ChatGPT-Abo wird verwendet",
   "5ccdfad88d67abce": "Thread-Pfad",
+  "a70d1f341fd30439": ["Suite öffnen: ", ["title"]],
   "e250dd3ecc9f364a": ["Übergeordneten Thread öffnen: ", ["title"]],
   "8db02b98d4297404": ["Thread-Aktionen für ", ["title"]],
+  "adf625d194f986c8": "Suites",
   "6776c8c65bce6d94": [
     "Neuer Thread in ",
     {
@@ -13019,6 +13046,21 @@
   "c82c2e3732669c2f": "Angehängte Dateien dürfen insgesamt bis zu 10 MB pro Nachricht groß sein.",
   "b8fa79bd3694a4d5": "Diese Datei kann nicht angehängt werden. Bilder müssen PNG, JPEG, GIF oder WebP sein.",
   "4ac4425e9c5460e8": "Dieses Element konnte nicht geladen werden.",
+  "5ef5e6e874b3f7c5": "Verbinde eine Umgebung, um mit Maestro zu sprechen.",
+  "d53c97cf01e3411f": "Guten Morgen",
+  "853eebe708a9d6f5": "Guten Tag",
+  "6dea28e4ed139a6b": "Guten Abend",
+  "dc51ec5b41e61ba0": "Start",
+  "1def7da6605df6de": "Letzte Threads",
+  "b92270a81449e13c": [["count"], " zu prüfen"],
+  "290cb14bf1411409": ["Alle ", ["count"], " Seiten anzeigen"],
+  "2ddf620530f31759": "Wiki öffnen",
+  "c525ef1a27735ab3": "Wiki ist für diese Suite deaktiviert",
+  "96ffba7ed3fe8ab1": "Noch keine Seiten",
+  "c53d5144809a9491": "Dieses Wiki konnte nicht geladen werden",
+  "fcab5a8b52df252e": "Wiki",
+  "c6009fb123985b35": "Suites mit einem Wiki zeigen ihre Seiten hier.",
+  "a65ad03dda72be9a": "Alle",
   "bbb158c9f8808458": "Der Kommentar konnte nicht gepostet werden",
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "687d9e0b04e5d23e": "Kommentar hinzufügen",
@@ -13190,6 +13232,8 @@
   "a959d634705a5dc5": "New chat",
   "5903a105e658b6e8": "More Maestro actions",
   "76552543fc936b58": "Pop out Maestro",
+  "c827e6e0ca403601": "Fokus beenden",
+  "a78b345fb948a75e": "Maestro fokussieren",
   "e1c61160fc6b95dc": "Shrink Maestro",
   "dfb30ed38996f8a0": "Expand Maestro",
   "c03d65cdc9cc7516": "Collapse Maestro",
@@ -13210,6 +13254,8 @@
   "829903a0fc41684e": "Hide Maestro",
   "5db46eb9ba1b9e17": "Reset Maestro position",
   "bf78a8ec935d8566": "Pop out",
+  "e31e743cd1867768": "Fokus beenden",
+  "73636a33375717f5": "Maestro fokussieren",
   "bcf55fcc7d89e599": "Shrink",
   "9d09a11ff4697af5": "Expand",
   "2418e32afde270c2": "Collapse",
@@ -16882,7 +16928,6 @@
   "8680cd8ffa7c2a1f": "Mitten im Verschieben gesperrt",
   "78163c74b4e14866": ["Epoche ", ["epoch"], ": ", ["machine"], ", erzwungen"],
   "ab631756fceb31f6": ["Epoche ", ["epoch"], ": ", ["machine"]],
-  "8eca3b3157667205": "Suites",
   "35303be7de92ea7c": [
     "Dieser Rechner besitzt ",
     [
@@ -20716,16 +20761,6 @@
   "a899361f5deb3476": "Beliebige lokale Dateien",
   "8c92f29a2b29adb5": "Nicht committete Änderungen",
   "deb572d6e83f3818": "Bearbeitete versionierte Dateien",
-  "d95855c349d15cb6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread"],
-        "other": [["count"], " Threads"]
-      }
-    ]
-  ],
   "44ce0870f168ef6e": [
     [
       "count",
@@ -21946,22 +21981,28 @@
   "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "3cef7762c22f5fb1": "Ausblenden, bis sich der Anbieterstatus ändert",
   "12bf59701b0bcf63": "Suite-Optionen",
+  "9c10be58825b841c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " braucht deine Eingabe"],
+        "other": [["count"], " brauchen deine Eingabe"]
+      }
+    ]
+  ],
   "547bcbd040b61b52": "Suite konnte nicht aktualisiert werden",
   "80a0f7dfe8604585": "Suite aus dem Archiv holen",
   "c24322bdaee83e5c": "Suite archivieren",
   "42c550438a206e01": "Farbe",
   "df28400baf077e59": "Symbol…",
   "5fcf9ec50ded19b5": ["„", ["title"], "“ ein-/ausklappen"],
-  "adf625d194f986c8": "Suites",
+  "4a1f5190119f7022": ["Neuer Thread in ", ["title"]],
+  "19447638944ce393": "Suite-Aktionen",
+  "ef80eb50a197e972": "Wiki öffnen",
   "4703e1fec0f25490": "Archivierte Suites anzeigen",
   "468d2b283dfb1f4a": "Show settled threads in a suite",
   "2b9bc0c6a51dc3e9": "Keine aktiven Threads",
-  "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
-  "ec7b0cdfbad3781b": "Letzte Suchanfragen",
-  "864ca44018ff0359": "Suchverlauf löschen",
-  "fb3e47fd490abb12": "Thread-Suche leeren",
-  "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
-  "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
   "0470729a34dd357e": [
     "Belegt ",
     ["usage"],
@@ -22625,14 +22666,13 @@
   "69de26f4aa665d98": "Die Hintergrundarbeit dieser Suite konnte nicht fortgesetzt werden.",
   "607a37826dbda5d8": "Diese Suite konnte nicht archiviert werden.",
   "820de86643da0b8e": "Diese Suite konnte nicht aus dem Archiv geholt werden.",
+  "1bf15bcb14ccadbb": "Suite-Pfad",
   "34960c01f3247409": "Ziel hinzufügen",
   "b6cd2d1033531979": "Suite-Ansicht",
-  "19447638944ce393": "Suite-Aktionen",
   "010dead787cc05cd": "Regeln, die der Agent dieser Suite immer befolgt, z. B. „Freitags nie mergen.“",
   "9afa5bb181f2ecfe": "Noch kein Ziel",
   "405328f77c3a925b": "Ziel hinzufügen",
   "c45458479459e3f9": "Chat",
-  "fcab5a8b52df252e": "Wiki",
   "3d9761e81798fcd8": "Fortsetzen",
   "6848686ec40ee487": "Pausieren",
   "a075e8ac8ba2c9c7": "Suite bearbeiten",
@@ -22672,7 +22712,6 @@
   "3712cffb15f6ab52": "Slug umbenennen",
   "f90f0350d232b28f": "Threads filtern",
   "8be3d1bba1284d40": "Aus der Suite entfernen",
-  "7de6cc7b1fe0d9e6": "Threads",
   "52cc5249f32e4775": "Noch keine Threads. Bitte den Suite-Agenten, einen zu starten oder einen aufzunehmen.",
   "cdab8ab56993df99": "Keine aktiven Threads. Aktiviere „Erledigte Threads in einer Suite anzeigen“ in den Einstellungen, um erledigte Threads zu sehen.",
   "5524e05b2f0270cb": "Gestartet",
