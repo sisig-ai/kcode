@@ -1,4 +1,11 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  MonitorSmartphoneIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -15,7 +22,11 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
-import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import {
+  useEnvironments,
+  useIssuesSupported,
+  usePullRequestsSupported,
+} from "../../state/environments";
 import { KCodeWordmark } from "../KCodeWordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -216,7 +227,7 @@ function SidebarUtilityItem({
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
+          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon" className="size-7">
             {icon}
           </SidebarMenuButton>
         }
@@ -226,10 +237,37 @@ function SidebarUtilityItem({
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  projects,
+}: {
+  projects?: ReactNode;
+}) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
+  const { environments } = useEnvironments();
+  const environmentsDotClassName =
+    environments.length === 0
+      ? null
+      : environments.some(
+            (environment) =>
+              environment.connection.phase === "error" ||
+              environment.connection.phase === "unsupported",
+          )
+        ? "bg-destructive"
+        : environments.some(
+              (environment) =>
+                environment.connection.phase === "connecting" ||
+                environment.connection.phase === "reconnecting",
+            )
+          ? "bg-warning"
+          : environments.every(
+                (environment) =>
+                  environment.connection.phase === "connected" ||
+                  environment.connection.phase === "available",
+              )
+            ? "bg-success"
+            : "bg-muted-foreground/40";
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
@@ -257,6 +295,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
   };
+  const handleArchivedClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/settings/archived" });
+  };
+  const handleEnvironmentsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/settings/connections" });
+  };
 
   const handleUsageClick = () => {
     if (isMobile) {
@@ -271,7 +317,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="flex-row items-center">
+    <SidebarMenu className="flex-row flex-wrap items-center">
+      {projects !== undefined ? (
+        <SidebarMenuItem className="shrink-0">{projects}</SidebarMenuItem>
+      ) : null}
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -283,6 +332,29 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
+          <SidebarUtilityItem
+            icon={<ArchiveIcon />}
+            label={gt`Archived`}
+            onClick={handleArchivedClick}
+          />
+          <SidebarUtilityItem
+            icon={
+              <span className="relative inline-flex">
+                <MonitorSmartphoneIcon className="size-4" />
+                {environmentsDotClassName !== null ? (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
+                      environmentsDotClassName,
+                    )}
+                  />
+                ) : null}
+              </span>
+            }
+            label={gt`Environments`}
+            onClick={handleEnvironmentsClick}
+          />
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label={gt`Settings`}
@@ -317,7 +389,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
+  projects,
+}: {
+  projects?: ReactNode;
+}) {
   return (
     <SidebarFooter>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
@@ -326,7 +402,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <SidebarUtilityMenu />
+      <SidebarUtilityMenu projects={projects} />
     </SidebarFooter>
   );
 });

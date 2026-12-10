@@ -32,7 +32,6 @@ import {
   excludeSuiteMemberThreads,
   formatRunningDurationLabel,
   resolveAdjacentVisibleRow,
-  searchableSuiteMemberThreads,
   sidebarSuiteKey,
   sidebarSuiteMemberKey,
   sidebarSuiteSections,
@@ -959,6 +958,28 @@ describe("excludeSuiteMemberThreads", () => {
     ]);
   });
 
+  it("keeps a standalone parent and its standalone child while dropping a member", () => {
+    const parentThread = makeThreadFixture({
+      environmentId: local,
+      id: ThreadId.make("thread-parent"),
+    });
+    const childThread = makeThreadFixture({
+      environmentId: local,
+      id: ThreadId.make("thread-child"),
+    });
+    const keys = suiteMemberThreadKeys([
+      scopedSuite({
+        archivedAt: null,
+        members: [{ environmentId: local, threadId: memberThread.id }],
+      }),
+    ]);
+
+    expect(excludeSuiteMemberThreads([parentThread, childThread, memberThread], keys)).toEqual([
+      parentThread,
+      childThread,
+    ]);
+  });
+
   it("returns the same list when no Suite has members", () => {
     const threads = [memberThread, ordinaryThread];
 
@@ -1040,21 +1061,6 @@ describe("Suite rows in search and traversal", () => {
     id: "archived-suite",
     archivedAt: "2026-02-01T00:00:00.000Z",
     members: [archivedMemberThread],
-  });
-
-  it("searches members of the Suites the sidebar lists, archived ones only when asked", () => {
-    expect(
-      searchableSuiteMemberThreads([activeSuite, archivedSuite], memberThreadByKey, {
-        showArchived: false,
-        showSettled: false,
-      }).map((thread) => thread.title),
-    ).toEqual(["Member thread", "Remote member thread"]);
-    expect(
-      searchableSuiteMemberThreads([activeSuite, archivedSuite], memberThreadByKey, {
-        showArchived: true,
-        showSettled: false,
-      }).map((thread) => thread.title),
-    ).toEqual(["Member thread", "Remote member thread", "Archived member thread"]);
   });
 
   it("lists a Suite's member rows in suite order and only for threads it can resolve", () => {

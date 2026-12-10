@@ -35,8 +35,12 @@ import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
-import { SIDEBAR_SUITES_EXPANDED_KEY } from "./sidebar/SidebarSuitesSection";
+import {
+  SIDEBAR_SUITES_EXPANDED_KEY,
+  SIDEBAR_SUITES_SECTION_COLLAPSED_KEY,
+} from "./sidebar/SidebarSuitesSection";
 import { SidebarProvider } from "./ui/sidebar";
+import { openCommandPalette } from "../commandPaletteBus";
 
 const commands = vi.hoisted(() => ({
   updateSuite: vi.fn(
@@ -101,10 +105,13 @@ vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
   isCommandPaletteOpen: () => false,
 }));
-vi.mock("./sidebar/SidebarChrome", () => ({
-  SidebarChromeHeader: () => null,
-  SidebarChromeFooter: () => null,
-}));
+vi.mock(import("./sidebar/SidebarChrome"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    SidebarChromeHeader: (() => null) as unknown as typeof actual.SidebarChromeHeader,
+  };
+});
 
 const localEnvironmentId = EnvironmentId.make("local");
 
@@ -143,6 +150,7 @@ function scopedSuite(input: {
   readonly color?: SuiteColor;
   readonly icon?: string;
   readonly needsYou?: ScopedSuite["needsYou"];
+  readonly wiki?: ScopedSuite["wiki"];
 }): ScopedSuite {
   return {
     id: SuiteId.make(input.id),
@@ -171,6 +179,7 @@ function scopedSuite(input: {
     attention: DEFAULT_SUITE_ATTENTION,
     activity: [],
     needsYou: input.needsYou ?? [],
+    ...(input.wiki === undefined ? {} : { wiki: input.wiki }),
     environmentId: localEnvironmentId,
   };
 }
@@ -204,6 +213,8 @@ async function withSidebar(
     readonly routeThreadRef?: ScopedThreadRef;
     readonly suiteIcon?: string;
     readonly needsYou?: ScopedSuite["needsYou"];
+    readonly wiki?: ScopedSuite["wiki"];
+    readonly nestedMemberThreads?: boolean;
   } = {},
 ): Promise<void> {
   using stack = new DisposableStack();
@@ -228,6 +239,7 @@ async function withSidebar(
       color: "teal",
       ...(options.suiteIcon === undefined ? {} : { icon: options.suiteIcon }),
       ...(options.needsYou === undefined ? {} : { needsYou: options.needsYou }),
+      ...(options.wiki === undefined ? {} : { wiki: options.wiki }),
     }),
     scopedSuite({
       id: "suite-archived",
@@ -280,6 +292,34 @@ async function withSidebar(
       id: ThreadId.make("thread-ordinary"),
       title: "Ordinary thread",
     }),
+    ...(options.nestedMemberThreads === true
+      ? [
+          makeThreadFixture({
+            environmentId: localEnvironmentId,
+            projectId: web.id,
+            id: ThreadId.make("thread-member-child"),
+            title: "Child of member thread",
+            runtime: WORKING_RUNTIME,
+            lineage: {
+              rootThreadId: ThreadId.make("thread-member-active"),
+              parentThreadId: ThreadId.make("thread-member-active"),
+              relationshipToParent: "subagent",
+            },
+          }),
+          makeThreadFixture({
+            environmentId: localEnvironmentId,
+            projectId: web.id,
+            id: ThreadId.make("thread-member-grandchild"),
+            title: "Grandchild of member thread",
+            runtime: WORKING_RUNTIME,
+            lineage: {
+              rootThreadId: ThreadId.make("thread-member-active"),
+              parentThreadId: ThreadId.make("thread-member-child"),
+              relationshipToParent: "subagent",
+            },
+          }),
+        ]
+      : []),
   ];
   const previousSettings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(previousSettings));
@@ -301,13 +341,22 @@ async function withSidebar(
   stack.defer(() => setNewSuiteDialogOpen(false));
   setNewSuiteDialogOpen(false);
   // Expansion is persisted, so one test's chevron must not decide the next one's rows.
-  const previousExpandedSuites = localStorage.getItem(SIDEBAR_SUITES_EXPANDED_KEY);
-  stack.defer(() =>
-    previousExpandedSuites === null
-      ? localStorage.removeItem(SIDEBAR_SUITES_EXPANDED_KEY)
-      : localStorage.setItem(SIDEBAR_SUITES_EXPANDED_KEY, previousExpandedSuites),
+  const persistedSidebarKeys = [
+    SIDEBAR_SUITES_EXPANDED_KEY,
+    SIDEBAR_SUITES_SECTION_COLLAPSED_KEY,
+    "kcode:sidebar:threads-section-collapsed",
+  ];
+  const previousPersistedSidebarValues = persistedSidebarKeys.map((key) =>
+    localStorage.getItem(key),
   );
-  localStorage.removeItem(SIDEBAR_SUITES_EXPANDED_KEY);
+  stack.defer(() =>
+    persistedSidebarKeys.forEach((key, index) => {
+      const previous = previousPersistedSidebarValues[index]!;
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }),
+  );
+  for (const key of persistedSidebarKeys) localStorage.removeItem(key);
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, showArchivedSuites: false });
   stack.defer(() => __setSuitesForTests(null));
   __setSuitesForTests(suites);
@@ -392,6 +441,12 @@ describe("sidebar Suites section", () => {
 
       // A Suite row carries its title and nothing else.
       expect(suiteRowOf(screen, "Ship billing")?.textContent).toBe("Ship billing");
+      const suiteTitleButton = screen
+        .getByText("Ship billing", { exact: true })
+        .element()
+        .closest("button");
+      expect(suiteTitleButton?.className).toContain("text-sidebar-foreground");
+      expect(suiteTitleButton?.className).not.toContain("text-sidebar-muted-foreground");
       expect(threadItem(screen, "thread-member-active")).toBeNull();
       await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
     });
@@ -775,34 +830,6 @@ describe("sidebar Suites section", () => {
     expect(memberRef.threadId).toBe("thread-member-older");
   });
 
-  it("finds a Suite's member thread in search", async () => {
-    await withSidebar(async (screen) => {
-      const search = screen.getByRole("combobox", { name: "Search threads" });
-      await userEvent.fill(search, "Active member");
-      const results = screen.getByRole("listbox", { name: "Thread search results" });
-
-      await expect.element(results.getByRole("option")).toHaveLength(1);
-      await expect
-        .element(results.getByRole("option", { name: /Active member thread/ }))
-        .toBeVisible();
-    });
-  });
-
-  it("finds an archived Suite's member only while archived Suites are shown", async () => {
-    await withSidebar(async (screen) => {
-      const search = screen.getByRole("combobox", { name: "Search threads" });
-      await userEvent.fill(search, "Archived member");
-      await expect.element(screen.getByText("No threads found")).toBeVisible();
-
-      __setClientSettingsForTests({ ...getClientSettings(), showArchivedSuites: true });
-      const results = screen.getByRole("listbox", { name: "Thread search results" });
-      await expect.element(results.getByRole("option")).toHaveLength(1);
-      await expect
-        .element(results.getByRole("option", { name: /Archived member thread/ }))
-        .toBeVisible();
-    });
-  });
-
   it("marks the open Suite row current and no thread row active", async () => {
     await withSidebar(async (screen) => {
       const suiteRow = suiteRowOf(screen, "Ship billing")!;
@@ -814,5 +841,110 @@ describe("sidebar Suites section", () => {
         screen.container.querySelectorAll('[data-sidebar-row][aria-current="page"]'),
       ).toHaveLength(0);
     }, "/suites/local/suite-active");
+  });
+
+  it("shows Search and Home rows and opens the command palette from Search", async () => {
+    await withSidebar(async (screen) => {
+      const search = screen.container.querySelector<HTMLElement>(
+        '[data-testid="sidebar-search-row"]',
+      )!;
+      const home = screen.container.querySelector<HTMLElement>('[data-testid="sidebar-home-row"]')!;
+      expect(search.textContent).toContain("Search");
+      expect(home.textContent).toContain("Home");
+      expect(home.getAttribute("aria-current")).toBe("page");
+      vi.mocked(openCommandPalette).mockClear();
+      await userEvent.click(search);
+      expect(openCommandPalette).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("collapses the Suites section from its header", async () => {
+    await withSidebar(async (screen) => {
+      expect(screen.container.querySelector('[data-testid="sidebar-suite-row"]')).not.toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Suites" }));
+      expect(screen.container.querySelector('[data-testid="sidebar-suite-row"]')).toBeNull();
+      await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Suites" }));
+      expect(screen.container.querySelector('[data-testid="sidebar-suite-row"]')).not.toBeNull();
+    });
+  });
+
+  it("shows the Wiki row for an expanded Suite with a wiki", async () => {
+    await withSidebar(
+      async (screen) => {
+        await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+        const wiki = screen.container.querySelector<HTMLElement>(
+          '[data-testid="sidebar-suite-wiki-row"]',
+        )!;
+        expect(wiki.textContent).toContain("Wiki");
+        expect(wiki.textContent).toContain("12");
+        const member = threadItem(screen, "thread-member-active")!;
+        expect(
+          wiki.compareDocumentPosition(member) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      },
+      "/",
+      {
+        wiki: {
+          enabled: true,
+          pageCount: 12,
+          lastRunAt: null,
+          lastRunState: null,
+          stamp: "stamp-1",
+        },
+      },
+    );
+  });
+
+  it("renders a Suite member's child and grandchild", async () => {
+    await withSidebar(
+      async (screen) => {
+        await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+        const member = threadItem(screen, "thread-member-active")!;
+        const child = threadItem(screen, "thread-member-child")!;
+        const grandchild = threadItem(screen, "thread-member-grandchild")!;
+        expect(
+          member.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(
+          child.compareDocumentPosition(grandchild) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+        expect(member.querySelector('[data-testid="sidebar-row-nested-marker"]')).toBeNull();
+        expect(
+          child.querySelector(
+            '[data-testid="sidebar-row-nested"] [data-testid="sidebar-row-nested-marker"]',
+          ),
+        ).not.toBeNull();
+        expect(
+          grandchild.querySelector(
+            '[data-testid="sidebar-row-nested"] [data-testid="sidebar-row-nested-marker"]',
+          ),
+        ).not.toBeNull();
+      },
+      "/",
+      { nestedMemberThreads: true },
+    );
+  });
+
+  it("shows standalone threads under the Threads header and collapses them", async () => {
+    await withSidebar(async (screen) => {
+      expect(
+        screen.container.querySelector('[data-testid="sidebar-threads-header"]'),
+      ).not.toBeNull();
+      await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Threads" }));
+      expect(threadItem(screen, "thread-ordinary")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Threads" }));
+      await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
+    });
+  });
+
+  it("exposes Projects, Archived, Environments and Settings in the footer", async () => {
+    await withSidebar(async (screen) => {
+      await expect.element(screen.getByRole("combobox", { name: "Projects" })).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Archived" })).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Environments" })).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: "Settings" })).toBeVisible();
+    });
   });
 });

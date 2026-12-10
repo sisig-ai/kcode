@@ -1120,12 +1120,16 @@ describe("sidebar thread card layout", () => {
       "[data-testid=sidebar-row-card]",
     )!;
     expect(nestedRow.textContent).toContain("Child thread");
-    // The provider icon slot leads the line; this harness has no provider entries to draw into it.
-    const providerSlot = nestedRow.firstElementChild;
+    // The nested marker leads the line, then the provider icon slot; this harness has no
+    // provider entries to draw into it.
+    const providerSlot = nestedRow.children[1];
+    expect(nestedRow.firstElementChild?.getAttribute("data-testid")).toBe(
+      "sidebar-row-nested-marker",
+    );
     expect(providerSlot?.getAttribute("aria-hidden")).toBe("true");
     expect(providerSlot?.className).toContain("shrink-0");
-    // Provider slot and title; no metadata row, status slot or time.
-    expect(nestedRow.children).toHaveLength(2);
+    // Marker, provider slot and title; no metadata row, status slot or time.
+    expect(nestedRow.children).toHaveLength(3);
     expect(nestedRow.getBoundingClientRect().height).toBe(28);
     expect(Math.round(nestedItem.getBoundingClientRect().height)).toBe(NESTED_ROW_HEIGHT_REM * 16);
     expect(nestedRow.getBoundingClientRect().height).toBeLessThan(

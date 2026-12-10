@@ -123,6 +123,39 @@ describe("groupSidebarNestedThreads", () => {
     expect(childIds(nested, rowKey(environmentId, childId))).toEqual([grandchild.id]);
   });
 
+  it("keeps a three-level chain and skips an archived grandchild", () => {
+    const child = running(makeThread({ id: childId, lineage: subagent(parentId) }));
+    const grandchild = running(
+      makeThread({
+        id: ThreadId.make("thread-grandchild"),
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: childId,
+          relationshipToParent: "subagent",
+        },
+      }),
+    );
+    const archivedGrandchild = running(
+      makeThread({
+        id: ThreadId.make("thread-archived-grandchild"),
+        archivedAt: "2026-02-01T00:00:00.000Z",
+        lineage: {
+          rootThreadId: parentId,
+          parentThreadId: childId,
+          relationshipToParent: "subagent",
+        },
+      }),
+    );
+
+    const nested = groupSidebarNestedThreads(
+      [parent, child, grandchild, archivedGrandchild],
+      new Set(),
+    );
+
+    expect(childIds(nested, rowKey(environmentId, parentId))).toEqual([childId]);
+    expect(childIds(nested, rowKey(environmentId, childId))).toEqual([grandchild.id]);
+  });
+
   it("leaves out a Maestro parent's live subagent and delegated task", () => {
     const maestroParent = makeThread({ id: parentId, projectId: MAESTRO_PROJECT_ID });
     const subagentChild = running(makeThread({ id: childId, lineage: subagent(parentId) }));

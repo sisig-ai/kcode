@@ -1006,6 +1006,7 @@ export function pullRequestMatchesSearchQuery(
 }
 
 export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
+export const MANAGE_PROJECTS_SCOPE_ITEM_VALUE = "manage-projects";
 
 export function filterSidebarProjectScopeItems<TItem extends { readonly value: string }>(input: {
   items: readonly TItem[];
@@ -1018,6 +1019,7 @@ export function filterSidebarProjectScopeItems<TItem extends { readonly value: s
     (item) =>
       item.value !== "all" &&
       item.value !== ADD_PROJECT_SCOPE_ITEM_VALUE &&
+      item.value !== MANAGE_PROJECTS_SCOPE_ITEM_VALUE &&
       input.matches(item, query),
   );
 }
@@ -1108,32 +1110,6 @@ export function sidebarSuiteSections<
       .map(sidebarSuiteMemberKey)
       .filter((key) => memberThreadByKey.has(key)),
   }));
-}
-
-/**
- * Members of the Suites the sidebar is showing. A Suite keeps its rows on screen whether it is
- * expanded or not, so search reaches a thread the user can see under it.
- */
-export function searchableSuiteMemberThreads<
-  T extends Pick<
-    SidebarThreadSummary,
-    "id" | "environmentId" | "settledOverride" | "latestUserMessageAt" | "latestRun" | "updatedAt"
-  >,
->(
-  suites: ReadonlyArray<ScopedSuite>,
-  memberThreadByKey: ReadonlyMap<string, T>,
-  options: { readonly showArchived: boolean; readonly showSettled: boolean },
-): readonly T[] {
-  const threads: T[] = [];
-  for (const suite of visibleSuites(suites, options)) {
-    for (const member of orderSuiteMembers(suite.members, memberThreadByKey, {
-      showSettled: options.showSettled,
-    })) {
-      const thread = memberThreadByKey.get(sidebarSuiteMemberKey(member));
-      if (thread !== undefined) threads.push(thread);
-    }
-  }
-  return threads;
 }
 
 export interface SidebarSuiteTraversalSection {

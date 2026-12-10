@@ -12,8 +12,8 @@ import { SuiteColor } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
+import { BookOpenIcon, ChevronDownIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -32,22 +32,46 @@ import {
 import { SuiteIconDialog, SuiteMark } from "../suites/suiteIcons";
 import { openNewSuiteDialog } from "../suites/newSuiteDialogState";
 import { Button } from "../ui/button";
-import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 import { SUITE_COLOR_OPTIONS } from "./suiteColors";
 
 export const SIDEBAR_SUITES_EXPANDED_KEY = "kcode:sidebar:suites-expanded";
+export const SIDEBAR_SUITES_SECTION_COLLAPSED_KEY = "kcode:sidebar:suites-section-collapsed";
 export const SUITES_EXPANDED_SCHEMA = Schema.Array(Schema.String);
 export const NO_EXPANDED_SUITES: ReadonlyArray<string> = [];
 
 const isSuiteColor = Schema.is(SuiteColor);
+
+function openSuiteWiki(
+  router: ReturnType<typeof useRouter>,
+  suite: Pick<ScopedSuite, "environmentId" | "id">,
+): void {
+  void router.navigate({
+    to: "/suites/$environmentId/$suiteId/wiki",
+    params: { environmentId: suite.environmentId, suiteId: suite.id },
+  });
+}
 
 export function SidebarSuitesSection({
   environmentId,
   suites,
   expandedSuiteKeys,
   onToggleSuite,
+  sectionCollapsed,
+  onToggleSection,
   openThreadKey,
   memberThreadByKey,
   renderMemberThread,
@@ -58,6 +82,8 @@ export function SidebarSuitesSection({
   /** Lifted to the sidebar, which orders its rows and keyboard traversal the same way. */
   readonly expandedSuiteKeys: ReadonlyArray<string>;
   readonly onToggleSuite: (suiteKey: string) => void;
+  readonly sectionCollapsed: boolean;
+  readonly onToggleSection: () => void;
   /** The open thread, so a collapsed Suite row can show that it holds it. */
   readonly openThreadKey: string | null;
   readonly memberThreadByKey: ReadonlyMap<string, EnvironmentThreadShell>;
@@ -73,94 +99,149 @@ export function SidebarSuitesSection({
   return (
     <>
       <li
-        className="relative mx-0.5 flex h-8 items-center gap-1"
+        className="group/suites-header relative mx-0.5 mt-3 flex h-8 items-center gap-1"
         data-testid="sidebar-suites-header"
       >
-        <span className="min-w-0 truncate ps-2 text-xs font-medium text-sidebar-muted-foreground">
-          <T>Suites</T>
-        </span>
-        <span aria-hidden className="h-px min-w-2 flex-1 bg-sidebar-border/50" />
-        <SidebarHeaderIconButton
-          label={gt`New Suite`}
-          disabled={!canCreate}
-          onClick={openNewSuiteDialog}
-          className="size-6"
+        <button
+          type="button"
+          aria-expanded={!sectionCollapsed}
+          onClick={onToggleSection}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-md ps-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
         >
-          <PlusIcon />
-        </SidebarHeaderIconButton>
-        <Menu>
-          <MenuTrigger
-            render={
-              <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Suite options`} />
-            }
-          >
-            <MoreHorizontalIcon className="size-3.5" />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuCheckboxItem
-              checked={showArchived}
-              onCheckedChange={(next) => {
-                void updateClientSettings({ showArchivedSuites: next === true });
-              }}
-            >
-              <T>Show archived suites</T>
-            </MenuCheckboxItem>
-            <MenuCheckboxItem
-              checked={showSettled}
-              onCheckedChange={(next) => {
-                void updateClientSettings({ showSettledSuiteThreads: next === true });
-              }}
-            >
-              <T>Show settled threads in a suite</T>
-            </MenuCheckboxItem>
-          </MenuPopup>
-        </Menu>
-      </li>
-      {visible.map((suite) => {
-        const isExpanded = expanded.has(suiteKey(suite));
-        const members = isExpanded
-          ? orderSuiteMembers(suite.members, memberThreadByKey, { showSettled })
-          : [];
-        return (
-          <Fragment key={suiteKey(suite)}>
-            <SuiteRow
-              suite={suite}
-              expanded={isExpanded}
-              openThreadKey={openThreadKey}
-              onToggle={() => onToggleSuite(suiteKey(suite))}
-            />
-            {!isExpanded ? null : suite.members.length === 0 ? (
-              <li className="list-none py-0.5 ps-5.5 text-xs text-sidebar-muted-foreground">
-                <T>No threads yet</T>
-              </li>
-            ) : members.length === 0 ? (
-              <li className="list-none py-0.5 ps-5.5 text-xs text-sidebar-muted-foreground">
-                <T>No active threads</T>
-              </li>
-            ) : (
-              members.map((member) => {
-                const key = memberRowKey(member);
-                const thread = memberThreadByKey.get(key);
-                return thread === undefined ? (
-                  <SuiteMemberFallbackRow
-                    key={key}
-                    member={member}
-                    suiteId={suite.id}
-                    suiteEnvironmentId={suite.environmentId}
-                  />
-                ) : (
-                  <Fragment key={key}>{renderMemberThread(thread, suite)}</Fragment>
-                );
-              })
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 text-sidebar-muted-foreground transition-transform",
+              sectionCollapsed && "-rotate-90",
             )}
-          </Fragment>
-        );
-      })}
-      {visible.length === 0 ? null : (
+          />
+          <span className="min-w-0 truncate text-xs font-medium text-sidebar-muted-foreground">
+            <T>Suites</T>
+          </span>
+        </button>
+        <span className="flex shrink-0 items-center gap-1 opacity-0 focus-within:opacity-100 group-hover/suites-header:opacity-100 pointer-coarse:opacity-100">
+          <SidebarHeaderIconButton
+            label={gt`New Suite`}
+            disabled={!canCreate}
+            onClick={openNewSuiteDialog}
+            className="size-6"
+          >
+            <PlusIcon />
+          </SidebarHeaderIconButton>
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Suite options`} />
+              }
+            >
+              <MoreHorizontalIcon className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuCheckboxItem
+                checked={showArchived}
+                onCheckedChange={(next) => {
+                  void updateClientSettings({ showArchivedSuites: next === true });
+                }}
+              >
+                <T>Show archived suites</T>
+              </MenuCheckboxItem>
+              <MenuCheckboxItem
+                checked={showSettled}
+                onCheckedChange={(next) => {
+                  void updateClientSettings({ showSettledSuiteThreads: next === true });
+                }}
+              >
+                <T>Show settled threads in a suite</T>
+              </MenuCheckboxItem>
+            </MenuPopup>
+          </Menu>
+        </span>
+      </li>
+      {sectionCollapsed
+        ? null
+        : visible.map((suite) => {
+            const isExpanded = expanded.has(suiteKey(suite));
+            const members = isExpanded
+              ? orderSuiteMembers(suite.members, memberThreadByKey, { showSettled })
+              : [];
+            return (
+              <Fragment key={suiteKey(suite)}>
+                <SuiteRow
+                  suite={suite}
+                  expanded={isExpanded}
+                  openThreadKey={openThreadKey}
+                  onToggle={() => onToggleSuite(suiteKey(suite))}
+                />
+                {!isExpanded ? null : (
+                  <>
+                    {suite.wiki?.enabled === true ? <SuiteWikiRow suite={suite} /> : null}
+                    {suite.members.length === 0 ? (
+                      <li className="list-none py-0.5 ps-5.5 text-xs text-sidebar-muted-foreground">
+                        <T>No threads yet</T>
+                      </li>
+                    ) : members.length === 0 ? (
+                      <li className="list-none py-0.5 ps-5.5 text-xs text-sidebar-muted-foreground">
+                        <T>No active threads</T>
+                      </li>
+                    ) : (
+                      members.map((member) => {
+                        const key = memberRowKey(member);
+                        const thread = memberThreadByKey.get(key);
+                        return thread === undefined ? (
+                          <SuiteMemberFallbackRow
+                            key={key}
+                            member={member}
+                            suiteId={suite.id}
+                            suiteEnvironmentId={suite.environmentId}
+                          />
+                        ) : (
+                          <Fragment key={key}>{renderMemberThread(thread, suite)}</Fragment>
+                        );
+                      })
+                    )}
+                  </>
+                )}
+              </Fragment>
+            );
+          })}
+      {sectionCollapsed || visible.length === 0 ? null : (
         // Shelf sections mark their own group; a Suite's rows need the gap their header gives them.
         <li aria-hidden className="h-1 list-none" />
       )}
     </>
+  );
+}
+
+function SuiteWikiRow({ suite }: { readonly suite: ScopedSuite }) {
+  const router = useRouter();
+  const wikiPath = `/suites/${encodeURIComponent(suite.environmentId)}/${encodeURIComponent(suite.id)}/wiki`;
+  const isCurrent = useRouterState({
+    select: (state) => state.location.pathname.startsWith(wikiPath),
+  });
+  const pageCount = suite.wiki?.pageCount ?? 0;
+
+  return (
+    <li className="list-none py-0.5 ps-5.5" data-testid="sidebar-suite-wiki-row">
+      <button
+        type="button"
+        aria-current={isCurrent ? "page" : undefined}
+        onClick={() => openSuiteWiki(router, suite)}
+        className={cn(
+          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          isCurrent
+            ? "bg-sidebar-row-active text-sidebar-foreground"
+            : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
+      >
+        <BookOpenIcon aria-hidden className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          <T>Wiki</T>
+        </span>
+        <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
+          {pageCount}
+        </span>
+      </button>
+    </li>
   );
 }
 
@@ -190,6 +271,17 @@ function SuiteRow({
     suite.members.some((member) => memberRowKey(member) === openThreadKey);
   const active = suiteRouteActive || containsOpenThread;
   const archived = suite.archivedAt !== null;
+  const needsYouCount = suite.needsYou.length;
+  const needsYouLabel =
+    needsYouCount > 0
+      ? gt`${plural(
+          { count: needsYouCount },
+          {
+            one: part`${{ count: needsYouCount }} needs your input`,
+            other: part`${{ count: needsYouCount }} need your input`,
+          },
+        )}`
+      : null;
   const [iconDialogOpen, setIconDialogOpen] = useState(false);
 
   const applyUpdate = async (input: Pick<SuiteUpdateInput, "archived" | "color" | "icon">) => {
@@ -256,22 +348,34 @@ function SuiteRow({
       <li className="list-none" data-testid="sidebar-suite-row">
         <div
           className={cn(
-            "group/suite-row flex h-8 items-center gap-0.5 rounded-md pe-1",
+            "group/suite-row relative flex h-8 items-center gap-0.5 rounded-md pe-1",
             archived && "opacity-60",
             active &&
               "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70",
           )}
           onContextMenu={handleContextMenu}
         >
+          <Button
+            type="button"
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            aria-label={gt`Toggle ${{ title: suite.title }}`}
+            onClick={onToggle}
+            className="shrink-0"
+          >
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3.5 transition-transform", !expanded && "-rotate-90")}
+            />
+          </Button>
           <button
             type="button"
             aria-current={active ? "page" : undefined}
             onClick={() => openSuite(router, suite)}
             className={cn(
-              "flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm ps-2 text-start text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-              active
-                ? "text-sidebar-foreground"
-                : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover group-hover/suite-row:text-sidebar-foreground",
+              "flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm ps-1 text-start text-sm font-medium text-sidebar-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+              !active && "hover:bg-sidebar-row-hover",
             )}
           >
             <SuiteMark suite={suite} attention={suite.needsYou.length > 0} />
@@ -282,19 +386,77 @@ function SuiteRow({
               </span>
             ) : null}
           </button>
-          <Button
-            type="button"
-            size="icon-micro"
-            variant="ghost-muted"
-            aria-expanded={expanded}
-            aria-label={gt`Toggle ${{ title: suite.title }}`}
-            onClick={onToggle}
-          >
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("size-3.5 transition-transform", !expanded && "-rotate-90")}
-            />
-          </Button>
+          {needsYouLabel !== null ? (
+            <span className="inline-flex shrink-0 items-center pe-1 group-hover/suite-row:invisible group-focus-within/suite-row:invisible pointer-coarse:invisible">
+              <span
+                aria-hidden
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-warning/20 px-1 text-2xs font-medium text-warning-foreground tabular-nums"
+              >
+                {needsYouCount}
+              </span>
+              <span className="sr-only">{needsYouLabel}</span>
+            </span>
+          ) : null}
+          <span className="absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/suite-row:opacity-100 pointer-coarse:opacity-100">
+            <Button
+              type="button"
+              size="icon-micro"
+              variant="ghost-muted"
+              aria-label={gt`New thread in ${{ title: suite.title }}`}
+              onClick={() => openSuite(router, suite)}
+            >
+              <PlusIcon aria-hidden className="size-3.5" />
+            </Button>
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    aria-label={gt`Suite actions`}
+                  />
+                }
+              >
+                <MoreHorizontalIcon aria-hidden className="size-3.5" />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {suite.wiki !== undefined ? (
+                  <MenuItem onClick={() => openSuiteWiki(router, suite)}>{gt`Open Wiki`}</MenuItem>
+                ) : null}
+                <MenuItem
+                  disabled={!canUpdate}
+                  onClick={() => void applyUpdate({ archived: !archived })}
+                >
+                  {archived ? gt`Unarchive suite` : gt`Archive suite`}
+                </MenuItem>
+                <MenuSub>
+                  <MenuSubTrigger disabled={!canUpdate}>{gt`Color`}</MenuSubTrigger>
+                  <MenuSubPopup>
+                    <MenuRadioGroup
+                      value={suite.color}
+                      onValueChange={(value) => {
+                        if (isSuiteColor(value)) void applyUpdate({ color: value });
+                      }}
+                    >
+                      {SUITE_COLOR_OPTIONS.map((option) => (
+                        <MenuRadioItem
+                          key={option.value}
+                          value={option.value}
+                          disabled={!canUpdate}
+                        >
+                          {messages(option.label)}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuSubPopup>
+                </MenuSub>
+                <MenuItem disabled={!canUpdate} onClick={() => setIconDialogOpen(true)}>
+                  {gt`Icon…`}
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          </span>
         </div>
       </li>
       {iconDialogOpen ? (
