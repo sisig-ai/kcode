@@ -1910,6 +1910,7 @@ it.effect(
         expect(suiteAgentTools).toEqual(
           expect.arrayContaining([
             "suite_memory_read",
+            "suite_memory_search",
             "suite_memory_write",
             "suite_memory_forget",
             "suite_thread_list",
@@ -1923,6 +1924,7 @@ it.effect(
             "suite_recall",
             "suite_artifact_list",
             "suite_artifact_read",
+            "suite_artifact_search",
             "suite_artifact_write",
             "suite_artifact_delete",
             "suite_wiki_index",
@@ -1936,11 +1938,13 @@ it.effect(
         const suiteMemberTools = yield* listedTools("suiteMemberToken");
         expect(suiteMemberTools.filter((name) => name.startsWith("suite_"))).toEqual([
           "suite_memory_read",
+          "suite_memory_search",
           "suite_memory_write",
           "suite_memory_forget",
           "suite_recall",
           "suite_artifact_list",
           "suite_artifact_read",
+          "suite_artifact_search",
           "suite_artifact_write",
           "suite_artifact_delete",
           "suite_wiki_index",

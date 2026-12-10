@@ -44,6 +44,35 @@ export type SuiteArtifactReadInput = typeof SuiteArtifactReadInput.Type;
 export const SuiteArtifactReadResult = SuiteArtifact;
 export type SuiteArtifactReadResult = typeof SuiteArtifactReadResult.Type;
 
+export const SuiteArtifactSearchInput = Schema.Struct({
+  suite: SuiteRef,
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description: "What to look for, as a few words. Example: 'release date'.",
+  }),
+});
+export type SuiteArtifactSearchInput = typeof SuiteArtifactSearchInput.Type;
+
+export const SuiteArtifactSearchMatch = Schema.Struct({
+  line: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  heading: Schema.NullOr(Schema.String),
+  excerpt: Schema.String,
+});
+export type SuiteArtifactSearchMatch = typeof SuiteArtifactSearchMatch.Type;
+
+export const SuiteArtifactSearchHit = Schema.Struct({
+  name: SuiteArtifactName,
+  revision: Schema.Number,
+  updatedAt: Schema.String,
+  matches: Schema.Array(SuiteArtifactSearchMatch),
+});
+export type SuiteArtifactSearchHit = typeof SuiteArtifactSearchHit.Type;
+
+export const SuiteArtifactSearchResult = Schema.Struct({
+  artifacts: Schema.Array(SuiteArtifactSearchHit),
+  note: Schema.optional(Schema.String),
+});
+export type SuiteArtifactSearchResult = typeof SuiteArtifactSearchResult.Type;
+
 export const SuiteArtifactWriteInput = Schema.Struct({
   suite: SuiteRef,
   name: SuiteArtifactName.annotate({
@@ -74,7 +103,7 @@ export type SuiteArtifactDeleteResult = typeof SuiteArtifactDeleteResult.Type;
 
 const SuiteArtifactListTool = Tool.make("suite_artifact_list", {
   description:
-    "List the artifacts in this Suite's Artifacts: markdown documents every thread in the Suite shares and the user can read. Each has a name, revision and updatedAt. When the Suite has a wiki, search it first with suite_wiki_search or suite_recall.",
+    "List the artifacts in this Suite's Artifacts: markdown documents every thread in the Suite shares and the user can read. Each has a name, revision and updatedAt. When the Suite has a wiki, search it first with suite_wiki_search or suite_recall; to find an artifact, use suite_artifact_search rather than reading the list.",
   parameters: SuiteArtifactListInput,
   success: SuiteArtifactListResult,
   failure: OrchestratorMcpFailure,
@@ -98,6 +127,22 @@ const SuiteArtifactReadTool = Tool.make("suite_artifact_read", {
   dependencies,
 })
   .annotate(Tool.Title, "Read a Suite artifact")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
+
+const SuiteArtifactSearchTool = Tool.make("suite_artifact_search", {
+  description:
+    "Search this Suite's Artifacts by name and content instead of listing and reading them one by one. Returns the best matches first, each with its name, revision, updatedAt and up to three matching excerpts, with their line number and section heading. Read the one you need with suite_artifact_read. Example: {query:'release date'}.",
+  parameters: SuiteArtifactSearchInput,
+  success: SuiteArtifactSearchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Search this Suite's artifacts")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -139,6 +184,7 @@ const SuiteArtifactDeleteTool = Tool.make("suite_artifact_delete", {
 export const SuiteArtifactsToolkit = Toolkit.make(
   SuiteArtifactListTool,
   SuiteArtifactReadTool,
+  SuiteArtifactSearchTool,
   SuiteArtifactWriteTool,
   SuiteArtifactDeleteTool,
 );

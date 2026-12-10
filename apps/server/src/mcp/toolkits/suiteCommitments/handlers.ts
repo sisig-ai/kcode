@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { SuiteArtifact, SuiteId, ThreadId } from "@kcode/contracts";
+import type { SuiteId, ThreadId } from "@kcode/contracts";
 import { suiteScopeId } from "@kcode/contracts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
@@ -20,7 +20,7 @@ import {
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { suiteAgentOrExternal, suiteFailure } from "../suite/access.ts";
-import { artifactStoreOfCaller } from "../suiteArtifacts/store.ts";
+import { artifactStoreOfCaller, readArtifactsUpTo } from "../suiteArtifacts/store.ts";
 import { memoryStoreOfCaller } from "../suiteMemory/store.ts";
 import { WIKI_NOT_SHARED, wikiStoreOfCaller } from "../suiteWiki/store.ts";
 import {
@@ -31,9 +31,6 @@ import {
   type SuiteCommitmentUpdateInput,
   type SuiteRecallInput,
 } from "./tools.ts";
-
-/** A recall never reads more artifacts than this many. */
-const RECALL_ARTIFACT_LIMIT = 100;
 
 const WIKI_HITS_NOTE =
   "Wiki pages are this Suite's compiled record; read one with suite_wiki_read.";
@@ -215,17 +212,8 @@ export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
       }
       // Any other wiki failure contributes no wiki hits rather than failing the recall.
 
-      const summaries = yield* artifactStore.list();
-      const artifacts: Array<SuiteArtifact> = [];
-      for (const summary of summaries.slice(0, RECALL_ARTIFACT_LIMIT)) {
-        const read = yield* Effect.result(artifactStore.read(summary.name));
-        if (Result.isSuccess(read)) {
-          artifacts.push(read.success);
-        } else if (!read.failure.message.startsWith("No artifact named")) {
-          // An artifact removed between the listing and the read is simply not recalled.
-          return yield* read.failure;
-        }
-      }
+      // An artifact removed between the listing and the read is simply not recalled.
+      const { artifacts } = yield* readArtifactsUpTo(artifactStore);
 
       let commitments: ReadonlyArray<RecallCommitment> = [];
       let archived: ReadonlyArray<RecallArchive> = [];

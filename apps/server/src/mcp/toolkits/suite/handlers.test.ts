@@ -45,7 +45,7 @@ import { MaestroSuitesToolkit } from "../maestroSuites/tools.ts";
 import * as SuiteSyncHandlers from "../suiteSync/handlers.ts";
 import { SuiteSyncToolkit } from "../suiteSync/tools.ts";
 import * as SuiteArtifactsHandlers from "../suiteArtifacts/handlers.ts";
-import { SuiteArtifactsToolkit } from "../suiteArtifacts/tools.ts";
+import { SuiteArtifactsToolkit, type SuiteArtifactSearchResult } from "../suiteArtifacts/tools.ts";
 import * as SuiteWikiHandlers from "../suiteWiki/handlers.ts";
 import { WIKI_NOT_SHARED } from "../suiteWiki/store.ts";
 import {
@@ -55,7 +55,7 @@ import {
   type SuiteWikiSearchResult,
 } from "../suiteWiki/tools.ts";
 import * as SuiteMemoryHandlers from "../suiteMemory/handlers.ts";
-import { SuiteMemoryToolkit } from "../suiteMemory/tools.ts";
+import { SuiteMemoryToolkit, type SuiteMemorySearchResult } from "../suiteMemory/tools.ts";
 import * as SuiteCommitmentsHandlers from "../suiteCommitments/handlers.ts";
 import { SuiteCommitmentsToolkit } from "../suiteCommitments/tools.ts";
 import * as SuiteThreadsHandlers from "../suiteThreads/handlers.ts";
@@ -2869,6 +2869,351 @@ it.effect(
           code: "capability_denied",
           message: "This tool is only available to threads in a Suite.",
         });
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a Suite searches its artifacts by name and content, for its coordinator, a member, a mirror and an outside client",
+  () => {
+    const member = ThreadId.make("thread:search-member");
+    const mirrorThread = ThreadId.make("thread:search-mirror");
+    const outside = ThreadId.make("thread:search-outside");
+    const harness = makeHarness({
+      threads: [
+        { id: member, projectId: ProjectId.make("project:one"), title: "Member" },
+        { id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" },
+        { id: outside, projectId: ProjectId.make("project:one"), title: "Outside" },
+      ],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, artifacts, mirror }) {
+        const alpha = yield* suites.create({ title: "Alpha" });
+        const beta = yield* suites.create({ title: "Beta" });
+        yield* suites.addThread({
+          suiteId: alpha.id,
+          threadId: member,
+          title: "Member",
+          source: "adopted",
+        });
+        yield* suites.writeArtifact({
+          suiteId: alpha.id,
+          name: "release-plan.md",
+          content: "# Plan\n\nShip steps.",
+        });
+        yield* suites.writeArtifact({
+          suiteId: alpha.id,
+          name: "plan.md",
+          content: "# Plan\n\n## Release\n\nThe release ships on Friday.\nA second release line.",
+        });
+        yield* suites.writeArtifact({
+          suiteId: alpha.id,
+          name: "notes.md",
+          content: "A release note.",
+        });
+        yield* suites.writeArtifact({
+          suiteId: beta.id,
+          name: "beta-release.md",
+          content: "Beta release secret.",
+        });
+
+        const searched = (yield* invoke(
+          artifacts,
+          alpha.coordinatorThreadId,
+          "suite_artifact_search",
+          {
+            query: "release",
+          },
+        )) as unknown as SuiteArtifactSearchResult;
+        expect(searched.artifacts.map((hit) => hit.name)).toEqual([
+          "release-plan.md",
+          "plan.md",
+          "notes.md",
+        ]);
+        expect(searched.artifacts[0]).toMatchObject({
+          name: "release-plan.md",
+          revision: 1,
+          matches: [],
+        });
+        expect(searched.artifacts[1]?.matches[0]).toMatchObject({ line: 3, heading: "Release" });
+        expect(searched.artifacts[1]?.matches[1]).toMatchObject({ line: 5, heading: "Release" });
+        expect(searched.artifacts[1]?.matches[1]?.excerpt).toContain(
+          "The release ships on Friday.",
+        );
+        expect(searched.artifacts[1]?.matches[2]).toMatchObject({ line: 6, heading: "Release" });
+
+        const memberSearched = (yield* invoke(artifacts, member, "suite_artifact_search", {
+          query: "release",
+        })) as unknown as SuiteArtifactSearchResult;
+        expect(memberSearched.artifacts.map((hit) => hit.name)).toEqual([
+          "release-plan.md",
+          "plan.md",
+          "notes.md",
+        ]);
+
+        const betaSearched = (yield* invoke(
+          artifacts,
+          beta.coordinatorThreadId,
+          "suite_artifact_search",
+          {
+            query: "release",
+          },
+        )) as unknown as SuiteArtifactSearchResult;
+        expect(betaSearched.artifacts.map((hit) => hit.name)).toEqual(["beta-release.md"]);
+
+        expect(
+          yield* invoke(artifacts, alpha.coordinatorThreadId, "suite_artifact_search", {
+            query: "release",
+            suite: beta.slug,
+          }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "A Suite thread can only use its own Suite; omit suite.",
+        });
+        expect(
+          yield* invoke(artifacts, outside, "suite_artifact_search", { query: "release" }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+
+        const externalSearched = (yield* invokeAs(
+          artifacts,
+          externalScope(),
+          "suite_artifact_search",
+          { query: "release", suite: alpha.slug },
+        )) as unknown as SuiteArtifactSearchResult;
+        expect(externalSearched.artifacts.map((hit) => hit.name)).toEqual([
+          "release-plan.md",
+          "plan.md",
+          "notes.md",
+        ]);
+        expect(
+          yield* invokeAs(artifacts, externalScope(), "suite_artifact_search", {
+            query: "release",
+          }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+        });
+
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: linkedEnvironmentId,
+            suiteId: SuiteId.make("suite:remote-artifact-search"),
+            suiteTitle: "Remote work",
+            threadIds: [mirrorThread],
+            artifacts: [{ name: "plan.md", revision: 3 }],
+            contents: [
+              {
+                name: "plan.md",
+                revision: 3,
+                content: "# Plan\n\n## Release\n\nMirror release ships.",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+        const mirrorSearched = (yield* invoke(artifacts, mirrorThread, "suite_artifact_search", {
+          query: "release",
+        })) as unknown as SuiteArtifactSearchResult;
+        expect(mirrorSearched.artifacts.map((hit) => hit.name)).toEqual(["plan.md"]);
+        expect(mirrorSearched.artifacts[0]).toMatchObject({ revision: 3 });
+        expect(mirrorSearched.artifacts[0]?.matches[0]).toMatchObject({
+          line: 3,
+          heading: "Release",
+        });
+        expect(mirrorSearched.artifacts[0]?.matches[1]).toMatchObject({
+          line: 5,
+          heading: "Release",
+        });
+        expect(mirrorSearched.artifacts[0]?.matches[1]?.excerpt).toContain("Mirror release ships.");
+
+        expect(
+          yield* invoke(artifacts, alpha.coordinatorThreadId, "suite_artifact_search", {
+            query: "kubernetes",
+          }),
+        ).toEqual({ artifacts: [] });
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a Suite searches its memory with the user's decisions first, for its coordinator, a member, a mirror and an outside client",
+  () => {
+    const member = ThreadId.make("thread:memory-search-member");
+    const mirrorThread = ThreadId.make("thread:memory-search-mirror");
+    const legacyThread = ThreadId.make("thread:memory-search-legacy");
+    const outside = ThreadId.make("thread:memory-search-outside");
+    const harness = makeHarness({
+      threads: [
+        { id: member, projectId: ProjectId.make("project:one"), title: "Member" },
+        { id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" },
+        { id: legacyThread, projectId: ProjectId.make("project:one"), title: "Legacy remote" },
+        { id: outside, projectId: ProjectId.make("project:one"), title: "Outside" },
+      ],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, memory, mirror }) {
+        const alpha = yield* suites.create({ title: "Alpha" });
+        const beta = yield* suites.create({ title: "Beta" });
+        yield* suites.addThread({
+          suiteId: alpha.id,
+          threadId: member,
+          title: "Member",
+          source: "adopted",
+        });
+        yield* suites.writeMemory({
+          suiteId: alpha.id,
+          key: "no-friday",
+          text: "Never merge on a Friday.",
+          kind: "preference",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+        yield* suites.writeMemory({
+          suiteId: alpha.id,
+          key: "status-friday",
+          text: "Thread A merged on a Friday.",
+          kind: "thread",
+          threadId: alpha.coordinatorThreadId,
+          updatedAt: "2026-01-05T00:00:00.000Z",
+        });
+        yield* suites.writeMemory({
+          suiteId: beta.id,
+          key: "beta-friday",
+          text: "Beta merges on a Friday.",
+          threadId: beta.coordinatorThreadId,
+        });
+
+        const searched = (yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_search", {
+          query: "friday",
+        })) as unknown as SuiteMemorySearchResult;
+        expect(searched.entries.map((entry) => entry.key)).toEqual(["no-friday", "status-friday"]);
+        expect(searched.entries[0]).toMatchObject({ key: "no-friday", origin: "owner" });
+        expect(searched.entries[1]).toMatchObject({
+          key: "status-friday",
+          updatedByThreadId: alpha.coordinatorThreadId,
+        });
+        expect(searched.note).toContain("Archived entries and daily checkpoints");
+        expect(searched.note).toContain("suite_recall");
+
+        const memberSearched = (yield* invoke(memory, member, "suite_memory_search", {
+          query: "friday",
+        })) as unknown as SuiteMemorySearchResult;
+        expect(memberSearched.entries.map((entry) => entry.key)).toEqual([
+          "no-friday",
+          "status-friday",
+        ]);
+
+        const betaSearched = (yield* invoke(
+          memory,
+          beta.coordinatorThreadId,
+          "suite_memory_search",
+          {
+            query: "friday",
+          },
+        )) as unknown as SuiteMemorySearchResult;
+        expect(betaSearched.entries.map((entry) => entry.key)).toEqual(["beta-friday"]);
+
+        expect(
+          yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_search", {
+            query: "friday",
+            suite: beta.slug,
+          }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "A Suite thread can only use its own Suite; omit suite.",
+        });
+        expect(
+          yield* invoke(memory, outside, "suite_memory_search", { query: "friday" }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+
+        const externalSearched = (yield* invokeAs(memory, externalScope(), "suite_memory_search", {
+          query: "friday",
+          suite: alpha.slug,
+        })) as unknown as SuiteMemorySearchResult;
+        expect(externalSearched.entries.map((entry) => entry.key)).toEqual([
+          "no-friday",
+          "status-friday",
+        ]);
+        expect(
+          yield* invokeAs(memory, externalScope(), "suite_memory_search", { query: "friday" }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+        });
+
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: linkedEnvironmentId,
+            suiteId: SuiteId.make("suite:remote-memory-search"),
+            suiteTitle: "Remote work",
+            threadIds: [mirrorThread],
+            artifacts: [],
+            memory: {
+              stamp: "stamp:one",
+              entries: [
+                {
+                  key: "status-friday",
+                  text: "Thread A merged on a Friday.",
+                  kind: "fact",
+                  origin: "coordinator",
+                  updatedAt: "2026-01-05T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+                {
+                  key: "no-friday",
+                  text: "Never merge on a Friday.",
+                  kind: "preference",
+                  origin: "owner",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  updatedByThreadId: null,
+                },
+              ],
+            },
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+        const mirrorSearched = (yield* invoke(memory, mirrorThread, "suite_memory_search", {
+          query: "friday",
+        })) as unknown as SuiteMemorySearchResult;
+        expect(mirrorSearched.entries.map((entry) => entry.key)).toEqual([
+          "no-friday",
+          "status-friday",
+        ]);
+        expect(mirrorSearched.entries[0]).toMatchObject({ key: "no-friday", origin: "owner" });
+
+        yield* mirror.sync(
+          {
+            homeEnvironmentId: linkedEnvironmentId,
+            suiteId: SuiteId.make("suite:remote-memory-legacy-search"),
+            suiteTitle: "Legacy remote work",
+            threadIds: [legacyThread],
+            artifacts: [],
+            waitMs: 0,
+          },
+          linkSessionId,
+        );
+        expect(
+          yield* invoke(memory, legacyThread, "suite_memory_search", { query: "friday" }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: SuiteMirror.MEMORY_NOT_SHARED,
+        });
+
+        const noMatch = (yield* invoke(memory, alpha.coordinatorThreadId, "suite_memory_search", {
+          query: "kubernetes",
+        })) as unknown as SuiteMemorySearchResult;
+        expect(noMatch.entries).toEqual([]);
+        expect(noMatch.note).toContain("suite_recall");
       }),
     );
   },

@@ -96,7 +96,7 @@ export type MaestroMemoryForgetResult = typeof MaestroMemoryForgetResult.Type;
 
 const MaestroMemoryReadTool = Tool.make("maestro_memory_read", {
   description:
-    "Read Maestro's long-term memory: short facts saved in earlier chats (preferences, project nicknames, threads worth tracking). Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. Example: {query:'default model'}.",
+    "Read Maestro's long-term memory: short facts saved in earlier chats (preferences, project nicknames, threads worth tracking). Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. To find something, maestro_recall (or `query`) searches instead of paging with `all: true`. Example: {query:'default model'}.",
   parameters: MaestroMemoryReadInput,
   success: MaestroMemoryReadResult,
   failure: OrchestratorMcpFailure,

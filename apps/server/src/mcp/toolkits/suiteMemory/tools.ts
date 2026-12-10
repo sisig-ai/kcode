@@ -47,6 +47,20 @@ export const SuiteMemoryReadInput = Schema.Struct({
 });
 export type SuiteMemoryReadInput = typeof SuiteMemoryReadInput.Type;
 
+export const SuiteMemorySearchInput = Schema.Struct({
+  suite: SuiteRef,
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description: "Only entries whose key or text contains this text, ignoring case.",
+  }),
+});
+export type SuiteMemorySearchInput = typeof SuiteMemorySearchInput.Type;
+
+export const SuiteMemorySearchResult = Schema.Struct({
+  entries: Schema.Array(SuiteMemoryEntry),
+  note: Schema.optional(Schema.String),
+});
+export type SuiteMemorySearchResult = typeof SuiteMemorySearchResult.Type;
+
 export const SuiteMemoryWriteInput = Schema.Struct({
   suite: SuiteRef,
   key: TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
@@ -94,7 +108,7 @@ export type SuiteMemoryForgetResult = typeof SuiteMemoryForgetResult.Type;
 
 const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   description:
-    "Read this Suite's long-term memory: short facts saved in earlier turns (decisions, conventions, threads worth tracking), shared by every thread in the Suite. Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. Each entry names the thread that last wrote it. When the Suite has a wiki, search it first with suite_wiki_search or suite_recall. Example: {query:'release'}.",
+    "Read this Suite's long-term memory: short facts saved in earlier turns (decisions, conventions, threads worth tracking), shared by every thread in the Suite. Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. Each entry names the thread that last wrote it. When the Suite has a wiki, search it first with suite_wiki_search or suite_recall; to find an entry, use suite_memory_search or suite_recall instead of all: true. Example: {query:'release'}.",
   parameters: SuiteMemoryReadInput,
   success: SuiteMemoryReadResult,
   failure: OrchestratorMcpFailure,
@@ -102,6 +116,22 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   dependencies,
 })
   .annotate(Tool.Title, "Read this Suite's memory")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
+
+const SuiteMemorySearchTool = Tool.make("suite_memory_search", {
+  description:
+    "Search this Suite's memory by text instead of reading all of it. Returns matching entries, best first, with the user's decisions first. Archived entries and daily checkpoints are searched by suite_recall. Example: {query:'release'}.",
+  parameters: SuiteMemorySearchInput,
+  success: SuiteMemorySearchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Search this Suite's memory")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -142,6 +172,7 @@ const SuiteMemoryForgetTool = Tool.make("suite_memory_forget", {
 
 export const SuiteMemoryToolkit = Toolkit.make(
   SuiteMemoryReadTool,
+  SuiteMemorySearchTool,
   SuiteMemoryWriteTool,
   SuiteMemoryForgetTool,
 );

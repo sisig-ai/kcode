@@ -42,6 +42,7 @@ export const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
 // A Suite agent's persona names these, and a member thread is pointed at its artifacts.
 export const SUITE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "suite_memory_read",
+  "suite_memory_search",
   "suite_memory_write",
   "suite_thread_list",
   "suite_thread_adopt",
@@ -54,6 +55,7 @@ export const SUITE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "suite_recall",
   "suite_artifact_list",
   "suite_artifact_read",
+  "suite_artifact_search",
   "suite_artifact_write",
   "suite_artifact_delete",
   "suite_wiki_index",

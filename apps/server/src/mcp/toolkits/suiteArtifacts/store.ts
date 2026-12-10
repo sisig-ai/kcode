@@ -32,6 +32,30 @@ export interface SuiteArtifactStore {
 const summaryOf = ({ content: _content, ...summary }: SuiteArtifact): SuiteArtifactSummary =>
   summary;
 
+/** A search through the store never reads more artifacts than this many. */
+export const ARTIFACT_READ_LIMIT = 100;
+
+/**
+ * Reads full Artifacts through a store, at most `limit` of them. An artifact removed between the
+ * listing and its read is skipped; any other read failure fails the search.
+ */
+export const readArtifactsUpTo = Effect.fn("suite.readArtifactsUpTo")(function* (
+  store: SuiteArtifactStore,
+  limit: number = ARTIFACT_READ_LIMIT,
+) {
+  const summaries = yield* store.list();
+  const artifacts: Array<SuiteArtifact> = [];
+  for (const summary of summaries.slice(0, limit)) {
+    const read = yield* Effect.result(store.read(summary.name));
+    if (read._tag === "Success") {
+      artifacts.push(read.success);
+    } else if (!read.failure.message.startsWith("No artifact named")) {
+      return yield* read.failure;
+    }
+  }
+  return { artifacts, omitted: Math.max(0, summaries.length - limit) };
+});
+
 const NO_SUITE = new OrchestratorMcpFailure({
   code: "capability_denied",
   message: "This tool is only available to threads in a Suite.",

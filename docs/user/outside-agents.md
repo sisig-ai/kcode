@@ -72,7 +72,7 @@ The chat labels each message with the token's label, so you can see which client
 A token lets an outside orchestrator drive Maestro and your Suites without opening their chats. Start with `kcode_fleet_status`, then use the control-plane tools:
 
 - **Maestro** (no id needed): `maestro_status`, `maestro_read`, `maestro_send`, `maestro_wait`, `maestro_memory_read`, `maestro_memory_write`.
-- **Suites** (pass `suite`): `suite_list`, `suite_get`, `suite_create`, `suite_update`, `suite_read`, `suite_send`, `suite_wait`, `suite_thread_list`, `suite_memory_read`, `suite_memory_write`, `suite_artifact_list`, `suite_artifact_read`, `suite_artifact_write`, `suite_wiki_index`, `suite_wiki_read`, `suite_wiki_search`, `suite_commitment_list`, `suite_commitment_open`, `suite_commitment_update`, `suite_commitment_close`.
+- **Suites** (pass `suite`): `suite_list`, `suite_get`, `suite_create`, `suite_update`, `suite_read`, `suite_send`, `suite_wait`, `suite_thread_list`, `suite_memory_read`, `suite_memory_search`, `suite_memory_write`, `suite_artifact_list`, `suite_artifact_read`, `suite_artifact_search`, `suite_artifact_write`, `suite_wiki_index`, `suite_wiki_read`, `suite_wiki_search`, `suite_commitment_list`, `suite_commitment_open`, `suite_commitment_update`, `suite_commitment_close`.
 
 `suite` is the Suite's slug, such as `project-kcode` (see [Suites](./suites.md#the-suites-slug)). A Suite call carries the token's label and authority, so the rules above decide what the Suite may do on its turns.
 
