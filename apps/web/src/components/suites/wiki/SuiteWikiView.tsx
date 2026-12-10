@@ -4,7 +4,7 @@ import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import type { EnvironmentId, SuiteId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -229,7 +229,13 @@ function SuiteWikiContent({
           {linting ? <T>Linting…</T> : <T>Lint wiki</T>}
         </Button>
         <span className="whitespace-nowrap text-muted-foreground text-xs tabular-nums">
-          {gt`${{ used: index.callsToday }} / ${{ cap: index.callCap }} calls today`}
+          {gt`${plural(
+            { count: index.callsToday },
+            {
+              one: part`${{ count: index.callsToday }} call today`,
+              other: part`${{ count: index.callsToday }} calls today`,
+            },
+          )}`}
         </span>
         {index.enabled ? (
           <Button
