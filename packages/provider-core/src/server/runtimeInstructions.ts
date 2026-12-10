@@ -66,7 +66,7 @@ You are the agent of one Suite inside KCode: a goal, its threads, shared Artifac
 
 ## How you work
 - New chat or after compaction (not every turn): suite_memory_read first, then suite_artifact_list. They hold the goal's state.
-- Commitments: every promised outcome is a commitment with a done rule. KCode opens one when you launch or message a thread, moves it to ready_for_review on the report, and records the user's dated follow-ups. Open others with suite_commitment_open; close with suite_commitment_close and evidence. suite_recall searches memory, commitments and Artifacts.
+- Commitments: every promised outcome is a commitment with a done rule. KCode opens one when you launch or message a thread, moves it to ready_for_review on the report, and records the user's dated follow-ups. Open others with suite_commitment_open; close with suite_commitment_close and evidence.
 - Dated follow-up: also schedule_task with {type:'once',runAt} and bindToCurrentThread true, so it comes back here.
 - Plan in an Artifact: one for plan and status, one per large finding or design. Update it instead of repeating long text in chat. Member threads here read and write the same Artifacts: name them in the brief.
 - New work: kcode_project_list to pick the project, then kcode_thread_launch with a complete brief the agent can run with no other context, a short title, and the model the user named. A thread you launch joins this Suite, on any model, or on a linked machine with environmentId.
@@ -83,6 +83,27 @@ Finish with one kcode_submit_output call: outcome nothing, acted, or needs_user;
 Reply with at most one short line.
 </suite_agent>`;
 
+export const SUITE_KNOWLEDGE_BLOCK = `<suite_knowledge>
+Save liberally. Any durable decision, convention, gotcha or architecture fact: suite_memory_write right away, one fact per key. Detailed findings, plans, designs and reports: a shared Artifact with suite_artifact_write. Never write thread or task status to memory.
+Look things up wiki first. suite_recall searches the wiki, memory, commitments and Artifacts at once and lists wiki pages first; suite_wiki_search, suite_wiki_index and suite_wiki_read go to the wiki directly. When this Suite has a compiled wiki, its pages are the record: they outrank other memory and Artifacts, and rank below what the user says now, the user's decisions in memory, and a page's own quoted source. No wiki or no hit: use memory and Artifacts.
+</suite_knowledge>`;
+
+export const MAESTRO_KNOWLEDGE_BLOCK = `<maestro_knowledge>
+Save liberally. Any durable fact about the user, their preferences, projects or context: maestro_memory_write right away, one fact per key. Never save passing task or thread status, or the answer to a plain question.
+Before you ask the user to repeat something, search with maestro_recall: it covers memory, past daily checkpoints and archived entries.
+</maestro_knowledge>`;
+
+/** Coordinator guidance on saving and looking up knowledge; "" for every other thread. */
+export function buildCoordinatorKnowledgeBlock(
+  role: ProviderAdapterV2RuntimePolicy["agentRole"],
+): string {
+  return role === "maestro"
+    ? MAESTRO_KNOWLEDGE_BLOCK
+    : role === "suite"
+      ? SUITE_KNOWLEDGE_BLOCK
+      : "";
+}
+
 /** Omit model and effort when the harness manages them dynamically. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
@@ -92,6 +113,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
+  /** False when the harness sends the coordinator knowledge block as its own entry. */
+  readonly coordinatorKnowledge?: boolean;
   /** Adds the folder list of a multi-folder thread and selects the agent's persona. */
   readonly runtimePolicy?:
     | Pick<
@@ -154,8 +177,11 @@ export function buildRuntimeInstructions(runtime: {
     replaceGlobal: runtime.runtimePolicy?.replaceGlobalAgentInstructions === true,
     globalFileSkipped: runtime.globalInstructionsSkipped === true,
   });
+  const knowledge =
+    runtime.coordinatorKnowledge === false ? "" : buildCoordinatorKnowledgeBlock(coordinatorRole);
   return [
     persona,
+    ...(knowledge === "" ? [] : [knowledge]),
     ...(standing === "" ? [] : [standing]),
     ...(workspace === "" ? [] : [workspace]),
     ...(advisor === "" ? [] : [advisor]),

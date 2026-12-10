@@ -112,7 +112,7 @@ const MaestroMemoryReadTool = Tool.make("maestro_memory_read", {
 
 const MaestroMemoryWriteTool = Tool.make("maestro_memory_write", {
   description:
-    "Save or replace one durable fact in Maestro's memory, keyed by a short slug. One fact per key, under 600 characters. Example: {key:'pref-default-model', kind:'preference', text:'Use Sonnet for small fixes unless told otherwise.'}.",
+    "Save or replace one durable fact in Maestro's memory, keyed by a short slug. One fact per key, under 600 characters. Use it liberally for durable user facts, preferences and context, and never for passing task status. Example: {key:'pref-default-model', kind:'preference', text:'Use Sonnet for small fixes unless told otherwise.'}.",
   parameters: MaestroMemoryWriteInput,
   success: MaestroMemoryWriteResult,
   failure: OrchestratorMcpFailure,

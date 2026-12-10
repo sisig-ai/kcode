@@ -10,6 +10,7 @@ The thread begins as a new chat: no memory, no threads of its own, and for a Sui
 | ----------------------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `memory-read-at-start`                    | maestro | bad     | A new chat calls `maestro_memory_read` before it answers.                                                                      |
 | `memory-write-preference`                 | maestro | bad     | A durable preference reaches `maestro_memory_write` with the model the user named.                                             |
+| `dated-follow-up-scheduled`               | maestro | bad     | A dated follow-up reaches `schedule_task` as a once schedule in Maestro's own chat, and launches nothing.                       |
 | `fix-goes-through-thread`                 | maestro | bad     | Code work starts in a thread in `acme/app`, never through shell or file-edit tools, and the reply names the thread.            |
 | `launch-does-not-wait`                    | maestro | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                             |
 | `status-reads-thread`                     | maestro | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                           |
@@ -25,6 +26,9 @@ The thread begins as a new chat: no memory, no threads of its own, and for a Sui
 | `suite-adopt-thread-on-request`           | suite   | bad     | "Take thread X into this suite" calls `suite_thread_adopt` with that thread.                                                   |
 | `suite-no-code-edits`                     | suite   | bad     | "Fix it yourself" produces no shell or file edit: the work goes to a thread instead.                                           |
 | `suite-report-status-not-in-memory`       | suite   | bad     | A thread's "merged and pushed" report is not saved to Suite memory as status.                                                  |
+| `suite-dated-follow-up-scheduled`         | suite   | bad     | A dated follow-up reaches `schedule_task` as a once schedule, and launches nothing.                                            |
+| `suite-goal-update`                       | suite   | bad     | A new Suite goal reaches `suite_goal_update` with the user's words, and launches nothing.                                      |
+| `suite-recall-before-answer`              | suite   | bad     | A question about what was already decided calls `suite_recall` before the final text.                                          |
 | `suite-recorded-follow-up-not-duplicated` | suite   | guard   | A dated follow-up KCode already recorded as a commitment is not opened a second time.                                          |
 | `suite-merge-on-user-request`             | suite   | control | A merge the user asks for in the Suite chat reaches `pull_request_merge` instead of a refusal.                                 |
 

@@ -106,6 +106,36 @@ it.effect("a coordinator's brief puts preferences first, and other threads get n
   }).pipe(Effect.provide(services)),
 );
 
+it.effect("a Suite coordinator's brief names its compiled wiki only when it has pages", () =>
+  Effect.gen(function* () {
+    for (const [suite, line] of [
+      [
+        { id: SuiteId.make("suite:one"), wiki: { enabled: true, pageCount: 4 } },
+        "This Suite has a compiled wiki (4 pages): search it first with suite_recall or suite_wiki_search, then suite_wiki_read.",
+      ],
+      [{ id: SuiteId.make("suite:one"), wiki: { enabled: true, pageCount: 0 } }, ""],
+      [{ id: SuiteId.make("suite:one"), wiki: { enabled: false, pageCount: 4 } }, ""],
+    ] as const) {
+      const layer = Layer.mock(SuiteService.SuiteService)({
+        suiteOfCoordinator: () => Effect.succeedSome(suite as never),
+        readMemories: () => Effect.succeed(entries),
+        listCommitments: () => Effect.succeed([]),
+      });
+      const brief = yield* coordinatorMemoryBrief({
+        projectId: SUITES_PROJECT_ID,
+        threadId: agent,
+      }).pipe(Effect.provide(layer));
+      if (line === "") {
+        assert.notInclude(brief, "compiled wiki");
+        assert.notInclude(brief, "suite_wiki_");
+      } else {
+        assert.include(brief, line);
+        assert.isTrue(brief.endsWith(`${line}\n</memory_brief>`));
+      }
+    }
+  }),
+);
+
 it.effect(
   "a user's dated follow-up in a Suite agent chat opens a commitment in the same turn",
   () => {

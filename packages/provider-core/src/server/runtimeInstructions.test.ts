@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   buildAgentInstructionsBlock,
+  buildCoordinatorKnowledgeBlock,
   buildMaestroUserInstructions,
   buildRuntimeInstructions,
   buildSuiteBlock,
@@ -110,6 +111,7 @@ describe("buildRuntimeInstructions", () => {
     const maestro = buildRuntimeInstructions({
       harness: "Codex",
       agentRole: "maestro",
+      coordinatorKnowledge: false,
       model: "gpt-5.4",
       modelName: "GPT-5.4",
       reasoningEffort: "high",
@@ -124,6 +126,7 @@ describe("buildRuntimeInstructions", () => {
     const suite = buildRuntimeInstructions({
       harness: "Codex",
       agentRole: "suite",
+      coordinatorKnowledge: false,
       model: "gpt-5.4",
       modelName: "GPT-5.4",
       reasoningEffort: "high",
@@ -134,6 +137,50 @@ describe("buildRuntimeInstructions", () => {
     assert.include(suite, "<suite_agent>");
     assert.notInclude(suite, "<maestro>");
     assert.notInclude(suite, "<pull_request_linking>");
+  });
+
+  it("gives coordinators a knowledge block naming save and lookup tools, and no other thread one", () => {
+    const bytes = (value: string) => new TextEncoder().encode(value).length;
+    const suiteBlock = buildCoordinatorKnowledgeBlock("suite");
+    const maestroBlock = buildCoordinatorKnowledgeBlock("maestro");
+    assert.equal(buildCoordinatorKnowledgeBlock(undefined), "");
+    for (const block of [suiteBlock, maestroBlock]) {
+      assert.isBelow(bytes(block), 1200);
+      assert.isBelow(bytes(block), 4000);
+    }
+    for (const tool of [
+      "suite_memory_write",
+      "suite_artifact_write",
+      "suite_recall",
+      "suite_wiki_search",
+      "suite_wiki_index",
+      "suite_wiki_read",
+    ]) {
+      assert.include(suiteBlock, tool);
+    }
+    assert.include(suiteBlock, "Never write thread or task status to memory");
+    assert.include(maestroBlock, "maestro_memory_write");
+    assert.include(maestroBlock, "maestro_recall");
+
+    const suite = buildRuntimeInstructions({ harness: "Claude Code", agentRole: "suite" });
+    assert.include(suite, `${SUITE_SYSTEM_PROMPT}\n\n${MAESTRO_SETTINGS_OFFER}\n\n${suiteBlock}`);
+    assert.notInclude(suite, "suite_recall searches memory, commitments and Artifacts.");
+    assert.include(
+      buildRuntimeInstructions({ harness: "Claude Code", agentRole: "maestro" }),
+      maestroBlock,
+    );
+    assert.notInclude(buildRuntimeInstructions({ harness: "Claude Code" }), "<suite_knowledge>");
+    assert.notInclude(buildRuntimeInstructions({ harness: "Claude Code" }), "<maestro_knowledge>");
+    for (const agentRole of ["maestro", "suite"] as const) {
+      assert.notInclude(
+        buildRuntimeInstructions({
+          harness: "Claude Code",
+          agentRole,
+          coordinatorKnowledge: false,
+        }),
+        buildCoordinatorKnowledgeBlock(agentRole),
+      );
+    }
   });
 
   it("tells a non-Maestro thread to ask Maestro for a settings change, and Maestro that settings are its own", () => {

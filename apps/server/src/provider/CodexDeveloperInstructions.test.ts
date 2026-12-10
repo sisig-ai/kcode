@@ -1,4 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
+import type { AgentFeedbackMode, AgentRole } from "@kcode/contracts";
 import { MAESTRO_SETTINGS_OFFER } from "@kcode/provider-core/server/runtimeInstructions";
 import { describe, it } from "vite-plus/test";
 
@@ -125,5 +126,53 @@ describe("buildCodexAdditionalContext", () => {
     }
     const joined = entries.map(([, entry]) => entry.value).join("");
     for (const line of lines) NodeAssert.ok(joined.includes(line), `lost line: ${line}`);
+  });
+
+  it("keeps every entry under the cap for every coordinator, feedback, advisor and long-instructions combination", () => {
+    const roles: ReadonlyArray<AgentRole | undefined> = [undefined, "maestro", "suite"];
+    const feedbackModes: ReadonlyArray<AgentFeedbackMode> = ["off", "on-request", "auto"];
+    const advisors = [undefined, { displayName: "Claude Fable 5.2", maxUses: 3 }] as const;
+    const longInstructions = "é".repeat(5_000);
+    for (const agentRole of roles) {
+      for (const agentFeedback of feedbackModes) {
+        for (const advisor of advisors) {
+          for (const maestroInstructions of [undefined, longInstructions]) {
+            const label = `role=${agentRole ?? "none"} feedback=${agentFeedback} advisor=${advisor === undefined ? "none" : "set"} longInstructions=${maestroInstructions === undefined ? "no" : "yes"}`;
+            const context = buildCodexAdditionalContext({
+              model: "gpt-5.4",
+              modelName: "GPT-5.4",
+              reasoningEffort: "high",
+              agentFeedback,
+              ...(agentRole === undefined ? {} : { agentRole }),
+              ...(advisor === undefined ? {} : { advisor }),
+              ...(maestroInstructions === undefined ? {} : { maestroInstructions }),
+            });
+            for (const [key, entry] of Object.entries(context)) {
+              const bytes = Buffer.byteLength(entry.value, "utf8");
+              NodeAssert.ok(
+                bytes < CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+                `${label} ${key}: ${bytes} bytes is not under the ${CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES}-byte cap`,
+              );
+            }
+            if (agentRole === undefined) {
+              NodeAssert.equal(context.kcode_code_runtime_knowledge, undefined, label);
+              NodeAssert.equal(context.kcode_code_runtime_advisor, undefined, label);
+            } else {
+              NodeAssert.ok(context.kcode_code_runtime_knowledge !== undefined, label);
+              NodeAssert.doesNotMatch(
+                context.kcode_code_runtime?.value ?? "",
+                /<suite_knowledge>|<maestro_knowledge>/,
+              );
+              if (advisor === undefined) {
+                NodeAssert.equal(context.kcode_code_runtime_advisor, undefined, label);
+              } else {
+                NodeAssert.ok(context.kcode_code_runtime_advisor !== undefined, label);
+                NodeAssert.doesNotMatch(context.kcode_code_runtime?.value ?? "", /<advisor>/);
+              }
+            }
+          }
+        }
+      }
+    }
   });
 });

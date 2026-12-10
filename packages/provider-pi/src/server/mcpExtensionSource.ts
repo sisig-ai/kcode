@@ -1,8 +1,10 @@
 // No KCode imports inside the string; resolve Pi and typebox from the user's Pi install.
 import { KCODE_ORCHESTRATION_INSTRUCTIONS } from "@kcode/provider-core/server/orchestrationInstructions";
 import {
+  MAESTRO_KNOWLEDGE_BLOCK,
   MAESTRO_SYSTEM_PROMPT,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
+  SUITE_KNOWLEDGE_BLOCK,
   SUITE_SYSTEM_PROMPT,
 } from "@kcode/provider-core/server/runtimeInstructions";
 
@@ -40,6 +42,8 @@ const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(KCODE_ORCHESTRATION_INSTRUCT
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const MAESTRO_PERSONA = ${JSON.stringify(MAESTRO_SYSTEM_PROMPT)};
 const SUITE_PERSONA = ${JSON.stringify(SUITE_SYSTEM_PROMPT)};
+const MAESTRO_KNOWLEDGE = ${JSON.stringify(MAESTRO_KNOWLEDGE_BLOCK)};
+const SUITE_KNOWLEDGE = ${JSON.stringify(SUITE_KNOWLEDGE_BLOCK)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_KCODE_SERVICE_TIER_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
@@ -690,13 +694,20 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
     reconcileDiscovery(ctx);
     const standingInstructions = env(MAESTRO_INSTRUCTIONS_ENV);
     const agentInstructions = env(AGENT_INSTRUCTIONS_ENV);
+    const knowledge = isMaestro()
+      ? MAESTRO_KNOWLEDGE
+      : agentRole() === "suite"
+        ? SUITE_KNOWLEDGE
+        : "";
+    const persona = isMaestro()
+      ? MAESTRO_PERSONA
+      : agentRole() === "suite"
+        ? SUITE_PERSONA
+        : PULL_REQUEST_LINKING_INSTRUCTIONS;
     const instructions =
-      ORCHESTRATION_INSTRUCTIONS + "\\n\\n" +
-      (isMaestro()
-        ? MAESTRO_PERSONA + (standingInstructions ? "\\n\\n" + standingInstructions : "")
-        : agentRole() === "suite"
-          ? SUITE_PERSONA + (standingInstructions ? "\\n\\n" + standingInstructions : "")
-          : PULL_REQUEST_LINKING_INSTRUCTIONS) +
+      ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + persona +
+      (knowledge ? "\\n\\n" + knowledge : "") +
+      (isCoordinator() && standingInstructions ? "\\n\\n" + standingInstructions : "") +
       (agentInstructions ? "\\n\\n" + agentInstructions : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {

@@ -7,6 +7,7 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { KCODE_ORCHESTRATION_INSTRUCTIONS } from "@kcode/provider-core/server/orchestrationInstructions";
 import {
+  buildCoordinatorKnowledgeBlock,
   MAESTRO_SYSTEM_PROMPT,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SUITE_SYSTEM_PROMPT,
@@ -114,7 +115,7 @@ describe("Pi orchestration prompt section", () => {
     const appended = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
     assert.equal(
       appended!.systemPrompt,
-      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${MAESTRO_SYSTEM_PROMPT}`,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${MAESTRO_SYSTEM_PROMPT}\n\n${buildCoordinatorKnowledgeBlock("maestro")}`,
     );
     assert.notInclude(appended!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
 
@@ -138,7 +139,7 @@ describe("Pi orchestration prompt section", () => {
     );
     assert.equal(
       appendedWithInstructions!.systemPrompt,
-      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${MAESTRO_SYSTEM_PROMPT}\n\n${instructions}`,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${MAESTRO_SYSTEM_PROMPT}\n\n${buildCoordinatorKnowledgeBlock("maestro")}\n\n${instructions}`,
     );
 
     const regular = await loadMcpBridge({ maestroInstructions: instructions });
@@ -155,7 +156,7 @@ describe("Pi orchestration prompt section", () => {
     const appended = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
     assert.equal(
       appended!.systemPrompt,
-      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${SUITE_SYSTEM_PROMPT}`,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${SUITE_SYSTEM_PROMPT}\n\n${buildCoordinatorKnowledgeBlock("suite")}`,
     );
     assert.notInclude(appended!.systemPrompt, PULL_REQUEST_LINKING_INSTRUCTIONS);
     assert.notInclude(appended!.systemPrompt, MAESTRO_SYSTEM_PROMPT);
@@ -171,7 +172,7 @@ describe("Pi orchestration prompt section", () => {
     );
     assert.equal(
       appendedWithInstructions!.systemPrompt,
-      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${SUITE_SYSTEM_PROMPT}\n\n${instructions}`,
+      `base\n\n${KCODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n\n${SUITE_SYSTEM_PROMPT}\n\n${buildCoordinatorKnowledgeBlock("suite")}\n\n${instructions}`,
     );
   });
 

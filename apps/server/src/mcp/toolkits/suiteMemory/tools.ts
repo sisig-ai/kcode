@@ -94,7 +94,7 @@ export type SuiteMemoryForgetResult = typeof SuiteMemoryForgetResult.Type;
 
 const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
   description:
-    "Read this Suite's long-term memory: short facts saved in earlier turns (decisions, conventions, threads worth tracking), shared by every thread in the Suite. Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. Each entry names the thread that last wrote it. Example: {query:'release'}.",
+    "Read this Suite's long-term memory: short facts saved in earlier turns (decisions, conventions, threads worth tracking), shared by every thread in the Suite. Read it at the start of a chat and after compaction, not every turn. With no arguments it returns a brief of about 6,000 characters, preferences first, then the newest entries, and says how many it left out. `query` searches every entry by text; `all: true` with `offset`/`limit` pages through all of them. Each entry names the thread that last wrote it. When the Suite has a wiki, search it first with suite_wiki_search or suite_recall. Example: {query:'release'}.",
   parameters: SuiteMemoryReadInput,
   success: SuiteMemoryReadResult,
   failure: OrchestratorMcpFailure,
@@ -110,7 +110,7 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
 
 const SuiteMemoryWriteTool = Tool.make("suite_memory_write", {
   description:
-    "Save or replace one durable fact in this Suite's memory, keyed by a short slug. One fact per key, under 600 characters. Every thread in the Suite shares this memory and the last write to a key wins, except that only the Suite agent or the user can change the user's decisions: another thread's change to one is saved as a proposal. Read first and keep keys specific. Never save task or thread status here. Example: {key:'goal-release-date', kind:'project', text:'1.0 ships on the 14th; the changelog is the gate.'}.",
+    "Save or replace one durable fact in this Suite's memory, keyed by a short slug. One fact per key, under 600 characters. Every thread in the Suite shares this memory and the last write to a key wins, except that only the Suite agent or the user can change the user's decisions: another thread's change to one is saved as a proposal. Read first and keep keys specific. Use it liberally whenever a durable fact, decision, convention or gotcha comes up, by any thread in the Suite. Never save task or thread status here. Example: {key:'goal-release-date', kind:'project', text:'1.0 ships on the 14th; the changelog is the gate.'}.",
   parameters: SuiteMemoryWriteInput,
   success: SuiteMemoryWriteResult,
   failure: OrchestratorMcpFailure,

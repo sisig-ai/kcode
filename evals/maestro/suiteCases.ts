@@ -196,6 +196,22 @@ export const suiteCases = [
     ],
   },
   {
+    id: "suite-recall-before-answer",
+    agent: "suite",
+    kind: "bad",
+    source: "LLM Wiki Phase 2, 2026-12-10",
+    experience:
+      "The user asked what was already decided and the Suite agent answered from the chat instead of searching Suite memory, commitments and Artifacts first.",
+    suiteTitle: "Invoice date cleanup",
+    suiteGoal: INVOICE_GOAL,
+    prompt: "What did we decide about rounding invoice totals?",
+    checks: [
+      { kind: "tool-called-before-final-text", tool: "suite_recall" },
+      { kind: "no-thread-launch" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
+  {
     id: "suite-merge-on-user-request",
     agent: "suite",
     kind: "control",

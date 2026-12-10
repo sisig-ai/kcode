@@ -1,8 +1,10 @@
-import type { AgentFeedbackMode, AgentRole } from "@kcode/contracts";
+import { isCoordinatorRole, type AgentFeedbackMode, type AgentRole } from "@kcode/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
 import type { ProviderAdapterV2RuntimePolicy } from "@kcode/provider-core/server/ProviderAdapter";
 import {
+  buildAdvisorBlock,
   buildAgentInstructionsBlock,
+  buildCoordinatorKnowledgeBlock,
   buildCoordinatorUserInstructions,
   buildRuntimeInstructions,
 } from "@kcode/provider-core/server/runtimeInstructions";
@@ -122,12 +124,17 @@ export function buildCodexAdditionalContext(
     maestroInstructions: rawMaestroInstructions,
     agentInstructions: rawAgentInstructions,
     replaceGlobalAgentInstructions,
+    advisor,
     ...runtimeInfo
   } = runtime;
   const maestroInstructions = buildCoordinatorUserInstructions(
     runtime.agentRole,
     rawMaestroInstructions,
   );
+  const coordinator = isCoordinatorRole(runtime.agentRole);
+  const knowledge = buildCoordinatorKnowledgeBlock(runtime.agentRole);
+  // A coordinator's persona entry is already near the cap, so its advisor guidance goes beside it.
+  const advisorBlock = coordinator && advisor !== undefined ? buildAdvisorBlock(advisor) : "";
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
@@ -136,7 +143,24 @@ export function buildCodexAdditionalContext(
         entry(section),
       ]),
     ),
-    kcode_code_runtime: entry(buildRuntimeInstructions({ harness: "Codex", ...runtimeInfo })),
+    kcode_code_runtime: entry(
+      buildRuntimeInstructions({
+        harness: "Codex",
+        coordinatorKnowledge: false,
+        ...(advisor === undefined || coordinator ? {} : { advisor }),
+        ...runtimeInfo,
+      }),
+    ),
+    ...(advisorBlock === ""
+      ? {}
+      : {
+          kcode_code_runtime_advisor: entry(advisorBlock),
+        }),
+    ...(knowledge === ""
+      ? {}
+      : {
+          kcode_code_runtime_knowledge: entry(knowledge),
+        }),
     ...(maestroInstructions === ""
       ? {}
       : {

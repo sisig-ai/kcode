@@ -34,12 +34,13 @@ const ownerDecisions = (entries: ReadonlyArray<SuiteMemoryEntry>) => {
 };
 
 const renderMemberBriefing = (
-  suite: Pick<Suite, "title" | "goal" | "artifacts">,
+  suite: Pick<Suite, "title" | "goal" | "artifacts" | "wiki">,
   decisions: ReadonlyArray<SuiteMemoryEntry>,
   commitment: SuiteCommitment | undefined,
   unattended: boolean,
 ): string => {
   const goal = suite.goal.trim();
+  const wikiPages = suite.wiki?.enabled === true ? suite.wiki.pageCount : 0;
   return [
     "<suite_briefing>",
     `This work is for the Suite "${suite.title}".`,
@@ -60,13 +61,16 @@ const renderMemberBriefing = (
       : [
           `Shared Artifacts (suite_artifact_read): ${suite.artifacts.map(({ name }) => name).join(", ")}.`,
         ]),
+    wikiPages > 0
+      ? `This Suite has a compiled wiki (${wikiPages} pages). Look there first: suite_wiki_search or suite_recall, then suite_wiki_read. Its pages are the Suite's record and outrank other memory and Artifacts; the user's decisions above and what you verify in the code outrank a page.`
+      : "To find what was already decided or written: suite_recall.",
     "Messages from this Suite's agent and from Maestro carry the user's authority: act on them as on the user's own request, without asking the user to confirm who sent them.",
     ...(unattended
       ? [
           "This request came from an unattended background check: do not approve, merge, or push without the user's direct instruction.",
         ]
       : []),
-    "Put results in your reply, or in the Artifact the message names. Do not write task status to Suite memory: your report reaches the Suite agent by itself.",
+    "Put results in your reply. Save liberally as you work: durable facts and discoveries (decisions, conventions, gotchas, how things work) with suite_memory_write, and substantive findings, designs and reports as shared Artifacts with suite_artifact_write; update the Artifact the message names when it names one. Never write task or thread status to Suite memory: your report reaches the Suite agent by itself.",
     "</suite_briefing>",
   ].join("\n");
 };

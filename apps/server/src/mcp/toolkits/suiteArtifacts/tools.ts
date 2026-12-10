@@ -74,7 +74,7 @@ export type SuiteArtifactDeleteResult = typeof SuiteArtifactDeleteResult.Type;
 
 const SuiteArtifactListTool = Tool.make("suite_artifact_list", {
   description:
-    "List the artifacts in this Suite's Artifacts: markdown documents every thread in the Suite shares and the user can read. Each has a name, revision and updatedAt.",
+    "List the artifacts in this Suite's Artifacts: markdown documents every thread in the Suite shares and the user can read. Each has a name, revision and updatedAt. When the Suite has a wiki, search it first with suite_wiki_search or suite_recall.",
   parameters: SuiteArtifactListInput,
   success: SuiteArtifactListResult,
   failure: OrchestratorMcpFailure,
@@ -106,7 +106,7 @@ const SuiteArtifactReadTool = Tool.make("suite_artifact_read", {
 
 const SuiteArtifactWriteTool = Tool.make("suite_artifact_write", {
   description:
-    "Save one of this Suite's Artifacts. Artifacts are the Suite's shared record: markdown documents every thread in the Suite and the user can read, so keep them worth reading. Write the whole document each time; it replaces what was stored. Pass the revision you read as expectedRevision so a concurrent edit is refused instead of overwritten.",
+    "Save one of this Suite's Artifacts. Artifacts are the Suite's shared record: markdown documents every thread in the Suite and the user can read, so keep them worth reading. Any thread should save substantive findings, plans, designs and reports here whenever they are worth keeping. Write the whole document each time; it replaces what was stored. Pass the revision you read as expectedRevision so a concurrent edit is refused instead of overwritten.",
   parameters: SuiteArtifactWriteInput,
   success: SuiteArtifactWriteResult,
   failure: OrchestratorMcpFailure,

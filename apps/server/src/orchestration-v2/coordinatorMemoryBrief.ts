@@ -63,15 +63,18 @@ export const coordinatorMemoryBrief = Effect.fn("coordinatorMemoryBrief")(functi
     const commitments = commitmentBriefLines(
       yield* suites.value.listCommitments({ suiteId: suite.value.id }),
     );
-    if (entries.length === 0 && commitments.length === 0) return "";
+    const wiki = suite.value.wiki;
+    const wikiLine =
+      wiki?.enabled === true && wiki.pageCount > 0
+        ? `This Suite has a compiled wiki (${wiki.pageCount} pages): search it first with suite_recall or suite_wiki_search, then suite_wiki_read.`
+        : "";
+    if (entries.length === 0 && commitments.length === 0 && wikiLine === "") return "";
     const commitmentChars = commitments.reduce((sum, line) => sum + line.length, 0);
-    return wrap(
-      "this Suite's",
-      renderMemoryBriefText(
-        buildMemoryBrief(entries, MEMORY_BRIEF_BUDGET_CHARS - commitmentChars),
-        commitments,
-      ),
+    const body = renderMemoryBriefText(
+      buildMemoryBrief(entries, MEMORY_BRIEF_BUDGET_CHARS - commitmentChars - wikiLine.length),
+      commitments,
     );
+    return wrap("this Suite's", [body, wikiLine].filter((part) => part !== "").join("\n"));
   }
   return "";
 });
