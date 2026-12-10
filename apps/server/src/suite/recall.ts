@@ -59,6 +59,7 @@ export interface RecallWiki {
   readonly title: string;
   readonly excerpt: string;
   readonly updatedAt: string;
+  readonly generated?: boolean | undefined;
 }
 
 export interface RecallInput {
@@ -201,8 +202,11 @@ const candidatesOf = (
       score: matched,
     });
   }
-  // Wiki hits arrive matched and ordered, so their place in the list is their score.
-  const wikiPages = (input.wiki ?? []).slice(0, WIKI_HIT_LIMIT);
+  // Wiki hits arrive matched and ordered, so their place in the list is their score. A generated
+  // page repeats owner memory, which already ranks above wiki hits, so it is left out here.
+  const wikiPages = (input.wiki ?? [])
+    .filter((page) => page.generated !== true)
+    .slice(0, WIKI_HIT_LIMIT);
   wikiPages.forEach((page, index) => {
     candidates.push({
       hit: {

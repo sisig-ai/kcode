@@ -43,7 +43,7 @@ const NO_SUITE = new OrchestratorMcpFailure({
   message: "This tool is only available to threads in a Suite.",
 });
 
-const NOT_SHARED = new OrchestratorMcpFailure({
+export const WIKI_NOT_SHARED_FAILURE = new OrchestratorMcpFailure({
   code: "invalid_request",
   message: WIKI_NOT_SHARED,
 });
@@ -256,7 +256,7 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
       yield* assertOwnSuiteRef(ref, mirror.suiteId);
       const copyOf = Effect.fn("SuiteWikiStore.mirroredCopy")(function* () {
         const copy = yield* mirrors.readWiki(mirror);
-        if (Option.isNone(copy)) return yield* NOT_SHARED;
+        if (Option.isNone(copy)) return yield* WIKI_NOT_SHARED_FAILURE;
         return copy.value;
       });
       return {

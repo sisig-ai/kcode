@@ -22,7 +22,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { suiteAgentOrExternal, suiteFailure } from "../suite/access.ts";
 import { artifactStoreOfCaller, readArtifactsUpTo } from "../suiteArtifacts/store.ts";
 import { memoryStoreOfCaller } from "../suiteMemory/store.ts";
-import { WIKI_NOT_SHARED, wikiStoreOfCaller } from "../suiteWiki/store.ts";
+import { WIKI_NOT_SHARED_FAILURE, wikiStoreOfCaller } from "../suiteWiki/store.ts";
 import {
   SuiteCommitmentsToolkit,
   type SuiteCommitmentCloseInput,
@@ -205,12 +205,14 @@ export const layer = McpToolAccess.toLayer(SuiteCommitmentsToolkit, {
             title: hit.title,
             excerpt: hit.excerpt,
             updatedAt: hit.updatedAt,
+            generated: hit.generated,
           }));
         }
-      } else if (wikiSearch.failure.message === WIKI_NOT_SHARED) {
+      } else if (wikiSearch.failure === WIKI_NOT_SHARED_FAILURE) {
         notes.push(WIKI_NOT_ARRIVED_NOTE);
+      } else {
+        return yield* wikiSearch.failure;
       }
-      // Any other wiki failure contributes no wiki hits rather than failing the recall.
 
       // An artifact removed between the listing and the read is simply not recalled.
       const { artifacts } = yield* readArtifactsUpTo(artifactStore);

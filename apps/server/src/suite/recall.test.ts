@@ -278,3 +278,28 @@ it("leaves room for a non-wiki hit when wiki hits would use the whole budget", (
     1000,
   );
 });
+
+it("leaves generated wiki pages out of recall hits", () => {
+  const result = recall({
+    query: "friday",
+    memories: [
+      memory("no-friday", "Never merge on a Friday.", "2026-01-01T00:00:00Z", "fact", "owner"),
+    ],
+    commitments: [],
+    artifacts: [],
+    wiki: [
+      {
+        ...wiki(
+          "standing-orders",
+          "Never merge on a Friday.",
+          "2026-01-02T00:00:00Z",
+          "Standing orders",
+        ),
+        generated: true,
+      },
+      wiki("merge-policy", "Never merge on Fridays.", "2026-01-03T00:00:00Z"),
+    ],
+  });
+
+  expect(result.results.map((hit) => hit.ref)).toEqual(["no-friday", "merge-policy"]);
+});

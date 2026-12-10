@@ -34,6 +34,7 @@ export interface AgentSearchHit {
   readonly category: string;
   readonly excerpt: string;
   readonly updatedAt: string;
+  readonly generated: boolean;
   readonly citations: ReadonlyArray<AgentSearchCitation>;
 }
 
@@ -193,6 +194,7 @@ export const searchWikiPages = (
       category: page.category,
       excerpt: excerptOf(page, words),
       updatedAt: page.updatedAt,
+      generated: page.generated,
       citations: page.citations
         .filter((citation) => includesWord(`${citation.text} ${citation.quote}`, words))
         .map(toSearchCitation),

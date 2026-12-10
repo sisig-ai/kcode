@@ -2437,6 +2437,11 @@ it.effect("a mirror member reads the wiki copy its home machine sent, once it ar
         expect.objectContaining({ marker: "s1", quote: "Ships on the fourteenth of June." }),
       );
 
+      const byFriday = (yield* invoke(wiki, mirrorThread, "suite_wiki_search", {
+        query: "friday",
+      })) as unknown as SuiteWikiSearchResult;
+      expect(byFriday.results.map((hit) => hit.slug)).toContain("standing-orders");
+
       expect(
         yield* invoke(wiki, mirrorThread, "suite_wiki_read", { slug: "no-such-page" }),
       ).toMatchObject({ code: "invalid_request", message: "No wiki page with that name." });
@@ -2611,6 +2616,7 @@ it.effect(
         });
         expect(recalled.results[1]).toMatchObject({ source: "wiki", ref: "merge-policy" });
         const refs = recalled.results.map((hit) => hit.ref);
+        expect(refs).not.toContain("standing-orders");
         expect(refs.indexOf("status-friday")).toBeGreaterThan(1);
         expect(refs.indexOf("plan.md")).toBeGreaterThan(1);
         expect(recalled.note).toContain("compiled record");
@@ -2702,6 +2708,7 @@ it.effect(
         });
         expect(recalled.results[1]).toMatchObject({ source: "wiki", ref: "merge-policy" });
         const refs = recalled.results.map((hit) => hit.ref);
+        expect(refs).not.toContain("standing-orders");
         expect(refs.indexOf("status-friday")).toBeGreaterThan(1);
         expect(refs.indexOf("plan.md")).toBeGreaterThan(1);
         expect(recalled.results.every((hit) => hit.source !== "commitment")).toBe(true);
@@ -2737,6 +2744,27 @@ it.effect(
     );
   },
 );
+
+it.effect("recall fails when the wiki search fails for a reason other than no copy yet", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, commitments }) {
+      const sql = yield* SqlClient.SqlClient;
+      const alpha = yield* seedFridayRecall(suites);
+      yield* seedAlphaWiki(sql, alpha.id);
+      yield* sql`ALTER TABLE wiki_claims RENAME COLUMN marker TO marker_old`;
+
+      expect(
+        yield* invoke(commitments, alpha.coordinatorThreadId, "suite_recall", {
+          query: "friday",
+        }),
+      ).toMatchObject({
+        code: "orchestration_error",
+        message: "Could not read the wiki pages.",
+      });
+    }),
+  );
+});
 
 it.effect(
   "a mirror member with no memory copy yet still recalls wiki and Artifacts, with the memory note",

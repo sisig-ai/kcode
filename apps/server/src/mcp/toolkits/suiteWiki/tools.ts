@@ -93,6 +93,7 @@ export const SuiteWikiSearchHit = Schema.Struct({
   category: Schema.String,
   excerpt: Schema.String,
   updatedAt: Schema.String,
+  generated: Schema.optional(Schema.Boolean),
   citations: Schema.Array(SuiteWikiSearchCitation),
 });
 export type SuiteWikiSearchHit = typeof SuiteWikiSearchHit.Type;
