@@ -19,6 +19,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID } from "../../../test/fakeEnvironment";
 import { render, type Screen } from "../../../test/render";
+import { makeThreadFixture } from "../../test-fixtures";
 import { type ChatComposerProps, ChatComposer } from "./ChatComposer";
 
 const mocks = vi.hoisted(() => ({
@@ -71,6 +72,7 @@ function composerProps(
   presentation: "page" | "panel",
   options: {
     readonly activeProjectId?: ProjectId;
+    readonly activeThread?: ChatComposerProps["activeThread"];
     readonly routeThreadRef?: typeof threadRef;
     readonly providerStatuses?: ChatComposerProps["providerStatuses"];
   } = {},
@@ -91,7 +93,7 @@ function composerProps(
     supportsMultipleModels: false,
     onMultipleModelSelectionsChange: noop,
     activeThreadId: null,
-    activeThread: undefined,
+    activeThread: options.activeThread,
     activeThreadRuns: [],
     readPromptHistory: () => ({ entries: [], earlier: null }),
     forceExpandedOnMobile: false,
@@ -179,6 +181,7 @@ function composerProps(
 function Composer({
   presentation,
   activeProjectId,
+  activeThread,
   routeThreadRef,
   providerStatuses,
   panelModelPicker,
@@ -186,6 +189,7 @@ function Composer({
 }: {
   presentation: "page" | "panel";
   activeProjectId?: ProjectId;
+  activeThread?: ChatComposerProps["activeThread"];
   routeThreadRef?: typeof threadRef;
   providerStatuses?: ChatComposerProps["providerStatuses"];
   panelModelPicker?: boolean;
@@ -196,6 +200,7 @@ function Composer({
       <ChatComposer
         {...composerProps(presentation, {
           ...(activeProjectId === undefined ? {} : { activeProjectId }),
+          ...(activeThread === undefined ? {} : { activeThread }),
           ...(routeThreadRef === undefined ? {} : { routeThreadRef }),
           ...(providerStatuses === undefined ? {} : { providerStatuses }),
         })}
@@ -362,4 +367,116 @@ it("names Maestro in a Maestro panel and the Suite agent in a Suite panel", asyn
   await expect
     .element(suite.getByRole("button", { name: "Permissions: Full access" }))
     .not.toBeInTheDocument();
+});
+
+it.each([
+  { presentation: "page" as const, panelModelPicker: undefined },
+  { presentation: "panel" as const, panelModelPicker: true },
+])(
+  "puts the text input above the controls row at full width ($presentation)",
+  async ({ presentation, panelModelPicker }) => {
+    // Only the geometry tests measure layout, so only they load the real stylesheet.
+    await import("~/index.css");
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    await using screen = await render(
+      <Composer
+        presentation={presentation}
+        {...(panelModelPicker === undefined ? {} : { panelModelPicker })}
+      />,
+    );
+
+    const editor = screen.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    const trigger = screen.getByRole("button", { name: /GPT-5\.4/ });
+    await expect.element(trigger).toBeVisible();
+    const send = screen.getByRole("button", { name: "Submit message" });
+    const footer = screen.container.querySelector<HTMLElement>(
+      '[data-chat-composer-footer="true"]',
+    )!;
+    const body = screen.container.querySelector<HTMLElement>('[data-chat-composer-body="true"]')!;
+
+    const editorRect = editor.element().getBoundingClientRect();
+    const footerRect = footer.getBoundingClientRect();
+    const bodyRect = body.getBoundingClientRect();
+    const triggerRect = trigger.element().getBoundingClientRect();
+    const sendRect = send.element().getBoundingClientRect();
+
+    expect(editorRect.bottom).toBeLessThanOrEqual(footerRect.top);
+    expect(editorRect.width).toBeGreaterThanOrEqual(bodyRect.width * 0.85);
+    expect(triggerRect.top).toBeGreaterThanOrEqual(editorRect.bottom);
+    expect(triggerRect.left).toBeLessThan(sendRect.left);
+  },
+);
+
+it("keeps the panel controls from overlapping in a narrow composer", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  // Only the geometry tests measure layout, so only they load the real stylesheet.
+  await import("~/index.css");
+  const modelSelection = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+  };
+  const baseThread = makeThreadFixture({
+    environmentId: ENVIRONMENT_ID,
+    id: ThreadId.make("thread-presentation-advisor"),
+    title: "Advisor thread",
+    modelSelection,
+  });
+  const advisorThread = {
+    ...baseThread,
+    source: { ...baseThread.source, advisor: { mode: "custom" as const, modelSelection } },
+  };
+  await using screen = await render(
+    <div style={{ width: 340 }}>
+      <Composer presentation="panel" panelModelPicker activeThread={advisorThread} />
+    </div>,
+  );
+
+  const trigger = screen.getByRole("button", { name: /GPT-5\.4/ });
+  await expect.element(trigger).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /Advisor:/ })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Permissions: Full access" }))
+    .not.toBeInTheDocument();
+
+  const footerControls = screen.container.querySelector<HTMLElement>(
+    '[data-chat-composer-footer-controls="true"]',
+  )!;
+  const send = screen.getByRole("button", { name: "Submit message" });
+
+  await vi.waitFor(() => {
+    const rects = [...footerControls.querySelectorAll<HTMLElement>("button")]
+      .filter(
+        (control) =>
+          control.checkVisibility({ checkVisibilityCSS: true }) &&
+          control.getBoundingClientRect().width > 0,
+      )
+      .map((control) => control.getBoundingClientRect())
+      .sort((a, b) => a.left - b.left);
+    expect(rects.length).toBeGreaterThanOrEqual(2);
+    expect(rects[0]!.width).toBeGreaterThan(0);
+    for (let index = 1; index < rects.length; index += 1) {
+      expect(rects[index - 1]!.right).toBeLessThanOrEqual(rects[index]!.left);
+    }
+    const last = rects[rects.length - 1]!;
+    expect(last.right).toBeLessThanOrEqual(footerControls.getBoundingClientRect().right);
+    expect(last.right).toBeLessThanOrEqual(send.element().getBoundingClientRect().left);
+    expect(trigger.element().getBoundingClientRect().width).toBeGreaterThan(0);
+  });
 });

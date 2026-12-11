@@ -148,7 +148,8 @@ export function ComposerControlsBar(props: {
     overflowShowsPermissions,
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
-    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    // A panel has no mode block, so ownership must not route one to its overflow either.
+    matchesDefault: modelPickerOnly || accessMatchesDefault || props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
@@ -220,8 +221,7 @@ export function ComposerControlsBar(props: {
       workspaceCwd={props.workspaceCwd}
       compact={false}
       isComposerOwned
-      // The trigger grows away from this edge when its model or effort label changes.
-      popupAlign={composerControlsCollapsed ? "start" : "end"}
+      popupAlign="start"
       disabled={providerCatalogPending || isSendBusy}
       multipleModelsEnabled={multipleModelsEnabled}
       multipleModelSelections={multipleModelSelections}
@@ -300,16 +300,6 @@ export function ComposerControlsBar(props: {
         <CircleAlertIcon className="size-4" />
         {providerSetupInstanceId ? gt`Open provider settings` : gt`No provider available`}
       </ComposerControl>
-    );
-  }
-  if (modelPickerOnly) {
-    return advisorPicker ? (
-      <>
-        {composerModelPicker}
-        {advisorPicker}
-      </>
-    ) : (
-      composerModelPicker
     );
   }
   return (
