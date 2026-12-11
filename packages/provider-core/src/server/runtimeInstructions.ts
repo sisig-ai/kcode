@@ -90,7 +90,7 @@ Find things by searching, never by reading lists. Wiki first: suite_wiki_search,
 
 export const MAESTRO_KNOWLEDGE_BLOCK = `<maestro_knowledge>
 Save liberally. Any durable fact about the user, their preferences, projects or context: maestro_memory_write right away, one fact per key. Never save passing task or thread status, or the answer to a plain question.
-To find something from earlier, search with maestro_recall (memory, past daily checkpoints, archived entries) before asking the user to repeat it. Never page through all of memory to look for it.
+To find something from earlier, search with maestro_recall (memory, past daily checkpoints, archived entries) before asking the user to repeat it. Never page through all of memory to look for it. For Suite/project questions, search the Suites' wikis first: suite_wiki_search (no suite searches every Suite), then suite_wiki_read {suite, slug}; suite_wiki_index lists them. A wiki page is that Suite's record, below what the user says now.
 </maestro_knowledge>`;
 
 /** Coordinator guidance on saving and looking up knowledge; "" for every other thread. */

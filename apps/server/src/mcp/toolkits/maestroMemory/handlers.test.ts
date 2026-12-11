@@ -19,6 +19,9 @@ import type * as Schema from "effect/Schema";
 import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as MaestroMemory from "../../../maestro/MaestroMemory.ts";
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
+import * as SuiteService from "../../../suite/SuiteService.ts";
+import * as SuiteWiki from "../../../wiki/SuiteWiki.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../../../persistence/Migrations.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -82,6 +85,9 @@ const makeHarness = (
     Layer.mock(ThreadManagement.ThreadManagementService)({
       getThreadShell: () => Effect.succeed(threadShell(projectId)),
     }),
+    Layer.mock(SuiteService.SuiteService)({}),
+    Layer.mock(SuiteMirror.SuiteMirror)({}),
+    Layer.mock(SuiteWiki.SuiteWiki)({}),
   ).pipe(Layer.provideMerge(NodeServices.layer));
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));

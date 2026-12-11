@@ -33,7 +33,13 @@ import {
   type MaestroMemoryBatchOp,
   type MaestroMemoryStoreError,
 } from "../maestro/MaestroMemory.ts";
-import { checkpointForRecall, wordsOf, type RecallCheckpoint } from "../suite/recall.ts";
+import {
+  checkpointForRecall,
+  wikiRecallCandidates,
+  wordsOf,
+  type RecallCheckpoint,
+  type RecallWiki,
+} from "../suite/recall.ts";
 import { memoryStamp, type ConsolidationEntry, type VerifiedOp } from "./plan.ts";
 
 const MAESTRO_SCOPE = "maestro";
@@ -79,9 +85,10 @@ export interface MaestroConsolidationShape {
   readonly dismissProposal: (input: {
     readonly proposalId: string;
   }) => Effect.Effect<MemoryProposal, MaestroConsolidationError>;
-  /** Maestro's memory, its daily checkpoints and its archive, as plain matching snippets. */
+  /** Maestro's memory, Suites' wiki pages, its daily checkpoints and its archive, as plain matching snippets. */
   readonly recall: (input: {
     readonly query: string;
+    readonly wiki?: ReadonlyArray<RecallWiki> | undefined;
   }) => Effect.Effect<string, MaestroConsolidationError | MaestroMemoryStoreError>;
 }
 
@@ -176,6 +183,7 @@ interface RecallCandidate {
   readonly score: number;
   readonly date: string;
   readonly line: string;
+  readonly wiki?: boolean | undefined;
 }
 
 export interface MaestroRecallInput {
@@ -183,6 +191,7 @@ export interface MaestroRecallInput {
   readonly memories: ReadonlyArray<MaestroMemoryEntry>;
   readonly archived: ReadonlyArray<MaestroArchiveRecord>;
   readonly checkpoints: ReadonlyArray<RecallCheckpoint>;
+  readonly wiki?: ReadonlyArray<RecallWiki> | undefined;
   readonly budget?: number | undefined;
 }
 
@@ -190,8 +199,9 @@ const quoteOf = (quote: string): string =>
   quote.length <= RECALL_QUOTE_MAX ? quote : `${quote.slice(0, RECALL_QUOTE_MAX - 1)}…`;
 
 /**
- * Searches Maestro's memory, its checkpoints and its archive for `query`, returning whole lines
- * until the 4,000-character budget is used. Owner preferences rank first.
+ * Searches Maestro's memory, Suites' wiki pages, its checkpoints and its archive for `query`,
+ * returning whole lines until the 4,000-character budget is used. Maestro's own memory ranks
+ * first, then wiki pages, then archived entries and daily checkpoints.
  */
 const maestroRecall = (input: MaestroRecallInput): string => {
   const words = wordsOf(input.query);
@@ -211,11 +221,20 @@ const maestroRecall = (input: MaestroRecallInput): string => {
       line: `[${entry.kind}] ${entry.key}: ${entry.text}`,
     });
   }
+  for (const wikiHit of wikiRecallCandidates(input.wiki ?? [])) {
+    candidates.push({
+      rank: 2,
+      score: wikiHit.score,
+      date: wikiHit.date,
+      line: `[wiki] ${wikiHit.ref}: ${wikiHit.snippet}`,
+      wiki: true,
+    });
+  }
   for (const entry of input.archived) {
     const matched = score(`${entry.key} ${entry.text}`);
     if (matched === 0) continue;
     candidates.push({
-      rank: 2,
+      rank: 3,
       score: matched,
       date: entry.archivedAt.slice(0, 10),
       line: `[archived ${entry.kind}] ${entry.key}: ${entry.text} (${entry.reason})`,
@@ -226,7 +245,7 @@ const maestroRecall = (input: MaestroRecallInput): string => {
       const matched = score(text);
       if (matched === 0) return;
       candidates.push({
-        rank: 3,
+        rank: 4,
         score: matched,
         date: checkpoint.localDate,
         line,
@@ -247,7 +266,7 @@ const maestroRecall = (input: MaestroRecallInput): string => {
     }
   }
   if (candidates.length === 0) {
-    return `Nothing in Maestro's memory, checkpoints or archive matched "${input.query.trim()}".`;
+    return `Nothing in Maestro's memory, Suites' wikis, checkpoints or archive matched "${input.query.trim()}".`;
   }
   const sorted = candidates.sort(
     (left, right) =>
@@ -256,20 +275,40 @@ const maestroRecall = (input: MaestroRecallInput): string => {
       (left.date < right.date ? 1 : left.date > right.date ? -1 : 0),
   );
   const budget = input.budget ?? RECALL_BUDGET;
+  // Wiki hits share at most half the budget when a lower-ranked source could still use the rest.
+  const wikiBudget = sorted.some((candidate) => candidate.wiki !== true)
+    ? Math.floor(budget / 2)
+    : budget;
   const lines: Array<string> = [];
   let used = 0;
+  let wikiUsed = 0;
+  let wikiIncluded = false;
   for (const candidate of sorted) {
     // The newline between lines counts too, so the report never outgrows its budget.
     const size = candidate.line.length + (lines.length === 0 ? 0 : 1);
-    if (used + size > budget) break;
+    if (candidate.wiki === true) {
+      if (wikiUsed + size > wikiBudget || used + size > budget) continue;
+      wikiUsed += size;
+      wikiIncluded = true;
+    } else if (used + size > budget) {
+      break;
+    }
     lines.push(candidate.line);
     used += size;
   }
   const left = sorted.length - lines.length;
-  if (left === 0) return lines.join("\n");
-  return `${lines.join("\n")}\n\n${left} more ${
-    left === 1 ? "match is" : "matches are"
-  } left out to stay under ${budget} characters; search with narrower words.`;
+  const notes = [
+    ...(wikiIncluded ? ["Read a wiki page with suite_wiki_read {suite, slug}."] : []),
+    ...(left === 0
+      ? []
+      : [
+          `${left} more ${
+            left === 1 ? "match is" : "matches are"
+          } left out to stay under ${budget} characters; search with narrower words.`,
+        ]),
+  ];
+  const body = lines.join("\n");
+  return notes.length === 0 ? body : `${body}\n\n${notes.join(" ")}`;
 };
 
 const make = Effect.gen(function* () {
@@ -713,7 +752,13 @@ const make = Effect.gen(function* () {
         const checkpoint = checkpointForRecall(row.localDate, row.checkpointJson);
         return checkpoint === null ? [] : [checkpoint];
       });
-      return maestroRecall({ query: input.query, memories, archived, checkpoints });
+      return maestroRecall({
+        query: input.query,
+        memories,
+        archived,
+        checkpoints,
+        wiki: input.wiki ?? [],
+      });
     },
   );
 

@@ -145,7 +145,7 @@ describe("buildRuntimeInstructions", () => {
     const maestroBlock = buildCoordinatorKnowledgeBlock("maestro");
     assert.equal(buildCoordinatorKnowledgeBlock(undefined), "");
     assert.isBelow(bytes(suiteBlock), 1100);
-    assert.isBelow(bytes(maestroBlock), 500);
+    assert.isBelow(bytes(maestroBlock), 700);
     for (const block of [suiteBlock, maestroBlock]) {
       assert.isBelow(bytes(block), 4000);
     }
@@ -166,6 +166,9 @@ describe("buildRuntimeInstructions", () => {
     assert.include(maestroBlock, "maestro_memory_write");
     assert.include(maestroBlock, "maestro_recall");
     assert.include(maestroBlock, "Never page through all of memory to look for it.");
+    assert.include(maestroBlock, "suite_wiki_search");
+    assert.include(maestroBlock, "suite_wiki_read");
+    assert.include(maestroBlock, "suite_wiki_index");
 
     const suite = buildRuntimeInstructions({ harness: "Claude Code", agentRole: "suite" });
     assert.include(suite, `${SUITE_SYSTEM_PROMPT}\n\n${MAESTRO_SETTINGS_OFFER}\n\n${suiteBlock}`);

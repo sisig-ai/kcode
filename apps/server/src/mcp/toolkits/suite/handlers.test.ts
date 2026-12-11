@@ -22,8 +22,10 @@ import type * as Schema from "effect/Schema";
 import type { Tool, Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../../../config.ts";
+import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
 import * as ControlPlane from "../../../controlPlane/ControlPlane.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as MaestroMemory from "../../../maestro/MaestroMemory.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -40,6 +42,8 @@ import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as MaestroMemoryHandlers from "../maestroMemory/handlers.ts";
+import { MaestroMemoryToolkit } from "../maestroMemory/tools.ts";
 import * as MaestroSuitesHandlers from "../maestroSuites/handlers.ts";
 import { MaestroSuitesToolkit } from "../maestroSuites/tools.ts";
 import * as SuiteSyncHandlers from "../suiteSync/handlers.ts";
@@ -165,6 +169,8 @@ type HandlerServices =
   | ThreadManagementService.ThreadManagementService
   | PeerLinks.PeerLinks
   | SuiteWiki.SuiteWiki
+  | MaestroMemory.MaestroMemory
+  | MaestroConsolidation.MaestroConsolidation
   | ServerEnvironment.ServerEnvironmentIdentity
   | SqlClient.SqlClient
   | McpInvocationContext.McpInvocationContext;
@@ -293,6 +299,25 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
       ),
     ),
   );
+  const maestroMemoryLayer = MaestroMemory.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ServerConfig.layerTest(process.cwd(), { prefix: "kcode-suite-maestro-memory-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+        NodeServices.layer,
+      ),
+    ),
+  );
+  const maestroConsolidationLayer = MaestroConsolidation.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        database,
+        Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database)),
+        maestroMemoryLayer,
+      ),
+    ),
+  );
   const services = Layer.mergeAll(
     database,
     suitesLayer,
@@ -306,6 +331,8 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
     peerLinks,
     settings,
     wikiLayer,
+    maestroMemoryLayer,
+    maestroConsolidationLayer,
     // Built once so the toolkits' layers can resolve it; every call overrides it with its caller.
     Layer.succeed(
       McpInvocationContext.McpInvocationContext,
@@ -324,6 +351,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
         readonly artifacts: Toolkit.WithHandler<typeof SuiteArtifactsToolkit.tools>;
         readonly wiki: Toolkit.WithHandler<typeof SuiteWikiToolkit.tools>;
         readonly maestroSuites: Toolkit.WithHandler<typeof MaestroSuitesToolkit.tools>;
+        readonly maestroMemory: Toolkit.WithHandler<typeof MaestroMemoryToolkit.tools>;
         readonly sync: Toolkit.WithHandler<typeof SuiteSyncToolkit.tools>;
         readonly mirror: SuiteMirror.SuiteMirror["Service"];
       }) => Effect.Effect<A, E, HandlerServices>,
@@ -372,6 +400,13 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
             ),
           ),
         );
+        const maestroMemory = yield* MaestroMemoryToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(MaestroMemoryHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
         const sync = yield* SuiteSyncToolkit.pipe(
           Effect.provide(
             McpToolAccess.HandlersLayer.layer(SuiteSyncHandlers.layer).pipe(
@@ -388,6 +423,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
           artifacts,
           wiki,
           maestroSuites,
+          maestroMemory,
           sync,
           mirror,
         });
@@ -3142,6 +3178,108 @@ it.effect(
         expect(refs).toContain("plan.md");
         expect(recalled.results.every((hit) => hit.source !== "memory")).toBe(true);
         expect(recalled.note).toContain("no copy of the Suite's memory yet");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "maestro_recall ranks Maestro memory first, then tagged wiki hits, then archive and checkpoints",
+  () => {
+    const harness = makeHarness({
+      threads: [
+        {
+          id: maestroThreadId,
+          projectId: MAESTRO_PROJECT_ID,
+          title: MAESTRO_THREAD_TITLE,
+        },
+      ],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, maestroMemory }) {
+        const sql = yield* SqlClient.SqlClient;
+        const alpha = yield* seedFridayRecall(suites);
+        yield* seedAlphaWiki(sql, alpha.id);
+        yield* suites.writeMemory({
+          suiteId: alpha.id,
+          key: "friday-owner",
+          text: "Friday owner decision.",
+          kind: "preference",
+          origin: "owner",
+          threadId: alpha.coordinatorThreadId,
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        });
+        const beta = yield* suites.create({ title: "Beta" });
+        yield* enableWiki(sql, beta.id);
+        for (let index = 0; index < 4; index += 1) {
+          yield* seedWikiPage(sql, {
+            suiteId: beta.id,
+            pageId: `page-beta-friday-${index}`,
+            slug: `friday-beta-${index}`,
+            title: `Friday beta ${index}`,
+            category: "decisions",
+            summary: "Friday beta summary.",
+            body: "Friday beta body.",
+            updatedAt: "2026-02-02T00:00:00.000Z",
+            compiledThrough: "2026-02-02T00:00:00.000Z",
+          });
+        }
+        yield* invokeMaestro(maestroMemory, maestroThreadId, "maestro_memory_write", {
+          key: "pref-friday",
+          text: "Never merge on a Friday.",
+          kind: "preference",
+        });
+        yield* sql`
+        INSERT INTO memory_archive (
+          archive_id, scope_id, suite_id, run_id, key, text, kind, origin, updated_at,
+          updated_by_thread_id, reason, replaced_by, archived_at
+        ) VALUES (
+          'archive-maestro-1', 'maestro', NULL, 'run-1', 'old-release', 'The Friday release slipped.',
+          'fact', NULL, '2026-11-01T00:00:00.000Z', NULL, 'archive: stale', NULL,
+          '2026-12-01T04:00:00.000Z'
+        )
+      `;
+        yield* sql`
+        INSERT INTO coordinator_rollovers (
+          thread_id, local_date, scope_id, state, epoch, claimed_at, checkpoint_json
+        ) VALUES (
+          'thread:maestro', '2026-11-30', 'maestro', 'ready', 0, '2026-11-30T23:00:00.000Z',
+          ${JSON.stringify({
+            ledger: [{ quote: "We ship on Friday again.", gloss: "Owner plan." }],
+            direction: "Friday release.",
+          })}
+        )
+      `;
+
+        const recalled = (yield* invokeMaestro(maestroMemory, maestroThreadId, "maestro_recall", {
+          query: "friday",
+        })) as unknown as { readonly text: string };
+        const lines = recalled.text.split("\n");
+        expect(lines[0]).toContain("[preference] pref-friday");
+        expect(lines[1]).toContain("[wiki] beta:friday-beta-0:");
+        expect(lines[1]).toContain("Beta / Friday beta 0:");
+        expect(recalled.text).toContain("[wiki] alpha:merge-policy:");
+        expect(recalled.text).toContain("Alpha / Merge policy:");
+        const wikiLines = lines.filter((line) => line.startsWith("[wiki]"));
+        expect(wikiLines.length).toBe(5);
+        expect(recalled.text).not.toContain("standing-orders");
+        expect(recalled.text.indexOf("[archived fact] old-release")).toBeGreaterThan(
+          recalled.text.indexOf("[wiki]"),
+        );
+        expect(recalled.text.indexOf('"We ship on Friday again."')).toBeGreaterThan(
+          recalled.text.indexOf("[wiki]"),
+        );
+        expect(recalled.text).toContain("Read a wiki page with suite_wiki_read {suite, slug}.");
+
+        yield* sql`ALTER TABLE wiki_claims RENAME COLUMN marker TO marker_old`;
+        expect(
+          yield* invokeMaestro(maestroMemory, maestroThreadId, "maestro_recall", {
+            query: "friday",
+          }),
+        ).toMatchObject({
+          code: "orchestration_error",
+          message: "Could not read the wiki pages.",
+        });
       }),
     );
   },

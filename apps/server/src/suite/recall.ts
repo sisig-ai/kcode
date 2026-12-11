@@ -60,6 +60,16 @@ export interface RecallWiki {
   readonly excerpt: string;
   readonly updatedAt: string;
   readonly generated?: boolean | undefined;
+  /** The Suite the page belongs to, when hits from several Suites are ranked together. */
+  readonly suiteSlug?: string | undefined;
+  readonly suiteTitle?: string | undefined;
+}
+
+export interface RecallWikiCandidate {
+  readonly ref: string;
+  readonly snippet: string;
+  readonly date: string;
+  readonly score: number;
 }
 
 export interface RecallInput {
@@ -176,6 +186,26 @@ const commitmentSnippet = (commitment: RecallCommitment): string => {
 const quoteOf = (quote: string): string =>
   quote.length <= CHECKPOINT_QUOTE_MAX ? quote : `${quote.slice(0, CHECKPOINT_QUOTE_MAX - 1)}…`;
 
+/**
+ * Wiki hits as recall candidates. Hits arrive matched and ordered, so their place in the list
+ * is their score. A generated page repeats owner memory, which already ranks above wiki hits,
+ * so it is left out here. A hit tagged with its Suite keeps that tag in its ref and snippet.
+ */
+export const wikiRecallCandidates = (
+  wiki: ReadonlyArray<RecallWiki>,
+): ReadonlyArray<RecallWikiCandidate> => {
+  const pages = wiki.filter((page) => page.generated !== true).slice(0, WIKI_HIT_LIMIT);
+  return pages.map((page, index) => ({
+    ref: page.suiteSlug === undefined ? page.slug : `${page.suiteSlug}:${page.slug}`,
+    snippet:
+      page.suiteTitle === undefined
+        ? `${page.title}: ${page.excerpt}`
+        : `${page.suiteTitle} / ${page.title}: ${page.excerpt}`,
+    date: dayOf(page.updatedAt),
+    score: pages.length - index,
+  }));
+};
+
 const candidatesOf = (
   input: RecallInput,
   words: ReadonlyArray<string>,
@@ -202,23 +232,13 @@ const candidatesOf = (
       score: matched,
     });
   }
-  // Wiki hits arrive matched and ordered, so their place in the list is their score. A generated
-  // page repeats owner memory, which already ranks above wiki hits, so it is left out here.
-  const wikiPages = (input.wiki ?? [])
-    .filter((page) => page.generated !== true)
-    .slice(0, WIKI_HIT_LIMIT);
-  wikiPages.forEach((page, index) => {
+  for (const wikiHit of wikiRecallCandidates(input.wiki ?? [])) {
     candidates.push({
-      hit: {
-        source: "wiki",
-        ref: page.slug,
-        date: dayOf(page.updatedAt),
-        snippet: `${page.title}: ${page.excerpt}`,
-      },
+      hit: { source: "wiki", ref: wikiHit.ref, date: wikiHit.date, snippet: wikiHit.snippet },
       ownerRank: 1,
-      score: wikiPages.length - index,
+      score: wikiHit.score,
     });
-  });
+  }
   for (const commitment of input.commitments) {
     const text = [
       commitment.outcome,

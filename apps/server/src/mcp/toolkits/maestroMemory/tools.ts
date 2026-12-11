@@ -10,6 +10,9 @@ import {
 } from "../../../maestro/MaestroMemory.ts";
 import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
+import * as SuiteService from "../../../suite/SuiteService.ts";
+import * as SuiteWiki from "../../../wiki/SuiteWiki.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
@@ -17,6 +20,9 @@ const dependencies = [
   MaestroMemory,
   MaestroConsolidation.MaestroConsolidation,
   ThreadManagementService.ThreadManagementService,
+  SuiteService.SuiteService,
+  SuiteMirror.SuiteMirror,
+  SuiteWiki.SuiteWiki,
 ];
 
 export const MaestroMemoryReadInput = Schema.Struct({
@@ -144,7 +150,7 @@ const MaestroMemoryForgetTool = Tool.make("maestro_memory_forget", {
 
 const MaestroRecallTool = Tool.make("maestro_recall", {
   description:
-    "Search Maestro's memory, past daily checkpoints and archived memory entries at once. Use it before asking the user to repeat something. Returns short matching snippets, not whole entries. Example: {query:'release date'}.",
+    "Search Maestro's memory, past daily checkpoints and archived memory entries at once. It also searches the compiled wiki of every Suite. Use it before asking the user to repeat something. Returns short matching snippets, not whole entries. Example: {query:'release date'}.",
   parameters: MaestroRecallInput,
   success: MaestroRecallResult,
   failure: OrchestratorMcpFailure,

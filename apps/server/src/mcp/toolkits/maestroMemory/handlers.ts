@@ -7,8 +7,10 @@ import {
   type MaestroMemoryStoreError,
 } from "../../../maestro/MaestroMemory.ts";
 import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
+import { type RecallWiki } from "../../../suite/recall.ts";
 import * as ThreadAccess from "../../threadAccess.ts";
 import { readView } from "../memoryBrief.ts";
+import { wikiStoreOfCaller } from "../suiteWiki/store.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -80,9 +82,27 @@ export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
   maestro_recall: McpToolAccess.readsAsCallerOrExternal((input: MaestroRecallInput) =>
     Effect.gen(function* () {
       yield* maestroThreadOnly();
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      let wiki: ReadonlyArray<RecallWiki> = [];
+      if (scope.thread !== undefined && scope.maestro === true) {
+        const { store } = yield* wikiStoreOfCaller();
+        const search = yield* store.search(input.query);
+        if (search.enabled) {
+          wiki = search.results.map((hit) => ({
+            slug: hit.slug,
+            title: hit.title,
+            excerpt: hit.excerpt,
+            updatedAt: hit.updatedAt,
+            generated: hit.generated,
+            ...(hit.suite === undefined
+              ? {}
+              : { suiteSlug: hit.suite.slug, suiteTitle: hit.suite.title }),
+          }));
+        }
+      }
       const consolidation = yield* MaestroConsolidation.MaestroConsolidation;
       const text = yield* consolidation
-        .recall({ query: input.query })
+        .recall({ query: input.query, wiki })
         .pipe(Effect.mapError(recallFailure));
       return { text };
     }),
