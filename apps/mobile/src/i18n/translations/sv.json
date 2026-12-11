@@ -4369,6 +4369,11 @@
     " tillåter inte anslutning från andra enheter."
   ],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": [
+    "Policyn för ",
+    ["organization"],
+    " tillåter inte en permanent parkopplingskod."
+  ],
   "ce3cd163937e0408": ["Policyn för ", ["organization"], " tillåter inte webhook-uppgifter."],
   "dd55ffa14363ed2b": [
     "Policyn för ",

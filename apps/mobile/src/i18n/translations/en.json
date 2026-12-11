@@ -4337,6 +4337,7 @@
   "4066a6fa46581d96": "Claude's settings turn auto mode off.",
   "38a44e5419e8155a": [["organization"], "'s policy does not allow connecting from other devices."],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": [["organization"], "'s policy does not allow a permanent pairing code."],
   "ce3cd163937e0408": [["organization"], "'s policy does not allow webhook tasks."],
   "dd55ffa14363ed2b": [["organization"], "'s policy does not allow importing browser cookies."],
   "dd955cc248d3f3c2": [

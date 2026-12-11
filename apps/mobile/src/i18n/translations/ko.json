@@ -4268,6 +4268,7 @@
   "4066a6fa46581d96": "Claude 설정에서 자동 모드가 꺼져 있습니다.",
   "38a44e5419e8155a": [["organization"], "의 정책상 다른 기기에서 연결할 수 없습니다."],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": [["organization"], "의 정책상 영구 페어링 코드는 허용되지 않습니다."],
   "ce3cd163937e0408": [["organization"], "의 정책상 웹후크 작업을 사용할 수 없습니다."],
   "dd55ffa14363ed2b": [["organization"], "의 정책상 브라우저 쿠키를 가져올 수 없습니다."],
   "dd955cc248d3f3c2": [

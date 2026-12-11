@@ -4516,6 +4516,7 @@
     " nie zezwala na łączenie z innych urządzeń."
   ],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": ["Zasady ", ["organization"], " nie zezwalają na stały kod parowania."],
   "ce3cd163937e0408": ["Polityka ", ["organization"], " nie zezwala na zadania webhooków."],
   "dd55ffa14363ed2b": [
     "Polityka ",

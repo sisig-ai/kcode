@@ -4425,6 +4425,11 @@
     " n’autorise pas la connexion depuis d’autres appareils."
   ],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": [
+    "La politique de ",
+    ["organization"],
+    " n’autorise pas un code d’appairage permanent."
+  ],
   "ce3cd163937e0408": ["La politique de ", ["organization"], " n’autorise pas les tâches webhook."],
   "dd55ffa14363ed2b": [
     "La politique de ",

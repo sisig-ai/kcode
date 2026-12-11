@@ -19,6 +19,7 @@ import {
   type AuthClientSession,
   type AuthGrantScope,
   type AuthPairingLink,
+  PERMANENT_PAIRING_CODE_SUBJECT,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type DesktopBridge,
@@ -176,6 +177,19 @@ export async function applyWslEnableSelection(input: {
 
 export function formatAccessTimestamp(value: string, timestampFormat: TimestampFormat): string {
   return formatDateTimeTimestamp(value, timestampFormat) || value;
+}
+
+export const MASKED_PERMANENT_PAIRING_CODE = "KCP-••••-••••-••••-••••-••••-••••-••••-••••";
+
+/** The title for a connected client row: its label, its platform, or a plain fallback. */
+export function pairedClientSessionTitle(
+  { subject, client: clientInfo }: Pick<ServerClientSessionRecord, "subject" | "client">,
+  resolve: MessageResolver = m,
+): string {
+  if (clientInfo.label) return clientInfo.label;
+  const platform = [clientInfo.os, clientInfo.browser].filter(Boolean).join(" · ");
+  if (platform) return platform;
+  return subject === PERMANENT_PAIRING_CODE_SUBJECT ? resolve(msg("Paired device")) : subject;
 }
 
 export function parseManualDesktopSshTarget(

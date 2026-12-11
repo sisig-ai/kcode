@@ -4265,6 +4265,10 @@
     " のポリシーでは、他のデバイスからの接続は許可されていません。"
   ],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": [
+    ["organization"],
+    " のポリシーでは、恒久的なペアリングコードは許可されていません。"
+  ],
   "ce3cd163937e0408": [["organization"], " のポリシーでは、Webhook タスクは許可されていません。"],
   "dd55ffa14363ed2b": [
     ["organization"],

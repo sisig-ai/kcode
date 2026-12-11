@@ -10,6 +10,7 @@ import {
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   AuthFilesystemReadScope,
+  PERMANENT_PAIRING_CODE_SUBJECT,
   AuthRelayConfigureScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
@@ -33,6 +34,7 @@ import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls
 import {
   canRevokeOtherClients,
   isQrShareableEndpoint,
+  pairedClientSessionTitle,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
@@ -529,10 +531,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
     clientSession.client.browser ?? null,
     clientSession.client.ipAddress ?? null,
   ].filter((value): value is string => value !== null);
-  const primaryLabel =
-    clientSession.client.label ??
-    ([clientSession.client.os, clientSession.client.browser].filter(Boolean).join(" · ") ||
-      clientSession.subject);
+  const primaryLabel = pairedClientSessionTitle(clientSession, m);
 
   return (
     <div className={ITEM_ROW_CLASSNAME}>
@@ -548,6 +547,11 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
             {clientSession.current ? (
               <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
                 <T>This device</T>
+              </span>
+            ) : null}
+            {clientSession.subject === PERMANENT_PAIRING_CODE_SUBJECT ? (
+              <span className="text-3xs text-muted-foreground/80 rounded-md border border-border/50 bg-muted/50 px-1 py-0.5">
+                <T>Permanent code</T>
               </span>
             ) : null}
           </div>

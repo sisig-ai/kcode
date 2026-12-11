@@ -1,25 +1,45 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  formatPermanentPairingCode,
   managedCapabilityDenial,
   type ManagedPolicySummary,
 } from "@kcode/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { AuthorizedClientsHeaderAction } from "./AuthorizedClientsSettings";
+import { MASKED_PERMANENT_PAIRING_CODE } from "./ConnectionsSettings.logic";
 import { McpApiTokensSettings } from "./McpApiTokensSettings";
+import { PermanentPairingCodeSettings } from "./PermanentPairingCodeSettings";
 
 const localId = EnvironmentId.make("local");
 const serviceId = EnvironmentId.make("service");
 
-const state = vi.hoisted(() => ({
-  primaryEnvironmentId: null as string | null,
-  policies: new Map<string, unknown>(),
-  createPairingCredential: vi.fn(),
-}));
+const state = vi.hoisted(() => {
+  const hoisted = {
+    primaryEnvironmentId: null as string | null,
+    policies: new Map<string, unknown>(),
+    createPairingCredential: vi.fn(),
+    rotatePermanentPairingCode: vi.fn(),
+    revealPermanentPairingCode: vi.fn(),
+    revokePermanentPairingCode: vi.fn(),
+    permanentStatusData: null as unknown,
+    permanentQueryView: () => ({
+      data: hoisted.permanentStatusData,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: true,
+      dataUpdatedAt: 0,
+      refresh: () => {},
+    }),
+  };
+  return hoisted;
+});
 
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
@@ -48,7 +68,23 @@ vi.mock(import("../../state/entities"), async (original) => ({
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => state.createPairingCredential) as never,
+  useAtomCommand: ((command: { readonly label?: string }) => {
+    const label = command.label ?? "";
+    if (label.includes("auth-rotate-permanent-pairing-code")) {
+      return state.rotatePermanentPairingCode;
+    }
+    if (label.includes("auth-reveal-permanent-pairing-code")) {
+      return state.revealPermanentPairingCode;
+    }
+    if (label.includes("auth-revoke-permanent-pairing-code")) {
+      return state.revokePermanentPairingCode;
+    }
+    return state.createPairingCredential;
+  }) as never,
+}));
+vi.mock(import("../../state/query"), async (original) => ({
+  ...(await original()),
+  useEnvironmentQuery: (() => state.permanentQueryView()) as never,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -147,5 +183,104 @@ describe("AuthorizedClientsHeaderAction", () => {
       environmentId: localId,
       input: { label: "CI", authority: "delegated" },
     });
+  });
+});
+
+const FIRST_PERMANENT_CODE = {
+  id: "permanent-1",
+  credential: `KCP${"2".repeat(32)}`,
+  createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+};
+const SECOND_PERMANENT_CODE = {
+  id: "permanent-2",
+  credential: `KCP${"3".repeat(32)}`,
+  createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+};
+
+function setupPermanent(initialOn: boolean) {
+  let current: typeof FIRST_PERMANENT_CODE | null = initialOn ? FIRST_PERMANENT_CODE : null;
+  const issued = initialOn
+    ? [SECOND_PERMANENT_CODE]
+    : [FIRST_PERMANENT_CODE, SECOND_PERMANENT_CODE];
+  state.permanentStatusData = current
+    ? { code: { id: current.id, createdAt: current.createdAt } }
+    : { code: null };
+  state.rotatePermanentPairingCode.mockReset();
+  state.rotatePermanentPairingCode.mockImplementation(async () => {
+    current = issued.shift() ?? SECOND_PERMANENT_CODE;
+    state.permanentStatusData = {
+      code: { id: current.id, createdAt: current.createdAt },
+    };
+    return { _tag: "Success", value: current };
+  });
+  state.revealPermanentPairingCode.mockReset();
+  state.revealPermanentPairingCode.mockImplementation(async () => ({
+    _tag: "Success",
+    value: {
+      code: current === null ? null : { id: current.id, credential: current.credential },
+    },
+  }));
+  state.revokePermanentPairingCode.mockReset();
+  state.revokePermanentPairingCode.mockImplementation(async () => {
+    current = null;
+    state.permanentStatusData = { code: null };
+    return { _tag: "Success", value: { revoked: true } };
+  });
+}
+
+const renderPermanent = (canWrite: boolean) =>
+  render(
+    <PermanentPairingCodeSettings
+      environmentId={localId}
+      canRead
+      canWrite={canWrite}
+      servedByEnvironment={false}
+      endpointUrl="http://192.168.1.42:3773"
+      endpoints={[]}
+      defaultEndpointKey={null}
+    />,
+  );
+
+describe("PermanentPairingCodeSettings", () => {
+  it("turns on masked, reveals, rotates, and revokes", async () => {
+    setup([]);
+    setupPermanent(false);
+    await using screen = await renderPermanent(true);
+
+    await expect.element(screen.getByText("Off")).toBeVisible();
+    await screen.getByRole("button", { name: "Turn on" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Turn on" }).click();
+
+    const firstCode = formatPermanentPairingCode(FIRST_PERMANENT_CODE.credential);
+    await expect.element(screen.getByText(firstCode)).toBeVisible();
+    await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Hide" }).click();
+    await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).toBeVisible();
+    await expect.element(screen.getByText(firstCode)).not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Reveal" }).click();
+    await expect.element(screen.getByText(firstCode)).toBeVisible();
+
+    await screen.getByRole("button", { name: "Rotate" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Rotate" }).click();
+    const secondCode = formatPermanentPairingCode(SECOND_PERMANENT_CODE.credential);
+    await expect.element(screen.getByText(secondCode)).toBeVisible();
+    await expect.element(screen.getByText(firstCode)).not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Revoke" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
+    await expect.element(screen.getByText("Off")).toBeVisible();
+    await expect.element(screen.getByText(secondCode)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).not.toBeInTheDocument();
+  });
+
+  it("shows a read-only session the status only, with no Reveal", async () => {
+    setup([]);
+    setupPermanent(true);
+    await using screen = await renderPermanent(false);
+
+    await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Reveal" })).not.toBeInTheDocument();
   });
 });

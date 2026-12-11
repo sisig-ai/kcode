@@ -1,6 +1,10 @@
+import { managedCapabilityDenial } from "@kcode/client-runtime/contract-labels";
+import { PERMANENT_PAIRING_CODE_SUBJECT } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  MASKED_PERMANENT_PAIRING_CODE,
   isServerNetworkAccessible,
+  pairedClientSessionTitle,
   resolveCurrentOriginPairingUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
@@ -72,6 +76,70 @@ describe("selectQrEndpointOption", () => {
     expect(selectQrEndpointOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
       "tailscale-ip:http://100.84.12.7:4780",
     );
+  });
+});
+
+describe("MASKED_PERMANENT_PAIRING_CODE", () => {
+  it("masks every body character of a formatted code", () => {
+    expect(MASKED_PERMANENT_PAIRING_CODE).toBe("KCP-••••-••••-••••-••••-••••-••••-••••-••••");
+    expect(MASKED_PERMANENT_PAIRING_CODE.replaceAll("-", "").length).toBe(35);
+  });
+});
+
+describe("pairedClientSessionTitle", () => {
+  const client = (overrides: object = {}) =>
+    ({
+      deviceType: "unknown",
+      ...overrides,
+    }) as never;
+
+  it("falls back to Paired device for a permanent-code session with no label or platform", () => {
+    expect(
+      pairedClientSessionTitle({ subject: PERMANENT_PAIRING_CODE_SUBJECT, client: client() }),
+    ).toBe("Paired device");
+  });
+
+  it("keeps the label and platform ahead of the fallback", () => {
+    expect(
+      pairedClientSessionTitle({
+        subject: PERMANENT_PAIRING_CODE_SUBJECT,
+        client: client({ label: "Phone" }),
+      }),
+    ).toBe("Phone");
+    expect(
+      pairedClientSessionTitle({
+        subject: PERMANENT_PAIRING_CODE_SUBJECT,
+        client: client({ os: "iOS", browser: "Safari" }),
+      }),
+    ).toBe("iOS · Safari");
+  });
+
+  it("keeps the raw subject for other sessions", () => {
+    expect(pairedClientSessionTitle({ subject: "pairing-link", client: client() })).toBe(
+      "pairing-link",
+    );
+  });
+});
+
+describe("managedCapabilityDenial for permanentPairingCode", () => {
+  it("denies only when the limit is false", () => {
+    const denied = {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { permanentPairingCode: false },
+    } as const;
+    expect(managedCapabilityDenial(denied, "permanentPairingCode")).toBe(
+      "Example Corp's policy does not allow a permanent pairing code.",
+    );
+    expect(
+      managedCapabilityDenial(
+        { ...denied, limits: { permanentPairingCode: true } },
+        "permanentPairingCode",
+      ),
+    ).toBeUndefined();
+    expect(
+      managedCapabilityDenial({ ...denied, limits: {} }, "permanentPairingCode"),
+    ).toBeUndefined();
   });
 });
 

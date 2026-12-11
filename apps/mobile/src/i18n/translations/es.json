@@ -4404,6 +4404,11 @@
     " no permite conectarse desde otros dispositivos."
   ],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": [
+    "La política de ",
+    ["organization"],
+    " no permite usar un código de vinculación permanente."
+  ],
   "ce3cd163937e0408": ["La política de ", ["organization"], " no permite tareas de webhook."],
   "dd55ffa14363ed2b": [
     "La política de ",

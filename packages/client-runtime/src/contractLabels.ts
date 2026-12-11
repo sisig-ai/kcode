@@ -149,6 +149,7 @@ export function providerRuntimeModeLimitMessage(
 export type ManagedCapability =
   | "remoteClients"
   | "connect"
+  | "permanentPairingCode"
   | "webhookTasks"
   | "browserCookieImport"
   | "previewTunnel"
@@ -166,6 +167,8 @@ function managedCapabilityDeniedMessage(
       );
     case "connect":
       return resolve(msg`${{ organization }}'s policy does not allow KCode Connect.`);
+    case "permanentPairingCode":
+      return resolve(msg`${{ organization }}'s policy does not allow a permanent pairing code.`);
     case "webhookTasks":
       return resolve(msg`${{ organization }}'s policy does not allow webhook tasks.`);
     case "browserCookieImport":

@@ -4379,6 +4379,11 @@
     " erlaubt keine Verbindungen von anderen Geräten."
   ],
   "feabd3081dc63d9d": [["organization"], "'s policy does not allow KCode Connect."],
+  "f8120a5f62acf15f": [
+    "Die Richtlinie von ",
+    ["organization"],
+    " erlaubt keinen dauerhaften Pairing-Code."
+  ],
   "ce3cd163937e0408": ["Die Richtlinie von ", ["organization"], " erlaubt keine Webhook-Aufgaben."],
   "dd55ffa14363ed2b": [
     "Die Richtlinie von ",

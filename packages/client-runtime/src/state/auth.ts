@@ -17,7 +17,11 @@ import { Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { subscribe } from "../rpc/client.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { createEnvironmentCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
+} from "./runtime.ts";
 
 const ACCESS_REQUEST_TIMEOUT_MS = 8_000;
 
@@ -99,6 +103,50 @@ export function createAuthEnvironmentAtoms<R, E>(
           url: (urls) => urls.pairingCredential(),
           timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.pairingCredential({ headers, payload: input }),
+        }),
+    }),
+    permanentPairingCodeStatus: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:auth-permanent-pairing-code-status",
+      execute: (_input: null) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "GET",
+          url: (urls) => urls.permanentPairingCode(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) => client.permanentPairingCode({ headers }),
+        }),
+    }),
+    rotatePermanentPairingCode: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-rotate-permanent-pairing-code",
+      execute: (_input: null) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.rotatePermanentPairingCode(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) => client.rotatePermanentPairingCode({ headers }),
+        }),
+    }),
+    revealPermanentPairingCode: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-reveal-permanent-pairing-code",
+      execute: (_input: null) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.revealPermanentPairingCode(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) => client.revealPermanentPairingCode({ headers }),
+        }),
+    }),
+    revokePermanentPairingCode: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-revoke-permanent-pairing-code",
+      execute: (_input: null) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.revokePermanentPairingCode(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) => client.revokePermanentPairingCode({ headers }),
         }),
     }),
     revokePairingLink: createEnvironmentCommand(runtime, {
