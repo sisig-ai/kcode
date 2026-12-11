@@ -36,12 +36,9 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   MASKED_PERMANENT_PAIRING_CODE,
   formatAccessTimestamp,
-  resolveAdvertisedEndpointPairingUrl,
-  resolveCurrentOriginPairingUrl,
-  selectPairingEndpoint,
+  resolvePermanentCodePairingUrl,
 } from "./ConnectionsSettings.logic";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
-import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { SettingsSection } from "./settingsLayout";
 
 type PendingAction = "turn-on" | "rotate" | "reveal" | "revoke" | "copy-code" | "copy-link";
@@ -50,6 +47,7 @@ export function PermanentPairingCodeSettings({
   environmentId,
   canRead,
   canWrite,
+  canManage,
   servedByEnvironment,
   endpointUrl,
   endpoints,
@@ -58,6 +56,7 @@ export function PermanentPairingCodeSettings({
   readonly environmentId: EnvironmentId;
   readonly canRead: boolean;
   readonly canWrite: boolean;
+  readonly canManage: boolean;
   /** Whether this page is served by the environment the code pairs with. */
   readonly servedByEnvironment: boolean;
   readonly endpointUrl: string | null | undefined;
@@ -90,10 +89,12 @@ export function PermanentPairingCodeSettings({
   const [revealed, setRevealed] = useState<{
     readonly id: string;
     readonly credential: string;
+    readonly supersededId?: string | null;
   } | null>(null);
   const [createdAtOverride, setCreatedAtOverride] = useState<{
     readonly id: string;
     readonly createdAtIso: string;
+    readonly supersededId?: string | null;
   } | null>(null);
   const [revealUnavailable, setRevealUnavailable] = useState(false);
   const [turnOnOpen, setTurnOnOpen] = useState(false);
@@ -103,35 +104,34 @@ export function PermanentPairingCodeSettings({
 
   const codeStatus = statusQuery.data?.code ?? null;
   const isOn = codeStatus !== null;
+  const belongsToCurrentCode = (id: string, supersededId: string | null | undefined): boolean =>
+    (codeStatus !== null && codeStatus.id === id) ||
+    (supersededId !== undefined && (codeStatus?.id ?? null) === supersededId);
   const shownCredential =
-    revealed !== null &&
-    codeStatus !== null &&
-    (revealed.id === codeStatus.id || revealed.id === createdAtOverride?.id)
+    revealed !== null && belongsToCurrentCode(revealed.id, revealed.supersededId)
       ? revealed.credential
       : null;
   const createdAtIso =
-    createdAtOverride !== null && (codeStatus === null || createdAtOverride.id === codeStatus.id)
+    createdAtOverride !== null &&
+    belongsToCurrentCode(createdAtOverride.id, createdAtOverride.supersededId)
       ? createdAtOverride.createdAtIso
       : codeStatus !== null
         ? DateTime.formatIso(codeStatus.createdAt)
         : null;
 
-  const pairingUrlFor = (credential: string): string | null => {
-    const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
-    if (endpoint) return resolveAdvertisedEndpointPairingUrl(endpoint, credential);
-    if (endpointUrl != null && endpointUrl !== "") {
-      return (
-        resolveHostedPairingUrl(endpointUrl, credential) ??
-        resolveDesktopPairingUrl(endpointUrl, credential)
-      );
-    }
-    return servedByEnvironment ? resolveCurrentOriginPairingUrl(credential) : null;
-  };
+  const pairingUrlFor = (credential: string): string | null =>
+    resolvePermanentCodePairingUrl(
+      {
+        endpoints,
+        defaultEndpointKey,
+        endpointUrl,
+        servedByEnvironment,
+        currentHref: window.location.href,
+      },
+      credential,
+    );
   const shownPairingUrl = shownCredential !== null ? pairingUrlFor(shownCredential) : null;
-  const canBuildPairingUrl =
-    selectPairingEndpoint(endpoints, defaultEndpointKey) !== null ||
-    (endpointUrl != null && endpointUrl !== "") ||
-    servedByEnvironment;
+  const canBuildPairingUrl = pairingUrlFor("pairing-code") !== null;
 
   const reportFailure = <A, E>(result: AtomCommandResult<A, E>, title: string): void => {
     if (isAtomCommandInterrupted(result) || result._tag !== "Failure") return;
@@ -149,16 +149,18 @@ export function PermanentPairingCodeSettings({
   };
 
   const rotateAndReveal = async (kind: "turn-on" | "rotate") => {
-    if (pending !== null || !canWrite) return;
+    if (pending !== null || !canWrite || !canManage) return;
+    const supersededId = codeStatus?.id ?? null;
     setPending(kind);
     setRevealUnavailable(false);
     const result = await rotateCommand({ environmentId, input: null });
     setPending(null);
     if (result._tag === "Success") {
-      setRevealed({ id: result.value.id, credential: result.value.credential });
+      setRevealed({ id: result.value.id, credential: result.value.credential, supersededId });
       setCreatedAtOverride({
         id: result.value.id,
         createdAtIso: DateTime.formatIso(result.value.createdAt),
+        supersededId,
       });
       setTurnOnOpen(false);
       setRotateOpen(false);
@@ -177,6 +179,8 @@ export function PermanentPairingCodeSettings({
     pendingKind: PendingAction,
     show: boolean,
   ): Promise<string | null> => {
+    statusQuery.refresh();
+    if (!canManage) return null;
     if (shownCredential !== null) return shownCredential;
     if (pending !== null) return null;
     setPending(pendingKind);
@@ -185,6 +189,7 @@ export function PermanentPairingCodeSettings({
     if (result._tag === "Success") {
       if (result.value.code === null) {
         setRevealUnavailable(true);
+        statusQuery.refresh();
         return null;
       }
       if (show) {
@@ -201,7 +206,7 @@ export function PermanentPairingCodeSettings({
   };
 
   const copyCodeNow = async () => {
-    if (pending !== null || !canWrite) return;
+    if (pending !== null || !canWrite || !canManage) return;
     const credential = await fetchCredential("copy-code", false);
     if (credential !== null) {
       copyCode.copyToClipboard(formatPermanentPairingCode(credential), undefined);
@@ -209,7 +214,7 @@ export function PermanentPairingCodeSettings({
   };
 
   const copyLinkNow = async () => {
-    if (pending !== null || !canWrite) return;
+    if (pending !== null || !canWrite || !canManage) return;
     const credential = await fetchCredential("copy-link", false);
     if (credential === null) return;
     const url = pairingUrlFor(credential);
@@ -239,6 +244,8 @@ export function PermanentPairingCodeSettings({
 
   const busy = pending !== null;
   const isLoadingStatus = canRead && statusQuery.isPending && statusQuery.data === null;
+
+  if (statusQuery.data?.unsupported === true) return null;
 
   return (
     <>
@@ -288,6 +295,14 @@ export function PermanentPairingCodeSettings({
                       proxy. Use a one-time pairing link there.
                     </T>
                   </p>
+                  {!canBuildPairingUrl ? (
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        No local network or Tailnet address is advertised, so there is no link or
+                        QR. Enter the code on the device instead.
+                      </T>
+                    </p>
+                  ) : null}
                 </>
               )}
             </div>
@@ -300,7 +315,7 @@ export function PermanentPairingCodeSettings({
             ) : canWrite && canRead && !isLoadingStatus && statusQuery.error === null ? (
               <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
                 {!isOn ? (
-                  denial !== undefined ? (
+                  !canManage ? null : denial !== undefined ? (
                     <ManagedControl reason={denial}>
                       <Button size="xs" variant="default" disabled>
                         {gt`Turn on`}
@@ -313,29 +328,33 @@ export function PermanentPairingCodeSettings({
                   )
                 ) : (
                   <>
-                    {shownCredential !== null ? (
-                      <Button size="xs" variant="outline" disabled={busy} onClick={hideCode}>
-                        {gt`Hide`}
-                      </Button>
-                    ) : (
+                    {canManage ? (
+                      shownCredential !== null ? (
+                        <Button size="xs" variant="outline" disabled={busy} onClick={hideCode}>
+                          {gt`Hide`}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void fetchCredential("reveal", true)}
+                        >
+                          {pending === "reveal" ? gt`Revealing…` : gt`Reveal`}
+                        </Button>
+                      )
+                    ) : null}
+                    {canManage ? (
                       <Button
                         size="xs"
                         variant="outline"
                         disabled={busy}
-                        onClick={() => void fetchCredential("reveal", true)}
+                        onClick={() => void copyCodeNow()}
                       >
-                        {pending === "reveal" ? gt`Revealing…` : gt`Reveal`}
+                        {copyCode.isCopied ? <T>Copied</T> : <T>Copy code</T>}
                       </Button>
-                    )}
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void copyCodeNow()}
-                    >
-                      {copyCode.isCopied ? <T>Copied</T> : <T>Copy code</T>}
-                    </Button>
-                    {canBuildPairingUrl ? (
+                    ) : null}
+                    {canManage && canBuildPairingUrl ? (
                       <Button
                         size="xs"
                         variant="outline"
@@ -345,14 +364,16 @@ export function PermanentPairingCodeSettings({
                         {copyLink.isCopied ? <T>Copied</T> : <T>Copy link</T>}
                       </Button>
                     ) : null}
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => setRotateOpen(true)}
-                    >
-                      {gt`Rotate`}
-                    </Button>
+                    {canManage ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => setRotateOpen(true)}
+                      >
+                        {gt`Rotate`}
+                      </Button>
+                    ) : null}
                     <Button
                       size="xs"
                       variant="destructive-outline"
@@ -366,7 +387,7 @@ export function PermanentPairingCodeSettings({
               </div>
             ) : null}
           </div>
-          {shownCredential !== null && shownPairingUrl !== null ? (
+          {isOn && shownCredential !== null && shownPairingUrl !== null ? (
             <div className="mt-3 flex justify-center border-t border-border/50 pt-3">
               <div className="w-fit rounded-xl bg-white p-3">
                 <QRCodeSvg
@@ -453,7 +474,7 @@ export function PermanentPairingCodeSettings({
             <DialogDescription>
               <T>
                 New devices can no longer pair with it. Devices already paired stay paired; revoke
-                them one by one below if needed.
+                them one by one in Authorized clients if needed.
               </T>
             </DialogDescription>
           </DialogHeader>

@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   formatPermanentPairingCode,
   managedCapabilityDenial,
+  type AdvertisedEndpoint,
   type ManagedPolicySummary,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
@@ -228,18 +229,36 @@ function setupPermanent(initialOn: boolean) {
   });
 }
 
-const renderPermanent = (canWrite: boolean) =>
-  render(
-    <PermanentPairingCodeSettings
-      environmentId={localId}
-      canRead
-      canWrite={canWrite}
-      servedByEnvironment={false}
-      endpointUrl="http://192.168.1.42:3773"
-      endpoints={[]}
-      defaultEndpointKey={null}
-    />,
-  );
+const permanentElement = (
+  canWrite: boolean,
+  options: {
+    readonly canManage?: boolean;
+    readonly endpointUrl?: string | null;
+    readonly endpoints?: ReadonlyArray<AdvertisedEndpoint>;
+  } = {},
+) => (
+  <PermanentPairingCodeSettings
+    environmentId={localId}
+    canRead
+    canWrite={canWrite}
+    canManage={options.canManage ?? true}
+    servedByEnvironment={false}
+    endpointUrl={
+      options.endpointUrl === undefined ? "http://192.168.1.42:3773" : options.endpointUrl
+    }
+    endpoints={options.endpoints ?? []}
+    defaultEndpointKey={null}
+  />
+);
+
+const renderPermanent = (
+  canWrite: boolean,
+  options: {
+    readonly canManage?: boolean;
+    readonly endpointUrl?: string | null;
+    readonly endpoints?: ReadonlyArray<AdvertisedEndpoint>;
+  } = {},
+) => render(permanentElement(canWrite, options));
 
 describe("PermanentPairingCodeSettings", () => {
   it("turns on masked, reveals, rotates, and revokes", async () => {
@@ -254,6 +273,10 @@ describe("PermanentPairingCodeSettings", () => {
     const firstCode = formatPermanentPairingCode(FIRST_PERMANENT_CODE.credential);
     await expect.element(screen.getByText(firstCode)).toBeVisible();
     await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("img", { name: "Pairing link. Scan to open on another device" }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy link" })).toBeVisible();
 
     await screen.getByRole("button", { name: "Hide" }).click();
     await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).toBeVisible();
@@ -282,5 +305,74 @@ describe("PermanentPairingCodeSettings", () => {
 
     await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Reveal" })).not.toBeInTheDocument();
+  });
+
+  it("shows a write session without every scope only the status and Revoke", async () => {
+    setup([]);
+    setupPermanent(true);
+    await using screen = await renderPermanent(true, { canManage: false });
+
+    await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Revoke" })).toBeVisible();
+    for (const name of ["Reveal", "Copy code", "Copy link", "Rotate"]) {
+      await expect.element(screen.getByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it("masks a code replaced elsewhere and reveals again on Copy code", async () => {
+    setup([]);
+    setupPermanent(false);
+    await using screen = await renderPermanent(true);
+
+    await screen.getByRole("button", { name: "Turn on" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Turn on" }).click();
+    const firstCode = formatPermanentPairingCode(FIRST_PERMANENT_CODE.credential);
+    await expect.element(screen.getByText(firstCode)).toBeVisible();
+
+    state.revealPermanentPairingCode.mockClear();
+    state.permanentStatusData = {
+      code: { id: SECOND_PERMANENT_CODE.id, createdAt: SECOND_PERMANENT_CODE.createdAt },
+    };
+    await screen.rerender(permanentElement(true));
+
+    await expect.element(screen.getByText(MASKED_PERMANENT_PAIRING_CODE)).toBeVisible();
+    await expect.element(screen.getByText(firstCode)).not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Copy code" }).click();
+    await vi.waitFor(() => expect(state.revealPermanentPairingCode).toHaveBeenCalledTimes(1));
+  });
+
+  it("offers no link or QR when only an https endpoint is advertised", async () => {
+    setup([]);
+    setupPermanent(true);
+    await using screen = await renderPermanent(true, {
+      endpointUrl: "https://box.tailnet.ts.net",
+    });
+
+    await screen.getByRole("button", { name: "Reveal" }).click();
+    await expect
+      .element(screen.getByText(formatPermanentPairingCode(FIRST_PERMANENT_CODE.credential)))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("img", { name: "Pairing link. Scan to open on another device" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(
+        screen.getByText(
+          "No local network or Tailnet address is advertised, so there is no link or QR. Enter the code on the device instead.",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it("renders nothing for a server without the permanent code route", async () => {
+    setup([]);
+    setupPermanent(false);
+    state.permanentStatusData = { code: null, unsupported: true };
+    await using screen = await renderPermanent(true);
+
+    await expect.element(screen.getByText("Permanent pairing code")).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });

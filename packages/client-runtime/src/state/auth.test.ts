@@ -2,7 +2,37 @@ import { AuthSessionId } from "@kcode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { applyAuthAccessStreamEvent, EMPTY_AUTH_ACCESS_SNAPSHOT } from "./auth.ts";
+import { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
+import {
+  applyAuthAccessStreamEvent,
+  EMPTY_AUTH_ACCESS_SNAPSHOT,
+  isPermanentPairingCodeUnsupported,
+} from "./auth.ts";
+
+describe("isPermanentPairingCodeUnsupported", () => {
+  it("treats only a 404 as an older server without the route", () => {
+    expect(
+      isPermanentPairingCodeUnsupported(
+        new RemoteEnvironmentAuthUndeclaredStatusError({
+          status: 404,
+          requestUrl: "http://127.0.0.1/api/auth/permanent-pairing-code",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isPermanentPairingCodeUnsupported(
+        new RemoteEnvironmentAuthUndeclaredStatusError({
+          status: 500,
+          requestUrl: "http://127.0.0.1/api/auth/permanent-pairing-code",
+        }),
+      ),
+    ).toBe(false);
+    expect(isPermanentPairingCodeUnsupported({ _tag: "EnvironmentResourceNotFoundError" })).toBe(
+      true,
+    );
+    expect(isPermanentPairingCodeUnsupported(new Error("failed"))).toBe(false);
+  });
+});
 
 describe("applyAuthAccessStreamEvent", () => {
   it("accumulates rapid pairing-link and client updates into one snapshot", () => {

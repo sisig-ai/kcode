@@ -902,11 +902,17 @@ export const make = Effect.gen(function* () {
   const pairingAttemptLimiter = yield* PairingAttemptLimiter.PairingAttemptLimiter;
   const devAuth = resolveReusableDevAuth(config);
 
-  const refusePermanentCode = (reason: string, peerAddress: string | undefined) =>
-    Effect.logWarning("Permanent pairing code refused", {
+  const refusePermanentCode = (reason: string, peerAddress: string | undefined) => {
+    const details = {
       reason,
       ...(peerAddress === undefined ? {} : { peerAddress }),
-    }).pipe(Effect.andThen(Effect.fail(new ServerAuthInvalidCredentialError({}))));
+    };
+    const log =
+      reason === "peer-locked" || reason === "global-locked"
+        ? Effect.logDebug("Permanent pairing code refused", details)
+        : Effect.logWarning("Permanent pairing code refused", details);
+    return log.pipe(Effect.andThen(Effect.fail(new ServerAuthInvalidCredentialError({}))));
+  };
   // Untraced: the caller's operation span already covers it, and the credential must not be traced.
   const admitPermanentCode = Effect.fnUntraced(function* (
     credential: string,

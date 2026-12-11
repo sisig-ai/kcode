@@ -52,7 +52,7 @@ const cases: ReadonlyArray<{
       headers: { [header]: "present" },
       expected: {
         allowed: false,
-        reason: header.toLowerCase() === "tailscale-funnel-request" ? "funnel" : "proxied-loopback",
+        reason: header.toLowerCase() === "tailscale-funnel-request" ? "funnel" : "proxied",
         address: remoteAddress,
       } as const,
     })),
@@ -95,7 +95,7 @@ const cases: ReadonlyArray<{
     name: "rejects IPv4-mapped loopback with x-forwarded-for",
     remoteAddress: "::ffff:127.0.0.1",
     headers: { "x-forwarded-for": "8.8.8.8" },
-    expected: { allowed: false, reason: "proxied-loopback", address: "127.0.0.1" },
+    expected: { allowed: false, reason: "proxied", address: "127.0.0.1" },
   },
   {
     name: "allows IPv4-mapped loopback without forwarding headers",
@@ -108,12 +108,16 @@ const cases: ReadonlyArray<{
     headers: { "tailscale-funnel-request": "1" },
     expected: { allowed: false, reason: "funnel", address: "192.168.1.5" },
   },
-  {
-    name: "allows LAN peer with x-forwarded-for",
-    remoteAddress: "192.168.1.5",
-    headers: { "x-forwarded-for": "10.0.0.1" },
-    expected: { allowed: true, kind: "lan", address: "192.168.1.5" },
-  },
+  ...["x-forwarded-for", "forwarded", "via", "x-real-ip"].flatMap((header) =>
+    ["192.168.1.5", "100.64.0.1", "fd12:3456::1", "169.254.1.1", "fe80::1"].map(
+      (remoteAddress) => ({
+        name: `rejects ${remoteAddress} with ${header} as proxied`,
+        remoteAddress,
+        headers: { [header]: "10.0.0.1" },
+        expected: { allowed: false, reason: "proxied", address: remoteAddress } as const,
+      }),
+    ),
+  ),
   ...([undefined, "", "garbage", "999.1.1.1"] as const).map((remoteAddress) => ({
     name: `rejects unparsable ${String(remoteAddress)}`,
     remoteAddress,
@@ -139,7 +143,7 @@ describe("classifyPairingPeer", () => {
     ).toEqual({ allowed: true, kind: "loopback", address: "127.0.0.1" });
     expect(
       classifyPairingPeer({ remoteAddress: "127.0.0.1", headers: { "x-forwarded-for": "" } }),
-    ).toEqual({ allowed: false, reason: "proxied-loopback", address: "127.0.0.1" });
+    ).toEqual({ allowed: false, reason: "proxied", address: "127.0.0.1" });
   });
 
   it("converts the hex IPv4-mapped form", () => {

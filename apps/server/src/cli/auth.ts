@@ -277,7 +277,7 @@ const permanentPairingCodeRevealCommand = Command.make("reveal", {
       (environmentAuth) =>
         Effect.gen(function* () {
           const revealed = yield* RunningServer.changeState({
-            scopes: [AuthAccessReadScope, AuthAccessWriteScope],
+            scopes: AuthStandardClientScopes,
             viaServer: Effect.fn("auth.permanent-code.revealViaServer")(function* (client) {
               const result = yield* client.auth.revealPermanentPairingCode({ headers: {} });
               if (result.code === null) {

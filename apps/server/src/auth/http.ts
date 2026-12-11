@@ -249,6 +249,18 @@ export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope"
   return session;
 });
 
+const requireAllStandardClientScopes = Effect.fn("environment.auth.requireAllStandardClientScopes")(
+  function* () {
+    const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
+    for (const scope of AuthStandardClientScopes) {
+      if (!session.scopes.has(scope)) {
+        return yield* failEnvironmentScopeRequired(scope);
+      }
+    }
+    return session;
+  },
+);
+
 export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
@@ -548,12 +560,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.auth.rotatePermanentPairingCode")(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
-            const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
-            for (const scope of AuthStandardClientScopes) {
-              if (!session.scopes.has(scope)) {
-                return yield* failEnvironmentScopeRequired(scope);
-              }
-            }
+            yield* requireAllStandardClientScopes();
             yield* appendCredentialResponseHeaders;
             return yield* serverAuth.rotatePermanentPairingCode();
           },
@@ -571,7 +578,7 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.auth.revealPermanentPairingCode")(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
-            yield* requireEnvironmentScope(AuthAccessWriteScope);
+            yield* requireAllStandardClientScopes();
             yield* appendCredentialResponseHeaders;
             return yield* serverAuth.revealPermanentPairingCode();
           },

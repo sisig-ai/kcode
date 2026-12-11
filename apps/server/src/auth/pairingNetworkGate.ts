@@ -8,7 +8,7 @@ export type PairingPeerVerdict =
     }
   | {
       readonly allowed: false;
-      readonly reason: "unparsable-address" | "public-address" | "proxied-loopback" | "funnel";
+      readonly reason: "unparsable-address" | "public-address" | "proxied" | "funnel";
       readonly address?: string;
     };
 
@@ -32,8 +32,9 @@ const ipv6LinkLocal = blockList("ipv6", [["fe80::", 10]]);
 const ipv6Tailnet = blockList("ipv6", [["fd7a:115c:a1e0::", 48]]);
 const ipv6UniqueLocal = blockList("ipv6", [["fc00::", 7]]);
 
-// Tailscale Serve, Tailscale Funnel and the KCode Connect relay all arrive on loopback with
-// forwarding headers, and Funnel is the public internet, so a proxied loopback request is refused.
+// A forwarding header means a proxy sits in front and the socket peer is not the real client.
+// Tailscale Serve, Funnel and the KCode Connect relay arrive on loopback this way, and a LAN
+// or Docker proxy arrives from a private address.
 const PROXY_HEADERS = new Set([
   "x-forwarded-for",
   "x-forwarded-host",
@@ -115,12 +116,10 @@ export function classifyPairingPeer(input: {
     return { allowed: false, reason: "public-address", address };
   }
 
-  if (kind === "loopback") {
-    const proxied = [...headerNames].some(
-      (name) => PROXY_HEADERS.has(name) || name.startsWith("tailscale-"),
-    );
-    if (proxied) return { allowed: false, reason: "proxied-loopback", address };
-  }
+  const proxied = [...headerNames].some(
+    (name) => PROXY_HEADERS.has(name) || name.startsWith("tailscale-"),
+  );
+  if (proxied) return { allowed: false, reason: "proxied", address };
 
   return { allowed: true, kind, address };
 }

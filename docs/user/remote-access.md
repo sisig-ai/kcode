@@ -31,7 +31,7 @@ A permanent pairing code is one reusable code that does not expire, so you do no
 
 The code stays viewable there (Reveal) and with `kcode auth permanent-code reveal`, and it can be rotated or revoked from either place. Rotating or revoking stops new pairings with that code. Devices already paired stay paired; revoke them one by one in **Settings → Sharing & access** if needed.
 
-The code only works from this machine, your local network, or a direct Tailnet address such as `http://100.x.y.z:port`. It is refused through KCode Connect, Tailscale Serve, Tailscale Funnel, or a reverse proxy on the host, where one-time pairing links should be used instead.
+The code only works from this machine, your local network, or a direct Tailnet address such as `http://100.x.y.z:port`. It is refused whenever the request passed through something that adds forwarding headers, such as KCode Connect, Tailscale Serve, Tailscale Funnel, or an HTTP reverse proxy such as nginx or Caddy, on this machine or another machine; use a one-time pairing link there instead. A raw TCP forwarder or port forward that adds no forwarding headers cannot be detected, so do not expose the server's port to the internet that way while the code is on.
 
 ### Reach one machine several ways
 

@@ -359,6 +359,9 @@ it.effect("guards the permanent pairing code routes by scope", () =>
           const statusRefused = await get(statusPath, writeOnly);
           expect(statusRefused.status).toBe(403);
           expect(await statusRefused.json()).toMatchObject({ code: "insufficient_scope" });
+          const writeOnlyReveal = await post(revealPath, undefined, writeOnly);
+          expect(writeOnlyReveal.status).toBe(403);
+          expect(await writeOnlyReveal.json()).toMatchObject({ code: "insufficient_scope" });
 
           const almostFull = await mintSessionCookie(
             AuthStandardClientScopes.filter((scope) => scope !== "terminal:operate"),
@@ -366,6 +369,12 @@ it.effect("guards the permanent pairing code routes by scope", () =>
           const shortRotate = await post(rotatePath, undefined, almostFull);
           expect(shortRotate.status).toBe(403);
           expect(await shortRotate.json()).toMatchObject({
+            code: "insufficient_scope",
+            requiredPermission: "terminal:operate",
+          });
+          const shortReveal = await post(revealPath, undefined, almostFull);
+          expect(shortReveal.status).toBe(403);
+          expect(await shortReveal.json()).toMatchObject({
             code: "insufficient_scope",
             requiredPermission: "terminal:operate",
           });

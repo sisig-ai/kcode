@@ -4,6 +4,7 @@ import type { TimestampFormat } from "@kcode/contracts/settings";
 import { msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
+import { isLocalLoopbackHost, isPrivateNetworkHost } from "@kcode/shared/hostClassification";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@kcode/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -465,6 +466,58 @@ export function resolveAdvertisedEndpointPairingUrl(
     );
   }
   return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
+}
+
+export function resolvePermanentCodePairingUrl(
+  input: {
+    readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
+    readonly defaultEndpointKey: string | null;
+    readonly endpointUrl: string | null | undefined;
+    readonly servedByEnvironment: boolean;
+    readonly currentHref?: string | undefined;
+  },
+  credential: string,
+): string | null {
+  const defaultEndpoint =
+    input.defaultEndpointKey !== null
+      ? input.endpoints.find(
+          (endpoint) => endpointDefaultPreferenceKey(endpoint) === input.defaultEndpointKey,
+        )
+      : undefined;
+  const currentOrigin = (() => {
+    if (!input.servedByEnvironment) return null;
+    const href = input.currentHref ?? (typeof window === "undefined" ? null : window.location.href);
+    if (href === null) return null;
+    try {
+      return new URL(href).origin;
+    } catch {
+      return null;
+    }
+  })();
+  const candidates: ReadonlyArray<string | null | undefined> = [
+    defaultEndpoint?.status === "unavailable" ? null : defaultEndpoint?.httpBaseUrl,
+    ...input.endpoints
+      .filter((endpoint) => endpoint !== defaultEndpoint && endpoint.status !== "unavailable")
+      .map((endpoint) => endpoint.httpBaseUrl),
+    input.endpointUrl,
+    currentOrigin,
+  ];
+  for (const candidate of candidates) {
+    if (candidate === null || candidate === undefined || candidate === "") continue;
+    let url: URL;
+    try {
+      url = new URL(candidate);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "http:") continue;
+    const hostname = url.hostname.toLowerCase();
+    if (isLocalLoopbackHost(hostname) || hostname.endsWith(".localhost")) continue;
+    if (hostname.endsWith(".ts.net")) continue;
+    if (!isPrivateNetworkHost(hostname)) continue;
+    return resolveDesktopPairingUrl(candidate, credential);
+  }
+  return null;
 }
 
 export function resolveCurrentOriginPairingUrl(

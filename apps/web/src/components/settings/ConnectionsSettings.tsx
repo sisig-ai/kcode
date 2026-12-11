@@ -13,7 +13,9 @@ import {
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
+  AuthStandardClientScopes,
   allowsPreviewTunnel,
+  sessionGrantsScope,
   isManagedSettingPath,
   type AuthClientSession,
   type AuthPairingLink,
@@ -432,6 +434,10 @@ function ConnectionsSettingsContent({
   );
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
+  const currentAccessSession = accessSessionState.data;
+  const canManagePermanentPairingCode =
+    currentAccessSession !== null &&
+    AuthStandardClientScopes.every((scope) => sessionGrantsScope(currentAccessSession, scope));
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
   const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
@@ -1495,6 +1501,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               environmentId={accessEnvironmentId}
               canRead={canReadAccess}
               canWrite={canWriteAccess}
+              canManage={canManagePermanentPairingCode}
               servedByEnvironment={isPrimaryAccess}
               endpointUrl={desktopServerExposureState?.endpointUrl}
               endpoints={visibleDesktopAdvertisedEndpoints}

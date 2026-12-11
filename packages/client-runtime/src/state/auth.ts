@@ -1,6 +1,7 @@
 import type {
   AuthAccessSnapshot,
   AuthApproveConnectDeviceInput,
+  AuthPermanentPairingCodeStatus,
   AuthRevokeConnectDeviceInput,
   AuthAccessStreamEvent,
   AuthAccessStreamSnapshotEvent,
@@ -11,11 +12,13 @@ import type {
 import { WS_METHODS } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { subscribe } from "../rpc/client.ts";
+import { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import {
   createEnvironmentCommand,
@@ -24,6 +27,22 @@ import {
 } from "./runtime.ts";
 
 const ACCESS_REQUEST_TIMEOUT_MS = 8_000;
+
+export type PermanentPairingCodeStatusResult = AuthPermanentPairingCodeStatus & {
+  readonly unsupported?: true;
+};
+
+const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
+
+export function isPermanentPairingCodeUnsupported(error: unknown): boolean {
+  if (isUndeclaredStatusError(error)) return error.status === 404;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "EnvironmentResourceNotFoundError"
+  );
+}
 
 export const EMPTY_AUTH_ACCESS_SNAPSHOT: AuthAccessSnapshot = {
   pairingLinks: [],
@@ -114,7 +133,14 @@ export function createAuthEnvironmentAtoms<R, E>(
           url: (urls) => urls.permanentPairingCode(),
           timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.permanentPairingCode({ headers }),
-        }),
+        }).pipe(
+          Effect.catchIf(
+            isPermanentPairingCodeUnsupported,
+            (): Effect.Effect<PermanentPairingCodeStatusResult> =>
+              Effect.succeed({ code: null, unsupported: true }),
+          ),
+          Effect.map((result): PermanentPairingCodeStatusResult => result),
+        ),
     }),
     rotatePermanentPairingCode: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-rotate-permanent-pairing-code",

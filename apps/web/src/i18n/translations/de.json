@@ -18430,12 +18430,13 @@
   "393269ea7643556e": "Wird erneuert…",
   "3561cce4967902c6": "Dieser Code kann nicht mehr angezeigt werden. Erneuern Sie ihn, um einen neuen zu erhalten.",
   "e232431b511d8767": "Nicht über KCode Connect, Tailscale Serve oder Funnel oder einen Reverse-Proxy verwendbar. Verwenden Sie dort einen einmaligen Pairing-Link.",
+  "30d9ca96f70dcc4d": "Es wird keine Adresse im lokalen Netzwerk oder Tailnet angekündigt, daher gibt es keinen Link und keinen QR-Code. Geben Sie den Code stattdessen auf dem Gerät ein.",
   "b11fb18366542533": "Dauerhaften Pairing-Code aktivieren?",
   "ba17f37693b3df0b": "Jeder in Ihrem lokalen Netzwerk oder Tailnet, der diesen Code besitzt, kann jederzeit ein Gerät mit vollem Zugriff koppeln, bis Sie ihn widerrufen.",
   "ccc9ee3b3c8611ae": "Dauerhaften Pairing-Code erneuern?",
   "2423f75171e7b6b6": "Der aktuelle Code funktioniert nicht mehr für neue Kopplungen. Bereits gekoppelte Geräte bleiben gekoppelt.",
   "9f67e21dfa30a5ea": "Dauerhaften Pairing-Code widerrufen?",
-  "7615abae08fa6e37": "Neue Geräte können damit nicht mehr koppeln. Bereits gekoppelte Geräte bleiben gekoppelt; widerrufen Sie sie bei Bedarf unten einzeln.",
+  "c2cd157b7580eb01": "Neue Geräte können damit nicht mehr koppeln. Bereits gekoppelte Geräte bleiben gekoppelt; widerrufen Sie sie bei Bedarf einzeln unter „Autorisierte Clients“.",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {

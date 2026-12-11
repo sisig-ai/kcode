@@ -46,7 +46,8 @@ model.
 One reusable, non-expiring code per environment, off by default; see [`EnvironmentAuth.ts`](../../apps/server/src/auth/EnvironmentAuth.ts) and [`pairingNetworkGate.ts`](../../apps/server/src/auth/pairingNetworkGate.ts).
 
 - [`PairingGrantStore.consume`](../../apps/server/src/auth/PairingGrantStore.ts) refuses a permanent-format code unless the caller passes `permanentCode: "allow"`. Only the browser-session and `/oauth/token` bootstrap paths may pass it, after `classifyPairingPeer` and the attempt limiter; MCP approval, peer links, and KCode Connect never do.
-- The gate reads the socket peer address only. Tailscale Serve, Funnel, and the Connect relay arrive on loopback with forwarding headers, and Funnel is public, so proxied loopback is refused. Never feed the gate `resolveClientIpAddress` ([`utils.ts`](../../apps/server/src/auth/utils.ts)).
+- The gate reads the socket peer address only. Forwarding headers refuse every peer, not only loopback: Tailscale Serve, Funnel, and the Connect relay arrive on loopback with forwarding headers, a LAN or Docker proxy arrives from a private address, and Funnel is public, so a proxied request is refused. Never feed the gate `resolveClientIpAddress` ([`utils.ts`](../../apps/server/src/auth/utils.ts)).
+- Reveal requires every scope the code carries, all standard client scopes, on top of `access:write`, just as rotate does. Revoke needs only `access:write`.
 - The pairing row holds only a hash. The raw code lives in the secret store and is valid only while its hash matches the active row.
 - The non-expiring row uses a far-future `expires_at`. Branch on `method === "permanent-code"`, never on the expiry.
 - Pairing stays human-only: no MCP tool or settings key may create, read, rotate, or revoke it.

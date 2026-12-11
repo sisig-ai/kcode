@@ -1,11 +1,12 @@
 import { managedCapabilityDenial } from "@kcode/client-runtime/contract-labels";
-import { PERMANENT_PAIRING_CODE_SUBJECT } from "@kcode/contracts";
+import { PERMANENT_PAIRING_CODE_SUBJECT, type AdvertisedEndpoint } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   MASKED_PERMANENT_PAIRING_CODE,
   isServerNetworkAccessible,
   pairedClientSessionTitle,
   resolveCurrentOriginPairingUrl,
+  resolvePermanentCodePairingUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
@@ -140,6 +141,88 @@ describe("managedCapabilityDenial for permanentPairingCode", () => {
     expect(
       managedCapabilityDenial({ ...denied, limits: {} }, "permanentPairingCode"),
     ).toBeUndefined();
+  });
+});
+
+describe("resolvePermanentCodePairingUrl", () => {
+  const endpoint = (httpBaseUrl: string, overrides: Partial<AdvertisedEndpoint> = {}) =>
+    ({
+      id: "desktop-lan:http://192.168.1.10:3773",
+      label: "LAN",
+      provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+      httpBaseUrl,
+      wsBaseUrl: httpBaseUrl,
+      reachability: "lan",
+      compatibility: { hostedHttpsApp: "unknown", desktopApp: "compatible" },
+      source: "server",
+      status: "available",
+      ...overrides,
+    }) as AdvertisedEndpoint;
+  const resolve = (overrides: Partial<Parameters<typeof resolvePermanentCodePairingUrl>[0]>) =>
+    resolvePermanentCodePairingUrl(
+      {
+        endpoints: overrides.endpoints ?? [],
+        defaultEndpointKey: overrides.defaultEndpointKey ?? null,
+        endpointUrl: overrides.endpointUrl ?? null,
+        servedByEnvironment: overrides.servedByEnvironment ?? false,
+        currentHref: overrides.currentHref ?? "http://127.0.0.1:3773/settings",
+      },
+      "abc",
+    );
+
+  it("accepts a LAN http endpointUrl and a Tailnet IP endpointUrl", () => {
+    expect(resolve({ endpointUrl: "http://192.168.1.10:3773" })).toBe(
+      "http://192.168.1.10:3773/pair#token=abc",
+    );
+    expect(resolve({ endpointUrl: "http://100.101.102.103:3773" })).toBe(
+      "http://100.101.102.103:3773/pair#token=abc",
+    );
+  });
+
+  it.each([
+    "https://box.tailnet.ts.net",
+    "https://anything.example.com",
+    "http://127.0.0.1:3773",
+    "http://box.tailnet.ts.net:3773",
+    "http://8.8.8.8:3773",
+  ])("rejects %s", (endpointUrl) => {
+    expect(resolve({ endpointUrl })).toBeNull();
+  });
+
+  it("prefers the default endpoint, then other available endpoints, then endpointUrl", () => {
+    const lan = endpoint("http://192.168.1.20:3773");
+    const tailnet = endpoint("http://100.101.102.103:3773", {
+      id: "tailscale-ip:http://100.101.102.103:3773",
+    });
+    expect(
+      resolve({
+        endpoints: [tailnet, lan],
+        defaultEndpointKey: "desktop-core:lan:http",
+        endpointUrl: "http://192.168.1.30:3773",
+      }),
+    ).toBe("http://192.168.1.20:3773/pair#token=abc");
+    expect(
+      resolve({
+        endpoints: [endpoint("https://box.tailnet.ts.net"), tailnet],
+        defaultEndpointKey: "desktop-core:lan:http",
+      }),
+    ).toBe("http://100.101.102.103:3773/pair#token=abc");
+    expect(
+      resolve({
+        endpoints: [endpoint("http://192.168.1.20:3773", { status: "unavailable" })],
+        endpointUrl: "http://192.168.1.30:3773",
+      }),
+    ).toBe("http://192.168.1.30:3773/pair#token=abc");
+  });
+
+  it("uses the current origin only when served by the environment", () => {
+    expect(
+      resolve({
+        servedByEnvironment: true,
+        currentHref: "http://192.168.1.40:3773/settings/access",
+      }),
+    ).toBe("http://192.168.1.40:3773/pair#token=abc");
+    expect(resolve({ currentHref: "http://192.168.1.40:3773/settings/access" })).toBeNull();
   });
 });
 
