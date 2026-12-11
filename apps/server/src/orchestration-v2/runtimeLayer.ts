@@ -31,6 +31,7 @@ import * as DailyRollover from "../rollover/DailyRollover.ts";
 import * as RolloverStore from "../rollover/RolloverStore.ts";
 import * as MemoryConsolidation from "../consolidation/MemoryConsolidation.ts";
 import * as SuiteWiki from "../wiki/SuiteWiki.ts";
+import * as SuiteKanban from "../kanban/SuiteKanban.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
@@ -602,6 +603,7 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
+  SuiteKanban.layer.pipe(Layer.provide(layerSuiteProvided)),
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

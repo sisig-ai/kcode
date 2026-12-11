@@ -307,6 +307,7 @@ const make = Effect.gen(function* () {
             return yield* assembleCard(existing, DEFAULT_COMMENT_LIMIT, 0);
           }
         }
+        yield* KanbanStore.ensureKanbanPrefix(input.suiteId);
         const allocated = yield* KanbanStore.allocateCardSeq(input.suiteId);
         if (allocated === null) {
           return yield* new SuiteService.SuiteNotFoundError({ suiteId: input.suiteId });

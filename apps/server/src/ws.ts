@@ -255,6 +255,7 @@ import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
 import * as SuiteWiki from "./wiki/SuiteWiki.ts";
+import * as SuiteKanban from "./kanban/SuiteKanban.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -1578,6 +1579,7 @@ export const layerWsRpc = (
       const suiteService = yield* SuiteService.SuiteService;
       const memoryConsolidation = yield* MemoryConsolidation.MemoryConsolidation;
       const suiteWiki = yield* SuiteWiki.SuiteWiki;
+      const suiteKanban = yield* SuiteKanban.SuiteKanban;
       const mcpApiTokens = yield* McpApiTokenStore.McpApiTokenStore;
       const controlPlaneMove = yield* ControlPlaneMove.ControlPlaneMove;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -3530,6 +3532,26 @@ export const layerWsRpc = (
             Effect.map((runId) => ({ runId })),
             Effect.mapError(toSuiteRpcError),
           ),
+        [WS_METHODS.suitesKanbanList]: (input) =>
+          suiteKanban.listCards(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesKanbanReadCard]: (input) =>
+          suiteKanban.readCard(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesKanbanCreateCard]: (input) =>
+          suiteKanban
+            .createCard({ ...input, actor: { role: "user", threadId: null } })
+            .pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesKanbanUpdateCard]: (input) =>
+          suiteKanban
+            .updateCard({ ...input, actor: { role: "user", threadId: null } })
+            .pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesKanbanAddComment]: (input) =>
+          suiteKanban
+            .addComment({ ...input, actor: { role: "user", threadId: null } })
+            .pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.suitesKanbanSetArtifactLink]: (input) =>
+          suiteKanban
+            .setArtifactLink({ ...input, actor: { role: "user", threadId: null } })
+            .pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.mcpApiTokensList]: () =>
           mcpApiTokens.list().pipe(
             Effect.map((tokens) => ({ tokens: [...tokens] })),

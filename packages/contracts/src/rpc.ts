@@ -82,6 +82,17 @@ import {
   MemoryDismissProposalResult,
 } from "./memoryConsolidation.ts";
 import {
+  KanbanCard,
+  KanbanComment,
+  SuiteKanbanAddCommentInput,
+  SuiteKanbanCreateCardInput,
+  SuiteKanbanListInput,
+  SuiteKanbanListResult,
+  SuiteKanbanReadCardInput,
+  SuiteKanbanSetArtifactLinkInput,
+  SuiteKanbanUpdateCardInput,
+} from "./suiteKanban.ts";
+import {
   SuiteWikiApplyRunInput,
   SuiteWikiIndexInput,
   SuiteWikiLintInput,
@@ -702,6 +713,12 @@ export const WS_METHODS = {
   suitesWikiApplyRun: "suites.wiki.applyRun",
   suitesWikiRejectRun: "suites.wiki.rejectRun",
   suitesWikiUndoRun: "suites.wiki.undoRun",
+  suitesKanbanList: "suites.kanban.list",
+  suitesKanbanReadCard: "suites.kanban.readCard",
+  suitesKanbanCreateCard: "suites.kanban.createCard",
+  suitesKanbanUpdateCard: "suites.kanban.updateCard",
+  suitesKanbanAddComment: "suites.kanban.addComment",
+  suitesKanbanSetArtifactLink: "suites.kanban.setArtifactLink",
   mcpApiTokensList: "mcpApiTokens.list",
   mcpApiTokensCreate: "mcpApiTokens.create",
   mcpApiTokensRevoke: "mcpApiTokens.revoke",
@@ -2193,6 +2210,42 @@ const WsSuitesWikiUndoRunRpc = Rpc.make(WS_METHODS.suitesWikiUndoRun, {
   error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
 });
 
+const WsSuitesKanbanListRpc = Rpc.make(WS_METHODS.suitesKanbanList, {
+  payload: SuiteKanbanListInput,
+  success: SuiteKanbanListResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesKanbanReadCardRpc = Rpc.make(WS_METHODS.suitesKanbanReadCard, {
+  payload: SuiteKanbanReadCardInput,
+  success: KanbanCard,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesKanbanCreateCardRpc = Rpc.make(WS_METHODS.suitesKanbanCreateCard, {
+  payload: SuiteKanbanCreateCardInput,
+  success: KanbanCard,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesKanbanUpdateCardRpc = Rpc.make(WS_METHODS.suitesKanbanUpdateCard, {
+  payload: SuiteKanbanUpdateCardInput,
+  success: KanbanCard,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesKanbanAddCommentRpc = Rpc.make(WS_METHODS.suitesKanbanAddComment, {
+  payload: SuiteKanbanAddCommentInput,
+  success: KanbanComment,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesKanbanSetArtifactLinkRpc = Rpc.make(WS_METHODS.suitesKanbanSetArtifactLink, {
+  payload: SuiteKanbanSetArtifactLinkInput,
+  success: KanbanCard,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
 const WsMcpApiTokensListRpc = Rpc.make(WS_METHODS.mcpApiTokensList, {
   payload: Schema.Struct({}),
   success: McpApiTokenListResult,
@@ -3219,6 +3272,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsSuitesWikiApplyRunRpc,
   WsSuitesWikiRejectRunRpc,
   WsSuitesWikiUndoRunRpc,
+  WsSuitesKanbanListRpc,
+  WsSuitesKanbanReadCardRpc,
+  WsSuitesKanbanCreateCardRpc,
+  WsSuitesKanbanUpdateCardRpc,
+  WsSuitesKanbanAddCommentRpc,
+  WsSuitesKanbanSetArtifactLinkRpc,
   WsMcpApiTokensListRpc,
   WsMcpApiTokensCreateRpc,
   WsMcpApiTokensRevokeRpc,

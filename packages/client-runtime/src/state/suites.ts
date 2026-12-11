@@ -234,6 +234,30 @@ export function createSuiteEnvironmentAtoms<R, E>(
         label: "environment-data:suites:wiki-undo-run",
         tag: WS_METHODS.suitesWikiUndoRun,
       }),
+      kanbanList: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:kanban-list",
+        tag: WS_METHODS.suitesKanbanList,
+      }),
+      kanbanReadCard: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:kanban-read-card",
+        tag: WS_METHODS.suitesKanbanReadCard,
+      }),
+      kanbanCreateCard: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:kanban-create-card",
+        tag: WS_METHODS.suitesKanbanCreateCard,
+      }),
+      kanbanUpdateCard: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:kanban-update-card",
+        tag: WS_METHODS.suitesKanbanUpdateCard,
+      }),
+      kanbanAddComment: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:kanban-add-comment",
+        tag: WS_METHODS.suitesKanbanAddComment,
+      }),
+      kanbanSetArtifactLink: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:kanban-set-artifact-link",
+        tag: WS_METHODS.suitesKanbanSetArtifactLink,
+      }),
       forgetSuiteMemory: createEnvironmentRpcCommand(runtime, {
         label: "environment-data:suites:forget-suite-memory",
         tag: WS_METHODS.suitesForgetMemory,

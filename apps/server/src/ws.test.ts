@@ -28,6 +28,7 @@ import {
   MessageId,
   mcpClientScopes,
   ProjectId,
+  SuiteId,
   ThreadId,
   TurnItemId,
   ProviderDriverKind,
@@ -39,6 +40,8 @@ import {
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
   type AuthAccessStreamEvent,
+  type KanbanCard,
+  type KanbanComment,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
@@ -162,6 +165,7 @@ import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
 import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
 import * as SuiteWiki from "./wiki/SuiteWiki.ts";
+import * as SuiteKanban from "./kanban/SuiteKanban.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
@@ -906,6 +910,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(SuiteService.SuiteService)({}),
   Layer.mock(MemoryConsolidation.MemoryConsolidation)({}),
   Layer.mock(SuiteWiki.SuiteWiki)({}),
+  Layer.mock(SuiteKanban.SuiteKanban)({}),
   Layer.mock(ControlPlaneMove.ControlPlaneMove)({}),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
@@ -2286,6 +2291,136 @@ it.effect("memory consolidation RPCs list runs, proposals and approvals", () =>
         scope: { kind: "maestro" },
       });
       assert.equal(now.run?.runId, "run-1");
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+// Narrow the client to the kanban RPCs under test; the full group's types are costly.
+const kanbanTags = [
+  WS_METHODS.suitesKanbanList,
+  WS_METHODS.suitesKanbanReadCard,
+  WS_METHODS.suitesKanbanCreateCard,
+  WS_METHODS.suitesKanbanAddComment,
+] as const;
+type KanbanRpcTag = (typeof kanbanTags)[number];
+const kanbanRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (tag): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, KanbanRpcTag> =>
+      !(kanbanTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+it.effect("kanban RPCs create a card, comment as the user and read it back", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const suiteId = SuiteId.make("suite-kanban-rpc-test");
+    const writeActorRoles: Array<string> = [];
+    let card: KanbanCard = {
+      id: "card-1",
+      suiteId,
+      cardKey: "PK-001",
+      seq: 1,
+      title: "",
+      status: "todo",
+      position: 0,
+      archivedAt: null,
+      commentCount: 0,
+      artifactCount: 0,
+      createdAt: "2026-12-09T04:00:00.000Z",
+      updatedAt: "2026-12-09T04:00:00.000Z",
+      description: "",
+      artifacts: [],
+      comments: [],
+      commentOffset: 0,
+    };
+    let comment: KanbanComment | null = null;
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(SuiteKanban.SuiteKanban)({
+        createCard: (input) => {
+          writeActorRoles.push(input.actor.role);
+          card = {
+            ...card,
+            suiteId: input.suiteId,
+            title: input.title,
+            status: input.status ?? "todo",
+            description: input.description ?? "",
+          };
+          return Effect.succeed(card);
+        },
+        addComment: (input) => {
+          writeActorRoles.push(input.actor.role);
+          comment = {
+            id: "comment-1",
+            cardId: card.id,
+            body: input.body,
+            authorRole: input.actor.role,
+            authorThreadId: input.actor.threadId,
+            createdAt: "2026-12-09T04:00:00.000Z",
+          };
+          return Effect.succeed(comment);
+        },
+        readCard: () =>
+          Effect.succeed({
+            ...card,
+            comments: comment === null ? [] : [comment],
+            commentCount: comment === null ? 0 : 1,
+          }),
+      }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("kanban-rpc-test"),
+        subject: "kanban-rpc-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(kanbanRpcs);
+
+      const created = yield* client[WS_METHODS.suitesKanbanCreateCard]({
+        suiteId,
+        title: "First card",
+      });
+      assert.equal(created.cardKey, "PK-001");
+
+      const added = yield* client[WS_METHODS.suitesKanbanAddComment]({
+        suiteId,
+        card: created.cardKey,
+        body: "Hello board",
+      });
+      assert.equal(added.authorRole, "user");
+      assert.deepEqual(writeActorRoles, ["user", "user"]);
+
+      const read = yield* client[WS_METHODS.suitesKanbanReadCard]({
+        suiteId,
+        card: created.cardKey,
+      });
+      assert.equal(read.comments[0]?.authorRole, "user");
+      assert.equal(read.comments[0]?.body, "Hello board");
     }).pipe(Effect.provide(rpcLayer));
   }).pipe(
     Effect.provide(

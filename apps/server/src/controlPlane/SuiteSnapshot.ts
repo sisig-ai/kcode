@@ -10,6 +10,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as KanbanStore from "../kanban/KanbanStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 
 /** A BLOB column, carried as base64 so the snapshot survives JSON. */
@@ -405,6 +406,12 @@ const make = Effect.gen(function* () {
             const columns = yield* targetColumnsOf(suiteId, spec.table);
             yield* insertRows(suiteId, spec.table, columns, rows);
           }
+          yield* KanbanStore.ensureKanbanPrefix(suiteId).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.mapError(
+              (cause) => new SuiteSnapshotWriteError({ suiteId, table: "suites", cause }),
+            ),
+          );
           // Written last, so the chat row exists whatever order the payload lists its tables in.
           yield* setChatHandoff(suiteId, coordinatorThreadId, options.chatHandoff);
         }),

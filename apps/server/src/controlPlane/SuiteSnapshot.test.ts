@@ -11,6 +11,7 @@ import {
 } from "@kcode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -593,5 +594,36 @@ it.effect("moves one Suite, its chat and its bound tasks, then replaces them ide
         "a local import clears the move",
       );
     }),
+  ),
+);
+
+it.effect("repairs the kanban prefix of a snapshot from an older server on import", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const source = yield* makeDatabase();
+      const target = yield* makeDatabase();
+      const sourceSql = Context.get(source, SqlClient.SqlClient);
+      const targetSql = Context.get(target, SqlClient.SqlClient);
+      const snapshots = Context.get(target, SuiteSnapshot.SuiteSnapshot);
+
+      yield* seed(sourceSql);
+      const payload = yield* Context.get(source, SuiteSnapshot.SuiteSnapshot).exportSuite(suiteId);
+      const legacy = JSON.parse(JSON.stringify(payload)) as SuiteSnapshot.SuiteSnapshotPayload;
+      const suiteRow = legacy.tables["suites"]!.find((row) => row["suite_id"] === suiteId)!;
+      const mutableRow = suiteRow as Record<string, unknown>;
+      delete mutableRow["kanban_prefix"];
+      delete mutableRow["kanban_next_seq"];
+      const digests = yield* Digest.Digest;
+      (legacy as { digest: string }).digest = yield* digests
+        .digestHex(Digest.sha256, new TextEncoder().encode(JSON.stringify(sortKeys(legacy.tables))))
+        .pipe(Effect.orDie);
+
+      yield* snapshots.importSuite(legacy, { chatHandoff: null });
+
+      const rows = yield* targetSql`
+        SELECT kanban_prefix AS "kanban_prefix" FROM suites WHERE suite_id = ${suiteId}
+      `;
+      assert.equal(rows[0]?.["kanban_prefix"], "STT");
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
   ),
 );

@@ -1,5 +1,6 @@
 /** SQL reads and writes for a Suite's kanban cards, comments, and artifact links. */
 import { type SuiteId, type SuiteKanbanSummary } from "@kcode/contracts";
+import { deriveKanbanPrefix, uniqueKanbanPrefix } from "@kcode/shared/suiteKanban";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -112,6 +113,29 @@ export const readKanbanSummary = Effect.fn("KanbanStore.readKanbanSummary")(func
       done: row?.done ?? 0,
     },
   } satisfies SuiteKanbanSummary;
+});
+
+export const ensureKanbanPrefix = Effect.fn("KanbanStore.ensureKanbanPrefix")(function* (
+  suiteId: SuiteId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly title: string; readonly prefix: string }>`
+      SELECT title, kanban_prefix AS "prefix" FROM suites WHERE suite_id = ${suiteId}
+    `;
+  const row = rows[0];
+  if (row === undefined) return null;
+  if (row.prefix !== "") return row.prefix;
+  const others = yield* sql<{ readonly prefix: string }>`
+      SELECT kanban_prefix AS "prefix" FROM suites WHERE suite_id != ${suiteId}
+    `;
+  const taken = new Set(others.map((entry) => entry.prefix));
+  const prefix = uniqueKanbanPrefix(deriveKanbanPrefix(row.title), (candidate) =>
+    taken.has(candidate),
+  );
+  yield* sql`
+      UPDATE suites SET kanban_prefix = ${prefix} WHERE suite_id = ${suiteId}
+    `;
+  return prefix;
 });
 
 export const allocateCardSeq = Effect.fn("KanbanStore.allocateCardSeq")(function* (

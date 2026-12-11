@@ -170,6 +170,24 @@ it.effect("gives a second same-titled Suite PK2 and a rename keeps the prefix", 
   );
 });
 
+it.effect("repairs an empty kanban prefix before minting a card key", () => {
+  const test = makeTest();
+  return test.run(({ suites, kanban, sql }) =>
+    Effect.gen(function* () {
+      const suite = yield* createSuite(suites, "Project KCode");
+      yield* sql`
+        UPDATE suites SET kanban_prefix = '' WHERE suite_id = ${suite.id}
+      `;
+      const card = yield* kanban.createCard({ suiteId: suite.id, title: "One", actor });
+      assert.equal(card.cardKey, "PK-001");
+      const rows = yield* sql<{ readonly prefix: string }>`
+        SELECT kanban_prefix AS "prefix" FROM suites WHERE suite_id = ${suite.id}
+      `;
+      assert.equal(rows[0]?.prefix, "PK");
+    }),
+  );
+});
+
 it.effect("mints 25 distinct keys under concurrent creates", () => {
   const test = makeTest();
   return test.run(({ suites, kanban }) =>

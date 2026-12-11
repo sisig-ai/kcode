@@ -85,6 +85,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.suitesWikiApplyRun]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesWikiRejectRun]: AuthOrchestrationOperateScope,
   [WS_METHODS.suitesWikiUndoRun]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesKanbanCreateCard]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesKanbanUpdateCard]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesKanbanAddComment]: AuthOrchestrationOperateScope,
+  [WS_METHODS.suitesKanbanSetArtifactLink]: AuthOrchestrationOperateScope,
   // Listing reveals who can reach this environment, so it needs the same grant as creating one.
   [WS_METHODS.mcpApiTokensList]: AuthAccessWriteScope,
   [WS_METHODS.mcpApiTokensCreate]: AuthAccessWriteScope,
