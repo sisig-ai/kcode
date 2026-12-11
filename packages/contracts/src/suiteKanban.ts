@@ -42,7 +42,7 @@ const KanbanCardRef = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(KANBAN_CARD_REF_MAX_LENGTH),
 );
-const KanbanClientId = Schema.String.check(
+export const KanbanClientId = Schema.String.check(
   Schema.isMaxLength(KANBAN_ID_MAX_LENGTH),
   Schema.isPattern(KANBAN_UUID_PATTERN),
 );

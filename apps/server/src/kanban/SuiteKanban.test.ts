@@ -3,7 +3,6 @@ import {
   type ModelSelection,
   ProjectId,
   ProviderInstanceId,
-  SuiteId,
   ThreadId,
   suiteScopeId,
 } from "@kcode/contracts";
@@ -254,6 +253,12 @@ it.effect(
         );
         assert.instanceOf(refused, SuiteService.SuiteInputError);
 
+        const badCardId = yield* Effect.flip(
+          kanban.createCard({ suiteId: suite.id, id: "PK-001", title: "Bad id", actor }),
+        );
+        assert.instanceOf(badCardId, SuiteService.SuiteInputError);
+        assert.equal(badCardId.reason, "A client id needs to be a UUID.");
+
         const commentId = "00000000-0000-4000-8000-0000000000bb";
         const comment = yield* kanban.addComment({
           suiteId: suite.id,
@@ -275,6 +280,30 @@ it.effect(
           (yield* kanban.readCard({ suiteId: suite.id, card: created.cardKey })).commentCount,
           1,
         );
+
+        const second = yield* kanban.createCard({ suiteId: suite.id, title: "Second", actor });
+        const wrongCard = yield* Effect.flip(
+          kanban.addComment({
+            suiteId: suite.id,
+            card: second.cardKey,
+            id: commentId,
+            body: "Wrong card",
+            actor,
+          }),
+        );
+        assert.instanceOf(wrongCard, SuiteService.SuiteInputError);
+
+        const badCommentId = yield* Effect.flip(
+          kanban.addComment({
+            suiteId: suite.id,
+            card: created.cardKey,
+            id: "PK-001",
+            body: "Bad id",
+            actor,
+          }),
+        );
+        assert.instanceOf(badCommentId, SuiteService.SuiteInputError);
+        assert.equal(badCommentId.reason, "A client id needs to be a UUID.");
       }),
     );
   },
@@ -337,6 +366,10 @@ it.effect("edits a card and renumbers lanes through moves and reorders", () => {
       assert.equal(done.position, 0);
       const summary = yield* suites.get(suite.id);
       assert.deepEqual(summary.kanban?.counts, { todo: 1, in_progress: 1, blocked: 0, done: 1 });
+      assert.deepEqual(
+        (yield* kanban.listCards({ suiteId: suite.id })).cards.map((card) => card.cardKey),
+        [c.cardKey, b.cardKey, a.cardKey],
+      );
 
       const unknown = yield* Effect.flip(kanban.readCard({ suiteId: suite.id, card: "PK-999" }));
       assert.instanceOf(unknown, SuiteService.SuiteInputError);
@@ -377,6 +410,55 @@ it.effect("archive hides a card, restore brings it back, and its key is never re
     }),
   );
 });
+
+it.effect(
+  "restore puts a card at the end of its lane, and naming its lane does not move it",
+  () => {
+    const test = makeTest();
+    return test.run(({ suites, kanban }) =>
+      Effect.gen(function* () {
+        const suite = yield* createSuite(suites, "Project KCode");
+        const a = yield* kanban.createCard({ suiteId: suite.id, title: "A", actor });
+        const b = yield* kanban.createCard({ suiteId: suite.id, title: "B", actor });
+        const c = yield* kanban.createCard({ suiteId: suite.id, title: "C", actor });
+
+        yield* kanban.updateCard({ suiteId: suite.id, card: a.cardKey, status: "todo", actor });
+        assert.deepEqual(
+          (yield* kanban.listCards({ suiteId: suite.id })).cards.map((card) => [
+            card.cardKey,
+            card.position,
+          ]),
+          [
+            [a.cardKey, 0],
+            [b.cardKey, 1],
+            [c.cardKey, 2],
+          ],
+        );
+
+        yield* kanban.updateCard({ suiteId: suite.id, card: a.cardKey, archived: true, actor });
+        const restored = yield* kanban.updateCard({
+          suiteId: suite.id,
+          card: a.cardKey,
+          archived: false,
+          actor,
+        });
+        assert.equal(restored.archivedAt, null);
+        assert.equal(restored.position, 2);
+        assert.deepEqual(
+          (yield* kanban.listCards({ suiteId: suite.id })).cards.map((card) => [
+            card.cardKey,
+            card.position,
+          ]),
+          [
+            [b.cardKey, 0],
+            [c.cardKey, 1],
+            [a.cardKey, 2],
+          ],
+        );
+      }),
+    );
+  },
+);
 
 it.effect("returns 30 comments in creation order and pages them", () => {
   const test = makeTest();
@@ -487,7 +569,7 @@ it.effect("links artifacts many-to-many and drops links with a deleted artifact"
   );
 });
 
-it.effect("reports lane counts and a stamp that moves on a create, a comment and a link", () => {
+it.effect("reports lane counts and a stamp that moves on every write", () => {
   const test = makeTest();
   return test.run(({ suites, kanban }) =>
     Effect.gen(function* () {
@@ -502,7 +584,15 @@ it.effect("reports lane counts and a stamp that moves on a create, a comment and
       assert.deepEqual(afterCreate?.counts, { todo: 1, in_progress: 0, blocked: 0, done: 0 });
       assert.notEqual(afterCreate?.stamp, before?.stamp);
 
-      yield* TestClock.adjust("1 millis");
+      yield* kanban.updateCard({
+        suiteId: suite.id,
+        card: card.cardKey,
+        title: "One renamed",
+        actor,
+      });
+      const afterEdit = (yield* suites.get(suite.id)).kanban;
+      assert.notEqual(afterEdit?.stamp, afterCreate?.stamp);
+
       yield* kanban.addComment({
         suiteId: suite.id,
         card: card.cardKey,
@@ -510,9 +600,8 @@ it.effect("reports lane counts and a stamp that moves on a create, a comment and
         actor,
       });
       const afterComment = (yield* suites.get(suite.id)).kanban;
-      assert.notEqual(afterComment?.stamp, afterCreate?.stamp);
+      assert.notEqual(afterComment?.stamp, afterEdit?.stamp);
 
-      yield* TestClock.adjust("1 millis");
       yield* kanban.setArtifactLink({
         suiteId: suite.id,
         card: card.cardKey,
@@ -522,6 +611,52 @@ it.effect("reports lane counts and a stamp that moves on a create, a comment and
       });
       const afterLink = (yield* suites.get(suite.id)).kanban;
       assert.notEqual(afterLink?.stamp, afterComment?.stamp);
+
+      yield* kanban.setArtifactLink({
+        suiteId: suite.id,
+        card: card.cardKey,
+        artifact: "plan.md",
+        linked: false,
+        actor,
+      });
+      const afterUnlink = (yield* suites.get(suite.id)).kanban;
+      assert.notEqual(afterUnlink?.stamp, afterLink?.stamp);
+
+      yield* kanban.setArtifactLink({
+        suiteId: suite.id,
+        card: card.cardKey,
+        artifact: "plan.md",
+        linked: true,
+        actor,
+      });
+      const afterRelink = (yield* suites.get(suite.id)).kanban;
+      assert.notEqual(afterRelink?.stamp, afterUnlink?.stamp);
+
+      yield* kanban.updateCard({
+        suiteId: suite.id,
+        card: card.cardKey,
+        status: "in_progress",
+        actor,
+      });
+      const afterMove = (yield* suites.get(suite.id)).kanban;
+      assert.notEqual(afterMove?.stamp, afterRelink?.stamp);
+
+      yield* kanban.updateCard({
+        suiteId: suite.id,
+        card: card.cardKey,
+        archived: true,
+        actor,
+      });
+      const afterArchive = (yield* suites.get(suite.id)).kanban;
+      assert.notEqual(afterArchive?.stamp, afterMove?.stamp);
+
+      yield* suites.deleteArtifact({ suiteId: suite.id, name: "plan.md" });
+      const afterDelete = (yield* suites.get(suite.id)).kanban;
+      assert.notEqual(afterDelete?.stamp, afterArchive?.stamp);
+      assert.deepEqual(
+        (yield* kanban.readCard({ suiteId: suite.id, card: card.cardKey })).artifacts,
+        [],
+      );
 
       const listed = yield* suites.list;
       assert.equal(listed.find((entry) => entry.id === suite.id)?.kanban?.prefix, "PK");
@@ -570,8 +705,39 @@ it.effect("finds cards by query and key case-insensitively", () => {
         (yield* kanban.readCard({ suiteId: suite.id, card: card.cardKey.toLowerCase() })).id,
         card.id,
       );
-      const bySuiteId = SuiteId.make(suite.id);
-      assert.equal(bySuiteId, suite.id);
+      const found = yield* kanban.listCards({ suiteId: suite.id, query: "PARSER" });
+      assert.equal(found.total, 1);
+      assert.deepEqual(
+        found.cards.map((entry) => [entry.id, entry.suiteId, entry.cardKey, entry.title]),
+        [[card.id, suite.id, card.cardKey, "Parser work"]],
+      );
+      assert.equal(
+        (yield* kanban.readCard({ suiteId: suite.id, card: card.cardKey })).suiteId,
+        suite.id,
+      );
+    }),
+  );
+});
+
+it.effect("escapes LIKE wildcards in a search query", () => {
+  const test = makeTest();
+  return test.run(({ suites, kanban }) =>
+    Effect.gen(function* () {
+      const suite = yield* createSuite(suites, "Project KCode");
+      yield* kanban.createCard({ suiteId: suite.id, title: "100% done", actor });
+      yield* kanban.createCard({ suiteId: suite.id, title: "snake_case", actor });
+      assert.deepEqual(
+        (yield* kanban.listCards({ suiteId: suite.id, query: "%" })).cards.map(
+          (entry) => entry.title,
+        ),
+        ["100% done"],
+      );
+      assert.deepEqual(
+        (yield* kanban.listCards({ suiteId: suite.id, query: "_" })).cards.map(
+          (entry) => entry.title,
+        ),
+        ["snake_case"],
+      );
     }),
   );
 });

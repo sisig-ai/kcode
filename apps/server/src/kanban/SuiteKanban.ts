@@ -6,6 +6,7 @@ import {
   KANBAN_TITLE_MAX_LENGTH,
   KanbanAuthorRole,
   KanbanCardStatus,
+  KanbanClientId,
   type KanbanAuthorRole as KanbanAuthorRoleType,
   type KanbanCard,
   type KanbanCardStatus as KanbanCardStatusType,
@@ -76,6 +77,7 @@ const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
 const isKanbanCardStatus = Schema.is(KanbanCardStatus);
 const isKanbanAuthorRole = Schema.is(KanbanAuthorRole);
+const isKanbanClientId = Schema.is(KanbanClientId);
 const isSuiteInputError = Schema.is(SuiteService.SuiteInputError);
 const isSuiteNotFoundError = Schema.is(SuiteService.SuiteNotFoundError);
 const isSuiteReadOnlyError = Schema.is(SuiteService.SuiteReadOnlyError);
@@ -167,7 +169,9 @@ const make = Effect.gen(function* () {
       sql.withTransaction(
         Effect.gen(function* () {
           yield* assertWritable(suiteId);
-          return yield* effect;
+          const result = yield* effect;
+          yield* KanbanStore.bumpKanbanRevision(suiteId);
+          return result;
         }),
       ),
     );
@@ -203,6 +207,11 @@ const make = Effect.gen(function* () {
     isKanbanAuthorRole(actor.role)
       ? Effect.succeed(actor)
       : Effect.fail(inputError("A Kanban actor needs a known role."));
+
+  const validateClientId = (id: string | undefined) =>
+    id === undefined || isKanbanClientId(id)
+      ? Effect.succeed(id)
+      : Effect.fail(inputError("A client id needs to be a UUID."));
 
   const findCardOrFail = Effect.fnUntraced(function* (suiteId: SuiteId, ref: string) {
     const trimmed = ref.trim();
@@ -292,6 +301,7 @@ const make = Effect.gen(function* () {
     const description = yield* validateDescription(input.description ?? "");
     const status = yield* validateStatus(input.status ?? "todo");
     const actor = yield* validateActor(input.actor);
+    yield* validateClientId(input.id);
 
     const created = yield* runWrite(
       input.suiteId,
@@ -356,7 +366,12 @@ const make = Effect.gen(function* () {
         const archivedAfter = input.archived === undefined ? wasArchived : input.archived;
         const archivedAt =
           input.archived === undefined ? card.archivedAt : input.archived ? now : null;
-        const moving = input.status !== undefined || input.position !== undefined;
+        const restoring = wasArchived && input.archived === false;
+        const sameStatusNoPosition =
+          status !== undefined && nextStatus === card.status && input.position === undefined;
+        const moving =
+          restoring ||
+          ((input.status !== undefined || input.position !== undefined) && !sameStatusNoPosition);
 
         if (moving && !archivedAfter) {
           const laneIds = (yield* KanbanStore.listLaneCardIds(input.suiteId, nextStatus)).filter(
@@ -403,10 +418,12 @@ const make = Effect.gen(function* () {
     if (input.body.trim() === "" || input.body.length > KANBAN_COMMENT_MAX_LENGTH) {
       return yield* inputError(`A comment needs 1-${KANBAN_COMMENT_MAX_LENGTH} characters.`);
     }
+    yield* validateClientId(input.id);
 
     const comment = yield* runWrite(
       input.suiteId,
       Effect.gen(function* () {
+        const card = yield* findCardOrFail(input.suiteId, input.card);
         if (input.id !== undefined) {
           const existing = yield* KanbanStore.findCommentById(input.id);
           if (existing !== null) {
@@ -415,10 +432,14 @@ const make = Effect.gen(function* () {
                 `A Kanban comment with id "${input.id}" already exists in another Suite.`,
               );
             }
+            if (existing.cardId !== card.id) {
+              return yield* inputError(
+                `A Kanban comment with id "${input.id}" already belongs to another card.`,
+              );
+            }
             return toComment(existing);
           }
         }
-        const card = yield* findCardOrFail(input.suiteId, input.card);
         const now = yield* nowIso;
         const id = input.id ?? (yield* randomUuidV4);
         yield* KanbanStore.insertComment({

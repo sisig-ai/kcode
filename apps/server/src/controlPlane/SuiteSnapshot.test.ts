@@ -95,13 +95,13 @@ const seed = (sql: SqlClient.SqlClient) =>
         suite_id, title, goal, coordinator_thread_id, created_at, archived_at, color, instructions,
         autonomy_enabled, autonomy_paused, autonomy_daily_limit, quiet_hours_json,
         background_model_selection_json, authority_preset, notify_approvals, notify_failures, icon,
-        slug, kanban_prefix, kanban_next_seq
+        slug, kanban_prefix, kanban_next_seq, kanban_revision
       ) VALUES (
         ${suiteId}, 'Ship the thing', 'Ship it every week', ${coordinatorThreadId}, ${at(1)}, NULL,
         'teal', 'Be brief. Ship on Fridays.',
         1, 1, 7, '{"start":"22:00","end":"06:00"}',
         '{"instanceId":"codex","model":"gpt-5.4-mini"}', 'broad', 0, 1, 'rocket',
-        'ship-the-thing', 'SHIP', 3
+        'ship-the-thing', 'SHIP', 3, 7
       )
     `;
     yield* sql`
@@ -513,11 +513,12 @@ it.effect("moves one Suite, its chat and its bound tasks, then replaces them ide
       );
       assert.deepStrictEqual(
         (yield* targetSql`
-          SELECT kanban_prefix AS "kanban_prefix", kanban_next_seq AS "kanban_next_seq"
+          SELECT kanban_prefix AS "kanban_prefix", kanban_next_seq AS "kanban_next_seq",
+                 kanban_revision AS "kanban_revision"
           FROM suites WHERE suite_id = ${suiteId}
-        `).map((row) => [row["kanban_prefix"], row["kanban_next_seq"]]),
-        [["SHIP", 3]],
-        "the kanban prefix and counter travel",
+        `).map((row) => [row["kanban_prefix"], row["kanban_next_seq"], row["kanban_revision"]]),
+        [["SHIP", 3, 7]],
+        "the kanban prefix, counter and revision travel",
       );
       for (const table of [
         "suite_kanban_cards",
@@ -613,6 +614,7 @@ it.effect("repairs the kanban prefix of a snapshot from an older server on impor
       const mutableRow = suiteRow as Record<string, unknown>;
       delete mutableRow["kanban_prefix"];
       delete mutableRow["kanban_next_seq"];
+      delete mutableRow["kanban_revision"];
       const digests = yield* Digest.Digest;
       (legacy as { digest: string }).digest = yield* digests
         .digestHex(Digest.sha256, new TextEncoder().encode(JSON.stringify(sortKeys(legacy.tables))))

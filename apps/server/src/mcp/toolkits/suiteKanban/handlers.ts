@@ -73,7 +73,12 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
         let total = 0;
         for (const suite of listed.filter((candidate) => candidate.archivedAt === null)) {
           const result = yield* kanban
-            .listCards({ ...filters, suiteId: suite.id, limit: 500, offset: 0 })
+            .listCards({
+              ...filters,
+              suiteId: suite.id,
+              limit: Math.min(500, offset + limit),
+              offset: 0,
+            })
             .pipe(Effect.mapError(suiteFailure));
           total += result.total;
           cards.push(

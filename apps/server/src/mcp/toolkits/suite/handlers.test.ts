@@ -4385,6 +4385,24 @@ it.effect(
           {},
         )) as unknown as SuiteKanbanListResult;
         expect(listed.total).toBe(1);
+
+        const badId = yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+          title: "Bad id card",
+          id: "PK-001",
+        });
+        expect(badId).toMatchObject({
+          _tag: "AiError",
+          reason: { _tag: "ToolParameterValidationError", toolName: "suite_kanban_upsert" },
+          message: expect.stringContaining('at ["id"]'),
+        });
+        expect(
+          (yield* invoke(
+            kanban,
+            alpha.coordinatorThreadId,
+            "suite_kanban_list",
+            {},
+          )) as unknown as SuiteKanbanListResult,
+        ).toMatchObject({ total: 1 });
       }),
     );
   },

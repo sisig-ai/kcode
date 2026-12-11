@@ -91,7 +91,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("150 Suite Wiki", (it
             ([column]: [string, unknown]) =>
               column !== "wiki_enabled" &&
               column !== "kanban_prefix" &&
-              column !== "kanban_next_seq",
+              column !== "kanban_next_seq" &&
+              column !== "kanban_revision",
           ),
         );
       for (const [table, old] of before) {

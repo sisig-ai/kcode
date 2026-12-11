@@ -13,6 +13,7 @@ interface PrefixRow {
   readonly suiteId: string;
   readonly prefix: string;
   readonly nextSeq: number;
+  readonly revision: number;
 }
 
 const KANBAN_TABLES = [
@@ -21,9 +22,9 @@ const KANBAN_TABLES = [
   "suite_kanban_comments",
 ] as const;
 
-// 151 adds two columns and three tables. Every row any table held before it keeps every value,
-// each Suite gets its kanban prefix from its title (archived Suites included), and the first
-// card sequence of every Suite starts at 1.
+// 151 adds three columns and three tables. Every row any table held before it keeps every value,
+// each Suite gets its kanban prefix from its title (archived Suites included), the first
+// card sequence of every Suite starts at 1, and its kanban revision starts at 0.
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("151 Suite Kanban", (it) => {
   it.effect("backfills unique prefixes, adds the kanban tables, and keeps every row", () =>
     Effect.gen(function* () {
@@ -123,16 +124,16 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("151 Suite Kanban", (
 
       const prefixes = yield* sql<PrefixRow>`
         SELECT suite_id AS "suiteId", kanban_prefix AS "prefix",
-               kanban_next_seq AS "nextSeq"
+               kanban_next_seq AS "nextSeq", kanban_revision AS "revision"
         FROM suites
         ORDER BY created_at, suite_id
       `;
       assert.deepStrictEqual(prefixes, [
-        { suiteId: "suite-pk-1", prefix: "PK", nextSeq: 1 },
-        { suiteId: "suite-pk-2", prefix: "PK2", nextSeq: 1 },
-        { suiteId: "suite-vci", prefix: "VCI", nextSeq: 1 },
-        { suiteId: "suite-kco", prefix: "KCO", nextSeq: 1 },
-        { suiteId: "suite-sk", prefix: "SK", nextSeq: 1 },
+        { suiteId: "suite-pk-1", prefix: "PK", nextSeq: 1, revision: 0 },
+        { suiteId: "suite-pk-2", prefix: "PK2", nextSeq: 1, revision: 0 },
+        { suiteId: "suite-vci", prefix: "VCI", nextSeq: 1, revision: 0 },
+        { suiteId: "suite-kco", prefix: "KCO", nextSeq: 1, revision: 0 },
+        { suiteId: "suite-sk", prefix: "SK", nextSeq: 1, revision: 0 },
       ]);
       assert.strictEqual(
         new Set(prefixes.map((row) => row.prefix)).size,

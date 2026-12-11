@@ -2,6 +2,7 @@
 import {
   KanbanAuthorRole,
   KanbanCardStatus,
+  KanbanClientId,
   OrchestratorMcpFailure,
   SuiteArtifactName,
   SuiteId,
@@ -35,7 +36,7 @@ const CardRef = TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
   description: "The card's key, such as PK-001, or its id.",
 });
 
-const ClientId = TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
+const ClientId = KanbanClientId.annotate({
   description:
     "An optional client UUID. Retrying a create with the same id returns the same card instead of a second one.",
 });

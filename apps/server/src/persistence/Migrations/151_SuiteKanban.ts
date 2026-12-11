@@ -14,6 +14,7 @@ export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE suites ADD COLUMN kanban_prefix TEXT NOT NULL DEFAULT ''`;
   yield* sql`ALTER TABLE suites ADD COLUMN kanban_next_seq INTEGER NOT NULL DEFAULT 1`;
+  yield* sql`ALTER TABLE suites ADD COLUMN kanban_revision INTEGER NOT NULL DEFAULT 0`;
   yield* sql`CREATE INDEX suites_kanban_prefix ON suites (kanban_prefix)`;
 
   const rows = yield* sql<SuiteTitleRow>`

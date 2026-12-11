@@ -286,7 +286,10 @@ export const listDoneKanbanCards = Effect.fn("WikiStore.listDoneKanbanCards")(fu
   const artifactRows = yield* sql<{ readonly cardId: string; readonly artifactName: string }>`
       SELECT card_id AS "cardId", artifact_name AS "artifactName"
       FROM suite_kanban_card_artifacts
-      WHERE suite_id = ${suiteId}
+      WHERE suite_id = ${suiteId} AND card_id IN (
+        SELECT id FROM suite_kanban_cards WHERE suite_id = ${suiteId} AND status = 'done'
+          AND archived_at IS NULL
+      )
       ORDER BY card_id, artifact_name
     `;
   const commentRows = yield* sql<{
@@ -297,7 +300,10 @@ export const listDoneKanbanCards = Effect.fn("WikiStore.listDoneKanbanCards")(fu
   }>`
       SELECT card_id AS "cardId", body, author_role AS "authorRole", created_at AS "createdAt"
       FROM suite_kanban_comments
-      WHERE suite_id = ${suiteId}
+      WHERE suite_id = ${suiteId} AND card_id IN (
+        SELECT id FROM suite_kanban_cards WHERE suite_id = ${suiteId} AND status = 'done'
+          AND archived_at IS NULL
+      )
       ORDER BY card_id, created_at, rowid
     `;
   const artifactsByCard = new Map<string, string[]>();

@@ -69,18 +69,15 @@ export const readKanbanSummary = Effect.fn("KanbanStore.readKanbanSummary")(func
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
     readonly prefix: string | null;
-    readonly nextSeq: number | null;
+    readonly revision: number | null;
     readonly todo: number;
     readonly inProgress: number;
     readonly blocked: number;
     readonly done: number;
-    readonly totalCards: number;
-    readonly archivedCount: number;
-    readonly maxUpdatedAt: string | null;
   }>`
       SELECT
         (SELECT kanban_prefix FROM suites WHERE suite_id = ${suiteId}) AS "prefix",
-        (SELECT kanban_next_seq FROM suites WHERE suite_id = ${suiteId}) AS "nextSeq",
+        (SELECT kanban_revision FROM suites WHERE suite_id = ${suiteId}) AS "revision",
         COALESCE(SUM(CASE WHEN archived_at IS NULL AND status = 'todo' THEN 1 ELSE 0 END), 0)
           AS "todo",
         COALESCE(SUM(CASE WHEN archived_at IS NULL AND status = 'in_progress' THEN 1 ELSE 0 END), 0)
@@ -88,10 +85,7 @@ export const readKanbanSummary = Effect.fn("KanbanStore.readKanbanSummary")(func
         COALESCE(SUM(CASE WHEN archived_at IS NULL AND status = 'blocked' THEN 1 ELSE 0 END), 0)
           AS "blocked",
         COALESCE(SUM(CASE WHEN archived_at IS NULL AND status = 'done' THEN 1 ELSE 0 END), 0)
-          AS "done",
-        COUNT(*) AS "totalCards",
-        COALESCE(SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS "archivedCount",
-        MAX(updated_at) AS "maxUpdatedAt"
+          AS "done"
       FROM suite_kanban_cards
       WHERE suite_id = ${suiteId}
     `;
@@ -99,13 +93,7 @@ export const readKanbanSummary = Effect.fn("KanbanStore.readKanbanSummary")(func
   const prefix = row?.prefix ?? "";
   return {
     prefix,
-    stamp: [
-      prefix,
-      row?.nextSeq ?? 0,
-      row?.totalCards ?? 0,
-      row?.archivedCount ?? 0,
-      row?.maxUpdatedAt ?? "",
-    ].join(":"),
+    stamp: [prefix, row?.revision ?? 0].join(":"),
     counts: {
       todo: row?.todo ?? 0,
       in_progress: row?.inProgress ?? 0,
@@ -113,6 +101,15 @@ export const readKanbanSummary = Effect.fn("KanbanStore.readKanbanSummary")(func
       done: row?.done ?? 0,
     },
   } satisfies SuiteKanbanSummary;
+});
+
+export const bumpKanbanRevision = Effect.fn("KanbanStore.bumpKanbanRevision")(function* (
+  suiteId: SuiteId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+      UPDATE suites SET kanban_revision = kanban_revision + 1 WHERE suite_id = ${suiteId}
+    `;
 });
 
 export const ensureKanbanPrefix = Effect.fn("KanbanStore.ensureKanbanPrefix")(function* (
@@ -160,6 +157,7 @@ export const findCardByRef = Effect.fn("KanbanStore.findCardByRef")(function* (
       SELECT ${sql.literal(CARD_COLUMNS)}
       FROM suite_kanban_cards
       WHERE suite_id = ${suiteId} AND (id = ${ref} OR card_key = ${ref.toUpperCase()})
+      ORDER BY (card_key = ${ref.toUpperCase()}) DESC
       LIMIT 1
     `;
   return rows[0] ?? null;
@@ -226,7 +224,13 @@ export const listCards = Effect.fn("KanbanStore.listCards")(function* (filter: K
       SELECT ${sql.literal(CARD_COLUMNS)}
       FROM suite_kanban_cards
       ${where}
-      ORDER BY status, position, seq
+      ORDER BY CASE status
+        WHEN 'todo' THEN 0
+        WHEN 'in_progress' THEN 1
+        WHEN 'blocked' THEN 2
+        WHEN 'done' THEN 3
+        ELSE 4
+      END, position, seq
       LIMIT ${filter.limit} OFFSET ${filter.offset}
     `;
   const totals = yield* sql<{ readonly total: number }>`
@@ -423,8 +427,12 @@ export const deleteArtifactLinks = Effect.fn("KanbanStore.deleteArtifactLinks")(
           WHERE suite_id = ${suiteId} AND artifact_name = ${artifactName}
         )
     `;
-  yield* sql`
+  const removed = yield* sql<{ readonly cardId: string }>`
       DELETE FROM suite_kanban_card_artifacts
       WHERE suite_id = ${suiteId} AND artifact_name = ${artifactName}
+      RETURNING card_id AS "cardId"
     `;
+  if (removed.length > 0) {
+    yield* bumpKanbanRevision(suiteId);
+  }
 });
