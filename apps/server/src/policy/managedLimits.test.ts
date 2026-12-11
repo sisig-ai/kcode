@@ -110,9 +110,26 @@ it.effect("tells clients Connect is off when the policy leaves out remote client
     assert.deepEqual(managed.summary?.limits, {
       clients: ["desktop", "local-browser"],
       connect: false,
+      permanentPairingCode: false,
     });
     assert.isTrue(ManagedLimits.allowsConnect(policy({ clients: ["remote"] })));
     assert.isFalse(ManagedLimits.allowsConnect(policy({ connect: false })));
+    assert.isTrue(ManagedLimits.allowsPermanentPairingCode(policy({ clients: ["remote"] })));
+    assert.isTrue(ManagedLimits.allowsPermanentPairingCode({ document: undefined }));
+    assert.isFalse(
+      ManagedLimits.allowsPermanentPairingCode(policy({ permanentPairingCode: false })),
+    );
+    assert.isFalse(ManagedLimits.allowsPermanentPairingCode(desktopAndLocal));
+    assert.equal(
+      ManagedLimits.refusePermanentPairingCode(policy({ permanentPairingCode: false })).message,
+      "Example Corp's policy does not allow the permanent pairing code.",
+    );
+    const permanentOff = yield* ManagedPolicy.fromDocument("/test/policy.json", {
+      schemaVersion: 1,
+      organization: "Example Corp",
+      limits: { permanentPairingCode: false },
+    });
+    assert.deepEqual(permanentOff.summary?.limits, { permanentPairingCode: false });
   }),
 );
 

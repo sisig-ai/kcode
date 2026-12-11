@@ -14,6 +14,12 @@ import {
   type AuthEnvironmentScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
+  type AuthPermanentPairingCodeRevealResult,
+  type AuthPermanentPairingCodeRevokeResult,
+  type AuthPermanentPairingCodeRotateResult,
+  type AuthPermanentPairingCodeStatus,
+  normalizePermanentPairingCode,
+  PERMANENT_PAIRING_CODE_SUBJECT,
   type AuthSessionId,
   type AuthSessionState,
   authScopeResponse,
@@ -43,6 +49,8 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
+import * as PairingAttemptLimiter from "./PairingAttemptLimiter.ts";
+import { classifyPairingPeer } from "./pairingNetworkGate.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -95,6 +103,11 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
+
+export type PairingPeer = {
+  readonly remoteAddress: string | undefined;
+  readonly headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>;
+};
 
 export interface McpClientSession {
   readonly sessionId: AuthSessionId;
@@ -372,6 +385,39 @@ export class ServerAuthConnectDevicesError extends Schema.TaggedError<ServerAuth
   }
 }
 
+export class ServerAuthPermanentPairingCodeLoadError extends Schema.TaggedError<ServerAuthPermanentPairingCodeLoadError>()(
+  "ServerAuthPermanentPairingCodeLoadError",
+  {
+    ...serverAuthInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to load the permanent pairing code.";
+  }
+}
+
+export class ServerAuthPermanentPairingCodeRotateError extends Schema.TaggedError<ServerAuthPermanentPairingCodeRotateError>()(
+  "ServerAuthPermanentPairingCodeRotateError",
+  {
+    ...serverAuthInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to rotate the permanent pairing code.";
+  }
+}
+
+export class ServerAuthPermanentPairingCodeRevokeError extends Schema.TaggedError<ServerAuthPermanentPairingCodeRevokeError>()(
+  "ServerAuthPermanentPairingCodeRevokeError",
+  {
+    ...serverAuthInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to revoke the permanent pairing code.";
+  }
+}
+
 export const ServerAuthInternalError = Schema.Union([
   ServerAuthBootstrapCredentialValidationError,
   ServerAuthSessionCredentialValidationError,
@@ -396,6 +442,9 @@ export const ServerAuthInternalError = Schema.Union([
   ServerAuthCloudHealthJwtSigningError,
   ServerAuthCloudMintJwtSigningError,
   ServerAuthConnectDevicesError,
+  ServerAuthPermanentPairingCodeLoadError,
+  ServerAuthPermanentPairingCodeRotateError,
+  ServerAuthPermanentPairingCodeRevokeError,
 ]);
 export type ServerAuthInternalError = typeof ServerAuthInternalError.Type;
 export const isServerAuthInternalError = Schema.is(ServerAuthInternalError);
@@ -510,6 +559,7 @@ export class EnvironmentAuth extends Context.Service<
       credential: string,
       requestMetadata: AuthClientMetadata,
       previousSessionToken?: string,
+      peer?: PairingPeer,
     ) => Effect.Effect<
       {
         readonly response: AuthBrowserSessionResult;
@@ -525,6 +575,7 @@ export class EnvironmentAuth extends Context.Service<
       requestMetadata: AuthClientMetadata,
       input?: {
         readonly proofKeyThumbprint?: string;
+        readonly peer?: PairingPeer;
       },
     ) => Effect.Effect<
       AuthAccessTokenResult,
@@ -598,6 +649,22 @@ export class EnvironmentAuth extends Context.Service<
       readonly excludeSubjects?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<AuthPairingLink>, ServerAuthInternalError>;
     readonly revokePairingLink: (id: string) => Effect.Effect<boolean, ServerAuthInternalError>;
+    readonly getPermanentPairingCode: () => Effect.Effect<
+      AuthPermanentPairingCodeStatus,
+      ServerAuthInternalError
+    >;
+    readonly rotatePermanentPairingCode: () => Effect.Effect<
+      AuthPermanentPairingCodeRotateResult,
+      ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
+    >;
+    readonly revealPermanentPairingCode: () => Effect.Effect<
+      AuthPermanentPairingCodeRevealResult,
+      ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
+    >;
+    readonly revokePermanentPairingCode: () => Effect.Effect<
+      AuthPermanentPairingCodeRevokeResult,
+      ServerAuthInternalError
+    >;
     readonly issueSession: (input?: {
       readonly ttl?: Duration.Duration;
       readonly subject?: string;
@@ -707,6 +774,10 @@ const bySessionPriority = (left: AuthClientSession, right: AuthClientSession) =>
   }
   return right.issuedAt.epochMilliseconds - left.issuedAt.epochMilliseconds;
 };
+
+const isBootstrapCredentialInvalidError = Schema.is(
+  PairingGrantStore.BootstrapCredentialInvalidError,
+);
 
 function toBootstrapExchangeError(
   cause: PairingGrantStore.BootstrapCredentialError,
@@ -828,7 +899,56 @@ export const make = Effect.gen(function* () {
   const descriptor = yield* policy.getDescriptor();
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const pairingAttemptLimiter = yield* PairingAttemptLimiter.PairingAttemptLimiter;
   const devAuth = resolveReusableDevAuth(config);
+
+  const refusePermanentCode = (reason: string, peerAddress: string | undefined) =>
+    Effect.logWarning("Permanent pairing code refused", {
+      reason,
+      ...(peerAddress === undefined ? {} : { peerAddress }),
+    }).pipe(Effect.andThen(Effect.fail(new ServerAuthInvalidCredentialError({}))));
+  // Untraced: the caller's operation span already covers it, and the credential must not be traced.
+  const admitPermanentCode = Effect.fnUntraced(function* (
+    credential: string,
+    peer: PairingPeer | undefined,
+  ) {
+    if (normalizePermanentPairingCode(credential) === undefined) {
+      return Option.none<string>();
+    }
+    if (!ManagedLimits.allowsPermanentPairingCode(managedPolicy)) {
+      return yield* refusePermanentCode("policy", peer?.remoteAddress);
+    }
+    if (peer === undefined) {
+      return yield* refusePermanentCode("no-peer", undefined);
+    }
+    const verdict = classifyPairingPeer(peer);
+    if (!verdict.allowed) {
+      return yield* refusePermanentCode(verdict.reason, verdict.address ?? peer.remoteAddress);
+    }
+    const check = yield* pairingAttemptLimiter.check(verdict.address);
+    if (check !== "ok") {
+      return yield* refusePermanentCode(check, verdict.address);
+    }
+    return Option.some(verdict.address);
+  });
+  const trackPermanentAttempt = <A, E>(
+    address: string,
+    effect: Effect.Effect<A, E>,
+  ): Effect.Effect<A, E> =>
+    effect.pipe(
+      Effect.tap(() => pairingAttemptLimiter.recordSuccess(address)),
+      Effect.tapError((cause) =>
+        isBootstrapCredentialInvalidError(cause)
+          ? Effect.gen(function* () {
+              yield* Effect.logWarning("Permanent pairing code refused", {
+                reason: "unknown-code",
+                peerAddress: address,
+              });
+              yield* pairingAttemptLimiter.recordFailure(address);
+            })
+          : Effect.void,
+      ),
+    );
 
   const authenticateToken = (
     token: string,
@@ -979,7 +1099,7 @@ export const make = Effect.gen(function* () {
 
   const createBrowserSession: EnvironmentAuth["Service"]["createBrowserSession"] = Effect.fn(
     "EnvironmentAuth.createBrowserSession",
-  )(function* (credential, requestMetadata, previousSessionToken) {
+  )(function* (credential, requestMetadata, previousSessionToken, peer) {
     if (devAuth?.matches(credential)) {
       return yield* sessions.verify(credential).pipe(
         mapSessionVerificationErrors,
@@ -1012,9 +1132,15 @@ export const make = Effect.gen(function* () {
             Effect.catchIf(SessionStore.isSessionCredentialInvalidError, () => Effect.void),
             Effect.mapError((cause) => new ServerAuthSessionCredentialValidationError({ cause })),
           );
-    const grant = yield* bootstrapCredentials
-      .consume(credential)
-      .pipe(Effect.mapError(toBootstrapExchangeError));
+    const admission = yield* admitPermanentCode(credential, peer);
+    const grant = yield* (
+      Option.isSome(admission)
+        ? trackPermanentAttempt(
+            admission.value,
+            bootstrapCredentials.consume(credential, { permanentCode: "allow" }),
+          )
+        : bootstrapCredentials.consume(credential)
+    ).pipe(Effect.mapError(toBootstrapExchangeError));
     const session = yield* issueUnlessOthersRevokedSince(
       revocationsAtStart,
       sessions
@@ -1058,6 +1184,8 @@ export const make = Effect.gen(function* () {
       readonly allowedSubject?: string;
       /** Shown to approvers when the credential waits on KCode Connect device approval. */
       readonly requestMetadata?: AuthClientMetadata;
+      readonly peer?: PairingPeer;
+      readonly admitPermanentCode?: boolean;
     },
   ): Effect.Effect<
     ResolvedBootstrapGrant,
@@ -1067,7 +1195,23 @@ export const make = Effect.gen(function* () {
     | ServerAuthConnectApprovalPendingError
   > => {
     if (!devAuth?.matches(credential)) {
-      return bootstrapCredentials.consume(credential, input).pipe(
+      return Effect.gen(function* () {
+        const admission = input?.admitPermanentCode
+          ? yield* admitPermanentCode(credential, input.peer)
+          : Option.none<string>();
+        const consumed = bootstrapCredentials.consume(credential, {
+          ...(input?.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
+          ...(input?.requestedScopes !== undefined
+            ? { requestedScopes: input.requestedScopes }
+            : {}),
+          ...(input?.requiredScopes !== undefined ? { requiredScopes: input.requiredScopes } : {}),
+          ...(input?.allowedSubject ? { allowedSubject: input.allowedSubject } : {}),
+          ...(Option.isSome(admission) ? { permanentCode: "allow" as const } : {}),
+        });
+        return yield* Option.isSome(admission)
+          ? trackPermanentAttempt(admission.value, consumed)
+          : consumed;
+      }).pipe(
         Effect.catchTags({
           BootstrapCredentialConnectApprovalPendingError: (pending) =>
             recordConnectRequest(pending.pairingLinkId, input?.requestMetadata).pipe(
@@ -1075,12 +1219,14 @@ export const make = Effect.gen(function* () {
             ),
         }),
         Effect.mapError((cause) =>
-          cause._tag === "BootstrapCredentialScopeNotGrantedError"
-            ? new ServerAuthScopeNotGrantedError({})
-            : cause._tag === "ServerAuthConnectApprovalPendingError" ||
-                cause._tag === "ServerAuthConnectDevicesError"
-              ? cause
-              : toBootstrapExchangeError(cause),
+          cause._tag === "ServerAuthInvalidCredentialError"
+            ? cause
+            : cause._tag === "BootstrapCredentialScopeNotGrantedError"
+              ? new ServerAuthScopeNotGrantedError({})
+              : cause._tag === "ServerAuthConnectApprovalPendingError" ||
+                  cause._tag === "ServerAuthConnectDevicesError"
+                ? cause
+                : toBootstrapExchangeError(cause),
         ),
       );
     }
@@ -1145,6 +1291,7 @@ export const make = Effect.gen(function* () {
       const exchangeSince = (revocationsAtStart: number) =>
         resolveBootstrapGrant(credential, {
           ...input,
+          admitPermanentCode: true,
           requestMetadata,
           ...(requestedScopes !== undefined ? { requestedScopes } : {}),
         }).pipe(
@@ -1170,8 +1317,9 @@ export const make = Effect.gen(function* () {
               // their own lifetimes, so unlinking Connect or rotating a credential still cuts off.
               const renewable =
                 input?.proofKeyThumbprint !== undefined &&
-                grant.method === "one-time-token" &&
-                grant.subject === PAIRING_LINK_SUBJECT;
+                ((grant.method === "one-time-token" && grant.subject === PAIRING_LINK_SUBJECT) ||
+                  (grant.method === "permanent-code" &&
+                    grant.subject === PERMANENT_PAIRING_CODE_SUBJECT));
               const issue = sessions
                 .issue({
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
@@ -1283,6 +1431,49 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokePairingLink"),
     );
+
+  const getPermanentPairingCode: EnvironmentAuth["Service"]["getPermanentPairingCode"] = Effect.fn(
+    "EnvironmentAuth.getPermanentPairingCode",
+  )(function* () {
+    if (!ManagedLimits.allowsPermanentPairingCode(managedPolicy)) {
+      return { code: null } satisfies AuthPermanentPairingCodeStatus;
+    }
+    const code = yield* bootstrapCredentials
+      .getPermanentCode()
+      .pipe(Effect.mapError((cause) => new ServerAuthPermanentPairingCodeLoadError({ cause })));
+    return {
+      code: Option.getOrNull(code),
+    } satisfies AuthPermanentPairingCodeStatus;
+  });
+
+  const rotatePermanentPairingCode: EnvironmentAuth["Service"]["rotatePermanentPairingCode"] =
+    Effect.fn("EnvironmentAuth.rotatePermanentPairingCode")(function* () {
+      if (!ManagedLimits.allowsPermanentPairingCode(managedPolicy)) {
+        return yield* ManagedLimits.refusePermanentPairingCode(managedPolicy);
+      }
+      return yield* bootstrapCredentials
+        .rotatePermanentCode()
+        .pipe(Effect.mapError((cause) => new ServerAuthPermanentPairingCodeRotateError({ cause })));
+    });
+
+  const revealPermanentPairingCode: EnvironmentAuth["Service"]["revealPermanentPairingCode"] =
+    Effect.fn("EnvironmentAuth.revealPermanentPairingCode")(function* () {
+      if (!ManagedLimits.allowsPermanentPairingCode(managedPolicy)) {
+        return yield* ManagedLimits.refusePermanentPairingCode(managedPolicy);
+      }
+      const code = yield* bootstrapCredentials
+        .revealPermanentCode()
+        .pipe(Effect.mapError((cause) => new ServerAuthPermanentPairingCodeLoadError({ cause })));
+      return { code: Option.getOrNull(code) } satisfies AuthPermanentPairingCodeRevealResult;
+    });
+
+  const revokePermanentPairingCode: EnvironmentAuth["Service"]["revokePermanentPairingCode"] =
+    Effect.fn("EnvironmentAuth.revokePermanentPairingCode")(function* () {
+      const revoked = yield* bootstrapCredentials
+        .revokePermanentCode()
+        .pipe(Effect.mapError((cause) => new ServerAuthPermanentPairingCodeRevokeError({ cause })));
+      return { revoked } satisfies AuthPermanentPairingCodeRevokeResult;
+    });
 
   const recordConnectRequest = (pairingLinkId: string, client: AuthClientMetadata | undefined) =>
     client === undefined
@@ -1783,6 +1974,10 @@ export const make = Effect.gen(function* () {
     issueStartupPairingCredential,
     listPairingLinks,
     revokePairingLink,
+    getPermanentPairingCode,
+    rotatePermanentPairingCode,
+    revealPermanentPairingCode,
+    revokePermanentPairingCode,
     issueSession,
     listSessions,
     revokeSession,
@@ -1831,8 +2026,14 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   },
 ) {
   const remoteAllowed = ManagedLimits.allowsRemoteClients(policy);
+  if (!ManagedLimits.allowsPermanentPairingCode(policy)) {
+    yield* stores.pairingLinks.revokePermanentCode();
+  }
   const disallowed = new Set<string>();
-  if (!remoteAllowed) disallowed.add(LINK_PAIRED_SUBJECTS.link);
+  if (!remoteAllowed) {
+    disallowed.add(LINK_PAIRED_SUBJECTS.link);
+    disallowed.add(PERMANENT_PAIRING_CODE_SUBJECT);
+  }
   if (!ManagedLimits.allowsConnect(policy)) disallowed.add(LINK_PAIRED_SUBJECTS.connect);
   if (disallowed.size === 0) return;
   const sessions = (yield* stores.sessions.listActive()).filter(
@@ -1863,6 +2064,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 });
 
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
+  Layer.provideMerge(PairingAttemptLimiter.layer),
   Layer.provideMerge(PairingGrantStore.layer),
   Layer.provideMerge(SessionStore.layer),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),

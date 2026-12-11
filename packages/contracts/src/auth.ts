@@ -18,7 +18,11 @@ export const ServerAuthPolicy = Schema.Literals([
 ]);
 export type ServerAuthPolicy = typeof ServerAuthPolicy.Type;
 
-export const ServerAuthBootstrapMethod = Schema.Literals(["desktop-bootstrap", "one-time-token"]);
+export const ServerAuthBootstrapMethod = Schema.Literals([
+  "desktop-bootstrap",
+  "one-time-token",
+  "permanent-code",
+]);
 export type ServerAuthBootstrapMethod = typeof ServerAuthBootstrapMethod.Type;
 
 export const ServerAuthSessionMethod = Schema.Literals([
@@ -293,6 +297,27 @@ export const mcpClientScopes = (access: AuthMcpClientAccess): ReadonlyArray<Auth
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
 
+export const PERMANENT_PAIRING_CODE_SUBJECT = "permanent-pairing-code";
+export const PERMANENT_PAIRING_CODE_PREFIX = "KCP";
+export const PERMANENT_PAIRING_CODE_BODY_LENGTH = 32;
+
+const PERMANENT_PAIRING_CODE_PATTERN = new RegExp(
+  `^${PERMANENT_PAIRING_CODE_PREFIX}[${PAIRING_CODE_ALPHABET}]{${PERMANENT_PAIRING_CODE_BODY_LENGTH}}$`,
+);
+
+/** The compact canonical form of a permanent pairing code, or undefined for any other code. */
+export function normalizePermanentPairingCode(input: string): string | undefined {
+  const compact = input.replace(/[\s-]/g, "").toUpperCase();
+  return PERMANENT_PAIRING_CODE_PATTERN.test(compact) ? compact : undefined;
+}
+
+/** A canonical permanent pairing code as `KCP-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`. */
+export function formatPermanentPairingCode(canonical: string): string {
+  const body = canonical.slice(PERMANENT_PAIRING_CODE_PREFIX.length);
+  const groups = body.match(/.{1,4}/g) ?? [];
+  return `${PERMANENT_PAIRING_CODE_PREFIX}-${groups.join("-")}`;
+}
+
 const MCP_APPROVAL_CODE_PREFIXES = {
   "read-only": "READ",
   "approval-required": "SUPERVISED",
@@ -333,6 +358,38 @@ export const AuthPairingCredentialResult = Schema.Struct({
   access: Schema.optionalKey(AuthMcpClientAccess),
 });
 export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Type;
+
+export const AuthPermanentPairingCodeStatus = Schema.Struct({
+  code: Schema.NullOr(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      createdAt: Schema.DateTimeUtc,
+    }),
+  ),
+});
+export type AuthPermanentPairingCodeStatus = typeof AuthPermanentPairingCodeStatus.Type;
+
+export const AuthPermanentPairingCodeRotateResult = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  createdAt: Schema.DateTimeUtc,
+  credential: TrimmedNonEmptyString,
+});
+export type AuthPermanentPairingCodeRotateResult = typeof AuthPermanentPairingCodeRotateResult.Type;
+
+export const AuthPermanentPairingCodeRevealResult = Schema.Struct({
+  code: Schema.NullOr(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      credential: TrimmedNonEmptyString,
+    }),
+  ),
+});
+export type AuthPermanentPairingCodeRevealResult = typeof AuthPermanentPairingCodeRevealResult.Type;
+
+export const AuthPermanentPairingCodeRevokeResult = Schema.Struct({
+  revoked: Schema.Boolean,
+});
+export type AuthPermanentPairingCodeRevokeResult = typeof AuthPermanentPairingCodeRevokeResult.Type;
 
 const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 

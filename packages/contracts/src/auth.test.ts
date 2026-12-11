@@ -9,8 +9,43 @@ import {
   AuthStandardClientScopes,
   authScopeResponse,
   AuthSessionState,
+  formatPermanentPairingCode,
+  mcpApprovalCode,
+  normalizePermanentPairingCode,
+  parseMcpApprovalCode,
   sessionGrantsScope,
 } from "./auth.ts";
+
+describe("permanent pairing codes", () => {
+  const body = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const canonical = `KCP${body}`;
+
+  it("normalizes compact, separated, spaced, and lowercase forms", () => {
+    expect(body).toHaveLength(32);
+    expect(normalizePermanentPairingCode(canonical)).toBe(canonical);
+    expect(normalizePermanentPairingCode(canonical.toLowerCase())).toBe(canonical);
+    expect(normalizePermanentPairingCode(formatPermanentPairingCode(canonical))).toBe(canonical);
+    expect(normalizePermanentPairingCode(formatPermanentPairingCode(canonical).toLowerCase())).toBe(
+      canonical,
+    );
+    expect(normalizePermanentPairingCode(` ${canonical.slice(0, 8)} ${canonical.slice(8)} `)).toBe(
+      canonical,
+    );
+  });
+
+  it("formats the body as eight groups of four", () => {
+    expect(formatPermanentPairingCode(canonical)).toBe(
+      `KCP-${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8, 12)}-${body.slice(12, 16)}-${body.slice(16, 20)}-${body.slice(20, 24)}-${body.slice(24, 28)}-${body.slice(28)}`,
+    );
+  });
+
+  it("rejects one-time and MCP approval codes, and parseMcpApprovalCode rejects permanent codes", () => {
+    expect(normalizePermanentPairingCode("Q8RZ3NWD5KTC")).toBeUndefined();
+    expect(normalizePermanentPairingCode(mcpApprovalCode("auto", "Q8RZ3NWD5KTC"))).toBeUndefined();
+    expect(parseMcpApprovalCode(canonical)).toBeUndefined();
+    expect(parseMcpApprovalCode(formatPermanentPairingCode(canonical))).toBeUndefined();
+  });
+});
 
 describe("authorization grants", () => {
   it("decodes legacy review credentials without offering them in new grants", () => {

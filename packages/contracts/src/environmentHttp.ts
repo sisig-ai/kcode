@@ -29,6 +29,10 @@ import {
   AuthMcpTokenRequest,
   AuthMcpTokenResult,
   AuthPairingCredentialResult,
+  AuthPermanentPairingCodeRevealResult,
+  AuthPermanentPairingCodeRevokeResult,
+  AuthPermanentPairingCodeRotateResult,
+  AuthPermanentPairingCodeStatus,
   AuthRevokeClientSessionInput,
   AuthRevokePairingLinkInput,
   AuthApproveConnectDeviceInput,
@@ -636,6 +640,34 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: AuthCreatePairingCredentialInput,
       success: AuthPairingCredentialResult,
       error: EnvironmentPairingCredentialErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("permanentPairingCode", "/api/auth/permanent-pairing-code", {
+      headers: OptionalBearerHeaders,
+      success: AuthPermanentPairingCodeStatus,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("rotatePermanentPairingCode", "/api/auth/permanent-pairing-code/rotate", {
+      headers: OptionalBearerHeaders,
+      success: AuthPermanentPairingCodeRotateResult,
+      error: EnvironmentPairingCredentialErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("revealPermanentPairingCode", "/api/auth/permanent-pairing-code/reveal", {
+      headers: OptionalBearerHeaders,
+      success: AuthPermanentPairingCodeRevealResult,
+      error: EnvironmentPairingCredentialErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("revokePermanentPairingCode", "/api/auth/permanent-pairing-code/revoke", {
+      headers: OptionalBearerHeaders,
+      success: AuthPermanentPairingCodeRevokeResult,
+      error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

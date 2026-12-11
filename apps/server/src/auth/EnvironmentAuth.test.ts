@@ -1,10 +1,17 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@kcode/contracts";
+import {
+  AuthAdministrativeClientScopes,
+  connectDeviceVerificationCode,
+  PAIRING_CODE_ALPHABET,
+  type ManagedPolicyDocument,
+} from "@kcode/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -36,13 +43,25 @@ const layerServerConfig = (overrides?: Partial<ServerConfig.ServerConfig["Servic
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "kcode-auth-server-test-" })),
   );
 
-const layerEnvironmentAuth = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
+const layerEnvironmentAuth = (
+  overrides?: Partial<ServerConfig.ServerConfig["Service"]>,
+  policy?: ManagedPolicyDocument,
+) =>
   EnvironmentAuth.layer.pipe(
-    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(ManagedPolicy.layerTest(policy)),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerServerConfig(overrides)),
+  );
+
+const layerEnvironmentAuthWithConfig = () =>
+  EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provideMerge(layerServerConfig()),
   );
 
 const makeCookieRequest = (
@@ -75,6 +94,17 @@ const requestMetadata = {
   os: "macOS",
   browser: "Chrome",
   ipAddress: "192.168.1.23",
+};
+
+const peerAt = (remoteAddress: string, headers: Record<string, string> = {}) => ({
+  remoteAddress,
+  headers,
+});
+
+const wrongPermanentCode = (seed: number, real: string): string => {
+  let candidate = `KCP${"2".repeat(30)}${PAIRING_CODE_ALPHABET[seed % 32]}${PAIRING_CODE_ALPHABET[Math.floor(seed / 32) % 32]}`;
+  if (candidate === real) candidate = `KCP${"3".repeat(32)}`;
+  return candidate;
 };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
@@ -1043,6 +1073,354 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect(
+      "rotates, reveals, reuses and revokes the permanent pairing code from allowed peers",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const lanPeer = peerAt("192.168.1.20");
+
+          expect(yield* serverAuth.getPermanentPairingCode()).toEqual({ code: null });
+          expect(yield* serverAuth.revealPermanentPairingCode()).toEqual({ code: null });
+
+          const rotated = yield* serverAuth.rotatePermanentPairingCode();
+          expect(rotated.credential).toMatch(/^KCP[0-9A-Z]{32}$/);
+          expect(rotated.credential).toHaveLength(35);
+          expect((yield* serverAuth.getPermanentPairingCode()).code?.id).toBe(rotated.id);
+          expect(yield* serverAuth.revealPermanentPairingCode()).toEqual({
+            code: { id: rotated.id, credential: rotated.credential },
+          });
+
+          const first = yield* serverAuth.createBrowserSession(
+            rotated.credential,
+            requestMetadata,
+            undefined,
+            lanPeer,
+          );
+          const second = yield* serverAuth.createBrowserSession(
+            rotated.credential,
+            requestMetadata,
+            undefined,
+            lanPeer,
+          );
+          const firstSession = yield* sessions.verify(first.sessionToken);
+          const secondSession = yield* sessions.verify(second.sessionToken);
+          const listed = yield* serverAuth.listClientSessions(firstSession.sessionId);
+          expect(
+            listed
+              .filter((session) => session.subject === "permanent-pairing-code")
+              .map((session) => session.sessionId),
+          ).toEqual(expect.arrayContaining([firstSession.sessionId, secondSession.sessionId]));
+
+          const key = makeDpopKey();
+          const pairedAt = (yield* DateTime.now).epochMilliseconds;
+          const exchanged = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            rotated.credential,
+            undefined,
+            requestMetadata,
+            { proofKeyThumbprint: key.thumbprint, peer: lanPeer },
+          );
+          expect(exchanged.expires_in).toBe(60 * 60);
+          const dpopSession = yield* sessions.verify(exchanged.access_token);
+          const dpopListed = (yield* serverAuth.listClientSessions(dpopSession.sessionId)).find(
+            (session) => session.sessionId === dpopSession.sessionId,
+          );
+          expect(dpopListed?.expiresAt.epochMilliseconds).toBe(pairedAt + 30 * 24 * 60 * 60 * 1000);
+
+          const replacement = yield* serverAuth.rotatePermanentPairingCode();
+          const stale = yield* serverAuth
+            .createBrowserSession(rotated.credential, requestMetadata, undefined, lanPeer)
+            .pipe(Effect.flip);
+          expect(stale._tag).toBe("ServerAuthInvalidCredentialError");
+          yield* serverAuth.createBrowserSession(
+            replacement.credential,
+            requestMetadata,
+            undefined,
+            lanPeer,
+          );
+          // A session minted before rotation still verifies.
+          expect((yield* sessions.verify(first.sessionToken)).sessionId).toBe(
+            firstSession.sessionId,
+          );
+
+          expect(yield* serverAuth.revokePermanentPairingCode()).toEqual({ revoked: true });
+          expect(yield* serverAuth.getPermanentPairingCode()).toEqual({ code: null });
+          expect(yield* serverAuth.revealPermanentPairingCode()).toEqual({ code: null });
+          const revokedCode = yield* serverAuth
+            .createBrowserSession(replacement.credential, requestMetadata, undefined, lanPeer)
+            .pipe(Effect.flip);
+          expect(revokedCode._tag).toBe("ServerAuthInvalidCredentialError");
+          // Revoking the code leaves minted sessions alone; they revoke individually.
+          expect((yield* sessions.verify(first.sessionToken)).sessionId).toBe(
+            firstSession.sessionId,
+          );
+          expect(yield* serverAuth.revokeSession(firstSession.sessionId)).toBe(true);
+          expect((yield* sessions.verify(first.sessionToken).pipe(Effect.flip))._tag).toBe(
+            "SessionTokenRevokedError",
+          );
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect(
+      "exchanges the permanent code from LAN, link-local, unique-local and tailnet peers",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const rotated = yield* serverAuth.rotatePermanentPairingCode();
+
+          for (const address of [
+            "10.0.0.5",
+            "fe80::1",
+            "fc00::1",
+            "100.64.0.9",
+            "fd7a:115c:a1e0::5",
+            "::ffff:192.168.1.5",
+            "127.0.0.1",
+            "::1",
+          ]) {
+            const exchanged = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+              rotated.credential,
+              undefined,
+              requestMetadata,
+              { peer: peerAt(address) },
+            );
+            expect(exchanged.access_token).toBeTruthy();
+            expect(exchanged.token_type).toBe("Bearer");
+          }
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect(
+      "refuses the permanent code from public, proxied and missing peers on both paths",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const rotated = yield* serverAuth.rotatePermanentPairingCode();
+          const rejectedPeers: ReadonlyArray<EnvironmentAuth.PairingPeer | undefined> = [
+            peerAt("8.8.8.8"),
+            peerAt("8.8.8.8", { "x-forwarded-for": "192.168.1.5" }),
+            peerAt("8.8.8.8", { forwarded: "for=127.0.0.1" }),
+            peerAt("8.8.8.8", { host: "localhost" }),
+            peerAt("127.0.0.1", { "x-forwarded-for": "192.168.1.5" }),
+            peerAt("::1", { "tailscale-funnel-request": "?1" }),
+            peerAt("127.0.0.1", { "cf-connecting-ip": "1.2.3.4" }),
+            undefined,
+          ];
+
+          for (const peer of rejectedPeers) {
+            const browser = yield* serverAuth
+              .createBrowserSession(rotated.credential, requestMetadata, undefined, peer)
+              .pipe(Effect.flip);
+            expect(browser._tag).toBe("ServerAuthInvalidCredentialError");
+            const exchanged = yield* serverAuth
+              .exchangeBootstrapCredentialForAccessToken(
+                rotated.credential,
+                undefined,
+                requestMetadata,
+                peer === undefined ? {} : { peer },
+              )
+              .pipe(Effect.flip);
+            expect(exchanged._tag).toBe("ServerAuthInvalidCredentialError");
+          }
+
+          // Rejections spend nothing and strike no peer.
+          yield* serverAuth.createBrowserSession(
+            rotated.credential,
+            requestMetadata,
+            undefined,
+            peerAt("192.168.1.20"),
+          );
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("refuses the permanent code on the MCP approval path without spending it", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const rotated = yield* serverAuth.rotatePermanentPairingCode();
+
+        for (const input of [
+          { access: "read-only" },
+          { access: "full-access" },
+          { access: "auto", peerLink: true },
+        ] as const) {
+          const refused = yield* serverAuth
+            .consumeMcpApprovalCode(rotated.credential, input.access, "peerLink" in input)
+            .pipe(Effect.flip);
+          expect(refused._tag).toBe("ServerAuthMcpApprovalCodeError");
+        }
+
+        yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          rotated.credential,
+          undefined,
+          requestMetadata,
+          { peer: peerAt("192.168.1.20") },
+        );
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("locks out brute force by peer and globally, then the locks expire", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const rotated = yield* serverAuth.rotatePermanentPairingCode();
+        const attacker = peerAt("192.168.1.50");
+        const attempt = (code: string, peer: EnvironmentAuth.PairingPeer) =>
+          serverAuth.createBrowserSession(code, requestMetadata, undefined, peer).pipe(
+            Effect.flip,
+            Effect.map((error) => error._tag),
+          );
+
+        for (let seed = 0; seed < 5; seed++) {
+          expect(yield* attempt(wrongPermanentCode(seed, rotated.credential), attacker)).toBe(
+            "ServerAuthInvalidCredentialError",
+          );
+        }
+        expect(yield* attempt(rotated.credential, attacker)).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+        yield* serverAuth.createBrowserSession(
+          rotated.credential,
+          requestMetadata,
+          undefined,
+          peerAt("192.168.1.51"),
+        );
+
+        for (let index = 0; index < 20; index++) {
+          expect(
+            yield* attempt(
+              wrongPermanentCode(100 + index, rotated.credential),
+              peerAt(`192.168.2.${index + 1}`),
+            ),
+          ).toBe("ServerAuthInvalidCredentialError");
+        }
+        expect(yield* attempt(rotated.credential, peerAt("192.168.3.1"))).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+
+        // The 5-minute global lock expires first; the 15-minute peer lock holds.
+        yield* TestClock.adjust("6 minutes");
+        expect(yield* attempt(rotated.credential, attacker)).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+        yield* serverAuth.createBrowserSession(
+          rotated.credential,
+          requestMetadata,
+          undefined,
+          peerAt("192.168.3.2"),
+        );
+        yield* TestClock.adjust("10 minutes");
+        yield* serverAuth.createBrowserSession(
+          rotated.credential,
+          requestMetadata,
+          undefined,
+          attacker,
+        );
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("does not lock anyone out for wrong codes from a public peer", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const rotated = yield* serverAuth.rotatePermanentPairingCode();
+        const publicPeer = peerAt("8.8.8.8");
+
+        for (let seed = 0; seed < 20; seed++) {
+          const refused = yield* serverAuth
+            .createBrowserSession(
+              wrongPermanentCode(seed, rotated.credential),
+              requestMetadata,
+              undefined,
+              publicPeer,
+            )
+            .pipe(Effect.flip);
+          expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
+        }
+        yield* serverAuth.createBrowserSession(
+          rotated.credential,
+          requestMetadata,
+          undefined,
+          peerAt("192.168.1.20"),
+        );
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("keeps one-time codes working from any peer and out of the permanent listing", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        const rotated = yield* serverAuth.rotatePermanentPairingCode();
+
+        const listed = yield* serverAuth.listPairingLinks();
+        expect(listed.map((link) => link.id)).not.toContain(rotated.id);
+        expect(JSON.stringify(listed)).not.toContain(rotated.credential);
+
+        const pairing = yield* serverAuth.issuePairingCredential();
+        yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          pairing.credential,
+          undefined,
+          requestMetadata,
+          { peer: peerAt("8.8.8.8") },
+        );
+        const reused = yield* serverAuth
+          .exchangeBootstrapCredentialForAccessToken(pairing.credential, undefined, requestMetadata)
+          .pipe(Effect.flip);
+        expect(reused._tag).toBe("ServerAuthInvalidCredentialError");
+
+        const secondPairing = yield* serverAuth.issuePairingCredential();
+        yield* serverAuth.createBrowserSession(secondPairing.credential, requestMetadata);
+        const secondReuse = yield* serverAuth
+          .createBrowserSession(secondPairing.credential, requestMetadata)
+          .pipe(Effect.flip);
+        expect(secondReuse._tag).toBe("ServerAuthInvalidCredentialError");
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const changes = yield* Queue.unbounded<PairingGrantStore.BootstrapCredentialChange>();
+            yield* grants.streamChanges.pipe(
+              Stream.runForEach((change) => Queue.offer(changes, change)),
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const replacement = yield* serverAuth.rotatePermanentPairingCode();
+            yield* serverAuth.createBrowserSession(
+              replacement.credential,
+              requestMetadata,
+              undefined,
+              peerAt("192.168.1.20"),
+            );
+            yield* serverAuth.revokePermanentPairingCode();
+            const issued = yield* serverAuth.issuePairingCredential();
+            const change = yield* Queue.take(changes);
+            expect(change.type).toBe("pairingLinkUpserted");
+            expect(JSON.stringify(change)).not.toContain(replacement.credential);
+            expect(JSON.stringify(change)).toContain(issued.id);
+          }),
+        );
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("reveals the permanent code after rebuilding the layer over the same database", () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const layerFromFile = EnvironmentAuth.layer.pipe(
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(SqlitePersistence.layerFromPath(config.dbPath)),
+          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provide(ServerEnvironment.layerIdentity),
+          Layer.provide(ServerConfig.layer(config)),
+        );
+        const rotated = yield* Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          return yield* serverAuth.rotatePermanentPairingCode();
+        }).pipe(Effect.provide(layerFromFile));
+        const revealed = yield* Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          return yield* serverAuth.revealPermanentPairingCode();
+        }).pipe(Effect.provide(layerFromFile));
+
+        expect(revealed.code?.credential).toBe(rotated.credential);
+      }).pipe(Effect.provide(layerEnvironmentAuthWithConfig())),
     );
   },
 );

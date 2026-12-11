@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -45,6 +46,20 @@ const layerEnvironmentAuth = (
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerServerConfig(overrides)),
   );
+
+const permanentCodeOff: ManagedPolicyDocument = {
+  schemaVersion: 1,
+  organization: "Example Corp",
+  limits: { permanentPairingCode: false },
+};
+
+const requestMetadata = {
+  deviceType: "desktop" as const,
+  os: "macOS",
+  browser: "Chrome",
+};
+
+const lanPeer = { remoteAddress: "192.168.1.20", headers: {} };
 
 const desktopAndLocalOnly: ManagedPolicyDocument = {
   schemaVersion: 1,
@@ -151,6 +166,104 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         expect(revoked).toBe(true);
         expect(listedAfterRevoke).toHaveLength(0);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("refuses the permanent pairing code when the policy turns it off", () =>
+      Effect.gen(function* () {
+        const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        // Minted straight in the store, as a code from before the policy could be.
+        const rotated = yield* grants.rotatePermanentCode();
+
+        expect(yield* environmentAuth.getPermanentPairingCode()).toEqual({ code: null });
+        expect((yield* environmentAuth.rotatePermanentPairingCode().pipe(Effect.flip))._tag).toBe(
+          "ManagedPolicyRefusedError",
+        );
+        expect((yield* environmentAuth.revealPermanentPairingCode().pipe(Effect.flip))._tag).toBe(
+          "ManagedPolicyRefusedError",
+        );
+        const browser = yield* environmentAuth
+          .createBrowserSession(rotated.credential, requestMetadata, undefined, lanPeer)
+          .pipe(Effect.flip);
+        expect(browser._tag).toBe("ServerAuthInvalidCredentialError");
+        const exchanged = yield* environmentAuth
+          .exchangeBootstrapCredentialForAccessToken(
+            rotated.credential,
+            undefined,
+            requestMetadata,
+            {
+              peer: lanPeer,
+            },
+          )
+          .pipe(Effect.flip);
+        expect(exchanged._tag).toBe("ServerAuthInvalidCredentialError");
+      }).pipe(Effect.provide(layerEnvironmentAuth(undefined, permanentCodeOff))),
+    );
+
+    it.effect(
+      "revokes the permanent code on startup when the policy turns it off, keeping sessions",
+      () =>
+        Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          const secrets = yield* ServerSecretStore.ServerSecretStore;
+          const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const rotated = yield* environmentAuth.rotatePermanentPairingCode();
+          const minted = yield* environmentAuth.createBrowserSession(
+            rotated.credential,
+            requestMetadata,
+            undefined,
+            lanPeer,
+          );
+
+          const refused = yield* EnvironmentAuth.make.pipe(
+            Effect.provide(
+              Layer.merge(ManagedPolicy.layerTest(permanentCodeOff), layerServerConfig()),
+            ),
+          );
+          expect(yield* refused.getPermanentPairingCode()).toEqual({ code: null });
+          // The minted session stays while remote clients are still allowed.
+          expect((yield* sessions.verify(minted.sessionToken)).subject).toBe(
+            "permanent-pairing-code",
+          );
+
+          const reopened = yield* EnvironmentAuth.make.pipe(
+            Effect.provide(Layer.merge(ManagedPolicy.layerTest(), layerServerConfig())),
+          );
+          expect(yield* reopened.getPermanentPairingCode()).toEqual({ code: null });
+          expect(yield* reopened.revealPermanentPairingCode()).toEqual({ code: null });
+          expect(yield* secrets.get(PairingGrantStore.PERMANENT_PAIRING_CODE_SECRET_NAME)).toEqual(
+            Option.none(),
+          );
+          expect((yield* sessions.verify(minted.sessionToken)).subject).toBe(
+            "permanent-pairing-code",
+          );
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect(
+      "revokes permanent-code sessions on startup when the policy leaves out remote clients",
+      () =>
+        Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const rotated = yield* environmentAuth.rotatePermanentPairingCode();
+          const minted = yield* environmentAuth.createBrowserSession(
+            rotated.credential,
+            requestMetadata,
+            undefined,
+            lanPeer,
+          );
+
+          const refused = yield* EnvironmentAuth.make.pipe(
+            Effect.provide(
+              Layer.merge(ManagedPolicy.layerTest(desktopAndLocalOnly), layerServerConfig()),
+            ),
+          );
+          expect(yield* refused.getPermanentPairingCode()).toEqual({ code: null });
+          expect((yield* sessions.verify(minted.sessionToken).pipe(Effect.flip))._tag).toBe(
+            "SessionTokenRevokedError",
+          );
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
   },
 );

@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthStandardClientScopes,
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
@@ -227,6 +228,153 @@ it.live("checks token-endpoint DPoP proofs without writing replay state", () =>
           expect(badProof.status).toBe(401);
           expect(badProof.headers.get("www-authenticate")).toBe("DPoP");
           expect(written).toEqual([]);
+        }),
+      (environment) => Effect.promise(() => environment.dispose()),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("guards the permanent pairing code routes by scope", () =>
+  Effect.gen(function* () {
+    const random = yield* SecureRandom.SecureRandom;
+    const unusedSecretStore = ServerSecretStore.ServerSecretStore.of({
+      get: () => Effect.succeedNone,
+      set: () => Effect.void,
+      create: () => Effect.void,
+      getOrCreateRandom: () => Effect.die("Not used by these routes."),
+      remove: () => Effect.void,
+    });
+    const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
+      Context.add(ServerSecretStore.ServerSecretStore, unusedSecretStore),
+    );
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
+      (environment) =>
+        Effect.promise(async () => {
+          const post = (path: string, body?: unknown, headers?: Readonly<Record<string, string>>) =>
+            environment.handler(
+              new Request(`http://127.0.0.1${path}`, {
+                method: "POST",
+                headers: {
+                  ...(body === undefined ? {} : { "content-type": "application/json" }),
+                  ...headers,
+                },
+                ...(body === undefined ? {} : { body: encodeJson(body) }),
+              }),
+              requestContext,
+            );
+          const get = (path: string, headers: Readonly<Record<string, string>> = {}) =>
+            environment.handler(
+              new Request(`http://127.0.0.1${path}`, { headers }),
+              requestContext,
+            );
+          const cookieHeaderOf = (response: Response, prefix: string) =>
+            response.headers
+              .getSetCookie()
+              .find((cookie) => cookie.startsWith(prefix))
+              ?.split(";", 1)[0] ?? "";
+          const statusPath = "/api/auth/permanent-pairing-code";
+          const rotatePath = "/api/auth/permanent-pairing-code/rotate";
+          const revealPath = "/api/auth/permanent-pairing-code/reveal";
+          const revokePath = "/api/auth/permanent-pairing-code/revoke";
+
+          for (const response of [
+            await get(statusPath),
+            await post(rotatePath),
+            await post(revealPath),
+            await post(revokePath),
+          ]) {
+            expect(response.status).toBe(401);
+            expect(await response.json()).toMatchObject({ code: "auth_invalid" });
+          }
+
+          const devResponse = await post("/api/auth/browser-session", { credential: DEV_TOKEN });
+          const admin = { cookie: cookieHeaderOf(devResponse, "kcode_dev_session_") };
+          expect(admin.cookie).toBeTruthy();
+
+          const mintSessionCookie = async (scopes: ReadonlyArray<string>) => {
+            const pairingResponse = await post("/api/auth/pairing-token", { scopes }, admin);
+            expect(pairingResponse.status).toBe(200);
+            const pairing = (await pairingResponse.json()) as { credential: string };
+            const sessionResponse = await post("/api/auth/browser-session", {
+              credential: pairing.credential,
+            });
+            expect(sessionResponse.status).toBe(200);
+            return { cookie: cookieHeaderOf(sessionResponse, "kcode_session_") };
+          };
+
+          const rotateResponse = await post(rotatePath, undefined, admin);
+          expect(rotateResponse.status).toBe(200);
+          const rotated = (await rotateResponse.json()) as { id: string; credential: string };
+          expect(rotated.credential).toMatch(/^KCP[0-9A-Z]{32}$/);
+
+          const statusResponse = await get(statusPath, admin);
+          expect(statusResponse.status).toBe(200);
+          const statusText = await statusResponse.text();
+          expect(statusText).not.toContain(rotated.credential);
+          expect(JSON.parse(statusText)).toMatchObject({ code: { id: rotated.id } });
+
+          const revealResponse = await post(revealPath, undefined, admin);
+          expect(revealResponse.status).toBe(200);
+          expect(revealResponse.headers.get("cache-control")).toContain("no-store");
+          expect(await revealResponse.json()).toEqual({
+            code: { id: rotated.id, credential: rotated.credential },
+          });
+
+          // The web handler carries no socket peer, so redemption is refused here;
+          // allowed-peer redemption is covered through EnvironmentAuth directly.
+          const browserResponse = await post("/api/auth/browser-session", {
+            credential: rotated.credential,
+          });
+          expect(browserResponse.status).toBe(401);
+          expect(await browserResponse.json()).toMatchObject({
+            code: "auth_invalid",
+            reason: "invalid_credential",
+          });
+          const tokenResponse = await environment.handler(
+            new Request("http://127.0.0.1/oauth/token", {
+              method: "POST",
+              body: new URLSearchParams({
+                grant_type: AuthTokenExchangeGrantType,
+                subject_token: rotated.credential,
+                subject_token_type: AuthEnvironmentBootstrapTokenType,
+                requested_token_type: AuthAccessTokenType,
+                scope: "orchestration:read",
+              }),
+            }),
+            requestContext,
+          );
+          expect(tokenResponse.status).toBe(401);
+          expect(await tokenResponse.json()).toMatchObject({ reason: "invalid_credential" });
+
+          const readOnly = await mintSessionCookie(["access:read"]);
+          expect((await get(statusPath, readOnly)).status).toBe(200);
+          for (const path of [rotatePath, revealPath, revokePath]) {
+            const refused = await post(path, undefined, readOnly);
+            expect(refused.status).toBe(403);
+            expect(await refused.json()).toMatchObject({ code: "insufficient_scope" });
+          }
+
+          const writeOnly = await mintSessionCookie(["access:write"]);
+          const statusRefused = await get(statusPath, writeOnly);
+          expect(statusRefused.status).toBe(403);
+          expect(await statusRefused.json()).toMatchObject({ code: "insufficient_scope" });
+
+          const almostFull = await mintSessionCookie(
+            AuthStandardClientScopes.filter((scope) => scope !== "terminal:operate"),
+          );
+          const shortRotate = await post(rotatePath, undefined, almostFull);
+          expect(shortRotate.status).toBe(403);
+          expect(await shortRotate.json()).toMatchObject({
+            code: "insufficient_scope",
+            requiredPermission: "terminal:operate",
+          });
+
+          const revokeResponse = await post(revokePath, undefined, admin);
+          expect(revokeResponse.status).toBe(200);
+          expect(await revokeResponse.json()).toEqual({ revoked: true });
+          const revealAfterRevoke = await post(revealPath, undefined, admin);
+          expect(await revealAfterRevoke.json()).toEqual({ code: null });
         }),
       (environment) => Effect.promise(() => environment.dispose()),
     );

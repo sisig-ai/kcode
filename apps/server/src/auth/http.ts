@@ -1,5 +1,6 @@
 import {
   authScopeRequiredResponse,
+  AuthAccessReadScope,
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthStandardClientScopes,
@@ -36,7 +37,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
-import { deriveAuthClientMetadata } from "./utils.ts";
+import { deriveAuthClientMetadata, readRemoteAddressFromSource } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -336,6 +337,10 @@ export const layer = HttpApiBuilder.group(
                 EnvironmentAuth.isBrowserCookieCredential(previousCredential.source)
                 ? previousCredential.token
                 : undefined,
+              {
+                remoteAddress: readRemoteAddressFromSource(request.source),
+                headers: request.headers,
+              },
             );
             const cookieName = result.cookieName ?? sessions.cookieName;
             const selectedCookie = yield* Effect.fromResult(
@@ -430,7 +435,13 @@ export const layer = HttpApiBuilder.group(
                   ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
                 },
               }),
-              proof ? { proofKeyThumbprint: proof.thumbprint } : undefined,
+              {
+                ...(proof ? { proofKeyThumbprint: proof.thumbprint } : {}),
+                peer: {
+                  remoteAddress: readRemoteAddressFromSource(request.source),
+                  headers: request.headers,
+                },
+              },
             );
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
@@ -517,6 +528,73 @@ export const layer = HttpApiBuilder.group(
             ManagedPolicyRefusedError: (error) =>
               Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
           }),
+        ),
+      )
+      .handle(
+        "permanentPairingCode",
+        Effect.fn("environment.auth.permanentPairingCode")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthAccessReadScope);
+            return yield* serverAuth.getPermanentPairingCode();
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("internal_error", error),
+          ),
+        ),
+      )
+      .handle(
+        "rotatePermanentPairingCode",
+        Effect.fn("environment.auth.rotatePermanentPairingCode")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
+            for (const scope of AuthStandardClientScopes) {
+              if (!session.scopes.has(scope)) {
+                return yield* failEnvironmentScopeRequired(scope);
+              }
+            }
+            yield* appendCredentialResponseHeaders;
+            return yield* serverAuth.rotatePermanentPairingCode();
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("internal_error", error),
+          ),
+          Effect.catchTags({
+            ManagedPolicyRefusedError: (error) =>
+              Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
+          }),
+        ),
+      )
+      .handle(
+        "revealPermanentPairingCode",
+        Effect.fn("environment.auth.revealPermanentPairingCode")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthAccessWriteScope);
+            yield* appendCredentialResponseHeaders;
+            return yield* serverAuth.revealPermanentPairingCode();
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("internal_error", error),
+          ),
+          Effect.catchTags({
+            ManagedPolicyRefusedError: (error) =>
+              Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
+          }),
+        ),
+      )
+      .handle(
+        "revokePermanentPairingCode",
+        Effect.fn("environment.auth.revokePermanentPairingCode")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthAccessWriteScope);
+            return yield* serverAuth.revokePermanentPairingCode();
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("internal_error", error),
+          ),
         ),
       )
       .handle(

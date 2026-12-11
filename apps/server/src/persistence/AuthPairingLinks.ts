@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,12 +24,17 @@ import {
 export const MCP_APPROVAL_SUBJECT_PREFIX = "mcp-approval:";
 export const PEER_LINK_PAIRING_SUBJECT_PREFIX = `${MCP_APPROVAL_SUBJECT_PREFIX}peer-link:`;
 
+const PERMANENT_CODE_METHOD = "permanent-code";
+export const PERMANENT_CODE_EXPIRES_AT: DateTime.Utc = DateTime.makeUnsafe(
+  "9999-12-31T23:59:59.999Z",
+);
+
 const SqliteFlag = Schema.Literals([0, 1]);
 
 export const AuthPairingLinkRecord = Schema.Struct({
   id: Schema.String,
   credential: Schema.String,
-  method: Schema.Literals(["desktop-bootstrap", "one-time-token"]),
+  method: Schema.Literals(["desktop-bootstrap", "one-time-token", "permanent-code"]),
   scopes: Schema.fromJsonString(AuthEnvironmentScopes),
   subject: Schema.String,
   label: Schema.NullOr(Schema.String),
@@ -47,7 +53,7 @@ export type AuthPairingLinkRecord = typeof AuthPairingLinkRecord.Type;
 export const CreateAuthPairingLinkInput = Schema.Struct({
   id: Schema.String,
   credential: Schema.String,
-  method: Schema.Literals(["desktop-bootstrap", "one-time-token"]),
+  method: Schema.Literals(["desktop-bootstrap", "one-time-token", "permanent-code"]),
   scopes: AuthEnvironmentScopes,
   subject: Schema.String,
   label: Schema.NullOr(Schema.String),
@@ -116,6 +122,22 @@ export const RecordConnectRequestClientInput = Schema.Struct({
 });
 export type RecordConnectRequestClientInput = typeof RecordConnectRequestClientInput.Type;
 
+export const ReplacePermanentAuthPairingLinkInput = Schema.Struct({
+  id: Schema.String,
+  credential: Schema.String,
+  scopes: AuthEnvironmentScopes,
+  subject: Schema.String,
+  createdAt: Schema.DateTimeUtcFromString,
+  expiresAt: Schema.DateTimeUtcFromString,
+});
+export type ReplacePermanentAuthPairingLinkInput = typeof ReplacePermanentAuthPairingLinkInput.Type;
+
+export const RevokeActivePermanentAuthPairingLinkInput = Schema.Struct({
+  revokedAt: Schema.DateTimeUtcFromString,
+});
+export type RevokeActivePermanentAuthPairingLinkInput =
+  typeof RevokeActivePermanentAuthPairingLinkInput.Type;
+
 const AuthPairingLinkRawDbRow = Schema.Struct({
   id: Schema.String,
   credential: Schema.Unknown,
@@ -167,6 +189,16 @@ export class AuthPairingLinkRepository extends Context.Service<
     readonly revokeUnspentByProofKey: (
       input: RevokeUnspentByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
+    readonly replacePermanent: (
+      input: ReplacePermanentAuthPairingLinkInput,
+    ) => Effect.Effect<void, AuthPairingLinkRepositoryError>;
+    readonly getActivePermanent: () => Effect.Effect<
+      Option.Option<AuthPairingLinkRecord>,
+      AuthPairingLinkRepositoryError
+    >;
+    readonly revokeActivePermanent: (
+      input: RevokeActivePermanentAuthPairingLinkInput,
+    ) => Effect.Effect<number, AuthPairingLinkRepositoryError>;
   }
 >()("kcode/persistence/AuthPairingLinks/AuthPairingLinkRepository") {}
 
@@ -240,6 +272,7 @@ export const make = Effect.gen(function* () {
         UPDATE auth_pairing_links
         SET consumed_at = ${consumedAt}
         WHERE credential = ${credential}
+          AND method <> 'permanent-code'
           AND revoked_at IS NULL
           AND consumed_at IS NULL
           AND expires_at > ${now}
@@ -314,7 +347,8 @@ export const make = Effect.gen(function* () {
           ) AS "connectApproved",
           requested_client_json AS "requestedClient"
         FROM auth_pairing_links
-        WHERE revoked_at IS NULL
+        WHERE method <> 'permanent-code'
+          AND revoked_at IS NULL
           AND consumed_at IS NULL
           AND expires_at > ${now}
         ORDER BY created_at DESC, id DESC
@@ -496,7 +530,8 @@ export const make = Effect.gen(function* () {
         -- Only KCode Connect mints bind a proof key, so bound links are that key's connect credentials.
         UPDATE auth_pairing_links
         SET revoked_at = ${revokedAt}
-        WHERE revoked_at IS NULL
+        WHERE method <> 'permanent-code'
+          AND revoked_at IS NULL
           AND consumed_at IS NULL
           AND (
             (
@@ -509,6 +544,109 @@ export const make = Effect.gen(function* () {
         RETURNING id AS "id"
       `,
   });
+
+  const insertPermanentPairingLinkRow = SqlSchema.void({
+    Request: ReplacePermanentAuthPairingLinkInput,
+    execute: (input) =>
+      sql`
+        INSERT INTO auth_pairing_links (
+          id,
+          credential,
+          method,
+          scopes,
+          subject,
+          label,
+          proof_key_thumbprint,
+          requires_connect_approval,
+          created_at,
+          expires_at,
+          consumed_at,
+          revoked_at
+        )
+        VALUES (
+          ${input.id},
+          ${input.credential},
+          ${PERMANENT_CODE_METHOD},
+          ${JSON.stringify(input.scopes)},
+          ${input.subject},
+          NULL,
+          NULL,
+          0,
+          ${input.createdAt},
+          ${input.expiresAt},
+          NULL,
+          NULL
+        )
+      `,
+  });
+
+  const getActivePermanentPairingLinkRow = SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: AuthPairingLinkRawDbRow,
+    execute: () =>
+      sql`
+        ${selectRow}
+        WHERE method = 'permanent-code'
+          AND revoked_at IS NULL
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      `,
+  });
+
+  const revokeActivePermanentRows = SqlSchema.findAll({
+    Request: RevokeActivePermanentAuthPairingLinkInput,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ revokedAt }) =>
+      sql`
+        UPDATE auth_pairing_links
+        SET revoked_at = ${revokedAt}
+        WHERE method = 'permanent-code'
+          AND revoked_at IS NULL
+        RETURNING id AS "id"
+      `,
+  });
+
+  const replacePermanent: AuthPairingLinkRepository["Service"]["replacePermanent"] = (input) =>
+    sql
+      .withTransaction(
+        revokeActivePermanentRows({ revokedAt: input.createdAt }).pipe(
+          Effect.flatMap(() => insertPermanentPairingLinkRow(input)),
+        ),
+      )
+      .pipe(
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "AuthPairingLinkRepository.replacePermanent:query",
+            "AuthPairingLinkRepository.replacePermanent:encodeRequest",
+            { pairingLinkId: input.id },
+          ),
+        ),
+      );
+
+  const getActivePermanent: AuthPairingLinkRepository["Service"]["getActivePermanent"] = () =>
+    getActivePermanentPairingLinkRow(undefined).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.getActivePermanent:query",
+          "AuthPairingLinkRepository.getActivePermanent:decodeRow",
+        ),
+      ),
+      Effect.flatMap(decodeOptionalRow("AuthPairingLinkRepository.getActivePermanent:decodeRow")),
+    );
+
+  const revokeActivePermanent: AuthPairingLinkRepository["Service"]["revokeActivePermanent"] = (
+    input,
+  ) =>
+    revokeActivePermanentRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.revokeActivePermanent:query",
+          "AuthPairingLinkRepository.revokeActivePermanent:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.length),
+    );
 
   const revokeUnspentByProofKey: AuthPairingLinkRepository["Service"]["revokeUnspentByProofKey"] = (
     input,
@@ -633,6 +771,9 @@ export const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequestClient,
     revokeUnspentByProofKey,
+    replacePermanent,
+    getActivePermanent,
+    revokeActivePermanent,
   } satisfies AuthPairingLinkRepository["Service"];
 });
 

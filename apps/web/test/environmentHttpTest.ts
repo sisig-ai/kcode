@@ -114,6 +114,16 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
                 );
               }),
             )
+            .handle("permanentPairingCode", () => unexpectedEndpoint("auth.permanentPairingCode"))
+            .handle("rotatePermanentPairingCode", () =>
+              unexpectedEndpoint("auth.rotatePermanentPairingCode"),
+            )
+            .handle("revealPermanentPairingCode", () =>
+              unexpectedEndpoint("auth.revealPermanentPairingCode"),
+            )
+            .handle("revokePermanentPairingCode", () =>
+              unexpectedEndpoint("auth.revokePermanentPairingCode"),
+            )
             .handle("revokePairingLink", () => unexpectedEndpoint("auth.revokePairingLink"))
             .handle("revokeClient", () => unexpectedEndpoint("auth.revokeClient"))
             .handle("revokeOtherClients", () => unexpectedEndpoint("auth.revokeOtherClients"))

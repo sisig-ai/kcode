@@ -141,10 +141,12 @@ function summarizeLimits(
     updates,
   } = document.limits ?? {};
   const connect = ManagedLimits.allowsConnect({ document });
+  const permanentPairingCode = ManagedLimits.allowsPermanentPairingCode({ document });
   return {
     ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
     ...(clients === undefined ? {} : { clients }),
     ...(connect ? {} : { connect: false }),
+    ...(permanentPairingCode ? {} : { permanentPairingCode: false }),
     ...(webhookTasks === undefined ? {} : { webhookTasks }),
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),

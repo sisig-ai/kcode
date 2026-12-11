@@ -1,4 +1,4 @@
-import { AuthStandardClientScopes } from "@kcode/contracts";
+import { AuthStandardClientScopes, formatPermanentPairingCode } from "@kcode/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -6,8 +6,10 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
@@ -18,6 +20,7 @@ import * as ServerConfig from "../config.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
+import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 const layerServerConfig = (
   overrides?: Partial<
@@ -43,8 +46,9 @@ const layerPairingGrantStore = (
   >,
 ) =>
   PairingGrantStore.layer.pipe(
-    Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(layerServerConfig(overrides)),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(layerServerConfig(overrides)),
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStore.layer", (it) => {
@@ -238,5 +242,226 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
         expect(yield* Queue.take(changes)).toEqual({ type: "pairingLinkRemoved", id: issued.id });
       }
     }).pipe(Effect.scoped, Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("has no permanent pairing code by default", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      expect(yield* grants.getPermanentCode()).toEqual(Option.none());
+      expect(yield* grants.revealPermanentCode()).toEqual(Option.none());
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("rotates a permanent code that consumes repeatedly through the permanent path", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const rotated = yield* grants.rotatePermanentCode();
+      expect(rotated.credential).toMatch(/^KCP[23456789A-HJ-NP-Z]{32}$/);
+      expect(yield* grants.getPermanentCode().pipe(Effect.map(Option.getOrThrow))).toEqual({
+        id: rotated.id,
+        createdAt: rotated.createdAt,
+      });
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const consumed = yield* grants.consume(rotated.credential, { permanentCode: "allow" });
+        expect(consumed.method).toBe("permanent-code");
+        expect(consumed.subject).toBe("permanent-pairing-code");
+        expect(consumed.scopes).toEqual(AuthStandardClientScopes);
+      }
+
+      const formatted = yield* grants.consume(
+        formatPermanentPairingCode(rotated.credential).toLowerCase(),
+        {
+          permanentCode: "allow",
+        },
+      );
+      expect(formatted.method).toBe("permanent-code");
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("refuses a permanent code without allow, or with an MCP allowed subject", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const rotated = yield* grants.rotatePermanentCode();
+
+      const withoutAllow = yield* Effect.flip(grants.consume(rotated.credential));
+      expect(withoutAllow._tag).toBe("UnknownBootstrapCredentialError");
+
+      for (const allowedSubject of [
+        "mcp-approval:full-access",
+        `${MCP_APPROVAL_SUBJECT_PREFIX}peer-link:full-access`,
+      ]) {
+        const refused = yield* Effect.flip(
+          grants.consume(rotated.credential, { permanentCode: "allow", allowedSubject }),
+        );
+        expect(refused._tag).toBe("UnknownBootstrapCredentialError");
+      }
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("replaces the permanent code on rotation and removes it on revocation", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const first = yield* grants.rotatePermanentCode();
+      const second = yield* grants.rotatePermanentCode();
+
+      const stale = yield* Effect.flip(
+        grants.consume(first.credential, { permanentCode: "allow" }),
+      );
+      expect(stale._tag).toBe("UnknownBootstrapCredentialError");
+      expect(
+        yield* grants.consume(second.credential, { permanentCode: "allow" }).pipe(Effect.asVoid),
+      ).toBeUndefined();
+      expect(Option.getOrThrow(yield* grants.revealPermanentCode()).credential).toBe(
+        second.credential,
+      );
+
+      expect(yield* grants.revokePermanentCode()).toBe(true);
+      const revoked = yield* Effect.flip(
+        grants.consume(second.credential, { permanentCode: "allow" }),
+      );
+      expect(revoked._tag).toBe("UnknownBootstrapCredentialError");
+      expect(yield* grants.revealPermanentCode()).toEqual(Option.none());
+      expect(yield* secrets.get(PairingGrantStore.PERMANENT_PAIRING_CODE_SECRET_NAME)).toEqual(
+        Option.none(),
+      );
+      expect(yield* grants.revokePermanentCode()).toBe(false);
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("keeps one active permanent row after concurrent rotations", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const sql = yield* SqlClient.SqlClient;
+
+      yield* Effect.all(
+        Array.from({ length: 8 }, () => grants.rotatePermanentCode()),
+        { concurrency: "unbounded" },
+      );
+
+      const rows = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM auth_pairing_links
+        WHERE method = 'permanent-code' AND revoked_at IS NULL
+      `;
+      expect(rows[0]?.count).toBe(1);
+
+      const revealed = Option.getOrThrow(yield* grants.revealPermanentCode());
+      const consumed = yield* grants.consume(revealed.credential, { permanentCode: "allow" });
+      expect(consumed.method).toBe("permanent-code");
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("stores only the hash of the permanent code", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const sql = yield* SqlClient.SqlClient;
+      const rotated = yield* grants.rotatePermanentCode();
+
+      const rows = yield* sql<{ readonly credential: string; readonly method: string }>`
+        SELECT credential, method FROM auth_pairing_links
+      `;
+      for (const row of rows) {
+        expect(row.credential).not.toBe(rotated.credential);
+        expect(row.credential).not.toContain(rotated.credential);
+        expect(row.credential).not.toContain(formatPermanentPairingCode(rotated.credential));
+      }
+      const permanent = rows.find((row) => row.method === "permanent-code");
+      expect(permanent?.credential.startsWith("sha256:")).toBe(true);
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("keeps the permanent code out of pairing lists and change events", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const changes = yield* Queue.unbounded<PairingGrantStore.BootstrapCredentialChange>();
+      yield* grants.streamChanges.pipe(
+        Stream.runForEach((change) => Queue.offer(changes, change)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      const rotated = yield* grants.rotatePermanentCode();
+      expect((yield* grants.listActive()).map((link) => link.id)).not.toContain(rotated.id);
+      yield* grants.consume(rotated.credential, { permanentCode: "allow" });
+      yield* grants.revokePermanentCode();
+
+      const issued = yield* grants.issueOneTimeToken();
+      const change = yield* Queue.take(changes);
+      expect(change.type).toBe("pairingLinkUpserted");
+      if (change.type !== "pairingLinkUpserted") throw new Error("Expected a pairing link update");
+      expect(change.pairingLink.id).toBe(issued.id);
+    }).pipe(Effect.scoped, Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("reveals the permanent code after a restart over the same database and secrets", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const layerFromFile = PairingGrantStore.layer.pipe(
+        Layer.provideMerge(ServerSecretStore.layer),
+        Layer.provideMerge(SqlitePersistence.layerFromPath(config.dbPath)),
+        Layer.provide(ServerConfig.layer(config)),
+      );
+      const rotated = yield* Effect.gen(function* () {
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        return yield* grants.rotatePermanentCode();
+      }).pipe(Effect.provide(layerFromFile));
+
+      const revealed = yield* Effect.gen(function* () {
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        return yield* grants.revealPermanentCode();
+      }).pipe(Effect.provide(layerFromFile));
+
+      expect(Option.getOrThrow(revealed).credential).toBe(rotated.credential);
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("removes a stale permanent code secret that does not match the active row", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* grants.rotatePermanentCode();
+      yield* secrets.set(
+        PairingGrantStore.PERMANENT_PAIRING_CODE_SECRET_NAME,
+        new TextEncoder().encode(`KCP${"2".repeat(32)}`),
+      );
+
+      expect(yield* grants.revealPermanentCode()).toEqual(Option.none());
+      expect(yield* secrets.get(PairingGrantStore.PERMANENT_PAIRING_CODE_SECRET_NAME)).toEqual(
+        Option.none(),
+      );
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("keeps one-time codes single-use with and without permanentCode allow", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+
+      const plain = yield* grants.issueOneTimeToken();
+      yield* grants.consume(plain.credential);
+      const plainSecond = yield* Effect.flip(grants.consume(plain.credential));
+      expect(plainSecond._tag).toBe("UnknownBootstrapCredentialError");
+
+      const allowed = yield* grants.issueOneTimeToken();
+      yield* grants.consume(allowed.credential, { permanentCode: "allow" });
+      const allowedSecond = yield* Effect.flip(
+        grants.consume(allowed.credential, { permanentCode: "allow" }),
+      );
+      expect(allowedSecond._tag).toBe("UnknownBootstrapCredentialError");
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
+  it.effect("refuses a wrong permanent-format code with and without an active code", () =>
+    Effect.gen(function* () {
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const wrong = `KCP${"2".repeat(32)}`;
+
+      const absent = yield* Effect.flip(grants.consume(wrong, { permanentCode: "allow" }));
+      expect(absent._tag).toBe("UnknownBootstrapCredentialError");
+
+      const rotated = yield* grants.rotatePermanentCode();
+      const candidate = rotated.credential === wrong ? `KCP${"3".repeat(32)}` : wrong;
+      const refused = yield* Effect.flip(grants.consume(candidate, { permanentCode: "allow" }));
+      expect(refused._tag).toBe("UnknownBootstrapCredentialError");
+    }).pipe(Effect.provide(layerPairingGrantStore())),
   );
 });

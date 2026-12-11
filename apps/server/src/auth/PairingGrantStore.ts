@@ -7,9 +7,13 @@ import {
   type AuthMcpClientAccess,
   type AuthPairingLink,
   mcpApprovalCode,
+  normalizePermanentPairingCode,
   PAIRING_CODE_ALPHABET,
   PAIRING_CODE_LENGTH,
   parseMcpApprovalCode,
+  PERMANENT_PAIRING_CODE_BODY_LENGTH,
+  PERMANENT_PAIRING_CODE_PREFIX,
+  PERMANENT_PAIRING_CODE_SUBJECT,
   type ServerAuthBootstrapMethod,
   connectDeviceVerificationCode,
 } from "@kcode/contracts";
@@ -17,6 +21,9 @@ import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
   isValidDesktopBootstrapToken,
 } from "@kcode/shared/desktopBootstrapToken";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the permanent code hash stays a plain function.
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -28,11 +35,24 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as AuthConnectDevices from "../persistence/AuthConnectDevices.ts";
 import * as AuthPairingLinks from "../persistence/AuthPairingLinks.ts";
+import * as ServerSecretStore from "./ServerSecretStore.ts";
+
+export const PERMANENT_PAIRING_CODE_SECRET_NAME = "permanent-pairing-code";
+
+const hashPermanentPairingCode = (canonical: string): string =>
+  `sha256:${NodeCrypto.createHash("sha256").update(canonical, "utf8").digest("hex")}`;
+
+const permanentCodeMatches = (canonical: string, storedCredential: string): boolean => {
+  const candidate = Buffer.from(hashPermanentPairingCode(canonical), "utf8");
+  const stored = Buffer.from(storedCredential, "utf8");
+  return candidate.length === stored.length && NodeCrypto.timingSafeEqual(candidate, stored);
+};
 
 export interface BootstrapGrant {
   readonly method: ServerAuthBootstrapMethod;
@@ -203,6 +223,39 @@ export class BootstrapCredentialLookupError extends Schema.TaggedError<Bootstrap
   }
 }
 
+export class PermanentPairingCodeRotateError extends Schema.TaggedError<PermanentPairingCodeRotateError>()(
+  "PermanentPairingCodeRotateError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to rotate the permanent pairing code.";
+  }
+}
+
+export class PermanentPairingCodeLoadError extends Schema.TaggedError<PermanentPairingCodeLoadError>()(
+  "PermanentPairingCodeLoadError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to load the permanent pairing code.";
+  }
+}
+
+export class PermanentPairingCodeRevokeError extends Schema.TaggedError<PermanentPairingCodeRevokeError>()(
+  "PermanentPairingCodeRevokeError",
+  {
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Failed to revoke the permanent pairing code.";
+  }
+}
+
 export const BootstrapCredentialInternalError = Schema.Union([
   ActivePairingLinksLoadError,
   PairingLinkRevokeError,
@@ -212,6 +265,9 @@ export const BootstrapCredentialInternalError = Schema.Union([
   BootstrapCredentialConsumeAvailableError,
   BootstrapCredentialLookupError,
   ConnectDevicesError,
+  PermanentPairingCodeRotateError,
+  PermanentPairingCodeLoadError,
+  PermanentPairingCodeRevokeError,
 ]);
 export type BootstrapCredentialInternalError = typeof BootstrapCredentialInternalError.Type;
 export const isBootstrapCredentialInternalError = Schema.is(BootstrapCredentialInternalError);
@@ -295,6 +351,19 @@ export class PairingGrantStore extends Context.Service<
     >;
     readonly streamChanges: Stream.Stream<BootstrapCredentialChange>;
     readonly revoke: (id: string) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
+    readonly rotatePermanentCode: () => Effect.Effect<
+      { readonly id: string; readonly credential: string; readonly createdAt: DateTime.Utc },
+      BootstrapCredentialInternalError
+    >;
+    readonly getPermanentCode: () => Effect.Effect<
+      Option.Option<{ readonly id: string; readonly createdAt: DateTime.Utc }>,
+      BootstrapCredentialInternalError
+    >;
+    readonly revealPermanentCode: () => Effect.Effect<
+      Option.Option<{ readonly id: string; readonly credential: string }>,
+      BootstrapCredentialInternalError
+    >;
+    readonly revokePermanentCode: () => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly consume: (
       credential: string,
       input?: {
@@ -303,6 +372,7 @@ export class PairingGrantStore extends Context.Service<
         /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
         readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
         readonly allowedSubject?: string;
+        readonly permanentCode?: "allow";
       },
     ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError>;
   }
@@ -356,13 +426,17 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const pairingLinks = yield* AuthPairingLinks.AuthPairingLinkRepository;
   const connectDevices = yield* AuthConnectDevices.AuthConnectDeviceRepository;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
   const seededGrantsRef = yield* Ref.make(new Map<string, StoredBootstrapGrant>());
   const changesPubSub = yield* PubSub.unbounded<BootstrapCredentialChange>();
-  const generatePairingToken = Effect.gen(function* () {
+  const permanentCodeSemaphore = yield* Semaphore.make(1);
+  const generatePairingCode = Effect.fn("PairingGrantStore.generatePairingCode")(function* (
+    length: number,
+  ) {
     let credential = "";
-    while (credential.length < PAIRING_CODE_LENGTH) {
+    while (credential.length < length) {
       const bytes = yield* random
-        .randomBytes(PAIRING_CODE_LENGTH)
+        .randomBytes(length)
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -374,13 +448,14 @@ const make = Effect.gen(function* () {
           continue;
         }
         credential += PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length]!;
-        if (credential.length === PAIRING_CODE_LENGTH) {
+        if (credential.length === length) {
           return credential;
         }
       }
     }
     return credential;
   });
+  const generatePairingToken = generatePairingCode(PAIRING_CODE_LENGTH);
 
   const seedGrant = (credential: string, grant: StoredBootstrapGrant) =>
     Ref.update(seededGrantsRef, (current) => {
@@ -454,6 +529,89 @@ const make = Effect.gen(function* () {
       return revoked;
     },
   );
+
+  const rotatePermanentCode: PairingGrantStore["Service"]["rotatePermanentCode"] = Effect.fn(
+    "PairingGrantStore.rotatePermanentCode",
+  )(function* () {
+    return yield* permanentCodeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const id = yield* random
+          .uuidV4()
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new PairingCredentialRandomGenerationError({ operation: "generate-id", cause }),
+            ),
+          );
+        const body = yield* generatePairingCode(PERMANENT_PAIRING_CODE_BODY_LENGTH);
+        const credential = `${PERMANENT_PAIRING_CODE_PREFIX}${body}`;
+        const createdAt = yield* DateTime.now;
+        yield* pairingLinks
+          .replacePermanent({
+            id,
+            credential: hashPermanentPairingCode(credential),
+            scopes: AuthStandardClientScopes,
+            subject: PERMANENT_PAIRING_CODE_SUBJECT,
+            createdAt,
+            expiresAt: AuthPairingLinks.PERMANENT_CODE_EXPIRES_AT,
+          })
+          .pipe(Effect.mapError((cause) => new PermanentPairingCodeRotateError({ cause })));
+        yield* secrets
+          .set(PERMANENT_PAIRING_CODE_SECRET_NAME, new TextEncoder().encode(credential))
+          .pipe(Effect.mapError((cause) => new PermanentPairingCodeRotateError({ cause })));
+        return { id, credential, createdAt };
+      }),
+    );
+  });
+
+  const getPermanentCode: PairingGrantStore["Service"]["getPermanentCode"] = Effect.fn(
+    "PairingGrantStore.getPermanentCode",
+  )(function* () {
+    const row = yield* pairingLinks
+      .getActivePermanent()
+      .pipe(Effect.mapError((cause) => new PermanentPairingCodeLoadError({ cause })));
+    return Option.map(row, (record) => ({ id: record.id, createdAt: record.createdAt }));
+  });
+
+  const revealPermanentCode: PairingGrantStore["Service"]["revealPermanentCode"] = Effect.fn(
+    "PairingGrantStore.revealPermanentCode",
+  )(function* () {
+    return yield* permanentCodeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const row = yield* pairingLinks.getActivePermanent();
+        const secret = yield* secrets.get(PERMANENT_PAIRING_CODE_SECRET_NAME);
+        if (Option.isNone(row) || Option.isNone(secret)) {
+          if (Option.isSome(secret)) {
+            yield* secrets.remove(PERMANENT_PAIRING_CODE_SECRET_NAME);
+          }
+          return Option.none();
+        }
+        const credential = new TextDecoder().decode(secret.value);
+        if (!permanentCodeMatches(credential, row.value.credential)) {
+          yield* secrets.remove(PERMANENT_PAIRING_CODE_SECRET_NAME);
+          return Option.none();
+        }
+        return Option.some({ id: row.value.id, credential });
+      }).pipe(Effect.mapError((cause) => new PermanentPairingCodeLoadError({ cause }))),
+    );
+  });
+
+  const revokePermanentCode: PairingGrantStore["Service"]["revokePermanentCode"] = Effect.fn(
+    "PairingGrantStore.revokePermanentCode",
+  )(function* () {
+    return yield* permanentCodeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const revokedAt = yield* DateTime.now;
+        const revoked = yield* pairingLinks
+          .revokeActivePermanent({ revokedAt })
+          .pipe(Effect.mapError((cause) => new PermanentPairingCodeRevokeError({ cause })));
+        yield* secrets
+          .remove(PERMANENT_PAIRING_CODE_SECRET_NAME)
+          .pipe(Effect.mapError((cause) => new PermanentPairingCodeRevokeError({ cause })));
+        return revoked > 0;
+      }),
+    );
+  });
 
   const issueOneTimeToken: PairingGrantStore["Service"]["issueOneTimeToken"] = Effect.fn(
     "PairingGrantStore.issueOneTimeToken",
@@ -634,6 +792,33 @@ const make = Effect.gen(function* () {
       }
       if (seededResult.reason !== "not-found") {
         return yield* seededResult.error;
+      }
+
+      const permanentCanonical = normalizePermanentPairingCode(credential);
+      if (permanentCanonical !== undefined) {
+        if (input?.permanentCode !== "allow" || input?.allowedSubject !== undefined) {
+          return yield* new UnknownBootstrapCredentialError({});
+        }
+        const row = yield* pairingLinks
+          .getActivePermanent()
+          .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
+        if (Option.isNone(row) || !permanentCodeMatches(permanentCanonical, row.value.credential)) {
+          return yield* new UnknownBootstrapCredentialError({});
+        }
+        if (
+          (input?.requestedScopes !== undefined &&
+            !input.requestedScopes.some((scope) => row.value.scopes.includes(scope))) ||
+          (input?.requiredScopes !== undefined &&
+            !input.requiredScopes.every((scope) => row.value.scopes.includes(scope)))
+        ) {
+          return yield* new BootstrapCredentialScopeNotGrantedError({});
+        }
+        return {
+          method: "permanent-code",
+          scopes: row.value.scopes,
+          subject: row.value.subject,
+          expiresAt: row.value.expiresAt,
+        } satisfies BootstrapGrant;
       }
 
       // Only credentials in the issued pairing-code formats are case-insensitive.
@@ -870,6 +1055,10 @@ const make = Effect.gen(function* () {
       return Stream.fromPubSub(changesPubSub);
     },
     revoke,
+    rotatePermanentCode,
+    getPermanentCode,
+    revealPermanentCode,
+    revokePermanentCode,
     consume,
   });
 });
