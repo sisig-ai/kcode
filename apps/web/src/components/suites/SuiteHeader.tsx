@@ -12,7 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { BotIcon, MoreHorizontalIcon, PanelRightIcon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -69,6 +69,8 @@ export function SuiteHeader({
   const canUpdate = useAtomValue(suiteCommands.updateSuite.permissionAtom(environmentId));
   const [editing, setEditing] = useState(false);
   const [autonomyOpen, setAutonomyOpen] = useState(false);
+  const goalDescriptionId = useId();
+  const autonomyStatusId = useId();
   const archived = suite.archivedAt !== null;
   const lease = useSuiteLease(environmentId, suite.id);
   const machineLabel = useMachineLabel(environmentId);
@@ -177,7 +179,10 @@ export function SuiteHeader({
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
             <WorkspaceBreadcrumbItem current>
-              <h1 className="flex min-w-0 items-center gap-1.5">
+              <h1
+                className="flex min-w-0 items-center gap-1.5"
+                aria-describedby={suite.goal.length > 0 ? goalDescriptionId : undefined}
+              >
                 <SuiteMark suite={suite} />
                 {suite.goal.length > 0 ? (
                   <SharedTooltipTrigger
@@ -192,6 +197,11 @@ export function SuiteHeader({
                   <WorkspaceBreadcrumbText>{suite.title}</WorkspaceBreadcrumbText>
                 )}
               </h1>
+              {suite.goal.length > 0 ? (
+                <span id={goalDescriptionId} className="sr-only">
+                  {suite.goal}
+                </span>
+              ) : null}
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
           {archived ? (
@@ -243,6 +253,7 @@ export function SuiteHeader({
               size="xs"
               disabled={!canWrite}
               aria-label={gt`Autonomy`}
+              aria-describedby={autonomyStatusId}
               aria-haspopup="dialog"
               onClick={() => setAutonomyOpen(true)}
             />
@@ -266,10 +277,10 @@ export function SuiteHeader({
           <span className="@max-[560px]/suite-header:hidden">
             <T>Autonomy</T>
           </span>
-          <span className="sr-only" data-suite-autonomy-status>
-            {autonomyStatus}
-          </span>
         </SharedTooltipTrigger>
+        <span id={autonomyStatusId} className="sr-only" data-suite-autonomy-status>
+          {autonomyStatus}
+        </span>
         {onToggleDetails === undefined ? null : (
           <div className="relative flex">
             <Button

@@ -15,7 +15,7 @@ export function SuitePageToolbar({
 }) {
   return (
     <div
-      role="toolbar"
+      role="group"
       aria-label={ariaLabel}
       className="flex min-h-13 shrink-0 items-center justify-between gap-2 border-b border-border/60 py-2 pr-14 pl-3"
     >

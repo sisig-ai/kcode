@@ -270,7 +270,7 @@ function SuiteWikiContent({
                   {modelLabel}
                 </span>
               </SharedTooltipTrigger>
-              <span className="whitespace-nowrap text-muted-foreground text-xs tabular-nums">
+              <span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums">
                 {gt`${plural(
                   { count: index.callsToday },
                   {

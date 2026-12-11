@@ -139,6 +139,12 @@ it("shows how much background work this Suite has left today", async () => {
   const status = screen.container.querySelector("[data-suite-autonomy-status]");
   expect(status?.textContent).toContain("Background: on");
   expect(status?.textContent).toContain("3 of 12");
+  const autonomyButton = screen.getByRole("button", { name: "Autonomy" }).element();
+  const autonomyStatusId = autonomyButton.getAttribute("aria-describedby");
+  expect(autonomyStatusId).toBeTruthy();
+  expect(autonomyButton.ownerDocument.getElementById(autonomyStatusId!)?.textContent).toContain(
+    "Background: on",
+  );
   await userEvent.click(screen.getByRole("button", { name: "Suite actions" }));
   await expect.element(page.getByRole("menuitem", { name: "Pause background work" })).toBeVisible();
 });

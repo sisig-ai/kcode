@@ -522,7 +522,13 @@ it("shows the Suite title and tab counts", async () => {
   expect(breadcrumb?.textContent).toContain("Suites");
   expect(breadcrumb?.textContent).toContain("Ship the beta");
   const header = screen.container.querySelector("header")!;
-  expect(header.textContent).not.toContain("Ship the Suites beta to the desktop app");
+  const heading = header.querySelector("h1")!;
+  expect(heading.textContent).not.toContain("Ship the Suites beta to the desktop app");
+  const goalDescriptionId = heading.getAttribute("aria-describedby");
+  expect(goalDescriptionId).toBeTruthy();
+  expect(heading.ownerDocument.getElementById(goalDescriptionId!)?.textContent).toBe(
+    "Ship the Suites beta to the desktop app",
+  );
   expect(screen.getByRole("button", { name: /Artifacts/ }).element().textContent).toContain("2");
   expect(screen.getByRole("button", { name: /Memories/ }).element().textContent).toContain("1");
   expect(screen.getByRole("button", { name: /Threads/ }).element().textContent).toContain("1");
