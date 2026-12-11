@@ -25,8 +25,12 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
+import * as SuiteKanban from "../kanban/SuiteKanban.ts";
+import * as KanbanRemote from "../kanban/kanbanRemote.ts";
+import type { KanbanSyncAck, KanbanSyncOp, KanbanSyncSnapshot } from "../kanban/kanbanSync.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { isOwnerEntry } from "../mcp/toolkits/memoryBrief.ts";
@@ -71,6 +75,8 @@ interface PeerState {
   readsRefusals: boolean;
   /** Whether that machine's build reads a memory entry's origin; an older one is sent none. */
   readsOrigins: boolean;
+  /** Whether that machine has answered with a Kanban revision, so it takes the kanban argument. */
+  sharesKanban: MemorySharing;
 }
 
 type Push = {
@@ -85,6 +91,12 @@ type Push = {
   readonly wiki?: {
     readonly stamp: string;
     readonly snapshot: SuiteMirror.SuiteSyncWikiSnapshot;
+  };
+  readonly kanban?: {
+    readonly revision: number;
+    readonly prefix: string;
+    readonly snapshot?: KanbanSyncSnapshot;
+    readonly acks: ReadonlyArray<KanbanSyncAck>;
   };
 };
 
@@ -104,6 +116,13 @@ const emptyWikiSnapshot = (): SuiteMirror.SuiteSyncWikiSnapshot => ({
 /** The same idea as the memory signature, for the wiki stamp a peer answered with. */
 const wikiSignatureOf = (answered: string | null | undefined, current: string) =>
   JSON.stringify([answered ?? null, current]);
+
+/** The Kanban signature: the revision the peer holds, the revision here, and the ops it offered. */
+const kanbanSignatureOf = (
+  answered: number | null | undefined,
+  current: number,
+  offered: ReadonlyArray<KanbanSyncOp>,
+) => JSON.stringify([answered ?? null, current, offered.map((op) => op.opId)]);
 
 const jsonLengthOf = (value: unknown): number => JSON.stringify(value).length;
 
@@ -198,6 +217,7 @@ const fingerprintOf = (
   sharesMemory: MemorySharing,
   wikiStamp: string,
   sharesWiki: MemorySharing,
+  sharesKanban: MemorySharing,
 ) =>
   JSON.stringify([
     suite.title,
@@ -207,6 +227,7 @@ const fingerprintOf = (
     suite.artifacts.map((artifact) => [artifact.name, artifact.revision]),
     sharesMemory === "yes" ? [suite.goal, memoryStamp] : null,
     sharesWiki === "yes" ? wikiStamp : null,
+    sharesKanban === "yes" ? (suite.kanban?.stamp ?? "") : null,
   ]);
 
 /**
@@ -228,6 +249,8 @@ const failureReason = (error: SuiteService.SuiteStoreError | OrchestratorMcpFail
 const make = Effect.gen(function* () {
   const suites = yield* SuiteService.SuiteService;
   const wiki = yield* SuiteWiki.SuiteWiki;
+  const sql = yield* SqlClient.SqlClient;
+  const kanban = yield* SuiteKanban.SuiteKanban;
   // The same link the MCP tools use, read from the context rather than required: without links
   // wired here there is nothing to sync, and nothing should fail.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
@@ -235,6 +258,31 @@ const make = Effect.gen(function* () {
     .getEnvironmentId;
   const controlPlane = yield* ControlPlane.ControlPlane;
   const loops = yield* Ref.make(new Map<string, PairEntry>());
+
+  const readKanbanNow = (suiteId: SuiteId) =>
+    KanbanRemote.readKanbanRevision(suiteId).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.provideService(SuiteKanban.SuiteKanban, kanban),
+      Effect.provideService(SuiteService.SuiteService, suites),
+    );
+
+  const buildKanbanNow = (suiteId: SuiteId, budget: number) =>
+    KanbanRemote.buildKanbanSnapshot(suiteId, budget).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.provideService(SuiteKanban.SuiteKanban, kanban),
+      Effect.provideService(SuiteService.SuiteService, suites),
+    );
+
+  const applyKanbanOps = (
+    suiteId: SuiteId,
+    target: EnvironmentId,
+    ops: ReadonlyArray<KanbanSyncOp>,
+  ) =>
+    KanbanRemote.applyRemoteOps({ suiteId, sourceEnvironmentId: target, ops }).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.provideService(SuiteKanban.SuiteKanban, kanban),
+      Effect.provideService(SuiteService.SuiteService, suites),
+    );
 
   // No calling thread here: the Suite's own environment drives the sync for itself.
   const scopeFor = (
@@ -280,6 +328,8 @@ const make = Effect.gen(function* () {
     includeMemory: boolean,
     wikiStamp: string,
     includeWiki: boolean,
+    kanbanNow: { readonly prefix: string; readonly revision: number },
+    includeKanban: boolean,
   ): SuiteMirror.SuiteSyncInput => ({
     homeEnvironmentId: environmentId,
     suiteId: suite.id,
@@ -309,6 +359,20 @@ const make = Effect.gen(function* () {
             push.wiki === undefined
               ? { stamp: wikiStamp }
               : { stamp: push.wiki.stamp, snapshot: push.wiki.snapshot },
+        }
+      : {}),
+    // The kanban argument is gated on that machine's own answer, like the memory above.
+    ...(includeKanban
+      ? {
+          kanban:
+            push.kanban === undefined
+              ? { revision: kanbanNow.revision, prefix: kanbanNow.prefix }
+              : {
+                  revision: push.kanban.revision,
+                  prefix: push.kanban.prefix,
+                  ...(push.kanban.snapshot === undefined ? {} : { snapshot: push.kanban.snapshot }),
+                  ...(push.kanban.acks.length === 0 ? {} : { acks: [...push.kanban.acks] }),
+                },
         }
       : {}),
     waitMs,
@@ -610,13 +674,19 @@ const make = Effect.gen(function* () {
     } = yield* memoryStampsFor(suite.id, peer.readsOrigins);
     const shares = peer.sharesMemory;
     const sharesWikiBefore = peer.sharesWiki;
+    const sharesKanbanBefore = peer.sharesKanban;
+    const kanbanNow = yield* readKanbanNow(suite.id);
     const readsOriginsBefore = peer.readsOrigins;
     // The wiki stamp folds the owner-memory stamp in: the standing-orders page is owner memory
     // rendered, and no wiki table moves when that memory changes.
     const wikiStamp = wikiStampOf(suite, ownerStamp);
     // A peer that has not said whether it shares memory is asked at once, without the arguments an
     // older build rejects, so the answer says which build it is. The wiki is asked the same way.
-    const holding = hold && shares !== "unknown" && sharesWikiBefore !== "unknown";
+    const holding =
+      hold &&
+      shares !== "unknown" &&
+      sharesWikiBefore !== "unknown" &&
+      sharesKanbanBefore !== "unknown";
     const call = () =>
       callPeer(
         suite.id,
@@ -630,6 +700,8 @@ const make = Effect.gen(function* () {
           shares === "yes",
           wikiStamp,
           sharesWikiBefore === "yes",
+          kanbanNow,
+          sharesKanbanBefore === "yes",
         ),
       );
     // Only a hold is worth interrupting. A follow-up call answers at once, and cancelling it would
@@ -650,14 +722,20 @@ const make = Effect.gen(function* () {
     if (sharesWikiBefore === "unknown") {
       peer.sharesWiki = result.wikiStamp === undefined ? "no" : "yes";
     }
+    // Only a build that knows the kanban argument answers with a kanban revision, null or a number.
+    if (sharesKanbanBefore === "unknown") {
+      peer.sharesKanban = result.kanbanRevision === undefined ? "no" : "yes";
+    }
     peer.readsRefusals = result.memoryRefusals === true;
     peer.readsOrigins = result.memoryOrigins === true;
     const appliesMemory = peer.sharesMemory === "yes";
     const appliesWiki = peer.sharesWiki === "yes";
+    const appliesKanban = peer.sharesKanban === "yes";
     // A peer that just said it shares memory must be offered the goal and stamp at once, not on a
     // hold that would only end after a change it has never been able to report.
     const probed = shares === "unknown" && appliesMemory;
     const probedWiki = sharesWikiBefore === "unknown" && appliesWiki;
+    const probedKanban = sharesKanbanBefore === "unknown" && appliesKanban;
     // The stamp as this answer left the peer's variant of it, so the one sent is the one it echoes.
     // Both variants come from the memory read above, so a peer that changed variant needs no reread.
     const wikiStampNow = wikiStampOf(
@@ -667,6 +745,23 @@ const make = Effect.gen(function* () {
         : ownerStampOf(memoryEntries, peer.readsOrigins),
     );
     const applied = yield* applyChanged(suite.id, result.changed);
+    // Kanban ops run after the artifacts, so a link to an artifact written in this same call works.
+    const offeredKanbanOps = appliesKanban ? (result.kanbanOps ?? []) : [];
+    const kanbanAcks = appliesKanban
+      ? yield* applyKanbanOps(suite.id, target, offeredKanbanOps)
+      : [];
+    const kanbanAfter = yield* readKanbanNow(suite.id);
+    const pushKanban =
+      appliesKanban &&
+      (probedKanban || result.kanbanRevision !== kanbanAfter.revision || kanbanAcks.length > 0);
+    const builtKanban =
+      appliesKanban && result.kanbanRevision !== kanbanAfter.revision
+        ? yield* buildKanbanNow(suite.id, CONTENT_PUSH_BUDGET)
+        : undefined;
+    const kanbanSignature =
+      offeredKanbanOps.length > 0 || pushKanban
+        ? kanbanSignatureOf(result.kanbanRevision, kanbanAfter.revision, offeredKanbanOps)
+        : "";
     const memoryAcks = appliesMemory
       ? yield* applyMemoryChanged(suite.id, result.memoryChanged ?? [], peer.readsRefusals)
       : [];
@@ -713,11 +808,24 @@ const make = Effect.gen(function* () {
         ...(wikiSnapshot === undefined
           ? {}
           : { wiki: { stamp: wikiStampNow, snapshot: wikiSnapshot } }),
+        ...(pushKanban
+          ? {
+              kanban: {
+                revision: builtKanban?.revision ?? kanbanAfter.revision,
+                prefix: builtKanban?.prefix ?? kanbanAfter.prefix,
+                ...(builtKanban === undefined ? {} : { snapshot: builtKanban.snapshot }),
+                acks: kanbanAcks,
+              },
+            }
+          : {}),
       },
       signature:
-        artifactSignature === "" && memorySignature === "" && wikiSignature === ""
+        artifactSignature === "" &&
+        memorySignature === "" &&
+        wikiSignature === "" &&
+        kanbanSignature === ""
           ? ""
-          : `${artifactSignature}|${memorySignature}|${wikiSignature}`,
+          : `${artifactSignature}|${memorySignature}|${wikiSignature}|${kanbanSignature}`,
     };
   });
 
@@ -745,6 +853,9 @@ const make = Effect.gen(function* () {
       if (step.kind === "signal") {
         if (step.signal === "changed") return { outcome: "again", signature: previous } as const;
         const finalStamps = yield* memoryStampsFor(suite.id, peer.readsOrigins);
+        const finalKanban = yield* readKanbanNow(suite.id).pipe(
+          Effect.orElseSucceed(() => ({ prefix: "", revision: 0 })),
+        );
         yield* callPeer(suite.id, target, {
           ...inputFor(
             suite,
@@ -755,6 +866,8 @@ const make = Effect.gen(function* () {
             peer.sharesMemory === "yes",
             wikiStampOf(suite, finalStamps.ownerStamp),
             peer.sharesWiki === "yes",
+            finalKanban,
+            peer.sharesKanban === "yes",
           ),
           threadIds: [],
         }).pipe(Effect.ignore);
@@ -771,7 +884,8 @@ const make = Effect.gen(function* () {
         step.push.acks.length === 0 &&
         step.push.contents.length === 0 &&
         step.push.memory === undefined &&
-        step.push.wiki === undefined
+        step.push.wiki === undefined &&
+        step.push.kanban === undefined
       ) {
         return { outcome: "again", signature: step.signature } as const;
       }
@@ -801,6 +915,7 @@ const make = Effect.gen(function* () {
         // It may have been updated or downgraded, so the next call asks again what it understands.
         peer.sharesMemory = "unknown";
         peer.sharesWiki = "unknown";
+        peer.sharesKanban = "unknown";
         peer.readsOrigins = false;
         previous = null;
         yield* Effect.sleep(RETRY_AFTER);
@@ -863,6 +978,7 @@ const make = Effect.gen(function* () {
         // Which build that machine runs, kept for the life of this pair and asked again after a failure.
         sharesMemory: "unknown",
         sharesWiki: "unknown",
+        sharesKanban: "unknown",
         readsRefusals: false,
         readsOrigins: false,
       };
@@ -873,6 +989,7 @@ const make = Effect.gen(function* () {
         peer.sharesMemory,
         wikiStamp,
         peer.sharesWiki,
+        peer.sharesKanban,
       );
       if (entry === undefined) {
         const signals = yield* Queue.sliding<Signal>(1);

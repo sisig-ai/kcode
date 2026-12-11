@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
 import type { AgentWikiSnapshot } from "../wiki/agentView.ts";
+import { KanbanSyncAck, KanbanSyncOp, KanbanSyncSnapshot } from "../kanban/kanbanSync.ts";
 import * as SuiteService from "./SuiteService.ts";
 
 /** A call carries at most this much artifact text back, and the rest comes with the next one. */
@@ -158,6 +159,15 @@ export const SuiteSyncInput = Schema.Struct({
   ),
   /** 0..300000: hold the call until something changes here, so its changes arrive in seconds. */
   waitMs: Schema.optional(Schema.Number),
+  /** The Suite's Kanban revision; a snapshot rides when this copy's revision differs; acks answer outbox ops. Absent from older servers, and only sent to a machine that answered `kanbanRevision`. */
+  kanban: Schema.optional(
+    Schema.Struct({
+      revision: Schema.Number,
+      prefix: Schema.String,
+      snapshot: Schema.optional(KanbanSyncSnapshot),
+      acks: Schema.optional(Schema.Array(KanbanSyncAck)),
+    }),
+  ),
 });
 export type SuiteSyncInput = typeof SuiteSyncInput.Type;
 
@@ -174,6 +184,10 @@ export const SuiteSyncResult = Schema.Struct({
   memoryOrigins: Schema.optional(Schema.Boolean),
   /** The wiki stamp this copy holds, or null when it holds no copy. Absent from older servers. */
   wikiStamp: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The Kanban revision this copy holds, or null when it holds none. Its presence says this build shares Kanban. Absent from older servers. */
+  kanbanRevision: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** Queued Kanban writes of member threads here, oldest first. Only sent when the call carried `kanban`. */
+  kanbanOps: Schema.optional(Schema.Array(KanbanSyncOp)),
 });
 export type SuiteSyncResult = typeof SuiteSyncResult.Type;
 

@@ -35,6 +35,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as SuiteKanban from "../kanban/SuiteKanban.ts";
+import * as KanbanRemote from "../kanban/kanbanRemote.ts";
+import type { KanbanSyncOp } from "../kanban/kanbanSync.ts";
 import * as SuiteMirror from "./SuiteMirror.ts";
 import * as SuiteRemoteSync from "./SuiteRemoteSync.ts";
 import * as SuiteService from "./SuiteService.ts";
@@ -52,7 +55,7 @@ const linkSessionId = "link:session";
  * A real older build does exactly this, so a newer home cannot send them until the peer says it can.
  */
 const OLDER_PEER_REFUSAL =
-  'Invalid parameters for tool \'kcode_suite_sync\': Unknown arguments "suiteGoal", "memory", "wiki"';
+  'Invalid parameters for tool \'kcode_suite_sync\': Unknown arguments "suiteGoal", "memory", "wiki", "kanban"';
 
 /** What an older linked machine answers: no memory or wiki fields. */
 const asOlderResult = (result: SuiteMirror.SuiteSyncResult): SuiteMirror.SuiteSyncResult => {
@@ -62,6 +65,8 @@ const asOlderResult = (result: SuiteMirror.SuiteSyncResult): SuiteMirror.SuiteSy
     memoryRefusals: _memoryRefusals,
     memoryOrigins: _memoryOrigins,
     wikiStamp: _wikiStamp,
+    kanbanRevision: _kanbanRevision,
+    kanbanOps: _kanbanOps,
     ...rest
   } = result;
   return rest;
@@ -87,6 +92,8 @@ const makeHarness = (
     readonly noRefusals?: boolean;
     /** A peer that shares memory but predates an entry's origin, so it is sent entries without one. */
     readonly noOrigins?: boolean;
+    /** A peer that answers `kanbanRevision: null` until it is sent a snapshot, then that revision. */
+    readonly nullKanbanRevision?: boolean;
   } = {},
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -96,6 +103,7 @@ const makeHarness = (
   let gate: Deferred.Deferred<void> | null = options.paused === true ? Deferred.makeUnsafe() : null;
   const latency = Duration.millis(options.latencyMs ?? 0);
   let failures = 0;
+  let mirroredKanbanRevision: number | null = null;
   const projects: Array<{ readonly projectId: ProjectId; readonly deletedAt: string | null }> = [];
 
   const projectService = Layer.mock(ProjectService.ProjectService)({
@@ -171,6 +179,11 @@ const makeHarness = (
       ),
     ),
   );
+  const kanbanLayer = SuiteKanban.layer.pipe(
+    Layer.provide(database),
+    Layer.provide(suitesLayer),
+    Layer.provide(controlPlaneLayer),
+  );
   const mirrorLayer = SuiteMirror.layer.pipe(Layer.provide(database), Layer.provide(threadService));
   // The other machine's `kcode_suite_sync`, run against the same mirror a real peer keeps.
   const forwardingLayer = Layer.effect(
@@ -202,7 +215,8 @@ const makeHarness = (
               options.legacyPeer === true &&
               (params.suiteGoal !== undefined ||
                 params.memory !== undefined ||
-                params.wiki !== undefined)
+                params.wiki !== undefined ||
+                params.kanban !== undefined)
             ) {
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
@@ -222,6 +236,14 @@ const makeHarness = (
               const { memoryOrigins: _memoryOrigins, ...rest } = shaped;
               shaped = rest;
             }
+            if (options.nullKanbanRevision === true) {
+              // The real mirror does not store a Kanban revision yet, so the fake holds the
+              // revision of the first snapshot it was sent, as a storing mirror would.
+              if (params.kanban?.snapshot !== undefined) {
+                mirroredKanbanRevision = params.kanban.revision;
+              }
+              shaped = { ...shaped, kanbanRevision: mirroredKanbanRevision };
+            }
             return options.legacyPeer === true ? asOlderResult(shaped) : shaped;
           }),
       } as never),
@@ -233,6 +255,8 @@ const makeHarness = (
     Layer.provide(environment),
     Layer.provide(controlPlaneLayer),
     Layer.provide(wikiLayer),
+    Layer.provide(kanbanLayer),
+    Layer.provide(database),
   );
 
   return {
@@ -254,6 +278,7 @@ const makeHarness = (
         readonly suites: SuiteService.SuiteService["Service"];
         readonly mirror: SuiteMirror.SuiteMirror["Service"];
         readonly wiki: SuiteWiki.SuiteWiki["Service"];
+        readonly kanban: SuiteKanban.SuiteKanban["Service"];
         readonly sql: SqlClient.SqlClient;
       }) => Effect.Effect<A, E, SqlClient.SqlClient>,
     ) =>
@@ -262,11 +287,12 @@ const makeHarness = (
         const suites = yield* SuiteService.SuiteService;
         const mirror = yield* SuiteMirror.SuiteMirror;
         const wiki = yield* SuiteWiki.SuiteWiki;
+        const kanban = yield* SuiteKanban.SuiteKanban;
         const sql = yield* SqlClient.SqlClient;
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* sync.start();
-            return yield* body({ suites, mirror, wiki, sql });
+            return yield* body({ suites, mirror, wiki, kanban, sql });
           }),
         );
       }).pipe(
@@ -278,6 +304,7 @@ const makeHarness = (
             forwardingLayer,
             syncLayer,
             wikiLayer,
+            kanbanLayer,
             environment,
             controlPlaneLayer,
           ),
@@ -352,6 +379,26 @@ const startWikiSuite = Effect.fnUntraced(function* (
 const wikiSnapshotsOf = (calls: ReadonlyArray<SuiteMirror.SuiteSyncInput>) =>
   calls.flatMap((call) =>
     call.wiki?.snapshot === undefined ? [] : [{ call, snapshot: call.wiki.snapshot }],
+  );
+
+const remoteUuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+const applyRemoteOpsFor = (
+  tools: {
+    readonly suites: SuiteService.SuiteService["Service"];
+    readonly kanban: SuiteKanban.SuiteKanban["Service"];
+    readonly sql: SqlClient.SqlClient;
+  },
+  input: {
+    readonly suiteId: SuiteId;
+    readonly sourceEnvironmentId: EnvironmentId;
+    readonly ops: ReadonlyArray<KanbanSyncOp>;
+  },
+) =>
+  KanbanRemote.applyRemoteOps(input).pipe(
+    Effect.provideService(SqlClient.SqlClient, tools.sql),
+    Effect.provideService(SuiteKanban.SuiteKanban, tools.kanban),
+    Effect.provideService(SuiteService.SuiteService, tools.suites),
   );
 
 it.effect("a held call returns well before a relay drops an idle connection", () => {
@@ -1260,10 +1307,10 @@ it.effect("a member there is refused a new key once the Suite's memory is full",
   );
 });
 
-it.effect("an older linked machine is sent no memory and the loop does not spin", () => {
+it.effect("an older linked machine is sent no memory or kanban and the loop does not spin", () => {
   const harness = makeHarness({ legacyPeer: true });
   return harness.run(
-    Effect.fnUntraced(function* ({ suites, mirror }) {
+    Effect.fnUntraced(function* ({ suites, mirror, kanban }) {
       const suite = yield* startSuite(suites);
       yield* suites.writeMemory({
         suiteId: suite.id,
@@ -1271,6 +1318,11 @@ it.effect("an older linked machine is sent no memory and the loop does not spin"
         text: "The changelog is the gate.",
       });
       yield* suites.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+      yield* kanban.createCard({
+        suiteId: suite.id,
+        title: "Plan the release",
+        actor: { role: "coordinator", threadId: suite.coordinatorThreadId },
+      });
       yield* drain;
       yield* drain;
 
@@ -1282,7 +1334,13 @@ it.effect("an older linked machine is sent no memory and the loop does not spin"
         assert.isUndefined(call.suiteGoal, "no call carried the goal");
         assert.isUndefined(call.memory, "no call carried the memory");
         assert.isUndefined(call.wiki, "no call carried the wiki");
+        assert.isUndefined(call.kanban, "no call carried the kanban");
       }
+      assert.strictEqual(
+        (yield* kanban.listCards({ suiteId: suite.id })).total,
+        1,
+        "the card stays on the home machine",
+      );
       assert.deepStrictEqual(
         (yield* mirror.list(homeOf(suite.id))).map(({ name }) => name),
         ["plan.md"],
@@ -1743,3 +1801,530 @@ it.effect("an over-budget wiki sends the newest pages and counts the rest", () =
     }),
   );
 });
+
+it.effect(
+  "re-delivering the same remote Kanban ops applies them once and answers the same acks",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools) {
+        const { suites, kanban, sql } = tools;
+        const suite = yield* startSuite(suites);
+        yield* suites.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+        const cardId = remoteUuid(1);
+        const ops: ReadonlyArray<KanbanSyncOp> = [
+          {
+            opId: remoteUuid(11),
+            kind: "card.create",
+            cardId,
+            threadId: linkedThread,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            title: "Original",
+            description: "First version",
+          },
+          {
+            opId: remoteUuid(12),
+            kind: "comment.add",
+            cardId,
+            threadId: linkedThread,
+            createdAt: "2026-01-01T00:01:00.000Z",
+            commentId: remoteUuid(2),
+            body: "Hello there",
+          },
+          {
+            opId: remoteUuid(13),
+            kind: "card.update",
+            cardId,
+            threadId: linkedThread,
+            createdAt: "2026-01-01T00:02:00.000Z",
+            title: "Updated",
+            status: "in_progress",
+            position: 0,
+          },
+          {
+            opId: remoteUuid(14),
+            kind: "artifact.link",
+            cardId,
+            threadId: linkedThread,
+            createdAt: "2026-01-01T00:03:00.000Z",
+            artifact: "plan.md",
+          },
+        ];
+        const input = { suiteId: suite.id, sourceEnvironmentId: linkedEnvironmentId, ops };
+
+        const first = yield* applyRemoteOpsFor(tools, input);
+        const afterFirst = yield* sql<{
+          readonly revision: number;
+          readonly nextSeq: number;
+        }>`
+        SELECT kanban_revision AS "revision", kanban_next_seq AS "nextSeq"
+        FROM suites WHERE suite_id = ${suite.id}
+      `;
+        const second = yield* applyRemoteOpsFor(tools, input);
+        const afterSecond = yield* sql<{
+          readonly revision: number;
+          readonly nextSeq: number;
+        }>`
+        SELECT kanban_revision AS "revision", kanban_next_seq AS "nextSeq"
+        FROM suites WHERE suite_id = ${suite.id}
+      `;
+
+        assert.strictEqual(first.length, 4);
+        assert.isTrue(first.every((ack) => ack.failed === undefined));
+        assert.deepStrictEqual(second, first, "a re-delivery is answered, not re-run");
+        assert.strictEqual(afterFirst[0]?.nextSeq, 2, "the card sequence advanced once");
+        assert.strictEqual(afterSecond[0]?.nextSeq, 2, "the re-delivery allocated no sequence");
+        assert.strictEqual(afterFirst[0]?.revision, 4, "each applied op bumped the revision once");
+        assert.strictEqual(
+          afterSecond[0]?.revision,
+          afterFirst[0]?.revision,
+          "the re-delivery did not bump the revision",
+        );
+
+        const card = yield* kanban.readCard({ suiteId: suite.id, card: cardId });
+        assert.strictEqual(card.title, "Updated");
+        assert.strictEqual(card.status, "in_progress");
+        assert.deepStrictEqual(card.artifacts, ["plan.md"]);
+        assert.deepStrictEqual(
+          card.comments.map(({ body, authorRole }) => ({ body, authorRole })),
+          [{ body: "Hello there", authorRole: "member" }],
+          "exactly one comment was stored",
+        );
+        assert.strictEqual((yield* kanban.listCards({ suiteId: suite.id })).total, 1);
+        const applied = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS "count" FROM suite_kanban_applied_ops WHERE suite_id = ${suite.id}
+      `;
+        assert.strictEqual(applied[0]?.count, 4);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a permanent failure in the middle of a remote Kanban batch does not stop later ops",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools) {
+        const { suites, kanban } = tools;
+        const suite = yield* startSuite(suites);
+        const cardId = remoteUuid(21);
+        const acks = yield* applyRemoteOpsFor(tools, {
+          suiteId: suite.id,
+          sourceEnvironmentId: linkedEnvironmentId,
+          ops: [
+            {
+              opId: remoteUuid(31),
+              kind: "card.create",
+              cardId,
+              threadId: linkedThread,
+              createdAt: "2026-01-01T00:00:00.000Z",
+              title: "Batch card",
+            },
+            {
+              opId: remoteUuid(32),
+              kind: "artifact.link",
+              cardId,
+              threadId: linkedThread,
+              createdAt: "2026-01-01T00:01:00.000Z",
+              artifact: "missing.md",
+            },
+            {
+              opId: remoteUuid(33),
+              kind: "comment.add",
+              cardId,
+              threadId: linkedThread,
+              createdAt: "2026-01-01T00:02:00.000Z",
+              commentId: remoteUuid(22),
+              body: "Still applied",
+            },
+            {
+              opId: remoteUuid(34),
+              kind: "card.update",
+              cardId,
+              threadId: linkedThread,
+              createdAt: "2026-01-01T00:03:00.000Z",
+              title: "Batch card updated",
+            },
+          ],
+        });
+
+        assert.strictEqual(acks.length, 4);
+        assert.isUndefined(acks[0]?.failed);
+        assert.strictEqual(acks[1]?.failed, 'No artifact named "missing.md".');
+        assert.isUndefined(acks[2]?.failed, "the comment after the failure was applied");
+        assert.isUndefined(acks[3]?.failed, "the update after the failure was applied");
+        const card = yield* kanban.readCard({ suiteId: suite.id, card: cardId });
+        assert.strictEqual(card.title, "Batch card updated");
+        assert.deepStrictEqual(card.artifacts, []);
+        assert.deepStrictEqual(
+          card.comments.map(({ body }) => body),
+          ["Still applied"],
+        );
+      }),
+    );
+  },
+);
+
+it.effect("remote Kanban ops are authorized on the home machine, whatever the op claims", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* (tools) {
+      const { suites, kanban } = tools;
+      const suite = yield* startSuite(suites);
+      const other = yield* suites.create({ title: "Other" });
+      const otherCardId = remoteUuid(41);
+      yield* kanban.createCard({
+        suiteId: other.id,
+        id: otherCardId,
+        title: "Other card",
+        actor: { role: "coordinator", threadId: other.coordinatorThreadId },
+      });
+      const at = "2026-01-01T00:00:00.000Z";
+
+      const stranger = yield* applyRemoteOpsFor(tools, {
+        suiteId: suite.id,
+        sourceEnvironmentId: linkedEnvironmentId,
+        ops: [
+          {
+            opId: remoteUuid(42),
+            kind: "card.create",
+            cardId: remoteUuid(43),
+            threadId: "thread:stranger",
+            createdAt: at,
+            title: "Sneaky",
+          },
+        ],
+      });
+      assert.strictEqual(stranger[0]?.failed, "This thread is not a member of this Suite.");
+
+      const wrongEnvironment = yield* applyRemoteOpsFor(tools, {
+        suiteId: suite.id,
+        sourceEnvironmentId: environmentId,
+        ops: [
+          {
+            opId: remoteUuid(44),
+            kind: "card.create",
+            cardId: remoteUuid(45),
+            threadId: linkedThread,
+            createdAt: at,
+            title: "Wrong machine",
+          },
+        ],
+      });
+      assert.strictEqual(
+        wrongEnvironment[0]?.failed,
+        "This thread is not a member of this Suite.",
+        "membership is judged on the environment the op came from",
+      );
+      assert.strictEqual((yield* kanban.listCards({ suiteId: suite.id })).total, 0);
+
+      const crossSuite = yield* applyRemoteOpsFor(tools, {
+        suiteId: suite.id,
+        sourceEnvironmentId: linkedEnvironmentId,
+        ops: [
+          {
+            opId: remoteUuid(46),
+            kind: "card.update",
+            cardId: otherCardId,
+            threadId: linkedThread,
+            createdAt: at,
+            title: "Hijacked",
+          },
+        ],
+      });
+      assert.include(crossSuite[0]?.failed ?? "", "No Kanban card");
+      assert.strictEqual(
+        (yield* kanban.readCard({ suiteId: other.id, card: otherCardId })).title,
+        "Other card",
+        "another Suite's card is untouched",
+      );
+
+      const cardId = remoteUuid(48);
+      const created = yield* applyRemoteOpsFor(tools, {
+        suiteId: suite.id,
+        sourceEnvironmentId: linkedEnvironmentId,
+        ops: [
+          {
+            opId: remoteUuid(47),
+            kind: "card.create",
+            cardId,
+            threadId: linkedThread,
+            createdAt: at,
+            title: "Legit card",
+          },
+        ],
+      });
+      assert.isUndefined(created[0]?.failed);
+      const forged = JSON.parse(
+        JSON.stringify({
+          opId: remoteUuid(49),
+          kind: "comment.add",
+          cardId,
+          threadId: linkedThread,
+          createdAt: at,
+          commentId: remoteUuid(50),
+          body: "Forged labels",
+          authorRole: "user",
+          suiteId: other.id,
+        }),
+      ) as unknown as KanbanSyncOp;
+      const forgedAcks = yield* applyRemoteOpsFor(tools, {
+        suiteId: suite.id,
+        sourceEnvironmentId: linkedEnvironmentId,
+        ops: [forged],
+      });
+      assert.isUndefined(forgedAcks[0]?.failed, "the forged fields are ignored, not read");
+      const stored = yield* kanban.readCard({ suiteId: suite.id, card: cardId });
+      assert.deepStrictEqual(
+        stored.comments.map(({ body, authorRole, authorThreadId }) => ({
+          body,
+          authorRole,
+          authorThreadId,
+        })),
+        [{ body: "Forged labels", authorRole: "member", authorThreadId: linkedThread }],
+        "the comment is stored as a member's, on this Suite",
+      );
+      assert.deepStrictEqual(
+        (yield* kanban.readCard({ suiteId: other.id, card: otherCardId })).comments,
+        [],
+        "nothing landed on the Suite the forged op named",
+      );
+
+      const archived = yield* suites.create({ title: "Archived suite" });
+      const archivedThread = ThreadId.make("thread:remote-archived");
+      yield* suites.addThread({
+        suiteId: archived.id,
+        environmentId: linkedEnvironmentId,
+        threadId: archivedThread,
+        title: "Remote archived",
+        source: "launched",
+      });
+      yield* suites.update({ suiteId: archived.id, archived: true });
+      const archivedAcks = yield* applyRemoteOpsFor(tools, {
+        suiteId: archived.id,
+        sourceEnvironmentId: linkedEnvironmentId,
+        ops: [
+          {
+            opId: remoteUuid(51),
+            kind: "card.create",
+            cardId: remoteUuid(52),
+            threadId: archivedThread,
+            createdAt: at,
+            title: "Too late",
+          },
+        ],
+      });
+      assert.strictEqual(archivedAcks[0]?.failed, "This Suite is archived.");
+      assert.strictEqual((yield* kanban.listCards({ suiteId: archived.id })).total, 0);
+    }),
+  );
+});
+
+it.effect(
+  "a Kanban snapshot carries order, links, newest comments, counts and the revision it was read at",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools) {
+        const { suites, kanban, sql } = tools;
+        const suite = yield* startSuite(suites);
+        yield* suites.writeArtifact({ suiteId: suite.id, name: "a.md", content: "A" });
+        yield* suites.writeArtifact({ suiteId: suite.id, name: "b.md", content: "B" });
+        const actor = { role: "coordinator", threadId: suite.coordinatorThreadId } as const;
+        const oldCard = yield* kanban.createCard({
+          suiteId: suite.id,
+          title: "Old done",
+          status: "done",
+          actor,
+        });
+        const newCard = yield* kanban.createCard({
+          suiteId: suite.id,
+          title: "New todo",
+          status: "todo",
+          actor,
+        });
+        const archivedCard = yield* kanban.createCard({
+          suiteId: suite.id,
+          title: "Archived newest",
+          status: "todo",
+          actor,
+        });
+        yield* kanban.updateCard({
+          suiteId: suite.id,
+          card: archivedCard.id,
+          archived: true,
+          actor,
+        });
+        yield* sql`
+          UPDATE suite_kanban_cards SET updated_at = '2026-02-01T00:00:00.000Z'
+          WHERE suite_id = ${suite.id} AND id = ${oldCard.id}
+        `;
+        yield* sql`
+          UPDATE suite_kanban_cards SET updated_at = '2026-03-01T00:00:00.000Z'
+          WHERE suite_id = ${suite.id} AND id = ${newCard.id}
+        `;
+        yield* sql`
+          UPDATE suite_kanban_cards SET updated_at = '2026-04-01T00:00:00.000Z'
+          WHERE suite_id = ${suite.id} AND id = ${archivedCard.id}
+        `;
+        for (const name of ["b.md", "a.md"]) {
+          yield* sql`
+            INSERT INTO suite_kanban_card_artifacts (
+              suite_id, card_id, artifact_name, created_at, created_by_thread_id
+            ) VALUES (${suite.id}, ${newCard.id}, ${name}, '2026-01-01T00:00:00.000Z', ${linkedThread})
+          `;
+        }
+        for (let index = 0; index < 205; index += 1) {
+          yield* sql`
+            INSERT INTO suite_kanban_comments (
+              id, suite_id, card_id, body, author_role, author_thread_id, created_at
+            ) VALUES (
+              ${`comment-${index}`}, ${suite.id}, ${newCard.id}, ${`Comment ${index}`}, 'member',
+              ${linkedThread}, ${`2026-01-01T00:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000Z`}
+            )
+          `;
+        }
+        yield* sql`
+          INSERT INTO suite_kanban_comments (
+            id, suite_id, card_id, body, author_role, author_thread_id, created_at
+          ) VALUES (
+            'comment-old', ${suite.id}, ${oldCard.id}, 'Old note', 'coordinator', NULL,
+            '2026-02-01T00:00:00.000Z'
+          )
+        `;
+        const suiteRow = yield* sql<{
+          readonly prefix: string;
+          readonly revision: number;
+        }>`
+          SELECT kanban_prefix AS "prefix", kanban_revision AS "revision"
+          FROM suites WHERE suite_id = ${suite.id}
+        `;
+        const build = (budget: number) =>
+          KanbanRemote.buildKanbanSnapshot(suite.id, budget).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+
+        const full = yield* build(1_000_000);
+        assert.strictEqual(full.prefix, suiteRow[0]?.prefix);
+        assert.strictEqual(
+          full.revision,
+          suiteRow[0]?.revision,
+          "the snapshot carries its revision",
+        );
+        assert.deepStrictEqual(
+          full.snapshot.cards.map((card) => card.id),
+          [newCard.id, oldCard.id, archivedCard.id],
+          "non-archived cards first, newest first within each group",
+        );
+        assert.strictEqual(full.snapshot.omittedCards, 0);
+        const newest = full.snapshot.cards[0];
+        assert.deepStrictEqual(newest?.artifacts, ["a.md", "b.md"], "links ride in name order");
+        assert.strictEqual(newest?.commentCount, 205, "the true comment total rides along");
+        assert.strictEqual(newest?.comments.length, 200, "only the newest 200 comments ride");
+        assert.strictEqual(
+          newest?.comments[0]?.id,
+          "comment-5",
+          "the oldest kept comment is fifth",
+        );
+        assert.strictEqual(
+          newest?.comments.at(-1)?.id,
+          "comment-204",
+          "the newest comment is last, in ascending order",
+        );
+        assert.strictEqual(full.snapshot.cards[1]?.commentCount, 1);
+
+        const costs = full.snapshot.cards.map((card) => JSON.stringify(card).length);
+        const firstOnly = yield* build(costs[0] ?? 0);
+        assert.deepStrictEqual(
+          firstOnly.snapshot.cards.map((card) => card.id),
+          [newCard.id],
+          "a budget that fits one card keeps one",
+        );
+        assert.strictEqual(firstOnly.snapshot.omittedCards, 2);
+        const twoCards = yield* build((costs[0] ?? 0) + (costs[1] ?? 0));
+        assert.deepStrictEqual(
+          twoCards.snapshot.cards.map((card) => card.id),
+          [newCard.id, oldCard.id],
+        );
+        assert.strictEqual(twoCards.snapshot.omittedCards, 1);
+        const tiny = yield* build(1);
+        assert.deepStrictEqual(
+          tiny.snapshot.cards.map((card) => card.id),
+          [newCard.id],
+          "the first card always rides, even over budget",
+        );
+        assert.strictEqual(tiny.snapshot.omittedCards, 2);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a peer that answers a null Kanban revision is sent the snapshot once, and a failed call asks again without kanban",
+  () => {
+    const harness = makeHarness({ nullKanbanRevision: true });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, kanban, sql }) {
+        const suite = yield* startSuite(suites);
+        yield* kanban.createCard({
+          suiteId: suite.id,
+          title: "Snapshot card",
+          actor: { role: "coordinator", threadId: suite.coordinatorThreadId },
+        });
+        yield* drain;
+        yield* drain;
+
+        assert.isUndefined(harness.calls[0]?.kanban, "the first call asks without kanban");
+        const snapshotCalls = harness.calls.filter((call) => call.kanban?.snapshot !== undefined);
+        assert.strictEqual(snapshotCalls.length, 1, "the snapshot is sent once");
+        const sent = snapshotCalls[0]!.kanban!;
+        const suiteRow = yield* sql<{
+          readonly prefix: string;
+          readonly revision: number;
+        }>`
+          SELECT kanban_prefix AS "prefix", kanban_revision AS "revision"
+          FROM suites WHERE suite_id = ${suite.id}
+        `;
+        assert.strictEqual(sent.revision, suiteRow[0]?.revision);
+        assert.strictEqual(sent.prefix, suiteRow[0]?.prefix);
+        assert.deepStrictEqual(
+          sent.snapshot?.cards.map((card) => card.title),
+          ["Snapshot card"],
+        );
+        assert.strictEqual(sent.snapshot?.omittedCards, 0);
+
+        harness.failNext(1);
+        // The held call ends on its wait, and the call after it fails and waits before retrying.
+        yield* TestClock.adjust("61 seconds");
+        yield* drain;
+
+        const before = harness.calls.length;
+        yield* TestClock.adjust("31 seconds");
+        yield* drain;
+        const retried = harness.calls[before];
+        assert.ok(retried !== undefined, "the pair called again after the wait");
+        assert.isUndefined(retried.kanban, "the retry asks again without kanban");
+        assert.strictEqual(retried.waitMs, 0, "the retry answers at once");
+
+        yield* drain;
+        assert.isTrue(
+          harness.calls
+            .slice(before + 1)
+            .some(
+              (call) =>
+                call.kanban !== undefined &&
+                call.kanban.snapshot === undefined &&
+                call.kanban.revision === suiteRow[0]?.revision,
+            ),
+          "once the peer answers its revision again, later calls carry kanban without a snapshot",
+        );
+        assert.strictEqual(
+          harness.calls.filter((call) => call.kanban?.snapshot !== undefined).length,
+          1,
+          "the snapshot was sent once in all",
+        );
+      }),
+    );
+  },
+);
