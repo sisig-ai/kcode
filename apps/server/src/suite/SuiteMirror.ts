@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
 import type { AgentWikiSnapshot } from "../wiki/agentView.ts";
+import * as KanbanMirror from "../kanban/KanbanMirror.ts";
 import { KanbanSyncAck, KanbanSyncOp, KanbanSyncSnapshot } from "../kanban/kanbanSync.ts";
 import * as SuiteService from "./SuiteService.ts";
 
@@ -207,6 +208,7 @@ export class SuiteMirrorStoreError extends Schema.TaggedError<SuiteMirrorStoreEr
       "sync",
       "membership",
       "memory",
+      "kanban",
     ]),
     cause: Schema.Defect(),
   },
@@ -281,6 +283,7 @@ export interface SuiteMirrorShape {
     input: SuiteSyncInput,
     linkSessionId: string,
   ) => Effect.Effect<SuiteSyncResult, SuiteMirrorStoreError>;
+  readonly kanban: KanbanMirror.KanbanMirrorShape;
 }
 
 export class SuiteMirror extends Context.Service<SuiteMirror, SuiteMirrorShape>()(
@@ -391,6 +394,7 @@ const make = Effect.gen(function* () {
   const wikiCopies = yield* Ref.make(
     new Map<string, { readonly stamp: string; readonly snapshot: SuiteSyncWikiSnapshot }>(),
   );
+  const kanban = yield* KanbanMirror.make(sql);
 
   const storeError = (operation: SuiteMirrorStoreError["operation"]) => (cause: unknown) =>
     new SuiteMirrorStoreError({ operation, cause });
@@ -792,13 +796,21 @@ const make = Effect.gen(function* () {
     waitMs: number,
     seen: number,
     includeMemory: boolean,
+    includeKanban: boolean,
+    seenKanban: number,
   ) {
     if ((yield* Ref.get(writes)) !== seen) return;
+    if (includeKanban && (yield* kanban.enqueueCount) !== seenKanban) return;
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const signals = includeMemory ? [dirtySignal, memorySignal] : [dirtySignal];
+        const signals = [
+          dirtySignal,
+          ...(includeMemory ? [memorySignal] : []),
+          ...(includeKanban ? [kanban.enqueued] : []),
+        ];
         const subscriptions = yield* Effect.forEach(signals, (signal) => PubSub.subscribe(signal));
         if ((yield* Ref.get(writes)) !== seen) return;
+        if (includeKanban && (yield* kanban.enqueueCount) !== seenKanban) return;
         yield* Effect.raceAll(
           subscriptions.map((subscription) =>
             Stream.fromSubscription(subscription).pipe(Stream.runHead),
@@ -1025,6 +1037,15 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.mapError(storeError("sync")));
       }
 
+      yield* kanban
+        .applySync({
+          home,
+          kanban: input.kanban,
+          holding: (input.waitMs ?? 0) > 0,
+          hasMembers: members.length > 0,
+        })
+        .pipe(Effect.mapError(storeError("sync")));
+
       // The wiki stamp held before this call, and the copy this call may carry. A Suite with no
       // members left here keeps neither: its threads have left, so the copy goes with them. It
       // answers the stamp it was sent instead, so the home side does not resend a snapshot.
@@ -1044,8 +1065,15 @@ const make = Effect.gen(function* () {
       }
 
       const seen = yield* Ref.get(writes);
+      const seenKanban = yield* kanban.enqueueCount;
       const first = yield* collect(home, input);
       const firstMemory = yield* collectMemory(home, input.memory !== undefined);
+      const firstKanban = yield* kanban.collect({
+        home,
+        offered: input.kanban !== undefined,
+        sentRevision: input.kanban?.revision,
+        hasMembers: members.length > 0,
+      });
       const wikiStampNow = (): Effect.Effect<string | null> =>
         Ref.get(wikiCopies).pipe(
           Effect.map((copies) =>
@@ -1054,48 +1082,72 @@ const make = Effect.gen(function* () {
               : (copies.get(wikiKeyOf(home))?.stamp ?? null),
           ),
         );
-      const result = (memory: CollectedMemory, wikiStamp: string | null): SuiteSyncResult => ({
-        need: first.need,
-        changed: first.changed,
+      const result = (
+        collected: {
+          readonly need: ReadonlyArray<string>;
+          readonly changed: ReadonlyArray<SuiteSyncChanged>;
+        },
+        memory: CollectedMemory,
+        wikiStamp: string | null,
+        collectedKanban: {
+          readonly kanbanRevision: number | null;
+          readonly kanbanOps?: ReadonlyArray<KanbanSyncOp>;
+        },
+      ): SuiteSyncResult => ({
+        need: collected.need,
+        changed: collected.changed,
         memoryStamp: memory.memoryStamp,
         ...(memory.memoryChanged === undefined ? {} : { memoryChanged: memory.memoryChanged }),
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp,
+        kanbanRevision: collectedKanban.kanbanRevision,
+        ...(collectedKanban.kanbanOps === undefined
+          ? {}
+          : { kanbanOps: collectedKanban.kanbanOps }),
       });
       const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, input.waitMs ?? 0));
       // Nothing to hold for while the home side still has artifacts to push: it answers in one call.
       if (first.changed.length > 0 || first.need.length > 0 || waitMs === 0) {
-        return result(firstMemory, yield* wikiStampNow());
+        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
       }
       // An older home sends no memory, so a dirty memory row must never end its hold early.
       if (
         input.memory !== undefined &&
         ((firstMemory.memoryChanged?.length ?? 0) > 0 || input.memory.stamp !== storedStamp)
       ) {
-        return result(firstMemory, yield* wikiStampNow());
+        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
       }
       // A wiki stamp this copy does not hold needs its snapshot next call, so do not hold for it.
       // With no members here there is nothing to ask for, so the sent stamp counts as held.
       const heldWikiStamp =
         members.length === 0 && input.wiki !== undefined ? input.wiki.stamp : storedWikiStamp;
       if (input.wiki !== undefined && input.wiki.stamp !== heldWikiStamp) {
-        return result(firstMemory, yield* wikiStampNow());
+        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
       }
-      yield* holdForLocalChange(waitMs, seen, input.memory !== undefined);
+      if (
+        input.kanban !== undefined &&
+        ((firstKanban.kanbanOps?.length ?? 0) > 0 ||
+          input.kanban.revision !== firstKanban.kanbanRevision)
+      ) {
+        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
+      }
+      yield* holdForLocalChange(
+        waitMs,
+        seen,
+        input.memory !== undefined,
+        input.kanban !== undefined,
+        seenKanban,
+      );
       const after = yield* collect(home, input);
       const afterMemory = yield* collectMemory(home, input.memory !== undefined);
-      return {
-        need: after.need,
-        changed: after.changed,
-        memoryStamp: afterMemory.memoryStamp,
-        ...(afterMemory.memoryChanged === undefined
-          ? {}
-          : { memoryChanged: afterMemory.memoryChanged }),
-        memoryRefusals: true,
-        memoryOrigins: true,
-        wikiStamp: yield* wikiStampNow(),
-      };
+      const afterKanban = yield* kanban.collect({
+        home,
+        offered: input.kanban !== undefined,
+        sentRevision: input.kanban?.revision,
+        hasMembers: members.length > 0,
+      });
+      return result(after, afterMemory, yield* wikiStampNow(), afterKanban);
     },
     Effect.mapError(storeError("sync")),
   );
@@ -1119,6 +1171,7 @@ const make = Effect.gen(function* () {
     forgetMemory,
     readWiki,
     sync,
+    kanban,
   } satisfies SuiteMirrorShape;
 });
 

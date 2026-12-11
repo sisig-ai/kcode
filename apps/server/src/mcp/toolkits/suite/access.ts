@@ -43,7 +43,9 @@ export const suiteFailure = (
         message:
           error.operation === "memory"
             ? "This machine's copy of the Suite failed to read or write its memory."
-            : `This machine's copy of the Suite failed to ${error.operation}.`,
+            : error.operation === "kanban"
+              ? "This machine's copy of the Suite failed to read or write its Kanban."
+              : `This machine's copy of the Suite failed to ${error.operation}.`,
       });
     case "SuiteStoreError":
       return new OrchestratorMcpFailure({

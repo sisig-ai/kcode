@@ -14,6 +14,7 @@ import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -45,6 +46,7 @@ import * as SuiteService from "./SuiteService.ts";
 const environmentId = EnvironmentId.make("environment");
 const linkedEnvironmentId = EnvironmentId.make("environment-linked");
 const linkedThread = ThreadId.make("thread:remote");
+const linkedThread2 = ThreadId.make("thread:remote-2");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const modelSelection: ModelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
 
@@ -92,8 +94,6 @@ const makeHarness = (
     readonly noRefusals?: boolean;
     /** A peer that shares memory but predates an entry's origin, so it is sent entries without one. */
     readonly noOrigins?: boolean;
-    /** A peer that answers `kanbanRevision: null` until it is sent a snapshot, then that revision. */
-    readonly nullKanbanRevision?: boolean;
   } = {},
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -103,7 +103,6 @@ const makeHarness = (
   let gate: Deferred.Deferred<void> | null = options.paused === true ? Deferred.makeUnsafe() : null;
   const latency = Duration.millis(options.latencyMs ?? 0);
   let failures = 0;
-  let mirroredKanbanRevision: number | null = null;
   const projects: Array<{ readonly projectId: ProjectId; readonly deletedAt: string | null }> = [];
 
   const projectService = Layer.mock(ProjectService.ProjectService)({
@@ -121,7 +120,9 @@ const makeHarness = (
     dispatch: () => Effect.succeed({ sequence: 0 } as never),
     getThreadShell: (threadId: ThreadId) =>
       Effect.succeed(
-        threadId === linkedThread ? ({ id: threadId, deletedAt: null } as never) : null,
+        threadId === linkedThread || threadId === linkedThread2
+          ? ({ id: threadId, deletedAt: null } as never)
+          : null,
       ),
   });
   const environment = Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
@@ -223,10 +224,17 @@ const makeHarness = (
                 message: OLDER_PEER_REFUSAL,
               });
             }
-            const result = yield* mirror.sync(
-              options.dropsAcks === true ? { ...params, acks: undefined } : params,
-              linkSessionId,
-            );
+            const dropped =
+              options.dropsAcks === true
+                ? {
+                    ...params,
+                    acks: undefined,
+                    ...(params.kanban === undefined
+                      ? {}
+                      : { kanban: { ...params.kanban, acks: undefined } }),
+                  }
+                : params;
+            const result = yield* mirror.sync(dropped, linkSessionId);
             let shaped = result;
             if (options.noRefusals === true) {
               const { memoryRefusals: _memoryRefusals, ...rest } = shaped;
@@ -235,14 +243,6 @@ const makeHarness = (
             if (options.noOrigins === true) {
               const { memoryOrigins: _memoryOrigins, ...rest } = shaped;
               shaped = rest;
-            }
-            if (options.nullKanbanRevision === true) {
-              // The real mirror does not store a Kanban revision yet, so the fake holds the
-              // revision of the first snapshot it was sent, as a storing mirror would.
-              if (params.kanban?.snapshot !== undefined) {
-                mirroredKanbanRevision = params.kanban.revision;
-              }
-              shaped = { ...shaped, kanbanRevision: mirroredKanbanRevision };
             }
             return options.legacyPeer === true ? asOlderResult(shaped) : shaped;
           }),
@@ -323,6 +323,21 @@ const drain = Effect.gen(function* () {
 
 const startSuite = Effect.fnUntraced(function* (suites: SuiteService.SuiteService["Service"]) {
   const suite = yield* suites.create({ title: "Alpha" });
+  yield* suites.addThread({
+    suiteId: suite.id,
+    environmentId: linkedEnvironmentId,
+    threadId: linkedThread,
+    title: "Remote",
+    source: "launched",
+  });
+  return suite;
+});
+
+/** A Suite whose Kanban prefix is PK, for the card-key assertions below. */
+const startKanbanSuite = Effect.fnUntraced(function* (
+  suites: SuiteService.SuiteService["Service"],
+) {
+  const suite = yield* suites.create({ title: "Project KCode" });
   yield* suites.addThread({
     suiteId: suite.id,
     environmentId: linkedEnvironmentId,
@@ -2263,7 +2278,7 @@ it.effect(
 it.effect(
   "a peer that answers a null Kanban revision is sent the snapshot once, and a failed call asks again without kanban",
   () => {
-    const harness = makeHarness({ nullKanbanRevision: true });
+    const harness = makeHarness();
     return harness.run(
       Effect.fnUntraced(function* ({ suites, kanban, sql }) {
         const suite = yield* startSuite(suites);
@@ -2328,3 +2343,599 @@ it.effect(
     );
   },
 );
+
+/** Runs a mirror Kanban write past its ack wait, for a machine that is not answering. */
+const awaitPending = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(effect);
+    yield* drain;
+    yield* TestClock.adjust("3 seconds");
+    return yield* Fiber.join(fiber);
+  });
+
+const outboxCountOf = (sql: SqlClient.SqlClient, state?: string) =>
+  Effect.gen(function* () {
+    const rows =
+      state === undefined
+        ? yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS "count" FROM suite_kanban_outbox
+          `
+        : yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS "count" FROM suite_kanban_outbox WHERE state = ${state}
+          `;
+    return rows[0]?.count ?? 0;
+  });
+
+it.effect(
+  "a linked member creates a card and edits, comments and links it on both machines",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror, kanban, sql }) {
+        const suite = yield* startKanbanSuite(suites);
+        yield* suites.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+        yield* drain;
+        yield* drain;
+        const home = homeOf(suite.id);
+        assert.isTrue(yield* mirror.kanban.shared(home), "the board is shared here");
+
+        const created = yield* mirror.kanban.upsert({
+          home,
+          threadId: linkedThread,
+          title: "Ship it",
+          description: "First version",
+          status: "todo",
+        });
+        assert.strictEqual(created.cardKey, "PK-001");
+        assert.isTrue(created.created);
+        assert.isUndefined(created.pending);
+        const creatorRows = yield* sql<{ readonly createdBy: string | null }>`
+        SELECT created_by_thread_id AS "createdBy" FROM suite_kanban_cards
+        WHERE suite_id = ${suite.id} AND id = ${created.id}
+      `;
+        assert.strictEqual(creatorRows[0]?.createdBy, linkedThread);
+
+        const retitled = yield* mirror.kanban.upsert({
+          home,
+          threadId: linkedThread,
+          card: "PK-001",
+          title: "Ship it now",
+        });
+        assert.strictEqual(retitled.cardKey, "PK-001");
+        assert.strictEqual(retitled.title, "Ship it now");
+        assert.isFalse(retitled.created);
+
+        const moved = yield* mirror.kanban.upsert({
+          home,
+          threadId: linkedThread,
+          card: "PK-001",
+          status: "in_progress",
+          position: 0,
+        });
+        assert.strictEqual(moved.status, "in_progress");
+
+        const commented = yield* mirror.kanban.comment({
+          home,
+          threadId: linkedThread,
+          card: "PK-001",
+          body: "Started work",
+        });
+        assert.strictEqual(commented.cardKey, "PK-001");
+        assert.strictEqual(commented.authorRole, "member");
+        assert.isUndefined(commented.pending);
+
+        const linked = yield* mirror.kanban.link({
+          home,
+          threadId: linkedThread,
+          card: "PK-001",
+          artifact: "plan.md",
+          linked: true,
+        });
+        assert.deepStrictEqual(linked.artifacts, ["plan.md"]);
+        assert.strictEqual(linked.cardKey, "PK-001");
+
+        const mirrored = yield* mirror.kanban.read({
+          home,
+          card: "PK-001",
+          commentLimit: 50,
+          commentOffset: 0,
+        });
+        const homeCard = yield* kanban.readCard({ suiteId: suite.id, card: "PK-001" });
+        assert.strictEqual(mirrored.title, homeCard.title);
+        assert.strictEqual(mirrored.status, homeCard.status);
+        assert.deepStrictEqual([...mirrored.artifacts], [...homeCard.artifacts]);
+        assert.deepStrictEqual(
+          mirrored.comments.map(({ body, authorRole, authorThreadId }) => ({
+            body,
+            authorRole,
+            authorThreadId,
+          })),
+          homeCard.comments.map(({ body, authorRole, authorThreadId }) => ({
+            body,
+            authorRole,
+            authorThreadId,
+          })),
+        );
+        assert.deepStrictEqual(
+          homeCard.comments.map(({ authorRole }) => authorRole),
+          ["member"],
+        );
+
+        const listed = yield* mirror.kanban.list({
+          home,
+          threadId: linkedThread,
+          limit: 50,
+          offset: 0,
+        });
+        assert.strictEqual(listed.total, 1);
+        assert.strictEqual(listed.cards[0]?.cardKey, "PK-001");
+        assert.strictEqual(listed.cards[0]?.artifactCount, 1);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "an offline linked member's card, comment and link drain in order after reconnect",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror, kanban, sql }) {
+        const suite = yield* startKanbanSuite(suites);
+        yield* suites.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+        yield* drain;
+        yield* drain;
+        const home = homeOf(suite.id);
+        assert.isTrue(yield* mirror.kanban.shared(home));
+
+        yield* harness.hold();
+        const cardId = remoteUuid(71);
+        const created = yield* awaitPending(
+          mirror.kanban.upsert({
+            home,
+            threadId: linkedThread,
+            id: cardId,
+            title: "Offline card",
+            description: "Made offline",
+          }),
+        );
+        assert.strictEqual(created.id, cardId);
+        assert.strictEqual(created.cardKey, null);
+        assert.isTrue(created.pending);
+
+        const commented = yield* awaitPending(
+          mirror.kanban.comment({
+            home,
+            threadId: linkedThread,
+            card: cardId,
+            body: "Offline note",
+          }),
+        );
+        assert.isTrue(commented.pending);
+        assert.strictEqual(commented.cardKey, null);
+
+        const linked = yield* awaitPending(
+          mirror.kanban.link({
+            home,
+            threadId: linkedThread,
+            card: cardId,
+            artifact: "plan.md",
+            linked: true,
+          }),
+        );
+        assert.isTrue(linked.pending);
+        assert.deepStrictEqual([...linked.artifacts], ["plan.md"]);
+
+        const pendingRead = yield* mirror.kanban.read({
+          home,
+          card: cardId,
+          commentLimit: 50,
+          commentOffset: 0,
+        });
+        assert.strictEqual(pendingRead.cardKey, null);
+        assert.isTrue(pendingRead.pending);
+        assert.strictEqual(pendingRead.title, "Offline card");
+
+        assert.strictEqual(yield* outboxCountOf(sql, "pending"), 3);
+
+        yield* harness.release();
+        yield* drain;
+        yield* drain;
+        yield* drain;
+
+        const homeCard = yield* kanban.readCard({ suiteId: suite.id, card: cardId });
+        assert.strictEqual(homeCard.cardKey, "PK-001");
+        assert.deepStrictEqual(
+          homeCard.comments.map(({ body }) => body),
+          ["Offline note"],
+        );
+        assert.deepStrictEqual([...homeCard.artifacts], ["plan.md"]);
+
+        const mirrored = yield* mirror.kanban.read({
+          home,
+          card: cardId,
+          commentLimit: 50,
+          commentOffset: 0,
+        });
+        assert.strictEqual(mirrored.cardKey, "PK-001");
+        assert.isUndefined(mirrored.pending);
+        assert.deepStrictEqual(
+          mirrored.comments.map(({ body }) => body),
+          ["Offline note"],
+        );
+        assert.deepStrictEqual([...mirrored.artifacts], ["plan.md"]);
+        assert.strictEqual(yield* outboxCountOf(sql), 0, "the outbox drained");
+      }),
+    );
+  },
+);
+
+it.effect("dropped Kanban acknowledgements re-deliver the ops without applying them twice", () => {
+  const harness = makeHarness({ dropsAcks: true });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror, kanban, sql }) {
+      const suite = yield* startKanbanSuite(suites);
+      yield* suites.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+      yield* drain;
+      yield* drain;
+      const home = homeOf(suite.id);
+      assert.isTrue(yield* mirror.kanban.shared(home));
+
+      const cardId = remoteUuid(81);
+      const created = yield* awaitPending(
+        mirror.kanban.upsert({
+          home,
+          threadId: linkedThread,
+          id: cardId,
+          title: "Dropped ack card",
+        }),
+      );
+      assert.isTrue(created.pending);
+      const commented = yield* awaitPending(
+        mirror.kanban.comment({
+          home,
+          threadId: linkedThread,
+          card: cardId,
+          body: "Once only",
+        }),
+      );
+      assert.isTrue(commented.pending);
+      yield* drain;
+      yield* TestClock.adjust("31 seconds");
+      yield* drain;
+      yield* TestClock.adjust("31 seconds");
+      yield* drain;
+
+      assert.strictEqual((yield* kanban.listCards({ suiteId: suite.id })).total, 1);
+      const card = yield* kanban.readCard({ suiteId: suite.id, card: cardId });
+      assert.deepStrictEqual(
+        card.comments.map(({ body }) => body),
+        ["Once only"],
+        "exactly one comment was stored",
+      );
+      const suiteRows = yield* sql<{
+        readonly revision: number;
+        readonly nextSeq: number;
+      }>`
+        SELECT kanban_revision AS "revision", kanban_next_seq AS "nextSeq"
+        FROM suites WHERE suite_id = ${suite.id}
+      `;
+      assert.strictEqual(suiteRows[0]?.nextSeq, 2, "the sequence advanced once");
+      assert.strictEqual(suiteRows[0]?.revision, 2, "re-deliveries bumped nothing");
+    }),
+  );
+});
+
+it.effect(
+  "a refused link reaches its caller online and its thread in the list note offline",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, mirror, kanban, sql }) {
+        const suite = yield* startKanbanSuite(suites);
+        yield* suites.writeArtifact({ suiteId: suite.id, name: "plan.md", content: "# Plan" });
+        yield* drain;
+        yield* drain;
+        const home = homeOf(suite.id);
+
+        const created = yield* mirror.kanban.upsert({
+          home,
+          threadId: linkedThread,
+          title: "Batch card",
+        });
+        assert.strictEqual(created.cardKey, "PK-001");
+
+        const refused = yield* Effect.flip(
+          mirror.kanban.link({
+            home,
+            threadId: linkedThread,
+            card: "PK-001",
+            artifact: "missing.md",
+            linked: true,
+          }),
+        );
+        assert.strictEqual(refused._tag, "SuiteInputError");
+        assert.strictEqual(
+          refused._tag === "SuiteInputError" ? refused.reason : "",
+          'No artifact named "missing.md".',
+        );
+        assert.strictEqual(yield* outboxCountOf(sql), 0, "the caller took the refusal");
+
+        yield* harness.hold();
+        const linkFiber = yield* Effect.forkChild(
+          mirror.kanban.link({
+            home,
+            threadId: linkedThread,
+            card: "PK-001",
+            artifact: "missing2.md",
+            linked: true,
+          }),
+        );
+        yield* drain;
+        const commentFiber = yield* Effect.forkChild(
+          mirror.kanban.comment({
+            home,
+            threadId: linkedThread,
+            card: "PK-001",
+            body: "Still applied",
+          }),
+        );
+        yield* drain;
+        yield* TestClock.adjust("3 seconds");
+        assert.isTrue((yield* Fiber.join(linkFiber)).pending);
+        assert.isTrue((yield* Fiber.join(commentFiber)).pending);
+
+        yield* harness.release();
+        yield* drain;
+        yield* drain;
+        yield* drain;
+
+        const card = yield* kanban.readCard({ suiteId: suite.id, card: "PK-001" });
+        assert.deepStrictEqual(
+          card.comments.map(({ body }) => body),
+          ["Still applied"],
+          "the valid comment in the batch was applied",
+        );
+        assert.deepStrictEqual([...card.artifacts], []);
+        assert.strictEqual(yield* outboxCountOf(sql, "pending"), 0);
+        assert.strictEqual(yield* outboxCountOf(sql, "failed"), 1);
+
+        const listed = yield* mirror.kanban.list({
+          home,
+          threadId: linkedThread,
+          limit: 50,
+          offset: 0,
+        });
+        assert.include(
+          listed.note ?? "",
+          'The Suite\'s own machine refused: No artifact named "missing2.md".',
+        );
+        assert.strictEqual(yield* outboxCountOf(sql), 0, "the refusal was reported once");
+        const again = yield* mirror.kanban.list({
+          home,
+          threadId: linkedThread,
+          limit: 50,
+          offset: 0,
+        });
+        assert.isUndefined(again.note);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a retryable home failure acks nothing and the next delivery applies the ops in order",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools) {
+        const { suites, kanban, sql } = tools;
+        const suite = yield* startKanbanSuite(suites);
+        let failuresLeft = 1;
+        const flakyKanban: typeof kanban = {
+          ...kanban,
+          createCard: (input) =>
+            Effect.suspend(() => {
+              if (failuresLeft > 0) {
+                failuresLeft -= 1;
+                return Effect.fail(
+                  new SuiteService.SuiteStoreError({
+                    operation: "create",
+                    cause: new Error("store down"),
+                  }),
+                );
+              }
+              return kanban.createCard(input);
+            }),
+        };
+        const applyFlaky = (ops: ReadonlyArray<KanbanSyncOp>) =>
+          KanbanRemote.applyRemoteOps({
+            suiteId: suite.id,
+            sourceEnvironmentId: linkedEnvironmentId,
+            ops,
+          }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.provideService(SuiteKanban.SuiteKanban, flakyKanban),
+            Effect.provideService(SuiteService.SuiteService, suites),
+          );
+        const firstId = remoteUuid(91);
+        const secondId = remoteUuid(92);
+        const ops: ReadonlyArray<KanbanSyncOp> = [
+          {
+            opId: remoteUuid(93),
+            kind: "card.create",
+            cardId: firstId,
+            threadId: linkedThread,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            title: "First",
+          },
+          {
+            opId: remoteUuid(94),
+            kind: "card.create",
+            cardId: secondId,
+            threadId: linkedThread,
+            createdAt: "2026-01-01T00:01:00.000Z",
+            title: "Second",
+          },
+        ];
+
+        const firstAcks = yield* applyFlaky(ops);
+        assert.deepStrictEqual(firstAcks, [], "a retryable failure acks no op");
+        assert.strictEqual((yield* kanban.listCards({ suiteId: suite.id })).total, 0);
+        const appliedRows = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS "count" FROM suite_kanban_applied_ops WHERE suite_id = ${suite.id}
+      `;
+        assert.strictEqual(appliedRows[0]?.count, 0);
+
+        const secondAcks = yield* applyRemoteOpsFor(tools, {
+          suiteId: suite.id,
+          sourceEnvironmentId: linkedEnvironmentId,
+          ops,
+        });
+        assert.strictEqual(secondAcks.length, 2);
+        assert.deepStrictEqual(
+          secondAcks.map((ack) => ack.card?.cardKey),
+          ["PK-001", "PK-002"],
+          "the ops applied in order",
+        );
+        assert.strictEqual(
+          (yield* kanban.readCard({ suiteId: suite.id, card: firstId })).title,
+          "First",
+        );
+        assert.strictEqual(
+          (yield* kanban.readCard({ suiteId: suite.id, card: secondId })).title,
+          "Second",
+        );
+      }),
+    );
+  },
+);
+
+it.effect("two linked writers and a home edit converge on both copies and the revision", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror, kanban, sql }) {
+      const suite = yield* suites.create({ title: "Project KCode" });
+      yield* suites.addThread({
+        suiteId: suite.id,
+        environmentId: linkedEnvironmentId,
+        threadId: linkedThread,
+        title: "Remote one",
+        source: "launched",
+      });
+      yield* suites.addThread({
+        suiteId: suite.id,
+        environmentId: linkedEnvironmentId,
+        threadId: linkedThread2,
+        title: "Remote two",
+        source: "launched",
+      });
+      const actor = { role: "coordinator", threadId: suite.coordinatorThreadId } as const;
+      yield* kanban.createCard({ suiteId: suite.id, title: "Original", actor });
+      yield* drain;
+      yield* drain;
+      const home = homeOf(suite.id);
+      assert.isTrue(yield* mirror.kanban.shared(home));
+
+      yield* mirror.kanban.upsert({
+        home,
+        threadId: linkedThread,
+        card: "PK-001",
+        title: "From writer one",
+      });
+      yield* mirror.kanban.upsert({
+        home,
+        threadId: linkedThread2,
+        card: "PK-001",
+        status: "blocked",
+        position: 0,
+      });
+      yield* kanban.updateCard({
+        suiteId: suite.id,
+        card: "PK-001",
+        title: "From home",
+        status: "done",
+        actor,
+      });
+      yield* drain;
+      yield* drain;
+      yield* drain;
+
+      const homeCard = yield* kanban.readCard({ suiteId: suite.id, card: "PK-001" });
+      const mirrored = yield* mirror.kanban.read({
+        home,
+        card: "PK-001",
+        commentLimit: 50,
+        commentOffset: 0,
+      });
+      assert.strictEqual(homeCard.title, "From home");
+      assert.strictEqual(mirrored.title, homeCard.title);
+      assert.strictEqual(mirrored.status, homeCard.status);
+      const suiteRows = yield* sql<{ readonly revision: number }>`
+        SELECT kanban_revision AS "revision" FROM suites WHERE suite_id = ${suite.id}
+      `;
+      const boardRows = yield* sql<{ readonly revision: number | null }>`
+        SELECT revision FROM suite_mirror_kanban_boards
+        WHERE home_environment_id = ${environmentId}
+          AND suite_id = ${suite.id}
+          AND link_session_id = ${linkSessionId}
+      `;
+      assert.strictEqual(boardRows[0]?.revision, suiteRows[0]?.revision);
+    }),
+  );
+});
+
+it.effect("the 201st pending Kanban write is refused and nothing is inserted", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, mirror, kanban, sql }) {
+      const suite = yield* startKanbanSuite(suites);
+      const card = yield* kanban.createCard({
+        suiteId: suite.id,
+        title: "Full outbox card",
+        actor: { role: "coordinator", threadId: suite.coordinatorThreadId },
+      });
+      yield* drain;
+      yield* drain;
+      const home = homeOf(suite.id);
+      assert.isTrue(yield* mirror.kanban.shared(home));
+
+      for (let index = 0; index < 200; index += 1) {
+        const op: KanbanSyncOp = {
+          opId: remoteUuid(1000 + index),
+          kind: "comment.add",
+          cardId: card.id,
+          threadId: linkedThread,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          commentId: remoteUuid(2000 + index),
+          body: `Queued ${index}`,
+        };
+        yield* sql`
+          INSERT INTO suite_kanban_outbox (
+            op_id, home_environment_id, suite_id, link_session_id, kind, card_id, thread_id,
+            payload_json, created_at
+          ) VALUES (
+            ${op.opId}, ${environmentId}, ${suite.id}, ${linkSessionId}, ${op.kind}, ${card.id},
+            ${linkedThread}, ${JSON.stringify(op)}, ${op.createdAt}
+          )
+        `;
+      }
+      assert.strictEqual(yield* outboxCountOf(sql, "pending"), 200);
+
+      const refused = yield* Effect.flip(
+        mirror.kanban.comment({
+          home,
+          threadId: linkedThread,
+          card: "PK-001",
+          body: "One too many",
+        }),
+      );
+      assert.strictEqual(refused._tag, "SuiteInputError");
+      assert.strictEqual(
+        refused._tag === "SuiteInputError" ? refused.reason : "",
+        "The Suite's own machine has not taken the last 200 Kanban changes from this machine, so this one was not queued. Try again when it is connected.",
+      );
+      assert.strictEqual(yield* outboxCountOf(sql, "pending"), 200);
+    }),
+  );
+});

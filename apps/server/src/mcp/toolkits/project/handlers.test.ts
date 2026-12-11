@@ -287,6 +287,7 @@ const clientLaunchHarness = (input: {
       ? []
       : [
           Layer.mock(SuiteMirror.SuiteMirror)({
+            kanban: {} as never,
             join: (member) => {
               input.mirrorMembers?.push({
                 threadId: member.threadId,

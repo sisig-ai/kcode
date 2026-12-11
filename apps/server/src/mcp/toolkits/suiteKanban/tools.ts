@@ -64,15 +64,21 @@ export const SuiteKanbanListInput = Schema.Struct({
 });
 export type SuiteKanbanListInput = typeof SuiteKanbanListInput.Type;
 
+const Pending = Schema.optional(Schema.Boolean).annotate({
+  description:
+    "True while the Suite's own machine has not saved this yet: there is no cardKey, use id.",
+});
+
 const KanbanListCard = Schema.Struct({
   id: Schema.String,
-  cardKey: Schema.String,
+  cardKey: Schema.NullOr(Schema.String),
   title: Schema.String,
   status: KanbanCardStatus,
   archived: Schema.Boolean,
   commentCount: Schema.Number,
   artifactCount: Schema.Number,
   updatedAt: Schema.String,
+  pending: Pending,
   suiteId: Schema.optional(SuiteId),
   suiteSlug: Schema.optional(Schema.String),
   suiteTitle: Schema.optional(Schema.String),
@@ -107,7 +113,8 @@ const KanbanCommentView = Schema.Struct({
 
 export const SuiteKanbanReadResult = Schema.Struct({
   id: Schema.String,
-  cardKey: Schema.String,
+  cardKey: Schema.NullOr(Schema.String),
+  pending: Pending,
   title: Schema.String,
   description: Schema.String,
   status: KanbanCardStatus,
@@ -146,12 +153,13 @@ export type SuiteKanbanUpsertInput = typeof SuiteKanbanUpsertInput.Type;
 
 export const SuiteKanbanUpsertResult = Schema.Struct({
   id: Schema.String,
-  cardKey: Schema.String,
+  cardKey: Schema.NullOr(Schema.String),
   created: Schema.Boolean,
   title: Schema.String,
   status: KanbanCardStatus,
   archived: Schema.Boolean,
   updatedAt: Schema.String,
+  pending: Pending,
 });
 export type SuiteKanbanUpsertResult = typeof SuiteKanbanUpsertResult.Type;
 
@@ -167,9 +175,10 @@ export type SuiteKanbanCommentInput = typeof SuiteKanbanCommentInput.Type;
 
 export const SuiteKanbanCommentResult = Schema.Struct({
   id: Schema.String,
-  cardKey: Schema.String,
+  cardKey: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
   authorRole: KanbanAuthorRole,
+  pending: Pending,
 });
 export type SuiteKanbanCommentResult = typeof SuiteKanbanCommentResult.Type;
 
@@ -186,8 +195,9 @@ export const SuiteKanbanLinkInput = Schema.Struct({
 export type SuiteKanbanLinkInput = typeof SuiteKanbanLinkInput.Type;
 
 export const SuiteKanbanLinkResult = Schema.Struct({
-  cardKey: Schema.String,
+  cardKey: Schema.NullOr(Schema.String),
   artifacts: Schema.Array(Schema.String),
+  pending: Pending,
 });
 export type SuiteKanbanLinkResult = typeof SuiteKanbanLinkResult.Type;
 
@@ -225,7 +235,7 @@ const SuiteKanbanReadTool = Tool.make("suite_kanban_read", {
 
 const SuiteKanbanUpsertTool = Tool.make("suite_kanban_upsert", {
   description:
-    "Create or update a Kanban card. With card (key such as PK-001 or its id), update title, description, status, position or archived. Without card, create one: title is required, id is an optional client UUID so a retried create returns the same card. Maestro and outside clients pass suite; Suite threads omit it. Example: {title:'Ship the beta'}.",
+    "Create or update a Kanban card. With card (key such as PK-001 or its id), update title, description, status, position or archived. Without card, create one: title is required, id is an optional client UUID so a retried create returns the same card. Maestro and outside clients pass suite; Suite threads omit it. Example: {title:'Ship the beta'}. On a linked machine a new card may answer pending:true with no cardKey yet: use its id.",
   parameters: SuiteKanbanUpsertInput,
   success: SuiteKanbanUpsertResult,
   failure: OrchestratorMcpFailure,

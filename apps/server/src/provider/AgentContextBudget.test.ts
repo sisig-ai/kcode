@@ -135,6 +135,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SuiteKanban.SuiteKanban)({}),
   Layer.mock(SuiteMirror.SuiteMirror)({
     suiteOfThread: () => Effect.succeedNone,
+    kanban: {} as never,
   }),
   Layer.mock(ControlPlaneSource.ControlPlaneSource)({}),
   Layer.mock(ThreadSearch)({}),

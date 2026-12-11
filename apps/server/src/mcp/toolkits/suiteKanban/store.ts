@@ -7,11 +7,14 @@ import { OrchestratorMcpFailure, type Suite, type SuiteId } from "@kcode/contrac
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { KANBAN_NOT_SHARED } from "../../../kanban/KanbanMirror.ts";
 import type { KanbanActor } from "../../../kanban/SuiteKanban.ts";
 import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { assertOwnSuiteRef, suiteForCall } from "../suite/access.ts";
+import { assertOwnSuiteRef, suiteFailure, suiteForCall } from "../suite/access.ts";
+
+export { KANBAN_NOT_SHARED };
 
 export interface KanbanSuiteRef {
   readonly id: SuiteId;
@@ -24,11 +27,8 @@ export interface KanbanCaller {
   readonly suite: KanbanSuiteRef | null;
   readonly actor: KanbanActor;
   readonly allSuites: boolean;
+  readonly mirror?: SuiteMirror.SuiteMirrorHome;
 }
-
-/** The refusal a mirrored Suite gives: its board lives on the Suite's own machine. */
-export const KANBAN_NOT_SHARED =
-  "This Suite's Kanban lives on its home machine and is not shared here yet.";
 
 export const MISSING_SUITE_REF = new OrchestratorMcpFailure({
   code: "invalid_request",
@@ -78,13 +78,21 @@ export const kanbanStoreOfCaller = Effect.fn("suite.kanbanStoreOfCaller")(functi
       });
     }
 
-    // The Suite lives on another machine: its Kanban is not shared here yet.
+    // The Suite lives on another machine: this machine works on its mirrored copy and outbox.
     const mirrored = yield* mirrors
       .suiteOfThread(threadId)
       .pipe(Effect.orElseSucceed(() => Option.none<SuiteMirror.SuiteMirrorHome>()));
     if (Option.isSome(mirrored)) {
-      yield* assertOwnSuiteRef(ref, mirrored.value.suiteId);
-      return yield* notShared;
+      const home = mirrored.value;
+      yield* assertOwnSuiteRef(ref, home.suiteId);
+      const isShared = yield* mirrors.kanban.shared(home).pipe(Effect.mapError(suiteFailure));
+      if (!isShared) return yield* notShared;
+      return {
+        suite: { id: home.suiteId, slug: "", title: home.suiteTitle },
+        actor: { role: "member", threadId },
+        allSuites: false,
+        mirror: home,
+      } satisfies KanbanCaller;
     }
 
     // Maestro is in no Suite: with a ref it works on that one Suite; without one only the

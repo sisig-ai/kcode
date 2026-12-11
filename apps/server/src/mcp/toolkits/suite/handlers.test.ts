@@ -1305,6 +1305,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        kanbanRevision: null,
       });
 
       // Another link naming the same home and Suite works in its own empty copy.
@@ -1315,6 +1316,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        kanbanRevision: null,
       });
       // Its acknowledgement deletes nothing of the first link's copy.
       expect(
@@ -1330,6 +1332,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        kanbanRevision: null,
       });
       // And what it pushes lands in its own copy too.
       expect(
@@ -1344,6 +1347,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        kanbanRevision: null,
       });
 
       const read = (link: string) =>
@@ -1523,6 +1527,7 @@ it.effect("kcode_suite_sync is only for a linked environment", () => {
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        kanbanRevision: null,
       });
     }),
   );
@@ -4304,17 +4309,31 @@ it.effect("a read-only outside client is refused Kanban writes and allowed reads
   );
 });
 
-it.effect("a mirror member thread is refused Kanban tools with the home-machine message", () => {
+it.effect("a mirror member is refused an unshared board, then reads its shared copy", () => {
   const mirrorThread = ThreadId.make("thread:mirror-kanban");
+  const outsideThread = ThreadId.make("thread:mirror-kanban-outside");
   const harness = makeHarness({
-    threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+    threads: [
+      { id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" },
+      { id: outsideThread, projectId: ProjectId.make("project:three"), title: "Outside" },
+      {
+        id: maestroThreadId,
+        projectId: MAESTRO_PROJECT_ID,
+        title: MAESTRO_THREAD_TITLE,
+      },
+    ],
   });
   return harness.run(
-    Effect.fnUntraced(function* ({ kanban, mirror }) {
+    Effect.fnUntraced(function* ({ suites, kanban, mirror }) {
+      const local = yield* suites.create({ title: "Project KCode" });
+      yield* invoke(kanban, local.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Local card",
+      });
+      const remoteSuiteId = SuiteId.make("suite:remote-kanban");
       yield* mirror.sync(
         {
           homeEnvironmentId: linkedEnvironmentId,
-          suiteId: SuiteId.make("suite:remote-kanban"),
+          suiteId: remoteSuiteId,
           suiteTitle: "Remote work",
           threadIds: [mirrorThread],
           artifacts: [],
@@ -4330,11 +4349,101 @@ it.effect("a mirror member thread is refused Kanban tools with the home-machine 
         ["suite_kanban_comment", { card: "PK-001", body: "Nope" }],
         ["suite_kanban_link", { card: "PK-001", artifact: "plan.md", action: "link" }],
       ] as const) {
-        expect(yield* invoke(kanban, mirrorThread, name, params)).toMatchObject({
+        const refused = yield* invoke(kanban, mirrorThread, name, params);
+        expect(refused).toMatchObject({
           code: "capability_denied",
           message: KANBAN_NOT_SHARED,
         });
+        expect((refused as unknown as { readonly message: string }).message).toContain(
+          "not supported by home build",
+        );
       }
+
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: linkedEnvironmentId,
+          suiteId: remoteSuiteId,
+          suiteTitle: "Remote work",
+          threadIds: [mirrorThread],
+          artifacts: [],
+          kanban: {
+            revision: 1,
+            prefix: "PK",
+            snapshot: {
+              cards: [
+                {
+                  id: "card-remote-1",
+                  cardKey: "PK-001",
+                  seq: 1,
+                  title: "Remote card",
+                  description: "From home",
+                  status: "todo",
+                  position: 0,
+                  archivedAt: null,
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  artifacts: [],
+                  commentCount: 1,
+                  comments: [
+                    {
+                      id: "comment-remote-1",
+                      body: "Hello from home",
+                      authorRole: "member",
+                      authorThreadId: mirrorThread,
+                      createdAt: "2026-01-01T00:01:00.000Z",
+                    },
+                  ],
+                },
+              ],
+              omittedCards: 0,
+            },
+          },
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+
+      const listed = (yield* invoke(
+        kanban,
+        mirrorThread,
+        "suite_kanban_list",
+        {},
+      )) as unknown as SuiteKanbanListResult;
+      expect(listed.total).toBe(1);
+      expect(listed.cards[0]).toMatchObject({ cardKey: "PK-001", title: "Remote card" });
+
+      const read = (yield* invoke(kanban, mirrorThread, "suite_kanban_read", {
+        card: "PK-001",
+      })) as unknown as SuiteKanbanReadResult;
+      expect(read).toMatchObject({ cardKey: "PK-001", title: "Remote card" });
+      expect(read.comments).toContainEqual(
+        expect.objectContaining({ body: "Hello from home", authorRole: "member" }),
+      );
+
+      expect(
+        yield* invoke(kanban, mirrorThread, "suite_kanban_list", { suite: local.slug }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "A Suite thread can only use its own Suite; omit suite.",
+      });
+
+      expect(yield* invoke(kanban, outsideThread, "suite_kanban_list", {})).toMatchObject({
+        code: "capability_denied",
+        message: "This tool is only available to threads in a Suite.",
+      });
+
+      const maestroListed = (yield* invokeMaestro(
+        kanban,
+        maestroThreadId,
+        "suite_kanban_list",
+        {},
+      )) as unknown as SuiteKanbanListResult;
+      expect(maestroListed.total).toBe(1);
+      expect(maestroListed.cards[0]).toMatchObject({
+        cardKey: "PK-001",
+        suiteId: local.id,
+        suiteSlug: local.slug,
+      });
     }),
   );
 });

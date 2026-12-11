@@ -86,7 +86,7 @@ const makeHarness = (
       getThreadShell: () => Effect.succeed(threadShell(projectId)),
     }),
     Layer.mock(SuiteService.SuiteService)({}),
-    Layer.mock(SuiteMirror.SuiteMirror)({}),
+    Layer.mock(SuiteMirror.SuiteMirror)({ kanban: {} as never }),
     Layer.mock(SuiteWiki.SuiteWiki)({}),
   ).pipe(Layer.provideMerge(NodeServices.layer));
   const database = NodeSqliteClient.layer({ filename: ":memory:" });

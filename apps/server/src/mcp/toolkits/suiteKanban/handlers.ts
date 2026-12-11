@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, type KanbanCardSummary } from "@kcode/contracts
 import * as Effect from "effect/Effect";
 
 import * as SuiteKanban from "../../../kanban/SuiteKanban.ts";
+import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { suiteFailure } from "../suite/access.ts";
@@ -66,6 +67,34 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
         ...(input.includeArchived === undefined ? {} : { includeArchived: input.includeArchived }),
       };
 
+      if (caller.mirror !== undefined) {
+        const mirrors = yield* SuiteMirror.SuiteMirror;
+        const result = yield* mirrors.kanban
+          .list({
+            home: caller.mirror,
+            threadId: caller.actor.threadId,
+            ...filters,
+            limit,
+            offset,
+          })
+          .pipe(Effect.mapError(suiteFailure));
+        return {
+          cards: result.cards.map((card) => ({
+            id: card.id,
+            cardKey: card.cardKey,
+            title: card.title,
+            status: card.status,
+            archived: card.archivedAt !== null,
+            commentCount: card.commentCount,
+            artifactCount: card.artifactCount,
+            updatedAt: card.updatedAt,
+            ...(card.pending === true ? { pending: true } : {}),
+          })),
+          total: result.total,
+          ...(result.note === undefined ? {} : { note: result.note }),
+        } satisfies SuiteKanbanListResult;
+      }
+
       if (caller.allSuites) {
         const suites = yield* SuiteService.SuiteService;
         const listed = yield* suites.list.pipe(Effect.mapError(suiteFailure));
@@ -89,7 +118,7 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
         }
         cards.sort((left, right) =>
           left.updatedAt === right.updatedAt
-            ? left.cardKey.localeCompare(right.cardKey)
+            ? (left.cardKey ?? "").localeCompare(right.cardKey ?? "")
             : right.updatedAt.localeCompare(left.updatedAt),
         );
         return {
@@ -115,6 +144,39 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
       const kanban = yield* SuiteKanban.SuiteKanban;
       const caller = yield* kanbanStoreOfCaller(input.suite);
       const suite = yield* suiteOf(caller);
+      if (caller.mirror !== undefined) {
+        const mirrors = yield* SuiteMirror.SuiteMirror;
+        const mirrored = yield* mirrors.kanban
+          .read({
+            home: caller.mirror,
+            card: input.card,
+            commentLimit: clampLimit(input.commentLimit, 50, 200),
+            commentOffset: clampOffset(input.commentOffset),
+          })
+          .pipe(Effect.mapError(suiteFailure));
+        return {
+          id: mirrored.id,
+          cardKey: mirrored.cardKey,
+          ...(mirrored.pending === true ? { pending: true } : {}),
+          title: mirrored.title,
+          description: mirrored.description,
+          status: mirrored.status,
+          archived: mirrored.archivedAt !== null,
+          position: mirrored.position,
+          artifacts: [...mirrored.artifacts],
+          comments: mirrored.comments.map((entry) => ({
+            id: entry.id,
+            body: entry.body,
+            authorRole: entry.authorRole,
+            authorThreadId: entry.authorThreadId,
+            createdAt: entry.createdAt,
+          })),
+          commentCount: mirrored.commentCount,
+          commentOffset: mirrored.commentOffset,
+          createdAt: mirrored.createdAt,
+          updatedAt: mirrored.updatedAt,
+        };
+      }
       const card = yield* kanban
         .readCard({
           suiteId: suite.id,
@@ -151,6 +213,33 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
       const kanban = yield* SuiteKanban.SuiteKanban;
       const caller = yield* kanbanStoreOfCaller(input.suite);
       const suite = yield* suiteOf(caller);
+
+      if (caller.mirror !== undefined) {
+        const mirrors = yield* SuiteMirror.SuiteMirror;
+        const mirrored = yield* mirrors.kanban
+          .upsert({
+            home: caller.mirror,
+            threadId: caller.actor.threadId,
+            ...(input.card === undefined ? {} : { card: input.card }),
+            ...(input.id === undefined ? {} : { id: input.id }),
+            ...(input.title === undefined ? {} : { title: input.title }),
+            ...(input.description === undefined ? {} : { description: input.description }),
+            ...(input.status === undefined ? {} : { status: input.status }),
+            ...(input.position === undefined ? {} : { position: input.position }),
+            ...(input.archived === undefined ? {} : { archived: input.archived }),
+          })
+          .pipe(Effect.mapError(suiteFailure));
+        return {
+          id: mirrored.id,
+          cardKey: mirrored.cardKey,
+          created: mirrored.created,
+          title: mirrored.title,
+          status: mirrored.status,
+          archived: mirrored.archived,
+          updatedAt: mirrored.updatedAt,
+          ...(mirrored.pending === true ? { pending: true } : {}),
+        };
+      }
 
       if (input.card !== undefined) {
         const updated = yield* kanban
@@ -230,6 +319,25 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
       const kanban = yield* SuiteKanban.SuiteKanban;
       const caller = yield* kanbanStoreOfCaller(input.suite);
       const suite = yield* suiteOf(caller);
+      if (caller.mirror !== undefined) {
+        const mirrors = yield* SuiteMirror.SuiteMirror;
+        const mirrored = yield* mirrors.kanban
+          .comment({
+            home: caller.mirror,
+            threadId: caller.actor.threadId,
+            card: input.card,
+            body: input.body,
+            ...(input.id === undefined ? {} : { id: input.id }),
+          })
+          .pipe(Effect.mapError(suiteFailure));
+        return {
+          id: mirrored.id,
+          cardKey: mirrored.cardKey,
+          createdAt: mirrored.createdAt,
+          authorRole: mirrored.authorRole,
+          ...(mirrored.pending === true ? { pending: true } : {}),
+        };
+      }
       const card = yield* kanban
         .readCard({ suiteId: suite.id, card: input.card })
         .pipe(Effect.mapError(suiteFailure));
@@ -255,6 +363,23 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
       const kanban = yield* SuiteKanban.SuiteKanban;
       const caller = yield* kanbanStoreOfCaller(input.suite);
       const suite = yield* suiteOf(caller);
+      if (caller.mirror !== undefined) {
+        const mirrors = yield* SuiteMirror.SuiteMirror;
+        const mirrored = yield* mirrors.kanban
+          .link({
+            home: caller.mirror,
+            threadId: caller.actor.threadId,
+            card: input.card,
+            artifact: input.artifact,
+            linked: input.action === "link",
+          })
+          .pipe(Effect.mapError(suiteFailure));
+        return {
+          cardKey: mirrored.cardKey,
+          artifacts: [...mirrored.artifacts],
+          ...(mirrored.pending === true ? { pending: true } : {}),
+        };
+      }
       const card = yield* kanban
         .setArtifactLink({
           suiteId: suite.id,

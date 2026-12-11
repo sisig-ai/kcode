@@ -1803,6 +1803,7 @@ it.effect(
               NodeSqliteClient.layer({ filename: ":memory:" }),
               Layer.mock(SuiteMirror.SuiteMirror)({
                 suiteOfThread: () => Effect.succeedNone,
+                kanban: {} as never,
               }),
               Layer.mock(GlobalSkillService.GlobalSkillService)({}),
               Layer.mock(ControlPlaneSource.ControlPlaneSource)({}),
@@ -2984,7 +2985,10 @@ it.effect("lists the control plane over HTTP only to an outside client", () => {
             Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "" }),
             Layer.mock(PeerForwarding.PeerForwarding)({}),
             Layer.mock(SuiteService.SuiteService)({ suiteOfThread: () => Effect.succeedNone }),
-            Layer.mock(SuiteMirror.SuiteMirror)({ suiteOfThread: () => Effect.succeedNone }),
+            Layer.mock(SuiteMirror.SuiteMirror)({
+              suiteOfThread: () => Effect.succeedNone,
+              kanban: {} as never,
+            }),
           ),
         ),
         Layer.provide(ServerSettings.layerTest()),
