@@ -5,6 +5,7 @@ import {
   filterKanbanCards,
   groupKanbanCards,
   kanbanCardMove,
+  kanbanDropMove,
   kanbanLaneId,
   moveKanbanCardOver,
   moveKanbanCardToStatus,
@@ -104,5 +105,57 @@ describe("moveKanbanCardOver", () => {
       status: "blocked",
       position: 1,
     });
+  });
+
+  it("keeps the same object for cards and lanes whose position did not change", () => {
+    const a = card("a", "todo", 0);
+    const b = card("b", "todo", 1);
+    const c = card("c", "done", 0);
+    const d = card("d", "done", 1);
+    const grouped = groupKanbanCards([a, b, c, d]);
+    const next = moveKanbanCardOver(grouped, "a", kanbanLaneId("done"))!;
+    expect(next.done[0]).toBe(c);
+    expect(next.done[1]).toBe(d);
+    expect(next.in_progress).toBe(grouped.in_progress);
+    expect(next.blocked).toBe(grouped.blocked);
+    expect(next.todo[0]).not.toBe(b);
+    expect(next.todo[0]?.position).toBe(0);
+  });
+
+  it("keeps the moved card object when only later cards shift", () => {
+    const a = card("a", "todo", 0);
+    const b = card("b", "todo", 1);
+    const c = card("c", "todo", 2);
+    const grouped = groupKanbanCards([a, b, c]);
+    const next = moveKanbanCardOver(grouped, "a", "b")!;
+    expect(next.todo.map((entry) => entry.id)).toEqual(["b", "a", "c"]);
+    expect(next.todo[2]).toBe(c);
+    expect(next.blocked).toBe(grouped.blocked);
+  });
+});
+
+describe("kanbanDropMove", () => {
+  it("clamps the optimistic drop index to the latest server lane", () => {
+    const grouped = groupKanbanCards([
+      card("a", "todo", 0),
+      card("b", "blocked", 0),
+      card("c", "blocked", 1),
+    ]);
+    const optimistic = moveKanbanCardOver(grouped, "a", kanbanLaneId("blocked"))!;
+    const refetched = groupKanbanCards([card("a", "todo", 0), card("b", "blocked", 0)]);
+    expect(kanbanDropMove(refetched, optimistic, "a")).toEqual({
+      status: "blocked",
+      position: 1,
+    });
+  });
+
+  it("returns the optimistic move when the server lane is unchanged", () => {
+    const grouped = groupKanbanCards([card("a", "todo", 0), card("b", "blocked", 0)]);
+    const optimistic = moveKanbanCardOver(grouped, "a", kanbanLaneId("blocked"))!;
+    expect(kanbanDropMove(grouped, optimistic, "a")).toEqual({
+      status: "blocked",
+      position: 1,
+    });
+    expect(kanbanDropMove(grouped, optimistic, "missing")).toBeNull();
   });
 });

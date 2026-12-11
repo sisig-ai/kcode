@@ -171,8 +171,7 @@ export function KanbanCardSheet({
       : suite.artifacts
           .map((artifact) => artifact.name)
           .filter((name) => !card.artifacts.includes(name));
-  const comments =
-    card === null ? [] : [...card.comments].sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+  const comments = card === null ? [] : card.comments;
 
   return (
     <Sheet
@@ -201,7 +200,7 @@ export function KanbanCardSheet({
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 py-3 ps-4 pe-12">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border/60 py-3 ps-4 pe-14">
               <Badge size="sm" variant="outline">
                 {card.cardKey}
               </Badge>
@@ -240,32 +239,34 @@ export function KanbanCardSheet({
 
             <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
               {editingTitle ? (
-                <Input
-                  value={titleDraft}
-                  maxLength={KANBAN_TITLE_MAX_LENGTH}
-                  autoFocus
-                  aria-label={gt`Card title`}
-                  onChange={(event) => setTitleDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void saveTitle(titleDraft);
-                    if (event.key === "Escape") {
-                      cancelTitleOnBlur.current = true;
-                      setEditingTitle(false);
-                    }
-                  }}
-                  onBlur={() => {
-                    if (cancelTitleOnBlur.current) {
-                      cancelTitleOnBlur.current = false;
-                      return;
-                    }
-                    void saveTitle(titleDraft);
-                  }}
-                />
+                <div className="pe-14">
+                  <Input
+                    value={titleDraft}
+                    maxLength={KANBAN_TITLE_MAX_LENGTH}
+                    autoFocus
+                    aria-label={gt`Card title`}
+                    onChange={(event) => setTitleDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") void saveTitle(titleDraft);
+                      if (event.key === "Escape") {
+                        cancelTitleOnBlur.current = true;
+                        setEditingTitle(false);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (cancelTitleOnBlur.current) {
+                        cancelTitleOnBlur.current = false;
+                        return;
+                      }
+                      void saveTitle(titleDraft);
+                    }}
+                  />
+                </div>
               ) : (
                 <button
                   type="button"
                   disabled={!canUpdate}
-                  className="cursor-pointer rounded-md text-left font-semibold text-foreground text-base leading-snug outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
+                  className="cursor-pointer rounded-md pe-14 text-left font-semibold text-foreground text-base leading-snug outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
                   onClick={() => {
                     setTitleDraft(card.title);
                     setEditingTitle(true);

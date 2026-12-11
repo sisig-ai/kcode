@@ -153,7 +153,11 @@ function fullCard(): KanbanCard {
   };
 }
 
-function makeSuite(): ScopedSuite {
+type KanbanCounts = NonNullable<ScopedSuite["kanban"]>["counts"];
+
+function makeSuite(
+  counts: KanbanCounts = { todo: 2, in_progress: 1, blocked: 1, done: 1 },
+): ScopedSuite {
   return {
     id: suiteId,
     title: "Ship the beta",
@@ -182,15 +186,15 @@ function makeSuite(): ScopedSuite {
     kanban: {
       prefix: "PK",
       stamp: "stamp-1",
-      counts: { todo: 2, in_progress: 1, blocked: 1, done: 1 },
+      counts,
     },
   };
 }
 
-function reset(options: { readonly canWrite?: boolean } = {}) {
+function reset(options: { readonly canWrite?: boolean; readonly counts?: KanbanCounts } = {}) {
   vi.clearAllMocks();
   appAtomRegistry.set(state.allowedAtom as never, options.canWrite ?? true);
-  state.suite = makeSuite();
+  state.suite = makeSuite(options.counts);
   state.cards = CARDS;
   state.fullCard = fullCard();
   state.kanbanList.mockImplementation(async ({ input }: { input: Record<string, unknown> }) => {
@@ -244,24 +248,39 @@ function reset(options: { readonly canWrite?: boolean } = {}) {
   );
 }
 
+function boardTree(cardRef: string | null) {
+  return (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteKanbanView environmentId={environmentId} suiteId={suiteId} cardRef={cardRef} />
+    </RegistryContext.Provider>
+  );
+}
+
 async function mount(
-  options: { readonly canWrite?: boolean; readonly cardRef?: string | null } = {},
+  options: {
+    readonly canWrite?: boolean;
+    readonly cardRef?: string | null;
+    readonly counts?: KanbanCounts;
+  } = {},
 ) {
   reset(options);
-  return render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <SuiteKanbanView
-        environmentId={environmentId}
-        suiteId={suiteId}
-        cardRef={options.cardRef ?? null}
-      />
-    </RegistryContext.Provider>,
-    { router: `/suites/${environmentId}/${suiteId}/kanban` },
-  );
+  return render(boardTree(options.cardRef ?? null), {
+    router: `/suites/${environmentId}/${suiteId}/kanban`,
+  });
 }
 
 function lane(screen: Awaited<ReturnType<typeof mount>>, status: string) {
   return screen.container.querySelector<HTMLElement>(`[data-kanban-lane="${status}"]`)!;
+}
+
+function laneHeader(screen: Awaited<ReturnType<typeof mount>>, status: string) {
+  return lane(screen, status).parentElement!.querySelector("header")!.textContent!;
+}
+
+function grip(screen: Awaited<ReturnType<typeof mount>>, cardKey: string) {
+  return screen.container.querySelector<HTMLButtonElement>(
+    `button[aria-label="Drag card ${cardKey}"]`,
+  )!;
 }
 
 it("renders four lanes with counts and tiles", async () => {
@@ -275,6 +294,51 @@ it("renders four lanes with counts and tiles", async () => {
   expect(lane(screen, "done").textContent).toContain("Kickoff done");
   expect(screen.container.textContent).toContain("To-do");
   expect(screen.container.textContent).toContain("In Progress");
+  expect(grip(screen, "PK-001").disabled).toBe(false);
+});
+
+it("shows server lane counts until search or archived narrows the board", async () => {
+  await using screen = await mount({
+    counts: { todo: 7, in_progress: 3, blocked: 1, done: 1 },
+  });
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  expect(laneHeader(screen, "todo")).toContain("7");
+
+  await userEvent.click(screen.getByRole("button", { name: "Show archived" }));
+  await vi.waitFor(() => expect(laneHeader(screen, "todo")).toContain("2"));
+  expect(grip(screen, "PK-001").disabled).toBe(true);
+
+  await userEvent.fill(screen.getByRole("textbox", { name: "Search cards" }), "Ship");
+  await vi.waitFor(() => expect(laneHeader(screen, "todo")).toContain("1"));
+});
+
+it("shows loading instead of the previous card when the open card changes", async () => {
+  await using screen = await mount({ cardRef: "PK-001" });
+
+  await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+
+  let resolveSecond: (value: unknown) => void = () => {};
+  state.kanbanReadCard.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveSecond = resolve;
+      }),
+  );
+  const secondCard: KanbanCard = {
+    ...CARDS[1]!,
+    description: "Second card plan.",
+    artifacts: [],
+    comments: [],
+    commentOffset: 0,
+  };
+
+  await screen.rerender(boardTree("PK-002"));
+  await expect.element(screen.getByText("Loading", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Ship the beta plan.");
+
+  resolveSecond(AsyncResult.success(secondCard));
+  await expect.element(screen.getByText("Second card plan.")).toBeVisible();
 });
 
 it("creates a card and opens it", async () => {
@@ -359,6 +423,7 @@ it("disables board write controls without permission", async () => {
   expect(tile.querySelector<HTMLButtonElement>('button[aria-label="Move card"]')?.disabled).toBe(
     true,
   );
+  expect(grip(screen, "PK-001").disabled).toBe(true);
 });
 
 it("disables sheet write controls without permission", async () => {

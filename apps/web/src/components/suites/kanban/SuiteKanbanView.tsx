@@ -70,6 +70,7 @@ import {
   flattenKanbanLanes,
   groupKanbanCards,
   kanbanCardMove,
+  kanbanDropMove,
   kanbanLaneId,
   moveKanbanCardOver,
   moveKanbanCardToStatus,
@@ -160,7 +161,7 @@ function SuiteKanbanContent({
 
   const serverCards = board.state.status === "ready" ? board.state.cards : [];
   const sourceCards =
-    optimistic !== null && optimistic.forCards === serverCards
+    optimistic !== null && (optimistic.forCards === serverCards || activeCard !== null)
       ? flattenKanbanLanes(optimistic.grouped)
       : serverCards;
   const visibleCards = filterKanbanCards(sourceCards, query);
@@ -228,14 +229,19 @@ function SuiteKanbanContent({
 
   const applyDragEnd = async (event: DragEndEvent) => {
     const activeId = String(event.active.id);
+    const wasDragging = activeCard !== null;
     setActiveCard(null);
     if (event.over === null) {
       setOptimistic(null);
       return;
     }
-    const current = optimistic?.forCards === serverCards ? optimistic.grouped : grouped;
-    const move = kanbanCardMove(current, activeId);
-    const original = kanbanCardMove(groupKanbanCards(serverCards), activeId);
+    const serverGrouped = groupKanbanCards(serverCards);
+    const current =
+      optimistic !== null && (optimistic.forCards === serverCards || wasDragging)
+        ? optimistic.grouped
+        : grouped;
+    const move = kanbanDropMove(serverGrouped, current, activeId);
+    const original = kanbanCardMove(serverGrouped, activeId);
     if (move === null) {
       setOptimistic(null);
       return;
@@ -260,8 +266,8 @@ function SuiteKanbanContent({
   };
 
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-1">
-      <div className="w-44">
+    <div className="flex min-w-0 flex-wrap items-center gap-1">
+      <div className="min-w-0 shrink grow basis-44 max-w-44">
         <Input
           value={query}
           aria-label={gt`Search cards`}
@@ -270,7 +276,7 @@ function SuiteKanbanContent({
         />
       </div>
       <Toggle
-        size="sm"
+        size="xs"
         variant="outline"
         pressed={showArchived}
         onPressedChange={(pressed) => setShowArchived(pressed)}
@@ -300,7 +306,7 @@ function SuiteKanbanContent({
           </p>
         </div>
       ) : board.state.status === "loading" ? (
-        <div className="grid flex-1 grid-cols-4 gap-3 p-4" aria-busy>
+        <div className="grid flex-1 grid-cols-[repeat(4,minmax(200px,1fr))] gap-3 p-4" aria-busy>
           {KANBAN_CARD_STATUSES.map((status) => (
             <Skeleton key={status} className="h-40 w-full" />
           ))}
@@ -328,12 +334,17 @@ function SuiteKanbanContent({
           }}
         >
           <div className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
-            <div className="grid h-full min-w-full grid-cols-[repeat(4,minmax(260px,1fr))] gap-3 p-3">
+            <div className="grid h-full min-w-full grid-cols-[repeat(4,minmax(200px,1fr))] gap-3 p-3">
               {KANBAN_CARD_STATUSES.map((status) => (
                 <KanbanLane
                   key={status}
                   status={status}
                   label={m(KANBAN_STATUS_LABELS[status])}
+                  count={
+                    !filtering && !showArchived
+                      ? (suite.kanban?.counts[status] ?? grouped[status]!.length)
+                      : grouped[status]!.length
+                  }
                   cards={grouped[status]}
                   dragDisabled={dragDisabled}
                   canMove={canUpdate}
@@ -378,6 +389,7 @@ function SuiteKanbanContent({
 function KanbanLane({
   status,
   label,
+  count,
   cards,
   dragDisabled,
   canMove,
@@ -386,6 +398,7 @@ function KanbanLane({
 }: {
   readonly status: KanbanCardStatus;
   readonly label: string;
+  readonly count: number;
   readonly cards: ReadonlyArray<KanbanCardSummary>;
   readonly dragDisabled: boolean;
   readonly canMove: boolean;
@@ -398,7 +411,7 @@ function KanbanLane({
       <header className="flex items-center gap-2 px-3 py-2">
         <h2 className="text-foreground text-xs font-medium">{label}</h2>
         <Badge size="sm" variant="secondary">
-          {cards.length}
+          {count}
         </Badge>
       </header>
       <SortableContext items={cards.map((card) => card.id)} strategy={verticalListSortingStrategy}>

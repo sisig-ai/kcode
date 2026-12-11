@@ -54,8 +54,12 @@ export function KanbanCardTile({
           ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
+          disabled={dragDisabled}
           aria-label={gt`Drag card ${{ cardKey: card.cardKey }}`}
-          className="mt-0.5 flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing disabled:pointer-events-none disabled:opacity-40"
+          className={cn(
+            "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+            dragDisabled ? "cursor-default" : "cursor-grab active:cursor-grabbing",
+          )}
         >
           <GripVerticalIcon className="size-3.5" aria-hidden />
         </button>

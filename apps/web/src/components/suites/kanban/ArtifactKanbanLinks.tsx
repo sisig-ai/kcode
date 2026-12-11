@@ -15,13 +15,18 @@ import { Button } from "../../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
 import { Spinner } from "../../ui/spinner";
 
-type CardLists = {
+type LinkedCards = {
+  readonly key: string;
   readonly status: "loading" | "error" | "ready";
   readonly linked: ReadonlyArray<KanbanCardSummary>;
+};
+
+type AvailableCards = {
+  readonly key: string;
   readonly available: ReadonlyArray<KanbanCardSummary>;
 };
 
-const LOADING: CardLists = { status: "loading", linked: [], available: [] };
+const LOADING_LINKED: LinkedCards = { key: "", status: "loading", linked: [] };
 
 export function ArtifactKanbanLinks({
   environmentId,
@@ -40,49 +45,65 @@ export function ArtifactKanbanLinks({
     reportFailure: false,
   });
   const canLink = useAtomValue(suiteCommands.kanbanSetArtifactLink.permissionAtom(environmentId));
-  const [lists, setLists] = useState<CardLists>(LOADING);
+  const [linkedState, setLinkedState] = useState<LinkedCards>(LOADING_LINKED);
+  const [availableState, setAvailableState] = useState<AvailableCards>({ key: "", available: [] });
+  const [menuOpen, setMenuOpen] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const suiteId = suite.id;
   const stamp = suite.kanban?.stamp ?? "";
+  const linkedKey = `${environmentId}:${suiteId}:${artifactName}`;
+  const availableKey = `${environmentId}:${suiteId}:${artifactName}:${stamp}:${reloadNonce}`;
 
-  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads this artifact's linked cards and the board's open cards from the server, and again whenever the kanban stamp moves
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads this artifact's linked cards from the server, and again whenever the artifact, kanban stamp, or an explicit reload changes
   useEffect(
     () => {
       let cancelled = false;
-      void (async () => {
-        const linkedResult = await listCards({
-          environmentId,
-          input: { suiteId, artifact: artifactName, includeArchived: true, limit: 500 },
-        });
+      void listCards({
+        environmentId,
+        input: { suiteId, artifact: artifactName, includeArchived: true, limit: 500 },
+      }).then((result) => {
         if (cancelled) return;
-        if (linkedResult._tag === "Failure") {
-          setLists({ status: "error", linked: [], available: [] });
-          return;
-        }
-        const availableResult = await listCards({
-          environmentId,
-          input: { suiteId, includeArchived: false, limit: 500 },
-        });
-        if (cancelled) return;
-        setLists({
-          status: "ready",
-          linked: linkedResult.value.cards,
-          available: availableResult._tag === "Success" ? availableResult.value.cards : [],
-        });
-      })();
+        setLinkedState(
+          result._tag === "Success"
+            ? { key: linkedKey, status: "ready", linked: result.value.cards }
+            : { key: linkedKey, status: "error", linked: [] },
+        );
+      });
       return () => {
         cancelled = true;
       };
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a changed artifact, kanban stamp, or explicit reload re-reads the linked cards
-    [artifactName, environmentId, listCards, reloadNonce, stamp, suiteId],
+    [artifactName, environmentId, linkedKey, listCards, reloadNonce, stamp, suiteId],
   );
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the board's open cards only while the Link card menu is open, and again whenever it opens or the kanban stamp moves while open
+  useEffect(() => {
+    if (!menuOpen) return;
+    let cancelled = false;
+    void listCards({
+      environmentId,
+      input: { suiteId, includeArchived: false, limit: 500 },
+    }).then((result) => {
+      if (cancelled) return;
+      setAvailableState({
+        key: availableKey,
+        available: result._tag === "Success" ? result.value.cards : [],
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [availableKey, environmentId, listCards, menuOpen, suiteId]);
 
   if (suite.kanban === undefined) return null;
 
+  const lists = linkedState.key === linkedKey ? linkedState : LOADING_LINKED;
+  const availableLoading = availableState.key !== availableKey;
+  const available = availableLoading ? [] : availableState.available;
   const linkedIds = new Set(lists.linked.map((card) => card.id));
-  const candidates = lists.available.filter(
+  const candidates = available.filter(
     (card) => card.archivedAt === null && !linkedIds.has(card.id),
   );
 
@@ -160,29 +181,28 @@ export function ArtifactKanbanLinks({
             </ul>
           )}
           <div>
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={!canLink || candidates.length === 0}
-                  />
-                }
-              >
+            <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+              <MenuTrigger render={<Button size="xs" variant="outline" disabled={!canLink} />}>
                 <LinkIcon />
                 <T>Link card</T>
               </MenuTrigger>
               <MenuPopup align="start">
-                {candidates.map((card) => (
-                  <MenuItem
-                    key={card.id}
-                    disabled={!canLink}
-                    onClick={() => void setLinked(card.id, true)}
-                  >
-                    {card.cardKey} · {card.title}
-                  </MenuItem>
-                ))}
+                {availableLoading ? (
+                  <span className="flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs">
+                    <Spinner size="sm" />
+                    <T>Loading</T>
+                  </span>
+                ) : (
+                  candidates.map((card) => (
+                    <MenuItem
+                      key={card.id}
+                      disabled={!canLink}
+                      onClick={() => void setLinked(card.id, true)}
+                    >
+                      {card.cardKey} · {card.title}
+                    </MenuItem>
+                  ))
+                )}
               </MenuPopup>
             </Menu>
           </div>

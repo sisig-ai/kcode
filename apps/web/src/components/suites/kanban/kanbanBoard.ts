@@ -43,13 +43,24 @@ function kanbanStatusFromDroppableId(id: string): KanbanCardStatus | null {
     : null;
 }
 
-function withPositions(
-  grouped: Record<KanbanCardStatus, KanbanCardSummary[]>,
-): KanbanCardsByStatus {
+function withPositions(grouped: KanbanCardsByStatus): KanbanCardsByStatus {
+  const next: KanbanCardsByStatus = {
+    todo: grouped.todo,
+    in_progress: grouped.in_progress,
+    blocked: grouped.blocked,
+    done: grouped.done,
+  };
   for (const status of KANBAN_CARD_STATUSES) {
-    grouped[status] = grouped[status]!.map((card, index) => ({ ...card, position: index }));
+    const lane = grouped[status];
+    let changed = false;
+    const mapped = lane.map((card, index) => {
+      if (card.position === index && card.status === status) return card;
+      changed = true;
+      return { ...card, status, position: index };
+    });
+    next[status] = changed ? mapped : lane;
   }
-  return grouped;
+  return next;
 }
 
 export type KanbanMove = {
@@ -69,7 +80,7 @@ export function moveKanbanCardToStatus(
   const next = takeOut(grouped, activeId);
   const lane = [...next[status]!];
   const move: KanbanMove = { status, position: lane.length };
-  lane.push({ ...moved, status });
+  lane.push(moved.status === status ? moved : { ...moved, status });
   next[status] = lane;
   return { move, cards: withPositions(next) };
 }
@@ -89,7 +100,10 @@ export function moveKanbanCardOver(
   const laneStatus = kanbanStatusFromDroppableId(overId);
   const next = takeOut(grouped, activeId);
   if (laneStatus !== null) {
-    next[laneStatus] = [...next[laneStatus]!, { ...moved, status: laneStatus }];
+    next[laneStatus] = [
+      ...next[laneStatus]!,
+      moved.status === laneStatus ? moved : { ...moved, status: laneStatus },
+    ];
     return withPositions(next);
   }
   const over = findKanbanCard(next, overId);
@@ -100,7 +114,7 @@ export function moveKanbanCardOver(
     const from = grouped[moved.status].findIndex((card) => card.id === activeId);
     if (from <= index) index += 1;
   }
-  lane.splice(index, 0, { ...moved, status: over.status });
+  lane.splice(index, 0, moved.status === over.status ? moved : { ...moved, status: over.status });
   next[over.status] = lane;
   return withPositions(next);
 }
@@ -114,6 +128,21 @@ export function kanbanCardMove(grouped: KanbanCardsByStatus, activeId: string): 
   return null;
 }
 
+/**
+ * The move to send on drop when a refetch landed mid-drag: the dragged card's
+ * optimistic lane and index, clamped to the latest server lane without it.
+ */
+export function kanbanDropMove(
+  serverGrouped: KanbanCardsByStatus,
+  optimisticGrouped: KanbanCardsByStatus,
+  activeId: string,
+): KanbanMove | null {
+  const target = kanbanCardMove(optimisticGrouped, activeId);
+  if (target === null) return null;
+  const laneLength = serverGrouped[target.status].filter((card) => card.id !== activeId).length;
+  return { status: target.status, position: Math.min(target.position, laneLength) };
+}
+
 export function findKanbanCard(grouped: KanbanCardsByStatus, id: string): KanbanCardSummary | null {
   for (const status of KANBAN_CARD_STATUSES) {
     const card = grouped[status].find((candidate) => candidate.id === id);
@@ -125,15 +154,18 @@ export function findKanbanCard(grouped: KanbanCardsByStatus, id: string): Kanban
 function takeOut(
   grouped: KanbanCardsByStatus,
   activeId: string,
-): Record<KanbanCardStatus, KanbanCardSummary[]> {
-  const next: Record<KanbanCardStatus, KanbanCardSummary[]> = {
-    todo: [],
-    in_progress: [],
-    blocked: [],
-    done: [],
+): Record<KanbanCardStatus, ReadonlyArray<KanbanCardSummary>> {
+  const next: Record<KanbanCardStatus, ReadonlyArray<KanbanCardSummary>> = {
+    todo: grouped.todo,
+    in_progress: grouped.in_progress,
+    blocked: grouped.blocked,
+    done: grouped.done,
   };
   for (const status of KANBAN_CARD_STATUSES) {
-    next[status] = grouped[status].filter((card) => card.id !== activeId);
+    const lane = grouped[status];
+    next[status] = lane.some((card) => card.id === activeId)
+      ? lane.filter((card) => card.id !== activeId)
+      : lane;
   }
   return next;
 }
