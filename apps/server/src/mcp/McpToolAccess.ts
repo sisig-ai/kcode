@@ -498,6 +498,7 @@ const THREAD_ONLY = new Set<unknown>([
  */
 const THREAD_OR_EXTERNAL = new Set<unknown>([
   McpInvocationContext.visibleToSuiteThreadsOrExternal,
+  McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro,
   McpInvocationContext.visibleToSuiteAgentOrExternal,
   McpInvocationContext.visibleToMaestroOrExternal,
 ]);

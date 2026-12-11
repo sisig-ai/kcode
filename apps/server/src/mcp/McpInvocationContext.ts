@@ -406,6 +406,19 @@ export const visibleToSuiteThreadsOrExternal = (): boolean => {
 };
 
 /**
+ * `visibleToSuiteThreadsOrExternal`, and listed for Maestro, which reads the wikis of every
+ * Suite on this machine.
+ */
+export const visibleToSuiteThreadsExternalOrMaestro = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    (scope?.thread !== undefined && (scope.suite !== undefined || scope.maestro === true)) ||
+    (scope !== undefined && externalControlClient(scope))
+  );
+};
+
+/**
  * `visibleToSuiteAgentOnly`, and listed for an outside control client, which acts for the Suite's
  * owner rather than as one of its threads.
  */

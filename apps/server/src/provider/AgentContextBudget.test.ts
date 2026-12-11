@@ -216,6 +216,7 @@ it.effect("agent context matches the committed budget", () =>
                 enabledWhen !== McpInvocationContext.visibleToMaestroOrExternal &&
                 enabledWhen !== McpInvocationContext.visibleToSuiteAgentOrExternal &&
                 enabledWhen !== McpInvocationContext.visibleToSuiteThreadsOrExternal &&
+                enabledWhen !== McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro &&
                 enabledWhen !== McpInvocationContext.visibleToExternalControlOnly
               );
             })

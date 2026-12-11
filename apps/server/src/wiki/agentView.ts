@@ -75,13 +75,14 @@ export const categoryCounts = (
     count: pages.filter((page) => page.category === category).length,
   }));
 
-const indexLineOf = (page: WikiPageSummary): string =>
+export const indexLineOf = (page: WikiPageSummary): string =>
   `- [[${page.slug}|${page.title}]]: ${page.summary} (updated ${page.updatedAt.slice(0, 10)}, ${page.sourceCount} sources)`;
 
 /** The first pages whose rendered lines fit the budget, plus how many the bound left out. */
 export const boundIndexPages = <Page extends WikiPageSummary>(
   pages: ReadonlyArray<Page>,
   budget: number = INDEX_LINE_BUDGET,
+  lineOf: (page: Page) => string = indexLineOf,
 ): {
   readonly pages: ReadonlyArray<Page>;
   readonly omittedPages: number;
@@ -90,7 +91,7 @@ export const boundIndexPages = <Page extends WikiPageSummary>(
   const kept: Page[] = [];
   let used = 0;
   for (const page of pages) {
-    const line = indexLineOf(page).length + 1;
+    const line = lineOf(page).length + 1;
     if (kept.length > 0 && used + line > budget) break;
     kept.push(page);
     used += line;
@@ -161,12 +162,17 @@ const toSearchCitation = (citation: WikiCitation): AgentSearchCitation => ({
   sourceAt: citation.sourceAt,
 });
 
-/** Ranked hits over compiled pages and their applied claims; title matches weigh most, newest wins a tie. */
-export const searchWikiPages = (
+export interface ScoredAgentSearchHit {
+  readonly hit: AgentSearchHit;
+  readonly score: number;
+}
+
+/** Ranked hits with their scores, so hits from several Suites can be ranked together. */
+export const searchWikiPagesWithScores = (
   pages: ReadonlyArray<WikiPage>,
   query: string,
   limit: number = SEARCH_HIT_LIMIT,
-): AgentSearchHit[] => {
+): ScoredAgentSearchHit[] => {
   const words = wordsOf(query);
   if (words.length === 0) return [];
   return pages
@@ -180,15 +186,25 @@ export const searchWikiPages = (
       return left.page.slug.localeCompare(right.page.slug);
     })
     .slice(0, limit)
-    .map(({ page }) => ({
-      slug: page.slug,
-      title: page.title,
-      category: page.category,
-      excerpt: excerptOf(page, words),
-      updatedAt: page.updatedAt,
-      generated: page.generated,
-      citations: page.citations
-        .filter((citation) => includesWord(`${citation.text} ${citation.quote}`, words))
-        .map(toSearchCitation),
+    .map(({ page, score }) => ({
+      score,
+      hit: {
+        slug: page.slug,
+        title: page.title,
+        category: page.category,
+        excerpt: excerptOf(page, words),
+        updatedAt: page.updatedAt,
+        generated: page.generated,
+        citations: page.citations
+          .filter((citation) => includesWord(`${citation.text} ${citation.quote}`, words))
+          .map(toSearchCitation),
+      },
     }));
 };
+
+/** Ranked hits over compiled pages and their applied claims; title matches weigh most, newest wins a tie. */
+export const searchWikiPages = (
+  pages: ReadonlyArray<WikiPage>,
+  query: string,
+  limit: number = SEARCH_HIT_LIMIT,
+): AgentSearchHit[] => searchWikiPagesWithScores(pages, query, limit).map((entry) => entry.hit);

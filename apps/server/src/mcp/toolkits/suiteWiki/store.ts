@@ -13,12 +13,20 @@ import {
   boundIndexPages,
   categoryCounts,
   conflictsOf,
+  indexLineOf,
   searchWikiPages,
+  searchWikiPagesWithScores,
   type AgentWikiSnapshot,
 } from "../../../wiki/agentView.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { assertOwnSuiteRef, suiteForCall } from "../suite/access.ts";
-import type { SuiteWikiIndexResult, SuiteWikiReadResult, SuiteWikiSearchResult } from "./tools.ts";
+import { assertOwnSuiteRef, suiteFailure, suiteForCall } from "../suite/access.ts";
+import type {
+  SuiteTag,
+  SuiteWikiIndexPage,
+  SuiteWikiIndexResult,
+  SuiteWikiReadResult,
+  SuiteWikiSearchResult,
+} from "./tools.ts";
 
 export interface SuiteWikiStore {
   readonly index: (
@@ -34,7 +42,14 @@ export const WIKI_NOT_SHARED =
 
 const WIKI_OFF_NOTE =
   "The wiki is off for this Suite. Use suite_recall, suite_memory_read and the Artifacts instead.";
+const NO_WIKI_ON_NOTE =
+  "No Suite has a wiki turned on. Use suite_recall, suite_memory_read and the Artifacts instead.";
 const WIKI_OFF_REASON = "The wiki is off for this Suite.";
+
+const MISSING_SUITE_REF = new OrchestratorMcpFailure({
+  code: "invalid_request",
+  message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+});
 const NO_COMPILED_PAGES_NOTE =
   "No pages are compiled yet; only the generated standing-orders page is listed.";
 
@@ -145,11 +160,19 @@ const readOfSnapshot = Effect.fn("readOfSnapshot")(function* (
   } satisfies SuiteWikiReadResult;
 });
 
-const searchOfSnapshot = (snapshot: AgentWikiSnapshot, query: string): SuiteWikiSearchResult => {
+const searchOfSnapshot = (
+  snapshot: AgentWikiSnapshot,
+  query: string,
+  suite?: SuiteTag,
+): SuiteWikiSearchResult => {
   if (!snapshot.enabled) {
     return { enabled: false, results: [], note: WIKI_OFF_NOTE };
   }
-  return { enabled: true, results: searchWikiPages(snapshot.pages, query) };
+  const hits = searchWikiPages(snapshot.pages, query);
+  return {
+    enabled: true,
+    results: suite === undefined ? hits : hits.map((hit) => ({ ...hit, suite })),
+  };
 };
 
 export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* (ref?: string) {
@@ -159,7 +182,7 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
   const mirrors = yield* SuiteMirror.SuiteMirror;
   const wiki = yield* SuiteWiki.SuiteWiki;
 
-  const localStore = (suiteId: SuiteId, wikiEnabled?: boolean): SuiteWikiStore => ({
+  const localStore = (suiteId: SuiteId, wikiEnabled?: boolean, tag?: SuiteTag): SuiteWikiStore => ({
     index: Effect.fn("SuiteWikiStore.index")(function* (category: string | undefined) {
       const index = yield* wiki.index(suiteId).pipe(Effect.mapError(wikiFailure));
       if (!index.enabled) {
@@ -189,7 +212,10 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
         pendingClaims: index.pendingClaims,
         openConflicts: index.openConflicts,
         categories: categoryCounts(index.pages),
-        pages: [...bounded.pages],
+        pages:
+          tag === undefined
+            ? [...bounded.pages]
+            : bounded.pages.map((page) => ({ ...page, suite: tag })),
         omittedPages: bounded.omittedPages,
         ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
       } satisfies SuiteWikiIndexResult;
@@ -232,9 +258,127 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
     }),
     search: Effect.fn("SuiteWikiStore.search")(function* (query: string) {
       const snapshot = yield* wiki.agentSnapshot(suiteId).pipe(Effect.mapError(wikiFailure));
-      return searchOfSnapshot(snapshot, query);
+      return searchOfSnapshot(snapshot, query, tag);
     }),
   });
+
+  const wikiEnabledSuites = Effect.fnUntraced(function* () {
+    const listed = yield* suites.list.pipe(Effect.mapError(suiteFailure));
+    return listed.filter((suite) => suite.archivedAt === null && suite.wiki?.enabled === true);
+  });
+
+  const maestroStore: SuiteWikiStore = {
+    index: Effect.fn("SuiteWikiStore.maestroIndex")(function* (category: string | undefined) {
+      const enabledSuites = yield* wikiEnabledSuites();
+      if (enabledSuites.length === 0) {
+        return {
+          enabled: false,
+          compiledThrough: null,
+          pendingClaims: 0,
+          openConflicts: 0,
+          categories: categoryCounts([]),
+          pages: [],
+          omittedPages: 0,
+          suites: [],
+          note: NO_WIKI_ON_NOTE,
+        } satisfies SuiteWikiIndexResult;
+      }
+      const suiteRows: Array<NonNullable<SuiteWikiIndexResult["suites"]>[number]> = [];
+      const taggedPages: Array<SuiteWikiIndexPage> = [];
+      const countedPages: Array<SuiteWikiIndexPage> = [];
+      let pendingClaims = 0;
+      let openConflicts = 0;
+      let compiledThrough: string | null = null;
+      for (const suite of enabledSuites) {
+        const index = yield* wiki.index(suite.id).pipe(Effect.mapError(wikiFailure));
+        const compiled = index.pages.filter((page) => !page.generated);
+        suiteRows.push({
+          slug: suite.slug,
+          title: suite.title,
+          pageCount: compiled.length,
+          compiledThrough: index.compiledThrough,
+          pendingClaims: index.pendingClaims,
+          openConflicts: index.openConflicts,
+        });
+        pendingClaims += index.pendingClaims;
+        openConflicts += index.openConflicts;
+        if (
+          index.compiledThrough !== null &&
+          (compiledThrough === null || index.compiledThrough > compiledThrough)
+        ) {
+          compiledThrough = index.compiledThrough;
+        }
+        countedPages.push(...compiled);
+        const tag = { slug: suite.slug, title: suite.title };
+        taggedPages.push(
+          ...(category === undefined
+            ? compiled
+            : compiled.filter((page) => page.category === category)
+          ).map((page) => ({ ...page, suite: tag })),
+        );
+      }
+      const bounded = boundIndexPages(taggedPages, undefined, (page) =>
+        page.suite === undefined ? indexLineOf(page) : `${page.suite.slug}: ${indexLineOf(page)}`,
+      );
+      const notes = [
+        ...(taggedPages.length === 0 ? ["No pages are compiled yet in any Suite."] : []),
+        ...(bounded.omittedPages === 0
+          ? []
+          : [
+              `${bounded.omittedPages} ${bounded.omittedPages === 1 ? "page is" : "pages are"} left out; pass suite (and category) to narrow it.`,
+            ]),
+      ];
+      return {
+        enabled: true,
+        compiledThrough,
+        pendingClaims,
+        openConflicts,
+        categories: categoryCounts(countedPages),
+        pages: [...bounded.pages],
+        omittedPages: bounded.omittedPages,
+        suites: suiteRows,
+        ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+      } satisfies SuiteWikiIndexResult;
+    }),
+    read: Effect.fn("SuiteWikiStore.maestroRead")(function* (_slug: string) {
+      return yield* MISSING_SUITE_REF;
+    }),
+    search: Effect.fn("SuiteWikiStore.maestroSearch")(function* (query: string) {
+      const enabledSuites = yield* wikiEnabledSuites();
+      if (enabledSuites.length === 0) {
+        return {
+          enabled: false,
+          results: [],
+          note: NO_WIKI_ON_NOTE,
+        } satisfies SuiteWikiSearchResult;
+      }
+      const scored: Array<{
+        readonly hit: SuiteWikiSearchResult["results"][number];
+        readonly score: number;
+      }> = [];
+      for (const suite of enabledSuites) {
+        if ((suite.wiki?.pageCount ?? 0) === 0) continue;
+        const snapshot = yield* wiki.agentSnapshot(suite.id).pipe(Effect.mapError(wikiFailure));
+        if (!snapshot.enabled) continue;
+        const tag = { slug: suite.slug, title: suite.title };
+        for (const entry of searchWikiPagesWithScores(snapshot.pages, query)) {
+          scored.push({ hit: { ...entry.hit, suite: tag }, score: entry.score });
+        }
+      }
+      scored.sort((left, right) => {
+        if (right.score !== left.score) return right.score - left.score;
+        if (right.hit.updatedAt !== left.hit.updatedAt) {
+          return right.hit.updatedAt.localeCompare(left.hit.updatedAt);
+        }
+        if (left.hit.slug !== right.hit.slug) return left.hit.slug.localeCompare(right.hit.slug);
+        return (left.hit.suite?.slug ?? "").localeCompare(right.hit.suite?.slug ?? "");
+      });
+      return {
+        enabled: true,
+        results: scored.slice(0, 20).map((entry) => entry.hit),
+      } satisfies SuiteWikiSearchResult;
+    }),
+  };
 
   if (threadId !== undefined) {
     const home: Option.Option<{ readonly suite: Suite; readonly agent: boolean }> = yield* suites
@@ -274,6 +418,30 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
           }),
         } satisfies SuiteWikiStore,
       };
+    }
+
+    // Maestro is in no Suite: with a ref it reads that one Suite's wiki, without one it
+    // covers every Suite stored on this machine. Suites homed on another machine are not
+    // covered here; only what SuiteService lists on this machine is read.
+    if (scope.maestro === true) {
+      if (ref !== undefined) {
+        const suite = yield* suites.resolveSuite(ref).pipe(
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `No Suite matches "${ref}".`,
+              }),
+          ),
+        );
+        return {
+          store: localStore(suite.id, suite.wiki?.enabled, {
+            slug: suite.slug,
+            title: suite.title,
+          }),
+        };
+      }
+      return { store: maestroStore };
     }
 
     return yield* NO_SUITE;

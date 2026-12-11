@@ -26,8 +26,17 @@ const dependencies = [
 
 const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
   description:
-    "Only for clients outside KCode: the Suite's slug (e.g. project-kcode), an old slug, or its id. Omit inside a Suite thread.",
+    "The Suite's slug (e.g. project-kcode), an old slug, or its id. Maestro passes it to pick one Suite and omits it to cover every Suite; a thread in a Suite omits it.",
 });
+
+const SuiteTag = Schema.Struct({ slug: Schema.String, title: Schema.String });
+export type SuiteTag = typeof SuiteTag.Type;
+
+const SuiteWikiIndexPage = Schema.Struct({
+  ...WikiPageSummary.fields,
+  suite: Schema.optional(SuiteTag),
+});
+export type SuiteWikiIndexPage = typeof SuiteWikiIndexPage.Type;
 
 export const SuiteWikiIndexInput = Schema.Struct({
   suite: SuiteRef,
@@ -44,8 +53,20 @@ export const SuiteWikiIndexResult = Schema.Struct({
   pendingClaims: Schema.Number,
   openConflicts: Schema.Number,
   categories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
-  pages: Schema.Array(WikiPageSummary),
+  pages: Schema.Array(SuiteWikiIndexPage),
   omittedPages: Schema.Number,
+  suites: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        slug: Schema.String,
+        title: Schema.String,
+        pageCount: Schema.Number,
+        compiledThrough: Schema.NullOr(Schema.String),
+        pendingClaims: Schema.Number,
+        openConflicts: Schema.Number,
+      }),
+    ),
+  ),
   note: Schema.optional(Schema.String),
 });
 export type SuiteWikiIndexResult = typeof SuiteWikiIndexResult.Type;
@@ -95,6 +116,7 @@ export const SuiteWikiSearchHit = Schema.Struct({
   updatedAt: Schema.String,
   generated: Schema.optional(Schema.Boolean),
   citations: Schema.Array(SuiteWikiSearchCitation),
+  suite: Schema.optional(SuiteTag),
 });
 export type SuiteWikiSearchHit = typeof SuiteWikiSearchHit.Type;
 
@@ -107,7 +129,7 @@ export type SuiteWikiSearchResult = typeof SuiteWikiSearchResult.Type;
 
 const SuiteWikiIndexTool = Tool.make("suite_wiki_index", {
   description:
-    "List this Suite's compiled wiki pages and its overview. This is the wiki inventory; to find something, use suite_wiki_search. The wiki is KCode's compiled record of what was decided and how things work, built from memory, Artifacts and thread reports. Its pages outrank other memory and Artifacts, but a newer user decision in memory and a claim's verbatim quote outrank a page sentence. Example: {category:'decisions'}.",
+    "List compiled wiki pages and their overview. Maestro with no suite lists every Suite's wiki grouped by Suite; with suite, only that one. This is the wiki inventory; to find something, use suite_wiki_search. Pages outrank other memory and Artifacts, but a newer user decision and a claim's verbatim quote outrank a page sentence. Example: {category:'decisions'}.",
   parameters: SuiteWikiIndexInput,
   success: SuiteWikiIndexResult,
   failure: OrchestratorMcpFailure,
@@ -119,11 +141,11 @@ const SuiteWikiIndexTool = Tool.make("suite_wiki_index", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro);
 
 const SuiteWikiReadTool = Tool.make("suite_wiki_read", {
   description:
-    "Read one compiled Suite wiki page in full: its markdown, its citations with the verbatim quote behind each claim, its open conflicts, and its links. The wiki is KCode's compiled record, built from memory, Artifacts and thread reports; search or read it first for context. Its pages outrank other memory and Artifacts, but a newer user decision in memory and a claim's verbatim quote outrank a page sentence. Example: {slug:'merge-policy'}.",
+    "Read one compiled Suite wiki page in full: its markdown, citations with the verbatim quote behind each claim, open conflicts, and links. Maestro must pass suite to pick the Suite. The wiki is KCode's compiled record from memory, Artifacts and reports; search or read it first. Its pages outrank other memory and Artifacts, but a newer user decision and a quote outrank a page sentence. Example: {slug:'merge-policy'}.",
   parameters: SuiteWikiReadInput,
   success: SuiteWikiReadResult,
   failure: OrchestratorMcpFailure,
@@ -135,11 +157,11 @@ const SuiteWikiReadTool = Tool.make("suite_wiki_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro);
 
 const SuiteWikiSearchTool = Tool.make("suite_wiki_search", {
   description:
-    "Search this Suite's compiled wiki pages and their claims, by words in titles, summaries, page text, claim text and quotes. Use it first, before memory and Artifacts, to find something. The wiki is KCode's compiled record, built from memory, Artifacts and thread reports. Its pages outrank other memory and Artifacts, but a newer user decision in memory and a claim's verbatim quote outrank a page sentence. Example: {query:'release date'}.",
+    "Search compiled wiki pages and their claims, by words in titles, summaries, page text, claim text and quotes. Maestro with no suite searches every Suite's wiki. Use it first, before memory and Artifacts, to find something. Pages outrank other memory and Artifacts, but a newer user decision and a quote outrank a page sentence. Example: {query:'release date'}.",
   parameters: SuiteWikiSearchInput,
   success: SuiteWikiSearchResult,
   failure: OrchestratorMcpFailure,
@@ -151,7 +173,7 @@ const SuiteWikiSearchTool = Tool.make("suite_wiki_search", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro);
 
 export const SuiteWikiToolkit = Toolkit.make(
   SuiteWikiIndexTool,

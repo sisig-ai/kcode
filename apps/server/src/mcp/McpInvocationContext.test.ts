@@ -207,6 +207,28 @@ it.effect(
         yield* enabled(McpInvocationContext.visibleToSuiteThreadsOrExternal, linkedClient),
       ).toBe(false);
 
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro, suiteThread),
+      ).toBe(true);
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro, {
+          ...plainThread,
+          maestro: true,
+        }),
+      ).toBe(true);
+      expect(
+        yield* enabled(
+          McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro,
+          externalClient(),
+        ),
+      ).toBe(true);
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro, plainThread),
+      ).toBe(false);
+      expect(
+        yield* enabled(McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro, linkedClient),
+      ).toBe(false);
+
       expect(yield* enabled(McpInvocationContext.visibleToSuiteAgentOrExternal, suiteThread)).toBe(
         true,
       );

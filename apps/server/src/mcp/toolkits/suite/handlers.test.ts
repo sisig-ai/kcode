@@ -124,12 +124,26 @@ const externalScope = (
   },
 });
 
+const maestroThreadId = ThreadId.make("thread:maestro");
+
+const maestroScopeFor = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+  ...scopeFor(threadId),
+  maestro: true,
+});
+
 const invoke = <Tools extends Record<string, Tool.Any>, Name extends keyof Tools & string>(
   built: Toolkit.WithHandler<Tools>,
   threadId: ThreadId,
   name: Name,
   params: Schema.Json,
 ) => invokeAs(built, scopeFor(threadId), name, params);
+
+const invokeMaestro = <Tools extends Record<string, Tool.Any>, Name extends keyof Tools & string>(
+  built: Toolkit.WithHandler<Tools>,
+  threadId: ThreadId,
+  name: Name,
+  params: Schema.Json,
+) => invokeAs(built, maestroScopeFor(threadId), name, params);
 
 const invokeAs = <Tools extends Record<string, Tool.Any>, Name extends keyof Tools & string>(
   built: Toolkit.WithHandler<Tools>,
@@ -2219,6 +2233,330 @@ it.effect("an outside client reads a named Suite's wiki and must name one", () =
     }),
   );
 });
+
+const seedBetaParserWiki = (sql: SqlClient.SqlClient, suiteId: string) =>
+  Effect.gen(function* () {
+    yield* enableWiki(sql, suiteId);
+    yield* seedWikiPage(sql, {
+      suiteId,
+      pageId: "page-beta-parser",
+      slug: "parser-guide",
+      title: "Parser guide",
+      category: "runbooks",
+      summary: "The parser handbook.",
+      body: "The parser guide ships first.",
+      revision: 1,
+      updatedAt: "2026-02-02T00:00:00.000Z",
+      compiledThrough: "2026-02-02T00:00:00.000Z",
+    });
+    yield* seedWikiClaim(sql, {
+      claimId: "claim-beta-parser",
+      suiteId,
+      slug: "parser-guide",
+      sourceKind: "memory",
+      sourceRef: "parser-order",
+      sourceAt: "2026-01-18T00:00:00.000Z",
+      quote: "The parser guide ships first.",
+      text: "The parser guide ships first.",
+      pageId: "page-beta-parser",
+      marker: "s1",
+    });
+  });
+
+it.effect("Maestro searches every Suite's wiki together, tagged and ranked across Suites", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, wiki }) {
+      const sql = yield* SqlClient.SqlClient;
+      const alpha = yield* suites.create({ title: "Alpha" });
+      yield* seedAlphaWiki(sql, alpha.id);
+      const beta = yield* suites.create({ title: "Beta" });
+      yield* seedBetaParserWiki(sql, beta.id);
+      const off = yield* suites.create({ title: "Off" });
+      yield* seedWikiPage(sql, {
+        suiteId: off.id,
+        pageId: "page-off-parser",
+        slug: "parser-off",
+        title: "Parser off",
+        category: "runbooks",
+        summary: "The parser handbook.",
+        body: "The parser guide ships first.",
+        updatedAt: "2026-02-02T00:00:00.000Z",
+        compiledThrough: "2026-02-02T00:00:00.000Z",
+      });
+      const archived = yield* suites.create({ title: "Archived" });
+      yield* enableWiki(sql, archived.id);
+      yield* seedWikiPage(sql, {
+        suiteId: archived.id,
+        pageId: "page-archived-parser",
+        slug: "parser-archived",
+        title: "Parser archived",
+        category: "runbooks",
+        summary: "The parser handbook.",
+        body: "The parser guide ships first.",
+        updatedAt: "2026-02-02T00:00:00.000Z",
+        compiledThrough: "2026-02-02T00:00:00.000Z",
+      });
+      yield* suites.update({ suiteId: archived.id, archived: true });
+
+      const searched = (yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_search", {
+        query: "parser",
+      })) as unknown as SuiteWikiSearchResult;
+      expect(searched.enabled).toBe(true);
+      expect(searched.results[0]).toMatchObject({
+        slug: "parser-guide",
+        suite: { slug: beta.slug, title: "Beta" },
+      });
+      expect(searched.results[1]).toMatchObject({
+        slug: "parser-plan",
+        suite: { slug: alpha.slug, title: "Alpha" },
+      });
+      expect(searched.results.map((hit) => hit.slug)).not.toContain("parser-off");
+      expect(searched.results.map((hit) => hit.slug)).not.toContain("parser-archived");
+
+      const bySlug = (yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_search", {
+        suite: alpha.slug,
+        query: "parser",
+      })) as unknown as SuiteWikiSearchResult;
+      expect(bySlug.results.length).toBeGreaterThan(0);
+      expect(bySlug.results.every((hit) => hit.suite?.slug === alpha.slug)).toBe(true);
+      expect(bySlug.results.map((hit) => hit.slug)).not.toContain("parser-guide");
+
+      const byId = (yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_index", {
+        suite: alpha.id,
+      })) as unknown as SuiteWikiIndexResult;
+      expect(byId.enabled).toBe(true);
+      expect(byId.pages.map((page) => page.slug)).toContain("merge-policy");
+      expect(byId.pages.map((page) => page.slug)).not.toContain("parser-guide");
+      expect(byId.pages.every((page) => page.suite?.slug === alpha.slug)).toBe(true);
+    }),
+  );
+});
+
+it.effect("Maestro's all-Suites index keeps every Suite row inside the page bound", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, wiki }) {
+      const sql = yield* SqlClient.SqlClient;
+      const alpha = yield* suites.create({ title: "Alpha" });
+      yield* seedAlphaWiki(sql, alpha.id);
+      const beta = yield* suites.create({ title: "Beta" });
+      yield* seedBetaParserWiki(sql, beta.id);
+      for (let index = 0; index < 28; index += 1) {
+        yield* seedWikiPage(sql, {
+          suiteId: beta.id,
+          pageId: `page-beta-long-${index}`,
+          slug: `beta-long-${index}`,
+          title: `Beta long ${index}`,
+          category: "runbooks",
+          summary: "Long beta summary. ".repeat(14),
+          body: "Long beta body.",
+          updatedAt: "2026-02-02T00:00:00.000Z",
+          compiledThrough: "2026-02-02T00:00:00.000Z",
+        });
+      }
+
+      const index = (yield* invokeMaestro(
+        wiki,
+        maestroThreadId,
+        "suite_wiki_index",
+        {},
+      )) as unknown as SuiteWikiIndexResult;
+      expect(index.enabled).toBe(true);
+      expect(index.suites).toContainEqual(
+        expect.objectContaining({
+          slug: alpha.slug,
+          title: "Alpha",
+          pageCount: 4,
+          pendingClaims: 1,
+          openConflicts: 1,
+        }),
+      );
+      expect(index.suites).toContainEqual(
+        expect.objectContaining({ slug: beta.slug, title: "Beta", pageCount: 29 }),
+      );
+      expect(index.pages.length).toBeGreaterThan(0);
+      expect(index.pages.every((page) => page.suite !== undefined)).toBe(true);
+      expect(index.pages.map((page) => page.slug)).not.toContain("standing-orders");
+      expect(index.omittedPages).toBeGreaterThan(0);
+      expect(index.note).toContain("left out");
+      expect(index.note).toContain("pass suite");
+    }),
+  );
+});
+
+it.effect("Maestro reads one Suite's page by suite and slug, and is refused without suite", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, wiki }) {
+      const sql = yield* SqlClient.SqlClient;
+      const beta = yield* suites.create({ title: "Beta" });
+      yield* seedBetaParserWiki(sql, beta.id);
+      const off = yield* suites.create({ title: "Off" });
+      yield* seedWikiPage(sql, {
+        suiteId: off.id,
+        pageId: "page-off-read",
+        slug: "parser-off",
+        title: "Parser off",
+        category: "runbooks",
+        summary: "Off.",
+        body: "The parser guide ships first.",
+        updatedAt: "2026-02-02T00:00:00.000Z",
+        compiledThrough: "2026-02-02T00:00:00.000Z",
+      });
+
+      const page = (yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_read", {
+        suite: beta.slug,
+        slug: "parser-guide",
+      })) as unknown as SuiteWikiReadResult;
+      expect(page.slug).toBe("parser-guide");
+      expect(page.body).toContain("The parser guide ships first.");
+      expect(page.citations).toContainEqual(
+        expect.objectContaining({ marker: "s1", quote: "The parser guide ships first." }),
+      );
+
+      expect(
+        yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_read", { slug: "parser-guide" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+      });
+      expect(
+        yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_read", {
+          suite: "no-such-suite",
+          slug: "parser-guide",
+        }),
+      ).toMatchObject({ code: "invalid_request", message: 'No Suite matches "no-such-suite".' });
+      expect(
+        yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_read", {
+          suite: off.slug,
+          slug: "parser-off",
+        }),
+      ).toMatchObject({ code: "invalid_request", message: "The wiki is off for this Suite." });
+    }),
+  );
+});
+
+it.effect("Maestro search and index succeed with enabled false when no Suite has a wiki on", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, wiki }) {
+      const sql = yield* SqlClient.SqlClient;
+      const alpha = yield* suites.create({ title: "Alpha" });
+      yield* seedWikiPage(sql, {
+        suiteId: alpha.id,
+        pageId: "page-alpha-off",
+        slug: "parser-plan",
+        title: "Parser plan",
+        category: "architecture",
+        summary: "Build order.",
+        body: "The parser ships before the renderer.",
+        updatedAt: "2026-02-02T00:00:00.000Z",
+        compiledThrough: "2026-02-02T00:00:00.000Z",
+      });
+
+      const searched = (yield* invokeMaestro(wiki, maestroThreadId, "suite_wiki_search", {
+        query: "parser",
+      })) as unknown as SuiteWikiSearchResult;
+      expect(searched.enabled).toBe(false);
+      expect(searched.results).toEqual([]);
+      expect(searched.note).toContain("No Suite has a wiki turned on");
+
+      const index = (yield* invokeMaestro(
+        wiki,
+        maestroThreadId,
+        "suite_wiki_index",
+        {},
+      )) as unknown as SuiteWikiIndexResult;
+      expect(index.enabled).toBe(false);
+      expect(index.pages).toEqual([]);
+      expect(index.suites).toEqual([]);
+      expect(index.note).toContain("No Suite has a wiki turned on");
+    }),
+  );
+});
+
+it.effect(
+  "Suite threads stay limited to their own wiki and Maestro reaches no private Suite store",
+  () => {
+    const member = ThreadId.make("thread:alpha-member");
+    const outside = ThreadId.make("thread:outside-wiki");
+    const harness = makeHarness({
+      threads: [
+        { id: member, projectId: ProjectId.make("project:one"), title: "Member" },
+        { id: outside, projectId: ProjectId.make("project:three"), title: "Outside" },
+      ],
+    });
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, wiki, memory, artifacts, commitments }) {
+        const sql = yield* SqlClient.SqlClient;
+        const alpha = yield* suites.create({ title: "Alpha" });
+        yield* seedAlphaWiki(sql, alpha.id);
+        const beta = yield* suites.create({ title: "Beta" });
+        yield* seedBetaParserWiki(sql, beta.id);
+        yield* suites.addThread({
+          suiteId: alpha.id,
+          threadId: member,
+          title: "Member",
+          source: "adopted",
+        });
+
+        expect(
+          yield* invoke(wiki, alpha.coordinatorThreadId, "suite_wiki_index", { suite: beta.slug }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "A Suite thread can only use its own Suite; omit suite.",
+        });
+        expect(
+          yield* invoke(wiki, member, "suite_wiki_search", { suite: beta.slug, query: "parser" }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "A Suite thread can only use its own Suite; omit suite.",
+        });
+        const memberSearch = (yield* invoke(wiki, member, "suite_wiki_search", {
+          query: "parser",
+        })) as unknown as SuiteWikiSearchResult;
+        expect(memberSearch.results.map((hit) => hit.slug)).toContain("parser-plan");
+        expect(memberSearch.results.map((hit) => hit.slug)).not.toContain("parser-guide");
+
+        for (const [name, params] of [
+          ["suite_wiki_index", {}],
+          ["suite_wiki_read", { slug: "merge-policy" }],
+          ["suite_wiki_search", { query: "parser" }],
+        ] as const) {
+          expect(yield* invoke(wiki, outside, name, params)).toMatchObject({
+            code: "capability_denied",
+            message: "This tool is only available to threads in a Suite.",
+          });
+        }
+        expect(
+          yield* invokeAs(wiki, linkedScopeFor(linkSessionId), "suite_wiki_index", {}),
+        ).toMatchObject({ code: "thread_credential_required" });
+
+        expect(
+          yield* invokeMaestro(memory, maestroThreadId, "suite_memory_search", { query: "parser" }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+        expect(
+          yield* invokeMaestro(artifacts, maestroThreadId, "suite_artifact_search", {
+            query: "parser",
+          }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+        expect(
+          yield* invokeMaestro(commitments, maestroThreadId, "suite_recall", { query: "parser" }),
+        ).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+      }),
+    );
+  },
+);
 
 const mirroredWikiPages: SuiteMirror.SuiteSyncWikiSnapshot["pages"] = [
   {

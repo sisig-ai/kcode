@@ -2702,6 +2702,7 @@ it.effect(
           ["externalToken", clientCaller("externalToken", false)],
           ["plainToken", threadCaller("plainToken", false)],
           ["suiteToken", threadCaller("suiteToken", true)],
+          ["maestroToken", { ...threadCaller("maestroToken", false), maestro: true }],
           ["linkedToken", clientCaller("linkedToken", true)],
         ]);
         const probe = {
@@ -2724,6 +2725,10 @@ it.effect(
             McpSchema.EnabledWhen,
             McpInvocationContext.visibleToMaestroOrExternal,
           ),
+          Tool.make("suite_wiki_probe", probe).annotate(
+            McpSchema.EnabledWhen,
+            McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro,
+          ),
         );
         const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
         const settingsContext = yield* Layer.build(
@@ -2736,11 +2741,25 @@ it.effect(
               suite_threads_probe: reads,
               suite_agent_probe: reads,
               maestro_probe: reads,
+              suite_wiki_probe: reads,
             }),
           ),
         ).pipe(
           Layer.provide(Layer.succeedContext(settingsContext)),
           Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadShell: (id) =>
+                Effect.succeed(
+                  id === ThreadId.make("thread-maestroToken")
+                    ? {
+                        ...McpToolAccessTestkit.liveThreadShell(id),
+                        projectId: MAESTRO_PROJECT_ID,
+                      }
+                    : McpToolAccessTestkit.liveThreadShell(id),
+                ),
+            }),
+          ),
           Layer.provide(
             Layer.mock(McpSessionRegistry.McpSessionRegistry)({
               resolve: (presented) =>
@@ -2792,11 +2811,14 @@ it.effect(
           "maestro_probe",
           "suite_agent_probe",
           "suite_threads_probe",
+          "suite_wiki_probe",
         ]);
         expect(yield* listedFor("suiteToken")).toEqual([
           "suite_agent_probe",
           "suite_threads_probe",
+          "suite_wiki_probe",
         ]);
+        expect(yield* listedFor("maestroToken")).toEqual(["maestro_probe", "suite_wiki_probe"]);
         expect(yield* listedFor("plainToken")).toEqual([]);
         expect(yield* listedFor("linkedToken")).toEqual([]);
       }),

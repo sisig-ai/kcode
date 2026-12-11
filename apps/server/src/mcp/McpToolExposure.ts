@@ -36,6 +36,9 @@ export const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "maestro_settings_read",
   "maestro_settings_update",
   "kcode_suite_list",
+  "suite_wiki_index",
+  "suite_wiki_read",
+  "suite_wiki_search",
   ...THREAD_DIRECT_TOOLS,
 ]);
 
