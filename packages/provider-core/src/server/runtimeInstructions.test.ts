@@ -145,7 +145,7 @@ describe("buildRuntimeInstructions", () => {
     const maestroBlock = buildCoordinatorKnowledgeBlock("maestro");
     assert.equal(buildCoordinatorKnowledgeBlock(undefined), "");
     assert.isBelow(bytes(suiteBlock), 1100);
-    assert.isBelow(bytes(maestroBlock), 700);
+    assert.isBelow(bytes(maestroBlock), 850);
     for (const block of [suiteBlock, maestroBlock]) {
       assert.isBelow(bytes(block), 4000);
     }
@@ -159,6 +159,7 @@ describe("buildRuntimeInstructions", () => {
       "suite_memory_search",
       "suite_artifact_search",
       "suite_artifact_list",
+      "suite_kanban_list",
     ]) {
       assert.include(suiteBlock, tool);
     }

@@ -39,6 +39,11 @@ export const MAESTRO_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "suite_wiki_index",
   "suite_wiki_read",
   "suite_wiki_search",
+  "suite_kanban_list",
+  "suite_kanban_read",
+  "suite_kanban_upsert",
+  "suite_kanban_comment",
+  "suite_kanban_link",
   ...THREAD_DIRECT_TOOLS,
 ]);
 
@@ -64,6 +69,11 @@ export const SUITE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "suite_wiki_index",
   "suite_wiki_read",
   "suite_wiki_search",
+  "suite_kanban_list",
+  "suite_kanban_read",
+  "suite_kanban_upsert",
+  "suite_kanban_comment",
+  "suite_kanban_link",
   "kcode_maestro_send",
   ...THREAD_DIRECT_TOOLS,
 ]);

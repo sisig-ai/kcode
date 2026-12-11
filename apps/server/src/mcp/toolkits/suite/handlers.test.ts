@@ -36,6 +36,7 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as TextGeneration from "../../../textGeneration/TextGeneration.ts";
+import * as SuiteKanban from "../../../kanban/SuiteKanban.ts";
 import * as SuiteWiki from "../../../wiki/SuiteWiki.ts";
 import { categoryCounts } from "../../../wiki/agentView.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
@@ -50,6 +51,13 @@ import * as SuiteSyncHandlers from "../suiteSync/handlers.ts";
 import { SuiteSyncToolkit } from "../suiteSync/tools.ts";
 import * as SuiteArtifactsHandlers from "../suiteArtifacts/handlers.ts";
 import { SuiteArtifactsToolkit, type SuiteArtifactSearchResult } from "../suiteArtifacts/tools.ts";
+import * as SuiteKanbanHandlers from "../suiteKanban/handlers.ts";
+import { KANBAN_NOT_SHARED } from "../suiteKanban/store.ts";
+import {
+  SuiteKanbanToolkit,
+  type SuiteKanbanListResult,
+  type SuiteKanbanReadResult,
+} from "../suiteKanban/tools.ts";
 import * as SuiteWikiHandlers from "../suiteWiki/handlers.ts";
 import { WIKI_NOT_SHARED } from "../suiteWiki/store.ts";
 import {
@@ -169,6 +177,7 @@ type HandlerServices =
   | ThreadManagementService.ThreadManagementService
   | PeerLinks.PeerLinks
   | SuiteWiki.SuiteWiki
+  | SuiteKanban.SuiteKanban
   | MaestroMemory.MaestroMemory
   | MaestroConsolidation.MaestroConsolidation
   | ServerEnvironment.ServerEnvironmentIdentity
@@ -299,6 +308,11 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
       ),
     ),
   );
+  const kanbanLayer = SuiteKanban.layer.pipe(
+    Layer.provide(database),
+    Layer.provide(suitesLayer),
+    Layer.provide(controlPlaneLayer),
+  );
   const maestroMemoryLayer = MaestroMemory.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -331,6 +345,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
     peerLinks,
     settings,
     wikiLayer,
+    kanbanLayer,
     maestroMemoryLayer,
     maestroConsolidationLayer,
     // Built once so the toolkits' layers can resolve it; every call overrides it with its caller.
@@ -350,6 +365,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
         readonly commitments: Toolkit.WithHandler<typeof SuiteCommitmentsToolkit.tools>;
         readonly artifacts: Toolkit.WithHandler<typeof SuiteArtifactsToolkit.tools>;
         readonly wiki: Toolkit.WithHandler<typeof SuiteWikiToolkit.tools>;
+        readonly kanban: Toolkit.WithHandler<typeof SuiteKanbanToolkit.tools>;
         readonly maestroSuites: Toolkit.WithHandler<typeof MaestroSuitesToolkit.tools>;
         readonly maestroMemory: Toolkit.WithHandler<typeof MaestroMemoryToolkit.tools>;
         readonly sync: Toolkit.WithHandler<typeof SuiteSyncToolkit.tools>;
@@ -393,6 +409,13 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
             ),
           ),
         );
+        const kanban = yield* SuiteKanbanToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(SuiteKanbanHandlers.layer).pipe(
+              Layer.provide(services),
+            ),
+          ),
+        );
         const maestroSuites = yield* MaestroSuitesToolkit.pipe(
           Effect.provide(
             McpToolAccess.HandlersLayer.layer(MaestroSuitesHandlers.layer).pipe(
@@ -422,6 +445,7 @@ const makeHarness = (input: { readonly threads?: ReadonlyArray<ThreadFacts> } = 
           commitments,
           artifacts,
           wiki,
+          kanban,
           maestroSuites,
           maestroMemory,
           sync,
@@ -3750,6 +3774,617 @@ it.effect(
         })) as unknown as SuiteMemorySearchResult;
         expect(noMatch.entries).toEqual([]);
         expect(noMatch.note).toContain("suite_recall");
+      }),
+    );
+  },
+);
+
+it.effect("a Suite coordinator creates, reads, updates, comments on and links Kanban cards", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, kanban }) {
+      const alpha = yield* suites.create({ title: "Project KCode" });
+      yield* suites.writeArtifact({ suiteId: alpha.id, name: "plan.md", content: "# Plan" });
+
+      const first = yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "First card",
+      });
+      expect(first).toMatchObject({
+        cardKey: "PK-001",
+        created: true,
+        title: "First card",
+        status: "todo",
+        archived: false,
+      });
+      const second = yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Second card",
+      });
+      expect(second).toMatchObject({ cardKey: "PK-002", created: true });
+
+      const listed = (yield* invoke(
+        kanban,
+        alpha.coordinatorThreadId,
+        "suite_kanban_list",
+        {},
+      )) as unknown as SuiteKanbanListResult;
+      expect(listed.total).toBe(2);
+      expect(listed.cards.map((card) => card.cardKey).sort()).toEqual(["PK-001", "PK-002"]);
+      expect(listed.cards.every((card) => card.suiteSlug === undefined)).toBe(true);
+
+      const read = (yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_read", {
+        card: "PK-001",
+      })) as unknown as SuiteKanbanReadResult;
+      expect(read).toMatchObject({
+        cardKey: "PK-001",
+        title: "First card",
+        status: "todo",
+        archived: false,
+      });
+      const byId = (yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_read", {
+        card: (first as unknown as { readonly id: string }).id,
+      })) as unknown as SuiteKanbanReadResult;
+      expect(byId.cardKey).toBe("PK-001");
+
+      expect(
+        yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+          card: "PK-001",
+          status: "in_progress",
+        }),
+      ).toMatchObject({ cardKey: "PK-001", created: false, status: "in_progress" });
+
+      expect(
+        yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_comment", {
+          card: "PK-001",
+          body: "Started",
+        }),
+      ).toMatchObject({ cardKey: "PK-001", authorRole: "coordinator" });
+
+      const reread = (yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_read", {
+        card: "PK-001",
+      })) as unknown as SuiteKanbanReadResult;
+      expect(reread.comments).toContainEqual(
+        expect.objectContaining({
+          body: "Started",
+          authorRole: "coordinator",
+          authorThreadId: alpha.coordinatorThreadId,
+        }),
+      );
+
+      expect(
+        yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_link", {
+          card: "PK-001",
+          artifact: "plan.md",
+          action: "link",
+        }),
+      ).toEqual({ cardKey: "PK-001", artifacts: ["plan.md"] });
+      expect(
+        yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_link", {
+          card: "PK-001",
+          artifact: "plan.md",
+          action: "unlink",
+        }),
+      ).toEqual({ cardKey: "PK-001", artifacts: [] });
+    }),
+  );
+});
+
+it.effect("a Suite member thread reads and writes the same Kanban cards", () => {
+  const member = ThreadId.make("thread:alpha-member");
+  const harness = makeHarness({
+    threads: [{ id: member, projectId: ProjectId.make("project:one"), title: "Member" }],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, kanban }) {
+      const alpha = yield* suites.create({ title: "Project KCode" });
+      yield* suites.addThread({
+        suiteId: alpha.id,
+        threadId: member,
+        title: "Member",
+        source: "adopted",
+      });
+      yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Shared card",
+      });
+
+      const listed = (yield* invoke(
+        kanban,
+        member,
+        "suite_kanban_list",
+        {},
+      )) as unknown as SuiteKanbanListResult;
+      expect(listed.total).toBe(1);
+      expect(listed.cards.map((card) => card.cardKey)).toEqual(["PK-001"]);
+
+      expect(
+        yield* invoke(kanban, member, "suite_kanban_upsert", {
+          card: "PK-001",
+          status: "blocked",
+        }),
+      ).toMatchObject({ cardKey: "PK-001", created: false, status: "blocked" });
+      expect(
+        yield* invoke(kanban, member, "suite_kanban_comment", {
+          card: "PK-001",
+          body: "Member note",
+        }),
+      ).toMatchObject({ cardKey: "PK-001", authorRole: "member" });
+
+      const read = (yield* invoke(kanban, member, "suite_kanban_read", {
+        card: "PK-001",
+      })) as unknown as SuiteKanbanReadResult;
+      expect(read.comments).toContainEqual(
+        expect.objectContaining({
+          body: "Member note",
+          authorRole: "member",
+          authorThreadId: member,
+        }),
+      );
+    }),
+  );
+});
+
+it.effect(
+  "a Suite thread cannot name another Suite on any Kanban tool, and may repeat its own",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, kanban }) {
+        const alpha = yield* suites.create({ title: "Project KCode" });
+        const beta = yield* suites.create({ title: "Beta" });
+        yield* suites.writeArtifact({ suiteId: alpha.id, name: "plan.md", content: "# Plan" });
+        yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+          title: "Alpha card",
+        });
+
+        for (const [name, params] of [
+          ["suite_kanban_list", { suite: beta.slug }],
+          ["suite_kanban_read", { suite: beta.slug, card: "PK-001" }],
+          ["suite_kanban_upsert", { suite: beta.slug, card: "PK-001", status: "done" }],
+          ["suite_kanban_comment", { suite: beta.slug, card: "PK-001", body: "Nope" }],
+          [
+            "suite_kanban_link",
+            { suite: beta.slug, card: "PK-001", artifact: "plan.md", action: "link" },
+          ],
+        ] as const) {
+          expect(yield* invoke(kanban, alpha.coordinatorThreadId, name, params)).toMatchObject({
+            code: "invalid_request",
+            message: "A Suite thread can only use its own Suite; omit suite.",
+          });
+        }
+
+        const listed = (yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_list", {
+          suite: alpha.slug,
+        })) as unknown as SuiteKanbanListResult;
+        expect(listed.total).toBe(1);
+        expect(
+          yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_read", {
+            suite: alpha.slug,
+            card: "PK-001",
+          }),
+        ).toMatchObject({ cardKey: "PK-001" });
+      }),
+    );
+  },
+);
+
+it.effect("a second Suite's thread never sees the first Suite's Kanban cards", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, kanban }) {
+      const alpha = yield* suites.create({ title: "Project KCode" });
+      const beta = yield* suites.create({ title: "Beta" });
+      yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Alpha card",
+      });
+      const betaCard = (yield* invoke(kanban, beta.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Beta card",
+      })) as unknown as { readonly cardKey: string };
+
+      const alphaListed = (yield* invoke(
+        kanban,
+        alpha.coordinatorThreadId,
+        "suite_kanban_list",
+        {},
+      )) as unknown as SuiteKanbanListResult;
+      expect(alphaListed.cards.map((card) => card.cardKey)).toEqual(["PK-001"]);
+      expect(
+        yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_read", {
+          card: betaCard.cardKey,
+        }),
+      ).toMatchObject({ code: "invalid_request" });
+
+      const betaListed = (yield* invoke(
+        kanban,
+        beta.coordinatorThreadId,
+        "suite_kanban_list",
+        {},
+      )) as unknown as SuiteKanbanListResult;
+      expect(betaListed.cards.map((card) => card.cardKey)).toEqual([betaCard.cardKey]);
+    }),
+  );
+});
+
+it.effect("a thread in no Suite is refused on every Kanban tool", () => {
+  const outside = ThreadId.make("thread:outside-kanban");
+  const harness = makeHarness({
+    threads: [{ id: outside, projectId: ProjectId.make("project:three"), title: "Outside" }],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, kanban }) {
+      const alpha = yield* suites.create({ title: "Project KCode" });
+      yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Alpha card",
+      });
+
+      for (const [name, params] of [
+        ["suite_kanban_list", {}],
+        ["suite_kanban_read", { card: "PK-001" }],
+        ["suite_kanban_upsert", { title: "Nope" }],
+        ["suite_kanban_comment", { card: "PK-001", body: "Nope" }],
+        ["suite_kanban_link", { card: "PK-001", artifact: "plan.md", action: "link" }],
+      ] as const) {
+        expect(yield* invoke(kanban, outside, name, params)).toMatchObject({
+          code: "capability_denied",
+          message: "This tool is only available to threads in a Suite.",
+        });
+      }
+    }),
+  );
+});
+
+it.effect("Maestro lists every Suite's Kanban cards tagged, and works on one Suite by ref", () => {
+  const harness = makeHarness({
+    threads: [
+      {
+        id: maestroThreadId,
+        projectId: MAESTRO_PROJECT_ID,
+        title: MAESTRO_THREAD_TITLE,
+      },
+    ],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, kanban }) {
+      const alpha = yield* suites.create({ title: "Project KCode" });
+      yield* suites.writeArtifact({ suiteId: alpha.id, name: "plan.md", content: "# Plan" });
+      yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Invoice parser",
+      });
+      yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Invoice renderer",
+        status: "in_progress",
+      });
+      const beta = yield* suites.create({ title: "Beta" });
+      const betaCard = (yield* invoke(kanban, beta.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Invoice beta",
+      })) as unknown as { readonly cardKey: string };
+      const archived = yield* suites.create({ title: "Archived" });
+      const archivedCard = (yield* invoke(
+        kanban,
+        archived.coordinatorThreadId,
+        "suite_kanban_upsert",
+        { title: "Invoice archived" },
+      )) as unknown as { readonly cardKey: string };
+      yield* suites.update({ suiteId: archived.id, archived: true });
+
+      const all = (yield* invokeMaestro(
+        kanban,
+        maestroThreadId,
+        "suite_kanban_list",
+        {},
+      )) as unknown as SuiteKanbanListResult;
+      expect(all.total).toBe(3);
+      expect(all.cards.every((card) => card.suiteId !== undefined)).toBe(true);
+      expect(all.cards).toContainEqual(
+        expect.objectContaining({
+          cardKey: "PK-001",
+          suiteId: alpha.id,
+          suiteSlug: alpha.slug,
+          suiteTitle: "Project KCode",
+        }),
+      );
+      expect(all.cards).toContainEqual(
+        expect.objectContaining({ cardKey: betaCard.cardKey, suiteSlug: beta.slug }),
+      );
+      expect(all.cards.map((card) => card.cardKey)).not.toContain(archivedCard.cardKey);
+
+      const queried = (yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_list", {
+        query: "renderer",
+      })) as unknown as SuiteKanbanListResult;
+      expect(queried.total).toBe(1);
+      expect(queried.cards[0]).toMatchObject({ cardKey: "PK-002" });
+      const inProgress = (yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_list", {
+        status: "in_progress",
+      })) as unknown as SuiteKanbanListResult;
+      expect(inProgress.cards.map((card) => card.cardKey)).toEqual(["PK-002"]);
+
+      const oneSuite = (yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_list", {
+        suite: alpha.slug,
+      })) as unknown as SuiteKanbanListResult;
+      expect(oneSuite.total).toBe(2);
+      expect(oneSuite.cards.every((card) => card.suiteSlug === alpha.slug)).toBe(true);
+
+      expect(
+        yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_read", {
+          suite: alpha.slug,
+          card: "PK-001",
+        }),
+      ).toMatchObject({ cardKey: "PK-001", title: "Invoice parser" });
+      expect(
+        yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_upsert", {
+          suite: alpha.slug,
+          title: "Maestro card",
+        }),
+      ).toMatchObject({ cardKey: "PK-003", created: true });
+      expect(
+        yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_upsert", {
+          suite: alpha.slug,
+          card: "PK-001",
+          status: "done",
+        }),
+      ).toMatchObject({ cardKey: "PK-001", created: false, status: "done" });
+      expect(
+        yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_comment", {
+          suite: alpha.slug,
+          card: "PK-001",
+          body: "Maestro note",
+        }),
+      ).toMatchObject({ cardKey: "PK-001", authorRole: "maestro" });
+      const read = (yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_read", {
+        suite: alpha.slug,
+        card: "PK-001",
+      })) as unknown as SuiteKanbanReadResult;
+      expect(read.comments).toContainEqual(
+        expect.objectContaining({
+          body: "Maestro note",
+          authorRole: "maestro",
+          authorThreadId: maestroThreadId,
+        }),
+      );
+      expect(
+        yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_link", {
+          suite: alpha.slug,
+          card: "PK-001",
+          artifact: "plan.md",
+          action: "link",
+        }),
+      ).toEqual({ cardKey: "PK-001", artifacts: ["plan.md"] });
+
+      for (const [name, params] of [
+        ["suite_kanban_read", { card: "PK-001" }],
+        ["suite_kanban_upsert", { title: "Nope" }],
+        ["suite_kanban_comment", { card: "PK-001", body: "Nope" }],
+        ["suite_kanban_link", { card: "PK-001", artifact: "plan.md", action: "link" }],
+      ] as const) {
+        expect(yield* invokeMaestro(kanban, maestroThreadId, name, params)).toMatchObject({
+          code: "invalid_request",
+          message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+        });
+      }
+      expect(
+        yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_list", {
+          suite: "no-such-suite",
+        }),
+      ).toMatchObject({ code: "invalid_request", message: 'No Suite matches "no-such-suite".' });
+      expect(
+        yield* invokeMaestro(kanban, maestroThreadId, "suite_kanban_read", {
+          suite: archived.slug,
+          card: archivedCard.cardKey,
+        }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: `No Suite matches "${archived.slug}".`,
+      });
+    }),
+  );
+});
+
+it.effect("an outside client works on a named Suite's Kanban, by slug, old slug or id", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, kanban }) {
+      const alpha = yield* suites.create({ title: "Project KCode" });
+      const oldSlug = alpha.slug;
+      yield* suites.update({ suiteId: alpha.id, slug: "project-renamed" });
+      yield* suites.writeArtifact({ suiteId: alpha.id, name: "plan.md", content: "# Plan" });
+      yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Alpha card",
+      });
+
+      for (const ref of ["project-renamed", oldSlug, alpha.id]) {
+        const listed = (yield* invokeAs(kanban, externalScope(), "suite_kanban_list", {
+          suite: ref,
+        })) as unknown as SuiteKanbanListResult;
+        expect(listed.total).toBe(1);
+        expect(listed.cards[0]).toMatchObject({
+          cardKey: "PK-001",
+          suiteId: alpha.id,
+          suiteSlug: "project-renamed",
+          suiteTitle: "Project KCode",
+        });
+      }
+
+      expect(
+        yield* invokeAs(kanban, externalScope(), "suite_kanban_read", {
+          suite: oldSlug,
+          card: "PK-001",
+        }),
+      ).toMatchObject({ cardKey: "PK-001" });
+      expect(
+        yield* invokeAs(kanban, externalScope(), "suite_kanban_upsert", {
+          suite: alpha.id,
+          title: "Outside card",
+        }),
+      ).toMatchObject({ cardKey: "PK-002", created: true });
+      expect(
+        yield* invokeAs(kanban, externalScope(), "suite_kanban_comment", {
+          suite: "project-renamed",
+          card: "PK-002",
+          body: "Outside note",
+        }),
+      ).toMatchObject({ cardKey: "PK-002", authorRole: "external" });
+      const read = (yield* invokeAs(kanban, externalScope(), "suite_kanban_read", {
+        suite: alpha.id,
+        card: "PK-002",
+      })) as unknown as SuiteKanbanReadResult;
+      expect(read.comments).toContainEqual(
+        expect.objectContaining({
+          body: "Outside note",
+          authorRole: "external",
+          authorThreadId: null,
+        }),
+      );
+      expect(
+        yield* invokeAs(kanban, externalScope(), "suite_kanban_link", {
+          suite: alpha.id,
+          card: "PK-002",
+          artifact: "plan.md",
+          action: "link",
+        }),
+      ).toEqual({ cardKey: "PK-002", artifacts: ["plan.md"] });
+
+      expect(yield* invokeAs(kanban, externalScope(), "suite_kanban_list", {})).toMatchObject({
+        code: "invalid_request",
+        message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+      });
+      expect(
+        yield* invokeAs(kanban, externalScope(), "suite_kanban_read", { card: "PK-001" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "Pass suite: the Suite's slug, e.g. project-kcode.",
+      });
+    }),
+  );
+});
+
+it.effect("a read-only outside client is refused Kanban writes and allowed reads", () => {
+  const readOnlyScope: McpInvocationContext.McpInvocationScope = {
+    ...externalScope(),
+    client: {
+      sessionId: "client:outside-ro",
+      label: "Grok Bot",
+      access: "read-only",
+      apiTokenId: "token-ro",
+      authority: "delegated",
+    },
+  };
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, kanban }) {
+      const alpha = yield* suites.create({ title: "Project KCode" });
+      yield* suites.writeArtifact({ suiteId: alpha.id, name: "plan.md", content: "# Plan" });
+      yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+        title: "Alpha card",
+      });
+
+      const listed = (yield* invokeAs(kanban, readOnlyScope, "suite_kanban_list", {
+        suite: alpha.slug,
+      })) as unknown as SuiteKanbanListResult;
+      expect(listed.total).toBe(1);
+      expect(
+        yield* invokeAs(kanban, readOnlyScope, "suite_kanban_read", {
+          suite: alpha.slug,
+          card: "PK-001",
+        }),
+      ).toMatchObject({ cardKey: "PK-001" });
+
+      for (const [name, params] of [
+        ["suite_kanban_upsert", { suite: alpha.slug, title: "Nope" }],
+        ["suite_kanban_comment", { suite: alpha.slug, card: "PK-001", body: "Nope" }],
+        [
+          "suite_kanban_link",
+          { suite: alpha.slug, card: "PK-001", artifact: "plan.md", action: "link" },
+        ],
+      ] as const) {
+        expect(yield* invokeAs(kanban, readOnlyScope, name, params)).toMatchObject({
+          code: "capability_denied",
+          message:
+            "This tool changes the environment, and this MCP client was approved for read-only access.",
+        });
+      }
+    }),
+  );
+});
+
+it.effect("a mirror member thread is refused Kanban tools with the home-machine message", () => {
+  const mirrorThread = ThreadId.make("thread:mirror-kanban");
+  const harness = makeHarness({
+    threads: [{ id: mirrorThread, projectId: ProjectId.make("project:one"), title: "Remote" }],
+  });
+  return harness.run(
+    Effect.fnUntraced(function* ({ kanban, mirror }) {
+      yield* mirror.sync(
+        {
+          homeEnvironmentId: linkedEnvironmentId,
+          suiteId: SuiteId.make("suite:remote-kanban"),
+          suiteTitle: "Remote work",
+          threadIds: [mirrorThread],
+          artifacts: [],
+          waitMs: 0,
+        },
+        linkSessionId,
+      );
+
+      for (const [name, params] of [
+        ["suite_kanban_list", {}],
+        ["suite_kanban_read", { card: "PK-001" }],
+        ["suite_kanban_upsert", { title: "Nope" }],
+        ["suite_kanban_comment", { card: "PK-001", body: "Nope" }],
+        ["suite_kanban_link", { card: "PK-001", artifact: "plan.md", action: "link" }],
+      ] as const) {
+        expect(yield* invoke(kanban, mirrorThread, name, params)).toMatchObject({
+          code: "capability_denied",
+          message: KANBAN_NOT_SHARED,
+        });
+      }
+    }),
+  );
+});
+
+it.effect(
+  "Kanban upsert needs a title to create, and a retried create returns the same card",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* ({ suites, kanban }) {
+        const alpha = yield* suites.create({ title: "Project KCode" });
+
+        expect(
+          yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {}),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "Pass title to create a card, or card to update one.",
+        });
+        expect(
+          yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+            status: "done",
+          }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "Pass title to create a card, or card to update one.",
+        });
+
+        const id = "22222222-3333-4444-8555-666666666666";
+        const first = (yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+          id,
+          title: "Once only",
+        })) as unknown as {
+          readonly id: string;
+          readonly cardKey: string;
+          readonly created: boolean;
+        };
+        expect(first).toMatchObject({ cardKey: "PK-001", created: true });
+        const retry = yield* invoke(kanban, alpha.coordinatorThreadId, "suite_kanban_upsert", {
+          id,
+          title: "Once only",
+        });
+        expect(retry).toMatchObject({ id: first.id, cardKey: "PK-001", created: false });
+
+        const listed = (yield* invoke(
+          kanban,
+          alpha.coordinatorThreadId,
+          "suite_kanban_list",
+          {},
+        )) as unknown as SuiteKanbanListResult;
+        expect(listed.total).toBe(1);
       }),
     );
   },

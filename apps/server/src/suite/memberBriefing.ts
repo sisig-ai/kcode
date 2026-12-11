@@ -87,6 +87,7 @@ const renderMemberBriefing = (
         ]
       : []),
     "Put results in your reply. Save liberally as you work: durable facts and discoveries (decisions, conventions, gotchas, how things work) with suite_memory_write, and substantive findings, designs and reports as shared Artifacts with suite_artifact_write; update the Artifact the message names when it names one. Never write task or thread status to Suite memory: your report reaches the Suite agent by itself.",
+    "Work items are Kanban cards (suite_kanban_list, suite_kanban_read, suite_kanban_upsert, suite_kanban_comment, suite_kanban_link): comment on the card you work on and move it when its status changes.",
     "</suite_briefing>",
   ].join("\n");
 };

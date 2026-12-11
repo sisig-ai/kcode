@@ -70,6 +70,7 @@ import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
+import * as SuiteKanban from "../kanban/SuiteKanban.ts";
 import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import { RemoteCoordinatorOutbox } from "../maestro/RemoteCoordinatorOutbox.ts";
@@ -1808,6 +1809,7 @@ it.effect(
               Layer.mock(PeerLinks.PeerLinks)({}),
               Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({}),
               Layer.mock(SuiteWiki.SuiteWiki)({}),
+              Layer.mock(SuiteKanban.SuiteKanban)({}),
               Layer.mock(SuiteService.SuiteService)({
                 suiteOfThread: ({ threadId }) =>
                   Effect.succeed(
@@ -1930,6 +1932,11 @@ it.effect(
             "suite_wiki_index",
             "suite_wiki_read",
             "suite_wiki_search",
+            "suite_kanban_list",
+            "suite_kanban_read",
+            "suite_kanban_upsert",
+            "suite_kanban_comment",
+            "suite_kanban_link",
             // A Suite agent can always message Maestro, whoever started its turn.
             "kcode_maestro_send",
           ]),
@@ -1950,13 +1957,27 @@ it.effect(
           "suite_wiki_index",
           "suite_wiki_read",
           "suite_wiki_search",
+          "suite_kanban_list",
+          "suite_kanban_read",
+          "suite_kanban_upsert",
+          "suite_kanban_comment",
+          "suite_kanban_link",
         ]);
         expect(parentTools.filter((name) => name.startsWith("suite_"))).toEqual([]);
         expect(parentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
 
         // Maestro starts and reads Suites; nobody else lists those tools.
         expect(maestroTools).toEqual(
-          expect.arrayContaining(["kcode_suite_list", "kcode_suite_create", "kcode_suite_read"]),
+          expect.arrayContaining([
+            "kcode_suite_list",
+            "kcode_suite_create",
+            "kcode_suite_read",
+            "suite_kanban_list",
+            "suite_kanban_read",
+            "suite_kanban_upsert",
+            "suite_kanban_comment",
+            "suite_kanban_link",
+          ]),
         );
         expect(suiteAgentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
       }),
@@ -2729,6 +2750,10 @@ it.effect(
             McpSchema.EnabledWhen,
             McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro,
           ),
+          Tool.make("suite_kanban_probe", probe).annotate(
+            McpSchema.EnabledWhen,
+            McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro,
+          ),
         );
         const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
         const settingsContext = yield* Layer.build(
@@ -2742,6 +2767,7 @@ it.effect(
               suite_agent_probe: reads,
               maestro_probe: reads,
               suite_wiki_probe: reads,
+              suite_kanban_probe: reads,
             }),
           ),
         ).pipe(
@@ -2810,15 +2836,21 @@ it.effect(
         expect(yield* listedFor("externalToken")).toEqual([
           "maestro_probe",
           "suite_agent_probe",
+          "suite_kanban_probe",
           "suite_threads_probe",
           "suite_wiki_probe",
         ]);
         expect(yield* listedFor("suiteToken")).toEqual([
           "suite_agent_probe",
+          "suite_kanban_probe",
           "suite_threads_probe",
           "suite_wiki_probe",
         ]);
-        expect(yield* listedFor("maestroToken")).toEqual(["maestro_probe", "suite_wiki_probe"]);
+        expect(yield* listedFor("maestroToken")).toEqual([
+          "maestro_probe",
+          "suite_kanban_probe",
+          "suite_wiki_probe",
+        ]);
         expect(yield* listedFor("plainToken")).toEqual([]);
         expect(yield* listedFor("linkedToken")).toEqual([]);
       }),

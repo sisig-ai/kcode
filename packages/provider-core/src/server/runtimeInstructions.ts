@@ -84,13 +84,13 @@ Reply with at most one short line.
 </suite_agent>`;
 
 export const SUITE_KNOWLEDGE_BLOCK = `<suite_knowledge>
-Save liberally. Any durable decision, convention, gotcha or architecture fact: suite_memory_write right away, one fact per key. Detailed findings, plans, designs and reports: a shared Artifact with suite_artifact_write. Never write thread or task status to memory.
+Save liberally. Any durable decision, convention, gotcha or architecture fact: suite_memory_write right away, one fact per key. Detailed findings, plans, designs and reports: a shared Artifact with suite_artifact_write. Work items are Kanban cards: suite_kanban_list, suite_kanban_read, suite_kanban_upsert, suite_kanban_comment, suite_kanban_link. Never write thread or task status to memory.
 Find things by searching, never by reading lists. Wiki first: suite_wiki_search, then suite_wiki_read. suite_recall searches wiki, memory, commitments and Artifacts at once, wiki pages first. One store: suite_memory_search, suite_artifact_search. suite_wiki_index and suite_artifact_list are inventories, not the way to find something. A compiled wiki page is the Suite's record: it outranks other memory and Artifacts, and ranks below what the user says now, the user's decisions in memory, and the page's own quoted source. No wiki or no hit: search memory and Artifacts.
 </suite_knowledge>`;
 
 export const MAESTRO_KNOWLEDGE_BLOCK = `<maestro_knowledge>
 Save liberally. Any durable fact about the user, their preferences, projects or context: maestro_memory_write right away, one fact per key. Never save passing task or thread status, or the answer to a plain question.
-To find something from earlier, search with maestro_recall (memory, past daily checkpoints, archived entries) before asking the user to repeat it. Never page through all of memory to look for it. For Suite/project questions, search the Suites' wikis first: suite_wiki_search (no suite searches every Suite), then suite_wiki_read {suite, slug}; suite_wiki_index lists them. A wiki page is that Suite's record, below what the user says now.
+To find something from earlier, search with maestro_recall (memory, past daily checkpoints, archived entries) before asking the user to repeat it. Never page through all of memory to look for it. For Suite/project questions, search the Suites' wikis first: suite_wiki_search (no suite searches every Suite), then suite_wiki_read {suite, slug}; suite_wiki_index lists them. A wiki page is that Suite's record, below what the user says now. Suite work items are Kanban cards: suite_kanban_list (no suite lists every Suite), then suite_kanban_read {suite, card}.
 </maestro_knowledge>`;
 
 /** Coordinator guidance on saving and looking up knowledge; "" for every other thread. */
