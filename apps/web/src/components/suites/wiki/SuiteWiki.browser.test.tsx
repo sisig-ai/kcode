@@ -451,6 +451,50 @@ it("renders citation chips and the source row with its owner badge", async () =>
   expect(body).toContain("_Gone_");
 });
 
+it("shows a Kanban card citation with its card key", async () => {
+  reset();
+  const kanbanCitation = {
+    ...CITATION,
+    marker: "s2",
+    claimId: "claim-kanban",
+    sourceKind: "kanban" as const,
+    sourceRef: "PK-001",
+    sourceOrigin: "member" as const,
+    quote: "Done card quote",
+    text: "Kanban fact",
+  };
+  const kanbanPage: WikiPage = {
+    ...PAGE,
+    body: "Done fact [^s2].",
+    citations: [kanbanCitation],
+    linksTo: [],
+  };
+  state.page = kanbanPage;
+  state.wikiReadPage.mockResolvedValue(AsyncResult.success(kanbanPage));
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteWikiView
+        environmentId={environmentId}
+        suiteId={suiteId}
+        slug="beta-plan"
+        runId={null}
+      />
+    </RegistryContext.Provider>,
+    { router: `/suites/${environmentId}/${suiteId}/wiki` },
+  );
+
+  await expect.element(screen.getByText("Done card quote")).toBeVisible();
+  const row = screen.container.querySelector<HTMLElement>('[data-wiki-citation="s2"]')!;
+  expect(row.textContent).toContain("Kanban card");
+  expect(row.textContent).toContain("PK-001");
+  await userEvent.click(screen.getByRole("button", { name: "PK-001" }));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/suites/$environmentId/$suiteId/kanban",
+    params: { environmentId, suiteId },
+    search: { card: "PK-001" },
+  });
+});
+
 it("shows the run diff and applies or rejects one page", async () => {
   await using screen = await mount({}, { slug: null, runId: "run-1" });
 

@@ -84,9 +84,16 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("150 Suite Wiki", (it
 
       yield* runMigrations();
 
-      // The only change to an existing row is the new column, and it starts at 0.
+      // The only changes to an existing row are the new columns, and wiki_enabled starts at 0.
       const stripNewColumn = (row: Record<string, unknown>) =>
-        Object.fromEntries(Object.entries(row).filter(([column]) => column !== "wiki_enabled"));
+        Object.fromEntries(
+          Object.entries(row).filter(
+            ([column]: [string, unknown]) =>
+              column !== "wiki_enabled" &&
+              column !== "kanban_prefix" &&
+              column !== "kanban_next_seq",
+          ),
+        );
       for (const [table, old] of before) {
         const after = yield* sql.unsafe<Record<string, unknown>>(`SELECT * FROM "${table}"`);
         assert.deepStrictEqual(after.map(stripNewColumn), old, table);

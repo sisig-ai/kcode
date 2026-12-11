@@ -1,6 +1,6 @@
 # Suite wiki
 
-The Suite wiki is a set of linked pages that KCode builds from what a Suite already knows. It reads the Suite's memory, its Artifacts, and its finished member reports, then writes pages you can review. Every sentence in a page carries a citation to the exact words it came from, so you can check the source for yourself.
+The Suite wiki is a set of linked pages that KCode builds from what a Suite already knows. It reads the Suite's memory, its Artifacts, its done Kanban cards, and its finished member reports, then writes pages you can review. Every sentence in a page carries a citation to the exact words it came from, so you can check the source for yourself.
 
 The wiki is available on web and desktop only for now.
 
@@ -26,10 +26,15 @@ Decisions you record in Suite memory are protected. A member report or an Artifa
 
 The Suite agent and its threads search the wiki first and treat its pages as the record, below decisions you recorded. Maestro can search and read the wikis of all your Suites. Agents search memory and Artifacts too, one store at a time or all at once, instead of reading through lists. A thread on a linked machine reads a copy of the wiki that arrives shortly after it connects. When the wiki is off, agents search memory and Artifacts instead.
 
+## Kanban
+
+Each Suite has a Kanban board with To-do, In Progress, Blocked, and Done columns. Cards get keys like `PK-001` from the Suite's name, and a key never changes or gets reused. You and agents can add comments to a card and link Artifacts to it, and an Artifact can show its linked cards. Agents and Maestro can read cards and move them between columns or update them. Done cards feed the wiki, so the finished work and its comments become part of the pages. A card that moves back out of Done or is archived stops feeding the wiki.
+
 ## What it reads
 
 - Suite memory, including entries you recorded.
 - Suite Artifacts, except `memory-archive` and `(conflict)` copies.
+- Done Kanban cards, with their linked Artifact names and comments.
 - Finished member reports in the Suite chat.
 
 It does not read daily refresh checkpoints, unfinished reports, or the memory archive. It never changes a source.

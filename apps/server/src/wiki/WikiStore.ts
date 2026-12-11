@@ -31,6 +31,38 @@ export interface WikiReportRow {
   readonly createdAt: string;
 }
 
+export interface WikiKanbanComment {
+  readonly body: string;
+  readonly authorRole: string;
+  readonly createdAt: string;
+}
+
+export interface WikiKanbanCard {
+  readonly id: string;
+  readonly cardKey: string;
+  readonly seq: number;
+  readonly title: string;
+  readonly description: string;
+  readonly status: string;
+  readonly createdByThreadId: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly artifactNames: ReadonlyArray<string>;
+  readonly comments: ReadonlyArray<WikiKanbanComment>;
+}
+
+interface WikiKanbanCardRow {
+  readonly id: string;
+  readonly cardKey: string;
+  readonly seq: number;
+  readonly title: string;
+  readonly description: string;
+  readonly status: string;
+  readonly createdByThreadId: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
 export interface WikiSourceStateRow {
   readonly sourceKind: string;
   readonly sourceRef: string;
@@ -237,6 +269,94 @@ export const listArtifactRows = Effect.fn("WikiStore.listArtifactRows")(function
       WHERE suite_id = ${suiteId}
       ORDER BY name
     `;
+});
+
+export const listDoneKanbanCards = Effect.fn("WikiStore.listDoneKanbanCards")(function* (
+  suiteId: SuiteId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const cards = yield* sql<WikiKanbanCardRow>`
+      SELECT id, card_key AS "cardKey", seq, title, description, status,
+             created_by_thread_id AS "createdByThreadId", created_at AS "createdAt",
+             updated_at AS "updatedAt"
+      FROM suite_kanban_cards
+      WHERE suite_id = ${suiteId} AND status = 'done' AND archived_at IS NULL
+      ORDER BY seq
+    `;
+  const artifactRows = yield* sql<{ readonly cardId: string; readonly artifactName: string }>`
+      SELECT card_id AS "cardId", artifact_name AS "artifactName"
+      FROM suite_kanban_card_artifacts
+      WHERE suite_id = ${suiteId}
+      ORDER BY card_id, artifact_name
+    `;
+  const commentRows = yield* sql<{
+    readonly cardId: string;
+    readonly body: string;
+    readonly authorRole: string;
+    readonly createdAt: string;
+  }>`
+      SELECT card_id AS "cardId", body, author_role AS "authorRole", created_at AS "createdAt"
+      FROM suite_kanban_comments
+      WHERE suite_id = ${suiteId}
+      ORDER BY card_id, created_at, rowid
+    `;
+  const artifactsByCard = new Map<string, string[]>();
+  for (const row of artifactRows) {
+    const list = artifactsByCard.get(row.cardId);
+    if (list === undefined) artifactsByCard.set(row.cardId, [row.artifactName]);
+    else list.push(row.artifactName);
+  }
+  const commentsByCard = new Map<string, WikiKanbanComment[]>();
+  for (const row of commentRows) {
+    const comment = { body: row.body, authorRole: row.authorRole, createdAt: row.createdAt };
+    const list = commentsByCard.get(row.cardId);
+    if (list === undefined) commentsByCard.set(row.cardId, [comment]);
+    else list.push(comment);
+  }
+  return cards.map((card) => ({
+    ...card,
+    artifactNames: [...(artifactsByCard.get(card.id) ?? [])].sort(),
+    comments: commentsByCard.get(card.id) ?? [],
+  }));
+});
+
+export const readDoneKanbanCard = Effect.fn("WikiStore.readDoneKanbanCard")(function* (
+  suiteId: SuiteId,
+  cardKey: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const cards = yield* sql<WikiKanbanCardRow>`
+      SELECT id, card_key AS "cardKey", seq, title, description, status,
+             created_by_thread_id AS "createdByThreadId", created_at AS "createdAt",
+             updated_at AS "updatedAt"
+      FROM suite_kanban_cards
+      WHERE suite_id = ${suiteId} AND card_key = ${cardKey} AND status = 'done'
+        AND archived_at IS NULL
+      LIMIT 1
+    `;
+  const card = cards[0];
+  if (card === undefined) return null;
+  const artifactRows = yield* sql<{ readonly artifactName: string }>`
+      SELECT artifact_name AS "artifactName"
+      FROM suite_kanban_card_artifacts
+      WHERE suite_id = ${suiteId} AND card_id = ${card.id}
+      ORDER BY artifact_name
+    `;
+  const commentRows = yield* sql<WikiKanbanComment>`
+      SELECT body, author_role AS "authorRole", created_at AS "createdAt"
+      FROM suite_kanban_comments
+      WHERE suite_id = ${suiteId} AND card_id = ${card.id}
+      ORDER BY created_at, rowid
+    `;
+  return {
+    ...card,
+    artifactNames: artifactRows.map((row) => row.artifactName),
+    comments: commentRows.map((row) => ({
+      body: row.body,
+      authorRole: row.authorRole,
+      createdAt: row.createdAt,
+    })),
+  };
 });
 
 export const listReportRows = Effect.fn("WikiStore.listReportRows")(function* (

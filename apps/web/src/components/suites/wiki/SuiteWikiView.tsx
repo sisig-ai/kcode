@@ -404,6 +404,8 @@ function SuiteWikiContent({
                   page={page.state.page}
                   pages={ready.index.pages}
                   onOpenSlug={openSlug}
+                  environmentId={environmentId}
+                  suiteId={suiteId}
                 />
               </aside>
             ) : null}

@@ -1,4 +1,4 @@
-export type SourceKind = "memory" | "artifact" | "report";
+export type SourceKind = "memory" | "artifact" | "report" | "kanban";
 
 export type SourceOrigin = "owner" | "coordinator" | "member" | "external";
 

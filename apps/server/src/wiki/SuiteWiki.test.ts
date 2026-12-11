@@ -309,6 +309,60 @@ const seedPage = (
             ${iso(BASE_MS - 86_400_000)})
   `;
 
+const seedKanbanCard = (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly cardKey: string;
+    readonly seq: number;
+    readonly title: string;
+    readonly description?: string;
+    readonly status: string;
+    readonly archivedAt?: string | null;
+    readonly createdByThreadId?: string | null;
+    readonly updatedAt?: string;
+    readonly artifactNames?: ReadonlyArray<string>;
+    readonly comments?: ReadonlyArray<{
+      readonly body: string;
+      readonly authorRole?: string;
+      readonly createdAt?: string;
+    }>;
+  },
+) =>
+  Effect.gen(function* () {
+    const cardId = `card-${input.cardKey}`;
+    const now = input.updatedAt ?? iso(BASE_MS - 3_600_000);
+    yield* sql`
+      INSERT INTO suite_kanban_cards (
+        id, suite_id, card_key, seq, title, description, status, position, archived_at,
+        created_by_thread_id, updated_by_thread_id, created_at, updated_at
+      ) VALUES (
+        ${cardId}, 'suite-1', ${input.cardKey}, ${input.seq}, ${input.title},
+        ${input.description ?? ""}, ${input.status}, 0, ${input.archivedAt ?? null},
+        ${input.createdByThreadId ?? null}, ${input.createdByThreadId ?? null},
+        ${now}, ${now}
+      )
+    `;
+    for (const artifactName of input.artifactNames ?? []) {
+      yield* sql`
+        INSERT INTO suite_kanban_card_artifacts (
+          suite_id, card_id, artifact_name, created_at, created_by_thread_id
+        ) VALUES ('suite-1', ${cardId}, ${artifactName}, ${now}, NULL)
+      `;
+    }
+    let index = 1;
+    for (const comment of input.comments ?? []) {
+      yield* sql`
+        INSERT INTO suite_kanban_comments (
+          id, suite_id, card_id, body, author_role, author_thread_id, created_at
+        ) VALUES (
+          ${`comment-${input.cardKey}-${index}`}, 'suite-1', ${cardId}, ${comment.body},
+          ${comment.authorRole ?? "member"}, NULL, ${comment.createdAt ?? now}
+        )
+      `;
+      index += 1;
+    }
+  });
+
 const runRows = (sql: SqlClient.SqlClient) =>
   sql<{ readonly runId: string; readonly state: string; readonly summary: string | null }>`
     SELECT run_id AS "runId", state, summary FROM wiki_runs ORDER BY created_at, rowid
@@ -1558,6 +1612,278 @@ it.effect("agentSnapshot derives linksTo and linkedFrom for a three-page wiki", 
       assert.deepEqual(bySlug.get("gamma")?.linkedFrom, ["beta"]);
       assert.deepEqual(bySlug.get("standing-orders")?.linksTo, []);
       assert.deepEqual(bySlug.get("standing-orders")?.linkedFrom, ["gamma"]);
+    }),
+  );
+});
+
+it.effect(
+  "a done Kanban card is read as a kanban source and its claim is cited by card key",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* sql`UPDATE suites SET kanban_prefix = 'PK' WHERE suite_id = 'suite-1'`;
+        yield* seedKanbanCard(sql, {
+          cardKey: "PK-001",
+          seq: 1,
+          title: "Ship the parser",
+          description: "The parser ships first for the beta.",
+          status: "done",
+          artifactNames: ["plan.md"],
+          comments: [
+            {
+              body: "The parser ships first and the flag stays on.",
+              createdAt: iso(BASE_MS - 7_200_000),
+            },
+            {
+              body: "The second comment confirms the parser plan.",
+              authorRole: "coordinator",
+              createdAt: iso(BASE_MS - 3_600_000),
+            },
+          ],
+        });
+        yield* seedKanbanCard(sql, {
+          cardKey: "PK-002",
+          seq: 2,
+          title: "Todo card",
+          description: "TODO-CARD-TEXT-002 should never be read.",
+          status: "todo",
+          comments: [{ body: "TODO-COMMENT-TEXT-002 should never be read." }],
+        });
+        yield* seedKanbanCard(sql, {
+          cardKey: "PK-003",
+          seq: 3,
+          title: "In progress card",
+          description: "INPROGRESS-TEXT-003 should never be read.",
+          status: "in_progress",
+        });
+        yield* seedKanbanCard(sql, {
+          cardKey: "PK-004",
+          seq: 4,
+          title: "Blocked card",
+          description: "BLOCKED-TEXT-004 should never be read.",
+          status: "blocked",
+        });
+        yield* seedKanbanCard(sql, {
+          cardKey: "PK-005",
+          seq: 5,
+          title: "Archived card",
+          description: "ARCHIVED-TEXT-005 should never be read.",
+          status: "done",
+          archivedAt: iso(BASE_MS - 1_800_000),
+        });
+        harness.replies.push(
+          extractReply([
+            { unit: "u1", nothingDurable: true },
+            { unit: "u2", nothingDurable: true },
+            {
+              unit: "u3",
+              claims: [
+                claim({
+                  text: "The parser ships first and the flag stays on.",
+                  quote: "The parser ships first and the flag stays on.",
+                  newPage: newPage("kanban-fact", "Kanban fact", "entities"),
+                }),
+              ],
+            },
+          ]),
+          weaveReply({
+            edits: [
+              {
+                op: "add_section",
+                path: "Notes",
+                text: "The parser ships first and the flag stays on. [^c1]",
+              },
+            ],
+          }),
+        );
+        yield* TestClock.setTime(BASE_MS);
+        yield* wiki.synthesize(SUITE);
+        yield* drain();
+        const extractPrompt = harness.calls[0]?.prompt ?? "";
+        assert.include(extractPrompt, 'kind="kanban" ref="PK-001"');
+        assert.include(extractPrompt, "The parser ships first and the flag stays on.");
+        assert.include(extractPrompt, "- plan.md");
+        assert.notInclude(extractPrompt, "TODO-CARD-TEXT-002");
+        assert.notInclude(extractPrompt, "TODO-COMMENT-TEXT-002");
+        assert.notInclude(extractPrompt, "INPROGRESS-TEXT-003");
+        assert.notInclude(extractPrompt, "BLOCKED-TEXT-004");
+        assert.notInclude(extractPrompt, "ARCHIVED-TEXT-005");
+        const claims = yield* sql<{
+          readonly sourceKind: string;
+          readonly sourceRef: string;
+          readonly state: string;
+          readonly quote: string;
+        }>`
+        SELECT source_kind AS "sourceKind", source_ref AS "sourceRef", state, quote
+        FROM wiki_claims WHERE suite_id = 'suite-1'
+      `;
+        assert.lengthOf(claims, 1);
+        assert.equal(claims[0]?.sourceKind, "kanban");
+        assert.equal(claims[0]?.sourceRef, "PK-001");
+        assert.equal(claims[0]?.state, "pending");
+        assert.equal(claims[0]?.quote, "The parser ships first and the flag stays on.");
+        const states = yield* sql<{
+          readonly sourceKind: string;
+          readonly sourceRef: string;
+          readonly unitsJson: string | null;
+        }>`
+        SELECT source_kind AS "sourceKind", source_ref AS "sourceRef",
+               units_json AS "unitsJson"
+        FROM wiki_source_state
+        WHERE suite_id = 'suite-1' AND source_kind = 'kanban' AND source_ref = 'PK-001'
+      `;
+        assert.lengthOf(states, 1);
+        assert.isTrue(states[0]?.unitsJson !== null && (states[0]?.unitsJson ?? "").length > 0);
+      }),
+    );
+  },
+);
+
+it.effect("an unchanged done card is not extracted again, and a new comment re-extracts it", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* sql`UPDATE suites SET kanban_prefix = 'PK' WHERE suite_id = 'suite-1'`;
+      yield* seedKanbanCard(sql, {
+        cardKey: "PK-001",
+        seq: 1,
+        title: "Cache work",
+        description: "Parser description for the beta release.",
+        status: "done",
+        comments: [{ body: "First comment says the cache stays warm." }],
+      });
+      harness.replies.push(
+        extractReply([
+          { unit: "u1", nothingDurable: true },
+          {
+            unit: "u2",
+            claims: [
+              claim({
+                text: "First comment says the cache stays warm.",
+                quote: "First comment says the cache stays warm.",
+                newPage: newPage("kanban-fact", "Kanban fact", "entities"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [
+            {
+              op: "add_section",
+              path: "Notes",
+              text: "First comment says the cache stays warm. [^c1]",
+            },
+          ],
+        }),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const firstRun = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* wiki.applyRun(SUITE, firstRun);
+      const callsAfterFirst = harness.calls.length;
+      const secondRun = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      assert.equal(harness.calls.length, callsAfterFirst);
+      assert.equal((yield* wiki.readRun(SUITE, secondRun)).run.state, "noop");
+
+      const newBody = "Second comment says the cache stays cold now.";
+      yield* sql`
+        INSERT INTO suite_kanban_comments (
+          id, suite_id, card_id, body, author_role, author_thread_id, created_at
+        ) VALUES (
+          'comment-PK-001-new', 'suite-1', 'card-PK-001', ${newBody}, 'member', NULL,
+          ${iso(BASE_MS + 60_000)}
+        )
+      `;
+      yield* sql`
+        UPDATE suite_kanban_cards
+        SET updated_at = ${iso(BASE_MS + 60_000)}
+        WHERE suite_id = 'suite-1' AND card_key = 'PK-001'
+      `;
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Second comment says the cache stays cold now.",
+                quote: newBody,
+                target: "kanban-fact",
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [
+            {
+              op: "append_to_section",
+              path: "Notes",
+              text: "Second comment says the cache stays cold now. [^c1]",
+            },
+          ],
+        }),
+      );
+      yield* wiki.synthesize(SUITE);
+      yield* drain();
+      const reExtractPrompt = harness.calls[callsAfterFirst]?.prompt ?? "";
+      assert.include(reExtractPrompt, 'kind="kanban" ref="PK-001"');
+      assert.include(reExtractPrompt, newBody);
+    }),
+  );
+});
+
+it.effect("apply skips a page whose cited done Kanban card is no longer done", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* sql`UPDATE suites SET kanban_prefix = 'PK' WHERE suite_id = 'suite-1'`;
+      yield* seedKanbanCard(sql, {
+        cardKey: "PK-001",
+        seq: 1,
+        title: "Cache work",
+        description: "Parser description for the beta release.",
+        status: "done",
+        comments: [{ body: "First comment says the cache stays warm." }],
+      });
+      harness.replies.push(
+        extractReply([
+          { unit: "u1", nothingDurable: true },
+          {
+            unit: "u2",
+            claims: [
+              claim({
+                text: "First comment says the cache stays warm.",
+                quote: "First comment says the cache stays warm.",
+                newPage: newPage("kanban-fact", "Kanban fact", "entities"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [
+            {
+              op: "add_section",
+              path: "Notes",
+              text: "First comment says the cache stays warm. [^c1]",
+            },
+          ],
+        }),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      const runId = yield* wiki.synthesize(SUITE);
+      yield* drain();
+      yield* sql`
+        UPDATE suite_kanban_cards SET status = 'todo', updated_at = ${iso(BASE_MS + 60_000)}
+        WHERE suite_id = 'suite-1' AND card_key = 'PK-001'
+      `;
+      const detail = yield* wiki.applyRun(SUITE, runId);
+      const page = detail.pages.find((entry) => entry.slug === "kanban-fact");
+      assert.equal(page?.outcome, "skipped");
+      assert.deepEqual(page?.problems, ["A cited source changed after this plan was made."]);
     }),
   );
 });

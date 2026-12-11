@@ -1,10 +1,12 @@
 # Suite wiki
 
-The Suite wiki compiles Suite memory, Suite Artifacts, and finished member reports into linked pages. [SuiteWiki.ts](../../apps/server/src/wiki/SuiteWiki.ts) runs the job, [WikiStore.ts](../../apps/server/src/wiki/WikiStore.ts) owns the tables, [prompts.ts](../../apps/server/src/wiki/prompts.ts) holds the model-facing text, and [plan.ts](../../apps/server/src/wiki/plan.ts) verifies a plan before it can apply. The setting is per Suite and off by default.
+The Suite wiki compiles Suite memory, Suite Artifacts, done Kanban cards, and finished member reports into linked pages. [SuiteWiki.ts](../../apps/server/src/wiki/SuiteWiki.ts) runs the job, [WikiStore.ts](../../apps/server/src/wiki/WikiStore.ts) owns the tables, [prompts.ts](../../apps/server/src/wiki/prompts.ts) holds the model-facing text, and [plan.ts](../../apps/server/src/wiki/plan.ts) verifies a plan before it can apply. The setting is per Suite and off by default.
 
 ## Sources are read-only
 
-The wiki reads three source kinds: Suite memory, Suite Artifacts (except the archive and conflict copies), and reports from the Suite's coordinator chat that end in `finished.` It never writes a source.
+The wiki reads four source kinds: Suite memory, Suite Artifacts (except the archive and conflict copies), reports from the Suite's coordinator chat that end in `finished.`, and done Kanban cards. It never writes a source.
+
+Only done, non-archived Kanban cards are sources. The card, with its description, linked Artifact names, and comments, is rendered to one document and split and change-tracked like an Artifact. A reopened or archived card stops being a source. A Kanban card is never an owner source.
 
 Some sources look useful and are not:
 
@@ -31,7 +33,7 @@ Every stored quote is checked against the exact unit text: whitespace-normalized
 
 ## Owner claims cannot be removed by a non-owner
 
-When an edit removes an applied citation, [contradictions.ts](../../apps/server/src/wiki/contradictions.ts) classifies the replacement. Owner status comes only from `suite_memories.origin`. Artifacts and reports are never owner sources.
+When an edit removes an applied citation, [contradictions.ts](../../apps/server/src/wiki/contradictions.ts) classifies the replacement. Owner status comes only from `suite_memories.origin`. Artifacts, reports, and Kanban cards are never owner sources.
 
 A non-owner claim can never remove an owner claim, including when it rewrites the same memory key. A removal with no replacement is refused. Refused removals and unresolved conflicts become a visible conflict block or a finding, so a contradiction is not a silent deletion.
 

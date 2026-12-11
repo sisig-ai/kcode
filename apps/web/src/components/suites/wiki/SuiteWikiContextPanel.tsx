@@ -1,4 +1,11 @@
-import type { WikiCitation, WikiPage, WikiPageSummary } from "@kcode/contracts";
+import type {
+  EnvironmentId,
+  SuiteId,
+  WikiCitation,
+  WikiPage,
+  WikiPageSummary,
+} from "@kcode/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -19,10 +26,14 @@ export function SuiteWikiContextPanel({
   page,
   pages,
   onOpenSlug,
+  environmentId,
+  suiteId,
 }: {
   readonly page: WikiPage;
   readonly pages: ReadonlyArray<WikiPageSummary>;
   readonly onOpenSlug: (slug: string) => void;
+  readonly environmentId: EnvironmentId;
+  readonly suiteId: SuiteId;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(true);
@@ -64,6 +75,8 @@ export function SuiteWikiContextPanel({
                     key={citation.claimId}
                     citation={citation}
                     number={numbers.get(citation.marker) ?? 1}
+                    environmentId={environmentId}
+                    suiteId={suiteId}
                   />
                 ))}
               </ol>
@@ -91,11 +104,16 @@ export function SuiteWikiContextPanel({
 function WikiCitationRow({
   citation,
   number,
+  environmentId,
+  suiteId,
 }: {
   readonly citation: WikiCitation;
   readonly number: number;
+  readonly environmentId: EnvironmentId;
+  readonly suiteId: SuiteId;
 }) {
   const m = useMessages();
+  const navigate = useNavigate();
   const quoteState = WIKI_QUOTE_STATE_LABELS[citation.quoteState];
   const ref =
     citation.sourceKind === "report"
@@ -132,7 +150,23 @@ function WikiCitationRow({
       <blockquote className="border-s-2 border-border/70 ps-2 text-foreground text-xs italic">
         {citation.quote}
       </blockquote>
-      <p className="break-words text-muted-foreground text-xs">{ref}</p>
+      {citation.sourceKind === "kanban" ? (
+        <button
+          type="button"
+          className="w-fit cursor-pointer break-words rounded-md px-1 py-0.5 text-left text-muted-foreground text-xs hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={() =>
+            void navigate({
+              to: "/suites/$environmentId/$suiteId/kanban",
+              params: { environmentId, suiteId },
+              search: { card: citation.sourceRef },
+            })
+          }
+        >
+          {ref}
+        </button>
+      ) : (
+        <p className="break-words text-muted-foreground text-xs">{ref}</p>
+      )}
       <p className="text-muted-foreground text-xs opacity-70">
         {formatRelativeTimeLabel(citation.sourceAt, undefined, m)}
       </p>

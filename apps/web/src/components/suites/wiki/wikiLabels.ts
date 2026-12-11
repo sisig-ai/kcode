@@ -18,6 +18,7 @@ export const WIKI_SOURCE_KIND_LABELS: Record<WikiSourceKind, Label> = {
   memory: msg("Memory"),
   artifact: msg("Artifact"),
   report: msg("Report"),
+  kanban: msg("Kanban card"),
 };
 
 export const WIKI_SOURCE_ORIGIN_LABELS: Record<WikiSourceOrigin, Label> = {

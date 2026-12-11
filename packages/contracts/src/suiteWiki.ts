@@ -3,8 +3,8 @@ import * as Schema from "effect/Schema";
 
 import { SuiteId, TrimmedString } from "./baseSchemas.ts";
 
-/** Where a claim came from: a Suite memory, a Suite artifact, or a finished member report. */
-export const WikiSourceKind = Schema.Literals(["memory", "artifact", "report"]);
+/** Where a claim came from: a Suite memory, a Suite artifact, a finished member report, or a done Kanban card. */
+export const WikiSourceKind = Schema.Literals(["memory", "artifact", "report", "kanban"]);
 export type WikiSourceKind = typeof WikiSourceKind.Type;
 
 /** Who stands behind the source: the user, the Suite agent, a member, or something outside. */

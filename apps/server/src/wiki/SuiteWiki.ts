@@ -1,6 +1,6 @@
 // @effect-diagnostics globalDate:off -- run timestamps are caller-supplied ISO strings; the lint compares them as dates.
 /**
- * The Suite wiki: extracts claims from a Suite's memory, artifacts and finished reports, weaves
+ * The Suite wiki: extracts claims from a Suite's memory, artifacts, done Kanban cards and finished reports, weaves
  * them into reviewable page plans, and keeps every write behind the Suite's lease.
  */
 import {
@@ -46,6 +46,7 @@ import { newestRunOf } from "../rollover/DailyRollover.ts";
 import { MODEL_UNSUITABLE_DRIVERS } from "../rollover/modelSelection.ts";
 import { localDateOf } from "../rollover/rolloverDay.ts";
 import { categoryCounts, type AgentWikiSnapshot } from "./agentView.ts";
+import { renderKanbanCardSource } from "./kanbanSource.ts";
 import { lintWiki, type CurrentSource, type LintAppliedClaim } from "./lint.ts";
 import { markersIn, wikilinksIn } from "./markdown.ts";
 import { parsePagePlan, verifyPagePlan, type AppliedClaim, type PendingClaim } from "./plan.ts";
@@ -986,6 +987,11 @@ const make = Effect.gen(function* () {
         () => new SuiteWikiError({ reason: "Could not read the Suite's artifacts." }),
       ),
     )).filter((artifact) => !isSkippedArtifact(artifact.name, []));
+    const kanbanCards = yield* WikiStore.listDoneKanbanCards(suiteId).pipe(
+      Effect.mapError(
+        () => new SuiteWikiError({ reason: "Could not read the Suite's Kanban cards." }),
+      ),
+    );
     const reportRows = (yield* WikiStore.listReportRows(input.coordinatorThreadId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the Suite's reports." })),
     )).filter(
@@ -1032,6 +1038,27 @@ const make = Effect.gen(function* () {
       }
     }
 
+    const kanbanUnits: Array<{ unit: Unit; changed: boolean }> = [];
+    for (const card of kanbanCards) {
+      const meta = {
+        sourceKind: "kanban" as const,
+        sourceRef: card.cardKey,
+        sourceVersion: card.updatedAt,
+        sourceOrigin: (card.createdByThreadId === input.coordinatorThreadId
+          ? "coordinator"
+          : "member") as SourceOrigin,
+        sourceAt: card.updatedAt,
+      };
+      const state = stateByKey.get(`kanban:${card.cardKey}`);
+      const extracted = new Set(
+        parseUnitsJson(state?.unitsJson ?? null).map((entry) => entry.hash),
+      );
+      const rendered = renderKanbanCardSource(card, card.artifactNames, card.comments);
+      for (const unit of splitArtifactUnits(meta, rendered)) {
+        kanbanUnits.push({ unit, changed: state === undefined || !extracted.has(unit.hash) });
+      }
+    }
+
     const reportUnits: Array<{ unit: Unit; changed: boolean }> = reportRows.map((report) => {
       const meta = {
         sourceKind: "report" as const,
@@ -1046,8 +1073,8 @@ const make = Effect.gen(function* () {
       };
     });
 
-    const allUnitEntries = [...memoryUnits, ...artifactUnits, ...reportUnits];
-    const sourcesRead = memories.length + artifacts.length + reportRows.length;
+    const allUnitEntries = [...memoryUnits, ...artifactUnits, ...kanbanUnits, ...reportUnits];
+    const sourcesRead = memories.length + artifacts.length + kanbanCards.length + reportRows.length;
     let capped = false;
     const result = emptyResult();
     result.sourcesRead = sourcesRead;
@@ -1210,7 +1237,7 @@ const make = Effect.gen(function* () {
             yield* WikiStore.insertClaim(claim);
           }
           for (const state of batchStates.values()) {
-            if (state.sourceKind !== "artifact") continue;
+            if (state.sourceKind !== "artifact" && state.sourceKind !== "kanban") continue;
             const previous = stateByKey.get(`${state.sourceKind}:${state.sourceRef}`);
             const union = parseUnitsJson(previous?.unitsJson ?? null);
             const seen = new Set(union.map((entry) => entry.hash));
@@ -1227,7 +1254,10 @@ const make = Effect.gen(function* () {
               sourceKind: state.sourceKind,
               sourceRef: state.sourceRef,
               version: state.version,
-              unitsJson: state.sourceKind === "artifact" ? encodeJson(state.units) : null,
+              unitsJson:
+                state.sourceKind === "artifact" || state.sourceKind === "kanban"
+                  ? encodeJson(state.units)
+                  : null,
               runId: input.runId,
               now: createdAt,
             });
@@ -1247,7 +1277,10 @@ const make = Effect.gen(function* () {
           sourceKind: state.sourceKind,
           sourceRef: state.sourceRef,
           version: state.version,
-          unitsJson: state.sourceKind === "artifact" ? encodeJson(state.units) : null,
+          unitsJson:
+            state.sourceKind === "artifact" || state.sourceKind === "kanban"
+              ? encodeJson(state.units)
+              : null,
         });
       }
       claimsExtracted += claimsToInsert.length;
@@ -1441,7 +1474,13 @@ const make = Effect.gen(function* () {
 
     findings.push(...plans.flatMap((plan) => plan.findings));
     const pendingPlans = plans.filter((plan) => plan.outcome === "pending");
-    const pendingUnits = countChangedUnits(memoryUnits, artifactUnits, reportUnits, stateByKey);
+    const pendingUnits = countChangedUnits(
+      memoryUnits,
+      artifactUnits,
+      kanbanUnits,
+      reportUnits,
+      stateByKey,
+    );
     const pendingAfter = yield* WikiStore.countPendingClaims(suiteId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
@@ -1905,6 +1944,20 @@ const make = Effect.gen(function* () {
         ),
       )).map((row) => [row.name, row]),
     );
+    const kanbanTexts = new Map(
+      (yield* WikiStore.listDoneKanbanCards(suiteId).pipe(
+        Effect.mapError(
+          () => new SuiteWikiError({ reason: "Could not read the Suite's Kanban cards." }),
+        ),
+      )).map((row) => [
+        row.cardKey,
+        {
+          exists: true,
+          version: row.updatedAt,
+          text: renderKanbanCardSource(row, row.artifactNames, row.comments),
+        },
+      ]),
+    );
     const reportRefs = [
       ...new Set(
         applied.filter((claim) => claim.sourceKind === "report").map((claim) => claim.sourceRef),
@@ -1940,6 +1993,9 @@ const make = Effect.gen(function* () {
         return row === undefined
           ? { exists: false, version: "", text: "" }
           : { exists: true, version: String(row.revision), text: row.content };
+      }
+      if (kind === "kanban") {
+        return kanbanTexts.get(ref) ?? { exists: false, version: "", text: "" };
       }
       return reportTexts.get(ref) ?? { exists: false, version: "", text: "" };
     };
@@ -1997,6 +2053,12 @@ const make = Effect.gen(function* () {
     if (kind === "report") {
       const row = yield* WikiStore.readReportText(ref);
       return row === null || row.text === null ? null : { text: reportBody(row.text) };
+    }
+    if (kind === "kanban") {
+      const row = yield* WikiStore.readDoneKanbanCard(suiteId, ref);
+      return row === null
+        ? null
+        : { text: renderKanbanCardSource(row, row.artifactNames, row.comments) };
     }
     return null;
   });
@@ -2077,6 +2139,7 @@ const parseUnitsJson = (json: string | null): ExtractedUnitHash[] => {
 const countChangedUnits = (
   memories: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
   artifacts: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
+  kanbanCards: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
   reports: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
   stateByKey: ReadonlyMap<
     string,
@@ -2093,6 +2156,7 @@ const countChangedUnits = (
     if (unit.sourceKind === "report") return state === undefined;
     if (unit.sourceKind === "memory")
       return state === undefined || state.version !== unit.sourceVersion;
+    if (unit.sourceKind !== "artifact" && unit.sourceKind !== "kanban") return true;
     if (state === undefined || state.unitsJson === null) return true;
     try {
       const value: unknown = JSON.parse(state.unitsJson);
@@ -2107,7 +2171,9 @@ const countChangedUnits = (
       return true;
     }
   };
-  return [...memories, ...artifacts, ...reports].filter((entry) => isChanged(entry.unit)).length;
+  return [...memories, ...artifacts, ...kanbanCards, ...reports].filter((entry) =>
+    isChanged(entry.unit),
+  ).length;
 };
 
 export const layer = Layer.effect(SuiteWiki, make);
