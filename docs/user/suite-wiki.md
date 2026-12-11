@@ -24,7 +24,7 @@ Decisions you record in Suite memory are protected. A member report or an Artifa
 
 ## How agents use the wiki
 
-The Suite agent and its threads search the wiki first and treat its pages as the record, below decisions you recorded. Agents search memory and Artifacts too, one store at a time or all at once, instead of reading through lists. A thread on a linked machine reads a copy of the wiki that arrives shortly after it connects. When the wiki is off, agents search memory and Artifacts instead.
+The Suite agent and its threads search the wiki first and treat its pages as the record, below decisions you recorded. Maestro can search and read the wikis of all your Suites. Agents search memory and Artifacts too, one store at a time or all at once, instead of reading through lists. A thread on a linked machine reads a copy of the wiki that arrives shortly after it connects. When the wiki is off, agents search memory and Artifacts instead.
 
 ## What it reads
 

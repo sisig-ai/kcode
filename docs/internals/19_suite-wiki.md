@@ -69,7 +69,7 @@ The index and log views are rendered from the page and run tables on read. A pag
 
 ## Agent access
 
-Agents read approved pages through the wiki tools in [tools.ts](../../apps/server/src/mcp/toolkits/suiteWiki/tools.ts). The tools are read-only and resolve the caller's Suite through the same store selection as memory and Artifacts in [store.ts](../../apps/server/src/mcp/toolkits/suiteWiki/store.ts), so a thread only reads its own Suite; an outside client names its Suite with `suite`.
+Agents read approved pages through the wiki tools in [tools.ts](../../apps/server/src/mcp/toolkits/suiteWiki/tools.ts). The tools are read-only and resolve the caller's Suite through the same store selection as memory and Artifacts in [store.ts](../../apps/server/src/mcp/toolkits/suiteWiki/store.ts), so a thread only reads its own Suite; an outside client names its Suite with `suite`. Maestro reads every local Suite's wiki: `suite` picks one Suite, and omitting it covers all of them in `suite_wiki_search`, `suite_wiki_index` and `maestro_recall`. No other private store of a Suite is opened to Maestro by this, and Suite threads stay limited to their own Suite. Suites homed on another machine are not covered, because only Suites stored on this machine are read.
 
 Retrieval order, in the prompt guidance and enforced by `suite_recall` in [recall.ts](../../apps/server/src/suite/recall.ts): what the user says now, the user's decisions in memory (`origin: owner`), compiled wiki pages, then other memory, commitments and Artifacts, then archived entries and checkpoints. Inside a page, a claim's cited quote outranks the sentence it supports.
 
