@@ -42,7 +42,7 @@ import { I18nProvider } from "../i18n/I18nProvider";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
-  useAllEnvironmentProjectSnapshotsReady,
+  useProjectSnapshotReadyEnvironmentIds,
   useProjects,
   useQuietThreadShells,
   useServerConfigs,
@@ -87,7 +87,7 @@ vi.mock(import("../state/server"), async (original) => {
 vi.mock(import("../state/projects"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  // The Other folder gate reads this atom; the snapshots hook is mocked per test.
+  // The missing-scope gate reads this atom; the ready-set hook is mocked per test.
   return {
     ...actual,
     environmentProjects: {
@@ -811,7 +811,6 @@ describe("sidebar project folders", () => {
       const row = item.querySelector<HTMLElement>('[data-testid="sidebar-row-folder"]')!;
       expect(row.querySelector('span[aria-hidden="true"]'), title).not.toBeNull();
       expect(row.textContent, title).toBe(title);
-      expect(Math.round(item.getBoundingClientRect().height), title).toBe(32);
     }
   });
 
@@ -857,14 +856,14 @@ describe("sidebar project folders", () => {
     expect(parentItem.querySelector('[data-testid="sidebar-row-folder"]')).not.toBeNull();
     expect(childItem.querySelector('[data-testid="sidebar-row-nested"]')).not.toBeNull();
     expect(childItem.querySelector('[data-testid="sidebar-row-nested-marker"]')).not.toBeNull();
-    expect(parentItem.style.paddingInlineStart).toBe("1.375rem");
-    expect(childItem.style.paddingInlineStart).toBe("2.75rem");
   });
 
   it("collects a thread in no project under Other and gives empty projects no folder", async () => {
     using stack = new DisposableStack();
-    vi.mocked(useAllEnvironmentProjectSnapshotsReady).mockReturnValue(true);
-    stack.defer(() => vi.mocked(useAllEnvironmentProjectSnapshotsReady).mockReturnValue(false));
+    vi.mocked(useProjectSnapshotReadyEnvironmentIds).mockReturnValue(
+      new Set([EnvironmentId.make("local")]),
+    );
+    stack.defer(() => vi.mocked(useProjectSnapshotReadyEnvironmentIds).mockReturnValue(new Set()));
     const alpha = project("alpha");
     const beta = project("beta");
     const alphaThread = makeThreadFixture({

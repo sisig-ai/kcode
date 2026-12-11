@@ -117,12 +117,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               className="size-3.5 shrink-0"
             />
           ) : (
-            <FolderIcon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
+            <FolderIcon aria-hidden className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
           )}
           <span className="min-w-0 truncate">{displayName}</span>
         </button>
         {dot || hasCount ? (
-          <span className="inline-flex shrink-0 items-center gap-1 pe-1 group-hover/project-folder:invisible group-focus-within/project-folder:invisible pointer-coarse:invisible">
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 pe-1",
+              group !== null &&
+                "group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:me-6",
+            )}
+          >
             {dot ? (
               <span
                 className={cn("size-1.5 shrink-0 rounded-full", SIDEBAR_FOLDER_DOT_CLASS_NAME[dot])}

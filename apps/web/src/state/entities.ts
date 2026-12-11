@@ -33,12 +33,16 @@ import type {
 import type { ThreadCheckpointSummary } from "@kcode/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentCatalog } from "../connection/catalog";
+import { enabledEnvironmentIds } from "@kcode/client-runtime/state/connections";
+import * as Option from "effect/Option";
 import { environmentProjects } from "./projects";
 import { environmentPresentations } from "./presentation";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
+  environmentShell,
 } from "./shell";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -142,6 +146,36 @@ export function useAllEnvironmentShellsBootstrapped(): boolean {
 
 export function useAllEnvironmentProjectSnapshotsReady(): boolean {
   return useAtomValue(allEnvironmentProjectSnapshotsReadyAtom);
+}
+
+let previousReadyProjectEnvironmentIds: ReadonlySet<EnvironmentId> = new Set();
+/**
+ * Environments whose project snapshot and config have loaded, one by one.
+ * An offline environment blocks only its own threads, never the others.
+ */
+const readyProjectEnvironmentIdsAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  const next = new Set<EnvironmentId>();
+  if (catalog.isReady) {
+    for (const environmentId of enabledEnvironmentIds(catalog)) {
+      const shell = get(environmentShell.stateValueAtom(environmentId));
+      if (shell.status !== "live" || Option.isNone(shell.snapshot)) continue;
+      if (get(serverEnvironment.configValueAtom(environmentId)) === null) continue;
+      next.add(environmentId);
+    }
+  }
+  if (
+    next.size === previousReadyProjectEnvironmentIds.size &&
+    [...next].every((environmentId) => previousReadyProjectEnvironmentIds.has(environmentId))
+  ) {
+    return previousReadyProjectEnvironmentIds;
+  }
+  previousReadyProjectEnvironmentIds = next;
+  return next;
+}).pipe(Atom.withLabel("web-ready-project-environment-ids"));
+
+export function useProjectSnapshotReadyEnvironmentIds(): ReadonlySet<EnvironmentId> {
+  return useAtomValue(readyProjectEnvironmentIdsAtom);
 }
 
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */

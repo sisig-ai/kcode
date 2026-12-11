@@ -12,22 +12,13 @@ import {
 } from "@kcode/client-runtime/state/thread-status";
 import {
   shouldCreateNewThreadInCurrentProject,
-  resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
-  sortInboxThreadsByReturn,
-  resolveSidebarDropTarget,
-  planSidebarThreadDrop,
-  resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   shouldNavigateAfterThreadPark,
-  type SidebarListItem,
-  type SidebarListMarker,
-  type SidebarSection,
-  resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   sidebarThreadsOutsideProjectGroups,
   excludeSuiteMemberThreads,
@@ -39,11 +30,6 @@ import {
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@kcode/client-runtime/environment";
-import {
-  activeThreadSortKey,
-  sortActiveThreadsByOrderKey,
-  sortPinnedThreadsByOrderKey,
-} from "@kcode/client-runtime/state/thread-sort";
 import {
   DEFAULT_SUITE_ATTENTION,
   DEFAULT_SUITE_AUTONOMY,
@@ -548,208 +534,6 @@ describe("Working shelf (beta)", () => {
       }),
     ).toBe(false);
   });
-
-  describe("sortInboxThreadsByReturn", () => {
-    const thread = (
-      id: string,
-      input: { createdAt: string; completedAt?: string | null; unsettledAt?: string },
-    ) => ({
-      id: ThreadId.make(id),
-      environmentId: localEnvironmentId,
-      createdAt: input.createdAt,
-      unsettledAt: input.unsettledAt ?? null,
-      latestRun:
-        input.completedAt === undefined
-          ? null
-          : { ...makeLatestRun({ completedAt: input.completedAt }), requestedAt: input.createdAt },
-    });
-
-    it("puts the thread that finished last on top, whatever its age", () => {
-      const sorted = sortInboxThreadsByReturn([
-        thread("new", { createdAt: "2026-03-09T11:00:00.000Z" }),
-        thread("old-finished-now", {
-          createdAt: "2026-03-01T09:00:00.000Z",
-          completedAt: "2026-03-09T12:00:00.000Z",
-        }),
-        thread("reopened", {
-          createdAt: "2026-03-02T09:00:00.000Z",
-          unsettledAt: "2026-03-09T11:30:00.000Z",
-        }),
-      ]);
-      expect(sorted.map((entry) => entry.id)).toEqual(["old-finished-now", "reopened", "new"]);
-    });
-  });
-
-  describe("dragging", () => {
-    const marker = (name: SidebarListMarker): SidebarListItem => ({ kind: "marker", marker: name });
-    const row = (key: string, section: SidebarSection): SidebarListItem => ({
-      kind: "thread",
-      key,
-      section,
-    });
-    const items: readonly SidebarListItem[] = [
-      marker("pinned-header"),
-      row("p1", "pinned"),
-      marker("pinned-divider"),
-      row("a1", "active"),
-      row("a2", "active"),
-      marker("working-header"),
-      row("w1", "working"),
-      marker("settled-header"),
-      row("s1", "settled"),
-    ];
-
-    it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
-      expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();
-      expect(resolveSidebarDropTarget(items, "p1", "a2")).toEqual({
-        section: "active",
-        pinnedOrder: [],
-        activeOrder: ["a1", "a2", "p1"],
-      });
-      expect(resolveSidebarDropVerb("active", "working")).toBeNull();
-    });
-
-    describe("reordering with cached offline configuration", () => {
-      const onlineEnvironmentId = EnvironmentId.make("online");
-      const offlineEnvironmentId = EnvironmentId.make("offline");
-      const capabilities = {
-        repositoryIdentity: true,
-        threadPinning: true,
-        threadPinReorder: true,
-        threadActiveReorder: true,
-      };
-      const config = (environmentId: EnvironmentId) => ({
-        environment: {
-          environmentId,
-          label: environmentId,
-          platform: { os: "linux" as const, arch: "x64" as const },
-          serverVersion: "0.1.1",
-          capabilities,
-        },
-      });
-      const serverConfigs = new Map([
-        [onlineEnvironmentId, config(onlineEnvironmentId)],
-        [offlineEnvironmentId, config(offlineEnvironmentId)],
-      ]);
-      const thread = (
-        id: string,
-        environmentId = onlineEnvironmentId,
-        key: string | null = null,
-      ) => ({
-        id: ThreadId.make(id),
-        environmentId,
-        createdAt: `2026-03-09T${id === "offline" ? "12" : id === "online" ? "11" : "10"}:00:00.000Z`,
-        activeOrderKey: key,
-        pinOrderKey: key,
-      });
-      const keyOf = (entry: ReturnType<typeof thread>) =>
-        scopedThreadKey(scopeThreadRef(entry.environmentId, entry.id));
-      const planDrop = (input: {
-        section: "active" | "pinned";
-        rows: ReturnType<typeof thread>[];
-        moved: ReturnType<typeof thread>;
-        order: ReturnType<typeof thread>[];
-        from?: "active" | "pinned";
-        connectedEnvironmentIds?: EnvironmentId[];
-      }) => {
-        const writable = resolveSidebarReorderableThreadKeys({
-          threads: input.rows,
-          serverConfigs,
-          connectedEnvironmentIds: input.connectedEnvironmentIds ?? [onlineEnvironmentId],
-        });
-        const sort = (rows: typeof input.rows) =>
-          input.section === "active"
-            ? sortActiveThreadsByOrderKey(rows)
-            : sortPinnedThreadsByOrderKey(rows);
-        const originalOrder = sort(input.rows).map(keyOf);
-        const targetOrder = input.order.map(keyOf);
-        const keysById = new Map(
-          input.rows.map((entry) => [
-            keyOf(entry),
-            input.section === "active" ? activeThreadSortKey(entry) : entry.pinOrderKey,
-          ]),
-        );
-        const plan = planSidebarThreadDrop({
-          activeKey: keyOf(input.moved),
-          activeSection: input.from ?? input.section,
-          target: { section: input.section, pinnedOrder: targetOrder, activeOrder: targetOrder },
-          pinnedOrder: originalOrder,
-          activeOrder: originalOrder,
-          pinnedKeysById: keysById,
-          activeKeysById: keysById,
-          reorderableKeys: writable.draggableThreadKeys,
-          activeReorderableKeys: writable.activeReorderableThreadKeys,
-        });
-        const assignments =
-          plan.kind === "move-active" || plan.kind === "reorder-pinned"
-            ? plan.assignments
-            : plan.kind === "pin"
-              ? [
-                  ...plan.extraAssignments,
-                  ...(plan.orderKey === undefined
-                    ? []
-                    : [{ id: keyOf(input.moved), orderKey: plan.orderKey }]),
-                ]
-              : [];
-        const assignedKeys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
-        const actualOrder = sort(
-          input.rows.map((entry) => ({
-            ...entry,
-            activeOrderKey: assignedKeys.get(keyOf(entry)) ?? entry.activeOrderKey,
-            pinOrderKey: assignedKeys.get(keyOf(entry)) ?? entry.pinOrderKey,
-          })),
-        ).map(keyOf);
-
-        return { plan, assignments, actualOrder, targetOrder };
-      };
-
-      it.each(["active", "pinned"] as const)("preserves a keyed offline bound in %s", (section) => {
-        const bound = thread("offline", offlineEnvironmentId, "m");
-        const moved = thread("online", onlineEnvironmentId, "t");
-        const result = planDrop({ section, rows: [bound, moved], moved, order: [moved, bound] });
-
-        expect(result.plan.kind).toBe(section === "active" ? "move-active" : "reorder-pinned");
-        expect(result.assignments.map(({ id }) => id)).toEqual([keyOf(moved)]);
-        expect(result.actualOrder).toEqual(result.targetOrder);
-      });
-    });
-
-    it("only changes lifecycle when the inbox is time-ordered", () => {
-      const base = {
-        pinnedOrder: ["p1"],
-        pinnedKeysById: new Map([["p1", "m"]]),
-        activeOrder: ["a1", "a2"],
-        activeKeysById: new Map([
-          ["a1", "f"],
-          ["a2", "t"],
-        ]),
-        activeTimeOrdered: true,
-      };
-      expect(
-        planSidebarThreadDrop({
-          ...base,
-          activeKey: "a1",
-          activeSection: "active",
-          target: { section: "active", pinnedOrder: ["p1"], activeOrder: ["a2", "a1"] },
-        }),
-      ).toEqual({ kind: "none" });
-      expect(
-        planSidebarThreadDrop({
-          ...base,
-          activeKey: "p1",
-          activeSection: "pinned",
-          target: { section: "active", pinnedOrder: [], activeOrder: ["a1", "p1", "a2"] },
-        }),
-      ).toEqual({
-        kind: "move-active",
-        order: null,
-        assignments: [],
-        unpin: true,
-        unsettle: false,
-        unsnooze: false,
-      });
-    });
-  });
 });
 
 describe("resolveSidebarRouteReveal", () => {
@@ -867,40 +651,6 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
     expect(shouldCreateNewThreadInCurrentProject(false, 1, 3)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(false, 0, 0)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(true, 2, 2)).toBe(true);
-  });
-});
-
-describe("resolveScopedNewThreadProjectRef", () => {
-  const local = { environmentId: "env-local", projectId: "api" };
-  const remote = { environmentId: "env-remote", projectId: "api-remote" };
-  const api = { environmentId: "env-local", id: "api", memberProjectRefs: [local, remote] };
-  const viewedWeb = { environmentId: "env-local", projectId: "web" };
-
-  it("starts in the one scoped project even while another project's thread is open", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: viewedWeb,
-      }),
-    ).toBe(local);
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: null,
-      }),
-    ).toBe(local);
-  });
-
-  it("keeps the viewed thread's environment when that thread is in the scoped project", () => {
-    expect(
-      resolveScopedNewThreadProjectRef({
-        shiftKey: false,
-        scopedProjectGroups: [api],
-        viewed: { environmentId: "env-remote", projectId: "api-remote" },
-      }),
-    ).toBe(remote);
   });
 });
 
