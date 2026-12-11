@@ -144,6 +144,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Repo & package scripts                       | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
 | Daily rollover (coordinator day checkpoints) | [18_daily-rollover.md](docs/internals/18_daily-rollover.md)                                                                                                                                       |
 | Suite wiki (LLM Wiki)                        | [19_suite-wiki.md](docs/internals/19_suite-wiki.md)                                                                                                                                               |
+| Suite Kanban                                 | [20_suite-kanban.md](docs/internals/20_suite-kanban.md)                                                                                                                                           |
 
 ## Taste
 
