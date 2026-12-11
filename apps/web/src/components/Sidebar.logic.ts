@@ -903,8 +903,15 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
+export const SIDEBAR_FOLDER_DOT_CLASS_NAME = {
+  attention: "bg-warning",
+  failed: "bg-error",
+  unread: "bg-success",
+  working: "bg-info",
+} as const;
+
 /**
- * The dot on a closed boring-sidebar folder: the most urgent state among its
+ * The dot on a closed project folder: the most urgent state among its
  * hidden threads. Waiting threads stay quiet, like their rows.
  */
 export function resolveSidebarFolderDot(
@@ -949,7 +956,7 @@ export function sidebarFolderExpansionKeys(group: {
 }
 
 /**
- * Boring sidebar folders. Folders follow `groups` order and threads keep their
+ * Project folders. Folders follow `groups` order and threads keep their
  * input order. A project with no threads gets a folder only when `keepEmpty` says so.
  * A thread whose project is in no group has no folder and is left out.
  */
@@ -977,6 +984,27 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+/** Threads in no project folder, in input order. They collect in the trailing folder. */
+export function sidebarThreadsOutsideProjectGroups<
+  TGroup extends {
+    readonly memberProjectRefs: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly projectId: string;
+    }>;
+  },
+  TThread extends Pick<SidebarThreadSummary, "environmentId" | "projectId">,
+>(groups: readonly TGroup[], threads: readonly TThread[]): TThread[] {
+  const groupedProjects = new Set<string>();
+  for (const group of groups) {
+    for (const ref of group.memberProjectRefs) {
+      groupedProjects.add(`${ref.environmentId}:${ref.projectId}`);
+    }
+  }
+  return threads.filter(
+    (thread) => !groupedProjects.has(`${thread.environmentId}:${thread.projectId}`),
+  );
 }
 
 export type SidebarV2TopStatusKind =

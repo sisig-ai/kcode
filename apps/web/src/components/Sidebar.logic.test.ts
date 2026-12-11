@@ -29,6 +29,7 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  sidebarThreadsOutsideProjectGroups,
   excludeSuiteMemberThreads,
   formatRunningDurationLabel,
   resolveAdjacentVisibleRow,
@@ -825,6 +826,37 @@ describe("groupSidebarThreadsByProject", () => {
       { projectKey: "kcode", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
     ]);
+  });
+
+  it("returns threads in no group in input order, and none when every thread is grouped", () => {
+    const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+    const kcode = ProjectId.make("kcode");
+    const kcodeRemote = ProjectId.make("kcode-remote");
+    const thread = (id: string, environmentId: EnvironmentId, projectId: ProjectId) => ({
+      id,
+      environmentId,
+      projectId,
+    });
+    const groups = [
+      {
+        memberProjectRefs: [
+          { environmentId: localEnvironmentId, projectId: kcode },
+          { environmentId: remoteEnvironmentId, projectId: kcodeRemote },
+        ],
+      },
+    ];
+    const threads = [
+      thread("b", remoteEnvironmentId, kcodeRemote),
+      thread("orphan-1", localEnvironmentId, ProjectId.make("deleted")),
+      thread("a", localEnvironmentId, kcode),
+      thread("orphan-2", remoteEnvironmentId, ProjectId.make("deleted-remote")),
+    ];
+
+    expect(sidebarThreadsOutsideProjectGroups(groups, threads).map((entry) => entry.id)).toEqual([
+      "orphan-1",
+      "orphan-2",
+    ]);
+    expect(sidebarThreadsOutsideProjectGroups(groups, [threads[0]!, threads[2]!])).toEqual([]);
   });
 });
 

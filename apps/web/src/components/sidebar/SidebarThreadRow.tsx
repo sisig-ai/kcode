@@ -108,8 +108,10 @@ import {
   formatRunningDurationLabel,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
+  resolveSidebarFolderDot,
   resolveThreadLastVisitedAt,
   resolveWorkingStartedAt,
+  SIDEBAR_FOLDER_DOT_CLASS_NAME,
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
@@ -690,13 +692,15 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
 
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
-  // "folder" is a one-line row inside a boring sidebar project folder;
+  // "folder" is a one-line row inside a project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** How many threads up the list's own row is, for a thread listed under the one that started it. */
   nestedDepth?: number | undefined;
+  /** Folder rows only: position in the nesting, in nested-row indents, from the list edge. */
+  indentDepth?: number | undefined;
   /** Live children listed under this row; zero when it has none. */
   nestedChildCount?: number | undefined;
   nestedCollapsed?: boolean | undefined;
@@ -1251,6 +1255,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-testid="sidebar-suite-member-working-dot"
         data-color={suiteColor}
         className={cn("size-1.5 shrink-0 rounded-full", suiteSwatchClassName(suiteColor))}
+      />
+    ) : null;
+  const folderStatus =
+    variant === "folder" ? resolveSidebarFolderDot([{ ...thread, lastVisitedAt }]) : null;
+  const folderStatusDot =
+    folderStatus !== null ? (
+      <span
+        aria-hidden
+        data-testid="sidebar-row-status-dot"
+        data-status={folderStatus}
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          SIDEBAR_FOLDER_DOT_CLASS_NAME[folderStatus],
+        )}
       />
     ) : null;
   const destinationVerb = sortable?.isDragging
@@ -1902,18 +1920,107 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    const folderTrailing =
+      variant !== "folder" ? null : sortable?.isDragging || props.sweepAction !== null ? (
+        dragDestination
+      ) : (
+        <span
+          className={cn(
+            "relative ml-auto flex h-6 shrink-0 items-center justify-end",
+            jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+          )}
+        >
+          {pendingSync ? (
+            <span className="text-xs">
+              <PendingSyncLabel />
+            </span>
+          ) : isWokeStatus ? (
+            <SharedTooltipTrigger
+              holdPositionOnExit
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Dismiss Woke notification`}
+                  onClick={handleAcknowledgeWokeClick}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <AlarmClockIcon aria-hidden className="size-3" />
+                  <span role="status">
+                    <T context="thread status: woke from snooze">Woke</T>
+                  </span>
+                </button>
+              }
+              label={
+                <>
+                  <T>Dismiss Woke notification</T>
+                </>
+              }
+            />
+          ) : null}
+          {variantAction === "settle" && (showSnoozeButton || props.settlementSupported) ? (
+            <span
+              className={cn(
+                "pointer-events-none absolute inset-y-0 right-0 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-focus-within/sidebar-row:pointer-events-auto group-focus-within/sidebar-row:static group-focus-within/sidebar-row:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
+                snoozeMenuOpen && "pointer-events-auto static opacity-100",
+              )}
+            >
+              {showSnoozeButton ? (
+                <SnoozeMenuButton
+                  open={snoozeMenuOpen}
+                  onOpenChange={setSnoozeMenuOpen}
+                  onSnooze={handleSnoozePreset}
+                  timestampFormat={props.timestampFormat}
+                  environmentId={thread.environmentId}
+                />
+              ) : null}
+              {props.settlementSupported ? (
+                <SharedTooltipTrigger
+                  side="right"
+                  render={
+                    <button
+                      type="button"
+                      aria-label={gt`Settle thread`}
+                      onClick={handleSettleClick}
+                      onPointerDown={handleActionPointerDown}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
+                    />
+                  }
+                  label={
+                    <>
+                      <T>Settle thread</T>
+                    </>
+                  }
+                >
+                  <CheckIcon className="size-3" />
+                </SharedTooltipTrigger>
+              ) : null}
+            </span>
+          ) : null}
+          {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
+        </span>
+      );
     return (
       <li
         data-thread-item={threadKey}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
+          "list-none [content-visibility:auto]",
+          variant === "folder" ? "py-0.5" : "[contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
           nestedMarker !== null && "relative",
         )}
-        style={{ ...sortableRootProps.style, ...nestedIndent }}
+        style={{
+          ...sortableRootProps.style,
+          ...nestedIndent,
+          ...(variant === "folder"
+            ? {
+                paddingInlineStart: `${(props.indentDepth ?? 0) * NESTED_ROW_INDENT_REM}rem`,
+                containIntrinsicSize: `auto ${NESTED_ROW_LINE_HEIGHT_REM}rem`,
+              }
+            : null),
+        }}
       >
         {nestedMarker}
         <ThreadHoverCardTrigger
@@ -1932,12 +2039,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                multiline
-                  ? "flex flex-col justify-center px-2.5 py-1.5"
-                  : "flex h-9 items-center gap-2.5 px-2.5",
+                variant === "folder"
+                  ? "flex items-center gap-1.5 px-2"
+                  : multiline
+                    ? "flex flex-col justify-center px-2.5 py-1.5"
+                    : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                inFolder && "ps-9",
+                multiline && "ps-9",
               )}
+              style={
+                variant === "folder" ? { height: `${NESTED_ROW_LINE_HEIGHT_REM}rem` } : undefined
+              }
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
               onPointerLeave={intentPrefetch.onPointerLeave}
@@ -1950,36 +2062,54 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {inFolder ? null : (
-              <span
-                className={cn(
-                  "flex shrink-0 items-center transition-opacity",
-                  (!props.isActive || variantAction === "unsettle") &&
-                    "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+            {variant === "folder" ? (
+              <>
+                <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center">
+                  {providerIcon}
+                </span>
+                {nestedToggle}
+                {folderStatusDot}
+                {draftIndicator}
+                {title}
+                {pinIndicator}
+                {hostPressureIcon}
+              </>
+            ) : (
+              <>
+                {inFolder ? null : (
+                  <span
+                    className={cn(
+                      "flex shrink-0 items-center transition-opacity",
+                      (!props.isActive || variantAction === "unsettle") &&
+                        "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+                    )}
+                  >
+                    {props.project ? (
+                      <ProjectFavicon
+                        project={props.project}
+                        fallbackProjects={projectIconFallbacks}
+                        className="size-4"
+                      />
+                    ) : null}
+                  </span>
                 )}
-              >
-                {props.project ? (
-                  <ProjectFavicon
-                    project={props.project}
-                    fallbackProjects={projectIconFallbacks}
-                    className="size-4"
-                  />
-                ) : null}
-              </span>
+                {draftIndicator}
+                {title}
+                {multiline ? titleLineItems : null}
+                {pinIndicator}
+                {hostPressureIcon}
+                {multiline || !shows("terminals") ? null : terminalStatusIcon}
+                {multiline || !shows("issues") ? null : issueBadge}
+              </>
             )}
-            {draftIndicator}
-            {title}
-            {multiline ? titleLineItems : null}
-            {pinIndicator}
-            {hostPressureIcon}
-            {multiline || !shows("terminals") ? null : terminalStatusIcon}
-            {multiline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
               </span>
             ) : null}
-            {sortable?.isDragging ? (
+            {variant === "folder" ? (
+              folderTrailing
+            ) : sortable?.isDragging ? (
               dragDestination
             ) : (
               <span
@@ -2147,7 +2277,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
-            {props.sweepAction !== null ? dragDestination : null}
+            {variant === "folder" || props.sweepAction === null ? null : dragDestination}
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
