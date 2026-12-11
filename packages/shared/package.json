@@ -551,6 +551,10 @@
       "types": "./src/suiteSlug.ts",
       "import": "./src/suiteSlug.ts"
     },
+    "./suiteKanban": {
+      "types": "./src/suiteKanban.ts",
+      "import": "./src/suiteKanban.ts"
+    },
     "./suiteWakeMessage": {
       "types": "./src/suiteWakeMessage.ts",
       "import": "./src/suiteWakeMessage.ts"

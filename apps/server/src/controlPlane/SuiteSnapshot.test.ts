@@ -94,13 +94,13 @@ const seed = (sql: SqlClient.SqlClient) =>
         suite_id, title, goal, coordinator_thread_id, created_at, archived_at, color, instructions,
         autonomy_enabled, autonomy_paused, autonomy_daily_limit, quiet_hours_json,
         background_model_selection_json, authority_preset, notify_approvals, notify_failures, icon,
-        slug
+        slug, kanban_prefix, kanban_next_seq
       ) VALUES (
         ${suiteId}, 'Ship the thing', 'Ship it every week', ${coordinatorThreadId}, ${at(1)}, NULL,
         'teal', 'Be brief. Ship on Fridays.',
         1, 1, 7, '{"start":"22:00","end":"06:00"}',
         '{"instanceId":"codex","model":"gpt-5.4-mini"}', 'broad', 0, 1, 'rocket',
-        'ship-the-thing'
+        'ship-the-thing', 'SHIP', 3
       )
     `;
     yield* sql`
@@ -239,6 +239,44 @@ const seed = (sql: SqlClient.SqlClient) =>
         NULL, 'hash-1', 'Fridays only', 'Never merge on Fridays.', 'release-policy',
         'Release policy', 'Preference', 'page', 'page-1', '^c1', NULL, 'valid', ${at(3)}
       )
+    `;
+    yield* sql`
+      INSERT INTO suite_kanban_cards (
+        id, suite_id, card_key, seq, title, description, status, position, archived_at,
+        created_by_thread_id, updated_by_thread_id, created_at, updated_at
+      ) VALUES (
+        'card-1', ${suiteId}, 'SHIP-001', 1, 'Land the parser', 'Parser first', 'todo', 0, NULL,
+        ${coordinatorThreadId}, ${coordinatorThreadId}, ${at(2)}, ${at(3)}
+      )
+    `;
+    yield* sql`
+      INSERT INTO suite_kanban_cards (
+        id, suite_id, card_key, seq, title, description, status, position, archived_at,
+        created_by_thread_id, updated_by_thread_id, created_at, updated_at
+      ) VALUES (
+        'card-2', ${suiteId}, 'SHIP-002', 2, 'Write the docs', '', 'in_progress', 0, NULL,
+        ${memberThreadId}, ${memberThreadId}, ${at(3)}, ${at(4)}
+      )
+    `;
+    yield* sql`
+      INSERT INTO suite_kanban_comments (
+        id, suite_id, card_id, body, author_role, author_thread_id, created_at
+      ) VALUES (
+        'comment-1', ${suiteId}, 'card-1', 'Starting now', 'coordinator', ${coordinatorThreadId},
+        ${at(3)}
+      )
+    `;
+    yield* sql`
+      INSERT INTO suite_kanban_comments (
+        id, suite_id, card_id, body, author_role, author_thread_id, created_at
+      ) VALUES (
+        'comment-2', ${suiteId}, 'card-1', 'Notes attached', 'member', ${memberThreadId}, ${at(4)}
+      )
+    `;
+    yield* sql`
+      INSERT INTO suite_kanban_card_artifacts (
+        suite_id, card_id, artifact_name, created_at, created_by_thread_id
+      ) VALUES (${suiteId}, 'card-1', 'plan.md', ${at(3)}, ${coordinatorThreadId})
     `;
     yield* sql`
       INSERT INTO orchestration_v2_projection_threads (
@@ -416,6 +454,9 @@ it.effect("moves one Suite, its chat and its bound tasks, then replaces them ide
           "suite_artifacts",
           "suite_background_turns",
           "suite_commitments",
+          "suite_kanban_card_artifacts",
+          "suite_kanban_cards",
+          "suite_kanban_comments",
           "suite_memories",
           "suite_memory_history",
           "suite_memory_tombstones",
@@ -469,6 +510,25 @@ it.effect("moves one Suite, its chat and its bound tasks, then replaces them ide
         [["claim-1", "Fridays only"]],
         "a wiki claim travels with its verbatim quote",
       );
+      assert.deepStrictEqual(
+        (yield* targetSql`
+          SELECT kanban_prefix AS "kanban_prefix", kanban_next_seq AS "kanban_next_seq"
+          FROM suites WHERE suite_id = ${suiteId}
+        `).map((row) => [row["kanban_prefix"], row["kanban_next_seq"]]),
+        [["SHIP", 3]],
+        "the kanban prefix and counter travel",
+      );
+      for (const table of [
+        "suite_kanban_cards",
+        "suite_kanban_comments",
+        "suite_kanban_card_artifacts",
+      ]) {
+        assert.deepStrictEqual(
+          (yield* rowsOf(targetSql, table)).map(canonicalRow).toSorted(),
+          (payload.tables[table] ?? []).map(canonicalRow).toSorted(),
+          table,
+        );
+      }
       assert.deepStrictEqual(yield* threadPayloadOf(targetSql), {
         ...sourceThreadPayload,
         handoff,

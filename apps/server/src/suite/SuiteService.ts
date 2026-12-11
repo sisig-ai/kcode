@@ -62,6 +62,7 @@ import {
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
+import { deriveKanbanPrefix, uniqueKanbanPrefix } from "@kcode/shared/suiteKanban";
 import {
   isValidSuiteSlug,
   looksLikeSuiteId,
@@ -82,6 +83,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { deleteArtifactLinks, readKanbanSummary } from "../kanban/KanbanStore.ts";
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
 import { memoryStamp, type ConsolidationEntry, type VerifiedOp } from "../consolidation/plan.ts";
 import { readWikiSummary } from "../wiki/WikiStore.ts";
@@ -924,6 +926,9 @@ const make = Effect.gen(function* () {
       activity: yield* loadSnapshotActivity(suiteId),
       needsYou: yield* loadNeedsYou(suiteId),
       wiki: yield* readWikiSummary(suiteId).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      kanban: yield* readKanbanSummary(suiteId).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      ),
     } satisfies Suite;
   });
 
@@ -1105,12 +1110,19 @@ const make = Effect.gen(function* () {
         const slug = uniqueSuiteSlug(slugifySuiteTitle(decoded.title), (candidate) =>
           takenSlugs.has(candidate),
         );
+        const existingPrefixes = yield* sql<IdRow>`
+          SELECT kanban_prefix AS "id" FROM suites
+        `.pipe(Effect.mapError(storeError("create")));
+        const takenPrefixes = new Set(existingPrefixes.map((row) => row.id));
+        const kanbanPrefix = uniqueKanbanPrefix(deriveKanbanPrefix(decoded.title), (candidate) =>
+          takenPrefixes.has(candidate),
+        );
         yield* sql`
           INSERT INTO suites
-            (suite_id, title, slug, goal, color, icon, coordinator_thread_id, created_at,
+            (suite_id, title, slug, kanban_prefix, goal, color, icon, coordinator_thread_id, created_at,
              archived_at, wiki_enabled)
           VALUES
-            (${suiteId}, ${decoded.title}, ${slug}, ${decoded.goal ?? ""},
+            (${suiteId}, ${decoded.title}, ${slug}, ${kanbanPrefix}, ${decoded.goal ?? ""},
              ${decoded.color ?? "blue"}, ${decoded.icon ?? null}, ${threadId}, ${createdAt}, NULL,
              ${settings.wiki.enableForNewSuites ? 1 : 0})
         `.pipe(Effect.mapError(storeError("create")));
@@ -2271,14 +2283,32 @@ const make = Effect.gen(function* () {
     // The same permit as a write, so a delete cannot land between a caller's read and its save.
     return yield* artifactPermit.withPermits(1)(
       Effect.gen(function* () {
-        const removed = yield* sql<{ readonly name: string }>`
-          DELETE FROM suite_artifacts
-          WHERE suite_id = ${input.suiteId} AND name = ${input.name.trim()}
-          RETURNING name
-        `.pipe(Effect.mapError(storeError("delete-artifact")));
-        if (removed.length === 0) return { removed: false };
+        const name = input.name.trim();
+        const result = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const removed = yield* sql<{ readonly name: string }>`
+              DELETE FROM suite_artifacts
+              WHERE suite_id = ${input.suiteId} AND name = ${name}
+              RETURNING name
+            `.pipe(Effect.mapError(storeError("delete-artifact")));
+              if (removed.length === 0) return { removed: false };
+              yield* deleteArtifactLinks(input.suiteId, name, yield* nowIso).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
+                Effect.mapError(storeError("delete-artifact")),
+              );
+              return { removed: true };
+            }),
+          )
+          .pipe(
+            Effect.catchTags({
+              SqlError: (cause) =>
+                Effect.fail(new SuiteStoreError({ operation: "delete-artifact", cause })),
+            }),
+          );
+        if (!result.removed) return result;
         yield* publish;
-        return { removed: true };
+        return result;
       }),
     );
   });

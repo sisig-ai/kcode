@@ -16,6 +16,7 @@ import {
   MaestroMemoryText,
 } from "./maestro.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { SuiteKanbanSummary } from "./suiteKanban.ts";
 import { SuiteWikiSummary } from "./suiteWiki.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -360,6 +361,8 @@ export const Suite = Schema.Struct({
   memoryStamp: Schema.optionalKey(Schema.String),
   /** Wiki counts and a change stamp; older servers do not send it. */
   wiki: Schema.optionalKey(SuiteWikiSummary),
+  /** Kanban prefix, lane counts and a change stamp; older servers do not send it. */
+  kanban: Schema.optionalKey(SuiteKanbanSummary),
   /** Every unclosed commitment and the newest closed ones; older servers send none. */
   commitments: Schema.Array(SuiteCommitment).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   autonomy: SuiteAutonomy.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_SUITE_AUTONOMY))),
