@@ -64,6 +64,7 @@ import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$e
 import { Route as ChatSuitesEnvironmentIdSuiteIdRouteImport } from './routes/_chat.suites.$environmentId.$suiteId'
 import { Route as ChatSuitesEnvironmentIdSuiteIdIndexRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.index'
 import { Route as ChatSuitesEnvironmentIdSuiteIdWikiRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki'
+import { Route as ChatSuitesEnvironmentIdSuiteIdKanbanRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.kanban'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 import { Route as ChatSuitesEnvironmentIdSuiteIdWikiIndexRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki.index'
 import { Route as ChatSuitesEnvironmentIdSuiteIdWikiSlugRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki.$slug'
@@ -353,6 +354,12 @@ const ChatSuitesEnvironmentIdSuiteIdWikiRoute =
     path: '/wiki',
     getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdRoute,
   } as any)
+const ChatSuitesEnvironmentIdSuiteIdKanbanRoute =
+  ChatSuitesEnvironmentIdSuiteIdKanbanRouteImport.update({
+    id: '/kanban',
+    path: '/kanban',
+    getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -428,6 +435,7 @@ export interface FileRoutesByFullPath {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/suites/$environmentId/$suiteId/kanban': typeof ChatSuitesEnvironmentIdSuiteIdKanbanRoute
   '/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
   '/suites/$environmentId/$suiteId/': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
   '/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
@@ -486,6 +494,7 @@ export interface FileRoutesByTo {
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/suites/$environmentId/$suiteId/kanban': typeof ChatSuitesEnvironmentIdSuiteIdKanbanRoute
   '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
   '/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
   '/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
@@ -546,6 +555,7 @@ export interface FileRoutesById {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/_chat/suites/$environmentId/$suiteId/kanban': typeof ChatSuitesEnvironmentIdSuiteIdKanbanRoute
   '/_chat/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
   '/_chat/suites/$environmentId/$suiteId/': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
   '/_chat/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
@@ -607,6 +617,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/suites/$environmentId/$suiteId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/suites/$environmentId/$suiteId/kanban'
     | '/suites/$environmentId/$suiteId/wiki'
     | '/suites/$environmentId/$suiteId/'
     | '/suites/$environmentId/$suiteId/wiki/$slug'
@@ -665,6 +676,7 @@ export interface FileRouteTypes {
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/suites/$environmentId/$suiteId/kanban'
     | '/suites/$environmentId/$suiteId'
     | '/suites/$environmentId/$suiteId/wiki/$slug'
     | '/suites/$environmentId/$suiteId/wiki'
@@ -724,6 +736,7 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/_chat/suites/$environmentId/$suiteId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/_chat/suites/$environmentId/$suiteId/kanban'
     | '/_chat/suites/$environmentId/$suiteId/wiki'
     | '/_chat/suites/$environmentId/$suiteId/'
     | '/_chat/suites/$environmentId/$suiteId/wiki/$slug'
@@ -1130,6 +1143,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteImport
       parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdRoute
     }
+    '/_chat/suites/$environmentId/$suiteId/kanban': {
+      id: '/_chat/suites/$environmentId/$suiteId/kanban'
+      path: '/kanban'
+      fullPath: '/suites/$environmentId/$suiteId/kanban'
+      preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdKanbanRouteImport
+      parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -1249,12 +1269,15 @@ const ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren =
   )
 
 interface ChatSuitesEnvironmentIdSuiteIdRouteChildren {
+  ChatSuitesEnvironmentIdSuiteIdKanbanRoute: typeof ChatSuitesEnvironmentIdSuiteIdKanbanRoute
   ChatSuitesEnvironmentIdSuiteIdWikiRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
   ChatSuitesEnvironmentIdSuiteIdIndexRoute: typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
 }
 
 const ChatSuitesEnvironmentIdSuiteIdRouteChildren: ChatSuitesEnvironmentIdSuiteIdRouteChildren =
   {
+    ChatSuitesEnvironmentIdSuiteIdKanbanRoute:
+      ChatSuitesEnvironmentIdSuiteIdKanbanRoute,
     ChatSuitesEnvironmentIdSuiteIdWikiRoute:
       ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren,
     ChatSuitesEnvironmentIdSuiteIdIndexRoute:

@@ -306,7 +306,7 @@ function SuiteWikiContent({
         environmentId={environmentId}
         suite={suite}
         detailsOpen={false}
-        wikiActions={toolbar}
+        viewActions={toolbar}
       />
       {showBanner ? (
         <div className="flex flex-wrap items-center gap-2 border-b border-border/60 bg-warning/8 ps-3 pe-14 py-1.5">

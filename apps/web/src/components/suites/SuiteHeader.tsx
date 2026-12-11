@@ -55,14 +55,14 @@ export function SuiteHeader({
   suite,
   detailsOpen,
   onToggleDetails,
-  wikiActions,
+  viewActions,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
   /** null: the details pane follows the width (inline when wide, closed when narrow). */
   readonly detailsOpen: boolean | null;
   readonly onToggleDetails?: (() => void) | undefined;
-  readonly wikiActions?: ReactNode | undefined;
+  readonly viewActions?: ReactNode | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -78,13 +78,25 @@ export function SuiteHeader({
   // A standby or sealed copy is read-only here; the server refuses these writes anyway.
   const readOnly = lease !== null && isStandby(lease);
   const canWrite = canUpdate && !readOnly;
-  // An older server sends no wiki field, so it gets no view switch.
+  // An older server sends no wiki or kanban field, so it gets no view switch for that view.
   const wikiEnabled = suite.wiki !== undefined;
-  const view = /\/wiki(?:\/|$)/u.test(pathname) ? "wiki" : "chat";
-  const openView = (next: "chat" | "wiki") => {
+  const kanbanEnabled = suite.kanban !== undefined;
+  const view = /\/kanban(?:\/|$)/u.test(pathname)
+    ? "kanban"
+    : /\/wiki(?:\/|$)/u.test(pathname)
+      ? "wiki"
+      : "chat";
+  const openView = (next: "chat" | "kanban" | "wiki") => {
     if (next === "chat") {
       void navigate({
         to: "/suites/$environmentId/$suiteId",
+        params: { environmentId, suiteId: suite.id },
+      });
+      return;
+    }
+    if (next === "kanban") {
+      void navigate({
+        to: "/suites/$environmentId/$suiteId/kanban",
         params: { environmentId, suiteId: suite.id },
       });
       return;
@@ -173,14 +185,14 @@ export function SuiteHeader({
                 <WorkspaceBreadcrumbText>{suite.title}</WorkspaceBreadcrumbText>
               </h1>
             </WorkspaceBreadcrumbItem>
-            {view === "wiki" ? (
+            {view === "wiki" || view === "kanban" ? (
               <>
                 <WorkspaceBreadcrumbSeparator>
                   <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
                 </WorkspaceBreadcrumbSeparator>
                 <WorkspaceBreadcrumbItem current>
                   <WorkspaceBreadcrumbText>
-                    <T>Wiki</T>
+                    {view === "wiki" ? <T>Wiki</T> : <T>Kanban</T>}
                   </WorkspaceBreadcrumbText>
                 </WorkspaceBreadcrumbItem>
               </>
@@ -222,25 +234,32 @@ export function SuiteHeader({
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 [-webkit-app-region:no-drag]">
-        {wikiEnabled ? (
+        {wikiEnabled || kanbanEnabled ? (
           <ToggleGroup
             aria-label={gt`Suite view`}
             variant="segmented"
             value={[view]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "chat" || value === "wiki") openView(value);
+              if (value === "chat" || value === "kanban" || value === "wiki") openView(value);
             }}
           >
             <Toggle value="chat">
               <T>Chat</T>
             </Toggle>
-            <Toggle value="wiki">
-              <T>Wiki</T>
-            </Toggle>
+            {kanbanEnabled ? (
+              <Toggle value="kanban">
+                <T>Kanban</T>
+              </Toggle>
+            ) : null}
+            {wikiEnabled ? (
+              <Toggle value="wiki">
+                <T>Wiki</T>
+              </Toggle>
+            ) : null}
           </ToggleGroup>
         ) : null}
-        {wikiActions}
+        {viewActions}
         <SharedTooltipTrigger
           render={<div className="flex h-6 shrink-0 items-center gap-2 px-1.5" />}
           label={autonomyStatus}

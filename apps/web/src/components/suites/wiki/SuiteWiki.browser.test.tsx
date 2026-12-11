@@ -105,14 +105,14 @@ vi.mock(import("@tanstack/react-router"), async (original) => {
 vi.mock(import("../SuiteHeader"), () => ({
   SuiteHeader: (({
     suite,
-    wikiActions,
+    viewActions,
   }: {
     readonly suite: { readonly title: string };
-    readonly wikiActions?: ReactNode;
+    readonly viewActions?: ReactNode;
   }) => (
     <header>
       <span>{suite.title}</span>
-      {wikiActions}
+      {viewActions}
     </header>
   )) as never,
 }));

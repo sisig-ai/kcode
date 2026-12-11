@@ -59,9 +59,11 @@ const KEYBOARD_RESIZE_STEP = 16;
 export function SuiteView({
   environmentId,
   suiteId,
+  artifact,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suiteId: SuiteId;
+  readonly artifact?: string | null | undefined;
 }) {
   const navigate = useNavigate();
   const suite = useSuite(environmentId, suiteId);
@@ -92,20 +94,25 @@ export function SuiteView({
     );
   }
 
-  return <SuiteContent environmentId={environmentId} suite={suite} />;
+  return <SuiteContent environmentId={environmentId} suite={suite} artifact={artifact ?? null} />;
 }
 
 function SuiteContent({
   environmentId,
   suite,
+  artifact,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
+  readonly artifact: string | null;
 }) {
   const gt = useGT();
-  const [tab, setTab] = useState<SuiteTab>(suite.needsYou.length > 0 ? "needs-you" : "artifacts");
+  const [tab, setTab] = useState<SuiteTab>(
+    artifact !== null ? "artifacts" : suite.needsYou.length > 0 ? "needs-you" : "artifacts",
+  );
   // null follows the width: the pane is inline on a wide Suite and a closed sheet on a narrow one.
-  const [detailsOpen, setDetailsOpen] = useState<boolean | null>(null);
+  // A deep-linked artifact opens the pane so the link lands on the artifact itself.
+  const [detailsOpen, setDetailsOpen] = useState<boolean | null>(artifact !== null ? true : null);
   const detailsRef = useRef<HTMLElement>(null);
   const [detailsMaxWidth, setDetailsMaxWidth] = useState(DETAILS_MAX_WIDTH);
   const {
@@ -234,7 +241,12 @@ function SuiteContent({
           {tab === "needs-you" ? (
             <SuiteNeedsYouPanel environmentId={environmentId} suite={suite} />
           ) : tab === "artifacts" ? (
-            <SuiteArtifactsPanel environmentId={environmentId} suite={suite} />
+            <SuiteArtifactsPanel
+              key={artifact ?? ""}
+              environmentId={environmentId}
+              suite={suite}
+              initialArtifact={artifact ?? undefined}
+            />
           ) : tab === "commitments" ? (
             <SuiteCommitmentsPanel environmentId={environmentId} suite={suite} />
           ) : tab === "memories" ? (

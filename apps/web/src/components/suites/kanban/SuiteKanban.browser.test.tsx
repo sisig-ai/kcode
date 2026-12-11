@@ -1,0 +1,371 @@
+import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
+import {
+  DEFAULT_SUITE_ATTENTION,
+  DEFAULT_SUITE_AUTONOMY,
+  EnvironmentId,
+  SuiteId,
+  ThreadId,
+  type KanbanCard,
+  type KanbanCardSummary,
+} from "@kcode/contracts";
+import { RegistryContext } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import type { ReactNode } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../../test/render";
+import { appAtomRegistry } from "../../../rpc/atomRegistry";
+
+const environmentId = EnvironmentId.make("environment-suites");
+const suiteId = SuiteId.make("suite-beta");
+const ISO = "2026-12-09T00:00:00.000Z";
+
+const state = vi.hoisted(() => ({
+  suite: null as unknown,
+  allowedAtom: null as unknown,
+  cards: [] as ReadonlyArray<KanbanCardSummary>,
+  fullCard: null as unknown,
+  navigate: vi.fn(),
+  kanbanList: vi.fn(),
+  kanbanReadCard: vi.fn(),
+  kanbanCreateCard: vi.fn(),
+  kanbanUpdateCard: vi.fn(),
+  kanbanAddComment: vi.fn(),
+  kanbanSetArtifactLink: vi.fn(),
+}));
+
+vi.mock(import("../../../state/suites"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true).pipe(Atom.keepAlive);
+  state.allowedAtom = allowed;
+  const command = () => ({ permissionAtom: () => allowed });
+  return {
+    useSuite: (() => state.suite) as never,
+    useSuiteSnapshotReceived: (() => true) as never,
+    useSuiteEnvironmentUnreachable: (() => false) as never,
+    suiteCommands: {
+      kanbanList: command(),
+      kanbanReadCard: command(),
+      kanbanCreateCard: command(),
+      kanbanUpdateCard: command(),
+      kanbanAddComment: command(),
+      kanbanSetArtifactLink: command(),
+    } as never,
+  };
+});
+
+vi.mock(import("../../../state/use-atom-command"), async () => {
+  const { suiteCommands } = await import("../../../state/suites");
+  const byCommand = new Map<unknown, unknown>([
+    [suiteCommands.kanbanList, state.kanbanList],
+    [suiteCommands.kanbanReadCard, state.kanbanReadCard],
+    [suiteCommands.kanbanCreateCard, state.kanbanCreateCard],
+    [suiteCommands.kanbanUpdateCard, state.kanbanUpdateCard],
+    [suiteCommands.kanbanAddComment, state.kanbanAddComment],
+    [suiteCommands.kanbanSetArtifactLink, state.kanbanSetArtifactLink],
+  ]);
+  return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
+});
+
+vi.mock(import("@tanstack/react-router"), async (original) => {
+  const actual = await original();
+  return { ...actual, useNavigate: () => state.navigate };
+});
+
+vi.mock(import("../SuiteHeader"), () => ({
+  SuiteHeader: (({
+    suite,
+    viewActions,
+  }: {
+    readonly suite: { readonly title: string };
+    readonly viewActions?: ReactNode;
+  }) => (
+    <header>
+      <span>{suite.title}</span>
+      {viewActions}
+    </header>
+  )) as never,
+}));
+
+vi.mock(import("../../ChatMarkdown"), () => ({
+  default: (({ text }: { readonly text: string }) => <div>{text}</div>) as never,
+}));
+
+import { SuiteKanbanView } from "./SuiteKanbanView";
+
+function summary(
+  id: string,
+  status: KanbanCardSummary["status"],
+  position: number,
+  title: string,
+  extra: Partial<KanbanCardSummary> = {},
+): KanbanCardSummary {
+  return {
+    id,
+    suiteId,
+    cardKey: `PK-${id.slice(-3)}`,
+    seq: position + 1,
+    title,
+    status,
+    position,
+    archivedAt: null,
+    commentCount: 0,
+    artifactCount: 0,
+    createdAt: ISO,
+    updatedAt: ISO,
+    ...extra,
+  };
+}
+
+const CARDS: ReadonlyArray<KanbanCardSummary> = [
+  summary("card-001", "todo", 0, "Ship the beta", { commentCount: 2, artifactCount: 1 }),
+  summary("card-002", "todo", 1, "Write the notes"),
+  summary("card-003", "in_progress", 0, "Build the board"),
+  summary("card-004", "blocked", 0, "Wait on design"),
+  summary("card-005", "done", 0, "Kickoff done"),
+];
+
+function fullCard(): KanbanCard {
+  return {
+    ...CARDS[0]!,
+    description: "Ship the beta plan.",
+    artifacts: ["plan.md"],
+    comments: [
+      {
+        id: "comment-1",
+        cardId: "card-001",
+        body: "Looks good.",
+        authorRole: "user",
+        authorThreadId: null,
+        createdAt: ISO,
+      },
+      {
+        id: "comment-2",
+        cardId: "card-001",
+        body: "Suite note.",
+        authorRole: "coordinator",
+        authorThreadId: ThreadId.make("suite-coordinator"),
+        createdAt: ISO,
+      },
+    ],
+    commentOffset: 0,
+  };
+}
+
+function makeSuite(): ScopedSuite {
+  return {
+    id: suiteId,
+    title: "Ship the beta",
+    slug: "ship-the-beta",
+    goal: "Ship the Suites beta",
+    instructions: "",
+    color: "blue",
+    icon: null,
+    coordinatorThreadId: ThreadId.make("suite-coordinator"),
+    createdAt: ISO,
+    archivedAt: null,
+    members: [],
+    artifacts: [
+      { name: "plan.md", revision: 4, updatedAt: ISO, updatedByThreadId: null, size: 18 },
+      { name: "notes.md", revision: 1, updatedAt: ISO, updatedByThreadId: null, size: 6 },
+    ],
+    memoryCount: 1,
+    memoryStamp: "1",
+    commitments: [],
+    autonomy: DEFAULT_SUITE_AUTONOMY,
+    authority: "conservative",
+    attention: DEFAULT_SUITE_ATTENTION,
+    activity: [],
+    needsYou: [],
+    environmentId,
+    kanban: {
+      prefix: "PK",
+      stamp: "stamp-1",
+      counts: { todo: 2, in_progress: 1, blocked: 1, done: 1 },
+    },
+  };
+}
+
+function reset(options: { readonly canWrite?: boolean } = {}) {
+  vi.clearAllMocks();
+  appAtomRegistry.set(state.allowedAtom as never, options.canWrite ?? true);
+  state.suite = makeSuite();
+  state.cards = CARDS;
+  state.fullCard = fullCard();
+  state.kanbanList.mockImplementation(async ({ input }: { input: Record<string, unknown> }) => {
+    const cards =
+      input.artifact === undefined
+        ? state.cards.filter((card) => input.includeArchived === true || card.archivedAt === null)
+        : state.cards.filter((card) => card.id === "card-001");
+    return AsyncResult.success({ cards, total: cards.length });
+  });
+  state.kanbanReadCard.mockImplementation(async () =>
+    AsyncResult.success(structuredClone(state.fullCard)),
+  );
+  state.kanbanCreateCard.mockResolvedValue(
+    AsyncResult.success({
+      ...summary("card-006", "todo", 2, "New thing"),
+      description: "",
+      artifacts: [],
+      comments: [],
+      commentOffset: 0,
+    }),
+  );
+  state.kanbanUpdateCard.mockResolvedValue(AsyncResult.success(structuredClone(state.fullCard)));
+  state.kanbanAddComment.mockImplementation(async ({ input }: { input: { body: string } }) => {
+    const current = state.fullCard as KanbanCard;
+    const comment = {
+      id: "comment-3",
+      cardId: current.id,
+      body: input.body,
+      authorRole: "user" as const,
+      authorThreadId: null,
+      createdAt: ISO,
+    };
+    state.fullCard = {
+      ...current,
+      comments: [...current.comments, comment],
+      commentCount: current.commentCount + 1,
+    };
+    return AsyncResult.success(comment);
+  });
+  state.kanbanSetArtifactLink.mockImplementation(
+    async ({ input }: { input: { artifact: string; linked: boolean } }) => {
+      const current = state.fullCard as KanbanCard;
+      state.fullCard = {
+        ...current,
+        artifacts: input.linked
+          ? [...current.artifacts, input.artifact]
+          : current.artifacts.filter((name) => name !== input.artifact),
+      };
+      return AsyncResult.success(structuredClone(state.fullCard));
+    },
+  );
+}
+
+async function mount(
+  options: { readonly canWrite?: boolean; readonly cardRef?: string | null } = {},
+) {
+  reset(options);
+  return render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteKanbanView
+        environmentId={environmentId}
+        suiteId={suiteId}
+        cardRef={options.cardRef ?? null}
+      />
+    </RegistryContext.Provider>,
+    { router: `/suites/${environmentId}/${suiteId}/kanban` },
+  );
+}
+
+function lane(screen: Awaited<ReturnType<typeof mount>>, status: string) {
+  return screen.container.querySelector<HTMLElement>(`[data-kanban-lane="${status}"]`)!;
+}
+
+it("renders four lanes with counts and tiles", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  expect(lane(screen, "todo").textContent).toContain("Ship the beta");
+  expect(lane(screen, "todo").textContent).toContain("2");
+  expect(lane(screen, "in_progress").textContent).toContain("Build the board");
+  expect(lane(screen, "blocked").textContent).toContain("Wait on design");
+  expect(lane(screen, "done").textContent).toContain("Kickoff done");
+  expect(screen.container.textContent).toContain("To-do");
+  expect(screen.container.textContent).toContain("In Progress");
+});
+
+it("creates a card and opens it", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByRole("button", { name: "New card" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "New card" }));
+  await userEvent.fill(screen.getByRole("textbox", { name: "Title" }), "New thing");
+  // The dialog backdrop intercepts real clicks in this harness; click the button directly.
+  (screen.getByRole("button", { name: "Create card" }).element() as HTMLButtonElement).click();
+
+  expect(state.kanbanCreateCard).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, title: "New thing", description: "" },
+  });
+  await vi.waitFor(() =>
+    expect(state.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ search: { card: "PK-006" } }),
+    ),
+  );
+});
+
+it("moves a card with the tile status menu", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  const tile = screen.container.querySelector<HTMLElement>('[data-card-id="card-001"]')!;
+  await userEvent.click(tile.querySelector<HTMLButtonElement>('button[aria-label="Move card"]')!);
+  await userEvent.click(page.getByRole("menuitem", { name: "In Progress" }));
+
+  expect(state.kanbanUpdateCard).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, card: "card-001", status: "in_progress", position: 1 },
+  });
+});
+
+it("opens a card with its description, artifacts, comments, and posts a comment", async () => {
+  await using screen = await mount({ cardRef: "PK-001" });
+
+  await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "plan.md", exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Looks good.")).toBeVisible();
+  await expect.element(screen.getByText("Suite note.")).toBeVisible();
+  await expect.element(screen.getByText("You", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Suite", { exact: true })).toBeVisible();
+
+  await userEvent.fill(screen.getByRole("textbox", { name: "Add a comment" }), "Posting works");
+  // The sheet backdrop intercepts real clicks in this harness; click the button directly.
+  (screen.getByRole("button", { name: "Comment" }).element() as HTMLButtonElement).click();
+
+  expect(state.kanbanAddComment).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, card: "card-001", body: "Posting works" },
+  });
+  await expect.element(screen.getByText("Posting works")).toBeVisible();
+});
+
+it("links and unlinks an artifact from the sheet", async () => {
+  await using screen = await mount({ cardRef: "PK-001" });
+
+  await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+  // The sheet backdrop intercepts real clicks in this harness; click the button directly.
+  (screen.getByRole("button", { name: "Link artifact" }).element() as HTMLButtonElement).click();
+  await userEvent.click(page.getByRole("menuitem", { name: "notes.md" }));
+  expect(state.kanbanSetArtifactLink).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, card: "card-001", artifact: "notes.md", linked: true },
+  });
+
+  (screen.getByRole("button", { name: "Unlink plan.md" }).element() as HTMLButtonElement).click();
+  expect(state.kanbanSetArtifactLink).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, card: "card-001", artifact: "plan.md", linked: false },
+  });
+});
+
+it("disables board write controls without permission", async () => {
+  await using screen = await mount({ canWrite: false });
+
+  await expect.element(screen.getByRole("button", { name: "New card" })).toBeDisabled();
+  const tile = screen.container.querySelector<HTMLElement>('[data-card-id="card-001"]')!;
+  expect(tile.querySelector<HTMLButtonElement>('button[aria-label="Move card"]')?.disabled).toBe(
+    true,
+  );
+});
+
+it("disables sheet write controls without permission", async () => {
+  await using screen = await mount({ canWrite: false, cardRef: "PK-001" });
+
+  await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+  await expect.element(screen.getByRole("combobox", { name: "Card status" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Comment" })).toBeDisabled();
+});

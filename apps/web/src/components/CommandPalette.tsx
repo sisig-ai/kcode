@@ -85,6 +85,7 @@ import {
   PanelsTopLeftIcon,
   RotateCcwIcon,
   SettingsIcon,
+  SquareKanbanIcon,
   MonitorIcon,
   BotIcon,
   PinIcon,
@@ -1858,6 +1859,23 @@ function OpenCommandPaletteDialog(props: {
   });
 
   const openSuite = /^\/suites\/([^/]+)\/([^/]+)(?:\/|$)/u.exec(pathname);
+  if (openSuite !== null && !/\/kanban(?:\/|$)/u.test(pathname)) {
+    const environmentId = EnvironmentId.make(decodeURIComponent(openSuite[1]!));
+    const suiteId = SuiteId.make(decodeURIComponent(openSuite[2]!));
+    actionItems.push({
+      kind: "action",
+      value: "action:open-suite-kanban",
+      searchTerms: ["suite", "kanban", "board", "cards", "open"],
+      title: gt`Open kanban`,
+      icon: <SquareKanbanIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/suites/$environmentId/$suiteId/kanban",
+          params: { environmentId, suiteId },
+        });
+      },
+    });
+  }
   if (openSuite !== null && !/\/wiki(?:\/|$)/u.test(pathname)) {
     const environmentId = EnvironmentId.make(decodeURIComponent(openSuite[1]!));
     const suiteId = SuiteId.make(decodeURIComponent(openSuite[2]!));

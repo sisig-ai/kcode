@@ -151,6 +151,7 @@ function scopedSuite(input: {
   readonly icon?: string;
   readonly needsYou?: ScopedSuite["needsYou"];
   readonly wiki?: ScopedSuite["wiki"];
+  readonly kanban?: ScopedSuite["kanban"];
 }): ScopedSuite {
   return {
     id: SuiteId.make(input.id),
@@ -180,6 +181,7 @@ function scopedSuite(input: {
     activity: [],
     needsYou: input.needsYou ?? [],
     ...(input.wiki === undefined ? {} : { wiki: input.wiki }),
+    ...(input.kanban === undefined ? {} : { kanban: input.kanban }),
     environmentId: localEnvironmentId,
   };
 }
@@ -214,6 +216,7 @@ async function withSidebar(
     readonly suiteIcon?: string;
     readonly needsYou?: ScopedSuite["needsYou"];
     readonly wiki?: ScopedSuite["wiki"];
+    readonly kanban?: ScopedSuite["kanban"];
     readonly nestedMemberThreads?: boolean;
   } = {},
 ): Promise<void> {
@@ -240,6 +243,7 @@ async function withSidebar(
       ...(options.suiteIcon === undefined ? {} : { icon: options.suiteIcon }),
       ...(options.needsYou === undefined ? {} : { needsYou: options.needsYou }),
       ...(options.wiki === undefined ? {} : { wiki: options.wiki }),
+      ...(options.kanban === undefined ? {} : { kanban: options.kanban }),
     }),
     scopedSuite({
       id: "suite-archived",
@@ -891,6 +895,40 @@ describe("sidebar Suites section", () => {
           lastRunAt: null,
           lastRunState: null,
           stamp: "stamp-1",
+        },
+      },
+    );
+  });
+
+  it("shows the Kanban row for an expanded Suite next to the Wiki row", async () => {
+    await withSidebar(
+      async (screen) => {
+        await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+        const kanban = screen.container.querySelector<HTMLElement>(
+          '[data-testid="sidebar-suite-kanban-row"]',
+        )!;
+        expect(kanban.textContent).toContain("Kanban");
+        expect(kanban.textContent).toContain("6");
+        const wiki = screen.container.querySelector<HTMLElement>(
+          '[data-testid="sidebar-suite-wiki-row"]',
+        )!;
+        expect(
+          kanban.compareDocumentPosition(wiki) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      },
+      "/",
+      {
+        wiki: {
+          enabled: true,
+          pageCount: 12,
+          lastRunAt: null,
+          lastRunState: null,
+          stamp: "stamp-1",
+        },
+        kanban: {
+          prefix: "PK",
+          stamp: "stamp-1",
+          counts: { todo: 2, in_progress: 1, blocked: 3, done: 4 },
         },
       },
     );

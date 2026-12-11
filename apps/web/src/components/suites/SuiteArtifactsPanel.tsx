@@ -16,6 +16,7 @@ import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import { ArtifactKanbanLinks } from "./kanban/ArtifactKanbanLinks";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -37,9 +38,11 @@ const EMPTY_DRAFT: ArtifactDraft = { name: "", content: "" };
 export function SuiteArtifactsPanel({
   environmentId,
   suite,
+  initialArtifact,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
+  readonly initialArtifact?: string | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -50,7 +53,7 @@ export function SuiteArtifactsPanel({
   });
   const canWrite = useAtomValue(suiteCommands.writeSuiteArtifact.permissionAtom(environmentId));
   const canDelete = useAtomValue(suiteCommands.deleteSuiteArtifact.permissionAtom(environmentId));
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialArtifact ?? null);
   const [loaded, setLoaded] = useState<ArtifactLoad>({ status: "loading" });
   const [draft, setDraft] = useState<ArtifactDraft>(EMPTY_DRAFT);
   const [creating, setCreating] = useState(false);
@@ -354,12 +357,19 @@ export function SuiteArtifactsPanel({
           </Button>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-          <ChatMarkdown
-            key={`${loaded.artifact.name}:${loaded.artifact.revision}`}
-            text={loaded.artifact.content}
-            cwd={undefined}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <ArtifactKanbanLinks
+            environmentId={environmentId}
+            suite={suite}
+            artifactName={loaded.artifact.name}
           />
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+            <ChatMarkdown
+              key={`${loaded.artifact.name}:${loaded.artifact.revision}`}
+              text={loaded.artifact.content}
+              cwd={undefined}
+            />
+          </div>
         </div>
       )}
     </div>

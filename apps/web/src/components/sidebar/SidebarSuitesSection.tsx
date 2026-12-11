@@ -13,7 +13,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { BookOpenIcon, ChevronDownIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import {
+  BookOpenIcon,
+  ChevronDownIcon,
+  MoreHorizontalIcon,
+  PlusIcon,
+  SquareKanbanIcon,
+} from "lucide-react";
 import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useState } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -61,6 +67,16 @@ function openSuiteWiki(
 ): void {
   void router.navigate({
     to: "/suites/$environmentId/$suiteId/wiki",
+    params: { environmentId: suite.environmentId, suiteId: suite.id },
+  });
+}
+
+function openSuiteKanban(
+  router: ReturnType<typeof useRouter>,
+  suite: Pick<ScopedSuite, "environmentId" | "id">,
+): void {
+  void router.navigate({
+    to: "/suites/$environmentId/$suiteId/kanban",
     params: { environmentId: suite.environmentId, suiteId: suite.id },
   });
 }
@@ -174,6 +190,7 @@ export function SidebarSuitesSection({
                 />
                 {!isExpanded ? null : (
                   <>
+                    {suite.kanban !== undefined ? <SuiteKanbanRow suite={suite} /> : null}
                     {suite.wiki?.enabled === true ? <SuiteWikiRow suite={suite} /> : null}
                     {suite.members.length === 0 ? (
                       <li className="list-none py-0.5 ps-5.5 text-xs text-sidebar-muted-foreground">
@@ -239,6 +256,40 @@ function SuiteWikiRow({ suite }: { readonly suite: ScopedSuite }) {
         </span>
         <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
           {pageCount}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function SuiteKanbanRow({ suite }: { readonly suite: ScopedSuite }) {
+  const router = useRouter();
+  const kanbanPath = `/suites/${encodeURIComponent(suite.environmentId)}/${encodeURIComponent(suite.id)}/kanban`;
+  const isCurrent = useRouterState({
+    select: (state) => state.location.pathname.startsWith(kanbanPath),
+  });
+  const counts = suite.kanban?.counts;
+  const openCount = counts === undefined ? 0 : counts.todo + counts.in_progress + counts.blocked;
+
+  return (
+    <li className="list-none py-0.5 ps-5.5" data-testid="sidebar-suite-kanban-row">
+      <button
+        type="button"
+        aria-current={isCurrent ? "page" : undefined}
+        onClick={() => openSuiteKanban(router, suite)}
+        className={cn(
+          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          isCurrent
+            ? "bg-sidebar-row-active text-sidebar-foreground"
+            : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )}
+      >
+        <SquareKanbanIcon aria-hidden className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">
+          <T>Kanban</T>
+        </span>
+        <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
+          {openCount}
         </span>
       </button>
     </li>

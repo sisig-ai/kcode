@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
   itemCount: 4,
   updateSuite: vi.fn(),
   removeSuiteThread: vi.fn(),
+  kanbanList: vi.fn(),
+  kanbanSetArtifactLink: vi.fn(),
   readSuiteArtifact: vi.fn(),
   writeSuiteArtifact: vi.fn(),
   deleteSuiteArtifact: vi.fn(),
@@ -62,6 +64,8 @@ vi.mock(import("../../state/suites"), async () => {
       createSuite: command(),
       updateSuite: command(),
       removeSuiteThread: command(),
+      kanbanList: command(),
+      kanbanSetArtifactLink: command(),
       readSuiteArtifact: command(),
       writeSuiteArtifact: command(),
       deleteSuiteArtifact: command(),
@@ -88,6 +92,8 @@ vi.mock(import("../../state/use-atom-command"), async () => {
   const byCommand = new Map<unknown, unknown>([
     [suiteCommands.updateSuite, state.updateSuite],
     [suiteCommands.removeSuiteThread, state.removeSuiteThread],
+    [suiteCommands.kanbanList, state.kanbanList],
+    [suiteCommands.kanbanSetArtifactLink, state.kanbanSetArtifactLink],
     [suiteCommands.readSuiteArtifact, state.readSuiteArtifact],
     [suiteCommands.writeSuiteArtifact, state.writeSuiteArtifact],
     [suiteCommands.deleteSuiteArtifact, state.deleteSuiteArtifact],
@@ -363,6 +369,33 @@ function reset(
     AsyncResult.success({ ...makeSuite(), ...input }),
   );
   state.removeSuiteThread.mockResolvedValue(AsyncResult.success(makeSuite()));
+  const kanbanCard = {
+    id: "card-001",
+    suiteId,
+    cardKey: "PK-001",
+    seq: 1,
+    title: "Beta launch card",
+    status: "todo",
+    position: 0,
+    archivedAt: null,
+    commentCount: 0,
+    artifactCount: 1,
+    createdAt: "2026-02-01T00:00:00.000Z",
+    updatedAt: "2026-02-01T00:00:00.000Z",
+  };
+  state.kanbanList.mockImplementation(async ({ input }: { input: Record<string, unknown> }) => {
+    const cards = input.artifact === undefined ? [kanbanCard] : [kanbanCard];
+    return AsyncResult.success({ cards, total: cards.length });
+  });
+  state.kanbanSetArtifactLink.mockResolvedValue(
+    AsyncResult.success({
+      ...kanbanCard,
+      artifacts: ["plan.md"],
+      comments: [],
+      description: "",
+      commentOffset: 0,
+    }),
+  );
   state.readSuiteArtifact.mockImplementation(async ({ input }: { input: { name: string } }) =>
     AsyncResult.success(artifact(input.name, "Step one\n\nDo the thing.")),
   );
@@ -569,6 +602,25 @@ it("opens an artifact, renders it, and saves an edit at the loaded revision", as
     environmentId,
     input: { suiteId, name: "plan.md", content: "Step two", expectedRevision: 4 },
   });
+});
+
+it("shows an artifact's linked Kanban card chip", async () => {
+  await using screen = await mountSuite({
+    kanban: {
+      prefix: "PK",
+      stamp: "stamp-1",
+      counts: { todo: 1, in_progress: 0, blocked: 0, done: 0 },
+    },
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: /plan\.md/ }));
+  await expect.element(screen.getByText("Beta launch card")).toBeVisible();
+  expect(state.kanbanList).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, artifact: "plan.md", includeArchived: true, limit: 500 },
+  });
+  expect(screen.container.textContent).toContain("PK-001");
+  expect(screen.container.textContent).toContain("Linked Kanban cards");
 });
 
 it("shows a conflict message inline with a reload action", async () => {
