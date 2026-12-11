@@ -2,6 +2,7 @@
 import {
   KanbanAuthorRole,
   KanbanCardStatus,
+  KanbanClientId,
   type KanbanAuthorRole as KanbanAuthorRoleType,
   type KanbanCardStatus as KanbanCardStatusType,
   ThreadId,
@@ -60,6 +61,7 @@ export interface MirrorKanbanCard extends MirrorKanbanCardSummary {
     readonly createdAt: string;
   }>;
   readonly commentOffset: number;
+  readonly note?: string;
 }
 
 export interface MirrorKanbanUpsertResult {
@@ -71,6 +73,7 @@ export interface MirrorKanbanUpsertResult {
   readonly archived: boolean;
   readonly updatedAt: string;
   readonly pending?: boolean;
+  readonly note?: string;
 }
 
 export interface MirrorKanbanCommentResult {
@@ -79,12 +82,14 @@ export interface MirrorKanbanCommentResult {
   readonly createdAt: string;
   readonly authorRole: "member";
   readonly pending?: boolean;
+  readonly note?: string;
 }
 
 export interface MirrorKanbanLinkResult {
   readonly cardKey: string | null;
   readonly artifacts: ReadonlyArray<string>;
   readonly pending?: boolean;
+  readonly note?: string;
 }
 
 export interface KanbanMirrorShape {
@@ -108,6 +113,7 @@ export interface KanbanMirrorShape {
   >;
   readonly read: (input: {
     readonly home: SuiteMirrorHome;
+    readonly threadId: ThreadId | null;
     readonly card: string;
     readonly commentLimit: number;
     readonly commentOffset: number;
@@ -225,6 +231,7 @@ const CARD_COLUMNS = `
 
 const isKanbanCardStatus = Schema.is(KanbanCardStatus);
 const isKanbanAuthorRole = Schema.is(KanbanAuthorRole);
+const isKanbanClientId = Schema.is(KanbanClientId);
 const decodeKanbanOpJson = Schema.decodeUnknownSync(Schema.fromJsonString(KanbanSyncOp));
 const encodeKanbanOpJson = Schema.encodeSync(Schema.fromJsonString(KanbanSyncOp));
 
@@ -274,12 +281,12 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
 
   const shared: KanbanMirrorShape["shared"] = Effect.fnUntraced(function* (home) {
     const board = yield* loadBoard(home);
-    return Option.isSome(board) && board.value.homeSupported === 1;
+    return Option.isSome(board) && board.value.homeSupported === 1 && board.value.revision !== null;
   });
 
   const requireShared = Effect.fnUntraced(function* (home: SuiteMirrorHome) {
     const board = yield* loadBoard(home);
-    if (Option.isNone(board) || board.value.homeSupported !== 1) {
+    if (Option.isNone(board) || board.value.homeSupported !== 1 || board.value.revision === null) {
       return yield* inputError(KANBAN_NOT_SHARED);
     }
     return board.value;
@@ -414,6 +421,34 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       `.pipe(Effect.mapError(storeError));
   });
 
+  const checkClientId = (id: string | undefined) =>
+    id === undefined || isKanbanClientId(id)
+      ? Effect.void
+      : Effect.fail(inputError("A client id needs to be a UUID."));
+
+  // Rows are deleted as they are reported, so each refusal reaches its thread exactly once. Callers
+  // resolve their card first, so a failed create still answers "was not saved" in the same call.
+  const failedNoteOf = Effect.fnUntraced(function* (
+    home: SuiteMirrorHome,
+    threadId: ThreadId | null,
+  ) {
+    if (threadId === null) return undefined;
+    const rows = yield* sql<OutboxRow>`
+        SELECT op_id AS "opId", kind, card_id AS "cardId", thread_id AS "threadId",
+               payload_json AS "payloadJson", created_at AS "createdAt", state,
+               last_error AS "lastError"
+        FROM suite_kanban_outbox
+        ${scopeOf(home)} AND state = 'failed' AND thread_id = ${threadId as string}
+        ORDER BY created_at, rowid
+        LIMIT 5
+      `.pipe(Effect.mapError(storeError));
+    if (rows.length === 0) return undefined;
+    for (const row of rows) {
+      yield* deleteOutboxRow(home, row.opId);
+    }
+    return rows.map((row) => `The Suite's own machine refused: ${row.lastError ?? ""}`).join(" ");
+  });
+
   const enqueueAndWait = Effect.fnUntraced(function* (input: {
     readonly home: SuiteMirrorHome;
     readonly threadId: ThreadId | null;
@@ -456,9 +491,9 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       ...(input.extra.body === undefined ? {} : { body: input.extra.body }),
       ...(input.extra.artifact === undefined ? {} : { artifact: input.extra.artifact }),
     };
-    const waiter = yield* Deferred.make<KanbanSyncAck>();
-    yield* Ref.update(waiters, (map) => new Map(map).set(opId, waiter));
     const ack = yield* Effect.gen(function* () {
+      const waiter = yield* Deferred.make<KanbanSyncAck>();
+      yield* Ref.update(waiters, (map) => new Map(map).set(opId, waiter));
       const payloadJson = encodeKanbanOpJson(op);
       yield* sql`
           INSERT INTO suite_kanban_outbox (
@@ -552,11 +587,6 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
 
     const pendingSummaries: Array<MirrorKanbanCardSummary> = [];
     if (artifactFilter === undefined) {
-      const idRows = yield* sql<CardIdRow>`
-          SELECT id FROM suite_mirror_kanban_cards
-          ${scopeOf(input.home)}
-        `.pipe(Effect.mapError(storeError));
-      const copyIds = new Set(idRows.map((row) => row.id));
       const pendingRows = yield* sql<OutboxRow>`
           SELECT op_id AS "opId", kind, card_id AS "cardId", thread_id AS "threadId",
                  payload_json AS "payloadJson", created_at AS "createdAt", state,
@@ -565,20 +595,27 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
           ${scopeOf(input.home)} AND state = 'pending' AND kind = 'card.create'
           ORDER BY created_at, rowid
         `.pipe(Effect.mapError(storeError));
-      const lowered = query.toLowerCase();
-      for (const row of pendingRows) {
-        if (copyIds.has(row.cardId)) continue;
-        const op = yield* decodePayload(row.payloadJson);
-        const summary = summaryOfPending(op);
-        if (input.status !== undefined && summary.status !== input.status) continue;
-        if (
-          lowered !== "" &&
-          !summary.title.toLowerCase().includes(lowered) &&
-          !(op.description ?? "").toLowerCase().includes(lowered)
-        ) {
-          continue;
+      if (pendingRows.length > 0) {
+        const idRows = yield* sql<CardIdRow>`
+            SELECT id FROM suite_mirror_kanban_cards
+            ${scopeOf(input.home)}
+          `.pipe(Effect.mapError(storeError));
+        const copyIds = new Set(idRows.map((row) => row.id));
+        const lowered = query.toLowerCase();
+        for (const row of pendingRows) {
+          if (copyIds.has(row.cardId)) continue;
+          const op = yield* decodePayload(row.payloadJson);
+          const summary = summaryOfPending(op);
+          if (input.status !== undefined && summary.status !== input.status) continue;
+          if (
+            lowered !== "" &&
+            !summary.title.toLowerCase().includes(lowered) &&
+            !(op.description ?? "").toLowerCase().includes(lowered)
+          ) {
+            continue;
+          }
+          pendingSummaries.push(summary);
         }
-        pendingSummaries.push(summary);
       }
     }
 
@@ -588,30 +625,14 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       `.pipe(Effect.mapError(storeError));
     const pendingCount = pendingCountRows[0]?.count ?? 0;
 
-    const failedRows =
-      input.threadId === null
-        ? []
-        : yield* sql<OutboxRow>`
-              SELECT op_id AS "opId", kind, card_id AS "cardId", thread_id AS "threadId",
-                     payload_json AS "payloadJson", created_at AS "createdAt", state,
-                     last_error AS "lastError"
-              FROM suite_kanban_outbox
-              ${scopeOf(input.home)} AND state = 'failed' AND thread_id = ${input.threadId as string}
-              ORDER BY created_at, rowid
-              LIMIT 5
-            `.pipe(Effect.mapError(storeError));
+    const failedNote = yield* failedNoteOf(input.home, input.threadId);
 
     const sentences: Array<string> = [];
     if (pendingCount > 0) {
       sentences.push(`${pendingCount} changes are waiting for the Suite's own machine.`);
     }
-    for (const row of failedRows) {
-      sentences.push(`The Suite's own machine refused: ${row.lastError ?? ""}`);
-    }
-    if (failedRows.length > 0) {
-      for (const row of failedRows) {
-        yield* deleteOutboxRow(input.home, row.opId);
-      }
+    if (failedNote !== undefined) {
+      sentences.push(failedNote);
     }
     if (board.omittedCards > 0) {
       sentences.push(`${board.omittedCards} older cards are only on the Suite's own machine.`);
@@ -630,6 +651,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
   const read: KanbanMirrorShape["read"] = Effect.fnUntraced(function* (input) {
     yield* requireShared(input.home);
     const resolved = yield* resolveCard(input.home, input.card);
+    const note = yield* failedNoteOf(input.home, input.threadId);
     if (resolved.tag === "pending") {
       const summary = summaryOfPending(resolved.op);
       return {
@@ -638,6 +660,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
         artifacts: [],
         comments: [],
         commentOffset: input.commentOffset,
+        ...(note === undefined ? {} : { note }),
       } satisfies MirrorKanbanCard;
     }
     const row = resolved.row;
@@ -663,16 +686,18 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
         createdAt: comment.createdAt,
       })),
       commentOffset: input.commentOffset,
+      ...(note === undefined ? {} : { note }),
     } satisfies MirrorKanbanCard;
   });
 
   const upsert: KanbanMirrorShape["upsert"] = Effect.fnUntraced(function* (input) {
     yield* requireShared(input.home);
+    yield* checkClientId(input.id);
     if (input.card !== undefined) {
       const resolved = yield* resolveCard(input.home, input.card);
       const base = summaryOfResolved(resolved);
       const cardId = cardIdOf(resolved);
-      const { op, ack } = yield* enqueueAndWait({
+      const { ack } = yield* enqueueAndWait({
         home: input.home,
         threadId: input.threadId,
         kind: "card.update",
@@ -685,8 +710,8 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
           ...(input.archived === undefined ? {} : { archived: input.archived }),
         },
       });
-      void op;
       yield* failIfAckFailed(input.home, ack);
+      const note = yield* failedNoteOf(input.home, input.threadId);
       const cardAck = Option.isSome(ack) ? ack.value.card : undefined;
       const pending = Option.isNone(ack);
       const resultBase = pending ? yield* freshSummary(input.home, cardId, base) : base;
@@ -700,6 +725,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
         archived: cardAck?.archived ?? input.archived ?? resultBase.archivedAt !== null,
         updatedAt: cardAck?.updatedAt ?? resultBase.updatedAt,
         ...(pending ? { pending: true } : {}),
+        ...(note === undefined ? {} : { note }),
       } satisfies MirrorKanbanUpsertResult;
     }
 
@@ -711,6 +737,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       const existing = yield* loadCardById(input.home, input.id);
       if (Option.isSome(existing)) {
         const row = existing.value;
+        const note = yield* failedNoteOf(input.home, input.threadId);
         return {
           id: row.id,
           cardKey: row.cardKey,
@@ -719,11 +746,13 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
           status: statusOf(row.status),
           archived: row.archivedAt !== null,
           updatedAt: row.updatedAt,
+          ...(note === undefined ? {} : { note }),
         } satisfies MirrorKanbanUpsertResult;
       }
       const pending = yield* loadPendingCreate(input.home, input.id);
       if (Option.isSome(pending)) {
         const summary = summaryOfPending(pending.value);
+        const note = yield* failedNoteOf(input.home, input.threadId);
         return {
           id: summary.id,
           cardKey: null,
@@ -733,6 +762,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
           archived: false,
           updatedAt: summary.updatedAt,
           pending: true,
+          ...(note === undefined ? {} : { note }),
         } satisfies MirrorKanbanUpsertResult;
       }
     }
@@ -749,11 +779,14 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       },
     });
     yield* failIfAckFailed(input.home, ack);
+    const note = yield* failedNoteOf(input.home, input.threadId);
     const cardAck = Option.isSome(ack) ? ack.value.card : undefined;
-    const pending = Option.isNone(ack);
-    const resultBase = pending
+    const resultBase = Option.isNone(ack)
       ? yield* freshSummary(input.home, cardId, summaryOfPending(op))
       : summaryOfPending(op);
+    // A snapshot that already carries the new card confirms the write, even when its ack was
+    // lost on the way: pending stays exactly for a card with no key yet.
+    const pending = Option.isNone(ack) && resultBase.cardKey === null;
     return {
       id: cardId,
       cardKey: cardAck?.cardKey ?? resultBase.cardKey,
@@ -764,11 +797,13 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       archived: cardAck?.archived ?? false,
       updatedAt: cardAck?.updatedAt ?? resultBase.updatedAt,
       ...(pending ? { pending: true } : {}),
+      ...(note === undefined ? {} : { note }),
     } satisfies MirrorKanbanUpsertResult;
   });
 
   const comment: KanbanMirrorShape["comment"] = Effect.fnUntraced(function* (input) {
     yield* requireShared(input.home);
+    yield* checkClientId(input.id);
     const resolved = yield* resolveCard(input.home, input.card);
     const base = summaryOfResolved(resolved);
     const cardId = cardIdOf(resolved);
@@ -781,6 +816,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       extra: { commentId, body: input.body },
     });
     yield* failIfAckFailed(input.home, ack);
+    const note = yield* failedNoteOf(input.home, input.threadId);
     const cardAck = Option.isSome(ack) ? ack.value.card : undefined;
     const pending = Option.isNone(ack);
     const resultBase = pending ? yield* freshSummary(input.home, cardId, base) : base;
@@ -792,6 +828,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       createdAt: commentCreatedAt,
       authorRole: "member" as const,
       ...(pending ? { pending: true } : {}),
+      ...(note === undefined ? {} : { note }),
     } satisfies MirrorKanbanCommentResult;
   });
 
@@ -810,6 +847,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       extra: { artifact: input.artifact },
     });
     yield* failIfAckFailed(input.home, ack);
+    const note = yield* failedNoteOf(input.home, input.threadId);
     const cardAck = Option.isSome(ack) ? ack.value.card : undefined;
     const pending = Option.isNone(ack);
     const resultBase = pending ? yield* freshSummary(input.home, cardId, base) : base;
@@ -822,6 +860,7 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
       artifacts:
         cardAck?.artifacts ?? overlayArtifacts(resultArtifacts, input.artifact, input.linked),
       ...(pending ? { pending: true } : {}),
+      ...(note === undefined ? {} : { note }),
     } satisfies MirrorKanbanLinkResult;
   });
 
@@ -981,11 +1020,38 @@ export const make = Effect.fn("KanbanMirror.make")(function* (sql: SqlClient.Sql
         ORDER BY created_at, rowid
         LIMIT ${KANBAN_OPS_PER_CALL}
       `.pipe(Effect.mapError(storeError));
+    const dirtyRows = yield* sql<{ readonly name: string }>`
+        SELECT name FROM suite_mirror_artifacts
+        ${scopeOf(input.home)} AND dirty = 1
+      `.pipe(Effect.mapError(storeError));
+    const dirtyArtifacts = new Set(dirtyRows.map((row) => row.name));
     const ops: Array<KanbanSyncOp> = [];
+    const included: Array<OutboxRow> = [];
     for (const row of rows) {
-      ops.push(yield* decodePayload(row.payloadJson));
+      const decoded = yield* decodePayload(row.payloadJson).pipe(Effect.option);
+      if (Option.isNone(decoded)) {
+        // One unreadable row must not stop the call: it is failed for good and the batch goes on.
+        yield* sql`
+            UPDATE suite_kanban_outbox
+            SET state = 'failed', last_error = 'This queued Kanban change could not be read.'
+            ${scopeOf(input.home)} AND op_id = ${row.opId} AND state = 'pending'
+          `.pipe(Effect.mapError(storeError));
+        continue;
+      }
+      const op = decoded.value;
+      // A link must not overtake the Artifact it names: that Artifact reaches home first, and
+      // this op and every later one wait for a later call, in order.
+      if (
+        op.kind === "artifact.link" &&
+        op.artifact !== undefined &&
+        dirtyArtifacts.has(op.artifact)
+      ) {
+        break;
+      }
+      ops.push(op);
+      included.push(row);
     }
-    for (const row of rows) {
+    for (const row of included) {
       yield* sql`
           UPDATE suite_kanban_outbox SET attempts = attempts + 1
           ${scopeOf(input.home)} AND op_id = ${row.opId} AND state = 'pending'

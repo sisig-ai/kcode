@@ -26,6 +26,7 @@ import {
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -831,10 +832,16 @@ const make = Effect.gen(function* () {
       // A thread deleted here drops out of the Suite's set until its environment sends it again, and
       // a coordinator chat is never a member, the same refusal `SuiteService.addThread` makes.
       const members: Array<ThreadId> = [];
+      let anyLookupFailed = false;
       for (const threadId of input.threadIds) {
-        const shell = yield* threads
-          .getThreadShell(threadId)
-          .pipe(Effect.orElseSucceed(() => null));
+        const shellExit = yield* Effect.exit(threads.getThreadShell(threadId));
+        if (Exit.isFailure(shellExit)) {
+          // A failed lookup is not an answer: the thread may still be a member here, so this call
+          // must not clear the Kanban copy or outbox the way a confirmed empty set does.
+          anyLookupFailed = true;
+          continue;
+        }
+        const shell = shellExit.value;
         if (
           shell !== null &&
           shell.deletedAt === null &&
@@ -843,6 +850,7 @@ const make = Effect.gen(function* () {
           members.push(threadId);
         }
       }
+      const hasMembersForKanban = members.length > 0 || anyLookupFailed;
       const existing = yield* sql<MirrorThreadRow>`
         SELECT thread_id AS "threadId", home_environment_id AS "homeEnvironmentId",
                suite_id AS "suiteId", suite_title AS "suiteTitle",
@@ -1037,14 +1045,24 @@ const make = Effect.gen(function* () {
         `.pipe(Effect.mapError(storeError("sync")));
       }
 
-      yield* kanban
+      // A Kanban failure never fails this call: artifacts, memory and wiki still sync, and the
+      // result omits the Kanban fields so home treats this call as "no Kanban".
+      const kanbanApplied = yield* kanban
         .applySync({
           home,
           kanban: input.kanban,
           holding: (input.waitMs ?? 0) > 0,
-          hasMembers: members.length > 0,
+          hasMembers: hasMembersForKanban,
         })
-        .pipe(Effect.mapError(storeError("sync")));
+        .pipe(
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("applying a Kanban sync from the Suite's own machine failed", {
+              suiteId: home.suiteId,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
 
       // The wiki stamp held before this call, and the copy this call may carry. A Suite with no
       // members left here keeps neither: its threads have left, so the copy goes with them. It
@@ -1068,12 +1086,23 @@ const make = Effect.gen(function* () {
       const seenKanban = yield* kanban.enqueueCount;
       const first = yield* collect(home, input);
       const firstMemory = yield* collectMemory(home, input.memory !== undefined);
-      const firstKanban = yield* kanban.collect({
-        home,
-        offered: input.kanban !== undefined,
-        sentRevision: input.kanban?.revision,
-        hasMembers: members.length > 0,
-      });
+      const collectKanban = () =>
+        kanban
+          .collect({
+            home,
+            offered: input.kanban !== undefined,
+            sentRevision: input.kanban?.revision,
+            hasMembers: hasMembersForKanban,
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("collecting queued Kanban changes failed", {
+                suiteId: home.suiteId,
+                cause,
+              }).pipe(Effect.as(undefined)),
+            ),
+          );
+      const firstKanban = yield* collectKanban();
       const wikiStampNow = (): Effect.Effect<string | null> =>
         Ref.get(wikiCopies).pipe(
           Effect.map((copies) =>
@@ -1089,10 +1118,12 @@ const make = Effect.gen(function* () {
         },
         memory: CollectedMemory,
         wikiStamp: string | null,
-        collectedKanban: {
-          readonly kanbanRevision: number | null;
-          readonly kanbanOps?: ReadonlyArray<KanbanSyncOp>;
-        },
+        collectedKanban:
+          | {
+              readonly kanbanRevision: number | null;
+              readonly kanbanOps?: ReadonlyArray<KanbanSyncOp>;
+            }
+          | undefined,
       ): SuiteSyncResult => ({
         need: collected.need,
         changed: collected.changed,
@@ -1101,10 +1132,14 @@ const make = Effect.gen(function* () {
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp,
-        kanbanRevision: collectedKanban.kanbanRevision,
-        ...(collectedKanban.kanbanOps === undefined
-          ? {}
-          : { kanbanOps: collectedKanban.kanbanOps }),
+        ...(kanbanApplied && collectedKanban !== undefined
+          ? {
+              kanbanRevision: collectedKanban.kanbanRevision,
+              ...(collectedKanban.kanbanOps === undefined
+                ? {}
+                : { kanbanOps: collectedKanban.kanbanOps }),
+            }
+          : {}),
       });
       const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, input.waitMs ?? 0));
       // Nothing to hold for while the home side still has artifacts to push: it answers in one call.
@@ -1127,6 +1162,7 @@ const make = Effect.gen(function* () {
       }
       if (
         input.kanban !== undefined &&
+        firstKanban !== undefined &&
         ((firstKanban.kanbanOps?.length ?? 0) > 0 ||
           input.kanban.revision !== firstKanban.kanbanRevision)
       ) {
@@ -1141,12 +1177,7 @@ const make = Effect.gen(function* () {
       );
       const after = yield* collect(home, input);
       const afterMemory = yield* collectMemory(home, input.memory !== undefined);
-      const afterKanban = yield* kanban.collect({
-        home,
-        offered: input.kanban !== undefined,
-        sentRevision: input.kanban?.revision,
-        hasMembers: members.length > 0,
-      });
+      const afterKanban = yield* collectKanban();
       return result(after, afterMemory, yield* wikiStampNow(), afterKanban);
     },
     Effect.mapError(storeError("sync")),

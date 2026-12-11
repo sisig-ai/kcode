@@ -761,13 +761,17 @@ it.live("a forged sync caller cannot write another Suite's board", () =>
       })) as unknown as SuiteKanbanCommentResult;
       expect(valid).toMatchObject({ cardKey: "PK-001", authorRole: "member" });
       expect(valid.pending).toBeUndefined();
+      // The member thread's own forged op is reported in this comment's note and consumed; the
+      // outsider's op belongs to another thread, so its failed row stays for that thread.
+      expect(valid.note).toContain(
+        `The Suite's own machine refused: No Kanban card "${betaCard.id}" in this Suite.`,
+      );
 
       const outbox = yield* linked.sql<OutboxRow>`
         SELECT op_id AS "opId", state, last_error AS "lastError" FROM suite_kanban_outbox
         WHERE op_id IN (${forgedTarget.opId}, ${forgedAuthor.opId}) ORDER BY created_at, rowid
       `;
       expect(outbox.map(({ opId, state }) => ({ opId, state }))).toEqual([
-        { opId: forgedTarget.opId, state: "failed" },
         { opId: forgedAuthor.opId, state: "failed" },
       ]);
       expect(outbox.every(({ lastError }) => lastError !== null && lastError.length > 0)).toBe(
@@ -778,6 +782,23 @@ it.live("a forged sync caller cannot write another Suite's board", () =>
       expect(betaAfter.title).toBe(betaCard.title);
       expect(betaAfter.status).toBe(betaCard.status);
       expect(betaAfter.updatedAt).toBe(betaCard.updatedAt);
+
+      // Both forged ops were recorded as refusals on home, and neither moved a revision: this
+      // Suite's revision counts only its own card create and the valid comment.
+      const applied = yield* home.sql<{ readonly opId: string; readonly error: string | null }>`
+        SELECT op_id AS "opId", error FROM suite_kanban_applied_ops
+        WHERE op_id IN (${forgedTarget.opId}, ${forgedAuthor.opId}) ORDER BY applied_at, rowid
+      `;
+      expect(applied.map(({ opId }) => opId)).toEqual([forgedTarget.opId, forgedAuthor.opId]);
+      expect(applied.every(({ error }) => error !== null && error.length > 0)).toBe(true);
+      const revisions = yield* home.sql<RevisionRow>`
+        SELECT kanban_revision AS "revision" FROM suites WHERE suite_id = ${suite.id}
+      `;
+      const betaRevisions = yield* home.sql<RevisionRow>`
+        SELECT kanban_revision AS "revision" FROM suites WHERE suite_id = ${suiteB.id}
+      `;
+      expect(revisions[0]?.revision).toBe(2);
+      expect(betaRevisions[0]?.revision).toBe(1);
 
       const homeRead = yield* home.kanban.readCard({ suiteId: suite.id, card: "PK-001" });
       expect(homeRead.title).toBe("Alpha card");

@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type { KanbanSyncCard } from "../kanban/kanbanSync.ts";
@@ -76,14 +77,15 @@ const makeLayer = (
 };
 
 const withMirror = <A, E>(
-  body: (mirror: SuiteMirror.SuiteMirrorShape) => Effect.Effect<A, E>,
+  body: (mirror: SuiteMirror.SuiteMirrorShape, sql: SqlClient.SqlClient) => Effect.Effect<A, E>,
   threads?: ReadonlyArray<ThreadId>,
   coordinatorThreads?: ReadonlyArray<ThreadId>,
 ) =>
   Effect.gen(function* () {
     yield* runMigrations();
     const mirror = yield* SuiteMirror.SuiteMirror;
-    return yield* body(mirror);
+    const sql = yield* SqlClient.SqlClient;
+    return yield* body(mirror, sql);
   }).pipe(Effect.provide(makeLayer(threads, coordinatorThreads)));
 
 it.effect("a sync registers the Suite's member threads here and replaces the set", () =>
@@ -1273,7 +1275,13 @@ it.effect("an older home syncs artifacts here while every Kanban tool refuses as
       const failures = [
         yield* Effect.flip(mirror.kanban.list({ home, threadId: thread, limit: 50, offset: 0 })),
         yield* Effect.flip(
-          mirror.kanban.read({ home, card: "PK-001", commentLimit: 50, commentOffset: 0 }),
+          mirror.kanban.read({
+            home,
+            threadId: thread,
+            card: "PK-001",
+            commentLimit: 50,
+            commentOffset: 0,
+          }),
         ),
         yield* Effect.flip(mirror.kanban.upsert({ home, threadId: thread, title: "Nope" })),
         yield* Effect.flip(
@@ -1335,10 +1343,14 @@ it.effect("another link session sees none of this link's board, pending ops or s
       );
       assert.strictEqual(seenByB.kanbanRevision, null);
       assert.deepStrictEqual(seenByB.kanbanOps, [], "link B offers none of link A's ops");
-      assert.strictEqual(
-        (yield* mirror.kanban.list({ home: homeB, threadId: thread, limit: 50, offset: 0 })).total,
-        0,
+      assert.isFalse(
+        yield* mirror.kanban.shared(homeB),
+        "link B's board has no snapshot yet, so it is not shared",
       );
+      const refusedB = yield* Effect.flip(
+        mirror.kanban.list({ home: homeB, threadId: thread, limit: 50, offset: 0 }),
+      );
+      assert.include(refusalReason(refusedB), "not supported by home build");
 
       yield* shareKanban(
         mirror,
@@ -1348,6 +1360,7 @@ it.effect("another link session sees none of this link's board, pending ops or s
       );
       const readA = yield* mirror.kanban.read({
         home: homeA,
+        threadId: thread,
         card: "PK-001",
         commentLimit: 50,
         commentOffset: 0,
@@ -1364,6 +1377,7 @@ it.effect("another link session sees none of this link's board, pending ops or s
       assert.strictEqual(
         (yield* mirror.kanban.read({
           home: homeB,
+          threadId: thread,
           card: "PK-009",
           commentLimit: 50,
           commentOffset: 0,
@@ -1384,6 +1398,7 @@ it.effect("a Kanban snapshot's freshness is its revision alone", () =>
       assert.strictEqual(
         (yield* mirror.kanban.read({
           home,
+          threadId: thread,
           card: "PK-001",
           commentLimit: 50,
           commentOffset: 0,
@@ -1398,6 +1413,7 @@ it.effect("a Kanban snapshot's freshness is its revision alone", () =>
       assert.strictEqual(
         (yield* mirror.kanban.read({
           home,
+          threadId: thread,
           card: "PK-001",
           commentLimit: 50,
           commentOffset: 0,
@@ -1409,6 +1425,7 @@ it.effect("a Kanban snapshot's freshness is its revision alone", () =>
       assert.strictEqual(
         (yield* mirror.kanban.read({
           home,
+          threadId: thread,
           card: "PK-001",
           commentLimit: 50,
           commentOffset: 0,
@@ -1439,6 +1456,259 @@ it.effect("a sync with no members left clears the Kanban board copy and outbox",
 
       const offered = yield* sync(mirror, syncInput({ kanban: { revision: 1, prefix: "PK" } }));
       assert.deepStrictEqual(offered.kanbanOps, [], "the pending op went with the copy");
+    }),
+  ),
+);
+
+it.effect("a corrupt queued Kanban change is failed and skipped while artifacts still sync", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror, sql) {
+      yield* shareKanban(mirror, 1, [kanbanCard()]);
+      const pending = yield* pendingKanbanCreate(mirror, home, "0000000000d1");
+      assert.isTrue(pending.pending);
+      const corruptOpId = "00000000-0000-4000-8000-0000000000d2";
+      yield* sql`
+        INSERT INTO suite_kanban_outbox (
+          op_id, home_environment_id, suite_id, link_session_id, kind, card_id, thread_id,
+          payload_json, created_at
+        ) VALUES (
+          ${corruptOpId}, ${homeEnvironmentId}, ${suiteId}, ${linkSessionId}, 'card.create',
+          ${"00000000-0000-4000-8000-0000000000d3"}, ${thread}, '{not json',
+          '1960-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* mirror.write({ home, name: "plan.md", content: "# Plan", threadId: thread });
+
+      const synced = yield* sync(mirror, syncInput({ kanban: { revision: 1, prefix: "PK" } }));
+      assert.deepStrictEqual(
+        synced.changed.map(({ name }) => name),
+        ["plan.md"],
+        "the artifact change in the same call still syncs",
+      );
+      assert.strictEqual(
+        synced.kanbanOps?.length,
+        1,
+        "the valid op after the corrupt row is offered",
+      );
+      assert.strictEqual(synced.kanbanOps?.[0]?.cardId, pending.id);
+
+      const rows = yield* sql<{ readonly state: string; readonly lastError: string | null }>`
+        SELECT state, last_error AS "lastError" FROM suite_kanban_outbox WHERE op_id = ${corruptOpId}
+      `;
+      assert.strictEqual(rows[0]?.state, "failed");
+      assert.strictEqual(rows[0]?.lastError, "This queued Kanban change could not be read.");
+    }),
+  ),
+);
+
+it.effect("a card link waits until its dirty Artifact has been acknowledged", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* shareKanban(mirror, 1, [kanbanCard()]);
+      yield* mirror.write({ home, name: "new.md", content: "# New", threadId: thread });
+      const linkFiber = yield* mirror.kanban
+        .link({ home, threadId: thread, card: "PK-001", artifact: "new.md", linked: true })
+        .pipe(Effect.forkChild);
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      yield* TestClock.adjust("3 seconds");
+      assert.isTrue((yield* Fiber.join(linkFiber)).pending);
+
+      const first = yield* sync(mirror, syncInput({ kanban: { revision: 1, prefix: "PK" } }));
+      assert.deepStrictEqual(
+        first.changed.map(({ name }) => name),
+        ["new.md"],
+      );
+      assert.deepStrictEqual(
+        first.kanbanOps,
+        [],
+        "the link is not offered while its artifact is still dirty here",
+      );
+      const sent = first.changed[0];
+      assert.ok(sent !== undefined);
+
+      const second = yield* sync(
+        mirror,
+        syncInput({
+          kanban: { revision: 1, prefix: "PK" },
+          acks: [{ name: "new.md", revision: 1, localSeq: sent.localSeq }],
+        }),
+      );
+      assert.deepStrictEqual(second.changed, [], "the artifact change was acknowledged");
+      assert.strictEqual(second.kanbanOps?.length, 1, "the link is offered on a later call");
+      assert.strictEqual(second.kanbanOps?.[0]?.kind, "artifact.link");
+      assert.strictEqual(second.kanbanOps?.[0]?.artifact, "new.md");
+    }),
+  ),
+);
+
+it.effect("a held sync call ends when a Kanban op is enqueued here", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* shareKanban(mirror, 1, [kanbanCard()]);
+      const waiting = yield* sync(
+        mirror,
+        syncInput({ kanban: { revision: 1, prefix: "PK" }, waitMs: 240_000 }),
+      ).pipe(Effect.forkChild);
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      assert.isUndefined(waiting.pollUnsafe(), "the call holds while nothing changes");
+
+      const upsertFiber = yield* mirror.kanban
+        .upsert({ home, threadId: thread, title: "Wake card" })
+        .pipe(Effect.forkChild);
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      assert.isDefined(waiting.pollUnsafe(), "the enqueue ended the hold");
+
+      const result = yield* Fiber.join(waiting);
+      assert.strictEqual(result.kanbanOps?.length, 1);
+      assert.strictEqual(result.kanbanOps?.[0]?.kind, "card.create");
+
+      yield* TestClock.adjust("3 seconds");
+      assert.isTrue((yield* Fiber.join(upsertFiber)).pending);
+    }),
+  ),
+);
+
+it.effect("a Kanban enqueue does not wake an older home's held call", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      const homeB: SuiteMirror.SuiteMirrorHome = {
+        ...home,
+        suiteId: SuiteId.make("suite:beta"),
+        linkSessionId: "link:b",
+      };
+      yield* shareKanban(mirror, 1, [kanbanCard()]);
+      yield* sync(
+        mirror,
+        syncInput({
+          suiteId: homeB.suiteId,
+          kanban: {
+            revision: 1,
+            prefix: "PK",
+            snapshot: { cards: [kanbanCard()], omittedCards: 0 },
+          },
+        }),
+        "link:b",
+      );
+
+      const waiting = yield* sync(mirror, syncInput({ waitMs: 30_000 })).pipe(Effect.forkChild);
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      assert.isUndefined(waiting.pollUnsafe(), "the older home's call holds");
+
+      const pendingFiber = yield* pendingKanbanCreate(mirror, homeB, "0000000000e1").pipe(
+        Effect.forkChild,
+      );
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      yield* settle;
+      assert.isUndefined(
+        waiting.pollUnsafe(),
+        "a Kanban enqueue here does not wake a call that carried no kanban",
+      );
+
+      yield* TestClock.adjust("31 seconds");
+      assert.strictEqual((yield* Fiber.join(waiting)).kanbanRevision, null);
+      assert.isTrue((yield* Fiber.join(pendingFiber)).pending);
+    }),
+  ),
+);
+
+it.effect("a failed thread lookup does not clear the Kanban copy or outbox", () => {
+  let failNextLookup = false;
+  const threadService = Layer.mock(ThreadManagementService.ThreadManagementService)({
+    getThreadShell: (threadId: ThreadId) =>
+      Effect.suspend(() => {
+        if (failNextLookup) {
+          failNextLookup = false;
+          return Effect.die(new Error("thread lookup down")) as never;
+        }
+        return Effect.succeed(
+          threadId === thread
+            ? ({
+                id: threadId,
+                deletedAt: null,
+                projectId: ProjectId.make("project:one"),
+              } as never)
+            : null,
+        );
+      }),
+  });
+  const layers = () => {
+    const database = NodeSqliteClient.layer({ filename: ":memory:" });
+    return Layer.mergeAll(
+      database,
+      SuiteMirror.layer.pipe(Layer.provide(database), Layer.provide(threadService)),
+      NodeServices.layer,
+    );
+  };
+  return Effect.gen(function* () {
+    yield* runMigrations();
+    const mirror = yield* SuiteMirror.SuiteMirror;
+    yield* shareKanban(mirror, 1, [kanbanCard()]);
+    const pending = yield* pendingKanbanCreate(mirror, home, "0000000000f1");
+    assert.isTrue(pending.pending);
+
+    failNextLookup = true;
+    const during = yield* sync(mirror, syncInput({ kanban: { revision: 99, prefix: "PK" } }));
+    assert.strictEqual(
+      during.kanbanRevision,
+      1,
+      "the board revision is answered, not the sent one: the copy was kept",
+    );
+    assert.strictEqual(during.kanbanOps?.length, 1, "the pending op is offered again");
+    assert.isTrue(yield* mirror.kanban.shared(home), "the board is still shared");
+    assert.strictEqual(
+      (yield* mirror.kanban.read({
+        home,
+        threadId: thread,
+        card: "PK-001",
+        commentLimit: 50,
+        commentOffset: 0,
+      })).title,
+      "Home card",
+    );
+
+    const after = yield* sync(mirror, syncInput({ kanban: { revision: 1, prefix: "PK" } }));
+    assert.strictEqual(after.kanbanOps?.length, 1, "the op survives until it is answered");
+  }).pipe(Effect.provide(layers()));
+});
+
+it.effect("a client id that is not a UUID is refused before anything is queued", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      yield* shareKanban(mirror, 1, [kanbanCard()]);
+
+      const badUpsert = yield* Effect.flip(
+        mirror.kanban.upsert({ home, threadId: thread, id: "not-a-uuid", title: "Nope" }),
+      );
+      assert.strictEqual(badUpsert._tag, "SuiteInputError");
+      assert.strictEqual(refusalReason(badUpsert), "A client id needs to be a UUID.");
+
+      const badComment = yield* Effect.flip(
+        mirror.kanban.comment({
+          home,
+          threadId: thread,
+          card: "PK-001",
+          body: "Nope",
+          id: "PK-001",
+        }),
+      );
+      assert.strictEqual(badComment._tag, "SuiteInputError");
+      assert.strictEqual(refusalReason(badComment), "A client id needs to be a UUID.");
+
+      const offered = yield* sync(mirror, syncInput({ kanban: { revision: 1, prefix: "PK" } }));
+      assert.deepStrictEqual(offered.kanbanOps, [], "nothing was queued");
     }),
   ),
 );

@@ -6,12 +6,14 @@ import {
   type SuiteArtifactName,
   type SuiteId,
   ThreadId,
+  suiteScopeId,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as SuiteKanban from "./SuiteKanban.ts";
 import {
@@ -41,6 +43,7 @@ interface KanbanCardRow {
 
 interface KanbanCommentRow {
   readonly id: string;
+  readonly cardId: string;
   readonly body: string;
   readonly authorRole: string;
   readonly authorThreadId: string | null;
@@ -51,7 +54,13 @@ interface ArtifactNameRow {
   readonly name: string;
 }
 
-interface CountRow {
+interface CardLinkRow {
+  readonly cardId: string;
+  readonly name: string;
+}
+
+interface CardCountRow {
+  readonly cardId: string;
   readonly count: number;
 }
 
@@ -128,32 +137,50 @@ export const buildKanbanSnapshot = Effect.fn("KanbanRemote.buildKanbanSnapshot")
         WHERE suite_id = ${suiteId}
         ORDER BY CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END, updated_at DESC, seq DESC
       `;
-        const built: Array<KanbanSyncCard> = [];
-        for (const card of cardRows) {
-          const links = yield* sql<ArtifactNameRow>`
-          SELECT artifact_name AS "name"
+        const linkRows = yield* sql<CardLinkRow>`
+          SELECT card_id AS "cardId", artifact_name AS "name"
           FROM suite_kanban_card_artifacts
-          WHERE suite_id = ${suiteId} AND card_id = ${card.id}
-          ORDER BY artifact_name
+          WHERE suite_id = ${suiteId}
+          ORDER BY card_id, artifact_name
         `;
-          const totals = yield* sql<CountRow>`
-          SELECT COUNT(*) AS "count"
+        const linksByCard = new Map<string, Array<string>>();
+        for (const link of linkRows) {
+          const names = linksByCard.get(link.cardId) ?? [];
+          names.push(link.name);
+          linksByCard.set(link.cardId, names);
+        }
+        const countRows = yield* sql<CardCountRow>`
+          SELECT card_id AS "cardId", COUNT(*) AS "count"
           FROM suite_kanban_comments
-          WHERE suite_id = ${suiteId} AND card_id = ${card.id}
+          WHERE suite_id = ${suiteId}
+          GROUP BY card_id
         `;
-          const comments = yield* sql<KanbanCommentRow>`
-          SELECT id, body, author_role AS "authorRole", author_thread_id AS "authorThreadId",
-                 created_at AS "createdAt"
+        const countsByCard = new Map(countRows.map((row) => [row.cardId, row.count]));
+        const commentRows = yield* sql<KanbanCommentRow>`
+          SELECT id, card_id AS "cardId", body, author_role AS "authorRole",
+                 author_thread_id AS "authorThreadId", created_at AS "createdAt"
           FROM (
-            SELECT id, body, author_role, author_thread_id, created_at, rowid AS "ord"
+            SELECT id, card_id, body, author_role, author_thread_id, created_at,
+                   rowid AS "ord",
+                   ROW_NUMBER() OVER (
+                     PARTITION BY card_id
+                     ORDER BY created_at DESC, rowid DESC
+                   ) AS "rn"
             FROM suite_kanban_comments
-            WHERE suite_id = ${suiteId} AND card_id = ${card.id}
-            ORDER BY created_at DESC, rowid DESC
-            LIMIT ${MAX_SNAPSHOT_COMMENTS}
+            WHERE suite_id = ${suiteId}
           )
-          ORDER BY created_at ASC, "ord" ASC
+          WHERE "rn" <= ${MAX_SNAPSHOT_COMMENTS}
+          ORDER BY card_id, created_at ASC, "ord" ASC
         `;
-          built.push({
+        const commentsByCard = new Map<string, Array<KanbanCommentRow>>();
+        for (const comment of commentRows) {
+          const comments = commentsByCard.get(comment.cardId) ?? [];
+          comments.push(comment);
+          commentsByCard.set(comment.cardId, comments);
+        }
+        const built = cardRows.map((card) => {
+          const comments = commentsByCard.get(card.id) ?? [];
+          return {
             id: card.id,
             cardKey: card.cardKey,
             seq: card.seq,
@@ -164,8 +191,8 @@ export const buildKanbanSnapshot = Effect.fn("KanbanRemote.buildKanbanSnapshot")
             archivedAt: card.archivedAt,
             createdAt: card.createdAt,
             updatedAt: card.updatedAt,
-            artifacts: links.map((link) => link.name),
-            commentCount: totals[0]?.count ?? comments.length,
+            artifacts: linksByCard.get(card.id) ?? [],
+            commentCount: countsByCard.get(card.id) ?? comments.length,
             comments: comments.map((comment) => ({
               id: comment.id,
               body: comment.body,
@@ -173,8 +200,8 @@ export const buildKanbanSnapshot = Effect.fn("KanbanRemote.buildKanbanSnapshot")
               authorThreadId: comment.authorThreadId,
               createdAt: comment.createdAt,
             })),
-          });
-        }
+          } satisfies KanbanSyncCard;
+        });
         let remaining = budget;
         const kept: Array<KanbanSyncCard> = [];
         for (const card of built) {
@@ -215,6 +242,7 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
   const sql = yield* SqlClient.SqlClient;
   const suites = yield* SuiteService.SuiteService;
   const kanban = yield* SuiteKanban.SuiteKanban;
+  const controlPlane = yield* ControlPlane.ControlPlane;
   const pending: Array<PendingAck> = [];
 
   const buildAck = Effect.fnUntraced(function* (item: PendingAck) {
@@ -289,7 +317,9 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
     return acks;
   });
 
-  const recordApplied = Effect.fn("KanbanRemote.recordApplied")(function* (
+  // The record insert runs inside the caller's transaction, so the service write and its record
+  // commit together or not at all; the prune runs after the commit and never decides the outcome.
+  const insertApplied = Effect.fnUntraced(function* (
     op: KanbanSyncOp,
     outcome: {
       readonly cardId: string | null;
@@ -297,32 +327,29 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
       readonly error: string | null;
     },
   ) {
-    return yield* Effect.gen(function* () {
-      yield* sql`
-        INSERT OR IGNORE INTO suite_kanban_applied_ops (
-          op_id, suite_id, source_environment_id, card_id, comment_id, error, applied_at
-        ) VALUES (
-          ${op.opId}, ${input.suiteId}, ${input.sourceEnvironmentId}, ${outcome.cardId},
-          ${outcome.commentId}, ${outcome.error}, ${yield* nowIso}
+    yield* sql`
+      INSERT OR IGNORE INTO suite_kanban_applied_ops (
+        op_id, suite_id, source_environment_id, card_id, comment_id, error, applied_at
+      ) VALUES (
+        ${op.opId}, ${input.suiteId}, ${input.sourceEnvironmentId}, ${outcome.cardId},
+        ${outcome.commentId}, ${outcome.error}, ${yield* nowIso}
+      )
+    `;
+  });
+
+  const pruneApplied = Effect.fnUntraced(function* () {
+    yield* sql`
+      DELETE FROM suite_kanban_applied_ops
+      WHERE suite_id = ${input.suiteId}
+        AND op_id NOT IN (
+          SELECT op_id FROM suite_kanban_applied_ops
+          WHERE suite_id = ${input.suiteId}
+          ORDER BY applied_at DESC, rowid DESC
+          LIMIT ${APPLIED_OPS_KEPT}
         )
-      `;
-      yield* sql`
-        DELETE FROM suite_kanban_applied_ops
-        WHERE suite_id = ${input.suiteId}
-          AND op_id NOT IN (
-            SELECT op_id FROM suite_kanban_applied_ops
-            WHERE suite_id = ${input.suiteId}
-            ORDER BY applied_at DESC, rowid DESC
-            LIMIT ${APPLIED_OPS_KEPT}
-          )
-      `;
-      return true;
-    }).pipe(
+    `.pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("recording an applied Kanban change failed; stopping this batch", {
-          opId: op.opId,
-          cause,
-        }).pipe(Effect.as(false)),
+        Effect.logWarning("pruning applied Kanban changes failed", { cause }),
       ),
     );
   });
@@ -350,6 +377,20 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
     );
 
   for (const op of input.ops) {
+    // A standby copy must not judge a Suite missing, archived or memberless from its stale rows:
+    // without the lease the whole batch is retryable, with no ack and nothing recorded.
+    const owned = yield* controlPlane.isOwnedHere(suiteScopeId(input.suiteId)).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning(
+          "checking the Suite lease for a Kanban change failed; stopping this batch",
+          {
+            opId: op.opId,
+            cause,
+          },
+        ).pipe(Effect.as(false)),
+      ),
+    );
+    if (!owned) break;
     const lookup = yield* sql<AppliedOpRow>`
       SELECT suite_id AS "suiteId", source_environment_id AS "sourceEnvironmentId",
              card_id AS "cardId", comment_id AS "commentId", error
@@ -393,14 +434,25 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
     );
     if (suiteOutcome.tag === "stop") break;
 
-    const permanent = (reason: string) =>
-      recordApplied(op, { cardId: op.cardId, commentId: op.commentId ?? null, error: reason }).pipe(
-        Effect.map((recorded) => {
-          if (recorded)
-            pending.push({ opId: op.opId, failed: reason, cardId: null, commentId: null });
-          return recorded;
-        }),
-      );
+    const permanent = Effect.fnUntraced(function* (reason: string) {
+      const recorded = yield* sql
+        .withTransaction(
+          insertApplied(op, { cardId: op.cardId, commentId: op.commentId ?? null, error: reason }),
+        )
+        .pipe(
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("recording a refused Kanban change failed; stopping this batch", {
+              opId: op.opId,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+      if (!recorded) return false;
+      yield* pruneApplied();
+      pending.push({ opId: op.opId, failed: reason, cardId: null, commentId: null });
+      return true;
+    });
 
     if (suiteOutcome.tag === "missing") {
       if (!(yield* permanent(SUITE_MISSING))) break;
@@ -429,23 +481,24 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
     }
 
     const actor: SuiteKanban.KanbanActor = { role: "member", threadId: ThreadId.make(opThreadId) };
-    const outcome =
+    const serviceIds: Effect.Effect<
+      { readonly cardId: string; readonly commentId: string | null },
+      SuiteKanban.SuiteKanbanError
+    > =
       op.kind === "card.create"
-        ? yield* classify(
-            kanban.createCard({
+        ? kanban
+            .createCard({
               suiteId: input.suiteId,
               id: op.cardId,
               title: op.title ?? "",
               ...(op.description === undefined ? {} : { description: op.description }),
               ...(op.status === undefined ? {} : { status: op.status as KanbanCardStatusType }),
               actor,
-            }),
-            (card) => ({ cardId: card.id, commentId: null }),
-            op,
-          )
+            })
+            .pipe(Effect.map((card) => ({ cardId: card.id, commentId: null })))
         : op.kind === "card.update"
-          ? yield* classify(
-              kanban.updateCard({
+          ? kanban
+              .updateCard({
                 suiteId: input.suiteId,
                 card: op.cardId,
                 ...(op.title === undefined ? {} : { title: op.title }),
@@ -454,47 +507,64 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
                 ...(op.position === undefined ? {} : { position: op.position }),
                 ...(op.archived === undefined ? {} : { archived: op.archived }),
                 actor,
-              }),
-              (card) => ({ cardId: card.id, commentId: null }),
-              op,
-            )
+              })
+              .pipe(Effect.map((card) => ({ cardId: card.id, commentId: null })))
           : op.kind === "comment.add"
-            ? yield* classify(
-                kanban.addComment({
+            ? kanban
+                .addComment({
                   suiteId: input.suiteId,
                   card: op.cardId,
                   ...(op.commentId === undefined ? {} : { id: op.commentId }),
                   body: op.body ?? "",
                   actor,
-                }),
-                (comment) => ({ cardId: comment.cardId, commentId: comment.id }),
-                op,
-              )
-            : yield* classify(
-                kanban.setArtifactLink({
+                })
+                .pipe(Effect.map((comment) => ({ cardId: comment.cardId, commentId: comment.id })))
+            : kanban
+                .setArtifactLink({
                   suiteId: input.suiteId,
                   card: op.cardId,
                   artifact: (op.artifact ?? "") as SuiteArtifactName,
                   linked: op.kind === "artifact.link",
                   actor,
-                }),
-                (card) => ({ cardId: card.id, commentId: null }),
-                op,
-              );
+                })
+                .pipe(Effect.map((card) => ({ cardId: card.id, commentId: null })));
+    // The service runs its own transaction, which nests here as a savepoint: a permanent refusal
+    // rolls that savepoint back and the outer transaction still records it, while a failed record
+    // insert rolls the whole op back so a re-delivery applies it exactly once.
+    const outcome = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const classified = yield* classify(serviceIds, (ids) => ids, op);
+          if (classified.tag === "applied") {
+            yield* insertApplied(op, {
+              cardId: classified.cardId,
+              commentId: classified.commentId,
+              error: null,
+            });
+          } else if (classified.tag === "permanent") {
+            yield* insertApplied(op, {
+              cardId: op.cardId,
+              commentId: op.commentId ?? null,
+              error: classified.reason,
+            });
+          }
+          return classified;
+        }),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("recording an applied Kanban change failed; stopping this batch", {
+            opId: op.opId,
+            cause,
+          }).pipe(Effect.as({ tag: "stop" as const })),
+        ),
+      );
 
-    if (outcome.tag === "retryable") break;
+    if (outcome.tag === "stop" || outcome.tag === "retryable") break;
+    yield* pruneApplied();
     if (outcome.tag === "permanent") {
-      if (!(yield* permanent(outcome.reason))) break;
+      pending.push({ opId: op.opId, failed: outcome.reason, cardId: null, commentId: null });
       continue;
-    }
-    if (
-      !(yield* recordApplied(op, {
-        cardId: outcome.cardId,
-        commentId: outcome.commentId,
-        error: null,
-      }))
-    ) {
-      break;
     }
     pending.push({ opId: op.opId, cardId: outcome.cardId, commentId: outcome.commentId });
   }

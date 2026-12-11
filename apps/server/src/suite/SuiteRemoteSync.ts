@@ -282,6 +282,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(SqlClient.SqlClient, sql),
       Effect.provideService(SuiteKanban.SuiteKanban, kanban),
       Effect.provideService(SuiteService.SuiteService, suites),
+      Effect.provideService(ControlPlane.ControlPlane, controlPlane),
     );
 
   // No calling thread here: the Suite's own environment drives the sync for itself.
@@ -675,7 +676,15 @@ const make = Effect.gen(function* () {
     const shares = peer.sharesMemory;
     const sharesWikiBefore = peer.sharesWiki;
     const sharesKanbanBefore = peer.sharesKanban;
-    const kanbanNow = yield* readKanbanNow(suite.id);
+    // A Kanban read failure sends no kanban argument on this call; artifacts, memory and wiki go on.
+    const kanbanNow = yield* readKanbanNow(suite.id).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("reading the Kanban revision for a linked environment failed", {
+          suiteId: suite.id,
+          cause,
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
     const readsOriginsBefore = peer.readsOrigins;
     // The wiki stamp folds the owner-memory stamp in: the standing-orders page is owner memory
     // rendered, and no wiki table moves when that memory changes.
@@ -686,7 +695,8 @@ const make = Effect.gen(function* () {
       hold &&
       shares !== "unknown" &&
       sharesWikiBefore !== "unknown" &&
-      sharesKanbanBefore !== "unknown";
+      sharesKanbanBefore !== "unknown" &&
+      kanbanNow !== undefined;
     const call = () =>
       callPeer(
         suite.id,
@@ -700,8 +710,8 @@ const make = Effect.gen(function* () {
           shares === "yes",
           wikiStamp,
           sharesWikiBefore === "yes",
-          kanbanNow,
-          sharesKanbanBefore === "yes",
+          kanbanNow ?? { prefix: "", revision: 0 },
+          sharesKanbanBefore === "yes" && kanbanNow !== undefined,
         ),
       );
     // Only a hold is worth interrupting. A follow-up call answers at once, and cancelling it would
@@ -730,7 +740,9 @@ const make = Effect.gen(function* () {
     peer.readsOrigins = result.memoryOrigins === true;
     const appliesMemory = peer.sharesMemory === "yes";
     const appliesWiki = peer.sharesWiki === "yes";
-    const appliesKanban = peer.sharesKanban === "yes";
+    // An answer without a Kanban revision while already "yes" (that machine's Kanban failed)
+    // applies no ops and sends no snapshot on this step, without flipping the peer to "no".
+    const appliesKanban = peer.sharesKanban === "yes" && result.kanbanRevision !== undefined;
     // A peer that just said it shares memory must be offered the goal and stamp at once, not on a
     // hold that would only end after a change it has never been able to report.
     const probed = shares === "unknown" && appliesMemory;
@@ -746,21 +758,72 @@ const make = Effect.gen(function* () {
     );
     const applied = yield* applyChanged(suite.id, result.changed);
     // Kanban ops run after the artifacts, so a link to an artifact written in this same call works.
+    // Any Kanban step failing here only drops Kanban from this exchange: it is logged, no kanban
+    // argument is pushed, and the other parts of the sync still send their acknowledgements.
     const offeredKanbanOps = appliesKanban ? (result.kanbanOps ?? []) : [];
-    const kanbanAcks = appliesKanban
-      ? yield* applyKanbanOps(suite.id, target, offeredKanbanOps)
-      : [];
-    const kanbanAfter = yield* readKanbanNow(suite.id);
-    const pushKanban =
+    let kanbanStepFailed = kanbanNow === undefined;
+    let kanbanAcks: ReadonlyArray<KanbanSyncAck> = [];
+    if (appliesKanban && !kanbanStepFailed) {
+      const appliedOps = yield* applyKanbanOps(suite.id, target, offeredKanbanOps).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("applying Kanban changes from a linked environment failed", {
+            suiteId: suite.id,
+            cause,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (appliedOps === undefined) kanbanStepFailed = true;
+      else kanbanAcks = appliedOps;
+    }
+    let kanbanAfter: { readonly prefix: string; readonly revision: number } | undefined = undefined;
+    if (appliesKanban && !kanbanStepFailed) {
+      kanbanAfter = yield* readKanbanNow(suite.id).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("reading the Kanban revision for a linked environment failed", {
+            suiteId: suite.id,
+            cause,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (kanbanAfter === undefined) {
+        kanbanStepFailed = true;
+        kanbanAcks = [];
+      }
+    }
+    let pushKanban =
       appliesKanban &&
+      !kanbanStepFailed &&
+      kanbanAfter !== undefined &&
       (probedKanban || result.kanbanRevision !== kanbanAfter.revision || kanbanAcks.length > 0);
-    const builtKanban =
-      appliesKanban && result.kanbanRevision !== kanbanAfter.revision
-        ? yield* buildKanbanNow(suite.id, CONTENT_PUSH_BUDGET)
-        : undefined;
+    let builtKanban:
+      | {
+          readonly prefix: string;
+          readonly revision: number;
+          readonly snapshot: KanbanSyncSnapshot;
+        }
+      | undefined = undefined;
+    if (pushKanban && kanbanAfter !== undefined && result.kanbanRevision !== kanbanAfter.revision) {
+      builtKanban = yield* buildKanbanNow(suite.id, CONTENT_PUSH_BUDGET).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("building a Kanban snapshot for a linked environment failed", {
+            suiteId: suite.id,
+            cause,
+          }).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (builtKanban === undefined) {
+        kanbanStepFailed = true;
+        kanbanAcks = [];
+      }
+    }
+    pushKanban = pushKanban && !kanbanStepFailed;
     const kanbanSignature =
       offeredKanbanOps.length > 0 || pushKanban
-        ? kanbanSignatureOf(result.kanbanRevision, kanbanAfter.revision, offeredKanbanOps)
+        ? kanbanSignatureOf(
+            result.kanbanRevision,
+            kanbanAfter?.revision ?? kanbanNow?.revision ?? 0,
+            offeredKanbanOps,
+          )
         : "";
     const memoryAcks = appliesMemory
       ? yield* applyMemoryChanged(suite.id, result.memoryChanged ?? [], peer.readsRefusals)
@@ -811,8 +874,8 @@ const make = Effect.gen(function* () {
         ...(pushKanban
           ? {
               kanban: {
-                revision: builtKanban?.revision ?? kanbanAfter.revision,
-                prefix: builtKanban?.prefix ?? kanbanAfter.prefix,
+                revision: builtKanban?.revision ?? kanbanAfter?.revision ?? 0,
+                prefix: builtKanban?.prefix ?? kanbanAfter?.prefix ?? "",
                 ...(builtKanban === undefined ? {} : { snapshot: builtKanban.snapshot }),
                 acks: kanbanAcks,
               },
@@ -854,7 +917,12 @@ const make = Effect.gen(function* () {
         if (step.signal === "changed") return { outcome: "again", signature: previous } as const;
         const finalStamps = yield* memoryStampsFor(suite.id, peer.readsOrigins);
         const finalKanban = yield* readKanbanNow(suite.id).pipe(
-          Effect.orElseSucceed(() => ({ prefix: "", revision: 0 })),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("reading the Kanban revision for a final linked call failed", {
+              suiteId: suite.id,
+              cause,
+            }).pipe(Effect.as(undefined)),
+          ),
         );
         yield* callPeer(suite.id, target, {
           ...inputFor(
@@ -866,8 +934,8 @@ const make = Effect.gen(function* () {
             peer.sharesMemory === "yes",
             wikiStampOf(suite, finalStamps.ownerStamp),
             peer.sharesWiki === "yes",
-            finalKanban,
-            peer.sharesKanban === "yes",
+            finalKanban ?? { prefix: "", revision: 0 },
+            peer.sharesKanban === "yes" && finalKanban !== undefined,
           ),
           threadIds: [],
         }).pipe(Effect.ignore);

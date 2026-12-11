@@ -149,6 +149,7 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
         const mirrored = yield* mirrors.kanban
           .read({
             home: caller.mirror,
+            threadId: caller.actor.threadId,
             card: input.card,
             commentLimit: clampLimit(input.commentLimit, 50, 200),
             commentOffset: clampOffset(input.commentOffset),
@@ -158,6 +159,7 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
           id: mirrored.id,
           cardKey: mirrored.cardKey,
           ...(mirrored.pending === true ? { pending: true } : {}),
+          ...(mirrored.note === undefined ? {} : { note: mirrored.note }),
           title: mirrored.title,
           description: mirrored.description,
           status: mirrored.status,
@@ -238,6 +240,7 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
           archived: mirrored.archived,
           updatedAt: mirrored.updatedAt,
           ...(mirrored.pending === true ? { pending: true } : {}),
+          ...(mirrored.note === undefined ? {} : { note: mirrored.note }),
         };
       }
 
@@ -336,6 +339,7 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
           createdAt: mirrored.createdAt,
           authorRole: mirrored.authorRole,
           ...(mirrored.pending === true ? { pending: true } : {}),
+          ...(mirrored.note === undefined ? {} : { note: mirrored.note }),
         };
       }
       const card = yield* kanban
@@ -378,6 +382,7 @@ export const layer = McpToolAccess.toLayer(SuiteKanbanToolkit, {
           cardKey: mirrored.cardKey,
           artifacts: [...mirrored.artifacts],
           ...(mirrored.pending === true ? { pending: true } : {}),
+          ...(mirrored.note === undefined ? {} : { note: mirrored.note }),
         };
       }
       const card = yield* kanban

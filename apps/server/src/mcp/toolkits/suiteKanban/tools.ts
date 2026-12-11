@@ -69,6 +69,10 @@ const Pending = Schema.optional(Schema.Boolean).annotate({
     "True while the Suite's own machine has not saved this yet: there is no cardKey, use id.",
 });
 
+const Note = Schema.optional(Schema.String).annotate({
+  description: "What the Suite's own machine refused from this thread since its last Kanban call.",
+});
+
 const KanbanListCard = Schema.Struct({
   id: Schema.String,
   cardKey: Schema.NullOr(Schema.String),
@@ -126,6 +130,7 @@ export const SuiteKanbanReadResult = Schema.Struct({
   commentOffset: Schema.Number,
   createdAt: Schema.String,
   updatedAt: Schema.String,
+  note: Note,
 });
 export type SuiteKanbanReadResult = typeof SuiteKanbanReadResult.Type;
 
@@ -160,6 +165,7 @@ export const SuiteKanbanUpsertResult = Schema.Struct({
   archived: Schema.Boolean,
   updatedAt: Schema.String,
   pending: Pending,
+  note: Note,
 });
 export type SuiteKanbanUpsertResult = typeof SuiteKanbanUpsertResult.Type;
 
@@ -179,6 +185,7 @@ export const SuiteKanbanCommentResult = Schema.Struct({
   createdAt: Schema.String,
   authorRole: KanbanAuthorRole,
   pending: Pending,
+  note: Note,
 });
 export type SuiteKanbanCommentResult = typeof SuiteKanbanCommentResult.Type;
 
@@ -198,6 +205,7 @@ export const SuiteKanbanLinkResult = Schema.Struct({
   cardKey: Schema.NullOr(Schema.String),
   artifacts: Schema.Array(Schema.String),
   pending: Pending,
+  note: Note,
 });
 export type SuiteKanbanLinkResult = typeof SuiteKanbanLinkResult.Type;
 
