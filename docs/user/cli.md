@@ -52,12 +52,12 @@ Slash commands: `/help`, `/model`, `/advisor`, `/status`, `/history`, `/verbose`
 
 ## Environments, auth, themes, and policy
 
-| Command             | Description                                                                                                                                               |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kcode environment` | Link or manage peer environments (`kcode environment link <addr> --pairing-code <code> --access <mode>`, `--from <file>`).                                |
-| `kcode auth`        | Manage pairing codes, sessions, and KCode Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`). |
-| `kcode theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                       |
-| `kcode policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                 |
+| Command             | Description                                                                                                                                                                                                    |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kcode environment` | Link or manage peer environments (`kcode environment link <addr> --pairing-code <code> --access <mode>`, `--from <file>`).                                                                                     |
+| `kcode auth`        | Manage pairing codes, sessions, and KCode Connect device approvals (`pairing create`, `permanent-code status/create/reveal/rotate/revoke`, `session list/revoke/issue`, `connect-device list/approve/revoke`). |
+| `kcode theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                                            |
+| `kcode policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                                                      |
 
 ## Diagnostics and maintenance
 

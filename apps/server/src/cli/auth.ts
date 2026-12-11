@@ -1,4 +1,5 @@
 import {
+  AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthRevokePairingLinkInput,
   AuthSessionId,
@@ -11,14 +12,18 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 
 import {
   formatConnectDeviceList,
   formatIssuedPairingCredential,
+  formatIssuedPermanentPairingCode,
   formatIssuedSession,
+  formatPermanentPairingCodeStatus,
   formatPairingCredentialList,
+  formatRevealedPermanentPairingCode,
   formatSessionList,
 } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
@@ -187,6 +192,189 @@ const pairingRevokeCommand = Command.make("revoke", {
 const pairingCommand = Command.make("pairing").pipe(
   Command.withDescription("Manage one-time client pairing tokens."),
   Command.withSubcommands([pairingCreateCommand, pairingListCommand, pairingRevokeCommand]),
+);
+
+const permanentPairingCodeAlreadyActiveMessage =
+  "A permanent pairing code is already active. Use `kcode auth permanent-code rotate` to replace it.";
+
+const permanentPairingCodeNoneActiveMessage =
+  "No permanent pairing code is active. Use `kcode auth permanent-code create` to create one.";
+
+const permanentPairingCodeStatusCommand = Command.make("status", {
+  ...authLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Show whether the permanent pairing code is active, without printing it.",
+  ),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(
+      flags,
+      (environmentAuth) =>
+        Effect.gen(function* () {
+          const status = yield* RunningServer.changeState({
+            scopes: [AuthAccessReadScope],
+            viaServer: (client) => client.auth.permanentPairingCode({ headers: {} }),
+            locally: environmentAuth.getPermanentPairingCode(),
+          });
+          yield* Console.log(formatPermanentPairingCodeStatus(status, { json: flags.json }));
+        }),
+      {
+        quietLogs: flags.json,
+      },
+    ),
+  ),
+);
+
+const permanentPairingCodeCreateCommand = Command.make("create", {
+  ...authLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Create the permanent pairing code. Fails when one is already active."),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(
+      flags,
+      (environmentAuth) =>
+        Effect.gen(function* () {
+          const issued = yield* RunningServer.changeState({
+            scopes: AuthStandardClientScopes,
+            viaServer: Effect.fn("auth.permanent-code.createViaServer")(function* (client) {
+              const status = yield* client.auth.permanentPairingCode({ headers: {} });
+              if (status.code !== null) {
+                return yield* new CliError.UserError({
+                  cause: permanentPairingCodeAlreadyActiveMessage,
+                });
+              }
+              return yield* client.auth.rotatePermanentPairingCode({ headers: {} });
+            }),
+            locally: Effect.gen(function* () {
+              const status = yield* environmentAuth.getPermanentPairingCode();
+              if (status.code !== null) {
+                return yield* new CliError.UserError({
+                  cause: permanentPairingCodeAlreadyActiveMessage,
+                });
+              }
+              return yield* environmentAuth.rotatePermanentPairingCode();
+            }),
+          });
+          yield* Console.log(formatIssuedPermanentPairingCode(issued, { json: flags.json }));
+        }),
+      {
+        quietLogs: flags.json,
+      },
+    ),
+  ),
+);
+
+const permanentPairingCodeRevealCommand = Command.make("reveal", {
+  ...authLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Print the active permanent pairing code."),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(
+      flags,
+      (environmentAuth) =>
+        Effect.gen(function* () {
+          const revealed = yield* RunningServer.changeState({
+            scopes: [AuthAccessReadScope, AuthAccessWriteScope],
+            viaServer: Effect.fn("auth.permanent-code.revealViaServer")(function* (client) {
+              const result = yield* client.auth.revealPermanentPairingCode({ headers: {} });
+              if (result.code === null) {
+                return yield* new CliError.UserError({
+                  cause: permanentPairingCodeNoneActiveMessage,
+                });
+              }
+              const status = yield* client.auth.permanentPairingCode({ headers: {} });
+              return {
+                ...result.code,
+                ...(status.code?.id === result.code.id ? { createdAt: status.code.createdAt } : {}),
+              };
+            }),
+            locally: Effect.gen(function* () {
+              const result = yield* environmentAuth.revealPermanentPairingCode();
+              if (result.code === null) {
+                return yield* new CliError.UserError({
+                  cause: permanentPairingCodeNoneActiveMessage,
+                });
+              }
+              const status = yield* environmentAuth.getPermanentPairingCode();
+              return {
+                ...result.code,
+                ...(status.code?.id === result.code.id ? { createdAt: status.code.createdAt } : {}),
+              };
+            }),
+          });
+          yield* Console.log(formatRevealedPermanentPairingCode(revealed, { json: flags.json }));
+        }),
+      {
+        quietLogs: flags.json,
+      },
+    ),
+  ),
+);
+
+const permanentPairingCodeRotateCommand = Command.make("rotate", {
+  ...authLocationFlags,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Replace the permanent pairing code and print the new code."),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(
+      flags,
+      (environmentAuth) =>
+        Effect.gen(function* () {
+          const issued = yield* RunningServer.changeState({
+            scopes: AuthStandardClientScopes,
+            viaServer: (client) => client.auth.rotatePermanentPairingCode({ headers: {} }),
+            locally: environmentAuth.rotatePermanentPairingCode(),
+          });
+          yield* Console.log(
+            formatIssuedPermanentPairingCode(issued, { json: flags.json, rotated: true }),
+          );
+        }),
+      {
+        quietLogs: flags.json,
+      },
+    ),
+  ),
+);
+
+const permanentPairingCodeRevokeCommand = Command.make("revoke", {
+  ...authLocationFlags,
+}).pipe(
+  Command.withDescription("Revoke the permanent pairing code."),
+  Command.withHandler((flags) =>
+    runWithEnvironmentAuth(flags, (environmentAuth) =>
+      Effect.gen(function* () {
+        const revoked = yield* changeAccess({
+          viaServer: (client) =>
+            client.auth
+              .revokePermanentPairingCode({ headers: {} })
+              .pipe(Effect.map((result) => result.revoked)),
+          locally: environmentAuth
+            .revokePermanentPairingCode()
+            .pipe(Effect.map((result) => result.revoked)),
+        });
+        yield* Console.log(
+          revoked
+            ? `Revoked the permanent pairing code.\n`
+            : `No permanent pairing code was active.\n`,
+        );
+      }),
+    ),
+  ),
+);
+
+const permanentPairingCodeCommand = Command.make("permanent-code").pipe(
+  Command.withDescription("Manage the reusable permanent pairing code."),
+  Command.withSubcommands([
+    permanentPairingCodeStatusCommand,
+    permanentPairingCodeCreateCommand,
+    permanentPairingCodeRevealCommand,
+    permanentPairingCodeRotateCommand,
+    permanentPairingCodeRevokeCommand,
+  ]),
 );
 
 const connectDeviceListCommand = Command.make("list", {
@@ -382,5 +570,10 @@ const sessionCommand = Command.make("session").pipe(
 
 export const authCommand = Command.make("auth").pipe(
   Command.withDescription("Manage the local auth control plane for headless deployments."),
-  Command.withSubcommands([pairingCommand, sessionCommand, connectDeviceCommand]),
+  Command.withSubcommands([
+    pairingCommand,
+    permanentPairingCodeCommand,
+    sessionCommand,
+    connectDeviceCommand,
+  ]),
 );

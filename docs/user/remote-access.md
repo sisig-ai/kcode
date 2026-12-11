@@ -25,6 +25,14 @@ Free KCode Connect accounts can link up to **3 host machines** (phones and brows
 - **Hosted web app (`app.kcode.local`)**: Requires an HTTPS endpoint (KCode Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
+### Permanent pairing code
+
+A permanent pairing code is one reusable code that does not expire, so you do not need a new pairing link for each device. It is off by default. Turn it on in **Settings → Sharing & access → Permanent pairing code**, or run `kcode auth permanent-code create` on the host.
+
+The code stays viewable there (Reveal) and with `kcode auth permanent-code reveal`, and it can be rotated or revoked from either place. Rotating or revoking stops new pairings with that code. Devices already paired stay paired; revoke them one by one in **Settings → Sharing & access** if needed.
+
+The code only works from this machine, your local network, or a direct Tailnet address such as `http://100.x.y.z:port`. It is refused through KCode Connect, Tailscale Serve, Tailscale Funnel, or a reverse proxy on the host, where one-time pairing links should be used instead.
+
 ### Reach one machine several ways
 
 A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, KCode Connect). KCode automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above KCode Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
@@ -103,6 +111,7 @@ Over a link with less than full access, the thread arrives limited the way that 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `kcode auth --help`.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `kcode pair`, `kcode auth pairing create`, or `kcode auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
+- **Permanent code devices**: Devices paired with a permanent pairing code are labelled "Permanent code" in **Settings → Sharing & access**, so they can be told apart and revoked one by one.
 - **Deregister from KCode Connect**: Open your account menu → **KCode Connect → Deregister** (or `kcode connect unlink` / `kcode connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 

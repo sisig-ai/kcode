@@ -1,9 +1,12 @@
-import type {
-  AuthClientMetadata,
-  AuthClientSession,
-  AuthConnectDevice,
-  AuthConnectDeviceRequest,
-  AuthPairingLink,
+import {
+  type AuthClientMetadata,
+  type AuthClientSession,
+  type AuthConnectDevice,
+  type AuthConnectDeviceRequest,
+  type AuthPairingLink,
+  type AuthPermanentPairingCodeRotateResult,
+  type AuthPermanentPairingCodeStatus,
+  formatPermanentPairingCode,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -107,6 +110,107 @@ export function formatPairingCredentialList(
         ].join(newline),
       )
       .join(`${newline}${newline}`) + newline
+  );
+}
+
+const permanentPairingCodeWorksLine =
+  "Works only from this machine, your local network, or your Tailnet. It never expires; revoke or rotate it to stop new pairings.";
+
+export function formatPermanentPairingCodeStatus(
+  status: AuthPermanentPairingCodeStatus,
+  options?: {
+    readonly json?: boolean;
+  },
+): string {
+  if (options?.json) {
+    return `${JSON.stringify(
+      {
+        active: status.code !== null,
+        ...(status.code
+          ? { id: status.code.id, createdAt: toIsoString(status.code.createdAt) }
+          : {}),
+      },
+      null,
+      2,
+    )}${newline}`;
+  }
+
+  if (status.code === null) {
+    return `No permanent pairing code is active.${newline}`;
+  }
+
+  return (
+    [
+      `Permanent pairing code is active.`,
+      `Id: ${status.code.id}`,
+      `Created at: ${toIsoString(status.code.createdAt)}`,
+    ].join(newline) + newline
+  );
+}
+
+export function formatIssuedPermanentPairingCode(
+  issued: AuthPermanentPairingCodeRotateResult,
+  options?: {
+    readonly json?: boolean;
+    readonly rotated?: boolean;
+  },
+): string {
+  const credential = formatPermanentPairingCode(issued.credential);
+  if (options?.json) {
+    return `${JSON.stringify(
+      {
+        id: issued.id,
+        createdAt: toIsoString(issued.createdAt),
+        credential,
+      },
+      null,
+      2,
+    )}${newline}`;
+  }
+
+  return (
+    [
+      options?.rotated
+        ? `Rotated permanent pairing code ${issued.id}.`
+        : `Created permanent pairing code ${issued.id}.`,
+      `Code: ${credential}`,
+      `Created at: ${toIsoString(issued.createdAt)}`,
+      permanentPairingCodeWorksLine,
+      ...(options?.rotated ? [`Devices already paired stay paired.`] : []),
+    ].join(newline) + newline
+  );
+}
+
+export function formatRevealedPermanentPairingCode(
+  revealed: {
+    readonly id: string;
+    readonly credential: string;
+    readonly createdAt?: DateTime.DateTime | DateTime.Utc;
+  },
+  options?: {
+    readonly json?: boolean;
+  },
+): string {
+  const credential = formatPermanentPairingCode(revealed.credential);
+  if (options?.json) {
+    return `${JSON.stringify(
+      {
+        id: revealed.id,
+        ...(revealed.createdAt ? { createdAt: toIsoString(revealed.createdAt) } : {}),
+        credential,
+      },
+      null,
+      2,
+    )}${newline}`;
+  }
+
+  return (
+    [
+      `Permanent pairing code ${revealed.id}.`,
+      `Code: ${credential}`,
+      ...(revealed.createdAt ? [`Created at: ${toIsoString(revealed.createdAt)}`] : []),
+      permanentPairingCodeWorksLine,
+    ].join(newline) + newline
   );
 }
 

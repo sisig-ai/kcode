@@ -74,6 +74,7 @@ Key constraints:
     "maxRuntimeMode": "auto-accept-edits",
     "clients": ["desktop"],
     "connect": false,
+    "permanentPairingCode": false,
     "webhookTasks": false,
     "browserCookieImport": false,
     "previewTunnel": false,
@@ -105,6 +106,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 - Omitting `remote` restricts the server to loopback, revokes paired devices, disables LAN/Tailscale Serve/KCode Connect, and refuses startup if a Tailscale Serve route still forwards to KCode (or if a legacy service has LAN enabled—run `kcode up --no-lan`).
 - Set `"connect": false` to disable KCode Connect while allowing LAN/Tailscale remote access.
+- Set `"permanentPairingCode": false` to turn the permanent pairing code off: none can be created, shown, or used. A policy without `remote` clients turns it off too.
 
 ### Other capabilities
 

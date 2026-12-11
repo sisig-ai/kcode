@@ -723,6 +723,80 @@ describe("auth scope options", () => {
   );
 });
 
+describe("auth permanent-code", () => {
+  it.effect("creates, reveals, rotates and revokes the permanent pairing code", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "kcode-permanent-code-test-"),
+      );
+      const permanentCode = (...args: ReadonlyArray<string>) =>
+        captureStdout(runCli(["auth", "permanent-code", ...args, "--base-dir", baseDir]));
+      const failureMessage = (error: unknown) =>
+        String(
+          typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
+        );
+
+      const inactive = JSON.parse(yield* permanentCode("status", "--json")) as {
+        readonly active: boolean;
+      };
+      assert.equal(inactive.active, false);
+
+      const issued = JSON.parse(yield* permanentCode("create", "--json")) as {
+        readonly id: string;
+        readonly createdAt: string;
+        readonly credential: string;
+      };
+      assert.isTrue(issued.credential.startsWith("KCP-"));
+      assert.equal(issued.credential.length, 43);
+
+      const status = yield* permanentCode("status");
+      assert.include(status, "Permanent pairing code is active.");
+      assert.include(status, issued.createdAt);
+      assert.notInclude(status, issued.credential);
+      assert.notInclude(status, issued.credential.replaceAll("-", ""));
+
+      const createAgain = yield* provideCliTestLayers(
+        runCli(["auth", "permanent-code", "create", "--base-dir", baseDir]).pipe(Effect.flip),
+      );
+      assert.include(
+        failureMessage(createAgain),
+        "A permanent pairing code is already active. Use `kcode auth permanent-code rotate` to replace it.",
+      );
+
+      const revealed = JSON.parse(yield* permanentCode("reveal", "--json")) as {
+        readonly id: string;
+        readonly createdAt: string;
+        readonly credential: string;
+      };
+      assert.equal(revealed.id, issued.id);
+      assert.equal(revealed.createdAt, issued.createdAt);
+      assert.equal(revealed.credential, issued.credential);
+
+      const rotated = JSON.parse(yield* permanentCode("rotate", "--json")) as {
+        readonly credential: string;
+      };
+      assert.isTrue(rotated.credential.startsWith("KCP-"));
+      assert.notEqual(rotated.credential, issued.credential);
+
+      const revoked = yield* permanentCode("revoke");
+      assert.include(revoked, "Revoked the permanent pairing code.");
+
+      const afterRevoke = JSON.parse(yield* permanentCode("status", "--json")) as {
+        readonly active: boolean;
+      };
+      assert.equal(afterRevoke.active, false);
+
+      const revealNone = yield* provideCliTestLayers(
+        runCli(["auth", "permanent-code", "reveal", "--base-dir", baseDir]).pipe(Effect.flip),
+      );
+      assert.include(
+        failureMessage(revealNone),
+        "No permanent pairing code is active. Use `kcode auth permanent-code create` to create one.",
+      );
+    }),
+  );
+});
+
 describe("auth pairing create --base-url", () => {
   it.effect.each(["http://192.168.1.5:3773"])("prints a pair URL for %s", (baseUrl) =>
     Effect.gen(function* () {
