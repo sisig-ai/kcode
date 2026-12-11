@@ -13,7 +13,6 @@ import {
 } from "@kcode/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -103,16 +102,9 @@ vi.mock(import("@tanstack/react-router"), async (original) => {
 });
 
 vi.mock(import("../SuiteHeader"), () => ({
-  SuiteHeader: (({
-    suite,
-    viewActions,
-  }: {
-    readonly suite: { readonly title: string };
-    readonly viewActions?: ReactNode;
-  }) => (
+  SuiteHeader: (({ suite }: { readonly suite: { readonly title: string } }) => (
     <header>
       <span>{suite.title}</span>
-      {viewActions}
     </header>
   )) as never,
 }));
@@ -553,7 +545,7 @@ it("disables the build while a run is active", async () => {
   await expect.element(screen.getByRole("button", { name: "Synthesizing…" })).toBeDisabled();
 });
 
-it("starts a build from the header", async () => {
+it("starts a build from the toolbar", async () => {
   await using screen = await mount();
 
   await userEvent.click(screen.getByRole("button", { name: "Synthesize now" }));

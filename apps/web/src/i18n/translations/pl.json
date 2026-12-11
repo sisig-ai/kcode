@@ -24334,14 +24334,12 @@
   "607a37826dbda5d8": "Nie udało się zarchiwizować tego Suite.",
   "820de86643da0b8e": "Nie udało się przywrócić tego Suite z archiwum.",
   "1bf15bcb14ccadbb": "Ścieżka nawigacyjna Suite",
-  "34960c01f3247409": "Dodaj cel",
   "b6cd2d1033531979": "Widok Suite",
+  "a8394f20f14e1da2": "Autonomia",
   "010dead787cc05cd": "Zasady, których agent tego Suite zawsze przestrzega, np. „Nigdy nie scalaj w piątki”.",
-  "9afa5bb181f2ecfe": "Nie ma jeszcze celu",
-  "405328f77c3a925b": "Dodaj cel",
   "c45458479459e3f9": "Czat",
-  "3d9761e81798fcd8": "Wznów",
-  "6848686ec40ee487": "Wstrzymaj",
+  "96f58f2b4866c2d6": "Wznów pracę w tle",
+  "8174cbdb42e79b5e": "Wstrzymaj pracę w tle",
   "a075e8ac8ba2c9c7": "Edytuj Suite",
   "f821b81a03f00899": "Przywróć Suite z archiwum",
   "5994ddc9a8ec0940": "Zarchiwizuj Suite",
@@ -25162,6 +25160,7 @@
       "v": "v"
     }
   ],
+  "3d9761e81798fcd8": "Wznów",
   "8cebd63fc4c967d5": "Uruchamia się ponownie tylko nieudany krok; to, co zostało zakończone przed nim, jest zachowywane.",
   "bc1e0a2a0f1e9552": "Potrzebuje Ciebie",
   "baafd874834e2074": "Przejdź do decyzji",
@@ -25414,6 +25413,7 @@
   "32ad6b9868508897": "Komentarz",
   "dbd02c72af2563c1": ["Przeciągnij kartę: ", ["cardKey"]],
   "2bdfb0d51e3331bf": "Przenieś kartę",
+  "ea24b830a850a919": "Pasek narzędzi Kanban",
   "c16428509d6110d8": "Szukaj kart",
   "b27e930ba50ceb72": "Pokaż zarchiwizowane",
   "c63aa2cdba308a4b": "Nie udało się utworzyć tej karty.",
@@ -25472,6 +25472,7 @@
   "d22553856278d6d2": "Czat Suite",
   "c6b7e03feebc4cc2": "Model wiki: Czat Suite. Otwórz ustawienia wiki",
   "b1f22222ce6be53c": ["Model wiki: ", ["model"], ". Otwórz ustawienia wiki"],
+  "2f7447090abae65a": "Pasek narzędzi Wiki",
   "cffbcc776b4ba6df": [
     [
       "count",
@@ -25484,10 +25485,11 @@
       }
     ]
   ],
-  "001d4a417b813d77": "Tworzenie…",
-  "8b5b12a5d1d7264a": "Utwórz teraz",
+  "d1db9eda33ba6167": "Działania wiki",
   "5ae67f5ff572a4ec": "Sprawdzanie…",
   "0b5447363c396389": "Sprawdź wiki",
+  "001d4a417b813d77": "Tworzenie…",
+  "8b5b12a5d1d7264a": "Utwórz teraz",
   "7f950e8526e232e5": "Wyłącz wiki",
   "c6db17e84253a8a0": "Utworzona zmiana czeka na przegląd.",
   "a71cc6ac6b60a404": "Nie udało się wczytać wiki tej Suite.",

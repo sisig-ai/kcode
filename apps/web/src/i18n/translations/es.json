@@ -22682,14 +22682,12 @@
   "607a37826dbda5d8": "No se pudo archivar esta Suite.",
   "820de86643da0b8e": "No se pudo desarchivar esta Suite.",
   "1bf15bcb14ccadbb": "Ruta de navegación de la Suite",
-  "34960c01f3247409": "Añadir objetivo",
   "b6cd2d1033531979": "Vista de la Suite",
+  "a8394f20f14e1da2": "Autonomía",
   "010dead787cc05cd": "Reglas que el agente de esta Suite siempre sigue, como «Nunca fusionar los viernes».",
-  "9afa5bb181f2ecfe": "Aún no hay objetivo",
-  "405328f77c3a925b": "Añadir objetivo",
   "c45458479459e3f9": "Chat",
-  "3d9761e81798fcd8": "Reanudar",
-  "6848686ec40ee487": "Pausar",
+  "96f58f2b4866c2d6": "Reanudar el trabajo en segundo plano",
+  "8174cbdb42e79b5e": "Pausar el trabajo en segundo plano",
   "a075e8ac8ba2c9c7": "Editar Suite",
   "f821b81a03f00899": "Desarchivar Suite",
   "5994ddc9a8ec0940": "Archivar Suite",
@@ -23517,6 +23515,7 @@
       "v": "v"
     }
   ],
+  "3d9761e81798fcd8": "Reanudar",
   "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
   "bc1e0a2a0f1e9552": "Te necesitan",
   "baafd874834e2074": "Ir a la decisión",
@@ -23766,6 +23765,7 @@
   "32ad6b9868508897": "Comentar",
   "dbd02c72af2563c1": ["Arrastrar tarjeta ", ["cardKey"]],
   "2bdfb0d51e3331bf": "Mover tarjeta",
+  "ea24b830a850a919": "Barra de herramientas de Kanban",
   "c16428509d6110d8": "Buscar tarjetas",
   "b27e930ba50ceb72": "Mostrar archivadas",
   "c63aa2cdba308a4b": "No se pudo crear esta tarjeta.",
@@ -23824,6 +23824,7 @@
   "d22553856278d6d2": "Chat de la Suite",
   "c6b7e03feebc4cc2": "Modelo del wiki: Chat de la Suite. Abrir ajustes del wiki",
   "b1f22222ce6be53c": ["Modelo del wiki: ", ["model"], ". Abrir ajustes del wiki"],
+  "2f7447090abae65a": "Barra de herramientas del wiki",
   "cffbcc776b4ba6df": [
     [
       "count",
@@ -23834,10 +23835,11 @@
       }
     ]
   ],
-  "001d4a417b813d77": "Creando…",
-  "8b5b12a5d1d7264a": "Crear ahora",
+  "d1db9eda33ba6167": "Acciones del wiki",
   "5ae67f5ff572a4ec": "Analizando…",
   "0b5447363c396389": "Analizar wiki",
+  "001d4a417b813d77": "Creando…",
+  "8b5b12a5d1d7264a": "Crear ahora",
   "7f950e8526e232e5": "Desactivar wiki",
   "c6db17e84253a8a0": "Hay una edición creada lista para revisar.",
   "a71cc6ac6b60a404": "No pude cargar el wiki de esta Suite.",

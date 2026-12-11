@@ -22413,14 +22413,12 @@
   "607a37826dbda5d8": "Couldn't archive this Suite.",
   "820de86643da0b8e": "Couldn't unarchive this Suite.",
   "1bf15bcb14ccadbb": "Suite breadcrumb",
-  "34960c01f3247409": "Add goal",
   "b6cd2d1033531979": "Suite view",
+  "a8394f20f14e1da2": "Autonomy",
   "010dead787cc05cd": "Rules this Suite's agent always follows, such as \"Never merge on Fridays.\"",
-  "9afa5bb181f2ecfe": "No goal yet",
-  "405328f77c3a925b": "Add goal",
   "c45458479459e3f9": "Chat",
-  "3d9761e81798fcd8": "Resume",
-  "6848686ec40ee487": "Pause",
+  "96f58f2b4866c2d6": "Resume background work",
+  "8174cbdb42e79b5e": "Pause background work",
   "a075e8ac8ba2c9c7": "Edit suite",
   "f821b81a03f00899": "Unarchive suite",
   "5994ddc9a8ec0940": "Archive suite",
@@ -23225,6 +23223,7 @@
       "v": "v"
     }
   ],
+  "3d9761e81798fcd8": "Resume",
   "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
   "bc1e0a2a0f1e9552": "Needs you",
   "baafd874834e2074": "Go to decision",
@@ -23467,6 +23466,7 @@
   "32ad6b9868508897": "Comment",
   "dbd02c72af2563c1": ["Drag card ", ["cardKey"]],
   "2bdfb0d51e3331bf": "Move card",
+  "ea24b830a850a919": "Kanban toolbar",
   "c16428509d6110d8": "Search cards",
   "b27e930ba50ceb72": "Show archived",
   "c63aa2cdba308a4b": "Couldn't create this card.",
@@ -23525,6 +23525,7 @@
   "d22553856278d6d2": "Suite chat",
   "c6b7e03feebc4cc2": "Wiki model: Suite chat. Open Wiki settings",
   "b1f22222ce6be53c": ["Wiki model: ", ["model"], ". Open Wiki settings"],
+  "2f7447090abae65a": "Wiki toolbar",
   "cffbcc776b4ba6df": [
     [
       "count",
@@ -23535,10 +23536,11 @@
       }
     ]
   ],
-  "001d4a417b813d77": "Synthesizing…",
-  "8b5b12a5d1d7264a": "Synthesize now",
+  "d1db9eda33ba6167": "Wiki actions",
   "5ae67f5ff572a4ec": "Linting…",
   "0b5447363c396389": "Lint wiki",
+  "001d4a417b813d77": "Synthesizing…",
+  "8b5b12a5d1d7264a": "Synthesize now",
   "7f950e8526e232e5": "Turn off wiki",
   "c6db17e84253a8a0": "A synthesized edit is ready for review.",
   "a71cc6ac6b60a404": "I couldn't load this Suite's wiki.",

@@ -10,7 +10,6 @@ import {
 } from "@kcode/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -74,16 +73,9 @@ vi.mock(import("@tanstack/react-router"), async (original) => {
 });
 
 vi.mock(import("../SuiteHeader"), () => ({
-  SuiteHeader: (({
-    suite,
-    viewActions,
-  }: {
-    readonly suite: { readonly title: string };
-    readonly viewActions?: ReactNode;
-  }) => (
+  SuiteHeader: (({ suite }: { readonly suite: { readonly title: string } }) => (
     <header>
       <span>{suite.title}</span>
-      {viewActions}
     </header>
   )) as never,
 }));

@@ -122,14 +122,12 @@ async function mountHeader(overrides: Partial<ScopedSuite> = {}) {
   container.style.height = "900px";
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <div className="@container/suite-main">
-        <SuiteHeader
-          environmentId={environmentId}
-          suite={suite}
-          detailsOpen={null}
-          onToggleDetails={() => {}}
-        />
-      </div>
+      <SuiteHeader
+        environmentId={environmentId}
+        suite={suite}
+        detailsOpen={null}
+        onToggleDetails={() => {}}
+      />
     </RegistryContext.Provider>,
     { container },
   );
@@ -141,7 +139,8 @@ it("shows how much background work this Suite has left today", async () => {
   const status = screen.container.querySelector("[data-suite-autonomy-status]");
   expect(status?.textContent).toContain("Background: on");
   expect(status?.textContent).toContain("3 of 12");
-  await expect.element(screen.getByRole("button", { name: "Pause" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Suite actions" }));
+  await expect.element(page.getByRole("menuitem", { name: "Pause background work" })).toBeVisible();
 });
 
 it("pauses background work from the autonomy dialog", async () => {

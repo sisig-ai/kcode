@@ -62,6 +62,7 @@ import { Textarea } from "../../ui/textarea";
 import { Toggle } from "../../ui/toggle";
 import { toastManager } from "../../ui/toast";
 import { SuiteHeader } from "../SuiteHeader";
+import { SuitePageToolbar } from "../SuitePageToolbar";
 import { KanbanCardSheet } from "./KanbanCardSheet";
 import { KanbanCardDragOverlay, KanbanCardTile } from "./KanbanCardTile";
 import {
@@ -265,40 +266,41 @@ function SuiteKanbanContent({
     board.reload();
   };
 
-  const toolbar = (
-    <div className="flex min-w-0 flex-wrap items-center gap-1">
-      <div className="min-w-0 shrink grow basis-44 max-w-44">
-        <Input
-          value={query}
-          aria-label={gt`Search cards`}
-          placeholder={gt`Search cards`}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-      <Toggle
-        size="xs"
-        variant="outline"
-        pressed={showArchived}
-        onPressedChange={(pressed) => setShowArchived(pressed)}
-        aria-label={gt`Show archived`}
-      >
-        <T>Show archived</T>
-      </Toggle>
-      <Button size="xs" disabled={!canCreate} onClick={() => setCreating(true)}>
-        <PlusIcon />
-        <T>New card</T>
-      </Button>
-    </div>
-  );
-
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <SuiteHeader
-        environmentId={environmentId}
-        suite={suite}
-        detailsOpen={false}
-        viewActions={toolbar}
-      />
+      <SuiteHeader environmentId={environmentId} suite={suite} detailsOpen={false} />
+      {suite.kanban === undefined ? null : (
+        <SuitePageToolbar
+          ariaLabel={gt`Kanban toolbar`}
+          start={
+            <>
+              <div className="w-56 min-w-0 shrink">
+                <Input
+                  value={query}
+                  aria-label={gt`Search cards`}
+                  placeholder={gt`Search cards`}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </div>
+              <Toggle
+                size="xs"
+                variant="outline"
+                pressed={showArchived}
+                onPressedChange={(pressed) => setShowArchived(pressed)}
+                aria-label={gt`Show archived`}
+              >
+                <T>Show archived</T>
+              </Toggle>
+            </>
+          }
+          end={
+            <Button size="xs" disabled={!canCreate} onClick={() => setCreating(true)}>
+              <PlusIcon />
+              <T>New card</T>
+            </Button>
+          }
+        />
+      )}
       {suite.kanban === undefined ? (
         <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
           <p className="text-foreground text-sm">

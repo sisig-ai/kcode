@@ -12,7 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { BotIcon, MoreHorizontalIcon, PanelRightIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -27,7 +27,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { Badge } from "../ui/badge";
-import { Button, InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
 import {
   Dialog,
   DialogClose,
@@ -39,7 +39,6 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
-import { Separator } from "../ui/separator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
@@ -55,14 +54,12 @@ export function SuiteHeader({
   suite,
   detailsOpen,
   onToggleDetails,
-  viewActions,
 }: {
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
   /** null: the details pane follows the width (inline when wide, closed when narrow). */
   readonly detailsOpen: boolean | null;
   readonly onToggleDetails?: (() => void) | undefined;
-  readonly viewActions?: ReactNode | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -160,7 +157,7 @@ export function SuiteHeader({
       electron={isElectron}
       reserveNativeControls={false}
       className={cn(
-        "relative gap-3 bg-background",
+        "@container/suite-header relative gap-3 bg-background",
         // The details pane holds the window's top-right corner whenever it is inline.
         isElectron &&
           (detailsOpen === false
@@ -168,35 +165,34 @@ export function SuiteHeader({
             : "@max-[899px]/suite:wco:pr-(--workspace-native-controls-inset)"),
       )}
     >
-      <div className="flex min-w-24 flex-1 flex-col justify-center">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <WorkspaceBreadcrumb ariaLabel={gt`Suite breadcrumb`}>
-            <WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbItem className="@max-[560px]/suite-header:hidden">
               <WorkspaceBreadcrumbText>
                 <T>Suites</T>
               </WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className="@max-[560px]/suite-header:hidden">
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
-            <WorkspaceBreadcrumbItem current={view === "chat"}>
+            <WorkspaceBreadcrumbItem current>
               <h1 className="flex min-w-0 items-center gap-1.5">
                 <SuiteMark suite={suite} />
-                <WorkspaceBreadcrumbText>{suite.title}</WorkspaceBreadcrumbText>
+                {suite.goal.length > 0 ? (
+                  <SharedTooltipTrigger
+                    render={<WorkspaceBreadcrumbText />}
+                    label={suite.goal}
+                    side="bottom"
+                    align="start"
+                  >
+                    {suite.title}
+                  </SharedTooltipTrigger>
+                ) : (
+                  <WorkspaceBreadcrumbText>{suite.title}</WorkspaceBreadcrumbText>
+                )}
               </h1>
             </WorkspaceBreadcrumbItem>
-            {view === "wiki" || view === "kanban" ? (
-              <>
-                <WorkspaceBreadcrumbSeparator>
-                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-                </WorkspaceBreadcrumbSeparator>
-                <WorkspaceBreadcrumbItem current>
-                  <WorkspaceBreadcrumbText>
-                    {view === "wiki" ? <T>Wiki</T> : <T>Kanban</T>}
-                  </WorkspaceBreadcrumbText>
-                </WorkspaceBreadcrumbItem>
-              </>
-            ) : null}
           </WorkspaceBreadcrumb>
           {archived ? (
             <Badge size="sm" variant="outline">
@@ -209,59 +205,48 @@ export function SuiteHeader({
             </Badge>
           ) : null}
         </div>
-        {suite.goal.length > 0 ? (
-          <SharedTooltipTrigger
-            render={<p className="min-w-0 max-w-xl truncate text-muted-foreground text-xs" />}
-            label={suite.goal}
-            side="bottom"
-            align="start"
-          >
-            {suite.goal}
-          </SharedTooltipTrigger>
-        ) : (
-          <p className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
-            <T>No goal yet</T>
-            <InlineButton
-              tone="muted"
-              disabled={!canWrite}
-              onClick={() => setEditing(true)}
-              aria-label={gt`Add goal`}
+        {wikiEnabled || kanbanEnabled ? (
+          <div className="shrink-0 [-webkit-app-region:no-drag]">
+            <ToggleGroup
+              aria-label={gt`Suite view`}
+              variant="segmented"
+              value={[view]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "chat" || value === "kanban" || value === "wiki") openView(value);
+              }}
             >
-              <T>Add goal</T>
-            </InlineButton>
-          </p>
-        )}
+              <Toggle value="chat">
+                <T>Chat</T>
+              </Toggle>
+              {kanbanEnabled ? (
+                <Toggle value="kanban">
+                  <T>Kanban</T>
+                </Toggle>
+              ) : null}
+              {wikiEnabled ? (
+                <Toggle value="wiki">
+                  <T>Wiki</T>
+                </Toggle>
+              ) : null}
+            </ToggleGroup>
+          </div>
+        ) : null}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 [-webkit-app-region:no-drag]">
-        {wikiEnabled || kanbanEnabled ? (
-          <ToggleGroup
-            aria-label={gt`Suite view`}
-            variant="segmented"
-            value={[view]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value === "chat" || value === "kanban" || value === "wiki") openView(value);
-            }}
-          >
-            <Toggle value="chat">
-              <T>Chat</T>
-            </Toggle>
-            {kanbanEnabled ? (
-              <Toggle value="kanban">
-                <T>Kanban</T>
-              </Toggle>
-            ) : null}
-            {wikiEnabled ? (
-              <Toggle value="wiki">
-                <T>Wiki</T>
-              </Toggle>
-            ) : null}
-          </ToggleGroup>
-        ) : null}
-        {viewActions}
+      <div className="flex shrink-0 items-center justify-end gap-1 [-webkit-app-region:no-drag]">
+        <SuiteBackgroundCheckControl environmentId={environmentId} suite={suite} />
         <SharedTooltipTrigger
-          render={<div className="flex h-6 shrink-0 items-center gap-2 px-1.5" />}
+          render={
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={!canWrite}
+              aria-label={gt`Autonomy`}
+              aria-haspopup="dialog"
+              onClick={() => setAutonomyOpen(true)}
+            />
+          }
           label={autonomyStatus}
           side="bottom"
         >
@@ -277,35 +262,14 @@ export function SuiteHeader({
             )}
             data-suite-autonomy-dot={!autonomy.enabled ? "off" : autonomy.paused ? "paused" : "on"}
           />
-          <span
-            className="hidden text-muted-foreground text-xs tabular-nums @min-[680px]/suite-main:inline"
-            data-suite-autonomy-status
-          >
+          <BotIcon />
+          <span className="@max-[560px]/suite-header:hidden">
+            <T>Autonomy</T>
+          </span>
+          <span className="sr-only" data-suite-autonomy-status>
             {autonomyStatus}
           </span>
         </SharedTooltipTrigger>
-        <SuiteBackgroundCheckControl environmentId={environmentId} suite={suite} />
-        {autonomy.enabled ? (
-          <Button
-            variant="ghost"
-            size="xs"
-            disabled={!canWrite}
-            onClick={() => void setAutonomyPaused(!autonomy.paused)}
-          >
-            {autonomy.paused ? <T>Resume</T> : <T>Pause</T>}
-          </Button>
-        ) : null}
-        <Button
-          variant="ghost"
-          size="xs"
-          disabled={!canWrite}
-          aria-haspopup="dialog"
-          onClick={() => setAutonomyOpen(true)}
-        >
-          <BotIcon />
-          <T>Autonomy</T>
-        </Button>
-        <Separator orientation="vertical" className="mx-1 h-4" />
         {onToggleDetails === undefined ? null : (
           <div className="relative flex">
             <Button
@@ -340,6 +304,16 @@ export function SuiteHeader({
             <MoreHorizontalIcon />
           </MenuTrigger>
           <MenuPopup align="end" width="content">
+            {autonomy.enabled ? (
+              <MenuItem
+                disabled={!canWrite}
+                onClick={() => void setAutonomyPaused(!autonomy.paused)}
+              >
+                <MenuItemLabel>
+                  {autonomy.paused ? <T>Resume background work</T> : <T>Pause background work</T>}
+                </MenuItemLabel>
+              </MenuItem>
+            ) : null}
             <MenuItem disabled={!canWrite} onClick={() => setEditing(true)}>
               <MenuItemLabel>
                 <T>Edit suite</T>

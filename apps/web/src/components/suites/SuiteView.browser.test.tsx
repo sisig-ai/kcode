@@ -513,7 +513,7 @@ it("keeps the loading skeleton while a reachable environment has not answered ye
   expect(screen.container.textContent).not.toContain("This Suite does not exist.");
 });
 
-it("shows the Suite title, goal, and tab counts", async () => {
+it("shows the Suite title and tab counts", async () => {
   await using screen = await mountSuite();
 
   await expect.element(screen.getByText("Ship the beta")).toBeVisible();
@@ -521,7 +521,8 @@ it("shows the Suite title, goal, and tab counts", async () => {
   const breadcrumb = screen.container.querySelector('nav[aria-label="Suite breadcrumb"]');
   expect(breadcrumb?.textContent).toContain("Suites");
   expect(breadcrumb?.textContent).toContain("Ship the beta");
-  await expect.element(screen.getByText("Ship the Suites beta to the desktop app")).toBeVisible();
+  const header = screen.container.querySelector("header")!;
+  expect(header.textContent).not.toContain("Ship the Suites beta to the desktop app");
   expect(screen.getByRole("button", { name: /Artifacts/ }).element().textContent).toContain("2");
   expect(screen.getByRole("button", { name: /Memories/ }).element().textContent).toContain("1");
   expect(screen.getByRole("button", { name: /Threads/ }).element().textContent).toContain("1");

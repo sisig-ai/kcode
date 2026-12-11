@@ -22752,14 +22752,12 @@
   "607a37826dbda5d8": "Diese Suite konnte nicht archiviert werden.",
   "820de86643da0b8e": "Diese Suite konnte nicht aus dem Archiv geholt werden.",
   "1bf15bcb14ccadbb": "Suite-Pfad",
-  "34960c01f3247409": "Ziel hinzufügen",
   "b6cd2d1033531979": "Suite-Ansicht",
+  "a8394f20f14e1da2": "Autonomie",
   "010dead787cc05cd": "Regeln, die der Agent dieser Suite immer befolgt, z. B. „Freitags nie mergen.“",
-  "9afa5bb181f2ecfe": "Noch kein Ziel",
-  "405328f77c3a925b": "Ziel hinzufügen",
   "c45458479459e3f9": "Chat",
-  "3d9761e81798fcd8": "Fortsetzen",
-  "6848686ec40ee487": "Pausieren",
+  "96f58f2b4866c2d6": "Hintergrundarbeit fortsetzen",
+  "8174cbdb42e79b5e": "Hintergrundarbeit pausieren",
   "a075e8ac8ba2c9c7": "Suite bearbeiten",
   "f821b81a03f00899": "Suite aus dem Archiv holen",
   "5994ddc9a8ec0940": "Suite archivieren",
@@ -23575,6 +23573,7 @@
       "v": "v"
     }
   ],
+  "3d9761e81798fcd8": "Fortsetzen",
   "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
   "bc1e0a2a0f1e9552": "Braucht dich",
   "baafd874834e2074": "Zur Entscheidung",
@@ -23816,6 +23815,7 @@
   "32ad6b9868508897": "Kommentar",
   "dbd02c72af2563c1": ["Verschieben: ", ["cardKey"]],
   "2bdfb0d51e3331bf": "Karte verschieben",
+  "ea24b830a850a919": "Kanban-Werkzeugleiste",
   "c16428509d6110d8": "Karten suchen",
   "b27e930ba50ceb72": "Archivierte anzeigen",
   "c63aa2cdba308a4b": "Diese Karte konnte nicht erstellt werden.",
@@ -23874,6 +23874,7 @@
   "d22553856278d6d2": "Suite-Chat",
   "c6b7e03feebc4cc2": "Wiki-Modell: Suite-Chat. Wiki-Einstellungen öffnen",
   "b1f22222ce6be53c": ["Wiki-Modell: ", ["model"], ". Wiki-Einstellungen öffnen"],
+  "2f7447090abae65a": "Wiki-Werkzeugleiste",
   "cffbcc776b4ba6df": [
     [
       "count",
@@ -23884,10 +23885,11 @@
       }
     ]
   ],
-  "001d4a417b813d77": "Wird erstellt…",
-  "8b5b12a5d1d7264a": "Jetzt erstellen",
+  "d1db9eda33ba6167": "Wiki-Aktionen",
   "5ae67f5ff572a4ec": "Wird geprüft…",
   "0b5447363c396389": "Wiki prüfen",
+  "001d4a417b813d77": "Wird erstellt…",
+  "8b5b12a5d1d7264a": "Jetzt erstellen",
   "7f950e8526e232e5": "Wiki ausschalten",
   "c6db17e84253a8a0": "Eine erstellte Änderung ist zur Prüfung bereit.",
   "a71cc6ac6b60a404": "Ich konnte das Wiki dieser Suite nicht laden.",

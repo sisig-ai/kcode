@@ -4,7 +4,7 @@ import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import type { EnvironmentId, SuiteId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Settings2Icon } from "lucide-react";
+import { MoreHorizontalIcon, Settings2Icon } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
@@ -20,11 +20,13 @@ import {
 } from "../../../state/suites";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { Button } from "../../ui/button";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../../ui/menu";
 import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { SidebarInset } from "../../ui/sidebar";
 import { Skeleton } from "../../ui/skeleton";
 import { toastManager } from "../../ui/toast";
 import { SuiteHeader } from "../SuiteHeader";
+import { SuitePageToolbar } from "../SuitePageToolbar";
 import { SuiteWikiCatalog } from "./SuiteWikiCatalog";
 import { SuiteWikiContextPanel } from "./SuiteWikiContextPanel";
 import { SuiteWikiReader } from "./SuiteWikiReader";
@@ -234,64 +236,6 @@ function SuiteWikiContent({
       ? gt`Wiki model: Suite chat. Open Wiki settings`
       : gt`Wiki model: ${{ model: customModelName }}. Open Wiki settings`;
 
-  const toolbar =
-    index === null ? undefined : (
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
-          size="xs"
-          disabled={!canSynthesize || active || !index.enabled}
-          onClick={() => void runSynthesize()}
-        >
-          {active ? <T>Synthesizing…</T> : <T>Synthesize now</T>}
-        </Button>
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={!canLint || linting || !index.enabled}
-          onClick={() => void runLint()}
-        >
-          {linting ? <T>Linting…</T> : <T>Lint wiki</T>}
-        </Button>
-        <span className="whitespace-nowrap text-muted-foreground text-xs tabular-nums">
-          {gt`${plural(
-            { count: index.callsToday },
-            {
-              one: part`${{ count: index.callsToday }} call today`,
-              other: part`${{ count: index.callsToday }} calls today`,
-            },
-          )}`}
-        </span>
-        <SharedTooltipTrigger
-          render={
-            <Button
-              size="xs"
-              variant="ghost"
-              className="text-muted-foreground"
-              render={<Link to="/settings/wiki" />}
-              aria-label={wikiSettingsLabel}
-            />
-          }
-          label={wikiSettingsLabel}
-          side="bottom"
-        >
-          <Settings2Icon className="size-3.5" />
-          <span data-testid="suite-wiki-model" className="max-w-32 truncate">
-            {modelLabel}
-          </span>
-        </SharedTooltipTrigger>
-        {index.enabled ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={!canEnable || enabling}
-            onClick={() => void changeEnabled(false)}
-          >
-            <T>Turn off wiki</T>
-          </Button>
-        ) : null}
-      </div>
-    );
-
   const showBanner =
     !bannerDismissed &&
     runId === null &&
@@ -302,12 +246,81 @@ function SuiteWikiContent({
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <SuiteHeader
-        environmentId={environmentId}
-        suite={suite}
-        detailsOpen={false}
-        viewActions={toolbar}
-      />
+      <SuiteHeader environmentId={environmentId} suite={suite} detailsOpen={false} />
+      {index === null ? null : (
+        <SuitePageToolbar
+          ariaLabel={gt`Wiki toolbar`}
+          start={
+            <>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="text-muted-foreground"
+                    render={<Link to="/settings/wiki" />}
+                    aria-label={wikiSettingsLabel}
+                  />
+                }
+                label={wikiSettingsLabel}
+                side="bottom"
+              >
+                <Settings2Icon className="size-3.5" />
+                <span data-testid="suite-wiki-model" className="max-w-32 truncate">
+                  {modelLabel}
+                </span>
+              </SharedTooltipTrigger>
+              <span className="whitespace-nowrap text-muted-foreground text-xs tabular-nums">
+                {gt`${plural(
+                  { count: index.callsToday },
+                  {
+                    one: part`${{ count: index.callsToday }} call today`,
+                    other: part`${{ count: index.callsToday }} calls today`,
+                  },
+                )}`}
+              </span>
+            </>
+          }
+          end={
+            <>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canLint || linting || !index.enabled}
+                onClick={() => void runLint()}
+              >
+                {linting ? <T>Linting…</T> : <T>Lint wiki</T>}
+              </Button>
+              <Button
+                size="xs"
+                disabled={!canSynthesize || active || !index.enabled}
+                onClick={() => void runSynthesize()}
+              >
+                {active ? <T>Synthesizing…</T> : <T>Synthesize now</T>}
+              </Button>
+              {index.enabled ? (
+                <Menu>
+                  <MenuTrigger
+                    render={<Button variant="ghost" size="icon-sm" aria-label={gt`Wiki actions`} />}
+                  >
+                    <MoreHorizontalIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end" width="content">
+                    <MenuItem
+                      disabled={!canEnable || enabling}
+                      onClick={() => void changeEnabled(false)}
+                    >
+                      <MenuItemLabel>
+                        <T>Turn off wiki</T>
+                      </MenuItemLabel>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              ) : null}
+            </>
+          }
+        />
+      )}
       {showBanner ? (
         <div className="flex flex-wrap items-center gap-2 border-b border-border/60 bg-warning/8 ps-3 pe-14 py-1.5">
           <p className="min-w-0 flex-1 text-foreground text-xs">

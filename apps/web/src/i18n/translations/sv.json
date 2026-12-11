@@ -22575,14 +22575,12 @@
   "607a37826dbda5d8": "Det gick inte att arkivera den här Suiten.",
   "820de86643da0b8e": "Det gick inte att avarkivera den här Suiten.",
   "1bf15bcb14ccadbb": "Sökväg för Suite",
-  "34960c01f3247409": "Lägg till mål",
   "b6cd2d1033531979": "Suite-vy",
+  "a8394f20f14e1da2": "Autonomi",
   "010dead787cc05cd": "Regler som agenten i denna Suite alltid följer, till exempel ”Merga aldrig på fredagar.”",
-  "9afa5bb181f2ecfe": "Inget mål än",
-  "405328f77c3a925b": "Lägg till mål",
   "c45458479459e3f9": "Chatt",
-  "3d9761e81798fcd8": "Återuppta",
-  "6848686ec40ee487": "Pausa",
+  "96f58f2b4866c2d6": "Återuppta bakgrundsarbetet",
+  "8174cbdb42e79b5e": "Pausa bakgrundsarbetet",
   "a075e8ac8ba2c9c7": "Redigera Suite",
   "f821b81a03f00899": "Avarkivera Suite",
   "5994ddc9a8ec0940": "Arkivera Suite",
@@ -23370,6 +23368,7 @@
       "v": "v"
     }
   ],
+  "3d9761e81798fcd8": "Återuppta",
   "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
   "bc1e0a2a0f1e9552": "Behöver dig",
   "baafd874834e2074": "Gå till beslutet",
@@ -23612,6 +23611,7 @@
   "32ad6b9868508897": "Kommentera",
   "dbd02c72af2563c1": ["Dra kort: ", ["cardKey"]],
   "2bdfb0d51e3331bf": "Flytta kort",
+  "ea24b830a850a919": "Kanban-verktygsfältet",
   "c16428509d6110d8": "Sök kort",
   "b27e930ba50ceb72": "Visa arkiverade",
   "c63aa2cdba308a4b": "Det gick inte att skapa kortet.",
@@ -23667,6 +23667,7 @@
   "d22553856278d6d2": "Suite-chatten",
   "c6b7e03feebc4cc2": "Wiki-modell: Suite-chatten. Öppna wiki-inställningar",
   "b1f22222ce6be53c": ["Wiki-modell: ", ["model"], ". Öppna wiki-inställningar"],
+  "2f7447090abae65a": "Wiki-verktygsfältet",
   "cffbcc776b4ba6df": [
     [
       "count",
@@ -23677,10 +23678,11 @@
       }
     ]
   ],
-  "001d4a417b813d77": "Skapar…",
-  "8b5b12a5d1d7264a": "Skapa nu",
+  "d1db9eda33ba6167": "Wiki-åtgärder",
   "5ae67f5ff572a4ec": "Granskar…",
   "0b5447363c396389": "Granska wiki",
+  "001d4a417b813d77": "Skapar…",
+  "8b5b12a5d1d7264a": "Skapa nu",
   "7f950e8526e232e5": "Slå av wiki",
   "c6db17e84253a8a0": "En skapad ändring är redo för granskning.",
   "a71cc6ac6b60a404": "Jag kunde inte läsa in den här Suite:s wiki.",

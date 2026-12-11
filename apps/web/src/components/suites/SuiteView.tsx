@@ -139,7 +139,7 @@ function SuiteContent({
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="@container/suite relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="@container/suite-main flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <SuiteHeader
             environmentId={environmentId}
             suite={suite}

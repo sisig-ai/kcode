@@ -22791,14 +22791,12 @@
   "607a37826dbda5d8": "Impossible d’archiver cette Suite.",
   "820de86643da0b8e": "Impossible de désarchiver cette Suite.",
   "1bf15bcb14ccadbb": "Fil d’Ariane de la Suite",
-  "34960c01f3247409": "Ajouter un objectif",
   "b6cd2d1033531979": "Vue de la Suite",
+  "a8394f20f14e1da2": "Autonomie",
   "010dead787cc05cd": "Règles que l'agent de cette Suite suit toujours, par exemple « Ne jamais fusionner le vendredi. »",
-  "9afa5bb181f2ecfe": "Aucun objectif pour l’instant",
-  "405328f77c3a925b": "Ajouter un objectif",
   "c45458479459e3f9": "Chat",
-  "3d9761e81798fcd8": "Reprendre",
-  "6848686ec40ee487": "Mettre en pause",
+  "96f58f2b4866c2d6": "Reprendre le travail en arrière-plan",
+  "8174cbdb42e79b5e": "Mettre le travail en arrière-plan en pause",
   "a075e8ac8ba2c9c7": "Modifier la Suite",
   "f821b81a03f00899": "Désarchiver la Suite",
   "5994ddc9a8ec0940": "Archiver la Suite",
@@ -23622,6 +23620,7 @@
       "v": "v"
     }
   ],
+  "3d9761e81798fcd8": "Reprendre",
   "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
   "bc1e0a2a0f1e9552": "Vous attendent",
   "baafd874834e2074": "Aller à la décision",
@@ -23865,6 +23864,7 @@
   "32ad6b9868508897": "Commenter",
   "dbd02c72af2563c1": ["Faire glisser la carte ", ["cardKey"]],
   "2bdfb0d51e3331bf": "Déplacer la carte",
+  "ea24b830a850a919": "Barre d’outils Kanban",
   "c16428509d6110d8": "Rechercher des cartes",
   "b27e930ba50ceb72": "Afficher les archivées",
   "c63aa2cdba308a4b": "Impossible de créer cette carte.",
@@ -23923,6 +23923,7 @@
   "d22553856278d6d2": "Discussion de la Suite",
   "c6b7e03feebc4cc2": "Modèle du wiki : Discussion de la Suite. Ouvrir les paramètres du wiki",
   "b1f22222ce6be53c": ["Modèle du wiki : ", ["model"], ". Ouvrir les paramètres du wiki"],
+  "2f7447090abae65a": "Barre d’outils du wiki",
   "cffbcc776b4ba6df": [
     [
       "count",
@@ -23934,10 +23935,11 @@
       }
     ]
   ],
-  "001d4a417b813d77": "Création…",
-  "8b5b12a5d1d7264a": "Créer maintenant",
+  "d1db9eda33ba6167": "Actions du wiki",
   "5ae67f5ff572a4ec": "Analyse…",
   "0b5447363c396389": "Analyser le wiki",
+  "001d4a417b813d77": "Création…",
+  "8b5b12a5d1d7264a": "Créer maintenant",
   "7f950e8526e232e5": "Désactiver le wiki",
   "c6db17e84253a8a0": "Une modification créée est prête à être relue.",
   "a71cc6ac6b60a404": "Je n'ai pas pu charger le wiki de cette Suite.",
