@@ -2496,7 +2496,9 @@ it.effect("Maestro search and index succeed with enabled false when no Suite has
       })) as unknown as SuiteWikiSearchResult;
       expect(searched.enabled).toBe(false);
       expect(searched.results).toEqual([]);
-      expect(searched.note).toContain("No Suite has a wiki turned on");
+      expect(searched.note).toContain(
+        "No Suite has a wiki turned on. Use maestro_recall for what Maestro itself remembers.",
+      );
 
       const index = (yield* invokeMaestro(
         wiki,
@@ -2507,7 +2509,9 @@ it.effect("Maestro search and index succeed with enabled false when no Suite has
       expect(index.enabled).toBe(false);
       expect(index.pages).toEqual([]);
       expect(index.suites).toEqual([]);
-      expect(index.note).toContain("No Suite has a wiki turned on");
+      expect(index.note).toContain(
+        "No Suite has a wiki turned on. Use maestro_recall for what Maestro itself remembers.",
+      );
     }),
   );
 });

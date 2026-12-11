@@ -43,7 +43,7 @@ export const WIKI_NOT_SHARED =
 const WIKI_OFF_NOTE =
   "The wiki is off for this Suite. Use suite_recall, suite_memory_read and the Artifacts instead.";
 const NO_WIKI_ON_NOTE =
-  "No Suite has a wiki turned on. Use suite_recall, suite_memory_read and the Artifacts instead.";
+  "No Suite has a wiki turned on. Use maestro_recall for what Maestro itself remembers.";
 const WIKI_OFF_REASON = "The wiki is off for this Suite.";
 
 const MISSING_SUITE_REF = new OrchestratorMcpFailure({
