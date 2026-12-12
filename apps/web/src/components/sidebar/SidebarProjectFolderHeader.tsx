@@ -62,15 +62,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const hasHiddenThreads = hiddenThreads.length > 0;
   const dot = hasHiddenThreads
     ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
+        hiddenThreads
+          .filter((thread) => thread.settledOverride !== "settled")
+          .map((thread) => ({
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            ),
+          })),
       )
     : null;
   const hasCount = collapsed && hiddenThreads.length > 0;

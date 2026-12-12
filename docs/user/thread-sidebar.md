@@ -34,17 +34,17 @@ If a turn fails because its workspace folder is missing, KCode pauses sending an
 
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
-- **Project folders**: Threads are grouped into collapsible project folders, with pinned threads above and **Snoozed** and **Settled** below; threads whose project is unknown collect under **Other**. Each row is one line: the provider icon and title, plus a small status dot. Pin a thread from its menu. Dragging a thread onto the composer and drag-to-settle still work, but list drag-reordering is not available on web/desktop. On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu.
+- **Project folders**: Threads are grouped into collapsible project folders ordered by latest activity, with pinned threads above and **Snoozed** below; threads whose project is unknown collect under **Other**. Settled threads are hidden by default on web/desktop: turn on **Show settled threads** in the Threads header options menu to list them inline in their project folder, muted and ordered with the other threads. There is no separate Settled section on web/desktop. A working thread's title shimmers. Each row is one line: the provider icon and title, plus a small status dot for threads that need you, failed, or finished unread. Pin a thread from its menu. Dragging a thread onto the composer and drag-to-settle still work, but list drag-reordering is not available on web/desktop. On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu.
 - **Undo** (web/desktop): Unpinning, settling, snoozing, archiving, or discarding a draft shows a 5-second **Undo** toast (`mod+z`).
 - **Titles**: Choose **Regenerate title** from a thread's menu, or customize title style in **Settings → Threads → Text generation → Thread title instructions** (global or per-project).
 
 ## Settle, snooze, and archive
 
-| Action      | When to use          | Effect                                                                                                                                         |
-| ----------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Settle**  | Task is done for now | Moves to **Settled**; stays searchable; any new message reactivates it. Closes idle terminals (and stops actions with `stopOnSettle: true`).   |
-| **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                  |
-| **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
+| Action      | When to use          | Effect                                                                                                                                                                                                                                                            |
+| ----------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Settle**  | Task is done for now | Hides from the sidebar on web/desktop; turn on **Show settled threads** in the Threads options menu to see it muted in its project folder. Stays searchable; any new message reactivates it. Closes idle terminals (and stops actions with `stopOnSettle: true`). |
+| **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                                                                                                                                     |
+| **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived.                                                                                                                    |
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 
@@ -56,7 +56,7 @@ If a turn fails because its workspace folder is missing, KCode pauses sending an
 - **Offline settle/snooze**: Queues locally (**Pending** / **Waiting to sync**) and syncs on reconnect; remote changes take precedence if the thread changed in the meantime.
 - **Worktree cleanup on settle**: Enable **Run in the thread's worktree when the thread settles** on a project action (or `"runOnSettle": true` in `kcode.json`), e.g. `cargo clean`, to reclaim disk space automatically in worktree threads.
 
-![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
+![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and they leave the sidebar](./images/drag-to-settle.webp)
 
 ### Snooze options
 

@@ -17,10 +17,7 @@ import {
   hasQueuedTurnStart,
   QUEUED_TURN_START_GRACE_MS,
 } from "@kcode/client-runtime/state/thread-settled";
-import {
-  resolveSettledThreadTimestamp,
-  resolveThreadActivityTimestamp,
-} from "@kcode/client-runtime/state/thread-sort";
+import { resolveThreadActivityTimestamp } from "@kcode/client-runtime/state/thread-sort";
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
@@ -33,7 +30,6 @@ import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
-  type SuiteColor,
 } from "@kcode/contracts";
 
 import type { TimestampFormat } from "@kcode/contracts/settings";
@@ -159,7 +155,6 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
-import { suiteSwatchClassName } from "./suiteColors";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -747,8 +742,6 @@ type SidebarThreadRowProps = {
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
-  /** A Suite member draws its working dot in this color; regular rows leave it unset. */
-  suiteColor?: SuiteColor | undefined;
   /** A depth-1 Suite member: no nested marker, and its icon aligns with the Wiki row. */
   isSuiteMember?: boolean | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
@@ -1184,7 +1177,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
-      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
+      "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label/70",
     props.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
       : isSelected || props.sweepAction !== null
@@ -1230,27 +1223,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className="size-3.5 shrink-0 text-icon-muted"
       />
     ) : null;
-  const suiteColor = props.suiteColor;
-  const suiteMemberWorkingDot =
-    suiteColor !== undefined && (status === "preparing" || status === "working") ? (
-      <span
-        aria-hidden
-        data-testid="sidebar-suite-member-working-dot"
-        data-color={suiteColor}
-        className={cn("size-1.5 shrink-0 rounded-full", suiteSwatchClassName(suiteColor))}
-      />
-    ) : null;
   const folderStatus =
-    variant === "folder"
+    variant === "folder" && variantAction !== "unsettle"
       ? status === "input" || status === "approval" || status === "request" || status === "limited"
         ? "attention"
         : status === "failed"
           ? "failed"
           : status === "ready" && isUnread
             ? "unread"
-            : status === "working" || status === "preparing"
-              ? "working"
-              : null
+            : null
       : null;
   const folderStatusDot =
     folderStatus !== null ? (
@@ -1261,6 +1242,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "size-1.5 shrink-0 rounded-full",
           SIDEBAR_FOLDER_DOT_CLASS_NAME[folderStatus],
+        )}
+      />
+    ) : null;
+  const workingStaticCue =
+    status === "working" || status === "preparing" ? (
+      <span
+        aria-hidden
+        data-testid="sidebar-row-working-static-cue"
+        className={cn(
+          "size-1.5 shrink-0 rounded-full hidden motion-reduce:block forced-colors:block",
+          SIDEBAR_FOLDER_DOT_CLASS_NAME.working,
         )}
       />
     ) : null;
@@ -1297,6 +1289,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  const titleShimmers = isRegeneratingTitle || status === "working" || status === "preparing";
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1308,21 +1301,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   ) : (
     <span
-      ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
+      ref={titleShimmers ? observeVisibleAnimation : undefined}
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
         shouldRecede ? "font-normal" : "font-medium",
-        isRegeneratingTitle
+        titleShimmers
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
             ? cn(
                 titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
-                shouldRecede
-                  ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-foreground/95"
-                    : "text-foreground",
+                variantAction === "unsettle" && !props.isActive
+                  ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground group-focus-within/sidebar-row:text-foreground"
+                  : shouldRecede
+                    ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
+                    : status === "failed" && !isUnread && !isWoke
+                      ? "text-foreground/95"
+                      : "text-foreground",
               )
             : cn(
                 "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
@@ -1338,7 +1333,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       dir={textDirection(thread.title)}
     >
       {thread.title}
-      {isRegeneratingTitle ? (
+      {titleShimmers ? (
         <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
       ) : null}
     </span>
@@ -1625,7 +1620,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {providerIcon}
           </span>
           {nestedToggle}
-          {suiteMemberWorkingDot}
+          {workingStaticCue}
           {title}
         </ThreadHoverCardTrigger>
       </li>
@@ -1983,6 +1978,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ) : null}
             </span>
           ) : null}
+          {variantAction === "unsettle" && props.settlementSupported ? (
+            <span className="pointer-events-none absolute inset-y-0 right-0 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-focus-within/sidebar-row:pointer-events-auto group-focus-within/sidebar-row:static group-focus-within/sidebar-row:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100">
+              <SharedTooltipTrigger
+                side="right"
+                render={
+                  <button
+                    type="button"
+                    aria-label={gt`Un-settle thread`}
+                    onClick={handleUnsettleClick}
+                    onPointerDown={handleActionPointerDown}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
+                  />
+                }
+                label={
+                  <>
+                    <T>Un-settle thread</T>
+                  </>
+                }
+              >
+                <Undo2Icon className="mb-px size-3.5" />
+              </SharedTooltipTrigger>
+            </span>
+          ) : null}
           {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
         </span>
       );
@@ -2052,6 +2070,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 {nestedToggle}
                 {folderStatusDot}
                 {draftIndicator}
+                {workingStaticCue}
                 {title}
                 {pinIndicator}
                 {hostPressureIcon}
@@ -2061,7 +2080,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   className={cn(
                     "flex shrink-0 items-center transition-opacity",
-                    (!props.isActive || variantAction === "unsettle") &&
+                    !props.isActive &&
                       "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
                   )}
                 >
@@ -2145,13 +2164,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     />
                   ) : (
                     <span className="text-xs">
-                      <RelativeTimeLabel
-                        timestamp={
-                          variantAction === "unsettle"
-                            ? resolveSettledThreadTimestamp(thread)
-                            : resolveThreadActivityTimestamp(thread)
-                        }
-                      />
+                      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                     </span>
                   )}
                 </span>
@@ -2170,32 +2183,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       <AlarmClockOffIcon className="mb-px size-3" />
                     </button>
                   )
-                ) : !props.settlementSupported &&
-                  (variantAction === "unsettle" || !showSnoozeButton) ? null : variantAction ===
-                  "unsettle" ? (
-                  <SharedTooltipTrigger
-                    side="right"
-                    render={
-                      <button
-                        type="button"
-                        aria-label={gt`Un-settle thread`}
-                        onClick={handleUnsettleClick}
-                        onPointerDown={handleActionPointerDown}
-                        className={cn(
-                          "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                          isWoke && "group-any-hover/sidebar-row:static",
-                        )}
-                      />
-                    }
-                    label={
-                      <>
-                        <T>Un-settle thread</T>
-                      </>
-                    }
-                  >
-                    <Undo2Icon className="mb-px size-3.5" />
-                  </SharedTooltipTrigger>
-                ) : (
+                ) : !props.settlementSupported && !showSnoozeButton ? null : (
                   <span
                     className={cn(
                       "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",

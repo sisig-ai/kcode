@@ -8088,6 +8088,7 @@
   "c3f232dde5df8094": "Mostrar todos los proyectos",
   "dc86c8aff6df73a3": ["Nuevo hilo en el proyecto actual: Shift+clic (", ["shortcut"], ")"],
   "632c589328065f7f": "Nuevo hilo en el proyecto actual: Shift+clic",
+  "e410a3e4026fa664": "Opciones de hilos",
   "ca631f58b4dc43da": "No hay hilos activos en estos proyectos",
   "90ed733a01d81862": ["No hay hilos activos en ", ["project"]],
   "88ebc386a522f422": "Aún no hay hilos en estos proyectos",
@@ -8103,14 +8104,24 @@
     ]
   ],
   "a23adc330fb9a3a3": "Mostrar menos",
-  "738ac7479292dfc6": "Pospuestos",
-  "663f4b255cfd45d7": "Resueltos",
   "3fa8f2db539948b2": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
+  "f3aa8cc690b5c830": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " hilos resueltos más"],
+        "other": ["Mostrar ", ["count"], " hilos resueltos más"]
+      }
+    ]
+  ],
+  "738ac7479292dfc6": "Pospuestos",
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
   "d05f56d2129e990b": "Buscar",
   "ca749b12449e9284": "Inicio",
   "7de6cc7b1fe0d9e6": "Hilos",
+  "a6877574d8b49bb7": "Mostrar hilos resueltos",
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
   "84fa7d3765db7e84": "Aún no hay hilos",

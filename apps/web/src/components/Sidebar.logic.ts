@@ -47,6 +47,7 @@ import {
 } from "@kcode/client-runtime/state/thread-settled";
 import {
   getThreadSortTimestamp,
+  resolveThreadActivityTimestamp,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
@@ -212,7 +213,7 @@ export type SidebarSection = ThreadListSection;
 
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
 
-export type SidebarListMarker = "active-placeholder" | "snoozed-header" | "settled-header";
+export type SidebarListMarker = "active-placeholder" | "snoozed-header";
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
@@ -690,6 +691,68 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+export type SidebarActivityThread = Pick<
+  SidebarThreadSummary,
+  "environmentId" | "id" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+>;
+
+function threadActivityMs(thread: SidebarActivityThread): number {
+  return (
+    toSortableTimestamp(resolveThreadActivityTimestamp(thread) ?? undefined) ??
+    Number.NEGATIVE_INFINITY
+  );
+}
+
+/** Newest activity first, then thread key. Working and settled states do not move a thread. */
+export function compareSidebarThreadsByActivity(
+  left: SidebarActivityThread,
+  right: SidebarActivityThread,
+): number {
+  const leftMs = threadActivityMs(left);
+  const rightMs = threadActivityMs(right);
+  if (leftMs !== rightMs) return rightMs - leftMs;
+  const leftKey = scopedThreadKey(scopeThreadRef(left.environmentId, left.id));
+  const rightKey = scopedThreadKey(scopeThreadRef(right.environmentId, right.id));
+  return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+}
+
+export function sortSidebarThreadsByActivity<T extends SidebarActivityThread>(
+  threads: readonly T[],
+): T[] {
+  return [...threads].sort(compareSidebarThreadsByActivity);
+}
+
+/**
+ * Folders with threads first, newest listed thread first; empty folders keep their
+ * relative order after them. The trailing Other folder is ordered by the caller.
+ */
+export function orderSidebarProjectFolders<TFolder>(
+  folders: readonly TFolder[],
+  threadsOf: (folder: TFolder) => readonly SidebarActivityThread[],
+): TFolder[] {
+  return folders
+    .map((folder, index) => {
+      const threads = threadsOf(folder);
+      return {
+        folder,
+        index,
+        hasThreads: threads.length > 0,
+        newestMs: threads.reduce(
+          (latest, thread) => Math.max(latest, threadActivityMs(thread)),
+          Number.NEGATIVE_INFINITY,
+        ),
+      };
+    })
+    .sort((left, right) => {
+      if (left.hasThreads !== right.hasThreads) return left.hasThreads ? -1 : 1;
+      if (left.hasThreads && left.newestMs !== right.newestMs) {
+        return right.newestMs - left.newestMs;
+      }
+      return left.index - right.index;
+    })
+    .map(({ folder }) => folder);
 }
 
 /** Threads in no project folder, in input order. They collect in the trailing folder. */

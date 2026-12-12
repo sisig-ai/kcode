@@ -23,8 +23,11 @@ import {
   sidebarThreadsOutsideProjectGroups,
   excludeSuiteMemberThreads,
   formatRunningDurationLabel,
+  compareSidebarThreadsByActivity,
+  orderSidebarProjectFolders,
   resolveAdjacentVisibleRow,
   sidebarSuiteKey,
+  sortSidebarThreadsByActivity,
   sidebarSuiteMemberKey,
   sidebarSuiteSections,
   withoutRemovedCheckout,
@@ -641,6 +644,90 @@ describe("groupSidebarThreadsByProject", () => {
       "orphan-2",
     ]);
     expect(sidebarThreadsOutsideProjectGroups(groups, [threads[0]!, threads[2]!])).toEqual([]);
+  });
+});
+
+describe("sidebar thread activity order", () => {
+  const activityThread = (input: {
+    readonly id: string;
+    readonly latestUserMessageAt?: string | null;
+    readonly updatedAt?: string;
+  }) => ({
+    environmentId: localEnvironmentId,
+    id: ThreadId.make(input.id),
+    latestUserMessageAt: input.latestUserMessageAt ?? null,
+    latestRun: null,
+    updatedAt: input.updatedAt ?? "2026-01-01T00:00:00.000Z",
+  });
+
+  it("sorts mixed states by newest activity, ties by thread key", () => {
+    const workingOld = {
+      ...activityThread({ id: "thread-working", latestUserMessageAt: "2026-01-01T00:00:00.000Z" }),
+      settledOverride: null,
+    };
+    const idleNewer = activityThread({
+      id: "thread-idle",
+      latestUserMessageAt: "2026-01-02T00:00:00.000Z",
+    });
+    const settledNewest = {
+      ...activityThread({
+        id: "thread-settled",
+        latestUserMessageAt: "2026-01-03T00:00:00.000Z",
+      }),
+      settledOverride: "settled" as const,
+    };
+    const tieB = activityThread({
+      id: "thread-tie-b",
+      latestUserMessageAt: "2026-01-02T00:00:00.000Z",
+    });
+    const tieA = activityThread({
+      id: "thread-tie-a",
+      latestUserMessageAt: "2026-01-02T00:00:00.000Z",
+    });
+
+    expect(
+      sortSidebarThreadsByActivity([workingOld, tieB, settledNewest, tieA, idleNewer]).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual([
+      ThreadId.make("thread-settled"),
+      ThreadId.make("thread-idle"),
+      ThreadId.make("thread-tie-a"),
+      ThreadId.make("thread-tie-b"),
+      ThreadId.make("thread-working"),
+    ]);
+    expect(compareSidebarThreadsByActivity(tieA, tieB)).toBeLessThan(0);
+    expect(compareSidebarThreadsByActivity(settledNewest, workingOld)).toBeLessThan(0);
+  });
+
+  it("orders folders by their newest thread, empty folders last in relative order", () => {
+    const folders = [
+      {
+        name: "empty-first",
+        threads: [] as ReturnType<typeof activityThread>[],
+      },
+      {
+        name: "older",
+        threads: [
+          activityThread({ id: "thread-older", latestUserMessageAt: "2026-01-02T00:00:00.000Z" }),
+        ],
+      },
+      {
+        name: "newest",
+        threads: [
+          activityThread({
+            id: "thread-newest",
+            latestUserMessageAt: "2026-01-03T00:00:00.000Z",
+          }),
+          activityThread({ id: "thread-newest-old" }),
+        ],
+      },
+      { name: "empty-second", threads: [] as ReturnType<typeof activityThread>[] },
+    ];
+
+    expect(
+      orderSidebarProjectFolders(folders, (folder) => folder.threads).map((folder) => folder.name),
+    ).toEqual(["newest", "older", "empty-first", "empty-second"]);
   });
 });
 

@@ -266,6 +266,16 @@ async function renderSidebar(
 const threadItem = (screen: { container: HTMLElement }, id: string) =>
   screen.container.querySelector<HTMLElement>(`[data-thread-item$="${id}"]`);
 
+function preserveShowSettledThreads(stack: DisposableStack): string {
+  const key = "kcode:sidebar:settled-expanded";
+  const previous = localStorage.getItem(key);
+  stack.defer(() => {
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+  });
+  return key;
+}
+
 const nestedThreadPair = (web: Project) => {
   const parentId = ThreadId.make("thread-parent");
   return {
@@ -523,6 +533,9 @@ describe("sidebar thread click", () => {
 
 describe("sidebar settled pagination", () => {
   it("retries a failed page without revealing another one", async () => {
+    using stack = new DisposableStack();
+    const showSettledKey = preserveShowSettledThreads(stack);
+    localStorage.removeItem(showSettledKey);
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;
     let failing = false;
@@ -570,20 +583,23 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    await userEvent.click(screen.getByRole("button", { name: "Thread options" }));
+    await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show settled threads" }));
+    await userEvent.keyboard("{Escape}");
     const settledRows = () =>
-      screen.container.querySelectorAll(
-        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-      ).length;
+      screen.container.querySelectorAll('[data-testid="sidebar-row-folder"]').length;
     const retryButton = screen.getByRole("button", {
       name: "Could not load older threads. Retry",
       exact: true,
     });
-    const moreButton = screen.getByRole("button", { name: /^Show \d+ more$/ });
+    const moreButton = screen.getByRole("button", {
+      name: "Show 25 more settled threads",
+      exact: true,
+    });
 
+    await expect.element(moreButton).toBeInTheDocument();
+    // The folder preview holds 6 of the loaded page; showing the rest lists all 10.
+    await userEvent.click(screen.getByRole("button", { name: "Show 4 more", exact: true }));
     await expect.element(moreButton).toBeInTheDocument();
     expect(settledRows()).toBe(10);
 
@@ -651,8 +667,8 @@ describe("sidebar nested threads", () => {
     );
     expect(providerSlot?.getAttribute("aria-hidden")).toBe("true");
     expect(providerSlot?.className).toContain("shrink-0");
-    // Marker, provider slot and title; no metadata row, status slot or time.
-    expect(nestedRow.children).toHaveLength(3);
+    // Marker, provider slot, working cue and title; no metadata row, status slot or time.
+    expect(nestedRow.children).toHaveLength(4);
     expect(nestedRow.getBoundingClientRect().height).toBe(28);
     expect(Math.round(nestedItem.getBoundingClientRect().height)).toBe(NESTED_ROW_HEIGHT_REM * 16);
     expect(parentRow.getBoundingClientRect().height).toBe(28);
@@ -892,7 +908,7 @@ describe("sidebar project folders", () => {
     ).toBeTruthy();
   });
 
-  it("shows a working status dot and no dot for an idle read thread", async () => {
+  it("shimmers a working thread title and shows no dot for working or idle rows", async () => {
     const alpha = project("alpha");
     const workingThread = makeThreadFixture({
       environmentId: alpha.environmentId,
@@ -910,14 +926,103 @@ describe("sidebar project folders", () => {
     await using screen = await renderSidebar([alpha], [workingThread, idleThread]);
     await expect.element(screen.getByText("Working thread")).toBeVisible();
 
-    const workingDot = threadItem(screen, "thread-working-folder")!.querySelector<HTMLElement>(
-      '[data-testid="sidebar-row-status-dot"]',
-    )!;
-    expect(workingDot.dataset.status).toBe("working");
+    const workingItem = threadItem(screen, "thread-working-folder")!;
+    expect(workingItem.querySelector('[data-testid="sidebar-row-status-dot"]')).toBeNull();
+    expect(workingItem.querySelector(".live-activity-focus")).not.toBeNull();
+    const workingRow = workingItem.querySelector<HTMLElement>("[data-sidebar-row]")!;
+    expect(workingRow.getAttribute("aria-label")).toContain("Working");
+
+    const idleItem = threadItem(screen, "thread-idle-folder")!;
+    expect(idleItem.querySelector('[data-testid="sidebar-row-status-dot"]')).toBeNull();
+    expect(idleItem.querySelector(".live-activity-focus")).toBeNull();
+  });
+
+  it("shows settled threads inline in their folder only while the Threads option is on", async () => {
+    using stack = new DisposableStack();
+    const showSettledKey = preserveShowSettledThreads(stack);
+    localStorage.setItem(showSettledKey, "false");
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const alphaActive = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: ThreadId.make("thread-alpha-active"),
+      title: "Alpha active",
+    });
+    const alphaSettled = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: ThreadId.make("thread-alpha-settled"),
+      title: "Alpha settled",
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    const betaSettled = makeThreadFixture({
+      environmentId: beta.environmentId,
+      projectId: beta.id,
+      id: ThreadId.make("thread-beta-settled"),
+      title: "Beta settled",
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    await using screen = await renderSidebar(
+      [alpha, beta],
+      [alphaActive, alphaSettled, betaSettled],
+    );
+    await expect.element(screen.getByText("Alpha active")).toBeVisible();
+
+    expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
+    expect(screen.container.querySelector('[data-sidebar-row="shelf:settled"]')).toBeNull();
+    expect(screen.container.textContent).not.toContain("Alpha settled");
+    expect(screen.container.textContent).not.toContain("Beta settled");
+    expect(folderHeaders(screen.container)).toHaveLength(1);
+    expect(folderHeaders(screen.container)[0]!.textContent).toContain("alpha");
+
+    await userEvent.click(screen.getByRole("button", { name: "Thread options" }));
+    await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show settled threads" }));
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByText("Beta settled")).toBeVisible();
+    expect(localStorage.getItem(showSettledKey)).toBe("true");
+
+    const headers = folderHeaders(screen.container);
+    expect(headers).toHaveLength(2);
+    const betaHeader = headers.find((header) => header.textContent?.includes("beta"))!;
+    const betaItem = threadItem(screen, "thread-beta-settled")!;
     expect(
-      threadItem(screen, "thread-idle-folder")!.querySelector(
-        '[data-testid="sidebar-row-status-dot"]',
+      betaHeader.compareDocumentPosition(betaItem) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const betaRow = betaItem.querySelector<HTMLElement>('[data-testid="sidebar-row-folder"]')!;
+    expect(betaRow).not.toBeNull();
+    expect(betaItem.querySelector('[data-testid="sidebar-row-slim"]')).toBeNull();
+    expect(betaRow.getAttribute("data-sidebar-parent")).toContain("folder:");
+    expect(betaRow.querySelector('button[aria-label="Un-settle thread"]')).not.toBeNull();
+    expect(betaRow.querySelector('[data-testid="sidebar-row-status-dot"]')).toBeNull();
+    expect(
+      threadItem(screen, "thread-alpha-settled")!.querySelector(
+        '[data-testid="sidebar-row-folder"]',
       ),
-    ).toBeNull();
+    ).not.toBeNull();
+  });
+
+  it("shows the empty state with a settled action when every thread is settled and settled threads are hidden", async () => {
+    using stack = new DisposableStack();
+    const showSettledKey = preserveShowSettledThreads(stack);
+    localStorage.setItem(showSettledKey, "false");
+    const alpha = project("alpha");
+    const settled = makeThreadFixture({
+      environmentId: alpha.environmentId,
+      projectId: alpha.id,
+      id: ThreadId.make("thread-alpha-settled-only"),
+      title: "Alpha settled only",
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    await using screen = await renderSidebar([alpha], [settled]);
+    await expect.element(screen.getByText("No threads yet")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Alpha settled only");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show settled threads", exact: true }),
+    );
+    await expect.element(screen.getByText("Alpha settled only")).toBeVisible();
   });
 });

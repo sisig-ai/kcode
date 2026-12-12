@@ -8143,6 +8143,7 @@
   "c3f232dde5df8094": "Alle Projekte anzeigen",
   "dc86c8aff6df73a3": ["Neuer Thread im aktuellen Projekt: Shift+Klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Neuer Thread im aktuellen Projekt: Shift+Klick",
+  "e410a3e4026fa664": "Thread-Optionen",
   "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
@@ -8158,14 +8159,24 @@
     ]
   ],
   "a23adc330fb9a3a3": "Weniger anzeigen",
-  "738ac7479292dfc6": "Zurückgestellt",
-  "663f4b255cfd45d7": "Erledigt",
   "3fa8f2db539948b2": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
+  "f3aa8cc690b5c830": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiteren erledigten Thread anzeigen"],
+        "other": [["count"], " weitere erledigte Threads anzeigen"]
+      }
+    ]
+  ],
+  "738ac7479292dfc6": "Zurückgestellt",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
   "d05f56d2129e990b": "Suchen",
   "ca749b12449e9284": "Start",
   "7de6cc7b1fe0d9e6": "Threads",
+  "a6877574d8b49bb7": "Erledigte Threads anzeigen",
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
   "84fa7d3765db7e84": "Noch keine Threads",

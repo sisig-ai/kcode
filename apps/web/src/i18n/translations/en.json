@@ -7955,6 +7955,7 @@
   "c3f232dde5df8094": "Show all projects",
   "dc86c8aff6df73a3": ["New thread in current project: Shift+click (", ["shortcut"], ")"],
   "632c589328065f7f": "New thread in current project: Shift+click",
+  "e410a3e4026fa664": "Thread options",
   "ca631f58b4dc43da": "No active threads in these projects",
   "90ed733a01d81862": ["No active threads in ", ["project"]],
   "88ebc386a522f422": "No threads in these projects yet",
@@ -7970,14 +7971,24 @@
     ]
   ],
   "a23adc330fb9a3a3": "Show less",
-  "738ac7479292dfc6": "Snoozed",
-  "663f4b255cfd45d7": "Settled",
   "3fa8f2db539948b2": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
+  "f3aa8cc690b5c830": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " more settled threads"],
+        "other": ["Show ", ["count"], " more settled threads"]
+      }
+    ]
+  ],
+  "738ac7479292dfc6": "Snoozed",
   "08ff4b5e32bc46b8": "No matching projects.",
   "d05f56d2129e990b": "Search",
   "ca749b12449e9284": "Home",
   "7de6cc7b1fe0d9e6": "Threads",
+  "a6877574d8b49bb7": "Show settled threads",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
   "84fa7d3765db7e84": "No threads yet",

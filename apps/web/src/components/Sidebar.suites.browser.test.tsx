@@ -433,15 +433,10 @@ describe("sidebar Suites section", () => {
         '[data-testid="sidebar-suites-header"]',
       )!;
       const ordinary = threadItem(screen, "thread-ordinary")!;
-      const settledHeader = screen.container.querySelector<HTMLElement>(
-        '[data-testid="sidebar-settled-header"]',
-      )!;
       expect(
         header.compareDocumentPosition(ordinary) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      expect(
-        header.compareDocumentPosition(settledHeader) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
+      expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
 
       // A Suite row carries its title and nothing else.
       expect(suiteRowOf(screen, "Ship billing")?.textContent).toBe("Ship billing");
@@ -721,27 +716,29 @@ describe("sidebar Suites section", () => {
     });
   });
 
-  it("marks a working member of an expanded Suite in the Suite's color", async () => {
+  it("shimmers a working member of an expanded Suite and shows no working dot", async () => {
     await withSidebar(async (screen) => {
       await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
 
-      const dotOf = (id: string) =>
-        threadItem(screen, id)?.querySelector<HTMLElement>(
-          '[data-testid="sidebar-suite-member-working-dot"]',
-        ) ?? null;
-      const workingDot = dotOf("thread-member-working");
-      expect(workingDot?.getAttribute("data-color")).toBe("teal");
-      expect(workingDot?.className).toContain("bg-teal-500");
-      expect(dotOf("thread-member-active")).toBeNull();
+      const workingItem = threadItem(screen, "thread-member-working")!;
+      expect(
+        workingItem.querySelector('[data-testid="sidebar-suite-member-working-dot"]'),
+      ).toBeNull();
+      expect(workingItem.querySelector(".live-activity-focus")).not.toBeNull();
+      expect(
+        threadItem(screen, "thread-member-active")!.querySelector(".live-activity-focus"),
+      ).toBeNull();
 
       await userEvent.click(screen.getByRole("button", { name: "Suite options" }));
       await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show archived suites" }));
       await userEvent.keyboard("{Escape}");
       await userEvent.click(screen.getByRole("button", { name: "Toggle Old research" }));
 
-      const archivedDot = dotOf("thread-member-archived");
-      expect(archivedDot?.getAttribute("data-color")).toBe("blue");
-      expect(archivedDot?.className).toContain("bg-blue-500");
+      const archivedItem = threadItem(screen, "thread-member-archived")!;
+      expect(
+        archivedItem.querySelector('[data-testid="sidebar-suite-member-working-dot"]'),
+      ).toBeNull();
+      expect(archivedItem.querySelector(".live-activity-focus")).not.toBeNull();
     });
   });
 

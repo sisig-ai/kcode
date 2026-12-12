@@ -8026,6 +8026,7 @@
   "c3f232dde5df8094": "Visa alla projekt",
   "dc86c8aff6df73a3": ["Ny tråd i aktuellt projekt: Shift+klick (", ["shortcut"], ")"],
   "632c589328065f7f": "Ny tråd i aktuellt projekt: Shift+klick",
+  "e410a3e4026fa664": "Trådalternativ",
   "ca631f58b4dc43da": "Inga aktiva trådar i de här projekten",
   "90ed733a01d81862": ["Inga aktiva trådar i ", ["project"]],
   "88ebc386a522f422": "Inga trådar i de här projekten än",
@@ -8041,14 +8042,24 @@
     ]
   ],
   "a23adc330fb9a3a3": "Visa mindre",
-  "738ac7479292dfc6": "Snoozade",
-  "663f4b255cfd45d7": "Klara",
   "3fa8f2db539948b2": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
+  "f3aa8cc690b5c830": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " klara trådar till"],
+        "other": ["Visa ", ["count"], " klara trådar till"]
+      }
+    ]
+  ],
+  "738ac7479292dfc6": "Snoozade",
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
   "d05f56d2129e990b": "Sök",
   "ca749b12449e9284": "Hem",
   "7de6cc7b1fe0d9e6": "Trådar",
+  "a6877574d8b49bb7": "Visa klara trådar",
   "6392f9e0f61ae70c": "Inga projekt än",
   "19df05d390e2c3ae": "Visa alla projekt",
   "84fa7d3765db7e84": "Inga trådar än",

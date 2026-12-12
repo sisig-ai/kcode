@@ -8088,6 +8088,7 @@
   "c3f232dde5df8094": "Mostrar todos os projetos",
   "dc86c8aff6df73a3": ["Nova thread no projeto atual: Shift+clique (", ["shortcut"], ")"],
   "632c589328065f7f": "Nova thread no projeto atual: Shift+clique",
+  "e410a3e4026fa664": "Opções de threads",
   "ca631f58b4dc43da": "Nenhuma thread ativa nestes projetos",
   "90ed733a01d81862": ["Nenhuma thread ativa em ", ["project"]],
   "88ebc386a522f422": "Ainda não há threads nestes projetos",
@@ -8103,14 +8104,24 @@
     ]
   ],
   "a23adc330fb9a3a3": "Mostrar menos",
-  "738ac7479292dfc6": "Adiadas",
-  "663f4b255cfd45d7": "Concluídas",
   "3fa8f2db539948b2": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
+  "f3aa8cc690b5c830": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar mais ", ["count"], " threads concluídas"],
+        "other": ["Mostrar mais ", ["count"], " threads concluídas"]
+      }
+    ]
+  ],
+  "738ac7479292dfc6": "Adiadas",
   "08ff4b5e32bc46b8": "Nenhum projeto correspondente.",
   "d05f56d2129e990b": "Pesquisar",
   "ca749b12449e9284": "Início",
   "7de6cc7b1fe0d9e6": "Threads",
+  "a6877574d8b49bb7": "Mostrar threads concluídas",
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
   "84fa7d3765db7e84": "Nenhuma thread ainda",

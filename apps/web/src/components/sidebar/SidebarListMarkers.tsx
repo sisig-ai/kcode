@@ -39,26 +39,24 @@ function SortableSidebarMarker(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "snoozed-header" | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
   className?: string;
   toggle: { expanded: boolean; onToggle: () => void };
 }) {
-  const shelf = props.marker === "snoozed-header" ? "snoozed" : "settled";
   return (
     <SortableSidebarMarker
-      marker={props.marker}
-      data-testid={`sidebar-${props.marker}`}
+      marker="snoozed-header"
+      data-testid="sidebar-snoozed-header"
       className={cn("relative mx-0.5 h-8", props.className)}
     >
       <CollapsibleSectionHeader
-        data-sidebar-row={`shelf:${shelf}`}
+        data-sidebar-row="shelf:snoozed"
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
         tone="muted"
-        data-testid={`sidebar-${shelf}-shelf-toggle`}
+        data-testid="sidebar-snoozed-shelf-toggle"
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >
         {props.label}
