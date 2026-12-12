@@ -1,4 +1,5 @@
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { expect, it } from "@effect/vitest";
@@ -1809,6 +1810,7 @@ it.effect(
               Layer.mock(ControlPlaneSource.ControlPlaneSource)({}),
               Layer.mock(PeerLinks.PeerLinks)({}),
               Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({}),
+              Layer.mock(ThreadSearch.ThreadSearch)({}),
               Layer.mock(SuiteWiki.SuiteWiki)({}),
               Layer.mock(SuiteKanban.SuiteKanban)({}),
               Layer.mock(SuiteService.SuiteService)({
@@ -1895,6 +1897,7 @@ it.effect(
             "maestro_memory_read",
             "maestro_memory_write",
             "maestro_memory_forget",
+            "maestro_search",
           ]),
         );
         expect(parentTools.filter((name) => name.startsWith("maestro_"))).toEqual([]);
@@ -1934,6 +1937,7 @@ it.effect(
             "suite_wiki_read",
             "suite_wiki_search",
             "suite_kanban_list",
+            "suite_kanban_search",
             "suite_kanban_read",
             "suite_kanban_upsert",
             "suite_kanban_comment",
@@ -1959,6 +1963,7 @@ it.effect(
           "suite_wiki_read",
           "suite_wiki_search",
           "suite_kanban_list",
+          "suite_kanban_search",
           "suite_kanban_read",
           "suite_kanban_upsert",
           "suite_kanban_comment",
@@ -1974,6 +1979,7 @@ it.effect(
             "kcode_suite_create",
             "kcode_suite_read",
             "suite_kanban_list",
+            "suite_kanban_search",
             "suite_kanban_read",
             "suite_kanban_upsert",
             "suite_kanban_comment",

@@ -7,9 +7,14 @@ import {
   type MaestroMemoryStoreError,
 } from "../../../maestro/MaestroMemory.ts";
 import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
+import { searchMaestro } from "../../../search/maestroSearch.ts";
+import { searchSuite } from "../../../search/suiteSearch.ts";
+import { searchThreadsForCaller } from "../../../search/threadSearch.ts";
 import { type RecallWiki } from "../../../suite/recall.ts";
+import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as ThreadAccess from "../../threadAccess.ts";
 import { readView } from "../memoryBrief.ts";
+import { suiteFailure } from "../suite/access.ts";
 import { wikiStoreOfCaller } from "../suiteWiki/store.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -19,6 +24,7 @@ import {
   type MaestroMemoryReadInput,
   type MaestroMemoryWriteInput,
   type MaestroRecallInput,
+  type MaestroSearchInput,
 } from "./tools.ts";
 
 // Memory is Maestro's alone: its tools are useless, and confusing, in a normal project thread.
@@ -33,6 +39,33 @@ const maestroThreadOnly = Effect.fnUntraced(function* () {
       message: "This tool is only available to Maestro, in the Maestro project.",
     });
   }
+});
+
+const MAESTRO_ONLY_MESSAGE = "This tool is only available to Maestro, in the Maestro project.";
+
+// Cross-Suite search is Maestro's alone in the strict sense: the actual Maestro thread, flagged
+// as Maestro for this request. No outside client, no linked caller, no anonymous call.
+const maestroSearchOnly = Effect.fnUntraced(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (
+    scope.thread === undefined ||
+    scope.maestro !== true ||
+    McpInvocationContext.externalControlClient(scope) ||
+    scope.client?.linked === true
+  ) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: MAESTRO_ONLY_MESSAGE,
+    });
+  }
+  const caller = yield* ThreadAccess.readCaller();
+  if (caller.caller?.projectId !== MAESTRO_PROJECT_ID) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: MAESTRO_ONLY_MESSAGE,
+    });
+  }
+  return scope;
 });
 
 const memoryFailure = (error: MaestroMemoryInputError | MaestroMemoryStoreError) =>
@@ -105,6 +138,38 @@ export const layer = McpToolAccess.toLayer(MaestroMemoryToolkit, {
         .recall({ query: input.query, wiki })
         .pipe(Effect.mapError(recallFailure));
       return { text };
+    }),
+  ),
+  maestro_search: McpToolAccess.readsAsCaller((input: MaestroSearchInput) =>
+    Effect.gen(function* () {
+      const scope = yield* maestroSearchOnly();
+      const suites = yield* SuiteService.SuiteService;
+      const hits = yield* searchMaestro(
+        {
+          query: input.query,
+          ...(input.domains === undefined ? {} : { domains: input.domains }),
+          ...(input.suite === undefined ? {} : { suite: input.suite }),
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+        },
+        {
+          listSuites: () => suites.list.pipe(Effect.mapError(suiteFailure)),
+          resolveSuite: (ref) =>
+            suites.resolveSuite(ref).pipe(
+              Effect.mapError((error) =>
+                error._tag === "SuiteNotFoundError"
+                  ? new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: `No Suite matches "${ref}".`,
+                    })
+                  : suiteFailure(error),
+              ),
+            ),
+          searchSuite: (searchInput) => searchSuite(searchInput),
+          searchThreads: (searchInput) => searchThreadsForCaller(searchInput),
+          threadLink: (hit) => McpInvocationContext.threadLinkFor(scope, hit.threadId, hit.title),
+        },
+      );
+      return { hits };
     }),
   ),
 });

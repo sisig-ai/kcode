@@ -1,6 +1,12 @@
 /** The tools Maestro uses to keep short facts across chats. */
-import { OrchestratorMcpFailure, TrimmedNonEmptyString } from "@kcode/contracts";
+import {
+  OrchestratorMcpFailure,
+  SuiteId,
+  TrimmedNonEmptyString,
+  clampedPositiveInt,
+} from "@kcode/contracts";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import {
@@ -9,7 +15,9 @@ import {
   MaestroMemoryKind,
 } from "../../../maestro/MaestroMemory.ts";
 import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as SuiteWiki from "../../../wiki/SuiteWiki.ts";
@@ -75,6 +83,47 @@ export const MaestroRecallResult = Schema.Struct({
   text: Schema.String,
 });
 export type MaestroRecallResult = typeof MaestroRecallResult.Type;
+
+export const MaestroSearchDomain = Schema.Literals([
+  "memory",
+  "artifact",
+  "wiki",
+  "kanban",
+  "thread",
+]);
+
+export const MaestroSearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description: "What to look for, as a few words. Example: 'release date'.",
+  }),
+  domains: Schema.optional(Schema.Array(MaestroSearchDomain)).annotate({
+    description: "Only these sources: memory, artifact, wiki, kanban, thread. Default: all five.",
+  }),
+  suite: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+    description:
+      "Only this Suite, by slug, old slug, or id. Default: every Suite, plus threads outside any Suite.",
+  }),
+  limit: Schema.optional(clampedPositiveInt(50)).annotate({
+    description: "Most hits to return, 1-50. Default 20.",
+  }),
+});
+export type MaestroSearchInput = typeof MaestroSearchInput.Type;
+
+export const MaestroSearchHit = Schema.Struct({
+  id: Schema.String,
+  sourceType: MaestroSearchDomain,
+  suite: Schema.optional(Schema.Struct({ id: SuiteId, slug: Schema.String, title: Schema.String })),
+  ref: Schema.String,
+  link: Schema.optional(Schema.String),
+  snippet: Schema.String,
+  score: Schema.Number,
+});
+export type MaestroSearchHit = typeof MaestroSearchHit.Type;
+
+export const MaestroSearchResult = Schema.Struct({
+  hits: Schema.Array(MaestroSearchHit),
+});
+export type MaestroSearchResult = typeof MaestroSearchResult.Type;
 
 // Not capped at the entry limit: a memory an older build left over it must still read.
 const total = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -155,7 +204,8 @@ const MaestroRecallTool = Tool.make("maestro_recall", {
   success: MaestroRecallResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies,
+  // The wiki store's search now reads the local semantic index.
+  dependencies: [...dependencies, SqlClient.SqlClient],
 })
   .annotate(Tool.Title, "Recall what Maestro remembers")
   .annotate(Tool.Readonly, true)
@@ -164,9 +214,31 @@ const MaestroRecallTool = Tool.make("maestro_recall", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOrExternal);
 
+const MaestroSearchTool = Tool.make("maestro_search", {
+  description:
+    "Search every Suite on this machine and all past threads at once: Suite memories, Artifacts, compiled wikis, Kanban cards, and thread titles and messages. Maestro only. Use it to find where something was decided or written without knowing which Suite or thread holds it. Returns short hits with their source, Suite, reference, and score. Example: {query:'release date', limit:10}.",
+  parameters: MaestroSearchInput,
+  success: MaestroSearchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    ...dependencies,
+    SqlClient.SqlClient,
+    ThreadSearch.ThreadSearch,
+    ServerEnvironment.ServerEnvironmentIdentity,
+  ],
+})
+  .annotate(Tool.Title, "Search Suites and threads")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToMaestroOnly);
+
 export const MaestroMemoryToolkit = Toolkit.make(
   MaestroMemoryReadTool,
   MaestroMemoryWriteTool,
   MaestroMemoryForgetTool,
   MaestroRecallTool,
+  MaestroSearchTool,
 );
