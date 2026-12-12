@@ -1182,6 +1182,9 @@ importers:
       jsonc-parser:
         specifier: 'catalog:'
         version: 3.3.1
+      mini-semantic-search:
+        specifier: 0.3.0
+        version: 0.3.0
       node-pty:
         specifier: 1.2.0-beta.15
         version: 1.2.0-beta.15(patch_hash=ff8117509663fe1d5a07ef2648c324e80a9349b7d90401a00a591702615b8b30)
@@ -12642,6 +12645,11 @@ packages:
   mimic-response@3.1.0:
     resolution: {integrity: sha512-z0yWI+4FDrrweS8Zmt4Ej5HdJmky15+L2e6Wgn3+iK5fWzb6T3fhNFq2+MeTRb064c6Wr4N/wv0DzQTjNzHNGQ==}
     engines: {node: '>=10'}
+
+  mini-semantic-search@0.3.0:
+    resolution: {integrity: sha512-WHazZaEpI20hzxlpuED5qcabg0I/anUyS/wGnmAUFs14DQgr91st2vY91re43HhWy5lBMwqg+JgkQzp1gAFZWQ==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   minimatch@10.2.6:
     resolution: {integrity: sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==}
@@ -25224,6 +25232,8 @@ snapshots:
   mimic-response@1.0.1: {}
 
   mimic-response@3.1.0: {}
+
+  mini-semantic-search@0.3.0: {}
 
   minimatch@10.2.6:
     dependencies:

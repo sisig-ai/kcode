@@ -238,6 +238,20 @@
           ]
         }
       ]
+    },
+    {
+      "bundles": ["desktop", "web"],
+      "license": "MIT",
+      "name": "MinishLab potion-base-8M model",
+      "sourceUrl": "https://huggingface.co/minishlab/potion-base-8M",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "preamble": [
+            "The bundled potion-base-8M model is by MinishLab, a Model2Vec model distilled from BAAI/bge-base-en-v1.5, released under the MIT licence. Modified: repacked at 2 bits per value (each value one of four fitted levels, times an f32 scale for its dimension and an f16 scale for its token)."
+          ]
+        }
+      ]
     }
   ],
   "packageOverrides": [

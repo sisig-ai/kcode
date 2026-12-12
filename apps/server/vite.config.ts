@@ -1,5 +1,7 @@
 import "vite-plus/test/config";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
 
@@ -21,6 +23,11 @@ export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
+const embeddingModelBytesPath = NodePath.join(import.meta.dirname, "src/search/modelBytes.ts");
+const embeddingModelFilePath = NodePath.join(
+  import.meta.dirname,
+  "node_modules/mini-semantic-search/models/potion-base-8M.bin",
+);
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =
   process.env.APP_VERSION?.trim() ||
@@ -107,6 +114,17 @@ export default mergeConfig(
             return {
               code: JSON.stringify({ ...packageJson, version: buildVersion }),
               moduleType: "json",
+            };
+          },
+        },
+        {
+          // The lazy chunk carries the pinned embedding model as base64; dev/test read the npm package file directly.
+          name: "kcode:embedding-model-bytes",
+          load(id) {
+            if (NodePath.resolve(id) !== embeddingModelBytesPath) return;
+            const base64 = NodeFS.readFileSync(embeddingModelFilePath).toString("base64");
+            return {
+              code: `export async function loadModelBytes() { return Buffer.from(${JSON.stringify(base64)}, "base64"); }`,
             };
           },
         },
