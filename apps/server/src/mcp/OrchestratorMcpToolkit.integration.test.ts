@@ -52,6 +52,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import { runToolBatch } from "./McpToolBatch.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
@@ -85,6 +86,7 @@ const decodeThreadRead = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadRes
 const longFollowupResult = "Long delegated follow-up line. ".repeat(1_500);
 
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
+const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
   OrchestratorMcpThreadInterruptResult,
 );
@@ -813,6 +815,62 @@ describe("orchestrator MCP toolkit", () => {
             .filter(({ fields }) => fields.includes("runs") || fields.includes("contextTransfers"))
             .map(({ threadId }) => threadId),
         ).toEqual([delegated.childThreadId]);
+        // A batched retry of the original delegate_task with the same key replays
+        // the real receipt: same task and child run, no new subagent on the parent.
+        const subagentIdsBeforeBatchRetry = (yield* orchestrator.getThreadProjection(
+          parentThreadId,
+        )).subagents.map((task) => task.id);
+        // This fixture's in-process server does not register tool_batch itself
+        // (it lives in layerToolSearch), so drive the real runner over the same
+        // server.callTool invoke the direct calls above use.
+        const batchedRetry = yield* runToolBatch(
+          {
+            calls: [
+              {
+                name: "delegate_task",
+                arguments: {
+                  task: delegatedPrompt,
+                  target: {
+                    providerInstanceId: codexInstanceId,
+                    model: codexModel,
+                  },
+                  mode: "async",
+                  clientRequestId: "delegate-codex-replay-1",
+                },
+              },
+            ],
+          },
+          () => false,
+          (name, args) =>
+            invoke(name, args).pipe(
+              Effect.mapError((error) =>
+                isInvalidParams(error)
+                  ? error
+                  : new McpSchema.InternalError({ message: error.message }),
+              ),
+            ),
+        );
+        expect(batchedRetry.isError).not.toBe(true);
+        const retryBlock = batchedRetry.content[0];
+        if (retryBlock?.type !== "text") throw new Error("expected a text batch result");
+        const retryItems = JSON.parse(retryBlock.text) as {
+          results: Array<{ index: number; status: string; result?: unknown }>;
+        };
+        expect(retryItems.results[0]).toMatchObject({ index: 0, status: "ok" });
+        // The replayed receipt names the same task and child run. A large one
+        // arrives as JSON text truncated at the per-item cap, so assert on its
+        // text form instead of decoding it.
+        const retryResult: unknown = retryItems.results[0]?.result;
+        const retriedText =
+          typeof retryResult === "string" ? retryResult : JSON.stringify(retryResult);
+        expect(retriedText).toContain(JSON.stringify(delegatedStart.taskId));
+        expect(retriedText).toContain(JSON.stringify(delegatedStart.childThreadId));
+        expect(retriedText).toContain(JSON.stringify(delegatedStart.childRunId));
+        expect(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.map(
+            (task) => task.id,
+          ),
+        ).toEqual(subagentIdsBeforeBatchRetry);
       }).pipe(Effect.provide(layerTest));
     }),
   );

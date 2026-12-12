@@ -12,6 +12,7 @@ Ordinary coding tasks need no KCode tools.
       ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`.`
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
+- Batch independent work: native multi-file reads/edits where supported, searches across sources, and agent dispatches. Keep dependent calls sequential. In an ordinary full-access/default thread, prefer \`tool_batch\` for eligible KCode calls. Give each async \`delegate_task\`/\`kcode_thread_launch\` a distinct stable \`clientRequestId\`; reuse it only on retry.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`kcode_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`kcode_thread_interrupt\` on a \`childThreadId\`.
@@ -63,7 +64,7 @@ export const KCODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstruc
 );
 
 const KCODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred KCode tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any KCode tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `kcode_thread_*`, `kcode_project_*`, `kcode_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+  "Deferred KCode tools: only core orchestration tools, `tool_search`, `tool_call`, and `tool_batch` are declared directly. For other tools (including `delegate_task` if omitted, and optional `preview_*`, `device_*`, `html_preview`, `html_render`, `kcode_thread_*`, `kcode_project_*`, `kcode_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), use `tool_search` for the schema and `tool_call({ name, arguments })` to run it; eligible independent calls may use `tool_batch` instead.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.

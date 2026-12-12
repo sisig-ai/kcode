@@ -34,6 +34,7 @@ import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import { RemoteCoordinatorOutbox } from "../maestro/RemoteCoordinatorOutbox.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import { TOOL_CALL, TOOL_SEARCH } from "../mcp/McpToolExposure.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { visibleToMaestroOrLinkedClient } from "../mcp/toolkits/maestroSettings/tools.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
@@ -169,7 +170,12 @@ const codexAdditionalContext = () =>
     .map((entry) => entry.value)
     .join("");
 
-const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
+// layerToolSearch registers tool_search/tool_call/tool_batch. Normal thread clients list
+// tool_batch (they never list tool_search/tool_call), so the budget must count it here.
+const layerAdvertisedTools = Layer.merge(
+  McpHttpServer.layerTools,
+  McpHttpServer.layerToolSearch,
+).pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(toolHandlerServices),
 );
@@ -203,6 +209,9 @@ it.effect("agent context matches the committed budget", () =>
       mcpToolListJsonBytes: utf8Bytes(
         JSON.stringify(
           mcp.tools
+            // tool_search/tool_call are deferred-only: no normal thread client lists them.
+            // tool_batch is listed by normal thread clients, so it stays counted.
+            .filter(({ tool }) => tool.name !== TOOL_SEARCH && tool.name !== TOOL_CALL)
             // No agent in a thread is offered these, so they cost no agent any context.
             .filter(({ annotations }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);

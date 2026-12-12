@@ -3,10 +3,47 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   KCODE_DEVICE_TOOL_INSTRUCTIONS,
   KCODE_ORCHESTRATION_INSTRUCTIONS,
+  KCodeOrchestrationSections,
   kcodeAcpPromptWithInstructions,
   kcodeOrchestrationPrompt,
   kcodeOrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
+
+describe("KCode parallel-work guidance", () => {
+  it("keeps core routing and the section cap in both subagent states, with tool_batch guidance", () => {
+    for (const nativeSubagents of [true, false]) {
+      const sections = KCodeOrchestrationSections(nativeSubagents);
+      const joined = sections.join("\n\n");
+      // Core routing anchors: native-vs-delegate choice plus the capabilities call.
+      assert.include(joined, "`delegate_task`");
+      assert.include(joined, "`orchestrator_capabilities` once per thread");
+      // Independent work batches; dependent work stays sequential.
+      assert.include(joined, "Batch independent work");
+      assert.include(joined, "native multi-file reads/edits where supported");
+      assert.include(joined, "searches across sources");
+      assert.include(joined, "agent dispatches");
+      assert.include(joined, "Keep dependent calls sequential");
+      assert.include(joined, "full-access/default");
+      assert.include(joined, "prefer `tool_batch` for eligible KCode calls");
+      assert.include(joined, "distinct stable `clientRequestId`");
+      assert.include(joined, "reuse it only on retry");
+      for (const section of sections) {
+        assert.isBelow(Buffer.byteLength(section, "utf8"), 4_000);
+      }
+    }
+    const withProxy = kcodeAcpPromptWithInstructions({
+      prompt: "Batch some searches.",
+      state: {
+        interactionMode: "default",
+        hasKCodeMcp: true,
+        hasDeviceTools: false,
+        toolExposure: "deferred-proxy",
+      },
+    });
+    assert.include(withProxy, "`tool_batch` are declared directly");
+    assert.include(withProxy, "eligible independent calls may use `tool_batch` instead");
+  });
+});
 
 describe("KCode device instructions", () => {
   it("reach OpenCode and Cursor only when the session holds device access", () => {

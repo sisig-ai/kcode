@@ -13,12 +13,6 @@ interface RegisteredTool {
   readonly exposure?: string;
   readonly promptSnippet?: string;
   readonly promptGuidelines?: ReadonlyArray<string>;
-  readonly prepareLoadout?: (loadout: {
-    readonly declared: ReadonlyArray<RegisteredTool>;
-    readonly callable: ReadonlyArray<RegisteredTool>;
-    readonly registered: ReadonlyArray<RegisteredTool>;
-    readonly getExposure: (name: string) => string;
-  }) => { readonly hiddenDeclarations?: ReadonlyArray<string> } | undefined;
   readonly execute: (
     id: string,
     args: Record<string, unknown>,
@@ -47,10 +41,29 @@ type AgentStartHook = (
 ) => Promise<{ systemPrompt: string } | undefined>;
 
 function activatesOnRegistration(tool: RegisteredTool) {
-  return (
-    tool.exposure === undefined || tool.exposure === "direct" || tool.exposure === "model-only"
-  );
+  return tool.exposure === undefined || tool.exposure === "direct";
 }
+
+export const TOOL_BATCH_FIXTURE_SCHEMA = {
+  type: "object",
+  properties: {
+    calls: {
+      type: "array",
+      minItems: 1,
+      maxItems: 8,
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          arguments: { type: "object" },
+        },
+        required: ["name"],
+      },
+    },
+    timeoutMs: { type: "integer", minimum: 1, maximum: 45_000 },
+  },
+  required: ["calls"],
+};
 
 export async function loadMcpBridge(
   options: {
@@ -58,7 +71,7 @@ export async function loadMcpBridge(
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
-    // Pi activates direct and model-only tools when they are registered.
+    // Pi activates direct tools when they are registered.
     readonly activatesOnRegistration?: boolean;
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
@@ -91,10 +104,18 @@ export async function loadMcpBridge(
       description: "Check delegated work.",
       annotations: { readOnlyHint: false },
     },
+    {
+      name: "tool_batch",
+      description: "Run eligible independent KCode calls in one batch.",
+      inputSchema: TOOL_BATCH_FIXTURE_SCHEMA,
+    },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
   ].map((tool) => ({
     ...tool,
-    inputSchema: options.inputSchema ?? { type: "object", properties: {} },
+    inputSchema:
+      "inputSchema" in tool
+        ? tool.inputSchema
+        : (options.inputSchema ?? { type: "object", properties: {} }),
     outputSchema: { type: "object", properties: { count: { type: "number" } } },
   }));
   const source = NodeModule.stripTypeScriptTypes(
@@ -196,19 +217,7 @@ export async function loadMcpBridge(
         ["codemode", "deferred"].includes(exposureOf(tool.name)) ||
         (exposureOf(tool.name) === "direct" && activeTools.includes(tool.name)),
     );
-  const declaredTools = () => {
-    const active = modelTools();
-    const loadout = {
-      declared: active,
-      callable: callableTools(),
-      registered: tools,
-      getExposure: exposureOf,
-    };
-    const hidden = new Set(
-      active.flatMap((tool) => tool.prepareLoadout?.(loadout)?.hiddenDeclarations ?? []),
-    );
-    return active.map((tool) => tool.name).filter((name) => !hidden.has(name));
-  };
+  const declaredTools = () => modelTools().map((tool) => tool.name);
   return {
     handlers,
     tools,

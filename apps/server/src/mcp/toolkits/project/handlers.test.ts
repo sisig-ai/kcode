@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { McpSchema } from "effect/ai";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
@@ -45,6 +46,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import { runToolBatch } from "../../McpToolBatch.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
@@ -931,6 +933,96 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
     // Without a key every launch is new.
     expect(ids[3]).not.toEqual(ids[4]);
   }),
+);
+
+it.effect(
+  "a batched launch retried with the same clientRequestId sends the same command and thread",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const invoke = (name: string, args: Record<string, unknown>) =>
+        name === "kcode_thread_launch"
+          ? toolkit
+              .handle("kcode_thread_launch", {
+                title: String(args["title"]),
+                projectId,
+                message: String(args["message"]),
+                clientRequestId: String(args["clientRequestId"]),
+              })
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.map((collected) => collected.at(-1)?.result),
+                Effect.map(
+                  (result) =>
+                    new McpSchema.CallToolResult({
+                      content: [{ type: "text", text: JSON.stringify(result) }],
+                    }),
+                ),
+                Effect.provide(dependencies),
+                Effect.mapError(
+                  () => new McpSchema.InternalError({ message: "kcode_thread_launch failed" }),
+                ),
+              )
+          : Effect.die(`unexpected batched tool ${name}`);
+      const batch = (clientRequestId: string) =>
+        runToolBatch(
+          {
+            calls: [
+              {
+                name: "kcode_thread_launch",
+                arguments: { title: "Fix", message: "Fix the bug", clientRequestId },
+              },
+            ],
+          },
+          () => false,
+          invoke,
+        ).pipe(
+          Effect.map((result) => {
+            expect(result.content).toHaveLength(1);
+            const first = result.content[0]!;
+            if (first.type !== "text") throw new Error("expected a text batch result");
+            const parsed = JSON.parse(first.text) as {
+              results: Array<{ status: string; result?: unknown }>;
+            };
+            return {
+              results: parsed.results.map((item) => ({
+                status: item.status,
+                result:
+                  typeof item.result === "string"
+                    ? (JSON.parse(item.result) as { threadId: string })
+                    : (item.result as { threadId: string } | undefined),
+              })),
+            };
+          }),
+        );
+
+      const first = yield* batch("batch-fix-1");
+      const retry = yield* batch("batch-fix-1");
+      // The retry reaches the same handler with the same key, so it derives the
+      // same command and thread ids and the launch service replays the first.
+      expect(first.results[0]?.status).toBe("ok");
+      expect(retry.results[0]).toMatchObject({ status: "ok" });
+      expect(retry.results[0]?.result?.threadId).toBe(first.results[0]?.result?.threadId);
+      expect(new Set(launched.map((input) => input.threadId)).size).toBe(1);
+      expect(new Set(launched.map((input) => input.commandId)).size).toBe(1);
+
+      const other = yield* batch("batch-fix-2");
+      expect(other.results[0]?.status).toBe("ok");
+      expect(other.results[0]?.result?.threadId).not.toBe(first.results[0]?.result?.threadId);
+      expect(new Set(launched.map((input) => input.threadId)).size).toBe(2);
+    }),
 );
 
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>

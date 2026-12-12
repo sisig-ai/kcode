@@ -17,7 +17,7 @@ import {
   PI_KCODE_MCP_EXTENSION_SOURCE,
   PI_KCODE_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
-import { loadMcpBridge } from "./mcpBridge.testkit.ts";
+import { loadMcpBridge, TOOL_BATCH_FIXTURE_SCHEMA } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
   event: { payload: unknown },
@@ -330,47 +330,56 @@ describe("Pi MCP tool exposure", () => {
     const prompt = await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
     assert.include(prompt?.systemPrompt ?? "", "orchestrator_capabilities");
     assert.equal(bridge.servers.length, 0);
-    assert.equal(bridge.tools.length, 8);
-    const aliases = [
-      "mcp__kcode__orchestrator_capabilities",
-      "mcp__kcode__delegate_task",
-      "mcp__kcode__task_status",
-      "mcp__kcode__preview_snapshot",
-    ];
+    assert.equal(bridge.tools.length, 5);
     const publicDirect = [
       "mcp__kcode__orchestrator_capabilities",
       "mcp__kcode__delegate_task",
       "mcp__kcode__task_status",
+      "mcp__kcode__tool_batch",
     ];
-    assert.sameMembers(bridge.getActiveTools(), [
-      "read",
-      "tool_search",
-      ...publicDirect,
-      "mcp__kcode__preview_snapshot",
-    ]);
+    assert.sameMembers(bridge.getActiveTools(), ["read", "tool_search", ...publicDirect]);
     assert.deepEqual(bridge.declaredTools(), publicDirect);
     assert.deepEqual(
-      bridge.tools
-        .filter((tool) => tool.name.startsWith("mcp__kcode__"))
-        .map((tool) => [tool.name, tool.exposure]),
+      bridge.tools.map((tool) => [tool.name, tool.exposure]),
       [
         ["mcp__kcode__orchestrator_capabilities", "direct"],
         ["mcp__kcode__delegate_task", "direct"],
         ["mcp__kcode__task_status", "direct"],
+        ["mcp__kcode__tool_batch", "direct"],
         ["mcp__kcode__preview_snapshot", "deferred"],
       ],
     );
-    assert.deepEqual(
-      bridge.tools
-        .filter((tool) => tool.name.startsWith("mcp__kcode__"))
-        .map((tool) => [tool.name, tool.exposure]),
-      aliases.map((name) => [name, "model-only"]),
+    assert.equal(
+      new Set(bridge.tools.map((tool) => tool.name)).size,
+      bridge.tools.length,
+      "duplicate catalog entry",
+    );
+    assert.include(
+      bridge.callableTools(),
+      "mcp__kcode__preview_snapshot",
+      "deferred tool is not discoverable",
     );
     const result = await bridge.tools
       .find((tool) => tool.name === "mcp__kcode__preview_snapshot")!
       .execute("call-1", { depth: 2 });
     assert.equal(result.content[0]?.text, "browser snapshot");
     assert.equal(bridge.requests.at(-1)?.method, "tools/call");
+    const batch = bridge.tools.find((tool) => tool.name === "mcp__kcode__tool_batch")!;
+    assert.deepEqual(batch.parameters, TOOL_BATCH_FIXTURE_SCHEMA);
+    const batchArgs = {
+      calls: [{ name: "orchestrator_capabilities", arguments: { query: "deploy" } }],
+      timeoutMs: 5_000,
+    };
+    const batchResult = await batch.execute("batch-1", batchArgs);
+    assert.equal(batchResult.content[0]?.text, "browser snapshot");
+    assert.deepEqual(
+      (bridge.requests.at(-1)!.params as { name: string; arguments: unknown }).name,
+      "tool_batch",
+    );
+    assert.deepEqual(
+      (bridge.requests.at(-1)!.params as { name: string; arguments: unknown }).arguments,
+      batchArgs,
+    );
   });
 
   it("restores gateway declarations after model switches and older tree loadouts without excluded tools", async () => {
@@ -392,6 +401,7 @@ describe("Pi MCP tool exposure", () => {
       "mcp__kcode__task_status",
       "tool_search",
       "mcp__kcode__orchestrator_capabilities",
+      "mcp__kcode__tool_batch",
       "mcp__kcode__preview_snapshot",
     ]);
     await bridge.handlers.get("model_select")!(event, discoveryContext);
@@ -402,72 +412,184 @@ describe("Pi MCP tool exposure", () => {
     assert.include(bridge.getActiveTools(), "mcp__kcode__preview_snapshot");
   });
 
-  it("keeps Pi's canonical MCP tool names callable by the model without declaring them twice", async () => {
+  it("keeps Pi's canonical MCP tool names callable once, with no duplicate catalog entry", async () => {
     const bridge = await loadMcpBridge({
       modern: true,
       toolSearchAvailable: true,
       activatesOnRegistration: true,
     });
-    const canonicalNames = [
+    const directNames = [
       "mcp__kcode__orchestrator_capabilities",
       "mcp__kcode__delegate_task",
       "mcp__kcode__task_status",
-      "mcp__kcode__preview_snapshot",
+      "mcp__kcode__tool_batch",
     ];
-    const unreachableCanonicalNames = async () => {
-      const unreachable: string[] = [];
-      for (const name of canonicalNames) {
-        const result = await bridge.callModelTool(name, {});
-        if (result.isError === true) unreachable.push(name);
-      }
-      return unreachable;
-    };
     const declaredCanonicalNames = () =>
       bridge.declaredTools().filter((name) => name.startsWith("mcp__kcode__"));
+    const unreachable = async (names: ReadonlyArray<string>) => {
+      const missed: string[] = [];
+      for (const name of names) {
+        const result = await bridge.callModelTool(name, {});
+        if (result.isError === true) missed.push(name);
+      }
+      return missed;
+    };
     const event = { systemPrompt: "" };
 
+    assert.equal(new Set(bridge.tools.map((tool) => tool.name)).size, bridge.tools.length);
     await bridge.handlers.get("session_start")!(event, discoveryContext);
+    assert.deepEqual(await unreachable(directNames), []);
+    assert.deepEqual(declaredCanonicalNames(), directNames);
     assert.deepEqual(
-      await unreachableCanonicalNames(),
-      [],
-      "model calls to these names fail with Tool not found after session start",
+      await unreachable(["mcp__kcode__preview_snapshot"]),
+      ["mcp__kcode__preview_snapshot"],
+      "a deferred tool is not model-callable before discovery",
     );
-    assert.deepEqual(declaredCanonicalNames(), [], "declared twice after session start");
-    assert.equal(bridge.requests.at(-1)?.method, "tools/call");
+    assert.equal(
+      bridge.tools.filter((tool) => tool.name === "mcp__kcode__preview_snapshot").length,
+      1,
+      "deferred tool is registered exactly once",
+    );
+    assert.equal(
+      bridge.tools.find((tool) => tool.name === "mcp__kcode__preview_snapshot")?.exposure,
+      "deferred",
+    );
+    assert.include(bridge.callableTools(), "mcp__kcode__preview_snapshot");
 
-    bridge.restoreActiveTools([
-      "read",
-      "mcp__kcode__orchestrator_capabilities",
-      "mcp__kcode__delegate_task",
-      "mcp__kcode__task_status",
-    ]);
+    bridge.restoreActiveTools(["read", ...directNames]);
     await bridge.handlers.get("session_tree")!(event, discoveryContext);
+    assert.deepEqual(await unreachable(directNames), []);
+    assert.deepEqual(declaredCanonicalNames(), directNames);
+
+    const batchResult = await bridge.callModelTool("mcp__kcode__tool_batch", {
+      calls: [{ name: "orchestrator_capabilities", arguments: { query: "deploy" } }],
+    });
+    assert.isUndefined(batchResult.isError);
     assert.deepEqual(
-      await unreachableCanonicalNames(),
-      [],
-      "model calls to these names fail with Tool not found after an older tree loadout",
-    );
-    assert.deepEqual(declaredCanonicalNames(), [], "declared twice after an older tree loadout");
-    assert.isFalse(
-      bridge.callableTools().some((name) => name.startsWith("mcp__kcode__")),
-      "aliases duplicate the codemode catalog",
+      (bridge.requests.at(-1)!.params as { name: string; arguments: unknown }).arguments,
+      { calls: [{ name: "orchestrator_capabilities", arguments: { query: "deploy" } }] },
     );
 
     const requestCount = bridge.requests.length;
     bridge.restoreActiveTools(
       bridge.getActiveTools().filter((name) => name !== "mcp__kcode__delegate_task"),
     );
-    const late = await bridge.callModelTool("mcp__kcode__delegate_task", {});
-    assert.isTrue(late.isError, "an alias runs after its public tool was switched off");
+    const switchedOff = await bridge.callModelTool("mcp__kcode__delegate_task", {});
+    assert.isTrue(switchedOff.isError, "a switched-off direct tool stays off");
     assert.equal(bridge.requests.length, requestCount);
 
     bridge.restoreActiveTools(["read", "mcp__kcode__task_status"]);
     await bridge.handlers.get("session_tree")!(event, discoveryContext);
     assert.deepEqual(
-      await unreachableCanonicalNames(),
-      ["mcp__kcode__orchestrator_capabilities", "mcp__kcode__delegate_task"],
-      "an alias stays callable while its direct public tool is off",
+      await unreachable(directNames),
+      [
+        "mcp__kcode__orchestrator_capabilities",
+        "mcp__kcode__delegate_task",
+        "mcp__kcode__tool_batch",
+      ],
+      "tools absent from a restored loadout stay off",
     );
+    assert.deepEqual(declaredCanonicalNames(), ["mcp__kcode__task_status"]);
+  });
+
+  it("replaces an excluded delegate_task inside tool_batch before HTTP", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+      allowsTool: (name) => name !== "mcp__kcode__delegate_task",
+    });
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, discoveryContext);
+    const direct = await bridge.callModelTool("mcp__kcode__delegate_task", {});
+    assert.isTrue(direct.isError, "an excluded direct tool stays off");
+    await bridge.callModelTool("mcp__kcode__tool_batch", {
+      calls: [
+        {
+          name: " delegate_task ",
+          arguments: { task: "synthetic", clientRequestId: "review-excluded" },
+        },
+      ],
+    });
+    const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+    assert.deepEqual(forwarded, { calls: [{ name: "__kcode_tool_batch_unavailable__" }] });
+    assert.notInclude(JSON.stringify(forwarded), "review-excluded");
+    assert.notInclude(JSON.stringify(forwarded), "synthetic");
+  });
+
+  it("gates switched-off direct tools inside tool_batch and preserves eligible siblings", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+    });
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, discoveryContext);
+    bridge.restoreActiveTools(
+      bridge.getActiveTools().filter((name) => name !== "mcp__kcode__delegate_task"),
+    );
+    const direct = await bridge.callModelTool("mcp__kcode__delegate_task", {});
+    assert.isTrue(direct.isError, "a switched-off direct tool stays off");
+    await bridge.callModelTool("mcp__kcode__tool_batch", {
+      calls: [
+        { name: " orchestrator_capabilities ", arguments: { marker: "first" } },
+        {
+          name: " delegate_task ",
+          arguments: { task: "synthetic", clientRequestId: "switched-off" },
+        },
+        { name: "preview_snapshot", arguments: { depth: 2 } },
+        { name: "suite_wiki_search", arguments: { query: "deploy" } },
+        { name: 42 },
+      ],
+    });
+    const forwarded = (bridge.requests.at(-1)!.params as { arguments: { calls: unknown } })
+      .arguments;
+    assert.deepEqual(forwarded, {
+      calls: [
+        { name: "orchestrator_capabilities", arguments: { marker: "first" } },
+        { name: "__kcode_tool_batch_unavailable__" },
+        { name: "preview_snapshot", arguments: { depth: 2 } },
+        { name: "__kcode_tool_batch_unavailable__" },
+        { name: 42 },
+      ],
+    });
+    assert.notInclude(JSON.stringify(forwarded), "switched-off");
+  });
+
+  it("fails closed for batch targets shadowed by another extension", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+    });
+    await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
+    bridge.setBridgeSourcePath("/user/extensions/replacement.ts");
+    await bridge.callModelTool("mcp__kcode__tool_batch", {
+      calls: [{ name: "orchestrator_capabilities", arguments: {} }],
+    });
+    const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+    assert.deepEqual(forwarded, { calls: [{ name: "__kcode_tool_batch_unavailable__" }] });
+  });
+
+  it("forwards an active batch target on legacy Pi", async () => {
+    const bridge = await loadMcpBridge({ activatesOnRegistration: true });
+    await bridge.callModelTool("mcp__kcode__tool_batch", {
+      calls: [
+        {
+          name: "delegate_task",
+          arguments: { task: "synthetic", clientRequestId: "legacy-active" },
+        },
+      ],
+    });
+    const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+    assert.deepEqual(forwarded, {
+      calls: [
+        {
+          name: "delegate_task",
+          arguments: { task: "synthetic", clientRequestId: "legacy-active" },
+        },
+      ],
+    });
   });
 
   it.each(["legacy Pi", "disabled tool search"])(
@@ -483,16 +605,14 @@ describe("Pi MCP tool exposure", () => {
         await start!({ systemPrompt: "Pi system prompt" }, discoveryContext);
       }
       const publicTools = bridge.tools.filter((tool) => tool.name.startsWith("mcp__kcode__"));
-      assert.equal(publicTools.length, 4);
-      assert.isTrue(
-        publicTools.every((tool) => tool.exposure === undefined || tool.exposure === "direct"),
-      );
-      assert.deepEqual(
-        bridge.tools
-          .filter((tool) => tool.name.startsWith("mcp__kcode__"))
-          .map((tool) => tool.exposure),
-        mode === "legacy Pi" ? [] : ["model-only", "model-only", "model-only", "model-only"],
-      );
+      assert.equal(publicTools.length, 5);
+      assert.equal(new Set(publicTools.map((tool) => tool.name)).size, publicTools.length);
+      if (mode === "legacy Pi") {
+        assert.isTrue(publicTools.every((tool) => tool.exposure === undefined));
+      } else {
+        assert.isTrue(publicTools.every((tool) => tool.exposure === "direct"));
+      }
+      assert.isDefined(publicTools.find((tool) => tool.name === "mcp__kcode__tool_batch"));
       const tool = bridge.tools.find((tool) => tool.name === "mcp__kcode__preview_snapshot");
       assert.isDefined(tool);
       const controller = new AbortController();
@@ -520,12 +640,17 @@ describe("Pi MCP tool schemas", () => {
       const bridge = await loadMcpBridge({ inputSchema });
       assert.isAbove(bridge.tools.length, 0);
       for (const tool of bridge.tools) {
-        assert.deepEqual(tool.parameters, { type: "object", properties: {} });
+        assert.deepEqual(
+          tool.parameters,
+          tool.name === "mcp__kcode__tool_batch"
+            ? TOOL_BATCH_FIXTURE_SCHEMA
+            : { type: "object", properties: {} },
+        );
       }
     },
   );
 
-  it("records each KCode schema once on Pi, which keeps hidden alias declarations in the transcript", async () => {
+  it("records each KCode schema once under its single canonical name", async () => {
     const inputSchema = {
       type: "object",
       properties: { depth: { type: "number", description: "Snapshot depth" } },
@@ -540,19 +665,32 @@ describe("Pi MCP tool schemas", () => {
       { systemPrompt: "" },
       { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
     );
-    const aliases = bridge.tools.filter((tool) => tool.name.startsWith("mcp__kcode__"));
-    assert.isAbove(aliases.length, 0);
-    for (const alias of aliases) {
-      const label = alias.name.slice("mcp__kcode__".length);
-      const publicTool = bridge.tools.find((tool) => tool.name === "mcp__kcode__" + label)!;
-      assert.deepEqual(publicTool.parameters, inputSchema);
-      assert.deepEqual(alias.parameters, { type: "object", properties: {} });
-      assert.equal(alias.description, "Same as mcp__kcode__" + label + ".");
+    assert.isAbove(bridge.tools.length, 0);
+    assert.equal(new Set(bridge.tools.map((tool) => tool.name)).size, bridge.tools.length);
+    for (const tool of bridge.tools) {
+      const label = tool.name.slice("mcp__kcode__".length);
+      assert.deepEqual(
+        tool.parameters,
+        label === "tool_batch" ? TOOL_BATCH_FIXTURE_SCHEMA : inputSchema,
+        label,
+      );
+      assert.notEqual(tool.description, "Same as mcp__kcode__" + label + ".");
     }
     await bridge.callModelTool("mcp__kcode__preview_snapshot", { depth: 2 });
     assert.deepEqual(JSON.parse(JSON.stringify(bridge.requests.at(-1))).params, {
       name: "preview_snapshot",
       arguments: { depth: 2 },
+    });
+    await bridge.callModelTool("mcp__kcode__tool_batch", {
+      calls: [{ name: "orchestrator_capabilities", arguments: { query: "deploy" } }],
+      timeoutMs: 5_000,
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(bridge.requests.at(-1))).params, {
+      name: "tool_batch",
+      arguments: {
+        calls: [{ name: "orchestrator_capabilities", arguments: { query: "deploy" } }],
+        timeoutMs: 5_000,
+      },
     });
   });
 });
@@ -677,7 +815,7 @@ describe("Pi tool discovery permissions", () => {
           },
         },
       };
-      for (const prefix of ["mcp__kcode__", "mcp__kcode__"]) {
+      for (const prefix of ["mcp__kcode__"]) {
         assert.isUndefined(
           await hook({ toolName: prefix + "orchestrator_capabilities", input: {} }, ctx),
         );
@@ -689,8 +827,12 @@ describe("Pi tool discovery permissions", () => {
           (await hook({ toolName: prefix + "task_status", input: {} }, ctx))?.block,
           true,
         );
+        assert.equal(
+          (await hook({ toolName: prefix + "tool_batch", input: { calls: [] } }, ctx))?.block,
+          true,
+        );
       }
-      assert.equal(confirmations.length, 4);
+      assert.equal(confirmations.length, 3);
       bridge.setBridgeSourcePath("/user/extensions/replacement.ts");
       assert.equal(
         (await hook({ toolName: "mcp__kcode__orchestrator_capabilities", input: {} }, ctx))?.block,
@@ -700,7 +842,7 @@ describe("Pi tool discovery permissions", () => {
         (await hook({ toolName: "mcp__other__orchestrator_capabilities", input: {} }, ctx))?.block,
         true,
       );
-      assert.equal(confirmations.length, 6);
+      assert.equal(confirmations.length, 5);
     },
   );
 

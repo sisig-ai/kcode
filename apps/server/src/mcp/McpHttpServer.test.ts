@@ -1705,8 +1705,9 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
         });
 
       expect(yield* found).toEqual([]);
+      expect(yield* listed("agentToken")).toEqual(["tool_batch"]);
+      expect(yield* listed("cliToken")).toEqual([]);
       for (const token of ["agentToken", "cliToken"]) {
-        expect(yield* listed(token)).toEqual([]);
         // `kcode feedback` turns exactly this answer into the Labs message.
         expect(yield* report(token)).toMatchObject({
           error: { code: -32602, message: "Tool 'kcode_feedback' not found" },
@@ -1715,9 +1716,8 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
 
       yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
       expect(yield* found).toEqual(expect.arrayContaining(["kcode_feedback"]));
-      for (const token of ["agentToken", "cliToken"]) {
-        expect(yield* listed(token)).toEqual(["kcode_feedback"]);
-      }
+      expect(yield* listed("agentToken")).toEqual(["kcode_feedback", "tool_batch"]);
+      expect(yield* listed("cliToken")).toEqual(["kcode_feedback"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2218,17 +2218,45 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         thread: {
           threadId: ThreadId.make(`thread-${token}`),
           providerSessionId: token,
-          providerInstanceId: ProviderInstanceId.make("copilot"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
         },
         client: undefined,
         capabilities: new Set(["orchestration", "device"]),
         issuedAt: 1,
       });
-      const scopes = new Map([
+      const scopes = new Map<string, McpInvocationContext.McpInvocationScope>([
         ["deferringToken", scopeFor("deferringToken")],
         ["proxyToken", scopeFor("proxyToken")],
         ["otherToken", scopeFor("otherToken")],
         ["maestroToken", { ...scopeFor("maestroToken"), maestro: true }],
+        ["planToken", scopeFor("planToken")],
+        ["flipToken", scopeFor("flipToken")],
+        ["approvalToken", scopeFor("approvalToken")],
+        [
+          "suiteToken",
+          {
+            ...scopeFor("suiteToken"),
+            suite: { suiteId: SuiteId.make("suite:batch-test"), agent: true, title: "Batch" },
+          },
+        ],
+        [
+          "subagentToken",
+          {
+            ...scopeFor("subagentToken"),
+            thread: { ...scopeFor("subagentToken").thread, subagent: true },
+          },
+        ],
+        [
+          "outsideToken",
+          {
+            environmentId,
+            requestNamespace: "outsideToken",
+            thread: undefined,
+            client: { sessionId: "outsideToken", label: "Outside client", access: "auto" },
+            capabilities: new Set(["orchestration", "device"]),
+            issuedAt: 1,
+          },
+        ],
       ]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -2244,6 +2272,32 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         failure: OrchestratorMcpFailure,
         failureMode: "return",
       }).annotate(McpSchema.EnabledWhen, () => false);
+      const wikiSearchTool = tool("suite_wiki_search", "Searches Suite wikis.").annotate(
+        Tool.Readonly,
+        true,
+      );
+      const suiteMemorySearchTool = tool("suite_memory_search", "Searches Suite memory.")
+        .annotate(Tool.Readonly, true)
+        .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsOrExternal);
+      const suiteArtifactSearchTool = tool(
+        "suite_artifact_search",
+        "Searches Suite artifacts.",
+      ).annotate(Tool.Readonly, true);
+      const environmentLinksTool = tool(
+        "kcode_environment_links",
+        "Lists machines the user linked.",
+      ).annotate(Tool.Readonly, true);
+      const delegateTool = Tool.make("delegate_task", {
+        description: "Delegates a task.",
+        parameters: Schema.Struct({
+          url: Schema.optional(Schema.String),
+          clientRequestId: Schema.optional(Schema.String),
+          mode: Schema.optional(Schema.String),
+        }),
+        success: Schema.Struct({ ok: Schema.Boolean }),
+        failure: OrchestratorMcpFailure,
+        failureMode: "return",
+      });
       const oversizedTool = Tool.make("oversized_budget_tool", {
         description: "Budget boundary test tool with a giant schema.",
         parameters: Schema.Struct({
@@ -2261,32 +2315,65 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         failureMode: "return",
       });
       const OptionalToolkit = Toolkit.make(
-        tool("delegate_task", "Delegates a task."),
+        delegateTool,
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
         tool("maestro_memory_read", "Reads what Maestro saved."),
-        tool("kcode_environment_links", "Lists machines the user linked."),
+        environmentLinksTool,
         oversizedTool,
         smallBudgetTool,
         disabledTool,
+        wikiSearchTool,
+        suiteMemorySearchTool,
+        suiteArtifactSearchTool,
       );
+      const invocations: Array<string> = [];
       const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
+      const recordedReads = (name: string) =>
+        McpToolAccess.reads(() =>
+          Effect.sync(() => {
+            invocations.push(name);
+            return { ok: true };
+          }),
+        );
       const pngBytes = new Uint8Array([
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
       ]);
+      let flipShellCalls = 0;
+      const shellFor = (threadId: ThreadId) => {
+        if (threadId === ThreadId.make("thread-planToken")) {
+          return McpToolAccessTestkit.liveThreadShell(threadId, { interactionMode: "plan" });
+        }
+        if (threadId === ThreadId.make("thread-approvalToken")) {
+          return McpToolAccessTestkit.liveThreadShell(threadId, {
+            runtimeMode: "approval-required",
+          });
+        }
+        if (threadId === ThreadId.make("thread-flipToken")) {
+          flipShellCalls += 1;
+          return McpToolAccessTestkit.liveThreadShell(
+            threadId,
+            flipShellCalls > 2 ? { interactionMode: "plan" } : {},
+          );
+        }
+        return McpToolAccessTestkit.liveThreadShell(threadId);
+      };
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(
             OptionalToolkit,
             McpToolAccess.toLayer(OptionalToolkit, {
-              delegate_task: reads,
+              delegate_task: recordedReads("delegate_task"),
               preview_open: reads,
               schedule_task: reads,
               maestro_memory_read: reads,
-              kcode_environment_links: reads,
+              kcode_environment_links: recordedReads("kcode_environment_links"),
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
+              suite_wiki_search: recordedReads("suite_wiki_search"),
+              suite_memory_search: recordedReads("suite_memory_search"),
+              suite_artifact_search: recordedReads("suite_artifact_search"),
             }),
           ),
           McpHttpServer.layerDeviceToolkit,
@@ -2294,7 +2381,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (threadId) => Effect.succeed(shellFor(threadId)),
+          }),
+        ),
         Layer.provide(
           Layer.mock(DeviceService.DeviceService)({
             locateSession: () => Effect.succeedNone,
@@ -2338,7 +2429,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (token) => Effect.succeed(scopes.get(token)),
+            resolve: (token) =>
+              Effect.succeed(
+                scopes.get(token) as McpInvocationContext.McpThreadInvocationScope | undefined,
+              ),
           }),
         ),
       );
@@ -2385,7 +2479,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
                   .find((message) => message.id === 2),
               ),
             );
+          let httpToolCallCount = 0;
           return {
+            httpToolCallCount: () => httpToolCallCount,
             listed: rpc("tools/list", {}).pipe(
               Effect.map((body) =>
                 (body as { result: { tools: ReadonlyArray<{ name: string }> } }).result.tools
@@ -2397,6 +2493,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               rpcRaw("tools/call", { name, arguments: args }),
             call: (name: string, args: object) =>
               rpc("tools/call", { name, arguments: args }).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    httpToolCallCount += 1;
+                  }),
+                ),
                 Effect.map(
                   (body) =>
                     body as {
@@ -2420,13 +2521,20 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const proxying = yield* session("proxyToken", "deferred-proxy");
       const other = yield* session("otherToken");
       const maestro = yield* session("maestroToken", "deferred");
-      expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
-      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      expect(yield* deferring.listed).toEqual(["delegate_task", "tool_batch", "tool_search"]);
+      expect(yield* proxying.listed).toEqual([
+        "delegate_task",
+        "tool_batch",
+        "tool_call",
+        "tool_search",
+      ]);
       // A Maestro chat gets its persona's everyday tools up front, not behind tool search.
       expect(yield* maestro.listed).toEqual([
         "delegate_task",
         "kcode_environment_links",
         "maestro_memory_read",
+        "suite_wiki_search",
+        "tool_batch",
         "tool_search",
       ]);
       expect(yield* other.listed).toEqual([
@@ -2441,6 +2549,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "suite_artifact_search",
+        "suite_wiki_search",
+        "tool_batch",
       ]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
@@ -2451,7 +2562,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(
         (yield* deferring.call("tool_search", { query: "browser" })).result?.structuredContent,
       ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
-      expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
+      expect(yield* deferring.listed).toEqual([
+        "delegate_task",
+        "preview_open",
+        "tool_batch",
+        "tool_search",
+      ]);
 
       // Proxy deferred mode (Antigravity): returns inputSchema, skips disabled tools and list_changed, keeps fixed list.
       const proxySearchRaw = yield* proxying.callRaw("tool_search", { query: "browser" });
@@ -2466,7 +2582,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           },
         ],
       });
-      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      expect(yield* proxying.listed).toEqual([
+        "delegate_task",
+        "tool_batch",
+        "tool_call",
+        "tool_search",
+      ]);
 
       expect(
         (yield* proxying.call("tool_search", { query: "reminder tomorrow" })).result
@@ -2533,6 +2654,133 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
+
+      // tool_batch runs supported calls in one request and denies nesting, disabled targets and restricted callers per item.
+      const batchResultsOf = (body: {
+        readonly result?: { readonly content?: ReadonlyArray<{ readonly text?: string }> };
+      }) =>
+        (
+          JSON.parse(body.result?.content?.[0]?.text ?? "{}") as {
+            readonly results?: ReadonlyArray<{
+              readonly index: number;
+              readonly status: string;
+              readonly result?: unknown;
+              readonly error?: string;
+            }>;
+          }
+        ).results ?? [];
+      const wikiCall = { name: "suite_wiki_search", arguments: {} };
+      const batch = yield* proxying.call("tool_batch", { calls: [wikiCall, wikiCall] });
+      expect(batchResultsOf(batch).map((entry) => entry.status)).toEqual(["ok", "ok"]);
+      expect(batchResultsOf(batch).map((entry) => entry.index)).toEqual([0, 1]);
+      const blockedBatchViaCall = yield* proxying.call("tool_call", {
+        name: "tool_batch",
+        arguments: { calls: [wikiCall] },
+      });
+      expect(blockedBatchViaCall.error?.message).toContain("Cannot invoke 'tool_batch'");
+      const nestedBatch = yield* proxying.call("tool_batch", {
+        calls: [{ name: "tool_batch", arguments: { calls: [wikiCall] } }],
+      });
+      expect(batchResultsOf(nestedBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(nestedBatch)[0]?.error).toContain("tool_batch");
+      const disabledBatch = yield* proxying.call("tool_batch", {
+        calls: [{ name: "disabled_secret", arguments: {} }],
+      });
+      expect(batchResultsOf(disabledBatch)[0]?.status).toBe("error");
+
+      // suite_memory_search is allowlisted and readonly, so only its EnabledWhen (Suite threads
+      // only) can deny it here; its handler must never run, direct or batched.
+      const targetCount = (name: string) =>
+        invocations.filter((invoked) => invoked === name).length;
+      const memoryBefore = targetCount("suite_memory_search");
+      const deniedDirect = yield* proxying.call("suite_memory_search", {});
+      expect(
+        deniedDirect.error?.message ?? deniedDirect.result?.content?.[0]?.text ?? "",
+      ).toContain("suite_memory_search");
+      expect(targetCount("suite_memory_search")).toBe(memoryBefore);
+      const deniedMemoryBatch = yield* proxying.call("tool_batch", {
+        calls: [{ name: "suite_memory_search", arguments: {} }],
+      });
+      expect(batchResultsOf(deniedMemoryBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(deniedMemoryBatch)[0]?.error).toContain("suite_memory_search");
+      expect(targetCount("suite_memory_search")).toBe(memoryBefore);
+
+      // An approval-required caller may not batch a keyed launch; its handler must never run.
+      const approval = yield* session("approvalToken", "deferred-proxy");
+      const delegateBefore = targetCount("delegate_task");
+      const approvalBatch = yield* approval.call("tool_batch", {
+        calls: [{ name: "delegate_task", arguments: { clientRequestId: "approval-1" } }],
+      });
+      expect(batchResultsOf(approvalBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(approvalBatch)[0]?.error).toContain("full-access");
+      expect(targetCount("delegate_task")).toBe(delegateBefore);
+
+      // Same 3 eligible reads: 3 HTTP tools/call individually, 1 as tool_batch; 3 target
+      // invocations and matching results in both arms.
+      const eligibleReads = [
+        "suite_wiki_search",
+        "suite_artifact_search",
+        "kcode_environment_links",
+      ] as const;
+      const httpBeforeIndividual = proxying.httpToolCallCount();
+      const targetsBeforeIndividual = eligibleReads.map(targetCount);
+      const individual: Array<unknown> = [];
+      for (const name of eligibleReads) {
+        individual.push((yield* proxying.call(name, {})).result?.structuredContent);
+      }
+      expect(proxying.httpToolCallCount() - httpBeforeIndividual).toBe(3);
+      expect(
+        eligibleReads.map((name, index) => targetCount(name) - targetsBeforeIndividual[index]!),
+      ).toEqual([1, 1, 1]);
+
+      const httpBeforeBatch = proxying.httpToolCallCount();
+      const targetsBeforeBatch = eligibleReads.map(targetCount);
+      const batchArm = yield* proxying.call("tool_batch", {
+        calls: eligibleReads.map((name) => ({ name, arguments: {} })),
+      });
+      expect(proxying.httpToolCallCount() - httpBeforeBatch).toBe(1);
+      expect(
+        eligibleReads.map((name, index) => targetCount(name) - targetsBeforeBatch[index]!),
+      ).toEqual([1, 1, 1]);
+      expect(batchResultsOf(batchArm).map((entry) => entry.status)).toEqual(["ok", "ok", "ok"]);
+      expect(batchResultsOf(batchArm).map((entry) => entry.result)).toEqual(individual);
+
+      const outside = yield* session("outsideToken");
+      expect(yield* outside.listed).not.toContain("tool_batch");
+      const outsideBatch = yield* outside.call("tool_batch", { calls: [wikiCall] });
+      expect(outsideBatch.error?.message).toContain("tool_batch");
+
+      const plan = yield* session("planToken", "deferred-proxy");
+      const planBatch = yield* plan.call("tool_batch", { calls: [wikiCall] });
+      expect(batchResultsOf(planBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(planBatch)[0]?.error).toContain("full-access");
+
+      const subagent = yield* session("subagentToken", "deferred-proxy");
+      const subagentBatch = yield* subagent.call("tool_batch", { calls: [wikiCall] });
+      expect(batchResultsOf(subagentBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(subagentBatch)[0]?.error).toContain("subagents");
+
+      const maestroBatch = yield* maestro.call("tool_batch", { calls: [wikiCall] });
+      expect(batchResultsOf(maestroBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(maestroBatch)[0]?.error).toContain("coordinator");
+
+      const suiteAgent = yield* session("suiteToken", "deferred-proxy");
+      const suiteBatch = yield* suiteAgent.call("tool_batch", { calls: [wikiCall] });
+      expect(batchResultsOf(suiteBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(suiteBatch)[0]?.error).toContain("coordinator");
+
+      // A live mode change mid-batch denies later items without dispatching them.
+      const flip = yield* session("flipToken", "deferred-proxy");
+      const flipBatch = yield* flip.call("tool_batch", {
+        calls: [
+          wikiCall,
+          { name: "delegate_task", arguments: { url: "x", clientRequestId: "flip-1" } },
+          wikiCall,
+        ],
+      });
+      expect(batchResultsOf(flipBatch).map((entry) => entry.status)).toEqual(["ok", "ok", "error"]);
+      expect(batchResultsOf(flipBatch)[2]?.error).toContain("full-access");
+
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",
@@ -2545,6 +2793,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "suite_artifact_search",
+        "suite_wiki_search",
+        "tool_batch",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

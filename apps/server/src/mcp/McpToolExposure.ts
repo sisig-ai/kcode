@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
+export const TOOL_BATCH = "tool_batch";
 
 /** What a deferring client lists before it searches. Pi's extension declares the same set. */
 const DIRECT_TOOLS: ReadonlySet<string> = new Set([
@@ -13,6 +14,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   // Listed eagerly; its EnabledWhen hides it until the thread's advisor resolves active.
   "kcode_advisor",
   TOOL_SEARCH,
+  TOOL_BATCH,
 ]);
 
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([...DIRECT_TOOLS, TOOL_CALL]);
@@ -173,6 +175,7 @@ export const make = (
           (tool) =>
             tool.name !== TOOL_SEARCH &&
             tool.name !== TOOL_CALL &&
+            tool.name !== TOOL_BATCH &&
             (tool.isEnabled === undefined || tool.isEnabled()),
         )
         .map((tool) => ({ tool, score: score(tool, terms) }))

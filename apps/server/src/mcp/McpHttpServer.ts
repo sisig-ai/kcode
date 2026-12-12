@@ -24,6 +24,7 @@ import {
   AuthSessionId,
   DeviceToolError,
   MAESTRO_PROJECT_ID,
+  isCoordinatorProjectId,
   McpApiTokenId,
   type McpApiToken,
   OrchestratorMcpFailure,
@@ -57,6 +58,8 @@ import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
+import * as ThreadAccess from "./threadAccess.ts";
+import { runToolBatch } from "./McpToolBatch.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@kcode/shared/htmlRender";
@@ -1854,10 +1857,128 @@ const isMcpInternalError = Schema.is(McpSchema.InternalError);
  */
 const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
   const server = yield* McpServer.McpServer;
+  const capturedThreads = yield* ThreadManagementService.ThreadManagementService;
   const annotations = Context.make(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
   );
+  const clientOf = (context: Context.Context<never>) => {
+    const requestContext = Context.getOrUndefined(context, McpSchema.McpRequestContext);
+    return (
+      Context.getOrUndefined(context, McpSchema.McpServerClient) ??
+      McpSchema.McpServerClient.of({
+        clientId: 0,
+        clientCapabilities: requestContext?.clientCapabilities ?? {},
+        clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
+        protocolVersion: enabledWhenFallbackClient.protocolVersion,
+        initializePayload: {
+          protocolVersion: enabledWhenFallbackClient.protocolVersion,
+          capabilities: requestContext?.clientCapabilities ?? {},
+          clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
+        },
+        getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
+      })
+    );
+  };
+  const invokeNamed = (
+    name: string,
+    args: Record<string, unknown>,
+    invocation: McpInvocationContext.McpInvocationScope,
+    client: McpSchema.McpServerClient["Service"],
+  ): Effect.Effect<McpSchema.CallToolResult, McpSchema.InternalError | McpSchema.InvalidParams> =>
+    server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpSchema.McpServerClient, client),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      Effect.catch(
+        (
+          error,
+        ): Effect.Effect<
+          McpSchema.CallToolResult,
+          McpSchema.InternalError | McpSchema.InvalidParams
+        > => {
+          if (isMcpInvalidParams(error)) {
+            const entry = server.tools.find(
+              (candidate) =>
+                candidate.tool.name === name &&
+                isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
+            );
+            if (entry !== undefined) {
+              return Effect.succeed(
+                new McpSchema.CallToolResult({
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: `${error.message}\nExpected inputSchema: ${encodeJsonText(entry.tool.inputSchema)}`,
+                    },
+                  ],
+                }),
+              );
+            }
+            return Effect.fail(error);
+          }
+          return Effect.fail(
+            isMcpInternalError(error)
+              ? error
+              : new McpSchema.InternalError({ message: error.message }),
+          );
+        },
+      ),
+    );
+  // Batching must not widen approvals: only a live full-access/default thread caller may batch,
+  // and never a subagent or a coordinator whose sandbox cannot honour per-item approvals.
+  const assertBatchCaller = Effect.fn("McpHttpServer.assertBatchCaller")(function* (
+    invocation: McpInvocationContext.McpInvocationScope,
+  ) {
+    if (invocation.thread?.subagent === true) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "tool_batch is not available to subagents. Call tools directly.",
+      });
+    }
+    if (invocation.suite?.agent === true) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "tool_batch is not available to coordinator threads. Call tools directly.",
+      });
+    }
+    if (
+      invocation.runtimeModeCeiling !== undefined &&
+      invocation.runtimeModeCeiling !== "full-access"
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message:
+          "tool_batch requires a full-access caller; this caller's runtime ceiling is narrower. Call tools directly.",
+      });
+    }
+    const narrowed = invocation.client?.narrowedTo;
+    if (
+      narrowed !== undefined &&
+      (narrowed.runtimeMode !== "full-access" || narrowed.interactionMode !== "default")
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message:
+          "tool_batch requires a full-access/default caller; this caller narrowed its modes. Call tools directly.",
+      });
+    }
+    const callerContext = yield* ThreadAccess.loadCaller().pipe(
+      Effect.provideService(ThreadManagementService.ThreadManagementService, capturedThreads),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+    );
+    yield* ThreadAccess.assertLiveCaller(callerContext);
+    yield* ThreadAccess.assertFullAccess(
+      callerContext,
+      "tool_batch requires a live full-access/default caller. Call tools directly.",
+    );
+    if (invocation.maestro === true || isCoordinatorProjectId(callerContext.caller?.projectId)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "tool_batch is not available to coordinator threads. Call tools directly.",
+      });
+    }
+  });
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: McpToolExposure.TOOL_CALL,
@@ -1897,7 +2018,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
         }
-        if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
+        if (
+          name === McpToolExposure.TOOL_CALL ||
+          name === McpToolExposure.TOOL_SEARCH ||
+          name === McpToolExposure.TOOL_BATCH
+        ) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
           );
@@ -1911,65 +2036,89 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             new McpSchema.InvalidParams({ message: "arguments must be a JSON object." }),
           );
         }
-        const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);
-        const client =
-          Context.getOrUndefined(fiber.context, McpSchema.McpServerClient) ??
-          McpSchema.McpServerClient.of({
-            clientId: 0,
-            clientCapabilities: requestContext?.clientCapabilities ?? {},
-            clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
-            protocolVersion: enabledWhenFallbackClient.protocolVersion,
-            initializePayload: {
-              protocolVersion: enabledWhenFallbackClient.protocolVersion,
-              capabilities: requestContext?.clientCapabilities ?? {},
-              clientInfo: requestContext?.clientInfo ?? enabledWhenFallbackClient.clientInfo,
-            },
-            getClient: Effect.die("Stateless MCP requests do not expose a client RPC handle."),
-          });
-        return server
-          .callTool({
-            name,
-            arguments: (rawArgs as Record<string, unknown> | undefined) ?? {},
-          })
-          .pipe(
-            Effect.provideService(McpSchema.McpServerClient, client),
-            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-            Effect.catch(
-              (
-                error,
-              ): Effect.Effect<
-                McpSchema.CallToolResult,
-                McpSchema.InternalError | McpSchema.InvalidParams
-              > => {
-                if (isMcpInvalidParams(error)) {
-                  const entry = server.tools.find(
-                    (candidate) =>
-                      candidate.tool.name === name &&
-                      isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
-                  );
-                  if (entry !== undefined) {
-                    return Effect.succeed(
-                      new McpSchema.CallToolResult({
-                        isError: true,
-                        content: [
-                          {
-                            type: "text",
-                            text: `${error.message}\nExpected inputSchema: ${encodeJsonText(entry.tool.inputSchema)}`,
-                          },
-                        ],
-                      }),
-                    );
-                  }
-                  return Effect.fail(error);
-                }
-                return Effect.fail(
-                  isMcpInternalError(error)
-                    ? error
-                    : new McpSchema.InternalError({ message: error.message }),
-                );
+        return invokeNamed(
+          name,
+          (rawArgs as Record<string, unknown> | undefined) ?? {},
+          invocation,
+          clientOf(fiber.context),
+        );
+      }),
+  });
+  yield* server.addTool({
+    tool: new McpSchema.Tool({
+      name: McpToolExposure.TOOL_BATCH,
+      description:
+        "Invoke 1 to 8 supported KCode MCP tools in one request: reviewed read tools run in parallel; delegate_task and kcode_thread_launch with a stable clientRequestId run serially; all other tools must be called directly. Requires a live full-access/default thread caller; not available to subagents or coordinators.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          calls: {
+            type: "array",
+            minItems: 1,
+            maxItems: 8,
+            description: "Calls to run, in order.",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string", description: "Exact KCode MCP tool name." },
+                arguments: { type: "object", description: "Arguments object for that tool." },
               },
-            ),
+              required: ["name"],
+            },
+          },
+          timeoutMs: {
+            type: "integer",
+            minimum: 1,
+            maximum: 45000,
+            description: "Deadline for the whole batch in milliseconds (default 30000).",
+          },
+        },
+        required: ["calls"],
+      },
+      annotations: {
+        readOnlyHint: false,
+        openWorldHint: false,
+      },
+    }),
+    annotations,
+    handle: (payload) =>
+      Effect.withFiber((fiber) => {
+        const invocation = Context.getOrUndefined(
+          fiber.context,
+          McpInvocationContext.McpInvocationContext,
+        );
+        if (invocation?.thread === undefined) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: "tool_batch requires an active KCode thread session.",
+            }),
           );
+        }
+        const client = clientOf(fiber.context);
+        const isReadOnly = (name: string): boolean => {
+          const entry = server.tools.find(
+            (candidate) =>
+              candidate.tool.name === name &&
+              isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
+          );
+          if (entry === undefined) return false;
+          return entry.tool.annotations?.readOnlyHint === true;
+        };
+        const invoke = (
+          name: string,
+          args: Record<string, unknown>,
+        ): Effect.Effect<
+          McpSchema.CallToolResult,
+          McpSchema.InvalidParams | McpSchema.InternalError
+        > =>
+          assertBatchCaller(invocation).pipe(
+            Effect.mapError(
+              (error: OrchestratorMcpFailure) =>
+                new McpSchema.InvalidParams({ message: error.message }),
+            ),
+            Effect.flatMap(() => invokeNamed(name, args, invocation, client)),
+          );
+        return runToolBatch(payload, isReadOnly, invoke);
       }),
   });
 });
@@ -1990,7 +2139,14 @@ const layerDeferredListing = McpServer.visibility(
       );
       const providerSessionId = scope?.thread?.providerSessionId;
       const mode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
-      if (mode === undefined || providerSessionId === undefined) {
+      if (providerSessionId === undefined) {
+        return (
+          target !== McpToolExposure.TOOL_SEARCH &&
+          target !== McpToolExposure.TOOL_CALL &&
+          target !== McpToolExposure.TOOL_BATCH
+        );
+      }
+      if (mode === undefined) {
         return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.TOOL_CALL;
       }
       const directTools =

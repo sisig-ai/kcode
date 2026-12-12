@@ -531,75 +531,95 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
     "orchestrator_capabilities",
     "delegate_task",
     "task_status",
+    "tool_batch",
     "kcode_advisor",
   ]);
-  const ALIAS_PREFIX = "mcp__kcode__";
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
-  // An alias follows its public tool: gone when --exclude-tools removed it,
-  // off while a direct one is off.
-  const followsPublicTool = (
-    name: string,
-    registered: ReadonlySet<string>,
-    active: ReadonlyArray<string>,
-  ) =>
-    registered.has("mcp__kcode__" + name) &&
-    (isDeferred(name) || active.includes("mcp__kcode__" + name));
   let catalog: ReadonlyArray<McpTool> = [];
 
   const client = createMcpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
+  // Pi's --exclude-tools/--tools keep denied tools out of its registry, and a
+  // switched-off direct tool stays registered but inactive. A nested batch
+  // target must clear both checks here; Pi deferred tools are callable while
+  // registered even when inactive. Unavailable items become a fixed sentinel
+  // so the server still returns a per-index error at the same position.
+  const TOOL_BATCH_UNAVAILABLE = "__kcode_tool_batch_unavailable__";
+  const gateToolBatchParams = (params: Record<string, unknown>): Record<string, unknown> => {
+    const calls = params.calls;
+    if (!Array.isArray(calls)) return params;
+    const extensionPath = env(EXTENSION_PATH_ENV);
+    const owned = new Set<string>();
+    if (extensionPath !== undefined && typeof pi.getAllTools === "function") {
+      for (const tool of pi.getAllTools()) {
+        if (
+          typeof tool.sourceInfo?.path === "string" &&
+          NodePath.resolve(tool.sourceInfo.path) === NodePath.resolve(extensionPath)
+        ) {
+          owned.add(tool.name);
+        }
+      }
+    }
+    const active = new Set<string>(
+      typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [],
+    );
+    const catalogNames = new Set(catalog.map((tool) => tool.name));
+    const isAvailable = (name: string): boolean =>
+      catalogNames.has(name) &&
+      owned.has("mcp__kcode__" + name) &&
+      (isDeferred(name) || active.has("mcp__kcode__" + name));
+    let changed = false;
+    const gated = calls.map((call) => {
+      if (typeof call !== "object" || call === null || Array.isArray(call)) return call;
+      const rawName = (call as Record<string, unknown>).name;
+      if (typeof rawName !== "string" || rawName.trim().length === 0) return call;
+      const name = rawName.trim();
+      if (!isAvailable(name)) {
+        changed = true;
+        return { name: TOOL_BATCH_UNAVAILABLE };
+      }
+      if (name === rawName) return call;
+      changed = true;
+      return { ...call, name };
+    });
+    return changed ? { ...params, calls: gated } : params;
+  };
+
   const registerTools = () => {
-    // Preserve public names for saved loadouts and tool selectors. The alias,
-    // Pi's own MCP name for KCode, reserves it against Pi's configured MCP servers.
-    // model-only keeps it out of codemode; it hides its own declaration.
-    const prefixes = supportsExposure ? ["mcp__kcode__", ALIAS_PREFIX] : ["mcp__kcode__"];
     readOnlyMcpTools.clear();
     for (const tool of catalog) {
       const name = tool.name;
-      for (const prefix of prefixes) {
-        const toolName = \`\${prefix}\${name}\`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
-        const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
-        pi.registerTool({
-          name: toolName,
-          label: name,
-          // Pi records active declarations in the transcript even when hidden, and
-          // estimates context from them. The model sees only the public schema;
-          // KCode's server still validates the arguments.
-          description: isAlias ? "Same as mcp__kcode__" + name + "." : (tool.description ?? name),
-          parameters: jsonSchemaToTypebox(isAlias ? { type: "object" } : tool.inputSchema),
-          ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
-          ...(supportsExposure ? { exposure } : {}),
-          ...(isAlias ? { prepareLoadout: () => ({ hiddenDeclarations: [toolName] }) } : {}),
-          async execute(_toolCallId, params, signal) {
-            // Another extension may switch the public tool off after reconciliation.
-            if (
-              isAlias &&
-              !followsPublicTool(name, new Set(pi.getAllTools().map((tool) => tool.name)), pi.getActiveTools())
-            ) {
-              return { content: [{ type: "text", text: \`Tool \${toolName} not found\` }], details: {}, isError: true };
-            }
-            const result = await client.callTool(
-              name,
-              (params ?? {}) as Record<string, unknown>,
-              signal,
-            );
-            const content = mcpModelContent(result);
-            if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
-              content.push({ type: "text", text: "MCP tool kcode/" + name + " returned an error" });
-            }
-            return {
-              content,
-              structuredContent: mcpScriptResult(result),
-              details: { server: "kcode", tool: name },
-              ...(isMcpToolError(result) ? { isError: true } : {}),
-            };
-          },
-        });
-      }
+      const toolName = "mcp__kcode__" + name;
+      if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+      pi.registerTool({
+        name: toolName,
+        label: name,
+        description: tool.description ?? name,
+        parameters: jsonSchemaToTypebox(tool.inputSchema),
+        ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
+        ...(supportsExposure ? { exposure: isDeferred(name) ? "deferred" : "direct" } : {}),
+        async execute(_toolCallId, params, signal) {
+          const result = await client.callTool(
+            name,
+            name === "tool_batch"
+              ? gateToolBatchParams((params ?? {}) as Record<string, unknown>)
+              : ((params ?? {}) as Record<string, unknown>),
+            signal,
+          );
+          const content = mcpModelContent(result);
+          if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
+            content.push({ type: "text", text: "MCP tool kcode/" + name + " returned an error" });
+          }
+          return {
+            content,
+            structuredContent: mcpScriptResult(result),
+            details: { server: "kcode", tool: name },
+            ...(isMcpToolError(result) ? { isError: true } : {}),
+          };
+        },
+      });
     }
   };
 
@@ -642,39 +662,7 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
     const current = pi.getActiveTools();
     const missing = required.filter((name) => !current.includes(name));
     if (missing.length > 0) pi.setActiveTools([...current, ...missing]);
-    // An alias is callable only while active, and Pi records every active
-    // declaration in the transcript, hidden or not. Calls to the alias of an
-    // active public tool are renamed at message_end instead. Once tool_search
-    // loads a deferred tool, its alias is already in the transcript: dropping it
-    // re-declares it in the prompt head, so the next request misses the cache.
-    const registered = new Set(pi.getAllTools().map((tool) => tool.name));
-    const loaded = pi.getActiveTools();
-    const aliases = catalog
-      .filter((tool) => registered.has(ALIAS_PREFIX + tool.name) &&
-        followsPublicTool(tool.name, registered, loaded) &&
-        (!loaded.includes("mcp__kcode__" + tool.name) ||
-          (!eagerSchemas && isDeferred(tool.name) && loaded.includes(ALIAS_PREFIX + tool.name))))
-      .map((tool) => ALIAS_PREFIX + tool.name);
-    const kept = loaded.filter((name) => !name.startsWith(ALIAS_PREFIX) || aliases.includes(name));
-    const added = aliases.filter((name) => !loaded.includes(name));
-    if (added.length > 0 || kept.length !== loaded.length) pi.setActiveTools([...kept, ...added]);
   };
-
-  // Pi runs a message's tool calls after message_end handlers replace it.
-  pi.on("message_end", (event) => {
-    const message = event.message;
-    if (!supportsExposure || message.role !== "assistant" || !Array.isArray(message.content)) return undefined;
-    const active = pi.getActiveTools();
-    let renamed = false;
-    const content = message.content.map((part) => {
-      if (part.type !== "toolCall" || !part.name.startsWith(ALIAS_PREFIX)) return part;
-      const publicName = "mcp__kcode__" + part.name.slice(ALIAS_PREFIX.length);
-      if (!active.includes(publicName)) return part;
-      renamed = true;
-      return { ...part, name: publicName };
-    });
-    return renamed ? { message: { ...message, content } } : undefined;
-  });
 
   // Tree navigation restores its saved loadout after session_start.
   pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
