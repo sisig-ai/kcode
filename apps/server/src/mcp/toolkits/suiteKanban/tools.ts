@@ -11,6 +11,7 @@ import {
   TrimmedString,
 } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as SuiteKanban from "../../../kanban/SuiteKanban.ts";
@@ -25,6 +26,7 @@ const dependencies = [
   SuiteMirror.SuiteMirror,
   ThreadManagementService.ThreadManagementService,
   SuiteKanban.SuiteKanban,
+  SqlClient.SqlClient,
 ];
 
 const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
@@ -94,6 +96,39 @@ export const SuiteKanbanListResult = Schema.Struct({
   note: Schema.optional(Schema.String),
 });
 export type SuiteKanbanListResult = typeof SuiteKanbanListResult.Type;
+
+export const SuiteKanbanSearchInput = Schema.Struct({
+  suite: SuiteRef,
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description:
+      "Words or a phrase to look for in card keys, titles, descriptions and comments. Example: 'invoice date'.",
+  }),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(50)),
+  ).annotate({
+    description: "Cards to return. Default 20, at most 50.",
+  }),
+});
+export type SuiteKanbanSearchInput = typeof SuiteKanbanSearchInput.Type;
+
+const KanbanSearchHit = Schema.Struct({
+  id: Schema.String,
+  cardKey: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  status: KanbanCardStatus,
+  snippet: Schema.String,
+  score: Schema.Number,
+  pending: Schema.optional(Schema.Boolean),
+  suiteId: Schema.optional(SuiteId),
+  suiteSlug: Schema.optional(Schema.String),
+  suiteTitle: Schema.optional(Schema.String),
+});
+export type SuiteKanbanSearchHit = typeof KanbanSearchHit.Type;
+
+export const SuiteKanbanSearchResult = Schema.Struct({
+  cards: Schema.Array(KanbanSearchHit),
+});
+export type SuiteKanbanSearchResult = typeof SuiteKanbanSearchResult.Type;
 
 export const SuiteKanbanReadInput = Schema.Struct({
   suite: SuiteRef,
@@ -225,6 +260,22 @@ const SuiteKanbanListTool = Tool.make("suite_kanban_list", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro);
 
+const SuiteKanbanSearchTool = Tool.make("suite_kanban_search", {
+  description:
+    "Search Kanban cards by words and meaning in their keys, titles, descriptions and comments. Returns non-archived cards in every lane, best first, each with its key, id, title, status, a snippet and a score. Maestro omitting suite searches every Suite's cards tagged with suiteSlug and suiteTitle; Maestro and outside clients pass suite, Suite threads omit it. Example: {query:'invoice date'}.",
+  parameters: SuiteKanbanSearchInput,
+  success: SuiteKanbanSearchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Search Kanban cards")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToSuiteThreadsExternalOrMaestro);
+
 const SuiteKanbanReadTool = Tool.make("suite_kanban_read", {
   description:
     "Read one Kanban card in full: description, status, position, linked Artifacts, and its comments. Name the card by key such as PK-001 or its id. Maestro and outside clients pass suite; Suite threads omit it. Example: {card:'PK-001'}.",
@@ -291,6 +342,7 @@ const SuiteKanbanLinkTool = Tool.make("suite_kanban_link", {
 
 export const SuiteKanbanToolkit = Toolkit.make(
   SuiteKanbanListTool,
+  SuiteKanbanSearchTool,
   SuiteKanbanReadTool,
   SuiteKanbanUpsertTool,
   SuiteKanbanCommentTool,

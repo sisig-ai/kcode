@@ -1,8 +1,14 @@
 import * as Effect from "effect/Effect";
 
+import { fuseHits, homeSemanticHits, mirrorSemanticHits } from "../../../search/suiteSearch.ts";
 import { rankMemoryEntries } from "../../../suite/memorySearch.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { commitmentBriefLines, MEMORY_BRIEF_BUDGET_CHARS, readView } from "../memoryBrief.ts";
+import {
+  commitmentBriefLines,
+  isOwnerEntry,
+  MEMORY_BRIEF_BUDGET_CHARS,
+  readView,
+} from "../memoryBrief.ts";
 import { memoryStoreOfCaller } from "./store.ts";
 import {
   SuiteMemoryToolkit,
@@ -37,12 +43,44 @@ export const layer = McpToolAccess.toLayer(SuiteMemoryToolkit, {
       const { store } = yield* memoryStoreOfCaller(input.suite);
       const memory = yield* store.read();
       const ranked = rankMemoryEntries(memory.entries, input.query);
+      const semantic =
+        store.homeSuiteId !== undefined
+          ? yield* homeSemanticHits({
+              query: input.query,
+              domain: "memory",
+              suiteId: store.homeSuiteId,
+              limit: 20,
+            })
+          : yield* mirrorSemanticHits({
+              query: input.query,
+              passages: memory.entries.map((entry) => ({
+                id: entry.key,
+                text: `${entry.key} ${entry.text}`,
+              })),
+              limit: 20,
+            });
+      const fused = fuseHits(
+        ranked.entries.map((entry) => entry.key),
+        semantic,
+        ranked.entries.length + semantic.length,
+      );
+      const byKey = new Map(memory.entries.map((entry) => [entry.key, entry]));
+      const ordered = fused.flatMap((hit) => {
+        const entry = byKey.get(hit.id);
+        return entry === undefined ? [] : [entry];
+      });
+      // Stable partition: the user's decisions stay ahead of every other hit, as before.
+      const entries = [
+        ...ordered.filter((entry) => isOwnerEntry(entry)),
+        ...ordered.filter((entry) => !isOwnerEntry(entry)),
+      ].slice(0, 20);
+      const omitted = Math.max(0, fused.length - entries.length) + ranked.omitted;
       const omittedNote =
-        ranked.omitted === 0
+        omitted === 0
           ? undefined
-          : `${ranked.omitted} more ${ranked.omitted === 1 ? "match is" : "matches are"} left out; search with narrower words.`;
+          : `${omitted} more ${omitted === 1 ? "match is" : "matches are"} left out; search with narrower words.`;
       return {
-        entries: [...ranked.entries],
+        entries,
         note: omittedNote === undefined ? ARCHIVE_NOTE : `${omittedNote} ${ARCHIVE_NOTE}`,
       };
     }),

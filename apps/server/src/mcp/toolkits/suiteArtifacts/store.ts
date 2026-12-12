@@ -17,6 +17,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { assertOwnSuiteRef, suiteFailure, suiteForCall } from "../suite/access.ts";
 
 export interface SuiteArtifactStore {
+  /** The home Suite id when the Suite lives here; absent for a mirrored copy. */
+  readonly homeSuiteId?: string | undefined;
   readonly list: () => Effect.Effect<ReadonlyArray<SuiteArtifactSummary>, OrchestratorMcpFailure>;
   /** The artifact, or none when no artifact has that name. */
   readonly read: (
@@ -53,6 +55,26 @@ export const readArtifactsUpTo = Effect.fn("suite.readArtifactsUpTo")(function* 
     if (Option.isSome(read)) artifacts.push(read.value);
   }
   return { artifacts, omitted: Math.max(0, summaries.length - limit) };
+});
+
+/**
+ * Reads only the named Artifacts through a store, at most `limit` of them, in the order given.
+ * Callers select the names first (see `selectArtifactCandidateNames`), so a search never reads
+ * bodies past its budget. An artifact removed between the listing and its read is skipped;
+ * `requested` counts the distinct names actually attempted.
+ */
+export const readArtifactsByName = Effect.fn("suite.readArtifactsByName")(function* (
+  store: SuiteArtifactStore,
+  names: ReadonlyArray<string>,
+  limit: number = ARTIFACT_READ_LIMIT,
+) {
+  const wanted = [...new Set(names)].slice(0, Math.max(0, Math.floor(limit)));
+  const artifacts: Array<SuiteArtifact> = [];
+  for (const name of wanted) {
+    const read = yield* store.read(name);
+    if (Option.isSome(read)) artifacts.push(read.value);
+  }
+  return { artifacts, requested: wanted.length };
 });
 
 const NO_SUITE = new OrchestratorMcpFailure({
@@ -94,6 +116,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
       yield* assertOwnSuiteRef(ref, suite.id);
       return {
         store: {
+          homeSuiteId: suite.id,
           list: () => suites.listArtifacts(suite.id).pipe(Effect.mapError(suiteFailure)),
           read: (name) => readLocal(suite.id, name),
           write: (input) =>
@@ -133,6 +156,7 @@ export const artifactStoreOfCaller = Effect.fn("suite.artifactStoreOfCaller")(fu
   const { suite } = yield* suiteForCall(ref);
   return {
     store: {
+      homeSuiteId: suite.id,
       list: () => suites.listArtifacts(suite.id).pipe(Effect.mapError(suiteFailure)),
       read: (name) => readLocal(suite.id, name),
       write: (input) =>

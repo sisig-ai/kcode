@@ -5,7 +5,14 @@
 import { OrchestratorMcpFailure, type Suite, type SuiteId } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import {
+  homeSemanticHits,
+  mirrorSemanticHits,
+  type SemanticHit,
+} from "../../../search/suiteSearch.ts";
+import { mergedWikiHits, wikiMirrorPassages } from "../../../search/suiteWikiSearch.ts";
 import * as SuiteMirror from "../../../suite/SuiteMirror.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as SuiteWiki from "../../../wiki/SuiteWiki.ts";
@@ -14,8 +21,6 @@ import {
   categoryCounts,
   conflictsOf,
   indexLineOf,
-  searchWikiPages,
-  searchWikiPagesWithScores,
   type AgentWikiSnapshot,
 } from "../../../wiki/agentView.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -33,7 +38,9 @@ export interface SuiteWikiStore {
     category?: string,
   ) => Effect.Effect<SuiteWikiIndexResult, OrchestratorMcpFailure>;
   readonly read: (slug: string) => Effect.Effect<SuiteWikiReadResult, OrchestratorMcpFailure>;
-  readonly search: (query: string) => Effect.Effect<SuiteWikiSearchResult, OrchestratorMcpFailure>;
+  readonly search: (
+    query: string,
+  ) => Effect.Effect<SuiteWikiSearchResult, OrchestratorMcpFailure, SqlClient.SqlClient>;
 }
 
 /** The refusal a linked machine gives while it has no copy of the Suite's wiki. */
@@ -160,15 +167,18 @@ const readOfSnapshot = Effect.fn("readOfSnapshot")(function* (
   } satisfies SuiteWikiReadResult;
 });
 
+const WIKI_SEARCH_LIMIT = 20;
+
 const searchOfSnapshot = (
   snapshot: AgentWikiSnapshot,
   query: string,
   suite?: SuiteTag,
+  semantic: ReadonlyArray<SemanticHit> = [],
 ): SuiteWikiSearchResult => {
   if (!snapshot.enabled) {
     return { enabled: false, results: [], note: WIKI_OFF_NOTE };
   }
-  const hits = searchWikiPages(snapshot.pages, query);
+  const hits = mergedWikiHits(snapshot.pages, query, semantic).map((entry) => entry.hit);
   return {
     enabled: true,
     results: suite === undefined ? hits : hits.map((hit) => ({ ...hit, suite })),
@@ -258,7 +268,14 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
     }),
     search: Effect.fn("SuiteWikiStore.search")(function* (query: string) {
       const snapshot = yield* wiki.agentSnapshot(suiteId).pipe(Effect.mapError(wikiFailure));
-      return searchOfSnapshot(snapshot, query, tag);
+      if (!snapshot.enabled) return searchOfSnapshot(snapshot, query, tag);
+      const semantic = yield* homeSemanticHits({
+        query,
+        domain: "wiki",
+        suiteId,
+        limit: WIKI_SEARCH_LIMIT,
+      });
+      return searchOfSnapshot(snapshot, query, tag, semantic);
     }),
   });
 
@@ -361,7 +378,13 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
         const snapshot = yield* wiki.agentSnapshot(suite.id).pipe(Effect.mapError(wikiFailure));
         if (!snapshot.enabled) continue;
         const tag = { slug: suite.slug, title: suite.title };
-        for (const entry of searchWikiPagesWithScores(snapshot.pages, query)) {
+        const semantic = yield* homeSemanticHits({
+          query,
+          domain: "wiki",
+          suiteId: suite.id,
+          limit: WIKI_SEARCH_LIMIT,
+        });
+        for (const entry of mergedWikiHits(snapshot.pages, query, semantic)) {
           scored.push({ hit: { ...entry.hit, suite: tag }, score: entry.score });
         }
       }
@@ -414,7 +437,14 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
             return yield* readOfSnapshot(yield* copyOf(), slug);
           }),
           search: Effect.fn("SuiteWikiStore.mirroredSearch")(function* (query: string) {
-            return searchOfSnapshot(yield* copyOf(), query);
+            const snapshot = yield* copyOf();
+            if (!snapshot.enabled) return searchOfSnapshot(snapshot, query);
+            const semantic = yield* mirrorSemanticHits({
+              query,
+              passages: wikiMirrorPassages(snapshot.pages),
+              limit: WIKI_SEARCH_LIMIT,
+            });
+            return searchOfSnapshot(snapshot, query, undefined, semantic);
           }),
         } satisfies SuiteWikiStore,
       };

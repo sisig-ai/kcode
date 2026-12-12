@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -20,6 +21,7 @@ const dependencies = [
   SuiteService.SuiteService,
   SuiteMirror.SuiteMirror,
   ThreadManagementService.ThreadManagementService,
+  SqlClient.SqlClient,
 ];
 
 const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
@@ -135,7 +137,7 @@ const SuiteArtifactReadTool = Tool.make("suite_artifact_read", {
 
 const SuiteArtifactSearchTool = Tool.make("suite_artifact_search", {
   description:
-    "Search this Suite's Artifacts by name and content instead of listing and reading them one by one. Returns the best matches first, each with its name, revision, updatedAt and up to three matching excerpts, with their line number and section heading. Read the one you need with suite_artifact_read. Example: {query:'release date'}.",
+    "Search this Suite's Artifacts by name, content and meaning instead of listing and reading them one by one. Returns the best matches first, each with its name, revision, updatedAt and up to three matching excerpts, with their line number and section heading. Read the one you need with suite_artifact_read. Example: {query:'release date'}.",
   parameters: SuiteArtifactSearchInput,
   success: SuiteArtifactSearchResult,
   failure: OrchestratorMcpFailure,

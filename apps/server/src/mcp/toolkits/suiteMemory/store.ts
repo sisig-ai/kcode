@@ -18,6 +18,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { assertOwnSuiteRef, suiteFailure, suiteForCall } from "../suite/access.ts";
 
 export interface SuiteMemoryStore {
+  /** The home Suite id when the Suite lives here; absent for a mirrored copy. */
+  readonly homeSuiteId?: string | undefined;
   readonly read: (query?: string) => Effect.Effect<
     {
       readonly suite: { readonly title: string; readonly goal: string };
@@ -60,6 +62,7 @@ export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(functi
       yield* assertOwnSuiteRef(ref, suite.id);
       return {
         store: {
+          homeSuiteId: suite.id,
           read: (query) =>
             suites
               .readMemories({ suiteId: suite.id, ...(query === undefined ? {} : { query }) })
@@ -123,6 +126,7 @@ export const memoryStoreOfCaller = Effect.fn("suite.memoryStoreOfCaller")(functi
   const origin = scope.client?.authority === "delegated" ? "owner" : "member";
   return {
     store: {
+      homeSuiteId: suite.id,
       read: (query) =>
         suites.readMemories({ suiteId: suite.id, ...(query === undefined ? {} : { query }) }).pipe(
           Effect.map((entries) => ({

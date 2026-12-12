@@ -8,6 +8,7 @@ import {
   WikiSourceOrigin,
 } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -22,6 +23,7 @@ const dependencies = [
   SuiteMirror.SuiteMirror,
   ThreadManagementService.ThreadManagementService,
   SuiteWiki.SuiteWiki,
+  SqlClient.SqlClient,
 ];
 
 const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
@@ -161,7 +163,7 @@ const SuiteWikiReadTool = Tool.make("suite_wiki_read", {
 
 const SuiteWikiSearchTool = Tool.make("suite_wiki_search", {
   description:
-    "Search compiled wiki pages and their claims, by words in titles, summaries, page text, claim text and quotes. Maestro with no suite searches every Suite's wiki. Use it first, before memory and Artifacts, to find something. Pages outrank other memory and Artifacts, but a newer user decision and a quote outrank a page sentence. Example: {query:'release date'}.",
+    "Search compiled wiki pages and their claims, by words and meaning in titles, summaries, page text, claim text and quotes. Maestro with no suite searches every Suite's wiki. Use it first, before memory and Artifacts, to find something. Pages outrank other memory and Artifacts, but a newer user decision and a quote outrank a page sentence. Example: {query:'release date'}.",
   parameters: SuiteWikiSearchInput,
   success: SuiteWikiSearchResult,
   failure: OrchestratorMcpFailure,

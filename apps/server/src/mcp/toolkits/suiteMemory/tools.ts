@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -20,6 +21,7 @@ const dependencies = [
   SuiteService.SuiteService,
   SuiteMirror.SuiteMirror,
   ThreadManagementService.ThreadManagementService,
+  SqlClient.SqlClient,
 ];
 
 const SuiteRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
@@ -125,7 +127,7 @@ const SuiteMemoryReadTool = Tool.make("suite_memory_read", {
 
 const SuiteMemorySearchTool = Tool.make("suite_memory_search", {
   description:
-    "Search this Suite's memory by words instead of reading all of it. An entry matches when any query word appears in its key or text. Returns matching entries, best first, with the user's decisions first. Archived entries and daily checkpoints are searched by suite_recall. Example: {query:'release date'}.",
+    "Search this Suite's memory by words and meaning instead of reading all of it. An entry matches when any query word appears in its key or text, or when its meaning matches the query. Returns matching entries, best first, with the user's decisions first. Archived entries and daily checkpoints are searched by suite_recall. Example: {query:'release date'}.",
   parameters: SuiteMemorySearchInput,
   success: SuiteMemorySearchResult,
   failure: OrchestratorMcpFailure,
