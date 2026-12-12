@@ -25,7 +25,7 @@ import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import { searchScopeForCaller, searchThreadsForCaller } from "../../../search/threadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
@@ -149,15 +149,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
-      const threadSearch = yield* ThreadSearch.ThreadSearch;
-      const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
-        .pipe(Effect.mapError(unavailable));
+      // A linked client's sender header names another environment's thread,
+      // never a local credential; it sees unsuited threads only, sender or not.
+      const callerScope = searchScopeForCaller({
+        threadId: scope.thread?.threadId,
+        maestro: scope.maestro,
+        linked: scope.client?.linked === true,
+      });
+      // A thread caller defaults to its own project, as before; Maestro searches across projects.
+      const projectId =
+        callerScope.kind === "maestro" ? input.projectId : (input.projectId ?? caller?.projectId);
+      const matches = yield* searchThreadsForCaller({
+        query: input.query,
+        limit: input.limit ?? 50,
+        ...(projectId === undefined ? {} : { projectId }),
+        scope: callerScope,
+      });
       return {
         currentThreadId: scope.thread?.threadId ?? null,
         matches: matches.map((match) => ({
-          ...match,
+          threadId: match.threadId,
+          projectId: match.projectId,
+          title: match.title,
           link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
+          source: match.source,
+          ...(match.snippet === undefined ? {} : { snippet: match.snippet }),
+          ...(match.messageCreatedAt === undefined
+            ? {}
+            : { messageCreatedAt: match.messageCreatedAt }),
         })),
       };
     }),

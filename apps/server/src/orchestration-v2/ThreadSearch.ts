@@ -47,6 +47,7 @@ import {
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import * as SearchIndex from "../search/index.ts";
 
 /** Coordinator conversations (Maestro, Suite agents) are a private home, never a search result. */
 const notCoordinatorProject = (sql: SqlClient.SqlClient) =>
@@ -106,6 +107,8 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  /** When set, only these threads may match; an empty list matches none. */
+  allowedThreadIds: Schema.NullOr(TokenList),
 });
 const SearchRow = Schema.Struct({
   messageId: MessageId,
@@ -193,7 +196,7 @@ function accentInsensitiveGlob(token: string): string {
 function buildMessageSearch(
   query: string,
   hasIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds"> | null {
+): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds" | "allowedThreadIds"> | null {
   const { long, short, words, exact } = messageSearchTokens(query);
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
@@ -311,6 +314,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    allowedThreadIds,
   }: typeof SearchRequest.Encoded,
 ) => sql`
     WITH eligible AS MATERIALIZED (
@@ -323,6 +327,8 @@ export const messageHitsQuery = (
         AND projects.deleted_at IS NULL
         AND (${projectIds} IS NULL
           OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+        AND (${allowedThreadIds} IS NULL
+          OR threads.thread_id IN (SELECT value FROM json_each(${allowedThreadIds})))
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     )
     ${
@@ -438,20 +444,30 @@ export interface ThreadSearchHit {
   readonly messageCreatedAt?: string | null;
 }
 
+/** Caller authorization applied before ranking and limits, never after. */
+export interface ThreadSearchAuthorization {
+  /** When set, only these threads may match; an empty list matches none. */
+  readonly allowedThreadIds?: ReadonlyArray<ThreadId> | undefined;
+  /** Threads that may not match, on top of any the search itself leaves out. */
+  readonly excludedThreadIds?: ReadonlyArray<ThreadId> | undefined;
+}
+
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
   {
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
-        Pick<OrchestrationV2SearchThreadsInput, "projectIds">,
+        Pick<OrchestrationV2SearchThreadsInput, "projectIds"> &
+        ThreadSearchAuthorization,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput &
+        ThreadSearchAuthorization & { readonly projectId?: ProjectId | undefined },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -502,6 +518,9 @@ const isUntouchedAutomated = (
 /** @public */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // The derived semantic index indexes in the background; a search never waits for it.
+  // startIndex forks its loop in this scope itself, so yield it directly.
+  yield* SearchIndex.startIndex;
 
   const searchRows = SqlSchema.findAll({
     Request: SearchRequest,
@@ -541,9 +560,13 @@ export const make = Effect.gen(function* () {
   });
 
   const titleCandidates = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
+    Request: Schema.Struct({
+      projectId: Schema.NullOr(ProjectId),
+      allowedThreadIds: Schema.NullOr(TokenList),
+      excludedThreadIds: TokenList,
+    }),
     Result: TitleCandidateRow,
-    execute: ({ projectId }) => sql`
+    execute: ({ projectId, allowedThreadIds, excludedThreadIds }) => sql`
       SELECT
         threads.payload_json AS thread,
         projects.title AS "projectTitle"
@@ -554,6 +577,9 @@ export const make = Effect.gen(function* () {
         AND ${notCoordinatorProject(sql)}
         AND projects.deleted_at IS NULL
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        AND (${allowedThreadIds} IS NULL
+          OR threads.thread_id IN (SELECT value FROM json_each(${allowedThreadIds})))
+        AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     `,
   });
 
@@ -628,6 +654,8 @@ export const make = Effect.gen(function* () {
       readonly projectIds: ReadonlyArray<ProjectId> | null;
       /** Threads the caller already lists, which must not use up the limit. */
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
+      /** When set, only these threads may match; an empty list matches none. */
+      readonly allowedThreadIds?: ReadonlyArray<ThreadId> | undefined;
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
     },
@@ -660,6 +688,7 @@ export const make = Effect.gen(function* () {
           ...messageSearch,
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          allowedThreadIds: input.allowedThreadIds ?? null,
         });
       }),
     );
@@ -737,8 +766,12 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectIds: input.projectIds ?? null });
+  const search: ThreadSearch["Service"]["search"] = ({ excludedThreadIds, ...rest }) =>
+    searchMessages({
+      ...rest,
+      projectIds: rest.projectIds ?? null,
+      ...(excludedThreadIds === undefined ? {} : { excludedThreadIds: new Set(excludedThreadIds) }),
+    });
 
   const emptyLatest = { latestUserMessageAt: null, hasAnyUserRoleMessage: 0 } as const;
   const rankTitles = Effect.fn("ThreadSearch.rankTitles")(function* <Row>(input: {
@@ -787,7 +820,13 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const candidates = yield* read(
+      titleCandidates({
+        projectId: input.projectId ?? null,
+        allowedThreadIds: input.allowedThreadIds ?? null,
+        excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+      }),
+    );
     const titleById = new Map(candidates.map((row) => [row.thread.id, row.thread.title] as const));
     const titleRanked = yield* rankTitles({
       candidates,
@@ -833,7 +872,8 @@ export const make = Effect.gen(function* () {
       query: input.query,
       limit: 50,
       projectIds: input.projectId === undefined ? null : [input.projectId],
-      excludedThreadIds: shown,
+      excludedThreadIds: new Set([...shown, ...(input.excludedThreadIds ?? [])]),
+      allowedThreadIds: input.allowedThreadIds,
       picks: false,
     });
     const messageHits = matches
