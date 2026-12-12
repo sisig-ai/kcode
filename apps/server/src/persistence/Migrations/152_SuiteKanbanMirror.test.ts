@@ -118,7 +118,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("152 Suite Kanban Mir
       const tables = yield* allTables(sql);
       const before = yield* snapshotTables(sql, tables);
 
-      const executed = yield* runMigrations();
+      const executed = yield* runMigrations({ toMigrationInclusive: 152 });
       assert.ok(
         executed.some(([id]) => id === 152),
         "migration 152 ran",
@@ -145,7 +145,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("152 Suite Kanban Mir
         { suiteId: "suite-kco", prefix: "KCO", nextSeq: 1, revision: 0 },
       ]);
       yield* assertNewTablesEmpty(sql);
-      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 152 }), []);
     }),
   );
 });
@@ -198,7 +198,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("152 Suite Kanban Mir
       ] as const;
       const before = yield* snapshotTables(sql, seededTables);
 
-      const executed = yield* runMigrations();
+      const executed = yield* runMigrations({ toMigrationInclusive: 152 });
       assert.deepStrictEqual(executed, [[152, "SuiteKanbanMirror"]]);
 
       for (const table of seededTables) {
@@ -209,7 +209,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("152 Suite Kanban Mir
         );
       }
       yield* assertNewTablesEmpty(sql);
-      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 152 }), []);
     }),
   );
 });

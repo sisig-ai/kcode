@@ -163,6 +163,7 @@ import Migration0149 from "./Migrations/149_MemoryConsolidation.ts";
 import Migration0150 from "./Migrations/150_SuiteWiki.ts";
 import Migration0151 from "./Migrations/151_SuiteKanban.ts";
 import Migration0152 from "./Migrations/152_SuiteKanbanMirror.ts";
+import Migration0153 from "./Migrations/153_SemanticSearch.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -318,6 +319,7 @@ const migrationEntries = [
   [150, "SuiteWiki", Migration0150],
   [151, "SuiteKanban", Migration0151],
   [152, "SuiteKanbanMirror", Migration0152],
+  [153, "SemanticSearch", Migration0153],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
