@@ -4,15 +4,24 @@
 //! only through their explicit flags in `main.rs`; this root never falls
 //! back to Demo silently and never pairs without a panel intent.
 //!
-//! Session events are drained on a timer, coalesced per frame (last
-//! shell wins, updates keyed by message id, histories last-per-thread),
-//! and applied with a single notify — an empty drain never redraws.
+//! Session events wake a parked drain task (the actor signals a
+//! `Notify` after every queued event), coalesced over one short
+//! timer after each wake (last shell wins, updates keyed by message
+//! id, histories last-per-thread), and applied with a single notify
+//! — an empty drain never redraws, and idle costs no timer wakeups.
+//! Transcript bounds changes reach the Jump-to-latest button through
+//! an entity observation instead of a poll.
 
 pub mod actions;
 pub mod clicks;
 pub mod controls;
 pub mod demo;
+pub mod folds;
+pub mod marks;
+pub mod nesting;
+pub mod shimmer;
 pub mod sidebar;
+pub mod sideproof;
 pub mod smoke;
 pub mod state;
 
@@ -25,7 +34,7 @@ use demo::{demo_reply_text, demo_tool_steps, DemoEngine};
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, Focusable, FontWeight, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Render, ScrollHandle, StatefulInteractiveElement,
-    Styled, Subscription, Task, Window,
+    Styled, Subscription, Task, Window, WindowVisibility,
 };
 use kcode_composer::{Composer, ComposerEvent, Palette};
 use smoke::{normalize_origin, SmokeKind, SmokeState};
@@ -161,13 +170,7 @@ fn meta_badge(
         .bg(rgb(bg))
         .border_1()
         .border_color(rgb(border))
-        .child(
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(rgb(fg))
-                .child(label),
-        )
+        .child(div().flex_none().text_xs().text_color(rgb(fg)).child(label))
         .child(
             div()
                 .min_w(px(0.))
@@ -198,11 +201,13 @@ pub struct PocRoot {
     _composer_sub: Subscription,
     _activation_sub: Subscription,
     _appearance_sub: Subscription,
+    _visibility_sub: Subscription,
+    _transcript_sub: Subscription,
     state: ShellState,
     demo: Option<DemoEngine>,
     demo_gen: u64,
     demo_task: Option<Task<()>>,
-    _poll_task: Task<()>,
+    _session_task: Task<()>,
     sidebar_scroll: ScrollHandle,
     last_at_bottom: bool,
     pending_focus: bool,
@@ -222,7 +227,8 @@ pub struct PocRoot {
     click_smoke: bool,
     /// Row-bounds/mouse-down smoke hooks (`clicks::record_row` /
     /// `record_mouse_down` / `record_disabled`) are enabled under
-    /// `--poc-click-smoke` and `--poc-tree-smoke` only.
+    /// `--poc-click-smoke`, `--poc-tree-smoke`, and
+    /// `--poc-sidebar-smoke` only.
     record_rows: bool,
     /// Sidebar filter: settled threads hidden unless active/working/
     /// waiting. Default false per brief.
@@ -246,11 +252,22 @@ pub struct PocRoot {
     /// confirm, server change, and disconnect; the controls owner
     /// clears its own sheet state on dismiss.
     new_sheet_project: Option<String>,
+    /// The app-support home the session was built with, cloned for
+    /// the sidebar's private fold-preference file (`folds`): the
+    /// session owns its copy, the sidebar keeps its own so fold
+    /// load/save never reach through the actor.
+    sidebar_home: PathBuf,
+    /// Working-title shimmer clock shared by every sidebar row
+    /// (`shimmer::title`): one pulse source, ticked while any
+    /// working title is on screen.
+    shimmer: shimmer::Shimmer,
 }
 
 impl PocRoot {
     pub fn new(home: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let sidebar_home = home.clone();
         let session = Session::new(home);
+        let session_changed = session.changed();
         let panel = cx.new(ConnectPanel::new);
         let transcript = cx.new(Transcript::new);
         let composer = cx.new(Composer::new);
@@ -274,6 +291,20 @@ impl PocRoot {
                 ComposerEvent::Cancel => root.handle_composer_cancel(cx),
             },
         );
+        // Jump-to-latest follows the viewport: the transcript
+        // notifies on native bounds changes (and on replace/jump),
+        // GPUI delivers this observer after that update completes
+        // (never re-entrantly inside it), and the root re-renders
+        // only when the at-bottom state actually flipped. Scrolls
+        // that net out within one update batch cost no root frame.
+        let _transcript_sub = cx.observe(
+            &transcript,
+            |root: &mut Self, _entity: Entity<Transcript>, cx: &mut Context<Self>| {
+                if root.check_at_bottom_changed(cx) {
+                    cx.notify();
+                }
+            },
+        );
 
         // Restore composer focus whenever the window is re-activated
         // while the chat is up (the panel owns focus on Connect).
@@ -285,6 +316,19 @@ impl PocRoot {
         let _appearance_sub = cx.observe_window_appearance(window, |root, window, cx| {
             root.on_appearance(window, cx);
         });
+        // GPUI's visibility refresh only notifies observers; it
+        // never marks views dirty. Without this, a working-title
+        // shimmer stopped while the window was hidden, minimized,
+        // or occluded would stay stopped after the window becomes
+        // visible again until some unrelated event forces a frame.
+        // Becoming visible refreshes the root so the next prepaint
+        // can re-arm the tick (see `shimmer`).
+        let _visibility_sub =
+            cx.observe_window_visibility(window, |_root, visibility, _window, cx| {
+                if visibility == WindowVisibility::Visible {
+                    cx.notify();
+                }
+            });
 
         let mut root = Self {
             session,
@@ -295,11 +339,13 @@ impl PocRoot {
             _composer_sub,
             _activation_sub,
             _appearance_sub,
+            _visibility_sub,
+            _transcript_sub,
             state: ShellState::default(),
             demo: None,
             demo_gen: 0,
             demo_task: None,
-            _poll_task: Task::ready(()),
+            _session_task: Task::ready(()),
             sidebar_scroll: ScrollHandle::new(),
             last_at_bottom: true,
             pending_focus: false,
@@ -307,14 +353,20 @@ impl PocRoot {
             pending_new_project: None,
             smoke: None,
             click_smoke: std::env::args_os().any(|a| a.to_str() == Some("--poc-click-smoke")),
-            record_rows: std::env::args_os()
-                .any(|a| matches!(a.to_str(), Some("--poc-click-smoke" | "--poc-tree-smoke"))),
+            record_rows: std::env::args_os().any(|a| {
+                matches!(
+                    a.to_str(),
+                    Some("--poc-click-smoke" | "--poc-tree-smoke" | "--poc-sidebar-smoke")
+                )
+            }),
             show_settled: false,
             thread_errors: BTreeMap::new(),
             controls: controls::Controls::default(),
             actions_smoke: std::env::args_os().any(|a| a.to_str() == Some("--poc-tree-smoke"))
                 && std::env::var("SPIKE_ACTIONS").ok().as_deref() == Some("1"),
             new_sheet_project: None,
+            sidebar_home,
+            shimmer: shimmer::Shimmer::default(),
         };
         let palette = Palette::for_window(window);
         crate::diagnostics::record(if palette.dark { "dark" } else { "light" }, None);
@@ -326,7 +378,13 @@ impl PocRoot {
         let old_smoke = std::env::args_os().any(|a| {
             matches!(
                 a.to_str(),
-                Some("--poc-smoke" | "--poc-live-smoke" | "--poc-click-smoke" | "--poc-tree-smoke")
+                Some(
+                    "--poc-smoke"
+                        | "--poc-live-smoke"
+                        | "--poc-click-smoke"
+                        | "--poc-tree-smoke"
+                        | "--poc-sidebar-smoke"
+                )
             )
         });
         if old_smoke {
@@ -341,9 +399,32 @@ impl PocRoot {
             root.state.auto_resuming = true;
             root.session.send(Command::AutoResume);
         }
-        let poll = cx.spawn(async move |this, cx| loop {
+        // Event-driven drain: park on the actor's signal instead
+        // of ticking. The queue push precedes each notify and the
+        // permit is stored while nobody is parked, so an emit
+        // landing between the drain below and the next park wakes
+        // the next loop immediately rather than being missed.
+        let session_task = cx.spawn(async move |this, cx| loop {
+            session_changed.notified().await;
+            // A permit stored while the previous batch coalesced
+            // or drained (its events already applied) must not
+            // spend another coalesce wait: peek the queue first.
+            // A fresh emit queues before its notify, and a stored
+            // permit covers one landing after this peek, so the
+            // check cannot miss either.
+            let pending = match this.update(cx, |root, _cx| root.session.has_pending_events()) {
+                Ok(pending) => pending,
+                Err(_) => break,
+            };
+            if !pending {
+                continue;
+            }
+            // One short coalesce window per wake, as the old 16 ms
+            // tick batched a frame: events arriving inside it ride
+            // this drain; one landing after it stores a permit for
+            // the next loop. No timer runs while idle.
             cx.background_executor()
-                .timer(Duration::from_millis(16))
+                .timer(Duration::from_millis(8))
                 .await;
             let alive = this
                 .update_in(cx, |root, window, cx| {
@@ -358,7 +439,7 @@ impl PocRoot {
                 break;
             }
         });
-        root._poll_task = poll;
+        root._session_task = session_task;
         root
     }
 
@@ -457,6 +538,7 @@ impl PocRoot {
             self.demo = Some(DemoEngine::new());
         }
         self.state.enter_demo();
+        self.load_folds();
         let engine = self.demo.as_ref().expect("demo engine");
         let picked = self
             .state
@@ -474,6 +556,38 @@ impl PocRoot {
         self.restore_draft_for_selected(cx);
         self.pending_focus = true;
         cx.notify();
+    }
+
+    /// Load this environment's persisted sidebar folds (collapsed
+    /// projects — including NUL-namespaced nested-thread and
+    /// section keys — and collapsed suites) from the private
+    /// sidebar home. Called on entering Live (after
+    /// `mark_connected` settles the environment identity) and on
+    /// entering Demo. An absent or unreadable file leaves the
+    /// defaults standing: everything expanded, Suites included,
+    /// for discoverability.
+    fn load_folds(&mut self) {
+        let environment_id = self.state.primary_env();
+        if let Ok((projects, suites)) = folds::load(&self.sidebar_home, &environment_id) {
+            self.state.collapsed = projects;
+            self.state.collapsed_suites = suites;
+        }
+    }
+
+    /// Persist the current sidebar folds for this environment.
+    /// Called only from explicit disclosure toggles (project
+    /// folders, the Suites section and suite rows, nested-thread
+    /// disclosures, the Maestro folder) — never from load,
+    /// rendering, or environment changes. Best-effort: a failed
+    /// write leaves the in-memory folds standing.
+    fn save_folds(&mut self) {
+        let environment_id = self.state.primary_env();
+        let _ = folds::save(
+            &self.sidebar_home,
+            &environment_id,
+            &self.state.collapsed,
+            &self.state.collapsed_suites,
+        );
     }
 
     fn load_demo_thread(&mut self, thread_id: &str, cx: &mut Context<Self>) {
@@ -593,7 +707,10 @@ impl PocRoot {
                 } => {
                     deferred_catalogs.push((idx, thread_id, catalog, current));
                 }
-                Event::Requests { thread_id, requests } => {
+                Event::Requests {
+                    thread_id,
+                    requests,
+                } => {
                     deferred_requests.push((idx, thread_id, requests));
                 }
                 Event::Response {
@@ -669,6 +786,13 @@ impl PocRoot {
                             self.controls = controls::Controls::default();
                             self.new_sheet_project = None;
                         }
+                        // Sidebar folds are per-server preferences:
+                        // load this environment's saved folds now
+                        // that its identity (and any bookkeeping
+                        // clear) has landed. A reconnect to the same
+                        // environment reloads the last saved state,
+                        // which every disclosure toggle maintains.
+                        self.load_folds();
                         if was_connect {
                             self.pending_focus = true;
                         }
@@ -786,8 +910,7 @@ impl PocRoot {
                 // rows even though it is absent from the local
                 // shell list, and must never blank its timeline on
                 // every snapshot.
-                let disappeared =
-                    selected_before.is_some() && self.state.selected.is_none();
+                let disappeared = selected_before.is_some() && self.state.selected.is_none();
                 match picked {
                     Some(id) => {
                         // Never leave the previous thread's timeline
@@ -934,8 +1057,7 @@ impl PocRoot {
                     self.controls_response(thread_id, request_id, error, cx);
                 }
             }
-            for (policy_idx, thread_id, started, handoff, runtime_instance) in deferred_policies
-            {
+            for (policy_idx, thread_id, started, handoff, runtime_instance) in deferred_policies {
                 if !before_boundary(policy_idx) {
                     self.controls_policy(thread_id, started, handoff, runtime_instance, cx);
                 }
@@ -999,25 +1121,6 @@ impl PocRoot {
         if let Some(thread) = self.state.thread_mut(thread_id) {
             thread.meta = meta;
         }
-    }
-
-    /// Sidebar visibility: settled threads hide unless Show settled is
-    /// on, or the thread is the active selection, working, or waiting.
-    fn thread_is_visible(&self, thread: &crate::session::Thread) -> bool {
-        self.show_settled
-            || !thread.meta.settled
-            || self.state.selected.as_deref() == Some(thread.id.as_str())
-            || self.state.is_working(&thread.id)
-            || thread.meta.waiting
-    }
-
-    fn visible_threads(&self) -> Vec<crate::session::Thread> {
-        self.state
-            .threads
-            .iter()
-            .filter(|t| self.thread_is_visible(t))
-            .cloned()
-            .collect()
     }
 
     /// Inline thread-error Retry: clear the stored failure and re-select
@@ -1927,22 +2030,48 @@ impl PocRoot {
 
     // -- Render -------------------------------------------------------------
 
-    fn thread_row(
+    /// One compact sidebar thread row (Electron's folder variant):
+    /// a 28px line on the list's 32px pitch — provider mark, nested
+    /// disclosure when the thread has children, a status dot for
+    /// failed/waiting, then the single ellipsized title — indented
+    /// 22px per nesting depth with the elbow marker before the
+    /// mark. Working titles sweep via `shimmer::title` (no static
+    /// dot in normal motion; the dot is Electron's reduced-motion
+    /// cue and its closed-folder aggregate). Settled rows recede
+    /// to the secondary label at 70% (settled parents at 75% ink),
+    /// restored to ink on hover because the static title inherits
+    /// the row color.
+    fn thread_row_at(
         &self,
-        thread: &crate::session::Thread,
+        row: &nesting::Row,
         selected: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let working = self.state.is_working(&thread.id);
+        let thread = &row.thread;
+        let depth = row.depth;
+        let has_children = row.has_children;
+        let nested_collapsed = row.collapsed;
+        let colors = sidebar::SideColors::new(palette.dark);
+        let working = thread.sidebar_working();
         let id = thread.id.clone();
         let title = thread.title.clone();
-        let label = state::format_ts_label(&thread.updated_at);
-        let provider = thread
+        let provider_id = thread
             .meta
-            .provider
+            .driver
             .clone()
+            .or_else(|| thread.meta.provider.clone())
             .filter(|p| !p.trim().is_empty());
+        let receding = thread.meta.settled && !selected;
+        let title_color = if receding && has_children {
+            sidebar::mix(colors.ink, colors.surface, 0.75)
+        } else if receding {
+            sidebar::mix(colors.muted, colors.surface, 0.7)
+        } else {
+            colors.ink
+        };
+        let has_error = self.thread_errors.contains_key(&thread.id);
+        let primary = self.state.primary_env();
         let click_id = id.clone();
         let mouse_id = id.clone();
         let bounds_id = id.clone();
@@ -1955,13 +2084,21 @@ impl PocRoot {
             .id(format!("poc-thread:{id}"))
             .relative()
             .flex_none()
-            .h(px(46.))
+            .h(px(28.))
+            .ml(px(depth as f32 * 22.))
             .flex()
             .items_center()
+            .gap(px(6.))
+            .px(if depth > 0 { px(10.) } else { px(8.) })
             .rounded_md()
             .cursor_pointer()
             .text_sm()
-            .text_color(rgb(palette.navy))
+            .text_color(rgb(title_color))
+            .font_weight(if receding && !has_children {
+                FontWeight::NORMAL
+            } else {
+                FontWeight::MEDIUM
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _ev, _window, _cx| {
@@ -1983,80 +2120,152 @@ impl PocRoot {
                 crate::diagnostics::record("row-click", Some(&click_id));
                 this.select_thread_by_id(&click_id, window, cx);
             }));
-        if selected {
-            row = row
-                .bg(rgb(palette.indigo_tint))
-                .font_weight(FontWeight::SEMIBOLD);
+        row = if selected {
+            let mut row = row.bg(rgb(colors.selected));
+            if !palette.dark {
+                // Light selection carries a 1px inset border at 70%.
+                row = row.border_1().border_color(rgb(sidebar::mix(
+                    colors.border,
+                    colors.selected,
+                    0.7,
+                )));
+            }
+            row
+        } else if receding {
+            row.hover(|s| s.bg(rgb(colors.hover)).text_color(rgb(colors.ink)))
         } else {
-            row = row.hover(|s| s.bg(rgb(palette.hover_bg)));
+            row.hover(|s| s.bg(rgb(colors.hover)))
+        };
+        if depth > 0 {
+            row = row.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(sidebar::nested_marker(colors.muted)),
+            );
         }
-        // Two lines at sidebar width: title (with a compact static
-        // running dot while working) over a provider badge + timestamp,
-        // so the title keeps nearly the full row width.
-        let mut line1 = div().flex().items_center().gap_1().min_w(px(0.));
-        if working {
-            line1 = line1.child(
+        if let Some(provider_id) = &provider_id {
+            // marks::icon carries its own 60% opacity.
+            row = row.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(marks::icon(provider_id, palette.dark)),
+            );
+        }
+        if has_children {
+            let parent_key = nesting::parent_key(&id);
+            let nested_record_id = format!("__nested__{id}");
+            let nested_mouse = nested_record_id.clone();
+            let nested_bounds_title = title.clone();
+            let toggle_key = parent_key.clone();
+            let mut toggle = div()
+                .id(format!("poc-nested-toggle:{id}"))
+                .relative()
+                .flex_none()
+                .w(px(20.))
+                .h(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(colors.hover)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _ev, _window, _cx| {
+                        if this.record_rows {
+                            clicks::record_mouse_down(&nested_mouse);
+                        }
+                    }),
+                )
+                .on_click(cx.listener(move |this, _ev, _window, cx| {
+                    cx.stop_propagation();
+                    this.state.toggle_collapsed(&toggle_key);
+                    this.save_folds();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(colors.muted))
+                        .child(if nested_collapsed { "▸" } else { "▾" }.to_string()),
+                );
+            toggle = self.with_row_canvas(toggle, &nested_record_id, &nested_bounds_title, None);
+            row = row.child(toggle);
+        }
+        if thread.meta.failed {
+            row = row.child(
                 div()
                     .flex_none()
                     .w(px(6.))
                     .h(px(6.))
                     .rounded_full()
-                    .bg(rgb(palette.indigo)),
+                    .bg(rgb(colors.red)),
             );
-        }
-        line1 = line1.child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .child(title),
-        );
-        let mut line2 = div().flex().items_center().gap_2().min_w(px(0.));
-        if let Some(provider) = provider {
-            // Compact provider badge (same indigo pairing as the Live
-            // badge above). Capped at 104px so the flex_none timestamp
-            // beside it always keeps its room at sidebar width.
-            line2 = line2.child(
+        } else if thread.meta.waiting {
+            row = row.child(
                 div()
                     .flex_none()
-                    .flex()
-                    .items_center()
-                    .max_w(px(104.))
-                    .h(px(18.))
-                    .px(px(6.))
+                    .w(px(6.))
+                    .h(px(6.))
                     .rounded_full()
-                    .bg(rgb(palette.indigo_tint))
-                    .border_1()
-                    .border_color(rgb(palette.indigo))
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.indigo))
-                            .child(provider),
-                    ),
+                    .bg(rgb(colors.amber)),
             );
         }
-        line2 = line2.child(
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(rgb(palette.slate))
-                .child(label),
-        );
-        let inner = div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .gap_1()
-            .px(px(8.))
-            .child(line1)
-            .child(line2);
-        let mut row = row.child(inner);
+        // The title keeps at least 48px beside the trailing cues;
+        // the wrapper floors it while the shimmer element itself
+        // ellipsizes inside.
+        row = row.child(div().flex().flex_1().min_w(px(48.)).child(shimmer::title(
+            title.clone(),
+            colors.ink,
+            colors.sweep_muted,
+            working,
+            &self.shimmer,
+            cx,
+        )));
+        if let Some((env, _)) = crate::tree::linked(&id) {
+            if env != primary.as_str() {
+                let label = self.state.peer_for(&env).map_or_else(
+                    || "Remote".to_string(),
+                    |peer| {
+                        if peer.label.trim().is_empty() {
+                            "Remote".to_string()
+                        } else {
+                            peer.label.clone()
+                        }
+                    },
+                );
+                // Clamp the peer label tighter when an error/retry
+                // also trails the title, so the title's 48px floor
+                // always fits the 256px sidebar.
+                let env_max = if has_error { 56. } else { 104. };
+                row = row.child(
+                    div()
+                        .flex_none()
+                        .max_w(px(env_max))
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_xs()
+                        .text_color(rgb(colors.muted))
+                        .child(label),
+                );
+            }
+        }
+        if has_error {
+            row = row
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(colors.red))
+                        .child("Error"),
+                )
+                .child(self.row_retry_button(&id, colors, cx));
+        }
         if self.record_rows {
             row = row.child(
                 gpui::canvas(
@@ -2077,32 +2286,42 @@ impl PocRoot {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let colors = sidebar::SideColors::new(palette.dark);
         // Local suite members render nested under their suite and
-        // Maestro threads under the Maestro section: neither is
-        // duplicated in the projects list.
-        let visible: Vec<crate::session::Thread> = self
-            .visible_threads()
-            .into_iter()
+        // Maestro threads under the Maestro folder: neither is
+        // duplicated in the projects list. Grouping (No project
+        // last, empty projects kept, latest-activity order) and
+        // per-thread nesting (settled filtering with ancestors
+        // kept) belong to `nesting`; the groups it returns carry
+        // every project thread unfiltered so selected, working,
+        // and waiting rows survive exactly as Electron keeps them.
+        let project_threads: Vec<crate::session::Thread> = self
+            .state
+            .threads
+            .iter()
             .filter(|t| !self.state.excluded_from_projects(t))
+            .cloned()
             .collect();
-        let mut groups = group_threads(&self.state.projects, &visible);
+        let mut groups = nesting::groups(&self.state.projects, &project_threads);
         // The reserved suites/maestro projects never render as
         // regular folders: their dedicated sections own those
         // threads, and they must not offer new-thread creation.
         groups.retain(|g| g.project.id != MAESTRO_PROJECT_ID && g.project.id != SUITES_PROJECT_ID);
-        if !self.show_settled {
-            // Hide groups left empty only because their threads are
-            // settled-and-hidden; genuinely empty projects still show.
-            // A normal project whose own threads are all suite
-            // members (filtered above into the Suites section) also
-            // still shows its folder, so its + New affordance stays
-            // reachable for the actions proof's host project.
-            groups.retain(|g| {
-                !g.threads.is_empty()
-                    || !self.state.threads.iter().any(|t| {
-                        t.project_id == g.project.id && !self.state.excluded_from_projects(t)
-                    })
-            });
+        let mut entries: Vec<(state::ProjectGroup, Vec<nesting::Row>)> = Vec::new();
+        for group in groups {
+            let rows = nesting::rows(
+                &group.threads,
+                &self.state.collapsed,
+                self.show_settled,
+                self.state.selected.as_deref(),
+            );
+            // Hide a folder left empty only because every thread
+            // settled out of view; genuinely empty projects (and
+            // projects whose threads all live under a suite) keep
+            // their folder and its + New affordance.
+            if group.threads.is_empty() || !rows.is_empty() {
+                entries.push((group, rows));
+            }
         }
         let selected = self.state.selected.clone();
         let mut list = div()
@@ -2116,63 +2335,105 @@ impl PocRoot {
             .pb(px(10.))
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_scroll);
-        // Dedicated directory sections first (expanded by default,
-        // so their rows stay in view), then the project folders.
-        if self.state.source == Some(Source::Live) {
+        // Dedicated directory sections first (Suites expanded by
+        // default so its rows stay discoverable, Maestro always
+        // visible), then the project folders, No project last.
+        if self.state.source == Some(Source::Live) || self.state.directory.is_some() {
             list = list.child(self.render_suites_section(palette, cx));
         }
         list = list.child(self.render_maestro_section(palette, cx));
-        for group in &groups {
+        for (group, rows) in &entries {
             let project_id = group.project.id.clone();
             let collapsed = self.state.collapsed.contains(&project_id);
             let chevron = if collapsed { "▸" } else { "▾" };
+            // Closed-folder aggregate dot: the most urgent hidden
+            // state (attention, then failed, then working).
+            let dot_color = if collapsed {
+                if group.threads.iter().any(|t| t.meta.waiting) {
+                    Some(colors.amber)
+                } else if group.threads.iter().any(|t| t.meta.failed) {
+                    Some(colors.red)
+                } else if group.threads.iter().any(|t| t.sidebar_working()) {
+                    Some(colors.blue)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let toggle_id = project_id.clone();
-            let folder = div()
+            let mut folder = div()
                 .id(format!("poc-folder:{project_id}"))
+                .relative()
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap_1()
-                .h(px(30.))
-                .px(px(6.))
+                .gap(px(4.))
+                .h(px(32.))
+                .px(px(4.))
                 .rounded_md()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(palette.hover_bg)))
+                .hover(|s| s.bg(rgb(colors.hover)))
                 .on_click(cx.listener(move |this, _ev, _window, cx| {
                     cx.stop_propagation();
                     this.state.toggle_collapsed(&toggle_id);
+                    this.save_folds();
                     cx.notify();
                 }))
                 .child(
                     div()
                         .flex_none()
-                        .text_xs()
-                        .text_color(rgb(palette.slate))
-                        .child(chevron.to_string()),
+                        .w(px(20.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(colors.muted))
+                                .child(chevron.to_string()),
+                        ),
                 )
+                .child(sidebar::folder_glyph(colors.muted, colors.surface))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(palette.slate))
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(colors.ink))
                         .child(group.project.name.clone()),
-                )
-                .child(
+                );
+            if let Some(dot) = dot_color {
+                folder = folder.child(
+                    div()
+                        .flex_none()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(rgb(dot)),
+                );
+            }
+            if collapsed && !group.threads.is_empty() {
+                folder = folder.child(
                     div()
                         .flex_none()
                         .text_xs()
-                        .text_color(rgb(palette.slate))
+                        .text_color(rgb(colors.muted))
                         .child(group.threads.len().to_string()),
                 );
+            }
             // Reserved suites/maestro projects never offer
             // new-thread creation (defense in depth: their groups
-            // are already dropped above).
-            let folder = if project_id == MAESTRO_PROJECT_ID || project_id == SUITES_PROJECT_ID {
-                folder
-            } else {
+            // are already dropped above), and the trailing
+            // No-project group has no + New either. Real projects
+            // keep a permanent, hittable + New hitbox.
+            let known_project = !project_id.is_empty()
+                && project_id != MAESTRO_PROJECT_ID
+                && project_id != SUITES_PROJECT_ID
+                && self.state.projects.iter().any(|p| p.id == project_id);
+            let folder = if known_project {
                 let new_id = project_id.clone();
                 let new_button = div()
                     .id(format!("poc-new-thread:{project_id}"))
@@ -2184,25 +2445,33 @@ impl PocRoot {
                     .rounded_md()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(palette.indigo))
+                    .text_color(rgb(colors.muted))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(palette.indigo_tint)))
+                    .hover(|s| s.bg(rgb(colors.selected)).text_color(rgb(colors.ink)))
                     .on_click(cx.listener(move |this, _ev, window, cx| {
                         cx.stop_propagation();
                         this.new_thread_in_project(&new_id, window, cx);
                     }))
                     .child("+ New");
                 folder.child(self.with_action_probe(new_button, "new", cx))
+            } else {
+                folder
             };
+            let folder = self.with_row_canvas(
+                folder,
+                &format!("__folder__{project_id}"),
+                &group.project.name,
+                None,
+            );
             list = list.child(folder);
             if !collapsed {
-                for thread in &group.threads {
-                    let is_selected = selected.as_deref() == Some(thread.id.as_str());
-                    list = list.child(self.thread_row(thread, is_selected, palette, cx));
+                for row in rows {
+                    let is_selected = selected.as_deref() == Some(row.thread.id.as_str());
+                    list = list.child(self.thread_row_at(row, is_selected, palette, cx));
                 }
             }
         }
-        if groups.is_empty() {
+        if entries.is_empty() {
             let text = if self.state.threads.is_empty() {
                 "No projects yet."
             } else {
@@ -2213,7 +2482,7 @@ impl PocRoot {
                     .px(px(8.))
                     .py(px(10.))
                     .text_sm()
-                    .text_color(rgb(palette.slate))
+                    .text_color(rgb(colors.muted))
                     .child(text),
             );
         }
@@ -2715,6 +2984,12 @@ impl PocRoot {
 
 impl Render for PocRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Fresh frame for the working-title shimmer: clear its
+        // painted flag. A visible working prepaint this frame sets
+        // it again; an outstanding timer that fires without it is
+        // stale (last working row clipped/collapsed/resolved, or
+        // the window hidden) and must not tick or notify.
+        self.shimmer.begin_frame();
         if self.pending_focus && self.state.screen == Screen::Chat {
             self.pending_focus = false;
             self.focus_composer(window, cx);
@@ -2789,12 +3064,21 @@ impl Render for PocRoot {
                     let interaction = cleaned(&t.meta.interaction_mode);
                     let branch = cleaned(&t.meta.branch);
                     let worktree = cleaned(&t.meta.worktree);
-                    let mut row = div().flex().flex_wrap().items_center().gap_2().min_w(px(0.));
+                    let mut row = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .min_w(px(0.));
                     let mut any = false;
                     if provider.is_some() || model.is_some() {
                         any = true;
-                        let mut segment =
-                            div().flex_none().flex().items_center().gap_1().min_w(px(0.));
+                        let mut segment = div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .min_w(px(0.));
                         let mut has_provider = false;
                         if let Some(provider) = provider {
                             has_provider = true;
@@ -2976,92 +3260,18 @@ impl Render for PocRoot {
                     header = header.child(meta_row);
                 }
 
-                let visible_count = self
-                    .state
-                    .threads
-                    .iter()
-                    .filter(|t| {
-                        self.thread_is_visible(t) && !self.state.excluded_from_projects(t)
-                    })
-                    .count();
+                let side = sidebar::SideColors::new(palette.dark);
                 let show_settled = self.show_settled;
                 let sidebar = div()
-                    .w(px(264.))
+                    .w(px(256.))
                     .flex_none()
                     .flex()
                     .flex_col()
                     .min_h(px(0.))
                     .overflow_hidden()
                     .border_r_1()
-                    .border_color(rgb(palette.border))
-                    .bg(rgb(palette.mist))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(14.))
-                            .pt(px(12.))
-                            .pb(px(6.))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(palette.slate))
-                                    .child("PROJECTS"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(palette.slate))
-                                    .child(visible_count.to_string()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .px(px(14.))
-                            .pb(px(6.))
-                            .child(self.with_row_canvas(
-                                button_base("poc-toggle-settled")
-                                    .relative()
-                                    .h(px(24.))
-                                    .text_xs()
-                                    .font_weight(if show_settled {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(rgb(palette.indigo))
-                                    .hover(|s| s.bg(rgb(palette.indigo_tint)))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _ev, _window, _cx| {
-                                            if this.record_rows {
-                                                clicks::record_mouse_down("__settled__");
-                                            }
-                                        }),
-                                    )
-                                    .on_click(cx.listener(|this, _ev, _window, cx| {
-                                        this.show_settled = !this.show_settled;
-                                        cx.notify();
-                                    }))
-                                    .child(if show_settled {
-                                        "Hide settled"
-                                    } else {
-                                        "Show settled"
-                                    }),
-                                "__settled__",
-                                if show_settled {
-                                    "Hide settled"
-                                } else {
-                                    "Show settled"
-                                },
-                                None,
-                            ),
-                        ),
-                    )
+                    .border_color(rgb(side.border))
+                    .bg(rgb(side.surface))
                     .child(
                         div()
                             .flex()
@@ -3074,15 +3284,61 @@ impl Render for PocRoot {
                     .child(
                         div()
                             .flex_none()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
                             .border_t_1()
-                            .border_color(rgb(palette.border))
+                            .border_color(rgb(side.border))
                             .px(px(14.))
                             .py(px(8.))
+                            .child(
+                                self.with_row_canvas(
+                                    button_base("poc-toggle-settled")
+                                        .relative()
+                                        .h(px(24.))
+                                        .text_xs()
+                                        .font_weight(if show_settled {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(if show_settled {
+                                            rgb(side.ink)
+                                        } else {
+                                            rgb(side.muted)
+                                        })
+                                        .hover(|s| s.bg(rgb(side.selected)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _ev, _window, _cx| {
+                                                if this.record_rows {
+                                                    clicks::record_mouse_down("__settled__");
+                                                }
+                                            }),
+                                        )
+                                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                                            this.show_settled = !this.show_settled;
+                                            cx.notify();
+                                        }))
+                                        .child(if show_settled {
+                                            "Hide settled"
+                                        } else {
+                                            "Show settled"
+                                        }),
+                                    "__settled__",
+                                    if show_settled {
+                                        "Hide settled"
+                                    } else {
+                                        "Show settled"
+                                    },
+                                    None,
+                                ),
+                            )
                             .child(
                                 div()
                                     .truncate()
                                     .text_xs()
-                                    .text_color(rgb(palette.slate))
+                                    .text_color(rgb(side.muted))
                                     .child(footer_text),
                             ),
                     );

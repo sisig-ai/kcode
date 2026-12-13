@@ -44,6 +44,15 @@ if [ "$ZIP_NAME" = "KCode-GPUI-POC-arm64.zip" ]; then
   exit 1
 fi
 
+# Fail closed before any build: never overwrite a stamped zip or
+# sidecar from an earlier run. -L catches dangling symlinks that
+# -e alone would miss. Promotion below is also no-replace, so an
+# archive created concurrently after this check is not clobbered.
+if [ -e "$ZIP" ] || [ -L "$ZIP" ] || [ -e "$DIST/$SHA_NAME" ] || [ -L "$DIST/$SHA_NAME" ]; then
+  echo "package-poc: refusing to overwrite existing stamped zip or sidecar: $ZIP_NAME / $SHA_NAME (in $DIST)" >&2
+  exit 1
+fi
+
 TMPDIR_NORM=${TMPDIR:-/tmp}
 case "$TMPDIR_NORM" in
   */) ;;
@@ -102,15 +111,22 @@ mkdir -p "$UNZIP_DIR"
 ditto -x -k "$TMPZIP" "$UNZIP_DIR"
 sh scripts/verify-app.sh "$UNZIP_DIR/KCode GPUI.app"
 
-mv "$TMPZIP" "$ZIP"
+# Promote by hard link, not rename: link(2) fails rather than
+# replacing a $ZIP created concurrently since the pre-build guard.
+# $TMPZIP and $ZIP are both in $DIST, so they share a filesystem.
+ln "$TMPZIP" "$ZIP"
+rm -f "$TMPZIP"
 TMPZIP=""
 
 # Sidecar in `shasum -c` format, relative to dist/, written via a
-# temp file + rename so a failure cannot leave a truncated sidecar
-# next to the promoted zip. Then verify the sidecar records the
+# temp file + no-replace link so a failure cannot leave a truncated
+# sidecar next to the promoted zip, and a concurrently created
+# sidecar is never replaced. Then verify the sidecar records the
 # exact stamped name and checksum before reporting success.
 (cd "$DIST" && shasum -a 256 "$ZIP_NAME" > "$TMPSHA")
-mv "$TMPSHA" "$DIST/$SHA_NAME"
+ln "$TMPSHA" "$DIST/$SHA_NAME"
+rm -f "$TMPSHA"
+TMPSHA=""
 (cd "$DIST" && shasum -a 256 -c "$SHA_NAME" >/dev/null)
 RECORDED_NAME=$(awk '{print $2}' "$DIST/$SHA_NAME")
 RECORDED_NAME=${RECORDED_NAME#\*}

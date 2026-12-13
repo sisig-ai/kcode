@@ -397,6 +397,9 @@ pub fn record_row(id: &str, title: &str, bounds: Bounds<Pixels>) {
     // Actions driver (`--poc-tree-smoke` + SPIKE_ACTIONS=1) reuses
     // these same row receipts; inert while its store is inactive.
     super::actions::record_row(id, title, bounds);
+    // Sidebar proof (`--poc-sidebar-smoke`) keeps its own paint
+    // receipts here; inert while its store is inactive.
+    super::sideproof::record_row(id, title, bounds);
 }
 
 /// Called by `poc.rs` on every chat header render. Stored only while

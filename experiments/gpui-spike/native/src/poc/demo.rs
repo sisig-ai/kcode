@@ -125,6 +125,7 @@ pub fn demo_data() -> DemoData {
                 worktree: Some("gpui-timeline-anchor".to_string()),
                 waiting: false,
                 settled: false,
+                ..ThreadMeta::default()
             },
         ),
         thread(
@@ -143,6 +144,7 @@ pub fn demo_data() -> DemoData {
                 worktree: None,
                 waiting: false,
                 settled: false,
+                ..ThreadMeta::default()
             },
         ),
         thread(
@@ -161,6 +163,7 @@ pub fn demo_data() -> DemoData {
                 worktree: None,
                 waiting: true,
                 settled: false,
+                ..ThreadMeta::default()
             },
         ),
         thread(
@@ -179,6 +182,7 @@ pub fn demo_data() -> DemoData {
                 worktree: None,
                 waiting: false,
                 settled: false,
+                ..ThreadMeta::default()
             },
         ),
         thread(
@@ -197,6 +201,7 @@ pub fn demo_data() -> DemoData {
                 worktree: None,
                 waiting: false,
                 settled: true,
+                ..ThreadMeta::default()
             },
         ),
         thread(

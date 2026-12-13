@@ -48,7 +48,9 @@
 //! The local shell refuses NUL-prefixed wire ids: they are spoofed
 //! linked keys, never local threads.
 
-use super::metadata::{patch_from_thread_object, waiting_kind, MetaPatch};
+use super::metadata::{
+    failed_patch_from_run, patch_from_thread_object, waiting_kind, MetaPatch, LIVE_THREAD_STATUSES,
+};
 use super::{Event, Thread, ThreadMeta};
 use crate::live::{merge_thread_messages, model_selection_in_value};
 use crate::model::{Message, Project, Role};
@@ -56,8 +58,6 @@ use crate::tree;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-/// Run statuses on a shell thread row that mean the thread is working.
-const LIVE_THREAD_STATUSES: [&str; 5] = ["queued", "preparing", "starting", "running", "waiting"];
 /// Run statuses that are not terminal (includes `queued`, which the
 /// cancel-target helper in `live` deliberately excludes).
 const NONTERMINAL_RUN_STATUSES: [&str; 5] =
@@ -90,6 +90,12 @@ pub(super) struct State {
     /// Thread id -> merged provider/session metadata (canonical copy;
     /// shell rows carry a synced snapshot of the same value).
     metas: HashMap<String, ThreadMeta>,
+    /// Provider instance id -> driver kind, verified evidence merged
+    /// from catalog outcomes (`session`) and projection provider
+    /// sessions. An instance maps to one driver per environment, so
+    /// entries only accumulate within an epoch; the whole state is
+    /// reset when the server switches.
+    drivers: HashMap<String, String>,
     /// Thread id -> pending runtime request id -> kind, from shell
     /// summaries, projection `runtimeRequests`, and
     /// `runtime-request.updated` events (pending status only).
@@ -213,11 +219,74 @@ impl State {
     /// return the merged value. Fields the patch does not name are
     /// preserved; the shell row is synced to the merged result.
     fn apply_meta_patch(&mut self, thread_id: &str, patch: &MetaPatch) -> ThreadMeta {
+        let drivers = &self.drivers;
         let entry = self.metas.entry(thread_id.to_string()).or_default();
-        patch.apply(entry);
+        patch.apply_with_driver_lookup(entry, &|instance| drivers.get(instance).cloned());
         let merged = entry.clone();
         self.sync_meta_row(thread_id);
         merged
+    }
+
+    /// Merge verified instance->driver evidence (from a catalog
+    /// outcome) into the retained map and refresh every shell row's
+    /// `driver` (plus the selected thread's canonical meta when it
+    /// has no row, as on the linked decoder). One pass over the
+    /// rows with hash lookups — never a per-row scan. Emits `Shell`
+    /// when a row's driver changed and `Metadata` when the selected
+    /// thread's meta changed; the caller drops/remaps these for a
+    /// linked selection (no synthetic `Shell` there, and the
+    /// `Metadata` key must be the exact scoped key).
+    pub(super) fn apply_drivers(&mut self, drivers: HashMap<String, String>) -> Vec<Event> {
+        let selected_before = self
+            .selected_id
+            .as_ref()
+            .map(|id| (id.clone(), self.meta_for(id)));
+        self.drivers.extend(drivers);
+        let mut changed: Vec<(String, Option<String>)> = Vec::new();
+        for slot in &mut self.threads {
+            let mapped = slot
+                .meta
+                .provider
+                .as_ref()
+                .and_then(|provider| self.drivers.get(provider))
+                .cloned();
+            if slot.meta.driver != mapped {
+                slot.meta.driver.clone_from(&mapped);
+                changed.push((slot.id.clone(), mapped));
+            }
+        }
+        let row_changed = !changed.is_empty();
+        for (id, mapped) in &changed {
+            if let Some(meta) = self.metas.get_mut(id) {
+                meta.driver.clone_from(mapped);
+            }
+        }
+        if let Some((selected_id, _)) = &selected_before {
+            if let Some(meta) = self.metas.get_mut(selected_id) {
+                let mapped = meta
+                    .provider
+                    .as_ref()
+                    .and_then(|provider| self.drivers.get(provider))
+                    .cloned();
+                meta.driver = mapped;
+            }
+        }
+        let mut events = Vec::new();
+        if row_changed {
+            events.push(self.shell_event());
+        }
+        if let Some((thread_id, before)) = &selected_before {
+            if self.selected_id.as_deref() == Some(thread_id.as_str()) {
+                let now = self.meta_for(thread_id);
+                if &now != before {
+                    events.push(Event::Metadata {
+                        thread_id: thread_id.clone(),
+                        meta: now,
+                    });
+                }
+            }
+        }
+        events
     }
 
     /// Recompute `waiting` from the pending-request sets and sync the
@@ -481,6 +550,23 @@ impl State {
     /// pending requests): those describe the previous
     /// environment and must never bleed into the new selection.
     pub(super) fn select(&mut self, thread_id: &str) {
+        // Linked selections share one decoder across environments:
+        // verified driver evidence for env-A must never seed a
+        // same-raw-id thread on env-B (raw-id caches clear below,
+        // but the instance->driver map is keyed by instance, not
+        // thread, so it needs its own reset on a linked key change).
+        let scoped_changed = self
+            .selected_key
+            .as_deref()
+            .is_some_and(|key| key != thread_id);
+        let linked_involved = tree::linked(thread_id).is_some()
+            || self
+                .selected_key
+                .as_deref()
+                .is_some_and(|key| tree::linked(key).is_some());
+        if scoped_changed && linked_involved {
+            self.drivers.clear();
+        }
         let raw = raw_thread_id(thread_id);
         if self.selected_id.as_deref() == Some(raw.as_str()) {
             let prior_key = self.selected_key.clone();
@@ -740,8 +826,34 @@ impl State {
             }
         }
         self.store_model_selection(thread_id, model_selection_in_value(value));
+        // Provider sessions name each instance's driver on the wire
+        // (`OrchestrationV2ProviderSession`); merge them as verified
+        // evidence before the thread patch resolves `driver`.
+        if let Some(sessions) = projection.get("providerSessions").and_then(Value::as_array) {
+            for session in sessions {
+                let instance = str_field(session, "providerInstanceId")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let driver = str_field(session, "driver")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                if let (Some(instance), Some(driver)) = (instance, driver) {
+                    self.drivers.entry(instance).or_insert(driver);
+                }
+            }
+        }
         if let Some(thread) = projection.get("thread").filter(|v| v.is_object()) {
             let patch = patch_from_thread_object(thread);
+            self.apply_meta_patch(thread_id, &patch);
+        }
+        // The newest run in the projection decides the failure
+        // state, as the shell's `status` does for unselected rows.
+        if let Some(last_run) = projection
+            .get("runs")
+            .and_then(Value::as_array)
+            .and_then(|runs| runs.last())
+        {
+            let patch = failed_patch_from_run(last_run);
             self.apply_meta_patch(thread_id, &patch);
         }
         self.apply_projection_pending(thread_id, projection);
@@ -853,8 +965,25 @@ impl State {
             Some("run.created") | Some("run.updated") => {
                 self.store_model_selection(thread_id, model_selection_in_value(value));
                 // Run payloads name provider + model selection; other
-                // merged fields survive untouched.
-                let patch = patch_from_thread_object(payload);
+                // merged fields survive untouched. A terminal payload
+                // for a superseded run must not mark the thread
+                // failed while another run is live — the same guard
+                // `run_payload_active` applies to the working flag.
+                let mut patch = patch_from_thread_object(payload);
+                let payload_run = str_field(payload, "id");
+                let terminal = payload
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|status| TERMINAL_RUN_STATUSES.contains(&status));
+                let superseded_terminal = terminal
+                    && payload_run.is_some()
+                    && self
+                        .active_runs
+                        .get(thread_id)
+                        .is_some_and(|current| payload_run.as_deref() != Some(current.as_str()));
+                if superseded_terminal {
+                    patch.suppress_failed();
+                }
                 self.apply_meta_patch(thread_id, &patch);
                 working_event_if_changed(
                     self,
@@ -963,7 +1092,12 @@ impl State {
                     }
                     let thread_id = parsed.thread.id.clone();
                     let mut meta = ThreadMeta::default();
-                    parsed.meta_patch.apply(&mut meta);
+                    let drivers = &self.drivers;
+                    parsed
+                        .meta_patch
+                        .apply_with_driver_lookup(&mut meta, &|instance| {
+                            drivers.get(instance).cloned()
+                        });
                     if let Some(Some((request_id, kind))) = &parsed.pending {
                         pending_runtime
                             .entry(thread_id.clone())
@@ -1070,7 +1204,10 @@ impl State {
         // row does not name survive; the shell pending summary (when
         // the key is present) then refreshes `waiting`.
         let mut merged = self.meta_for(&id);
-        parsed.meta_patch.apply(&mut merged);
+        let drivers = &self.drivers;
+        parsed
+            .meta_patch
+            .apply_with_driver_lookup(&mut merged, &|instance| drivers.get(instance).cloned());
         self.metas.insert(id.clone(), merged);
         self.apply_shell_pending(&id, &parsed.pending);
         parsed.thread.meta = self.meta_for(&id);
@@ -1317,6 +1454,15 @@ fn parse_project(raw: &Value) -> Option<ParsedProject> {
     })
 }
 
+/// Whether one shell row has an active run: a non-empty
+/// `activeRunId`, or a live `activityRunStatus` / shell `status`
+/// (preparing/queued/starting/running/waiting — `preparing`
+/// included). This is the flag the chat Interrupt controls read,
+/// so neither a pending user-facing request (`waiting`) nor a
+/// title regeneration in flight may move it: approval waiting on
+/// a live run keeps `working` set, and regenerating alone does not
+/// set it. The sidebar layers those two over this flag in
+/// [`Thread::sidebar_working`].
 fn thread_is_working(raw: &Value) -> bool {
     if let Some(run) = raw.get("activeRunId").and_then(Value::as_str) {
         if !run.is_empty() {
@@ -2359,6 +2505,10 @@ mod tests {
         });
         assert!(state.thread("t1", &other_done).is_empty());
         assert_eq!(state.active_run("t1").as_deref(), Some("r5"));
+        assert!(
+            !state.meta_for("t1").failed,
+            "superseded run's failure must not mark the live thread failed"
+        );
     }
 
     #[test]
@@ -2461,6 +2611,9 @@ mod tests {
                                        "options": [{"id": "reasoningEffort", "value": "high"}]},
                     "runtimeMode": "full-access", "interactionMode": "plan",
                     "branch": "feat/x", "worktreePath": "/repo/wt",
+                    "createdAt": "2026-12-01T09:00:00Z",
+                    "lineage": {"parentThreadId": "parent-1",
+                                "relationshipToParent": "subagent", "rootThreadId": "parent-1"},
                     "settledOverride": null, "settledAt": null,
                     "pendingRuntimeRequest": {"id": "req1", "kind": "command",
                                               "createdAt": "2026-12-12T10:00:00Z"}
@@ -2473,7 +2626,14 @@ mod tests {
             .iter()
             .find(|t| t.id == "thread:with:colons")
             .expect("row kept with colon id intact");
-        assert!(row.working);
+        // Approval waiting suppresses only the sidebar reading: the
+        // run is still active, so `working` (the chat Interrupt
+        // flag) stays set while `sidebar_working` reads false.
+        assert!(row.working, "live run stays working while approval waits");
+        assert!(!row.sidebar_working());
+        assert_eq!(row.meta.parent_id.as_deref(), Some("parent-1"));
+        assert_eq!(row.meta.created_at.as_deref(), Some("2026-12-01T09:00:00Z"));
+        assert!(!row.meta.failed);
         assert_eq!(row.meta.provider.as_deref(), Some("codex_personal"));
         assert_eq!(row.meta.model.as_deref(), Some("gpt-5-codex"));
         assert_eq!(row.meta.effort.as_deref(), Some("high"));
@@ -2520,6 +2680,166 @@ mod tests {
             Some("feat/x"),
             "unnamed fields preserved"
         );
+    }
+
+    #[test]
+    fn shell_working_is_active_run_only_sidebar_layers_the_rest() {
+        let mut state = State::default();
+        let row = |state: &State, id: &str| {
+            state
+                .threads
+                .iter()
+                .find(|t| t.id == id)
+                .unwrap_or_else(|| panic!("row {id}"))
+                .clone()
+        };
+        let snap = |threads: Value| {
+            json!({
+                "kind": "snapshot",
+                "snapshot": {
+                    "projects": [{"id": "p1", "title": "KCode", "defaultModelSelection": null}],
+                    "threads": threads
+                }
+            })
+        };
+        // `working` is the active-run flag only: preparing counts,
+        // approval waiting on a live run does not clear it, and a
+        // title regeneration alone does not set it. The sidebar
+        // reading layers regenerating and waiting over it, and an
+        // `auth_refresh` pending request (never `waiting`) blocks
+        // nothing at either layer.
+        let _ = state.shell(&snap(json!([
+            {"id": "prep", "projectId": "p1", "title": "Prep", "updatedAt": "2026-12-12T10:00:00Z",
+             "activeRunId": "r1", "activityRunStatus": "preparing", "status": "preparing"},
+            {"id": "regen", "projectId": "p1", "title": "Regen", "updatedAt": "2026-12-12T10:00:00Z",
+             "activeRunId": null, "status": "idle",
+             "titleRegeneration": {"requestId": "q1", "startedAt": "2026-12-12T10:00:00Z"}},
+            {"id": "wait", "projectId": "p1", "title": "Wait", "updatedAt": "2026-12-12T10:00:00Z",
+             "activeRunId": "r3", "activityRunStatus": "waiting", "status": "waiting",
+             "pendingRuntimeRequest": {"id": "req-wait", "kind": "command",
+                                       "createdAt": "2026-12-12T10:00:00Z"}},
+            {"id": "failed", "projectId": "p1", "title": "Failed", "updatedAt": "2026-12-12T10:00:00Z",
+             "activeRunId": null, "status": "failed", "lastError": "boom"},
+            {"id": "auth", "projectId": "p1", "title": "Auth", "updatedAt": "2026-12-12T10:00:00Z",
+             "activeRunId": "r4", "activityRunStatus": "running", "status": "running",
+             "pendingRuntimeRequest": {"id": "req-auth", "kind": "auth_refresh",
+                                       "createdAt": "2026-12-12T10:00:00Z"}}
+        ])));
+        let prep = row(&state, "prep");
+        assert!(prep.working && prep.sidebar_working(), "preparing is working");
+        let regen = row(&state, "regen");
+        assert!(!regen.working, "regenerating alone is not an active run");
+        assert!(regen.meta.regenerating && regen.sidebar_working());
+        let wait = row(&state, "wait");
+        assert!(wait.working, "approval waiting keeps the live run working");
+        assert!(wait.meta.waiting && !wait.sidebar_working());
+        let failed = row(&state, "failed");
+        assert!(
+            !failed.working && failed.meta.failed && !failed.sidebar_working(),
+            "failed run is failed, not working"
+        );
+        let auth = row(&state, "auth");
+        assert!(auth.working && auth.sidebar_working(), "auth_refresh blocks nothing");
+        assert!(!auth.meta.waiting);
+
+        // Regeneration completion arrives as an explicit null and
+        // clears the flag — no stale sidebar shimmer.
+        let regen_done = json!({
+            "kind": "thread.updated", "sequence": 5, "location": "active",
+            "thread": {"id": "regen", "projectId": "p1", "title": "Regen",
+                       "updatedAt": "2026-12-12T11:00:00Z", "activeRunId": null,
+                       "status": "idle", "titleRegeneration": null,
+                       "pendingRuntimeRequest": null}
+        });
+        let _ = state.shell(&regen_done);
+        let regen = row(&state, "regen");
+        assert!(!regen.meta.regenerating && !regen.sidebar_working());
+
+        // Settled semantics stay override-only alongside failure.
+        let settled_failed = json!({
+            "kind": "thread.updated", "sequence": 6, "location": "active",
+            "thread": {"id": "failed", "projectId": "p1", "title": "Failed",
+                       "updatedAt": "2026-12-12T11:00:00Z", "activeRunId": null,
+                       "status": "failed", "settledOverride": "settled",
+                       "settledAt": "2026-12-12T11:00:00Z"}
+        });
+        let _ = state.shell(&settled_failed);
+        let failed = row(&state, "failed");
+        assert!(failed.meta.failed && failed.meta.settled);
+    }
+
+    #[test]
+    fn catalog_drivers_refresh_shell_rows_and_future_patches() {
+        let mut state = State::default();
+        let _ = state.shell(&shell_snapshot());
+        let events = state.apply_drivers(HashMap::from([(
+            "devReplay".to_string(),
+            "acpRegistry".to_string(),
+        )]));
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Shell { .. })),
+            "driver landing on rows emits Shell: {events:?}"
+        );
+        let t1 = state.threads.iter().find(|t| t.id == "t1").expect("t1");
+        assert_eq!(t1.meta.provider.as_deref(), Some("devReplay"));
+        assert_eq!(t1.meta.driver.as_deref(), Some("acpRegistry"));
+        // A later patch naming the same instance keeps the driver;
+        // switching to an unmapped instance clears it.
+        let same = json!({
+            "kind": "thread.updated", "sequence": 4, "location": "active",
+            "thread": {"id": "t1", "projectId": "p1", "title": "Older",
+                       "updatedAt": "2026-12-12T10:00:00Z", "activeRunId": null,
+                       "status": "idle",
+                       "providerInstanceId": "devReplay",
+                       "modelSelection": {"instanceId": "devReplay", "model": "multi-turn"}}
+        });
+        let _ = state.shell(&same);
+        assert_eq!(
+            state.threads[0].meta.driver.as_deref(),
+            Some("acpRegistry"),
+            "known instance keeps its catalog driver"
+        );
+        let switched = json!({
+            "kind": "thread.updated", "sequence": 5, "location": "active",
+            "thread": {"id": "t1", "projectId": "p1", "title": "Older",
+                       "updatedAt": "2026-12-12T10:00:00Z", "activeRunId": null,
+                       "status": "idle",
+                       "providerInstanceId": "unmapped-instance",
+                       "modelSelection": {"instanceId": "unmapped-instance", "model": "m"}}
+        });
+        let _ = state.shell(&switched);
+        assert_eq!(
+            state.threads[0].meta.driver, None,
+            "unmapped instance clears driver"
+        );
+    }
+
+    #[test]
+    fn snapshot_sessions_and_latest_run_fill_driver_and_failed() {
+        let mut state = State::default();
+        state.select("t1");
+        let mut snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "hi"}]),
+            json!([]),
+            json!([
+                {"id": "r1", "threadId": "t1", "status": "completed"},
+                {"id": "r2", "threadId": "t1", "status": "failed"}
+            ]),
+        );
+        snap["projection"]["providerSessions"] = json!([
+            {"id": "s1", "driver": "codex", "providerInstanceId": "codex_personal",
+             "status": "error", "lastError": "boom"}
+        ]);
+        snap["projection"]["thread"] = json!({
+            "id": "t1", "title": "Older", "createdAt": "2026-12-01T09:00:00Z",
+            "providerInstanceId": "codex_personal",
+            "modelSelection": {"instanceId": "codex_personal", "model": "gpt-5-codex"}
+        });
+        let events = state.thread("t1", &snap);
+        let meta = meta_of(&events).expect("snapshot emits Metadata");
+        assert_eq!(meta.driver.as_deref(), Some("codex"));
+        assert!(meta.failed, "latest run failed");
+        assert_eq!(meta.created_at.as_deref(), Some("2026-12-01T09:00:00Z"));
     }
 
     #[test]

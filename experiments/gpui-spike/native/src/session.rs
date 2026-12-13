@@ -62,7 +62,7 @@ use std::time::Duration;
 
 use kcode_rpc::poc::{self, Endpoint, Saved};
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 
 use crate::live::{TAG_SUBSCRIBE_SHELL, TAG_SUBSCRIBE_THREAD};
 use crate::model::{Message, Project};
@@ -72,7 +72,19 @@ use crate::model::{Message, Project};
 /// `None` until a wire payload actually names it; patches preserve
 /// fields they do not name. `waiting` marks a pending user-facing
 /// runtime request (approval or user input); `settled` mirrors the
-/// server settlement state.
+/// server settlement state. `parent_id` is the sidebar nesting
+/// parent (see `metadata`): a subagent's parent thread — scoped to
+/// its environment for a delegated task — or `None` for top-level,
+/// fork, side-chat, and workflow-step threads. `driver` is the
+/// provider driver kind for `provider` (the instance id), learned
+/// from the verified provider catalog or a projection's provider
+/// sessions; `provider` itself stays the instance id. `created_at`
+/// is the wire `createdAt` stamp, used for oldest-first ordering of
+/// nested children. `failed` mirrors the shell/run failure state:
+/// the latest run status is `failed` (see `metadata`).
+/// `regenerating` mirrors a title regeneration in flight (the wire
+/// `titleRegeneration` object): it is sidebar-only state and never
+/// makes the thread itself working — see [`Thread::sidebar_working`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadMeta {
     pub provider: Option<String>,
@@ -82,8 +94,13 @@ pub struct ThreadMeta {
     pub interaction_mode: Option<String>,
     pub branch: Option<String>,
     pub worktree: Option<String>,
+    pub parent_id: Option<String>,
+    pub driver: Option<String>,
+    pub created_at: Option<String>,
     pub waiting: bool,
     pub settled: bool,
+    pub failed: bool,
+    pub regenerating: bool,
 }
 
 /// One thread row in the shell. `updated_at` is ISO UTC text.
@@ -95,6 +112,19 @@ pub struct Thread {
     pub updated_at: String,
     pub working: bool,
     pub meta: ThreadMeta,
+}
+
+impl Thread {
+    /// Whether the sidebar row reads as working: a title
+    /// regeneration in flight shimmers even while idle, and an
+    /// active run shimmers unless the thread is waiting on the user
+    /// (a pending approval or user input; `auth_refresh` never sets
+    /// `waiting`, so it never suppresses this). `working` itself
+    /// stays the active-run flag the chat Interrupt controls read,
+    /// untouched by waiting or regenerating.
+    pub fn sidebar_working(&self) -> bool {
+        self.meta.regenerating || (self.working && !self.meta.waiting)
+    }
 }
 
 #[derive(Clone)]
@@ -382,6 +412,11 @@ const RESUBSCRIBE_AFTER_EXCHANGE_REASON: &str = "connection could not be restore
 pub struct Session {
     tx: mpsc::UnboundedSender<Command>,
     events: Arc<Mutex<VecDeque<Event>>>,
+    /// Signalled (`notify_one`) after every queued event, so the
+    /// UI parks on `notified()` instead of polling `drain`. The
+    /// permit is stored when no waiter is registered, so an emit
+    /// landing between a drain and the next park is not lost.
+    changed: Arc<Notify>,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -396,12 +431,15 @@ impl Session {
         let (dispatch_tx, dispatch_rx) = mpsc::unbounded_channel::<DispatchOutcome>();
         let (peers_tx, peers_rx) = mpsc::unbounded_channel::<PeersOutcome>();
         let (catalog_tx, catalog_rx) = mpsc::unbounded_channel::<CatalogOutcome>();
+        let changed = Arc::new(Notify::new());
         let queue = events.clone();
+        let actor_changed = changed.clone();
         runtime.spawn(async move {
             let actor = Actor {
                 home,
                 cmd_rx,
                 events: queue,
+                changed: actor_changed,
                 dispatch_tx,
                 dispatch_rx,
                 peers_tx,
@@ -453,6 +491,7 @@ impl Session {
         Self {
             tx,
             events,
+            changed,
             _runtime: runtime,
         }
     }
@@ -467,6 +506,27 @@ impl Session {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         queue.drain(..).collect()
+    }
+
+    /// Signal that resolves as soon as at least one event is queued
+    /// (immediately, from the stored permit, when an emit landed
+    /// before the caller parked). Clone the `Arc` once and await
+    /// `notified()` in a loop between drains; idle parks forever,
+    /// so an idle UI costs no timer wakeups.
+    pub fn changed(&self) -> Arc<Notify> {
+        self.changed.clone()
+    }
+
+    /// Whether any event is currently queued. Lets a woken consumer
+    /// tell a stale stored permit (events already drained during
+    /// its coalesce window) from a fresh emission before spending
+    /// its coalesce wait.
+    pub fn has_pending_events(&self) -> bool {
+        !self
+            .events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
     }
 }
 
@@ -1115,6 +1175,7 @@ struct Actor {
     home: PathBuf,
     cmd_rx: mpsc::UnboundedReceiver<Command>,
     events: Arc<Mutex<VecDeque<Event>>>,
+    changed: Arc<Notify>,
     dispatch_tx: mpsc::UnboundedSender<DispatchOutcome>,
     dispatch_rx: mpsc::UnboundedReceiver<DispatchOutcome>,
     peers_tx: mpsc::UnboundedSender<PeersOutcome>,
@@ -1232,11 +1293,18 @@ struct Actor {
 
 impl Actor {
     fn emit(&self, event: Event) {
-        let mut queue = self
-            .events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        push_event(&mut queue, event);
+        {
+            let mut queue = self
+                .events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            push_event(&mut queue, event);
+        }
+        // Notify only after the push, so a woken consumer always
+        // finds the event queued. `notify_one` stores a permit
+        // when nobody is parked, so an emit racing a drain can
+        // never be missed by the next park.
+        self.changed.notify_one();
     }
 
     fn emit_many(&mut self, events: Vec<Event>) {
@@ -1653,6 +1721,45 @@ impl Actor {
                     self.catalog_drivers.clear();
                     self.catalog_drivers_current = None;
                 }
+            }
+        }
+        // Fold the same verified catalog into the decoders'
+        // instance->driver evidence so shell rows resolve `driver`
+        // (the fetch itself already verified the environment). A
+        // peer-scoped outcome lands only on the exact selection it
+        // was fetched for — never seeded into the shared linked
+        // decoder of another environment — and its events carry no
+        // synthetic `Shell`, with `Metadata` remapped to the exact
+        // scoped key. Local/empty-key outcomes are primary-catalog
+        // evidence and refresh the local rows.
+        if let Some(catalog) = &outcome.catalog {
+            let drivers: HashMap<String, String> = catalog
+                .providers
+                .iter()
+                .filter_map(|provider| {
+                    let driver = provider.driver.trim();
+                    let id = provider.id.trim();
+                    if id.is_empty() || driver.is_empty() {
+                        None
+                    } else {
+                        Some((id.to_string(), driver.to_string()))
+                    }
+                })
+                .collect();
+            if is_peer_scoped(&outcome.thread_id, self.primary_env()) {
+                if self.selected.as_deref() == Some(outcome.thread_id.as_str()) {
+                    let mut events = self.linked_state.apply_drivers(drivers);
+                    events.retain(|event| !matches!(event, Event::Shell { .. }));
+                    for event in &mut events {
+                        if let Event::Metadata { thread_id, .. } = event {
+                            *thread_id = outcome.thread_id.clone();
+                        }
+                    }
+                    self.emit_many(events);
+                }
+            } else {
+                let events = self.state.apply_drivers(drivers);
+                self.emit_many(events);
             }
         }
         self.emit(Event::Catalog {
@@ -4056,6 +4163,7 @@ mod tests {
             home: PathBuf::from("/test-home"),
             cmd_rx,
             events,
+            changed: Arc::new(Notify::new()),
             dispatch_tx,
             dispatch_rx,
             peers_tx,
@@ -4106,6 +4214,37 @@ mod tests {
 
     fn drain_events(events: &Arc<Mutex<VecDeque<Event>>>) -> Vec<Event> {
         events.lock().unwrap().drain(..).collect()
+    }
+
+    #[test]
+    fn emit_wakes_parked_consumer_and_stores_permit_without_missed_wakeup() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let actor = test_actor(events.clone());
+        let mut cx = Context::from_waker(Waker::noop());
+
+        // Parked consumer: pends while idle, wakes on emit, and the
+        // event is already queued when the wake is observed.
+        let mut waiter = Box::pin(actor.changed.notified());
+        assert!(matches!(waiter.as_mut().poll(&mut cx), Poll::Pending));
+        actor.emit(Event::Disconnected);
+        assert!(matches!(waiter.as_mut().poll(&mut cx), Poll::Ready(())));
+        assert_eq!(drain_events(&events).len(), 1);
+
+        // Emit with nobody parked (the drain-to-repark race): the
+        // permit is stored, so the next consumer wakes immediately
+        // instead of parking past a queued event.
+        actor.emit(Event::Error("boom".to_string()));
+        let mut next = Box::pin(actor.changed.notified());
+        assert!(matches!(next.as_mut().poll(&mut cx), Poll::Ready(())));
+        assert_eq!(drain_events(&events).len(), 1);
+
+        // The stored permit is consumed by that wake: a fresh
+        // waiter parks again until the next emit.
+        let mut parked = Box::pin(actor.changed.notified());
+        assert!(matches!(parked.as_mut().poll(&mut cx), Poll::Pending));
     }
 
     #[test]
@@ -4176,10 +4315,40 @@ mod tests {
         assert!(meta.worktree.is_none());
         assert!(!meta.waiting);
         assert!(!meta.settled);
+        assert!(!meta.regenerating);
         assert!(
             format!("{meta:?}").contains("ThreadMeta"),
             "derived Debug names the type"
         );
+    }
+
+    #[test]
+    fn sidebar_working_layers_regenerating_and_waiting_over_working() {
+        let row = |working: bool, waiting: bool, regenerating: bool| Thread {
+            id: "t".to_string(),
+            project_id: "p".to_string(),
+            title: "t".to_string(),
+            updated_at: String::new(),
+            working,
+            meta: ThreadMeta {
+                waiting,
+                regenerating,
+                ..ThreadMeta::default()
+            },
+        };
+        // Idle thread: only a title regeneration reads as working,
+        // and it does so without making the thread itself working
+        // (the chat Interrupt controls keep reading `working`).
+        assert!(!row(false, false, false).sidebar_working());
+        assert!(row(false, false, true).sidebar_working());
+        assert!(!row(false, false, true).working);
+        // Active run: working, unless waiting on the user.
+        assert!(row(true, false, false).sidebar_working());
+        assert!(!row(true, true, false).sidebar_working());
+        assert!(row(true, true, false).working, "approval keeps the run");
+        // Regenerating wins even while waiting.
+        assert!(row(true, true, true).sidebar_working());
+        assert!(row(false, true, true).sidebar_working());
     }
 
     #[test]

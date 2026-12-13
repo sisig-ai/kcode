@@ -29,8 +29,9 @@
 //!   message is applied, once, as a single attributed-range
 //!   replacement — never a full relayout per token.
 //! - [`Transcript::at_bottom`] reads the native scroll position
-//!   live (distance-to-bottom within [`STICK_EPSILON_PX`]); poll it
-//!   from the root to drive the Jump-to-latest button.
+//!   live (distance-to-bottom within [`STICK_EPSILON_PX`]); the
+//!   root observes this entity and re-checks it after bounds
+//!   changes to drive the Jump-to-latest button.
 //! - [`Transcript::bottom_metrics`] returns `(distance from
 //!   bottom, max scroll travel)` in points for real-window
 //!   tests; it never scrolls.
@@ -151,6 +152,23 @@ fn bounds_follow(
     } else {
         (should_stick(distance_from_bottom), false)
     }
+}
+
+/// Wait for the first queued message, then coalesce everything
+/// already queued behind it into the same batch. Parks with no
+/// timer while the channel is empty and open; returns `None`
+/// once every sender is gone and the queue is drained (the
+/// entity-drop path: the listener task is also cancelled when
+/// the owning entity drops, and later sends into the dropped
+/// receiver simply fail at the native layer).
+#[cfg(any(target_os = "macos", test))]
+async fn recv_batch<T>(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> Option<Vec<T>> {
+    let first = receiver.recv().await?;
+    let mut batch = vec![first];
+    while let Ok(msg) = receiver.try_recv() {
+        batch.push(msg);
+    }
+    Some(batch)
 }
 
 /// `(message_id, intra-message UTF-16 offset)` for the segment
@@ -774,7 +792,7 @@ impl Transcript {
         if cx.is_test() {
             return;
         }
-        let (sender, receiver) = std::sync::mpsc::channel::<native::NativeMsg>();
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<native::NativeMsg>();
         // SAFETY: GPUI renders on the main thread, where AppKit
         // objects may be created. GPUI retains the returned views.
         let palette = Palette::for_window(window);
@@ -809,23 +827,18 @@ impl Transcript {
                 }
             }
         }
-        self._listener = Some(cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(8))
-                .await;
-            let mut msgs = Vec::new();
-            let mut disconnected = false;
+        // Parks on the channel between native messages (no timer):
+        // each wake drains one coalesced batch into a single
+        // entity update. Dropping this entity drops the task and
+        // the receiver; native sends then fail silently into the
+        // closed channel. Conversely, dropping the native views
+        // frees both senders and the parked recv ends the loop.
+        self._listener = Some(cx.spawn(async move |this, cx| {
+            let mut receiver = receiver;
             loop {
-                match receiver.try_recv() {
-                    Ok(msg) => msgs.push(msg),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
-            }
-            if !msgs.is_empty() {
+                let Some(msgs) = recv_batch(&mut receiver).await else {
+                    break;
+                };
                 let updated = this.update(cx, |transcript, cx| {
                     for msg in msgs {
                         transcript.handle_native_msg(msg, cx);
@@ -834,9 +847,6 @@ impl Transcript {
                 if updated.is_err() {
                     break;
                 }
-            }
-            if disconnected {
-                break;
             }
         }));
         // Live appearance flips rebuild the native colors immediately,
@@ -1045,5 +1055,41 @@ mod tests {
         let segs = index_of(&["a"], &[3]);
         assert_eq!(anchor_for_utf16(&segs, 999), Some(("a".into(), 3)));
         assert_eq!(anchor_for_utf16(&[], 0), None);
+    }
+
+    #[test]
+    fn recv_batch_parks_when_idle_coalesces_and_ends_on_close() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u32>();
+        let mut cx = Context::from_waker(Waker::noop());
+
+        // Open and empty: parks (the idle listener waits, no timer).
+        let mut batch = Box::pin(recv_batch(&mut rx));
+        assert!(matches!(batch.as_mut().poll(&mut cx), Poll::Pending));
+
+        // Queued messages coalesce into one batch on the next poll.
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+        tx.send(3).unwrap();
+        match batch.as_mut().poll(&mut cx) {
+            Poll::Ready(Some(msgs)) => assert_eq!(msgs, vec![1, 2, 3]),
+            other => panic!("expected one coalesced batch, got {other:?}"),
+        }
+        drop(batch);
+
+        // A later message arrives as its own batch, then closing
+        // every sender ends the wait instead of parking forever.
+        tx.send(4).unwrap();
+        let mut batch = Box::pin(recv_batch(&mut rx));
+        match batch.as_mut().poll(&mut cx) {
+            Poll::Ready(Some(msgs)) => assert_eq!(msgs, vec![4]),
+            other => panic!("expected single-message batch, got {other:?}"),
+        }
+        drop(batch);
+        drop(tx);
+        let mut batch = Box::pin(recv_batch(&mut rx));
+        assert!(matches!(batch.as_mut().poll(&mut cx), Poll::Ready(None)));
     }
 }

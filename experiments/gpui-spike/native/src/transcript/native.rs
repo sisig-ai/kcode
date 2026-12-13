@@ -55,7 +55,7 @@ use std::{
     collections::HashMap,
     ffi::{c_char, c_void, CStr},
     ptr::NonNull,
-    sync::{mpsc, OnceLock},
+    sync::OnceLock,
 };
 
 /// Text-container insets (points). X keeps text off the scroll edge;
@@ -170,7 +170,10 @@ impl NativeTranscript {
     /// Must run on the main thread with AppKit available, which holds
     /// inside GPUI rendering on macOS. Callers gate this to real
     /// (non-test) apps.
-    pub(crate) unsafe fn new(sender: mpsc::Sender<NativeMsg>, palette: Palette) -> Self {
+    pub(crate) unsafe fn new(
+        sender: tokio::sync::mpsc::UnboundedSender<NativeMsg>,
+        palette: Palette,
+    ) -> Self {
         // SAFETY: AppKit classes are used as documented and every
         // pointer passed here is a live object owned by a `Retained`.
         unsafe {
@@ -1325,11 +1328,11 @@ unsafe fn background_for(run: &Run, palette: Palette) -> Option<Retained<AnyObje
 ///
 /// # Safety comments
 ///
-/// The ivar holds a leaked `Box<Sender<NativeMsg>>` installed by
+/// The ivar holds a leaked `Box<UnboundedSender<NativeMsg>>` installed by
 /// [`install_sender`] before the view can receive events, and freed
 /// in `dealloc`. Cloning the sender out is sound for the object's
 /// lifetime.
-fn sender_of(obj: &AnyObject) -> Option<mpsc::Sender<NativeMsg>> {
+fn sender_of(obj: &AnyObject) -> Option<tokio::sync::mpsc::UnboundedSender<NativeMsg>> {
     let ivar = obj.class().instance_variable(SENDER)?;
     // SAFETY: the ivar exists and holds a `*mut c_void` per the class layout.
     let raw = unsafe { *ivar.load::<*mut c_void>(obj) };
@@ -1337,16 +1340,18 @@ fn sender_of(obj: &AnyObject) -> Option<mpsc::Sender<NativeMsg>> {
         return None;
     }
     // SAFETY: see the note above.
-    Some(unsafe { &*raw.cast::<mpsc::Sender<NativeMsg>>() }.clone())
+    Some(unsafe { &*raw.cast::<tokio::sync::mpsc::UnboundedSender<NativeMsg>>() }.clone())
 }
 
 fn send(obj: &AnyObject, msg: NativeMsg) {
+    // A failed send means the listener receiver is gone (entity
+    // dropped): the message is dropped with it, never queued.
     if let Some(sender) = sender_of(obj) {
         sender.send(msg).ok();
     }
 }
 
-fn install_sender(obj: &AnyObject, sender: mpsc::Sender<NativeMsg>) {
+fn install_sender(obj: &AnyObject, sender: tokio::sync::mpsc::UnboundedSender<NativeMsg>) {
     if let Some(ivar) = obj.class().instance_variable(SENDER) {
         // SAFETY: the ivar type is `*mut c_void` and holds the boxed
         // sender until `dealloc` frees it.
@@ -1662,7 +1667,9 @@ fn free_sender(this: &AnyObject) {
             // SAFETY: the ivar holds the box from `install_sender`,
             // and this object is being deallocated exactly once.
             unsafe {
-                drop(Box::from_raw(raw.cast::<mpsc::Sender<NativeMsg>>()));
+                drop(Box::from_raw(
+                    raw.cast::<tokio::sync::mpsc::UnboundedSender<NativeMsg>>(),
+                ));
             }
         }
     }
@@ -1985,7 +1992,7 @@ pub fn layout_proof() -> Result<String, String> {
     let message = Message::new("proof-1", Role::Assistant, &text);
     let seg = render_message(&message, false);
 
-    let (sender, _receiver) = mpsc::channel::<NativeMsg>();
+    let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel::<NativeMsg>();
     // SAFETY: harnesses call this on the main thread with AppKit
     // present (see the doc comment); the proof never installs its
     // views into a window.
