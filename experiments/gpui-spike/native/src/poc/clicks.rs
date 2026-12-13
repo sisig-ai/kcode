@@ -16,10 +16,14 @@
 //! binary's driver loop calls [`deliver_pending_click`] after that
 //! update has returned, so no GPUI entity or `App` borrow is held when
 //! AppKit hit-tests the point and queues the event with
-//! `postEvent:atStart:`. AppKit then delivers it through the normal
+//! `postEvent:atStart:false` (FIFO: a delayed down can never be
+//! overtaken by its up). AppKit then delivers it through the normal
 //! platform event loop (GPUI window `sendEvent:` → view `mouseDown:` /
 //! `mouseUp:` → the row's real click listener). Down and up are posted
-//! in separate driver iterations with a real draw between them.
+//! in separate driver iterations with a real draw between them, and
+//! the up is held until the row's mouse-down listener has recorded
+//! this press (see [`record_mouse_down`]); the stage deadline fails
+//! the run if that receipt never arrives.
 //!
 //! Logs never contain thread ids, titles, message text, origins, or
 //! the grant: only stage names, role letters (`A`/`B` for the two
@@ -204,6 +208,10 @@ struct Driver {
     last_gpui_y: f32,
     last_window_number: i64,
     hold_scheduled: bool,
+    last_down_role: Option<ClickRole>,
+    down_receipt_seq: u64,
+    await_down_role: Option<ClickRole>,
+    await_down_seq: u64,
 }
 
 impl Driver {
@@ -234,6 +242,10 @@ impl Driver {
             last_gpui_y: 0.0,
             last_window_number: 0,
             hold_scheduled: false,
+            last_down_role: None,
+            down_receipt_seq: 0,
+            await_down_role: None,
+            await_down_seq: 0,
         }
     }
 
@@ -295,6 +307,10 @@ struct DriverView {
     last_gpui_y: f32,
     last_window_number: i64,
     hold_scheduled: bool,
+    last_down_role: Option<ClickRole>,
+    down_receipt_seq: u64,
+    await_down_role: Option<ClickRole>,
+    await_down_seq: u64,
 }
 
 impl DriverView {
@@ -340,6 +356,10 @@ fn driver_view() -> DriverView {
         last_gpui_y: d.last_gpui_y,
         last_window_number: d.last_window_number,
         hold_scheduled: d.hold_scheduled,
+        last_down_role: d.last_down_role,
+        down_receipt_seq: d.down_receipt_seq,
+        await_down_role: d.await_down_role,
+        await_down_seq: d.await_down_seq,
     })
 }
 
@@ -375,6 +395,28 @@ pub fn record_header(id: &str, title: &str) {
             title: title.to_string(),
             seq: d.seq,
         });
+    });
+}
+
+/// Called by `poc.rs` from the row's real left mouse-down listener
+/// (click-smoke only) with that row's stable id. Records actual
+/// receipt of a press so the driver holds the matching mouse-up
+/// until GPUI has delivered this down. The id is mapped to a role
+/// here; neither the id nor any other row data is stored or printed.
+pub fn record_mouse_down(id: &str) {
+    with_driver(|d| {
+        if !d.active {
+            return;
+        }
+        let role = if id == d.id_a {
+            ClickRole::A
+        } else if id == d.id_b {
+            ClickRole::B
+        } else {
+            return;
+        };
+        d.down_receipt_seq += 1;
+        d.last_down_role = Some(role);
     });
 }
 
@@ -743,6 +785,16 @@ impl PocRoot {
         dv: &DriverView,
         kind: ClickKind,
     ) -> Option<PendingClick> {
+        if kind == ClickKind::Up
+            && !(dv.last_down_role == dv.await_down_role
+                && dv.down_receipt_seq >= dv.await_down_seq)
+        {
+            // Hold the release until the row listener has recorded
+            // this press. FIFO queueing orders the pair, but posting
+            // up before the press lands can still lose it; the stage
+            // deadline fails the run if the receipt never arrives.
+            return None;
+        }
         if kind == ClickKind::Down && !self.click_composer_focused(window, cx) {
             // Composer must own focus before every press. Refocusing
             // is not selection; the next drawn frame re-proves it.
@@ -754,7 +806,11 @@ impl PocRoot {
         let pending = self.click_build_pending(window, dv, kind)?;
         match kind {
             ClickKind::Down => {
-                with_driver(|d| d.enter(Stage::ArmedUp, ARM_SECS));
+                with_driver(|d| {
+                    d.await_down_role = Some(d.target_role);
+                    d.await_down_seq = d.down_receipt_seq + 1;
+                    d.enter(Stage::ArmedUp, ARM_SECS);
+                });
             }
             ClickKind::Up => {
                 with_driver(|d| {
@@ -900,6 +956,10 @@ impl PocRoot {
         );
         println!("poc-click-smoke: arms=start-other-start+fast");
         println!("poc-click-smoke: mouse_pairs_posted={}", dv.ups_posted);
+        println!(
+            "poc-click-smoke: mouse_downs_received={}",
+            dv.down_receipt_seq
+        );
         println!("poc-click-smoke: core_passed={}", dv.core_passed);
         println!(
             "poc-click-smoke: appearance_requested={}",
@@ -933,7 +993,7 @@ impl PocRoot {
             dv.target_role.label()
         );
         println!(
-            "poc-click-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={} draws={} mouse_pairs_posted={}",
+            "poc-click-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={} draws={} mouse_pairs_posted={} mouse_downs_received={}",
             dv.last_hit_class,
             dv.last_ns_x,
             dv.last_ns_y,
@@ -941,7 +1001,8 @@ impl PocRoot {
             dv.last_gpui_y,
             dv.last_window_number,
             dv.draws,
-            dv.ups_posted
+            dv.ups_posted,
+            dv.down_receipt_seq
         );
         flush_stdout();
         std::process::exit(2);
@@ -983,7 +1044,7 @@ impl PocRoot {
             snap.meta_interaction_mode_present
         );
         println!(
-            "poc-click-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={} draws={} mouse_pairs_posted={}",
+            "poc-click-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={} draws={} mouse_pairs_posted={} mouse_downs_received={}",
             dv.last_hit_class,
             dv.last_ns_x,
             dv.last_ns_y,
@@ -991,7 +1052,8 @@ impl PocRoot {
             dv.last_gpui_y,
             dv.last_window_number,
             dv.draws,
-            dv.ups_posted
+            dv.ups_posted,
+            dv.down_receipt_seq
         );
         flush_stdout();
         std::process::exit(2);
@@ -1005,9 +1067,10 @@ static EVENT_NUMBER: AtomicUsize = AtomicUsize::new(1);
 /// GPUI's foreground/main executor). Hit-tests the content view first
 /// and refuses to post unless the hit view is GPUI's own host view —
 /// never a native text/scroll/composer view covering the row. The
-/// event itself is queued with `postEvent:atStart:` so AppKit
-/// delivers it for real on the next platform-loop turn, outside any
-/// borrow of ours. Exits nonzero with stage details on any failure.
+/// event itself is queued FIFO with `postEvent:atStart:false` so a
+/// delayed down is never overtaken by its up; AppKit delivers it for
+/// real on a later platform-loop turn, outside any borrow of ours.
+/// Exits nonzero with stage details on any failure.
 pub fn deliver_pending_click(pending: &PendingClick) {
     #[cfg(target_os = "macos")]
     {
@@ -1148,10 +1211,10 @@ mod mac {
                 pressure: pressure
             ];
             let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
-            // Queue only: AppKit delivers this event for real through
-            // the window's sendEvent: on the next run-loop turn, with
+            // Queue FIFO only: AppKit delivers this event for real
+            // through the window's sendEvent: in posted order, with
             // no GPUI borrow of ours held.
-            let _: () = msg_send![&*app, postEvent: &*event, atStart: true];
+            let _: () = msg_send![&*app, postEvent: &*event, atStart: false];
         }
     }
 }

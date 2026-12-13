@@ -1637,8 +1637,11 @@ impl PocRoot {
             .text_color(rgb(palette.navy))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |_this, _ev, _window, _cx| {
+                cx.listener(move |this, _ev, _window, _cx| {
                     crate::diagnostics::record("mouse-down", Some(&mouse_id));
+                    if this.click_smoke {
+                        clicks::record_mouse_down(&mouse_id);
+                    }
                 }),
             )
             .on_click(cx.listener(move |this, _ev, window, cx| {
