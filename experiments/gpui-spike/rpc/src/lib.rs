@@ -40,6 +40,11 @@
 //! exchange, descriptor fetch, WebSocket upgrade). A server `Exit` failure
 //! maps to [`Error::Rpc`] carrying the raw `cause` array (`Fail`/`Die`/
 //! `Interrupt` entries).
+//!
+//! The PK-009 POC transport (explicit local discovery, explicit remote
+//! entry, HTTPS/WSS via native TLS, isolated session storage) lives in the
+//! [`poc`] module. [`Client::pair`] and [`Client::resume`] above keep their
+//! strict loopback-only behaviour for the Phase 0 harness.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -71,6 +76,10 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const PART_PREFIX: char = '\u{1e}';
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// PK-009 POC transport and storage: discovery, explicit remote entry,
+/// identity-validated pairing/resume, and private session persistence.
+pub mod poc;
 
 /// The server environment descriptor served at `/.well-known/kcode/environment`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,11 +273,13 @@ struct RawDescriptor {
 
 fn validate_descriptor(
     raw: RawDescriptor,
-    expected_environment_id: &str,
+    expected_environment_id: Option<&str>,
 ) -> Result<Descriptor> {
-    if raw.environment_id != expected_environment_id {
+    if let Some(expected) = expected_environment_id
+        && raw.environment_id != expected
+    {
         return Err(Error::EnvironmentMismatch {
-            expected: expected_environment_id.to_string(),
+            expected: expected.to_string(),
             found: raw.environment_id,
         });
     }
@@ -287,7 +298,7 @@ fn validate_descriptor(
 async fn fetch_descriptor(
     http: &reqwest::Client,
     origin: &str,
-    expected_environment_id: &str,
+    expected_environment_id: Option<&str>,
 ) -> Result<Descriptor> {
     let response = http
         .get(format!("{origin}/.well-known/kcode/environment"))
@@ -304,6 +315,13 @@ async fn fetch_descriptor(
         .await
         .map_err(|e| Error::Protocol(format!("descriptor decode: {e}")))?;
     validate_descriptor(raw, expected_environment_id)
+}
+
+/// Fetch and protocol-validate the descriptor without an expected
+/// environment id (identity is adopted from the response). Used by the
+/// POC discovery/remote entry points.
+async fn fetch_descriptor_any(http: &reqwest::Client, origin: &str) -> Result<Descriptor> {
+    fetch_descriptor(http, origin, None).await
 }
 
 #[derive(Deserialize)]
@@ -325,7 +343,12 @@ fn form_encode(value: &str) -> String {
     out
 }
 
-async fn exchange_grant(http: &reqwest::Client, origin: &str, grant: &str) -> Result<String> {
+async fn exchange_grant(
+    http: &reqwest::Client,
+    origin: &str,
+    grant: &str,
+    client_label: &str,
+) -> Result<String> {
     let body = [
         ("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"),
         ("subject_token", grant),
@@ -337,7 +360,7 @@ async fn exchange_grant(http: &reqwest::Client, origin: &str, grant: &str) -> Re
             "requested_token_type",
             "urn:ietf:params:oauth:token-type:access_token",
         ),
-        ("client_label", "gpui-spike"),
+        ("client_label", client_label),
         ("client_device_type", "desktop"),
         ("client_os", "macOS"),
     ]
@@ -495,6 +518,9 @@ struct ClientInner {
     ws_url: String,
     token: String,
     descriptor: Descriptor,
+    /// POC clients re-validate the environment descriptor on every
+    /// reconnect; Phase 0 loopback clients keep the historical behaviour.
+    identity_check: bool,
     http: reqwest::Client,
     state: Mutex<ConnState>,
     // Pending entries carry their connection generation. A stale connection
@@ -571,6 +597,22 @@ impl ClientInner {
     }
 }
 
+/// Map a normalized `http(s)` origin to the orchestration WebSocket URL
+/// (`ws` for http, `wss` for https; TLS is terminated by native-tls with
+/// full certificate and hostname validation, never downgraded).
+fn ws_url_for_origin(origin: &str) -> String {
+    let (scheme, rest) = if let Some(rest) = origin.strip_prefix("https://") {
+        ("wss", rest)
+    } else if let Some(rest) = origin.strip_prefix("http://") {
+        ("ws", rest)
+    } else {
+        ("ws", origin)
+    };
+    format!(
+        "{scheme}://{rest}/ws?orchestrationProtocol={ORCHESTRATION_PROTOCOL_VERSION}&frameParts=1"
+    )
+}
+
 /// A paired session: descriptor-validated, token-exchanged, socket-connected.
 #[derive(Clone)]
 pub struct Client {
@@ -583,9 +625,9 @@ impl Client {
     pub async fn pair(origin: &str, environment_id: &str, grant: &str) -> Result<Client> {
         let origin = validate_origin(origin)?;
         let http = http_client()?;
-        let descriptor = fetch_descriptor(&http, &origin, environment_id).await?;
-        let token = exchange_grant(&http, &origin, grant).await?;
-        let client = Client::from_parts(origin, descriptor, token, http);
+        let descriptor = fetch_descriptor(&http, &origin, Some(environment_id)).await?;
+        let token = exchange_grant(&http, &origin, grant, "gpui-spike").await?;
+        let client = Client::from_parts(origin, descriptor, token, http, false);
         client.connect_ws().await?;
         Ok(client)
     }
@@ -597,8 +639,8 @@ impl Client {
             return Err(Error::Protocol("empty access token".into()));
         }
         let http = http_client()?;
-        let descriptor = fetch_descriptor(&http, &origin, environment_id).await?;
-        let client = Client::from_parts(origin, descriptor, access_token.to_string(), http);
+        let descriptor = fetch_descriptor(&http, &origin, Some(environment_id)).await?;
+        let client = Client::from_parts(origin, descriptor, access_token.to_string(), http, false);
         client.connect_ws().await?;
         Ok(client)
     }
@@ -608,17 +650,16 @@ impl Client {
         descriptor: Descriptor,
         token: String,
         http: reqwest::Client,
+        identity_check: bool,
     ) -> Client {
-        let port = origin.rsplit(':').next().unwrap_or_default();
-        let ws_url = format!(
-            "ws://127.0.0.1:{port}/ws?orchestrationProtocol={ORCHESTRATION_PROTOCOL_VERSION}&frameParts=1"
-        );
+        let ws_url = ws_url_for_origin(&origin);
         Client {
             inner: Arc::new(ClientInner {
                 origin,
                 ws_url,
                 token,
                 descriptor,
+                identity_check,
                 http,
                 state: Mutex::new(ConnState::Disconnected),
                 calls: Mutex::new(HashMap::new()),
@@ -628,6 +669,21 @@ impl Client {
                 stats: StatsInner::default(),
             }),
         }
+    }
+
+    /// Connect a client whose descriptor the caller has just validated
+    /// against the expected environment identity (POC transport). The
+    /// resulting client re-validates the descriptor on every
+    /// [`Client::reconnect`].
+    pub(crate) async fn connect_validated(
+        origin: String,
+        descriptor: Descriptor,
+        token: String,
+        http: reqwest::Client,
+    ) -> Result<Client> {
+        let client = Client::from_parts(origin, descriptor, token, http, true);
+        client.connect_ws().await?;
+        Ok(client)
     }
 
     /// The bearer access token for same-origin HTTP media requests.
@@ -665,8 +721,18 @@ impl Client {
                 .parse()
                 .map_err(|e| Error::Protocol(format!("authorization header: {e}")))?;
         request.headers_mut().insert("authorization", header);
-        let (socket, _response) = tokio_tungstenite::connect_async(request)
-            .await
+        let connected = tokio::time::timeout(
+            HTTP_TIMEOUT,
+            tokio_tungstenite::connect_async(request),
+        )
+        .await
+        .map_err(|_| {
+            Error::Transport(format!(
+                "ws connect timed out after {}s",
+                HTTP_TIMEOUT.as_secs()
+            ))
+        })?;
+        let (socket, _response) = connected
             .map_err(|e| match e {
                 tokio_tungstenite::tungstenite::Error::Http(resp) => {
                     http_error(resp.status().as_u16(), String::new())
@@ -692,6 +758,21 @@ impl Client {
     /// Drop the current socket without a close frame and open a fresh one on
     /// the same session. In-flight calls and subscriptions fail.
     pub async fn reconnect(&self) -> Result<()> {
+        if self.inner.identity_check {
+            // POC clients prove identity on every connection: a server
+            // swapped in on the same address (restart, different home)
+            // must not inherit this session.
+            let check = fetch_descriptor(
+                &self.inner.http,
+                &self.inner.origin,
+                Some(&self.inner.descriptor.environment_id),
+            )
+            .await;
+            if let Err(error) = check {
+                self.drop_socket().await;
+                return Err(error);
+            }
+        }
         self.drop_socket().await;
         self.connect_ws().await
     }
@@ -1131,18 +1212,19 @@ mod tests {
             label: None,
             server_version: None,
         };
-        assert!(validate_descriptor(raw("env-a", Some(2)), "env-a").is_ok());
+        assert!(validate_descriptor(raw("env-a", Some(2)), Some("env-a")).is_ok());
+        assert!(validate_descriptor(raw("env-a", Some(2)), None).is_ok());
         assert!(matches!(
-            validate_descriptor(raw("env-b", Some(2)), "env-a"),
+            validate_descriptor(raw("env-b", Some(2)), Some("env-a")),
             Err(Error::EnvironmentMismatch { .. })
         ));
         // Absent protocol reads as version 1, which this client refuses.
         assert!(matches!(
-            validate_descriptor(raw("env-a", None), "env-a"),
+            validate_descriptor(raw("env-a", None), Some("env-a")),
             Err(Error::IncompatibleProtocol { found: 1 })
         ));
         assert!(matches!(
-            validate_descriptor(raw("env-a", Some(3)), "env-a"),
+            validate_descriptor(raw("env-a", Some(3)), Some("env-a")),
             Err(Error::IncompatibleProtocol { found: 3 })
         ));
     }
