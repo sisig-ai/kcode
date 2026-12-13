@@ -1,0 +1,5 @@
+# gpui spike build artifacts
+target/
+**/target/
+.DS_Store
+**/*.app/

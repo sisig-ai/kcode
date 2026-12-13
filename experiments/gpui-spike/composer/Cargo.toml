@@ -1,0 +1,19 @@
+[package]
+name = "kcode-composer"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Multiline macOS chat composer as a GPUI view, backed by a native NSTextView"
+
+# The consuming app (the gpui-mac-spike host) depends on this crate by path.
+# gpui is pinned exactly and built without its default features: on macOS the
+# platform layer is selected by target, and the default features only add
+# Linux/Windows pieces this crate does not use.
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+futures = { version = "0.3", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
