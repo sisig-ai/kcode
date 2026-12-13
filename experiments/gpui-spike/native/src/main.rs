@@ -36,6 +36,13 @@
 //!   decode vs painted rows, title truncation bounds, nesting
 //!   depth, real-click fold persistence across runs, and the
 //!   shimmer CPU phases, then exits PASS/FAIL with timings.
+//! - `--poc-worklog-smoke` with exactly one of `--dark`/`--light`:
+//!   offline synthetic work-log proof (PK-013) in a real window.
+//!   Same temp-HOME guard as the sidebar smoke; no server. Enters
+//!   Demo so the live transcript is up, loads a long fixture
+//!   thread, and proves real header clicks (group, nested,
+//!   reasoning, edit, MCP, delegate, error, cancelled), pinned
+//!   and detached streaming, and offscreen toggle anchoring.
 //! - Phase 0 diagnostics (original workload, old `view::KCodeView`,
 //!   not the POC UI): `--benchmark`, `--benchmark-offscreen`,
 //!   `--live-smoke`, and `--synthetic`/`--phase0` keep their original
@@ -105,6 +112,11 @@ fn print_help() {
          \x20                        beyond harmless Discover. Proves\n\
          \x20                        marks, truncation, depth, fold\n\
          \x20                        persistence and shimmer CPU phases.\n\
+         \x20 --poc-worklog-smoke   offline synthetic work-log proof\n\
+         \x20                        (PK-013) in a real window. Same\n\
+         \x20                        temp-HOME guard as the sidebar\n\
+         \x20                        smoke, plus exactly one of\n\
+         \x20                        --dark/--light. No server.\n\
          \x20 --poc-resume-smoke <workspace|error|connect>\n\
          \x20                        startup auto-resume proof on the normal\n\
          \x20                        root path. Requires a kcode-gpui-spike-\n\
@@ -321,6 +333,36 @@ fn require_sidebar_smoke_guard() -> PathBuf {
     home
 }
 
+/// Guard for `--poc-worklog-smoke`: the same temp-home rule as
+/// the sidebar smoke. `HOME` must be a `kcode-gpui-spike-` temp
+/// home and `KCODE_HOME` must be set strictly under it, so the
+/// synthetic proof can only ever read/write its own disposable
+/// home. No server is contacted.
+fn require_worklog_smoke_guard() -> PathBuf {
+    let fail = |reason: &str| -> ! {
+        println!("poc-worklog-smoke: FAIL guard: {reason}");
+        flush();
+        std::process::exit(2);
+    };
+    let home_raw = match std::env::var("HOME") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => fail("HOME is unset"),
+    };
+    let home = PathBuf::from(&home_raw);
+    if !is_temp_spike_home(&home) {
+        fail("HOME is not a kcode-gpui-spike- temp home; refusing to use the real home");
+    }
+    let kcode_home_raw = match std::env::var("KCODE_HOME") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => fail("KCODE_HOME is unset"),
+    };
+    let kcode_home = PathBuf::from(&kcode_home_raw);
+    if kcode_home == home || !kcode_home.starts_with(&home) {
+        fail("KCODE_HOME is not under the temp HOME");
+    }
+    home
+}
+
 fn poc_smoke_home() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -351,6 +393,7 @@ enum PocMode {
     Tree,
     Resume,
     Sidebar,
+    Worklog,
 }
 
 /// Guarded `--poc-click-smoke` parameters (grant is never printed).
@@ -405,6 +448,7 @@ fn run_poc(
             // Setup checks plus three settle+measure CPU phases
             // (3 x ~14 s) with generous margin.
             PocMode::Sidebar => ("poc-sidebar-smoke", 180u64),
+            PocMode::Worklog => ("poc-worklog-smoke", 120u64),
             PocMode::Normal => unreachable!("normal mode has no watchdog"),
         };
         std::thread::spawn(move || {
@@ -426,8 +470,15 @@ fn run_poc(
         kcode_gpui_spike::chrome::install(cx);
         // Last window close quits the app; dropping the root drops the
         // Session, which stops work and closes its socket.
-        std::mem::forget(cx.on_window_closed(|cx, _window_id| {
+        std::mem::forget(cx.on_window_closed(move |cx, _window_id| {
             if cx.windows().is_empty() {
+                if tree_actions {
+                    // Actions-only: record where the driver stood
+                    // before this quit, flushed, so a run that ends
+                    // at a ready marker without ACTION_PASS names
+                    // its stage instead of exiting 0 silently.
+                    kcode_gpui_spike::poc::actions::diag("window_closed");
+                }
                 cx.quit();
             }
         }));
@@ -520,6 +571,7 @@ fn run_poc(
                         view.enable_poc_resume_smoke(expect, cx);
                     }
                     PocMode::Sidebar => view.enable_poc_sidebar_smoke(cx),
+                    PocMode::Worklog => view.enable_poc_worklog_smoke(cx),
                     PocMode::Normal => view.on_activate(window, cx),
                 })
             })
@@ -578,9 +630,16 @@ fn run_poc(
                             .update(cx, |view, window, cx| view.poc_actions_pre(window, cx))
                     }) {
                         Ok(pending) => pending,
-                        Err(_) => break,
+                        Err(_) => {
+                            kcode_gpui_spike::poc::actions::diag("driver_break_pre");
+                            break;
+                        }
                     };
                     if let Some(pending) = &pending {
+                        // Record exactly what is about to be posted
+                        // (stage, window-relative point, window
+                        // number) before delivery; no retry follows.
+                        kcode_gpui_spike::poc::actions::diag_before_deliver(pending);
                         kcode_gpui_spike::poc::clicks::deliver_action_pending_click(pending);
                     }
                     let any_handle: gpui::AnyWindowHandle = driver_window.into();
@@ -590,6 +649,7 @@ fn run_poc(
                         })
                     });
                     if draw_ok.is_err() {
+                        kcode_gpui_spike::poc::actions::diag("driver_break_draw");
                         break;
                     }
                     executor.timer(Duration::from_millis(2)).await;
@@ -600,6 +660,7 @@ fn run_poc(
                         .ok()
                         .unwrap_or(true);
                     if done {
+                        kcode_gpui_spike::poc::actions::diag("driver_break_done");
                         break;
                     }
                 })
@@ -729,6 +790,45 @@ fn run_poc(
                     }
                 })
                 .detach();
+            } else if mode == PocMode::Worklog {
+                // Work-log driver: same shape as the click driver —
+                // prepare inside a view update, deliver any real
+                // mouse event with no borrow held, draw one real
+                // frame, then verify.
+                let executor = cx.background_executor().clone();
+                let driver_window = window;
+                cx.spawn(async move |cx| loop {
+                    executor.timer(Duration::from_millis(2)).await;
+                    let step = match cx.update(|cx| {
+                        driver_window.update(cx, |view, window, cx| view.poc_worklog_pre(window, cx))
+                    }) {
+                        Ok(step) => step,
+                        Err(_) => break,
+                    };
+                    if let Some(pending) = &step.click {
+                        kcode_gpui_spike::poc::clicks::deliver_pending_click(pending);
+                    }
+                    let any_handle: gpui::AnyWindowHandle = driver_window.into();
+                    let draw_ok = cx.update(|cx| {
+                        any_handle.update(cx, |_view, window, cx| {
+                            PocRoot::draw_window(window, cx);
+                        })
+                    });
+                    if draw_ok.is_err() {
+                        break;
+                    }
+                    executor.timer(Duration::from_millis(2)).await;
+                    let done = cx
+                        .update(|cx| {
+                            driver_window.update(cx, |view, _window, cx| view.poc_worklog_post(cx))
+                        })
+                        .ok()
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                })
+                .detach();
             } else if mode != PocMode::Normal {
                 // Drawn-window driver: step the root, draw one real
                 // frame via the erased handle (no root borrow held),
@@ -771,6 +871,17 @@ fn run_poc(
         })
         .detach();
     });
+    // Actions smoke only: GPUI 0.3 exposes no public app-quit hook
+    // (`platform.on_quit` is internal), and the PASS path exits the
+    // process directly, so reaching here without PASS means the run
+    // ended through window-close/app-quit. Name that stage and fail
+    // nonzero instead of returning exit 0. The quit itself is not
+    // intercepted; only the exit code changes.
+    if tree_actions && !kcode_gpui_spike::poc::actions::smoke_passed() {
+        kcode_gpui_spike::poc::actions::diag("run_return_no_pass");
+        flush();
+        std::process::exit(2);
+    }
 }
 
 /// Original Phase 0 window and drivers, unchanged.
@@ -929,6 +1040,7 @@ fn main() {
     let poc_click_smoke = has("--poc-click-smoke");
     let poc_tree_smoke = has("--poc-tree-smoke");
     let poc_sidebar_smoke = has("--poc-sidebar-smoke");
+    let poc_worklog_smoke = has("--poc-worklog-smoke");
     let resume_expect_arg = parse_resume_expect(&args);
     let poc_resume_smoke = resume_expect_arg.is_some();
     let poc_smoke = has("--poc-smoke");
@@ -942,13 +1054,23 @@ fn main() {
     // Appearance forcing exists only inside the guarded click/tree/
     // sidebar runs: never a global/normal-app setting, never both
     // at once. The sidebar proof requires exactly one of them.
-    if (click_dark || click_light) && !poc_click_smoke && !poc_tree_smoke && !poc_sidebar_smoke {
-        println!("poc-click-smoke: FAIL guard: --dark/--light require --poc-click-smoke, --poc-tree-smoke or --poc-sidebar-smoke");
+    if (click_dark || click_light)
+        && !poc_click_smoke
+        && !poc_tree_smoke
+        && !poc_sidebar_smoke
+        && !poc_worklog_smoke
+    {
+        println!("poc-click-smoke: FAIL guard: --dark/--light require --poc-click-smoke, --poc-tree-smoke, --poc-sidebar-smoke or --poc-worklog-smoke");
         flush();
         std::process::exit(2);
     }
-    if (poc_click_smoke || poc_tree_smoke || poc_sidebar_smoke) && click_dark && click_light {
-        if poc_sidebar_smoke {
+    if (poc_click_smoke || poc_tree_smoke || poc_sidebar_smoke || poc_worklog_smoke)
+        && click_dark
+        && click_light
+    {
+        if poc_worklog_smoke {
+            println!("poc-worklog-smoke: FAIL guard: pass only one of --dark/--light");
+        } else if poc_sidebar_smoke {
             println!("poc-sidebar-smoke: FAIL guard: pass only one of --dark/--light");
         } else if poc_tree_smoke {
             println!("poc-tree-smoke: FAIL guard: pass only one of --dark/--light");
@@ -960,6 +1082,11 @@ fn main() {
     }
     if poc_sidebar_smoke && !click_dark && !click_light {
         println!("poc-sidebar-smoke: FAIL guard: pass exactly one of --light/--dark");
+        flush();
+        std::process::exit(2);
+    }
+    if poc_worklog_smoke && !click_dark && !click_light {
+        println!("poc-worklog-smoke: FAIL guard: pass exactly one of --light/--dark");
         flush();
         std::process::exit(2);
     }
@@ -986,6 +1113,7 @@ fn main() {
             || poc_smoke
             || poc_resume_smoke
             || poc_sidebar_smoke
+            || poc_worklog_smoke
             || benchmark
             || benchmark_offscreen
             || live_smoke
@@ -1000,6 +1128,7 @@ fn main() {
             || poc_live_smoke
             || poc_smoke
             || poc_sidebar_smoke
+            || poc_worklog_smoke
             || benchmark
             || benchmark_offscreen
             || live_smoke
@@ -1015,6 +1144,7 @@ fn main() {
             || poc_smoke
             || poc_resume_smoke
             || poc_tree_smoke
+            || poc_worklog_smoke
             || benchmark
             || benchmark_offscreen
             || live_smoke
@@ -1025,6 +1155,36 @@ fn main() {
         std::process::exit(2);
     }
 
+    if poc_worklog_smoke
+        && (poc_click_smoke
+            || poc_live_smoke
+            || poc_smoke
+            || poc_resume_smoke
+            || poc_sidebar_smoke
+            || poc_tree_smoke
+            || benchmark
+            || benchmark_offscreen
+            || live_smoke
+            || synthetic)
+    {
+        println!("poc-worklog-smoke: FAIL guard: pass only one poc smoke mode");
+        flush();
+        std::process::exit(2);
+    }
+
+    if poc_worklog_smoke {
+        let home = require_worklog_smoke_guard();
+        run_poc(
+            home,
+            PocMode::Worklog,
+            None,
+            None,
+            None,
+            None,
+            click_appearance,
+        );
+        return;
+    }
     if poc_sidebar_smoke {
         let home = require_sidebar_smoke_guard();
         run_poc(

@@ -72,6 +72,7 @@ mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources"
 cp "$CARGO_TARGET_DIR/$PROFILE/kcode-gpui-spike" "$STAGED_APP/Contents/MacOS/KCodeGPUI"
 cp Info.plist "$STAGED_APP/Contents/Info.plist"
 sh scripts/make-app-icon.sh "$STAGED_APP/Contents/Resources/AppIcon.icns"
+cp assets/work/NOTICE.txt "$STAGED_APP/Contents/Resources/NOTICE.txt"
 chmod +x "$STAGED_APP/Contents/MacOS/KCodeGPUI"
 
 # Ad-hoc sign after assembly (local POC only; no Developer ID, no notarization).

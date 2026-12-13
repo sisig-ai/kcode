@@ -36,8 +36,8 @@
 //! URL to Rust, which re-validates it before opening.
 
 use super::render::{
-    encode_action, render_message, CellAlignment, CellBg, CellFg, RenderedSegment, Run, Style,
-    TableCellRef,
+    encode_action, render_message, spacer, CellAlignment, CellBg, CellFg, RenderedSegment, Run,
+    Style, TableCellRef,
 };
 use crate::model::{Message, Role};
 use kcode_composer::Palette;
@@ -72,6 +72,116 @@ const SENDER: &CStr = c"sender";
 /// [`super::render::encode_action`]). Plain ASCII key; the value is
 /// the encoded action string.
 const ACTION_KEY: &str = "kcode.action";
+
+/// Plain-text pasteboard type identifiers (SDK constants:
+/// `NSPasteboardTypeString`, the legacy `NSStringPboardType` it
+/// replaces, and `UTTypePlainText`), in preference order. A text
+/// view only writes types it advertises through
+/// `writablePasteboardTypes`, so the copy path tries this set in
+/// the order the view advertises them, then any not advertised.
+const PLAIN_PBOARD_TYPES: [&str; 3] = [
+    "public.utf8-plain-text",
+    "NSStringPboardType",
+    "public.plain-text",
+];
+
+/// Fixed probe string for the private-pasteboard control check.
+/// Never document text, so a control failure cannot be confused
+/// with (or leak) document content.
+const SELECTION_CONTROL_TEXT: &str = "kcode-selection-control";
+
+/// Numeric outcome of one selection-copy attempt. Every field is a
+/// fixed code, a boolean, or a length: never document text, never
+/// a pasteboard name, never a raw payload. Codes: 0 exact match,
+/// 1 no pasteboard, 2 selection set/get mismatch, 3 stored
+/// substring unavailable or wrong length, 4 writable types
+/// unavailable, 5 no candidate readable, 6 readable but no exact
+/// match, 90 empty range, 91 overflow/out-of-bounds range.
+#[derive(Clone, Copy, Debug, Default)]
+struct SelectionCopyDiag {
+    code: u32,
+    /// Index into [`PLAIN_PBOARD_TYPES`] of the returned candidate,
+    /// or -1 when none produced a readable string.
+    candidate: i64,
+    /// Bitmask over [`PLAIN_PBOARD_TYPES`] indexes: bit set when
+    /// `writeSelectionToPasteboard:types:` returned YES for it.
+    wrote_mask: u32,
+    back_len: usize,
+    want_len: usize,
+    exact: bool,
+    control_declare: i64,
+    control_set: bool,
+    control_match: bool,
+    control_back_len: usize,
+}
+
+impl SelectionCopyDiag {
+    /// One numeric, fixed-format line per failed copy. Codes and
+    /// lengths only.
+    fn log(&self, start: usize, len: usize) {
+        eprintln!(
+            "selection_copy fail code={} start={} len={} cand={} wrote_mask={} back_len={} want_len={} exact={} ctl_declare={} ctl_set={} ctl_match={} ctl_back_len={}",
+            self.code,
+            start,
+            len,
+            self.candidate,
+            self.wrote_mask,
+            self.back_len,
+            self.want_len,
+            self.exact as u8,
+            self.control_declare,
+            self.control_set as u8,
+            self.control_match as u8,
+            self.control_back_len
+        );
+    }
+}
+
+/// A readable plain-string copy. `diag.exact` records whether it
+/// was byte-identical to the stored substring; callers decide
+/// which property to assert.
+struct SelectionCopy {
+    copied: String,
+    diag: SelectionCopyDiag,
+}
+
+/// Plain-type candidate indexes for one copy attempt: the fixed
+/// plain types in the order `writable` (the text view's
+/// `writablePasteboardTypes`) advertises them, then any fixed
+/// plain type it did not advertise — always including the legacy
+/// `NSStringPboardType` (index 1).
+fn plain_board_candidates(writable: &[&str]) -> Vec<usize> {
+    let mut candidates: Vec<usize> = Vec::new();
+    for advertised in writable {
+        for (index, fixed) in PLAIN_PBOARD_TYPES.iter().enumerate() {
+            if advertised == fixed && !candidates.contains(&index) {
+                candidates.push(index);
+            }
+        }
+    }
+    for (index, _) in PLAIN_PBOARD_TYPES.iter().enumerate() {
+        if !candidates.contains(&index) {
+            candidates.push(index);
+        }
+    }
+    candidates
+}
+
+/// Whether `copied` is exactly `head_prose`, then a non-empty run
+/// of blank whitespace only, then exactly `tail_prose`. Used for a
+/// copy crossing a spacer segment: plain-text conversion may
+/// normalize the whitespace run (separators plus the spacer's one
+/// blank space), so separator bytes are not compared — the prose
+/// pieces and the all-whitespace middle are.
+fn spacer_crossing_ok(copied: &str, head_prose: &str, tail_prose: &str) -> bool {
+    let Some(rest) = copied.strip_prefix(head_prose) else {
+        return false;
+    };
+    let Some(middle) = rest.strip_suffix(tail_prose) else {
+        return false;
+    };
+    !middle.is_empty() && middle.chars().all(|c| c.is_whitespace())
+}
 
 /// Local `NSRange` (Foundation's type lives in `objc2-foundation`,
 /// which this crate does not depend on). Layout and encoding mirror
@@ -280,6 +390,271 @@ impl NativeTranscript {
             let _: () = msg_send![&*self.text_view,
                 setSelectedRange: NSRange { location, length }];
         }
+    }
+
+    /// Verify `(start, len)` (UTF-16 units) is a real selectable
+    /// range of stored text: select it, write the selection to a
+    /// private unique-name pasteboard through the text view's own
+    /// `writeSelectionToPasteboard:types:`, read the plain string
+    /// back and compare it byte-for-byte with the stored substring,
+    /// then release the private pasteboard globally. The general
+    /// pasteboard is never accessed. The prior selection is restored
+    /// on every path. Empty or out-of-bounds ranges return `false`
+    /// with the selection untouched.
+    ///
+    /// The plain types offered are the ones the text view itself
+    /// advertises through `writablePasteboardTypes` (plus the fixed
+    /// plain set, always including legacy `NSStringPboardType`):
+    /// the view writes nothing for a type it does not support, so a
+    /// hardcoded type can silently copy nothing. Each candidate
+    /// gets a fresh private board. The assertion is never weakened:
+    /// only a byte-for-byte readback of the stored substring counts
+    /// as success. Every failure logs one numeric diagnostics line
+    /// (see [`SelectionCopyDiag`]); when no candidate matches, a
+    /// control probe (`declareTypes` + `setString` of a fixed
+    /// constant, read back) runs on a private board to separate a
+    /// view-copy failure from a pasteboard-mechanism failure. The
+    /// control never turns a failed copy into a pass.
+    pub(crate) fn selection_roundtrip(&self, start: usize, len: usize) -> bool {
+        match self.copy_selection_plain(start, len) {
+            Ok(copy) if copy.diag.exact => true,
+            Ok(copy) => {
+                copy.diag.log(start, len);
+                false
+            }
+            Err(diag) => {
+                diag.log(start, len);
+                false
+            }
+        }
+    }
+
+    /// Copy `(start, len)` (UTF-16 units) to a private pasteboard
+    /// through the text view and read the plain string back.
+    ///
+    /// Returns the first candidate whose readback is byte-identical
+    /// to the stored substring (`diag.exact`), or, when none is,
+    /// the first readable readback with `exact` false. `Err` only
+    /// when nothing readable came back or the range/selection/
+    /// storage checks failed. The prior selection is restored on
+    /// every path. Only private unique-name boards are touched.
+    fn copy_selection_plain(
+        &self,
+        start: usize,
+        len: usize,
+    ) -> Result<SelectionCopy, SelectionCopyDiag> {
+        let mut diag = SelectionCopyDiag {
+            candidate: -1,
+            control_declare: -1,
+            ..SelectionCopyDiag::default()
+        };
+        if len == 0 {
+            diag.code = 90;
+            return Err(diag);
+        }
+        let Some(end) = start.checked_add(len) else {
+            diag.code = 91;
+            return Err(diag);
+        };
+        if end > self.storage_len() {
+            diag.code = 91;
+            diag.want_len = len;
+            return Err(diag);
+        }
+        diag.want_len = len;
+        let saved = self.selected_range();
+        // The closure keeps the selection restore on every exit.
+        let result = (|| -> Result<SelectionCopy, SelectionCopyDiag> {
+            let mut diag = diag;
+            // SAFETY: AppKit calls on the main thread with live
+            // views. `pasteboardWithUniqueName`, `declareTypes:`,
+            // `setString:forType:`, `arrayWithObject:`,
+            // `writablePasteboardTypes`,
+            // `writeSelectionToPasteboard:types:`, `stringForType:`,
+            // and `releaseGlobally` are the SDK selectors on
+            // NSTextView/NSPasteboard (verified against the macOS
+            // SDK headers); every board here is private to this
+            // process and is released globally before its reference
+            // is dropped. The general pasteboard is never accessed.
+            unsafe {
+                let _: () = msg_send![&*self.text_view,
+                    setSelectedRange: NSRange { location: start, length: len }];
+                let got: NSRange = msg_send![&*self.text_view, selectedRange];
+                if got.location != start || got.length != len {
+                    diag.code = 2;
+                    diag.back_len = got.length;
+                    return Err(diag);
+                }
+                let storage = self.storage();
+                let full_string: *mut AnyObject = msg_send![storage, string];
+                if full_string.is_null() {
+                    diag.code = 3;
+                    return Err(diag);
+                }
+                let sub: *mut AnyObject = msg_send![full_string,
+                    substringWithRange: NSRange { location: start, length: len }];
+                if sub.is_null() {
+                    diag.code = 3;
+                    return Err(diag);
+                }
+                let sub_len: usize = msg_send![sub, length];
+                if sub_len != len {
+                    diag.code = 3;
+                    diag.back_len = sub_len;
+                    return Err(diag);
+                }
+                let expected_utf8: *const c_char = msg_send![sub, UTF8String];
+                if expected_utf8.is_null() {
+                    diag.code = 3;
+                    return Err(diag);
+                }
+
+                // Supported plain types, in the order the text view
+                // advertises them (see `plain_board_candidates`).
+                let writable_raw: *mut AnyObject =
+                    msg_send![&*self.text_view, writablePasteboardTypes];
+                if writable_raw.is_null() {
+                    diag.code = 4;
+                    return Err(diag);
+                }
+                let writable_count: usize = msg_send![writable_raw, count];
+                let mut writable: Vec<String> = Vec::new();
+                for i in 0..writable_count {
+                    let elem: *mut AnyObject =
+                        msg_send![writable_raw, objectAtIndex: i];
+                    if elem.is_null() {
+                        continue;
+                    }
+                    let utf8: *const c_char = msg_send![elem, UTF8String];
+                    if !utf8.is_null() {
+                        writable.push(CStr::from_ptr(utf8).to_string_lossy().into_owned());
+                    }
+                }
+                let writable_refs: Vec<&str> =
+                    writable.iter().map(String::as_str).collect();
+                let candidates = plain_board_candidates(&writable_refs);
+
+                let mut first_readable: Option<(String, SelectionCopyDiag)> = None;
+                let mut any_board = false;
+                for &candidate in &candidates {
+                    let board_raw: *mut AnyObject =
+                        msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
+                    let Some(board) = retain_raw(board_raw) else {
+                        continue;
+                    };
+                    any_board = true;
+                    let type_ns = ns_string_from_str(PLAIN_PBOARD_TYPES[candidate]);
+                    // The singular `type:` variant assumes the type
+                    // is already declared on the board, so a fresh
+                    // private board would silently receive nothing.
+                    // The `types:` variant declares the types first,
+                    // then writes.
+                    let types_raw: *mut AnyObject =
+                        msg_send![class!(NSArray), arrayWithObject: &*type_ns];
+                    let Some(types) = retain_raw(types_raw) else {
+                        let _: () = msg_send![&*board, releaseGlobally];
+                        continue;
+                    };
+                    let wrote: bool = msg_send![&*self.text_view,
+                        writeSelectionToPasteboard: &*board,
+                        types: &*types];
+                    if wrote {
+                        diag.wrote_mask |= 1u32 << candidate;
+                    }
+                    let mut back: *mut AnyObject =
+                        msg_send![&*board, stringForType: &*type_ns];
+                    if back.is_null() && candidate != 0 {
+                        // The board may hold the plain string under
+                        // the utf8 type even when asked for a legacy
+                        // or plain-text type.
+                        let utf8_ns = ns_string_from_str(PLAIN_PBOARD_TYPES[0]);
+                        back = msg_send![&*board, stringForType: &*utf8_ns];
+                    }
+                    if !back.is_null() {
+                        let back_len: usize = msg_send![back, length];
+                        let back_utf8: *const c_char = msg_send![back, UTF8String];
+                        if !back_utf8.is_null() {
+                            let exact = CStr::from_ptr(back_utf8)
+                                == CStr::from_ptr(expected_utf8);
+                            let copied = CStr::from_ptr(back_utf8)
+                                .to_string_lossy()
+                                .into_owned();
+                            let mut cand_diag = diag;
+                            cand_diag.candidate = candidate as i64;
+                            cand_diag.back_len = back_len;
+                            cand_diag.exact = exact;
+                            let _: () = msg_send![&*board, releaseGlobally];
+                            if exact {
+                                return Ok(SelectionCopy {
+                                    copied,
+                                    diag: cand_diag,
+                                });
+                            }
+                            if first_readable.is_none() {
+                                first_readable = Some((copied, cand_diag));
+                            }
+                            continue;
+                        }
+                    }
+                    let _: () = msg_send![&*board, releaseGlobally];
+                }
+
+                // No exact readback: run the control probe on a
+                // fresh private board so the failure separates into
+                // "view wrote nothing/wrong" versus "pasteboard
+                // mechanism itself failed". Diagnostic only.
+                diag.code = if first_readable.is_some() { 6 } else { 5 };
+                if any_board {
+                    let board_raw: *mut AnyObject =
+                        msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
+                    if let Some(board) = retain_raw(board_raw) {
+                        let utf8_ns = ns_string_from_str(PLAIN_PBOARD_TYPES[0]);
+                        let types_raw: *mut AnyObject =
+                            msg_send![class!(NSArray), arrayWithObject: &*utf8_ns];
+                        if let Some(types) = retain_raw(types_raw) {
+                            let declare: isize = msg_send![&*board,
+                                declareTypes: &*types,
+                                owner: std::ptr::null::<AnyObject>()];
+                            diag.control_declare = declare as i64;
+                        }
+                        let control_ns = ns_string_from_str(SELECTION_CONTROL_TEXT);
+                        diag.control_set = msg_send![&*board,
+                            setString: &*control_ns,
+                            forType: &*utf8_ns];
+                        let back: *mut AnyObject =
+                            msg_send![&*board, stringForType: &*utf8_ns];
+                        if !back.is_null() {
+                            diag.control_back_len = msg_send![back, length];
+                            let back_utf8: *const c_char =
+                                msg_send![back, UTF8String];
+                            diag.control_match = !back_utf8.is_null()
+                                && CStr::from_ptr(back_utf8).to_bytes()
+                                    == SELECTION_CONTROL_TEXT.as_bytes();
+                        }
+                        let _: () = msg_send![&*board, releaseGlobally];
+                    }
+                } else {
+                    diag.code = 1;
+                }
+                match first_readable {
+                    Some((copied, mut cand_diag)) => {
+                        cand_diag.code = 6;
+                        cand_diag.wrote_mask = diag.wrote_mask;
+                        cand_diag.control_declare = diag.control_declare;
+                        cand_diag.control_set = diag.control_set;
+                        cand_diag.control_match = diag.control_match;
+                        cand_diag.control_back_len = diag.control_back_len;
+                        Ok(SelectionCopy {
+                            copied,
+                            diag: cand_diag,
+                        })
+                    }
+                    None => Err(diag),
+                }
+            }
+        })();
+        self.set_selected_range(saved);
+        result
     }
 
     /// Whether the document actually stored in the text view contains
@@ -592,7 +967,10 @@ impl NativeTranscript {
 
     /// Replace the whole document with `segments` joined by blank
     /// lines. Used on thread switches and history replacement only.
+    /// The current selection is preserved (clamped to the rebuilt
+    /// document), matching [`Self::apply_palette`].
     pub(crate) fn set_all(&self, segments: &[RenderedSegment]) {
+        let selection = self.selected_range();
         // SAFETY: the text storage is live for as long as `self` is.
         unsafe {
             let storage = self.storage();
@@ -623,13 +1001,18 @@ impl NativeTranscript {
                 withAttributedString: &*ms];
             let _: () = msg_send![storage, endEditing];
         }
+        self.set_selected_range(selection);
         self.sync_frame_height();
     }
 
     /// Replace one segment's range with its new rendering. Only the
     /// edited range is invalidated by TextKit; surrounding segments
-    /// keep their layout.
+    /// keep their layout. A selection in the prose outside the range
+    /// is preserved exactly (shifted by the length delta when the
+    /// edit is above it); a selection inside the range maps onto the
+    /// replacement text.
     pub(crate) fn replace_segment(&self, start: usize, old_len: usize, seg: &RenderedSegment) {
+        let selection = self.selected_range();
         // SAFETY: the text storage is live for as long as `self` is.
         unsafe {
             let storage = self.storage();
@@ -641,12 +1024,20 @@ impl NativeTranscript {
             apply_run_attrs(storage, start, seg, self.palette.get());
             let _: () = msg_send![storage, endEditing];
         }
+        self.set_selected_range(map_selection_after_replace(
+            selection,
+            start,
+            old_len,
+            seg.utf16_len(),
+        ));
         self.sync_frame_height();
     }
 
     /// Append one segment at the end (with the blank-line separator
-    /// when the document is non-empty).
+    /// when the document is non-empty). The current selection is
+    /// preserved verbatim: appending below it never moves it.
     pub(crate) fn append_segment(&self, seg: &RenderedSegment) {
+        let selection = self.selected_range();
         // SAFETY: as above.
         unsafe {
             let storage = self.storage();
@@ -662,9 +1053,27 @@ impl NativeTranscript {
             let _: () = msg_send![storage,
                 replaceCharactersInRange: NSRange { location: len, length: 0 },
                 withString: &*ns];
+            if len > 0 {
+                // Inserted text inherits the attributes of the
+                // preceding character. When the previous segment is
+                // a spacer, its exact-height paragraph style would
+                // otherwise stretch the blank separator paragraph to
+                // the spacer height as well; restyle the separator
+                // to the plain body attributes used everywhere else.
+                let mut ctx = AttrContext::new(seg);
+                let sep_dict = ctx.dict_for(
+                    &Run::plain("\n\n", Style::Body),
+                    &seg.id,
+                    self.palette.get(),
+                );
+                let _: () = msg_send![storage,
+                    setAttributes: &*sep_dict,
+                    range: NSRange { location: len, length: 2 }];
+            }
             apply_run_attrs(storage, base, seg, self.palette.get());
             let _: () = msg_send![storage, endEditing];
         }
+        self.set_selected_range(selection);
         self.sync_frame_height();
     }
 
@@ -815,6 +1224,64 @@ impl NativeTranscript {
             let y = (origin.y + rect.origin.y).max(0.0);
             self.set_origin_y(y);
         }
+    }
+
+    /// Document-view Y of the top of the line fragment containing
+    /// UTF-16 `utf16` (clamped to the last character), including
+    /// `textContainerOrigin`; `None` for an empty document or
+    /// unavailable layout. This is the line-fragment top, not the
+    /// glyph bounding-rect top `scroll_top_to_utf16` uses.
+    fn line_fragment_top_y(&self, utf16: usize) -> Option<f64> {
+        // SAFETY: the views are live for as long as `self` is.
+        unsafe {
+            let len = self.storage_len();
+            if len == 0 {
+                return None;
+            }
+            let index = utf16.min(len - 1);
+            let layout: *mut AnyObject = msg_send![&*self.text_view, layoutManager];
+            let container: *mut AnyObject = msg_send![&*self.text_view, textContainer];
+            if layout.is_null() || container.is_null() {
+                return None;
+            }
+            let _: () = msg_send![layout, ensureLayoutForTextContainer: container];
+            let glyph_range: NSRange = msg_send![layout,
+                glyphRangeForCharacterRange: NSRange { location: index, length: 1 },
+                actualCharacterRange: std::ptr::null_mut::<NSRange>()];
+            let frag: CGRect = msg_send![layout,
+                lineFragmentRectForGlyphAtIndex: glyph_range.location,
+                effectiveRange: std::ptr::null_mut::<NSRange>()];
+            let origin: CGPoint = msg_send![&*self.text_view, textContainerOrigin];
+            Some(origin.y + frag.origin.y)
+        }
+    }
+
+    /// Exact viewport-relative Y, in points, of the top of the line
+    /// fragment containing UTF-16 `utf16`: the fragment top plus
+    /// `textContainerOrigin`, minus the clip view's origin. Negative
+    /// when the line is scrolled above the viewport. An empty
+    /// document reports the top inset line position.
+    pub(crate) fn line_y(&self, utf16: usize) -> f64 {
+        self.sync_frame_height();
+        match self.line_fragment_top_y(utf16) {
+            Some(top) => top - self.origin_y(),
+            None => INSET_Y - self.origin_y(),
+        }
+    }
+
+    /// Scroll so the top of the line fragment containing UTF-16
+    /// `utf16` sits at viewport-relative Y `y` exactly (fractional
+    /// points preserved), clamped to the scrollable range. The
+    /// inverse of [`Self::line_y`].
+    pub(crate) fn scroll_line_to(&self, utf16: usize, y: f64) {
+        self.sync_frame_height();
+        let Some(top) = self.line_fragment_top_y(utf16) else {
+            self.set_origin_y(0.0);
+            return;
+        };
+        let max_travel =
+            super::max_scroll_travel(self.document_height(), self.viewport_height());
+        self.set_origin_y((top - y).clamp(0.0, max_travel));
     }
 
     /// Copy `text` to the general pasteboard. Callers must only
@@ -1090,6 +1557,18 @@ impl AttrContext {
                 let style: Retained<AnyObject> = msg_send![style_alloc, init];
                 let _: () = msg_send![&*style, setHeadIndent: 14.0_f64];
                 let _: () = msg_send![&*style, setFirstLineHeadIndent: 14.0_f64];
+                set("NSParagraphStyle", &style);
+            } else if let Some(height) = run.spacer_height {
+                // Spacer paragraph: clamp the line to exactly the
+                // reserved height. Only the spacer run carries this
+                // style; separators and adjacent prose paragraphs
+                // take their style from their own first character.
+                let style_alloc: Allocated<AnyObject> =
+                    msg_send![class!(NSMutableParagraphStyle), alloc];
+                let style: Retained<AnyObject> = msg_send![style_alloc, init];
+                let exact = height as f64;
+                let _: () = msg_send![&*style, setMinimumLineHeight: exact];
+                let _: () = msg_send![&*style, setMaximumLineHeight: exact];
                 set("NSParagraphStyle", &style);
             }
             if let Some(action) = run.action {
@@ -1804,6 +2283,41 @@ fn drift_ok(expected: usize, got: usize, tolerance: usize) -> bool {
     (expected as i64 - got as i64).abs() <= tolerance as i64
 }
 
+/// Map a `(location, length)` selection across replacing
+/// `[start, start + old_len)` with `new_len` UTF-16 units. Parts
+/// before the range stay put; parts after it shift by the length
+/// delta, so prose selected outside the edited range keeps the same
+/// characters selected. A selection inside the replaced range maps
+/// onto the replacement text (start-anchored at the range start,
+/// end-anchored at the range end); a cursor inside collapses to the
+/// range start.
+fn map_selection_after_replace(
+    selection: (usize, usize),
+    start: usize,
+    old_len: usize,
+    new_len: usize,
+) -> (usize, usize) {
+    let (loc, len) = selection;
+    let old_end = start.saturating_add(old_len);
+    let map_pos = |pos: usize, end_bias: bool| -> usize {
+        if pos <= start {
+            pos
+        } else if pos >= old_end {
+            pos - old_len + new_len
+        } else if end_bias {
+            start + new_len
+        } else {
+            start
+        }
+    };
+    if len == 0 {
+        return (map_pos(loc, false), 0);
+    }
+    let new_loc = map_pos(loc, false);
+    let new_end = map_pos(loc.saturating_add(len), true).max(new_loc);
+    (new_loc, new_end - new_loc)
+}
+
 /// Effective `NSAppearance` name of a live view (layout-proof reads).
 ///
 /// # Safety
@@ -1948,7 +2462,14 @@ unsafe fn storage_color(native: &NativeTranscript, index: usize, key: &str) -> *
 ///   attribute verified in storage; never clicked),
 /// - a 3-column GFM table with left/center/right alignment, inline
 ///   markup, and long wrapping cells (measured bounds, palette
-///   colors in dark and light, and a narrower-resize rewrap).
+///   colors in dark and light, and a narrower-resize rewrap),
+/// - spacer segments (one blank space clamped to an exact paragraph
+///   height on the set_all, append, and replace paths, with the
+///   surrounding separators unpolluted), a fractional
+///   `line_y`/`scroll_line_to` anchor round-trip, a prose
+///   selection preserved across a range replacement above it, and
+///   a copy crossing a spacer (prose on both sides preserved,
+///   separated by blank whitespace only).
 ///
 /// It then verifies: measured document height, detach at the top,
 /// bottom detection after `scroll_to_bottom`, selection round-trip
@@ -1970,10 +2491,12 @@ unsafe fn storage_color(native: &NativeTranscript, index: usize, key: &str) -> *
 /// body/role/heading/link/inline/fenced code, and that anchor and
 /// selection survive each rebuild.
 ///
-/// Nothing is displayed, clicked, copied, or opened: no pasteboard
-/// writes and no browser launches occur. Returns a one-line summary
-/// on success, `Err` with a safe description on the first failed
-/// check. Instantiate only on the main thread with AppKit present.
+/// Nothing is displayed, clicked, or opened: the only pasteboard
+/// writes go to private unique-name boards (never the general
+/// pasteboard), and no browser launches occur. Returns a one-line
+/// summary on success, `Err` with a safe description on the first
+/// failed check. Instantiate only on the main thread with AppKit
+/// present.
 pub fn layout_proof() -> Result<String, String> {
     let cjk = "漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字";
     let long_code = "x".repeat(400);
@@ -2641,10 +3164,356 @@ pub fn layout_proof() -> Result<String, String> {
     native.set_all(std::slice::from_ref(&table_seg));
     let _ = native.document_height();
 
+    // Spacer segments, fractional line anchors, and selection
+    // preservation across range edits. A spacer is one blank space
+    // whose paragraph is clamped to exactly its height, reserving
+    // the band a GPUI work block is painted over. Heights are
+    // measured as line-fragment heights through the layout manager;
+    // separator pollution is checked with line-top deltas (the two
+    // separator lines around a spacer must stay at body height, so
+    // each delta below stays well under twice the spacer height).
+    // Errors carry static labels and numbers only.
+    let spacer_a = render_message(
+        &Message::new("proof-spacer-a", Role::Assistant, filler(10, "SPA")),
+        false,
+    );
+    let spacer_b = render_message(
+        &Message::new(
+            "proof-spacer-b",
+            Role::Assistant,
+            format!(
+                "{}\n\nSPACER-AFTER-MARKER target paragraph.\n\n{}",
+                filler(6, "SPB"),
+                filler(24, "SPC")
+            ),
+        ),
+        false,
+    );
+    let spacer120 = spacer("proof-spacer-120", 120);
+    let spacer80 = spacer("proof-spacer-80", 80);
+    // Line-fragment height of the line containing UTF-16 `index`.
+    let frag_height = |index: usize| -> Result<f64, String> {
+        // SAFETY: main thread, live views, index inside the document.
+        unsafe {
+            let layout: *mut AnyObject = msg_send![&*native.text_view, layoutManager];
+            let container: *mut AnyObject = msg_send![&*native.text_view, textContainer];
+            if layout.is_null() || container.is_null() {
+                return Err("proof: spacer layout unavailable".to_string());
+            }
+            let _: () = msg_send![layout, ensureLayoutForTextContainer: container];
+            let glyph_range: NSRange = msg_send![layout,
+                glyphRangeForCharacterRange: NSRange { location: index, length: 1 },
+                actualCharacterRange: std::ptr::null_mut::<NSRange>()];
+            let frag: CGRect = msg_send![layout,
+                lineFragmentRectForGlyphAtIndex: glyph_range.location,
+                effectiveRange: std::ptr::null_mut::<NSRange>()];
+            Ok(frag.size.height)
+        }
+    };
+    let a_last = spacer_a.utf16_len() - 1;
+    let spacer_loc = spacer_a.utf16_len() + 2;
+    let b_start = spacer_loc + 3;
+
+    // set_all path: spacer between two prose segments.
+    native.set_all(&[spacer_a.clone(), spacer120.clone(), spacer_b.clone()]);
+    let _ = native.document_height();
+    let spaced_h = frag_height(spacer_loc)?;
+    if (spaced_h - 120.0).abs() > 1.0 {
+        return Err(format!(
+            "proof: spacer height via set_all {spaced_h:.1} != 120"
+        ));
+    }
+    let before_delta = native.line_y(spacer_loc) - native.line_y(a_last);
+    if !(before_delta > 0.0 && before_delta < 60.0) {
+        return Err(format!(
+            "proof: separator before spacer polluted (delta={before_delta:.1})"
+        ));
+    }
+    let after_delta = native.line_y(b_start) - native.line_y(spacer_loc);
+    if !(after_delta > 120.0 && after_delta < 180.0) {
+        return Err(format!(
+            "proof: separator after spacer polluted (delta={after_delta:.1})"
+        ));
+    }
+    let b_h = frag_height(b_start)?;
+    if b_h >= 60.0 {
+        return Err(format!(
+            "proof: prose after spacer took spacer height {b_h:.1}"
+        ));
+    }
+
+    // Fractional line anchor: scroll_line_to(…, 37.5) puts the line
+    // top at exactly 37.5 viewport points and line_y reads it back;
+    // the origin delta equals the line-Y delta.
+    let marker_byte = spacer_b
+        .plain
+        .find("SPACER-AFTER-MARKER")
+        .ok_or("proof: spacer marker missing from render")?;
+    let marker_off =
+        super::render::utf16_range_for_byte_range(&spacer_b.plain, marker_byte, marker_byte).0;
+    let anchor_idx = b_start + marker_off;
+    native.set_origin_y(0.0);
+    let anchor_y0 = native.line_y(anchor_idx);
+    native.scroll_line_to(anchor_idx, 37.5);
+    let anchor_y1 = native.line_y(anchor_idx);
+    let anchor_origin = native.origin_y();
+    if anchor_y0 <= 37.5 || (anchor_y1 - 37.5).abs() > 0.5 {
+        return Err(format!(
+            "proof: fractional anchor (before={anchor_y0:.2} after={anchor_y1:.2} target=37.5)"
+        ));
+    }
+    if ((anchor_y0 - anchor_y1) - anchor_origin).abs() > 0.5 {
+        return Err(format!(
+            "proof: fractional anchor delta (y0={anchor_y0:.2} y1={anchor_y1:.2} origin={anchor_origin:.2})"
+        ));
+    }
+
+    // Append path, including a spacer at the very end and prose
+    // appended after it.
+    native.set_all(std::slice::from_ref(&spacer_a));
+    native.append_segment(&spacer120);
+    let _ = native.document_height();
+    let appended_h = frag_height(spacer_loc)?;
+    if (appended_h - 120.0).abs() > 1.0 {
+        return Err(format!(
+            "proof: spacer height via append-at-end {appended_h:.1} != 120"
+        ));
+    }
+    native.append_segment(&spacer_b);
+    let _ = native.document_height();
+    let appended_after_delta = native.line_y(b_start) - native.line_y(spacer_loc);
+    if (frag_height(spacer_loc)? - 120.0).abs() > 1.0
+        || !(appended_after_delta > 120.0 && appended_after_delta < 180.0)
+    {
+        return Err(format!(
+            "proof: append after spacer polluted (delta={appended_after_delta:.1})"
+        ));
+    }
+
+    // Replace path: swap the trailing prose for a shorter spacer,
+    // then swap prose back (no leftover exact height).
+    native.replace_segment(b_start, spacer_b.utf16_len(), &spacer80);
+    let _ = native.document_height();
+    let replaced_h = frag_height(b_start)?;
+    if (replaced_h - 80.0).abs() > 1.0 {
+        return Err(format!(
+            "proof: spacer height via replace {replaced_h:.1} != 80"
+        ));
+    }
+    native.replace_segment(b_start, spacer80.utf16_len(), &spacer_b);
+    let _ = native.document_height();
+    let restored_h = frag_height(b_start)?;
+    if restored_h >= 60.0 {
+        return Err(format!(
+            "proof: prose replacing spacer kept spacer height {restored_h:.1}"
+        ));
+    }
+    if (frag_height(spacer_loc)? - 120.0).abs() > 1.0 {
+        return Err("proof: first spacer changed by later replace".to_string());
+    }
+
+    // Selection round-trips through a real private pasteboard and
+    // the prior selection is restored; prose selection survives a
+    // range replacement above it without rerendering the prose.
+    let needle = "SPB 3";
+    let needle_byte = spacer_b
+        .plain
+        .find(needle)
+        .ok_or("proof: selection needle missing from render")?;
+    let needle_off =
+        super::render::utf16_range_for_byte_range(&spacer_b.plain, needle_byte, needle_byte).0;
+    let needle_len = super::render::utf16_len(needle);
+    let needle_loc = b_start + needle_off;
+    native.set_selected_range((needle_loc, needle_len));
+    if !native.selection_roundtrip(needle_loc, needle_len) {
+        return Err("proof: selection round-trip via private pasteboard failed".to_string());
+    }
+    if native.selected_range() != (needle_loc, needle_len) {
+        return Err("proof: selection round-trip did not restore selection".to_string());
+    }
+    native.set_selected_range((0, 4));
+    if !native.selection_roundtrip(needle_loc, needle_len) || native.selected_range() != (0, 4) {
+        return Err("proof: selection round-trip restore mismatch".to_string());
+    }
+    if native.selection_roundtrip(needle_loc, 0)
+        || native.selection_roundtrip(needle_loc, usize::MAX)
+        || native.selected_range() != (0, 4)
+    {
+        return Err("proof: selection round-trip rejection changed selection".to_string());
+    }
+    let spacer_a2 = render_message(
+        &Message::new("proof-spacer-a2", Role::Assistant, filler(13, "SPA2")),
+        false,
+    );
+    let delta = spacer_a2.utf16_len() as i64 - spacer_a.utf16_len() as i64;
+    native.set_selected_range((needle_loc, needle_len));
+    native.replace_segment(0, spacer_a.utf16_len(), &spacer_a2);
+    let expected_loc = (needle_loc as i64 + delta) as usize;
+    if native.selected_range() != (expected_loc, needle_len) {
+        return Err(format!(
+            "proof: selection across replace (got {:?} expected loc {expected_loc})",
+            native.selected_range()
+        ));
+    }
+    if !native.selection_roundtrip(expected_loc, needle_len) {
+        return Err("proof: selection round-trip after replace failed".to_string());
+    }
+
+    // Copy crossing the spacer: the last prose of the segment before
+    // the spacer and the first prose after it copy as those exact
+    // prose pieces separated by blank whitespace only (the blank-line
+    // separators and the spacer's one blank space). Plain-text
+    // conversion may normalize the whitespace run, so the assertion
+    // is prose pieces plus an all-whitespace middle — never the
+    // exact separator bytes. The prior selection is restored.
+    // Numbers only in errors; no copied text.
+    {
+        let a2_len = spacer_a2.utf16_len();
+        let cross_spacer_loc = a2_len + 2;
+        let cross_b_start = cross_spacer_loc + 3;
+        let cross_start = a2_len - 4;
+        let cross_len = cross_b_start + 6 - cross_start;
+        let head_prose =
+            super::render::utf16_slice(&spacer_a2.plain, cross_start, 4).unwrap_or("");
+        let tail_prose = super::render::utf16_slice(&spacer_b.plain, 0, 6).unwrap_or("");
+        let prior_selection = native.selected_range();
+        let copy = native.copy_selection_plain(cross_start, cross_len);
+        let restored = native.selected_range() == prior_selection;
+        match copy {
+            Ok(copy)
+                if restored && spacer_crossing_ok(&copy.copied, head_prose, tail_prose) => {}
+
+            Ok(copy) => {
+                let middle_len = copy
+                    .copied
+                    .len()
+                    .saturating_sub(head_prose.len() + tail_prose.len());
+                return Err(format!(
+                    "proof: spacer-crossing copy (code={} restored={} copied_utf16={} middle_len={} head_utf16={} tail_utf16={})",
+                    copy.diag.code,
+                    restored as u8,
+                    super::render::utf16_len(&copy.copied),
+                    middle_len,
+                    super::render::utf16_len(head_prose),
+                    super::render::utf16_len(tail_prose)
+                ));
+            }
+            Err(diag) => {
+                return Err(format!(
+                    "proof: spacer-crossing copy (code={} restored={} back_len={} want_len={} wrote_mask={} ctl_declare={} ctl_set={} ctl_match={})",
+                    diag.code,
+                    restored as u8,
+                    diag.back_len,
+                    diag.want_len,
+                    diag.wrote_mask,
+                    diag.control_declare,
+                    diag.control_set as u8,
+                    diag.control_match as u8
+                ));
+            }
+        }
+    }
+
     Ok(format!(
-        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={} palette=ok appearances=ok drawing=ok run_colors=ok anchor_selection=ok bottom_metrics=ok detach=ok stream_detached=ok stream_bottom=ok prepend_detached=ok table=ok table_resize=ok",
+        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={} palette=ok appearances=ok drawing=ok run_colors=ok anchor_selection=ok bottom_metrics=ok detach=ok stream_detached=ok stream_bottom=ok prepend_detached=ok table=ok table_resize=ok spacer=ok spacer_h={:.1} anchor_frac=ok anchor_y={:.2} selection_replace=ok selection_spacer_copy=ok",
         height_after - height_before,
         y_after - y_before,
-        seg.utf16_len()
+        seg.utf16_len(),
+        spaced_h,
+        anchor_y1
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_mapping_shifts_prose_after_a_replace_above_it() {
+        // Replace [0, 50) with 80 units: a selection at 100 keeps
+        // the same characters, shifted by the +30 delta.
+        assert_eq!(
+            map_selection_after_replace((100, 10), 0, 50, 80),
+            (130, 10)
+        );
+        // Shrink above: delta -30.
+        assert_eq!(
+            map_selection_after_replace((100, 10), 0, 50, 20),
+            (70, 10)
+        );
+        // Selection entirely before the range is untouched.
+        assert_eq!(map_selection_after_replace((10, 5), 50, 20, 30), (10, 5));
+        // Selection ending exactly at the range start is untouched.
+        assert_eq!(map_selection_after_replace((40, 10), 50, 20, 30), (40, 10));
+        // Selection starting exactly at the range end shifts by delta.
+        assert_eq!(
+            map_selection_after_replace((70, 10), 50, 20, 30),
+            (80, 10)
+        );
+    }
+
+    #[test]
+    fn selection_mapping_inside_a_replace_maps_onto_the_replacement() {
+        // Wholly inside: select the whole replacement text.
+        assert_eq!(
+            map_selection_after_replace((55, 10), 50, 20, 30),
+            (50, 30)
+        );
+        // Straddling the start: keeps the before-part and extends
+        // over the replacement.
+        assert_eq!(
+            map_selection_after_replace((40, 20), 50, 20, 30),
+            (40, 40)
+        );
+        // Cursor inside collapses to the replacement start.
+        assert_eq!(map_selection_after_replace((55, 0), 50, 20, 30), (50, 0));
+        // Replacement shrinks to nothing: selection collapses there.
+        assert_eq!(map_selection_after_replace((55, 10), 50, 20, 0), (50, 0));
+    }
+
+    #[test]
+    fn plain_board_candidates_follow_writable_order_and_always_include_legacy() {
+        // Advertised order wins; the rest follow in fixed order.
+        assert_eq!(
+            plain_board_candidates(&["public.rtf", "public.utf8-plain-text"]),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            plain_board_candidates(&["NSStringPboardType"]),
+            vec![1, 0, 2]
+        );
+        assert_eq!(
+            plain_board_candidates(&["public.plain-text", "public.utf8-plain-text"]),
+            vec![2, 0, 1]
+        );
+        // Nothing advertised: the fixed set, legacy included.
+        assert_eq!(plain_board_candidates(&[]), vec![0, 1, 2]);
+        // Unknown types and repeats are ignored.
+        assert_eq!(
+            plain_board_candidates(&[
+                "public.html",
+                "public.utf8-plain-text",
+                "public.utf8-plain-text"
+            ]),
+            vec![0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn spacer_crossing_requires_prose_around_blank_whitespace_only() {
+        // Exact stored form: blank-line separators around the
+        // spacer's one blank space.
+        assert!(spacer_crossing_ok("tail\n\n \n\nhead", "tail", "head"));
+        // Whitespace-normalized forms still separate the prose with
+        // blank whitespace only.
+        assert!(spacer_crossing_ok("tail\n\nhead", "tail", "head"));
+        assert!(spacer_crossing_ok("tail \nhead", "tail", "head"));
+        // Visible text in the middle is not a spacer crossing.
+        assert!(!spacer_crossing_ok("tail\n\nxyz\n\nhead", "tail", "head"));
+        // No separator at all merges the prose.
+        assert!(!spacer_crossing_ok("tailhead", "tail", "head"));
+        // Prose pieces must survive verbatim at both ends.
+        assert!(!spacer_crossing_ok("tail\n\n \n\nhed", "tail", "head"));
+        assert!(!spacer_crossing_ok("tai\n\n \n\nhead", "tail", "head"));
+    }
 }

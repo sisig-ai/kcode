@@ -47,6 +47,15 @@
 //! copied to the pasteboard and no URL is opened except from the
 //! user's own click on a Copy span or a link.
 //!
+//! Work/activity items (`Message::action`) live in
+//! [`worklog::WorkLog`], which owns grouping, folds, and row
+//! heights. Only each block's leader message owns a native segment:
+//! one blank [`render::spacer`] of the block's height. The block's
+//! rows render as GPUI cards painted over the native view at the
+//! leader's measured line position, visible rows only; the native
+//! scroll view stays the only scroller. A height-changing
+//! toggle/status/delta replaces only that leader's spacer.
+//!
 //! Appearance: colors come from `kcode_composer::Palette` for the
 //! window appearance, applied on attach and rebuilt live on
 //! appearance flips (anchor and selection preserved). The native
@@ -62,22 +71,25 @@
 //! the live attached window (measured cell bounds, wrapping,
 //! selection, palette) for shell inspection harnesses.
 
+pub(crate) mod worklog;
+mod cards;
+pub(crate) mod proof;
 mod render;
 
 #[cfg(target_os = "macos")]
 mod native;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::model::Message;
+use crate::model::{ActivityStatus, Message};
 use gpui::{
-    div, prelude::*, px, rgb, Context, IntoElement, ParentElement, Render, ScrollHandle, Styled,
-    Window,
+    div, prelude::*, px, rgb, Context, Entity, IntoElement, ParentElement, Render, ScrollHandle,
+    StyleRefinement, Styled, Window,
 };
 use kcode_composer::Palette;
 use render::{
-    decode_action, is_http_url, render_message, CellBg, CellFg, RenderedSegment, RunAction,
-    TableCellData,
+    decode_action, is_http_url, render_message, spacer, CellBg, CellFg, RenderedSegment,
+    RunAction, TableCellData,
 };
 
 /// Self-contained macOS layout proof for shell harnesses (e.g. a
@@ -171,36 +183,45 @@ async fn recv_batch<T>(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -
     Some(batch)
 }
 
-/// `(message_id, intra-message UTF-16 offset)` for the segment
-/// containing UTF-16 index `index` within the joined document.
-/// `segments` is `(message_id, utf16_len)` per segment, in order.
-/// An index inside a separator maps to the following segment's
-/// offset 0; an index past the end clamps to the last segment's end.
-fn anchor_for_utf16(segments: &[(String, usize)], index: usize) -> Option<(String, usize)> {
+/// `(segment position, intra-segment UTF-16 offset)` for the
+/// segment containing UTF-16 index `index` within the joined
+/// document. `segments` is `(message_id, utf16_len)` per segment,
+/// in order. An index inside a separator maps to the following
+/// segment's offset 0; an index past the end clamps to the last
+/// segment's end. A zero-length segment owns no index: its start
+/// falls in its trailing separator and maps onward the same way.
+fn anchor_pos_for_utf16(segments: &[(&str, usize)], index: usize) -> Option<(usize, usize)> {
     let mut start = 0usize;
-    for (id, len) in segments {
-        if index < start + *len {
-            return Some((id.clone(), index - start));
+    for (pos, (_, len)) in segments.iter().enumerate() {
+        let len = *len;
+        if index < start + len {
+            // Reached only with `index >= start`: surviving an
+            // iteration below means the index was at or past the
+            // next start, so this subtraction cannot underflow.
+            return Some((pos, index - start));
         }
-        if index < start + *len + SEPARATOR_UTF16 {
-            // Inside the separator after this segment: the content
-            // the user sees next belongs to the following segment.
-            start += *len + SEPARATOR_UTF16;
-            continue;
+        if index < start + len + SEPARATOR_UTF16 {
+            // Inside the separator after this segment (either
+            // separator unit, or the start of a zero-length
+            // segment): the content the user sees next belongs
+            // to the following segment, at its offset 0 — never
+            // `index - next_start`, which underflows here.
+            if pos + 1 < segments.len() {
+                return Some((pos + 1, 0));
+            }
+            return Some((pos, len));
         }
-        start += *len + SEPARATOR_UTF16;
+        start += len + SEPARATOR_UTF16;
     }
-    // Separator or past the end: anchor to the next segment start
-    // that is >= index, else the end of the last segment.
-    let mut start = 0usize;
-    for (id, len) in segments {
-        if index <= start {
-            return Some((id.clone(), 0));
-        }
-        start += *len + SEPARATOR_UTF16;
-    }
-    let (id, len) = segments.last()?;
-    Some((id.clone(), *len))
+    let (pos, (_, len)) = segments.iter().enumerate().next_back()?;
+    Some((pos, *len))
+}
+
+/// `(message_id, intra-message UTF-16 offset)` counterpart of
+/// [`anchor_pos_for_utf16`]; clones only the anchored id.
+fn anchor_for_utf16(segments: &[(&str, usize)], index: usize) -> Option<(String, usize)> {
+    let (pos, intra) = anchor_pos_for_utf16(segments, index)?;
+    Some((segments[pos].0.to_string(), intra))
 }
 
 /// Joined-document `(loc, len)` ranges for every table cell of
@@ -222,15 +243,40 @@ fn joined_table_ranges<'a>(
 
 /// Inverse of [`anchor_for_utf16`]: joined-document UTF-16 index for
 /// a `(message_id, intra-message offset)` anchor.
-fn utf16_for_anchor(segments: &[(String, usize)], id: &str, intra: usize) -> Option<usize> {
+fn utf16_for_anchor(segments: &[(&str, usize)], id: &str, intra: usize) -> Option<usize> {
     let mut start = 0usize;
     for (seg_id, len) in segments {
-        if seg_id == id {
+        if *seg_id == id {
             return Some(start + intra.min(*len));
         }
         start += len + SEPARATOR_UTF16;
     }
     None
+}
+
+/// `(message_id, intra offset, joined index to measure)` for a
+/// captured top-of-viewport index. The measure index is the same
+/// normalized index restore will scroll to: a top index inside a
+/// separator maps to the following segment's start, so measuring
+/// the separator index itself would capture a line one blank line
+/// above the restored glyph.
+fn anchor_with_measure_index(
+    segments: &[(&str, usize)],
+    index: usize,
+) -> Option<(String, usize, usize)> {
+    let (id, intra) = anchor_for_utf16(segments, index)?;
+    let measure = utf16_for_anchor(segments, &id, intra)?;
+    Some((id, intra, measure))
+}
+
+/// Live statuses that prove a pending approval/question work row:
+/// pending, waiting, or running. Terminal and idle statuses are
+/// historical rows and never prove a pending request.
+fn is_pending_work_status(status: ActivityStatus) -> bool {
+    matches!(
+        status,
+        ActivityStatus::Pending | ActivityStatus::Waiting | ActivityStatus::Running
+    )
 }
 
 struct SegState {
@@ -240,10 +286,13 @@ struct SegState {
     utf16_len: usize,
     /// Flattened table cells of this segment, in row-major order.
     cells: Vec<TableCellData>,
+    /// Block height in points when this segment is a WorkLog leader
+    /// spacer; `None` for prose segments.
+    work_height: Option<u32>,
 }
 
 impl SegState {
-    fn from_rendered(message: Message, rendered: &RenderedSegment) -> Self {
+    fn from_rendered(message: Message, rendered: &RenderedSegment, work_height: Option<u32>) -> Self {
         Self {
             utf16_len: rendered.utf16_len(),
             plain: rendered.plain.clone(),
@@ -253,9 +302,49 @@ impl SegState {
                 .iter()
                 .flat_map(|table| table.rows.iter().flat_map(|row| row.iter().copied()))
                 .collect(),
+            work_height,
             message,
         }
     }
+}
+
+/// Item id named by a work-row key (`group:<firstItemId>` or
+/// `item:<id>`), without the prefix. Block ids stay bare leader
+/// message ids.
+fn work_key_item_id(key: &str) -> Option<&str> {
+    key.strip_prefix("group:")
+        .or_else(|| key.strip_prefix("item:"))
+}
+
+/// Smoke-proof paint receipt for one row's clickable header: a
+/// fixed-height, non-event canvas (no handlers, no hitbox,
+/// empty paint) for the 26 pt header strip. It sits on the
+/// uncached parent wrapper in `render`, exactly over the
+/// header, so its prepaint bounds stay fresh on every parent
+/// frame — a canvas inside the cached card subtree would only
+/// prepaint on a cache miss and record stale bounds. The real
+/// mouse-down receipt stays on the header itself (cards).
+/// Gated on `proof::is_active()`: normal rendering pays no key
+/// clone and no canvas element at all.
+fn header_receipt(key: &str) -> Option<gpui::AnyElement> {
+    if !proof::is_active() {
+        return None;
+    }
+    let receipt_key = key.to_string();
+    Some(
+        gpui::canvas(
+            move |bounds, _window, _cx| {
+                proof::record(&receipt_key, bounds);
+            },
+            |_bounds, _state, _window, _cx| {},
+        )
+        .absolute()
+        .left(px(0.))
+        .right(px(0.))
+        .top(px(0.))
+        .h(px(worklog::HEADER_HEIGHT_PT as f32))
+        .into_any_element(),
+    )
 }
 
 /// The transcript entity. See the module docs for the shell contract.
@@ -266,6 +355,17 @@ pub struct Transcript {
     pending: Vec<Message>,
     /// Tool-row message ids currently expanded.
     expanded_tools: HashSet<String>,
+    /// Action/work source: grouping, folds, and block heights.
+    worklog: worklog::WorkLog,
+    /// Row-scoped card entities keyed by row key, visible rows
+    /// only: pruned to the rendered set every frame and cleared
+    /// on a thread switch. Fold state stays in `worklog`; a card
+    /// holds only its row model, palette, and a weak handle back
+    /// here for clicks.
+    card_cache: HashMap<String, Entity<cards::WorkCard>>,
+    /// Actual work-spacer native edits (range replacement or
+    /// append) since creation; full builds do not count.
+    work_edits: u64,
     /// Whether new content keeps the viewport pinned to the
     /// bottom. The native query in [`Self::at_bottom`] is
     /// authoritative for the live position when present; this
@@ -303,6 +403,9 @@ impl Transcript {
             segments: Vec::new(),
             pending: Vec::new(),
             expanded_tools: HashSet::new(),
+            worklog: worklog::WorkLog::default(),
+            card_cache: HashMap::new(),
+            work_edits: 0,
             follow_bottom: true,
             pending_bottom: true,
             bottom_scheduled: false,
@@ -341,14 +444,48 @@ impl Transcript {
         } else {
             None
         };
+        // Same-thread selection remap by segment id + intra
+        // offset (history prepend shifts every range). A thread
+        // switch resets the selection after the rebuild instead:
+        // set_all only preserves the old range clamped, which
+        // would leak another thread's selection into this one.
+        #[cfg(target_os = "macos")]
+        let saved_selection: Option<(String, usize, String, usize)> = if same_thread {
+            self.native.as_ref().and_then(|native| {
+                let (location, length) = native.selected_range();
+                if length == 0 {
+                    return None;
+                }
+                let index = self.segment_index();
+                let start = anchor_for_utf16(&index, location)?;
+                let end = anchor_for_utf16(&index, location + length)?;
+                Some((start.0, start.1, end.0, end.1))
+            })
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "macos"))]
+        let saved_selection: Option<(String, usize, String, usize)> = None;
 
         self.pending.clear();
         self.thread_id = Some(thread_id.to_string());
+        if !same_thread {
+            self.worklog.reset();
+            self.card_cache.clear();
+            self.expanded_tools.clear();
+        }
+        self.worklog.rebuild(&messages);
         self.segments = messages
             .into_iter()
+            .filter(|m| m.action.is_none() || self.is_block_leader(m))
             .map(|m| {
+                let work_height = if self.is_block_leader(&m) {
+                    self.worklog.block(&m.id).map(|block| block.height)
+                } else {
+                    None
+                };
                 let rendered = self.render_for(&m);
-                SegState::from_rendered(m, &rendered)
+                SegState::from_rendered(m, &rendered, work_height)
             })
             .collect();
 
@@ -360,18 +497,23 @@ impl Transcript {
                 .map(|s| self.render_for(&s.message))
                 .collect();
             native.set_all(&rendered);
+            if !same_thread {
+                native.set_selected_range((0, 0));
+            } else if let Some((start_id, start_intra, end_id, end_intra)) = &saved_selection {
+                if let (Some(start), Some(end)) = (
+                    self.utf16_for_anchor(start_id, *start_intra),
+                    self.utf16_for_anchor(end_id, *end_intra),
+                ) {
+                    native.set_selected_range((start, end.saturating_sub(start)));
+                }
+            }
         }
 
         if preserve_anchor {
             self.follow_bottom = false;
             self.pending_bottom = false;
-            if let Some((id, intra)) = anchor {
-                if let Some(index) = self.utf16_for_anchor(&id, intra) {
-                    #[cfg(target_os = "macos")]
-                    if let Some(native) = &self.native {
-                        native.scroll_top_to_utf16(index);
-                    }
-                }
+            if let Some(anchor) = &anchor {
+                self.restore_anchor(anchor);
             }
         } else {
             self.follow_bottom = true;
@@ -541,14 +683,67 @@ impl Transcript {
         }
     }
 
+    /// Typed work-row proof for local/linked interactive harnesses:
+    /// `true` only when `thread_id` is the current thread and a
+    /// live leader segment's WorkLog block carries a row of
+    /// `kind` in a pending, waiting, or running state. A
+    /// historical terminal row of that kind does not count.
+    /// Reads the applied segments and blocks, never a stale
+    /// timeline.
+    pub(crate) fn has_work_row(
+        &self,
+        thread_id: &str,
+        kind: crate::model::ActivityKind,
+    ) -> bool {
+        if self.thread_id.as_deref() != Some(thread_id) {
+            return false;
+        }
+        self.segments
+            .iter()
+            .filter(|seg| {
+                seg.work_height.is_some()
+                    && self.worklog.leader(&seg.message.id) == Some(seg.message.id.as_str())
+            })
+            .any(|seg| {
+                self.worklog
+                    .block(&seg.message.id)
+                    .is_some_and(|block| {
+                        block
+                            .rows
+                            .iter()
+                            .any(|row| row.kind == kind && is_pending_work_status(row.status))
+                    })
+            })
+    }
+
+    /// Whether `message` leads its WorkLog block. `block()` alone
+    /// is not enough: it resolves every member to its block, so
+    /// group members would each mint a duplicate spacer. Only the
+    /// leader (`leader(id) == id`, bare block id) owns a segment.
+    fn is_block_leader(&self, message: &Message) -> bool {
+        message.action.is_some()
+            && self.worklog.leader(&message.id) == Some(message.id.as_str())
+    }
+
     fn render_for(&self, message: &Message) -> RenderedSegment {
+        if self.is_block_leader(message) {
+            let height = self
+                .worklog
+                .block(&message.id)
+                .map(|block| block.height)
+                .unwrap_or(0);
+            return spacer(&message.id, height);
+        }
         render_message(message, self.expanded_tools.contains(&message.id))
     }
 
-    fn segment_index(&self) -> Vec<(String, usize)> {
+    /// Borrowed `(message_id, utf16_len)` per segment: building
+    /// the index copies no id strings, so per-frame anchor scans
+    /// (notably `visible_work_rows`) stay allocation-light.
+    fn segment_index(&self) -> Vec<(&str, usize)> {
         self.segments
             .iter()
-            .map(|s| (s.message.id.clone(), s.utf16_len))
+            .map(|s| (s.message.id.as_str(), s.utf16_len))
             .collect()
     }
 
@@ -563,12 +758,18 @@ impl Transcript {
         utf16_for_anchor(&self.segment_index(), id, intra)
     }
 
-    /// Current top-of-viewport anchor as `(message_id, intra offset)`.
-    fn capture_anchor(&self) -> Option<(String, usize)> {
+    /// Current top-of-viewport anchor as `(message_id, intra
+    /// offset, exact viewport-relative line top)`. The line top is
+    /// measured before an edit and restored after it, so edits
+    /// above the viewport keep the same glyph at the same place.
+    fn capture_anchor(&self) -> Option<(String, usize, f64)> {
         #[cfg(target_os = "macos")]
         if let Some(native) = &self.native {
             let index = native.top_utf16_index();
-            return anchor_for_utf16(&self.segment_index(), index);
+            let (id, intra, measure_index) =
+                anchor_with_measure_index(&self.segment_index(), index)?;
+            let line_y = native.line_y(measure_index);
+            return Some((id, intra, line_y));
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -577,11 +778,11 @@ impl Transcript {
         None
     }
 
-    fn restore_anchor(&self, anchor: &(String, usize)) {
+    fn restore_anchor(&self, anchor: &(String, usize, f64)) {
         #[cfg(target_os = "macos")]
         if let Some(native) = &self.native {
             if let Some(index) = self.utf16_for_anchor(&anchor.0, anchor.1) {
-                native.scroll_top_to_utf16(index);
+                native.scroll_line_to(index, anchor.2);
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -622,33 +823,368 @@ impl Transcript {
     }
 
     fn apply_upsert(&mut self, message: Message) {
-        let rendered = self.render_for(&message);
-        if let Some(pos) = self
+        let seg_pos = self
             .segments
             .iter()
-            .position(|s| s.message.id == message.id)
-        {
-            if self.segments[pos].plain == rendered.plain {
-                // No visible change (e.g. a repeated delta): update
-                // the stored source and skip the native edit.
-                self.segments[pos].message = message;
-                return;
-            }
-            let start = self.seg_start(pos);
-            let old_len = self.segments[pos].utf16_len;
-            #[cfg(target_os = "macos")]
-            if let Some(native) = &self.native {
-                native.replace_segment(start, old_len, &rendered);
-            }
-            self.segments[pos] = SegState::from_rendered(message, &rendered);
+            .position(|s| s.message.id == message.id);
+        // A regular existing-prose delta must not touch the
+        // WorkLog: its grouping and folds remember the latest
+        // action state across prose streaming, and an action
+        // arriving after that prose still starts from it.
+        let existing_prose_delta = seg_pos.is_some_and(|pos| {
+            message.action.is_none()
+                && self.segments[pos].message.action.is_none()
+                && self.segments[pos].work_height.is_none()
+        });
+        let pre_leader = if existing_prose_delta {
+            None
         } else {
+            let pre = self.worklog.leader(&message.id).map(|id| id.to_string());
+            self.worklog.upsert(&message);
+            pre
+        };
+
+        if message.action.is_some() {
+            let leader_height = if self.is_block_leader(&message) {
+                self.worklog.block(&message.id).map(|block| block.height)
+            } else {
+                None
+            };
+            if let Some(height) = leader_height {
+                self.apply_leader_upsert(message, seg_pos, pre_leader, height);
+            } else {
+                self.apply_member_upsert(message, seg_pos);
+            }
+            return;
+        }
+        self.apply_prose_upsert(message, seg_pos);
+    }
+
+    fn apply_leader_upsert(
+        &mut self,
+        message: Message,
+        seg_pos: Option<usize>,
+        pre_leader: Option<String>,
+        height: u32,
+    ) {
+        match seg_pos {
+            Some(pos) => {
+                let old_height = self.segments[pos].work_height;
+                if old_height == Some(height) {
+                    // Status/label/detail changes live in the
+                    // WorkLog and repaint from there; the spacer
+                    // range is untouched.
+                    self.segments[pos].message = message;
+                } else {
+                    let rendered = spacer(&message.id, height);
+                    self.replace_segment_at(pos, message, &rendered, Some(height), true);
+                }
+            }
+            None => {
+                let rendered = spacer(&message.id, height);
+                if let Some(former) = pre_leader.filter(|id| id != &message.id) {
+                    if let Some(former_pos) =
+                        self.segments.iter().position(|s| s.message.id == former)
+                    {
+                        self.segments.insert(
+                            former_pos + 1,
+                            SegState::from_rendered(message, &rendered, Some(height)),
+                        );
+                        self.rebuild_native_all();
+                        return;
+                    }
+                }
+                self.append_segment_at(message, &rendered, Some(height), true);
+            }
+        }
+    }
+
+    fn apply_member_upsert(&mut self, message: Message, seg_pos: Option<usize>) {
+        let Some(leader_id) = self.worklog.leader(&message.id).map(|id| id.to_string()) else {
+            return;
+        };
+        if let Some(pos) = seg_pos {
+            // Membership changed in place: this segment must go.
+            // A middle removal has no range API, so rebuild once.
+            self.segments.remove(pos);
+            self.rebuild_native_all();
+            return;
+        }
+        let Some(pos) = self
+            .segments
+            .iter()
+            .position(|s| s.message.id == leader_id)
+        else {
+            return;
+        };
+        let Some(height) = self.worklog.block(&leader_id).map(|block| block.height) else {
+            return;
+        };
+        if self.segments[pos].work_height != Some(height) {
+            let leader_message = self.segments[pos].message.clone();
+            let rendered = spacer(&leader_id, height);
+            self.replace_segment_at(pos, leader_message, &rendered, Some(height), true);
+        }
+    }
+
+    fn apply_prose_upsert(&mut self, message: Message, seg_pos: Option<usize>) {
+        let rendered = self.render_for(&message);
+        match seg_pos {
+            Some(pos) if self.segments[pos].work_height.is_none() => {
+                if self.segments[pos].plain == rendered.plain {
+                    self.segments[pos].message = message;
+                    return;
+                }
+                self.replace_segment_at(pos, message, &rendered, None, false);
+            }
+            Some(pos) => {
+                // Was a leader spacer; convert in place to prose.
+                self.replace_segment_at(pos, message, &rendered, None, true);
+            }
+            None => self.append_segment_at(message, &rendered, None, false),
+        }
+    }
+
+    fn replace_segment_at(
+        &mut self,
+        pos: usize,
+        message: Message,
+        rendered: &RenderedSegment,
+        work_height: Option<u32>,
+        count_work_edit: bool,
+    ) {
+        let start = self.seg_start(pos);
+        let old_len = self.segments[pos].utf16_len;
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            native.replace_segment(start, old_len, rendered);
+            if count_work_edit {
+                self.work_edits += 1;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = count_work_edit;
+        self.segments[pos] = SegState::from_rendered(message, rendered, work_height);
+    }
+
+    fn append_segment_at(
+        &mut self,
+        message: Message,
+        rendered: &RenderedSegment,
+        work_height: Option<u32>,
+        count_work_edit: bool,
+    ) {
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            native.append_segment(rendered);
+            if count_work_edit {
+                self.work_edits += 1;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = count_work_edit;
+        self.segments
+            .push(SegState::from_rendered(message, rendered, work_height));
+    }
+
+    /// Full native rebuild after a structural membership change
+    /// (never on a regular upsert). Stored spacer heights are
+    /// resynced from the WorkLog first.
+    fn rebuild_native_all(&mut self) {
+        let heights: Vec<Option<u32>> = self
+            .segments
+            .iter()
+            .map(|seg| {
+                if seg.message.action.is_some()
+                    && self.worklog.leader(&seg.message.id) == Some(seg.message.id.as_str())
+                {
+                    self.worklog.block(&seg.message.id).map(|b| b.height)
+                } else if seg.message.action.is_some() {
+                    None
+                } else {
+                    seg.work_height
+                }
+            })
+            .collect();
+        for (seg, height) in self.segments.iter_mut().zip(heights) {
+            seg.work_height = height;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            let rendered: Vec<RenderedSegment> = self
+                .segments
+                .iter()
+                .map(|s| self.render_for(&s.message))
+                .collect();
+            native.set_all(&rendered);
+        }
+    }
+
+    /// Toggle one work row by its prefixed key. The stripped item
+    /// id resolves to the bare block leader whose spacer alone is
+    /// replaced when the block height changes.
+    pub(crate) fn toggle_work(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(item_id) = work_key_item_id(key) else {
+            return;
+        };
+        let item_id = item_id.to_string();
+        let leader_id = self
+            .worklog
+            .leader(&item_id)
+            .map(|id| id.to_string())
+            .filter(|id| self.worklog.block(id).is_some())
+            .or_else(|| self.worklog.block(&item_id).map(|block| block.id.clone()));
+        let Some(leader_id) = leader_id else {
+            return;
+        };
+        let Some(pos) = self
+            .segments
+            .iter()
+            .position(|s| s.message.id == leader_id)
+        else {
+            if self.worklog.toggle(key) {
+                cx.notify();
+            }
+            return;
+        };
+
+        let stick = self.at_bottom();
+        let anchor = if stick { None } else { self.capture_anchor() };
+        let old_height = self.segments[pos].work_height;
+        if !self.worklog.toggle(key) {
+            return;
+        }
+        if let Some(new_height) = self.worklog.block(&leader_id).map(|b| b.height) {
+            if old_height.is_some() && old_height != Some(new_height) {
+                let leader_message = self.segments[pos].message.clone();
+                let rendered = spacer(&leader_id, new_height);
+                self.replace_segment_at(
+                    pos,
+                    leader_message,
+                    &rendered,
+                    Some(new_height),
+                    true,
+                );
+            }
+        }
+        if stick {
+            self.follow_bottom = true;
             #[cfg(target_os = "macos")]
             if let Some(native) = &self.native {
-                native.append_segment(&rendered);
+                native.scroll_to_bottom();
             }
-            self.segments
-                .push(SegState::from_rendered(message, &rendered));
+            self.fallback_scroll.scroll_to_bottom();
+        } else if let Some(anchor) = &anchor {
+            self.restore_anchor(anchor);
         }
+        cx.notify();
+    }
+
+    /// The exposed row named by its prefixed key, resolved
+    /// through the containing block (O(1) block index, then the
+    /// block's few exposed rows).
+    fn work_row_by_key(&self, key: &str) -> Option<&worklog::WorkRow> {
+        let member = work_key_item_id(key)?;
+        self.worklog
+            .block(member)?
+            .rows
+            .iter()
+            .find(|row| row.key == key)
+    }
+
+    /// The cached card entity for `key`'s current row model, plus
+    /// the row's definite height in points for the cache style.
+    /// An existing entity is notified only when its row model or
+    /// the palette actually changed; an unchanged entity is
+    /// reused as-is so its cached subtree survives the frame.
+    /// The row is cloned only on create/update, never per frame.
+    fn card_for(
+        &mut self,
+        key: &str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<(Entity<cards::WorkCard>, f32)> {
+        enum CardAction {
+            Keep(Entity<cards::WorkCard>),
+            Update(Entity<cards::WorkCard>, worklog::WorkRow),
+            Create(worklog::WorkRow),
+        }
+        let (action, height) = {
+            let row = self.work_row_by_key(key)?;
+            let height = cards::row_height_px(row);
+            let action = match self.card_cache.get(key) {
+                Some(entity) if entity.read(cx).matches(row, palette) => {
+                    CardAction::Keep(entity.clone())
+                }
+                Some(entity) => CardAction::Update(entity.clone(), row.clone()),
+                None => CardAction::Create(row.clone()),
+            };
+            (action, height)
+        };
+        match action {
+            CardAction::Keep(entity) => Some((entity, height)),
+            CardAction::Update(entity, row) => {
+                entity.update(cx, |card, cx| card.set_model(row, palette, cx));
+                Some((entity, height))
+            }
+            CardAction::Create(row) => {
+                let weak = cx.weak_entity();
+                let entity = cx.new(|_cx| cards::WorkCard::new(row, palette, weak));
+                self.card_cache.insert(key.to_string(), entity.clone());
+                Some((entity, height))
+            }
+        }
+    }
+
+    /// Visible work rows with viewport-relative tops, in segment
+    /// order. The scan starts at the segment holding the top
+    /// character (plus the leader just before it) and measures
+    /// each visible block's line top once; prose between blocks
+    /// costs no measurement.
+    #[cfg(target_os = "macos")]
+    fn visible_work_rows(&self) -> Vec<(&worklog::WorkRow, f64)> {
+        let Some(native) = &self.native else {
+            return Vec::new();
+        };
+        let (_, viewport_height) = native.viewport_size();
+        if viewport_height <= 0.0 || self.segments.is_empty() {
+            return Vec::new();
+        }
+        let top = native.top_utf16_index();
+        // Position form on the borrowed index: no id string is
+        // cloned and no second scan resolves the anchor segment.
+        let Some((anchor_pos, _)) = anchor_pos_for_utf16(&self.segment_index(), top) else {
+            return Vec::new();
+        };
+        let start_pos = anchor_pos.saturating_sub(1);
+        let mut offset = self.seg_start(start_pos);
+        let mut visible = Vec::new();
+        for pos in start_pos..self.segments.len() {
+            let seg = &self.segments[pos];
+            if let Some(block_height) = seg.work_height {
+                let top_y = native.line_y(offset);
+                if top_y >= viewport_height {
+                    break;
+                }
+                if top_y + f64::from(block_height) > 0.0 {
+                    if let Some(block) = self.worklog.block(&seg.message.id) {
+                        let mut row_top = top_y;
+                        for row in &block.rows {
+                            if row_top >= viewport_height {
+                                break;
+                            }
+                            let row_height = f64::from(row.height);
+                            if row_top + row_height > 0.0 {
+                                visible.push((row, row_top));
+                            }
+                            row_top += row_height;
+                        }
+                    }
+                }
+            }
+            offset += seg.utf16_len + SEPARATOR_UTF16;
+        }
+        visible
     }
 
     /// Re-render one segment after a tool toggle, preserving the
@@ -667,7 +1203,8 @@ impl Transcript {
         if let Some(native) = &self.native {
             native.replace_segment(start, old_len, &rendered);
         }
-        self.segments[pos] = SegState::from_rendered(message, &rendered);
+        let work_height = self.segments[pos].work_height;
+        self.segments[pos] = SegState::from_rendered(message, &rendered, work_height);
         if let Some(anchor) = &anchor {
             self.restore_anchor(anchor);
         }
@@ -851,8 +1388,9 @@ impl Transcript {
         }));
         // Live appearance flips rebuild the native colors immediately,
         // even between frames; render-time sync is the backstop.
-        self._appearance_sub = Some(cx.observe_window_appearance(window, |this, window, _cx| {
+        self._appearance_sub = Some(cx.observe_window_appearance(window, |this, window, cx| {
             this.sync_palette(window);
+            cx.notify();
         }));
     }
 
@@ -922,12 +1460,54 @@ impl Render for Transcript {
 
         #[cfg(target_os = "macos")]
         if let Some(view) = self.native_view.clone() {
-            return div()
+            let palette = Palette::for_window(window);
+            let mut root = div()
                 .relative()
                 .size_full()
                 .min_h(px(0.))
-                .child(view)
-                .into_any_element();
+                .overflow_hidden()
+                .child(view);
+            // Owned (key, top) descriptors: resolving each row
+            // through the cache needs `&mut self`, which the
+            // borrowed rows from `visible_work_rows` would block.
+            let visible: Vec<(String, f64)> = self
+                .visible_work_rows()
+                .into_iter()
+                .map(|(row, top)| (row.key.clone(), top))
+                .collect();
+            let mut rendered_keys: HashSet<String> = HashSet::new();
+            for (key, top) in &visible {
+                let Some((entity, height)) = self.card_for(key, palette, cx) else {
+                    continue;
+                };
+                rendered_keys.insert(key.clone());
+                // Uncached wrapper: the receipt canvas on it
+                // prepaints fresh every parent frame, exactly
+                // over the card's 26 pt header strip. The canvas
+                // exists only while the smoke proof is armed.
+                let mut wrapper = div()
+                    .absolute()
+                    .left(px(0.))
+                    .right(px(0.))
+                    .top(px(*top as f32))
+                    .h(px(height))
+                    .block_mouse_except_scroll()
+                    .child(
+                        entity.cached(
+                            StyleRefinement::default()
+                                .w_full()
+                                .h(px(height)),
+                        ),
+                    );
+                if let Some(receipt) = header_receipt(key) {
+                    wrapper = wrapper.child(receipt);
+                }
+                root = root.child(wrapper);
+            }
+            // Bounded to visible only: rows that scrolled away
+            // (or left the block) drop their card entity here.
+            self.card_cache.retain(|key, _| rendered_keys.contains(key));
+            return root.into_any_element();
         }
 
         // Fallback for non-macOS platforms and headless test apps:
@@ -945,9 +1525,56 @@ impl Render for Transcript {
             .p(px(12.))
             .overflow_y_scroll()
             .track_scroll(&self.fallback_scroll);
-        for seg in &self.segments {
-            column = column.child(div().child(seg.plain.clone()));
+        // Owned descriptors first (same `&mut self` reason as the
+        // native path): prose text or a card row key, in order.
+        enum FallbackItem {
+            Prose(String),
+            Card(String),
         }
+        let mut items: Vec<FallbackItem> = Vec::new();
+        for seg in &self.segments {
+            if seg.work_height.is_some() {
+                if let Some(block) = self.worklog.block(&seg.message.id) {
+                    for row in &block.rows {
+                        items.push(FallbackItem::Card(row.key.clone()));
+                    }
+                }
+            } else {
+                items.push(FallbackItem::Prose(seg.plain.clone()));
+            }
+        }
+        let mut rendered_keys: HashSet<String> = HashSet::new();
+        for item in items {
+            match item {
+                FallbackItem::Prose(text) => {
+                    column = column.child(div().child(text));
+                }
+                FallbackItem::Card(key) => {
+                    if let Some((entity, height)) = self.card_for(&key, palette, cx) {
+                        rendered_keys.insert(key.clone());
+                        // Same uncached receipt wrapper as the
+                        // native path, over the header strip
+                        // (armed smoke proof only).
+                        let mut wrapper = div()
+                            .relative()
+                            .w_full()
+                            .h(px(height))
+                            .child(
+                                entity.cached(
+                                    StyleRefinement::default()
+                                        .w_full()
+                                        .h(px(height)),
+                                ),
+                            );
+                        if let Some(receipt) = header_receipt(&key) {
+                            wrapper = wrapper.child(receipt);
+                        }
+                        column = column.child(wrapper);
+                    }
+                }
+            }
+        }
+        self.card_cache.retain(|key, _| rendered_keys.contains(key));
         column.into_any_element()
     }
 }
@@ -956,10 +1583,10 @@ impl Render for Transcript {
 mod tests {
     use super::*;
 
-    fn index_of(ids: &[&str], lens: &[usize]) -> Vec<(String, usize)> {
+    fn index_of<'a>(ids: &[&'a str], lens: &[usize]) -> Vec<(&'a str, usize)> {
         ids.iter()
             .zip(lens.iter())
-            .map(|(id, len)| ((*id).to_string(), *len))
+            .map(|(id, len)| (*id, *len))
             .collect()
     }
 
@@ -1048,6 +1675,157 @@ mod tests {
             [(7usize, [].as_slice()), (3, [(1usize, 2usize)].as_slice())].into_iter(),
         );
         assert_eq!(ranges, vec![(10, 2)]);
+    }
+
+    #[test]
+    fn work_key_item_id_strips_prefixes() {
+        assert_eq!(work_key_item_id("group:first-1"), Some("first-1"));
+        assert_eq!(work_key_item_id("item:member-2"), Some("member-2"));
+        assert_eq!(work_key_item_id("bare-id"), None);
+        assert_eq!(work_key_item_id(""), None);
+    }
+
+    #[test]
+    fn anchor_on_either_separator_char_maps_to_next_segment_start() {
+        // Regression: either separator unit used to fall through
+        // to the next segment and subtract past its start
+        // (`index - start` underflow panic at transcript.rs:195).
+        // "aa" [0,2), sep [2,4), "bbb" [4,7), sep [7,9), "c" [9,10).
+        let segs = index_of(&["a", "b", "c"], &[2, 3, 1]);
+        assert_eq!(anchor_for_utf16(&segs, 2), Some(("b".into(), 0)));
+        assert_eq!(anchor_for_utf16(&segs, 3), Some(("b".into(), 0)));
+        assert_eq!(anchor_for_utf16(&segs, 7), Some(("c".into(), 0)));
+        assert_eq!(anchor_for_utf16(&segs, 8), Some(("c".into(), 0)));
+        assert_eq!(anchor_pos_for_utf16(&segs, 2), Some((1, 0)));
+        assert_eq!(anchor_pos_for_utf16(&segs, 3), Some((1, 0)));
+        // The inverse lands on the next segment's real start.
+        assert_eq!(utf16_for_anchor(&segs, "b", 0), Some(4));
+        assert_eq!(utf16_for_anchor(&segs, "c", 0), Some(9));
+        // End of the last segment itself is its own end anchor.
+        assert_eq!(anchor_for_utf16(&segs, 10), Some(("c".into(), 1)));
+    }
+
+    #[test]
+    fn capture_measure_index_normalizes_separator_top_to_next_segment() {
+        // Regression: capture must measure the same normalized
+        // index restore scrolls to. A top index inside a separator
+        // maps to the next segment's start; measuring the
+        // separator index itself sat one blank line above it.
+        // "aa" [0,2), sep [2,4), "bbb" [4,7), sep [7,9), "c" [9,10).
+        let segs = index_of(&["a", "b", "c"], &[2, 3, 1]);
+        // In-segment indices measure themselves.
+        assert_eq!(
+            anchor_with_measure_index(&segs, 0),
+            Some(("a".to_string(), 0, 0))
+        );
+        assert_eq!(
+            anchor_with_measure_index(&segs, 6),
+            Some(("b".to_string(), 2, 6))
+        );
+        // Either separator unit measures the next segment's start,
+        // which is exactly the index `utf16_for_anchor` restores.
+        assert_eq!(
+            anchor_with_measure_index(&segs, 2),
+            Some(("b".to_string(), 0, 4))
+        );
+        assert_eq!(
+            anchor_with_measure_index(&segs, 3),
+            Some(("b".to_string(), 0, 4))
+        );
+        assert_eq!(
+            anchor_with_measure_index(&segs, 7),
+            Some(("c".to_string(), 0, 9))
+        );
+        assert_eq!(
+            anchor_with_measure_index(&segs, 8),
+            Some(("c".to_string(), 0, 9))
+        );
+        // Past the end clamps to the last segment's end, and that
+        // clamped index is both the measure and restore index.
+        assert_eq!(
+            anchor_with_measure_index(&segs, 10),
+            Some(("c".to_string(), 1, 10))
+        );
+        assert_eq!(
+            anchor_with_measure_index(&segs, 99),
+            Some(("c".to_string(), 1, 10))
+        );
+        assert_eq!(anchor_with_measure_index(&[], 0), None);
+    }
+
+    #[test]
+    fn pending_work_status_excludes_historical_terminal_rows() {
+        for status in [
+            ActivityStatus::Pending,
+            ActivityStatus::Waiting,
+            ActivityStatus::Running,
+        ] {
+            assert!(is_pending_work_status(status), "{status:?} is pending");
+        }
+        for status in [
+            ActivityStatus::Idle,
+            ActivityStatus::Done,
+            ActivityStatus::Failed,
+            ActivityStatus::Cancelled,
+            ActivityStatus::Interrupted,
+        ] {
+            assert!(
+                !is_pending_work_status(status),
+                "{status:?} is historical, never pending proof"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_content_messages_render_nonempty_segments() {
+        use crate::model::Role;
+
+        // Production segments are never zero-length: empty prose
+        // still carries its role label, an empty System row still
+        // carries the "System" summary fallback, and a work
+        // spacer is one space. A zero-length segment would own no
+        // joined index and break the anchor mapping above.
+        for (role, expected) in [(Role::User, "You"), (Role::Assistant, "Assistant")] {
+            let seg = render_message(&Message::new("empty", role, ""), false);
+            assert_eq!(seg.plain, expected);
+            assert!(seg.utf16_len() > 0, "{role:?} empty prose must render");
+        }
+        let system = Message::new("empty-system", Role::System, "");
+        assert_eq!(render_message(&system, false).plain, "▸ System");
+        assert_eq!(render_message(&system, true).plain, "▾ System");
+        assert!(render_message(&system, false).utf16_len() > 0);
+        let space = spacer("work-empty", 26);
+        assert_eq!(space.plain, " ");
+        assert_eq!(space.utf16_len(), 1);
+    }
+
+    #[test]
+    fn anchor_on_empty_segment_maps_onward_without_panic() {
+        // A zero-length segment owns no joined index: its start
+        // is its own separator, so it anchors to the following
+        // segment at offset 0 instead of underflowing.
+        let leading = index_of(&["empty", "b"], &[0, 3]);
+        assert_eq!(anchor_for_utf16(&leading, 0), Some(("b".into(), 0)));
+        assert_eq!(anchor_for_utf16(&leading, 1), Some(("b".into(), 0)));
+        assert_eq!(anchor_for_utf16(&leading, 2), Some(("b".into(), 0)));
+        assert_eq!(anchor_for_utf16(&leading, 4), Some(("b".into(), 2)));
+
+        // "aa" [0,2), sep [2,4), "" at 4, sep [4,6), "c" [6,7).
+        let middle = index_of(&["a", "empty", "c"], &[2, 0, 1]);
+        assert_eq!(anchor_for_utf16(&middle, 2), Some(("empty".into(), 0)));
+        assert_eq!(anchor_for_utf16(&middle, 3), Some(("empty".into(), 0)));
+        assert_eq!(anchor_for_utf16(&middle, 4), Some(("c".into(), 0)));
+        assert_eq!(anchor_for_utf16(&middle, 5), Some(("c".into(), 0)));
+        assert_eq!(anchor_for_utf16(&middle, 6), Some(("c".into(), 0)));
+        assert_eq!(utf16_for_anchor(&middle, "empty", 0), Some(4));
+        assert_eq!(utf16_for_anchor(&middle, "c", 0), Some(6));
+
+        // Trailing empty segment: its separator clamps to its end.
+        let trailing = index_of(&["a", "empty"], &[3, 0]);
+        assert_eq!(anchor_for_utf16(&trailing, 3), Some(("empty".into(), 0)));
+        assert_eq!(anchor_for_utf16(&trailing, 4), Some(("empty".into(), 0)));
+        assert_eq!(anchor_for_utf16(&trailing, 5), Some(("empty".into(), 0)));
+        assert_eq!(anchor_for_utf16(&trailing, 99), Some(("empty".into(), 0)));
     }
 
     #[test]

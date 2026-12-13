@@ -11,8 +11,15 @@
 //!   [`PocRoot::controls_catalog`], `Event::Requests` to
 //!   [`PocRoot::controls_requests`], `Event::Response` to
 //!   [`PocRoot::controls_response`], and `Event::Policy` to
-//!   [`PocRoot::controls_policy`]. `render_controls` is called above
-//!   the composer area (also with no selection, for the new sheet).
+//!   [`PocRoot::controls_policy`]. `render_pending_rows` renders the
+//!   selected thread's request cards as the sticky trailing rows of
+//!   the timeline area (immediately after the scrollable transcript,
+//!   before the composer); `render_controls` renders only the
+//!   pickers and the new-thread sheet above the composer (also with
+//!   no selection, for the new sheet). A request card renders in
+//!   exactly one of those two places — never both — and only for
+//!   its exact scoped key, so a card can never appear on the wrong
+//!   thread.
 //! - Sends go through `controls_choice(key)`: poc.rs replaces the live
 //!   `Command::Send` with `Command::SendWith { choice }` and new-thread
 //!   creation with `controls_new(project)`; the sheet's confirm calls
@@ -39,13 +46,22 @@
 //! - Menus expand inline in the layout flow (no absolute overlay), so
 //!   options stay clickable at the painted center; the open-menu
 //!   chips and the questions region are height-bounded scroll areas
-//!   (120px / 200px) so very large catalogs or multi-question cards
-//!   cannot push the composer (or the submit row, which sits outside
-//!   the questions scroll) offscreen at 820×560. Fixture-size content
-//!   (devReplay provider, bench-stream model, one question) fits the
-//!   bound outright, so every fixture option is visible without
-//!   scrolling. Empty/offline catalogs render the current (or thread
-//!   metadata) values as disabled labels instead of menus.
+//!   (120px / 128px) so very large catalogs or multi-question cards
+//!   cannot push the composer offscreen at 820×560 (the submit row
+//!   sits outside the questions scroll, inside the card). The
+//!   pending strip itself is also height-bounded (256px scroll), so
+//!   the transcript above keeps a usable viewport. A fixture-size
+//!   card (devReplay provider, bench-stream model, one question)
+//!   fits the strip bound outright, submit row included; taller
+//!   content (long detail text, several cards) scrolls inside the
+//!   strip, and its submit row is then reached by strip-scrolling,
+//!   not visible at the top. The strip's one scroll handle is
+//!   reset to the top whenever the shown scoped key or request
+//!   ids change, so a new prompt never opens mid-scroll;
+//!   re-renders of the same strip keep the offset, so long prompts
+//!   stay scrollable without snapping back. Empty/offline catalogs
+//!   render the current (or thread metadata) values as disabled
+//!   labels instead of menus.
 //! - Free text uses one dedicated `kcode_composer::Composer` per
 //!   (key, request, question). Its Return re-stores the draft instead
 //!   of submitting; `submit-input` sends the whole answer.
@@ -134,7 +150,13 @@ const DEFAULT_INTERACTION: &str = "default";
 const MENU_MAX_H: f32 = 120.;
 /// Height bound for a request card's questions region. The submit
 /// row sits outside the scroll so submission stays reachable.
-const QUESTIONS_MAX_H: f32 = 200.;
+const QUESTIONS_MAX_H: f32 = 128.;
+/// Height bound for the sticky pending strip in the timeline area.
+/// A fixture-size card (title, detail, questions region, submit
+/// row) fits outright; anything taller (long detail, several
+/// cards) scrolls inside the strip instead of squeezing the
+/// transcript viewport away at 820×560.
+const PENDING_MAX_H: f32 = 256.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum MenuKind {
@@ -224,6 +246,18 @@ pub struct Controls {
     answer_subs: Vec<((String, String, String), Subscription)>,
     menu_scrolls: BTreeMap<(String, MenuKind), ScrollHandle>,
     request_scrolls: BTreeMap<(String, String), ScrollHandle>,
+    /// Scroll position of the sticky pending strip (timeline area).
+    /// One handle serves every scoped key and request, so
+    /// `pending_shown` records what the strip last showed and
+    /// `sync_pending_scroll` resets this handle to the top when
+    /// that identity changes.
+    pending_scroll: ScrollHandle,
+    /// `(scoped key, request ids in render order)` last shown in
+    /// the pending strip, or `None` when the strip was empty or
+    /// unselected. A change against this value (navigation to
+    /// another thread, a new or resolved request) resets
+    /// `pending_scroll`; an unchanged value preserves it.
+    pending_shown: Option<(String, Vec<String>)>,
     new_sheet: Option<NewSheet>,
     sheet_focus: Option<FocusHandle>,
 }
@@ -1233,6 +1267,16 @@ impl Controls {
         sheet.selected_at_open.as_deref() != selected
     }
 
+    /// True when any request is stored for exactly `key`. The
+    /// sticky pending strip renders only for the selected key, so
+    /// this is also the strip-visibility predicate poc.rs uses to
+    /// preserve the bottom pin when the strip appears or clears.
+    fn pending_visible(&self, key: &str) -> bool {
+        self.requests
+            .get(key)
+            .is_some_and(|list| !list.is_empty())
+    }
+
     /// `("approval" | "input", busy)` for the first request stored
     /// for `key`, else `None`.
     fn pending_kind(&self, key: &str) -> Option<(&'static str, bool)> {
@@ -1243,6 +1287,23 @@ impl Controls {
             "input"
         };
         Some((kind, self.is_pending(key, &request.id)))
+    }
+
+    /// Point the shared pending-strip scroll at what is about to
+    /// be shown: `Some((key, ids))` for a rendered strip, `None`
+    /// for an empty or unselected one. When the identity differs
+    /// from the strip last shown, reset the scroll to the top so
+    /// the new prompt opens at its start instead of inheriting
+    /// the previous thread's or request's scrolled-down offset.
+    /// Re-rendering the same strip (option picks, draft edits)
+    /// keeps the offset, so a long prompt stays scrollable.
+    fn sync_pending_scroll(&mut self, shown: Option<(&str, &[String])>) {
+        let shown = shown.map(|(key, ids)| (key.to_string(), ids.to_vec()));
+        if self.pending_shown != shown {
+            self.pending_scroll
+                .set_offset(gpui::Point::new(px(0.), px(0.)));
+            self.pending_shown = shown;
+        }
     }
 
     fn reset_picks(&mut self, key: &str) {
@@ -1720,32 +1781,15 @@ impl PocRoot {
         // caption mirror) before anything renders.
         self.controls_drop_stale_sheet();
         let selected = self.state.selected.clone();
-        // Fold typed answer drafts in before completeness checks.
-        if let Some(key) = &selected {
-            let ids: Vec<String> = self
-                .controls
-                .requests
-                .get(key)
-                .map_or_else(Vec::new, |list| list.iter().map(|r| r.id.clone()).collect());
-            for id in ids {
-                self.controls_sync_answer_drafts(key, &id, cx);
-            }
-        }
+        // Composer area only: the new-thread sheet or the selected
+        // thread's pickers. Pending request cards live in the
+        // timeline's sticky trailing strip (`render_pending_rows`),
+        // rendered exactly once per frame there — never here too.
         // poc.rs renders this inside the composer area (already
-        // px16 + gap2), so no horizontal padding here: cards align
+        // px16 + gap2), so no horizontal padding here: rows align
         // with the composer box edges.
         let mut column = div().flex().flex_col().gap(px(8.)).w_full();
         let mut any = false;
-        // Requests render before pickers (linked keys included: the
-        // actor routes their catalog and responds over the verified
-        // peer client, so controls treat every key alike).
-        if let Some(key) = &selected {
-            let requests = self.controls.requests.get(key).cloned().unwrap_or_default();
-            for request in &requests {
-                column = column.child(self.render_request_card(key, request, palette, cx));
-                any = true;
-            }
-        }
         if let Some(sheet) = self.controls.new_sheet.clone() {
             column = column.child(self.render_new_sheet(&sheet, palette, cx));
             any = true;
@@ -1758,6 +1802,80 @@ impl PocRoot {
         } else {
             div()
         }
+    }
+
+    /// True when the selected thread (exact scoped key, linked
+    /// included) has a pending request to show in the sticky strip.
+    pub(super) fn controls_pending_visible(&self) -> bool {
+        self.state
+            .selected
+            .as_deref()
+            .is_some_and(|key| self.controls.pending_visible(key))
+    }
+
+    /// The sticky trailing pending rows for the timeline area:
+    /// poc.rs places this immediately after the scrollable
+    /// transcript and before the composer. Renders only the
+    /// selected thread's requests (exact scoped key; linked keys
+    /// included — the actor routes their responds over the verified
+    /// peer client, so controls treat every key alike), using the
+    /// same cards, chips, dedicated answer composers, pending
+    /// fields, busy/dedup marks, and probes as before. Empty (a
+    /// zero-height div) when nothing is pending for the selection,
+    /// and never a card for another thread: other keys' requests
+    /// stay stored per key until their thread is selected.
+    pub(super) fn render_pending_rows(
+        &mut self,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        // Same stale-sheet retirement `render_controls` performs,
+        // so a sheet from an earlier conversation never shows for
+        // even one frame beside this strip (`render_controls`
+        // re-checks idempotently later in the frame).
+        self.controls_drop_stale_sheet();
+        let Some(key) = self.state.selected.clone() else {
+            self.controls.sync_pending_scroll(None);
+            return div();
+        };
+        let requests = self.controls.requests.get(&key).cloned().unwrap_or_default();
+        if requests.is_empty() {
+            self.controls.sync_pending_scroll(None);
+            return div();
+        }
+        // One shared scroll handle for every key/request: reset
+        // it to the top when the strip's scoped key or request
+        // ids differ from what it last showed (navigation, a new
+        // or resolved request), and leave it alone for re-renders
+        // of the same strip.
+        let ids: Vec<String> = requests.iter().map(|r| r.id.clone()).collect();
+        self.controls.sync_pending_scroll(Some((&key, &ids)));
+        // Fold typed answer drafts in before completeness checks
+        // (the same sync the composer-area render used to do).
+        for request in &requests {
+            self.controls_sync_answer_drafts(&key, &request.id, cx);
+        }
+        let mut column = div().flex().flex_col().gap(px(8.)).w_full();
+        for request in &requests {
+            column = column.child(self.render_request_card(&key, request, palette, cx));
+        }
+        div()
+            .flex_none()
+            .w_full()
+            .px(px(16.))
+            .py(px(8.))
+            .border_t_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.paper))
+            .child(
+                div()
+                    .id("poc-pending-rows")
+                    .w_full()
+                    .max_h(px(PENDING_MAX_H))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.controls.pending_scroll)
+                    .child(column),
+            )
     }
 
     fn render_request_card(
@@ -1853,8 +1971,11 @@ impl PocRoot {
             );
         } else {
             // Questions live in a height-bounded scroll region; the
-            // submit row below stays outside it, always reachable.
-            // A fixture-size card fits the bound outright.
+            // submit row stays outside it, inside the card, so
+            // scrolling the questions never moves it. A
+            // fixture-size card fits the strip bound outright; a
+            // taller card's submit row is reached by scrolling
+            // the strip.
             let scroll_handle = self.request_scroll_handle(key, &request.id);
             let mut questions = div().flex().flex_col().gap(px(8.)).w_full();
             for (q_idx, question) in request.questions.iter().enumerate() {
@@ -2918,6 +3039,82 @@ mod tests {
         let _ = controls.apply_requests("t2", vec![input_request()]);
         assert_eq!(controls.pending_kind("t2"), Some(("input", false)));
         assert_eq!(controls.pending_kind("t3"), None);
+    }
+
+    #[test]
+    fn pending_visible_is_scoped_to_the_exact_key() {
+        // The sticky strip renders only for the selected key: a
+        // request stored for another (or linked) thread must never
+        // make this thread's strip appear, and clearing one key
+        // leaves the others untouched.
+        let mut controls = Controls::default();
+        assert!(!controls.pending_visible("t1"));
+        let _ = controls.apply_requests("t1", vec![approval()]);
+        let _ = controls.apply_requests("linked\u{0}t1", vec![input_request()]);
+        assert!(controls.pending_visible("t1"));
+        assert!(controls.pending_visible("linked\u{0}t1"));
+        assert!(!controls.pending_visible("t2"));
+        assert!(!controls.pending_visible(""));
+        controls.apply_response("t1", "req-1", None);
+        assert!(!controls.pending_visible("t1"), "resolved card clears");
+        assert!(
+            controls.pending_visible("linked\u{0}t1"),
+            "clearing one key never clears another"
+        );
+        let _ = controls.apply_requests("linked\u{0}t1", Vec::new());
+        assert!(!controls.pending_visible("linked\u{0}t1"));
+    }
+
+    #[test]
+    fn pending_scroll_resets_when_shown_key_or_requests_change() {
+        // The strip's one scroll handle is shared across scoped
+        // keys and requests: a scrolled-down offset must not hide
+        // the start of the next thread's (or next) prompt, while
+        // re-renders of the same strip keep the user's scroll.
+        let mut controls = Controls::default();
+        let _ = controls.apply_requests("t1", vec![approval()]);
+        let _ = controls.apply_requests("t2", vec![input_request()]);
+        let top = gpui::Point::new(px(0.), px(0.));
+        let scrolled = gpui::Point::new(px(0.), px(-120.));
+        let t1_ids = vec!["req-1".to_string()];
+        let t2_ids = vec!["req-2".to_string()];
+
+        controls.sync_pending_scroll(Some(("t1", &t1_ids)));
+        assert_eq!(controls.pending_scroll.offset(), top);
+        // User scrolls the long prompt, then a re-render of the
+        // same strip (pick/draft edit) keeps that offset.
+        controls.pending_scroll.set_offset(scrolled);
+        controls.sync_pending_scroll(Some(("t1", &t1_ids)));
+        assert_eq!(
+            controls.pending_scroll.offset(),
+            scrolled,
+            "same strip keeps its scroll"
+        );
+        // Navigation to another scoped key resets to the top.
+        controls.sync_pending_scroll(Some(("t2", &t2_ids)));
+        assert_eq!(
+            controls.pending_scroll.offset(),
+            top,
+            "new scoped key opens at the top"
+        );
+        // A request change under the same key also resets.
+        controls.pending_scroll.set_offset(scrolled);
+        let t2_ids_two = vec!["req-2".to_string(), "req-1".to_string()];
+        controls.sync_pending_scroll(Some(("t2", &t2_ids_two)));
+        assert_eq!(
+            controls.pending_scroll.offset(),
+            top,
+            "changed request list opens at the top"
+        );
+        // Clearing the strip (empty/unselected) forgets the shown
+        // identity, so returning to the same prompt starts at the
+        // top instead of the old offset.
+        controls.pending_scroll.set_offset(scrolled);
+        controls.sync_pending_scroll(None);
+        assert_eq!(controls.pending_scroll.offset(), top);
+        controls.pending_scroll.set_offset(scrolled);
+        controls.sync_pending_scroll(Some(("t2", &t2_ids_two)));
+        assert_eq!(controls.pending_scroll.offset(), top);
     }
 
     #[test]

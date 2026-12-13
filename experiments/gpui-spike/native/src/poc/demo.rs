@@ -3,9 +3,11 @@
 //! synthetic text written for the POC. The long thread carries enough
 //! history that the transcript's Load-earlier paging is exercised, and
 //! tool activity appears as `Role::System` messages (first line summary,
-//! remaining lines details), matching the live session's convention.
+//! remaining lines details), matching the live session's convention,
+//! each with its typed activity card authored at the fixture site
+//! (text unchanged; prose messages carry no action).
 
-use crate::model::{Message, Project, Role};
+use crate::model::{Activity, ActivityKind, ActivityStatus, Message, Project, Role};
 use crate::session::{Thread as SessionThread, ThreadMeta};
 use std::collections::BTreeMap;
 
@@ -21,6 +23,28 @@ pub struct DemoData {
 
 fn msg(id: &str, role: Role, text: &str) -> Message {
     Message::new(id.to_string(), role, text.to_string())
+}
+
+/// One demo tool fixture: legacy `summary\n details` text plus the
+/// typed card authored alongside it at this construction site. The
+/// kind is written here by the fixture author — never inferred
+/// from message prose — and the text is exactly what it was
+/// before the typed card existed.
+fn tool_msg(id: &str, kind: ActivityKind, summary: &str, details: &str) -> Message {
+    Message::new(
+        id.to_string(),
+        Role::System,
+        format!("{summary}\n{details}"),
+    )
+    .with_action(Activity {
+        kind,
+        status: ActivityStatus::Done,
+        run_id: None,
+        attempt_id: None,
+        label: summary.to_string(),
+        detail: details.to_string(),
+        truncated: false,
+    })
 }
 
 fn thread(
@@ -74,10 +98,11 @@ fn long_history() -> Vec<Message> {
         let (q, a) = TOPICS[i % TOPICS.len()];
         out.push(msg(&format!("demo-long-u{i}"), Role::User, q));
         if i % 4 == 2 {
-            out.push(msg(
+            out.push(tool_msg(
                 &format!("demo-long-tool{i}"),
-                Role::System,
-                "Ran the offline checks\n$ cargo test --locked\n41 passed, 0 failed in 3.2s",
+                ActivityKind::Command,
+                "Ran the offline checks",
+                "$ cargo test --locked\n41 passed, 0 failed in 3.2s",
             ));
         }
         out.push(msg(
@@ -223,10 +248,11 @@ pub fn demo_data() -> DemoData {
                 Role::User,
                 "The sidebar feels shouty at this density. What would you calm down first?",
             ),
-            msg(
+            tool_msg(
                 "demo-dtool0",
-                Role::System,
-                "Measured the sidebar rows\n264px wide, 28px rows, 6 projects visible without scrolling",
+                ActivityKind::Tool,
+                "Measured the sidebar rows",
+                "264px wide, 28px rows, 6 projects visible without scrolling",
             ),
             msg(
                 "demo-d-a0",
@@ -273,10 +299,11 @@ pub fn demo_data() -> DemoData {
                 Role::User,
                 "Did last night's backup check pass?",
             ),
-            msg(
+            tool_msg(
                 "demo-btool0",
-                Role::System,
-                "Checked the quiet-hours backup\nsnapshot verified, 0 errors, 12s",
+                ActivityKind::Tool,
+                "Checked the quiet-hours backup",
+                "snapshot verified, 0 errors, 12s",
             ),
             msg(
                 "demo-b-a0",
@@ -411,38 +438,81 @@ impl Default for DemoEngine {
     }
 }
 
-/// Simulated tool steps for a demo reply: `(summary, details)` pairs
-/// rendered by the root as `Role::System` messages.
-pub fn demo_tool_steps(user_text: &str) -> Vec<(String, String)> {
+/// Authored simulated steps: `(kind, summary, details)`. The
+/// keyword choice of which scripted steps a demo reply reveals is
+/// the long-standing demo shaping; each step's typed kind is
+/// paired with it here at authoring time, never derived later
+/// from the rendered message text.
+fn demo_tool_step_specs(user_text: &str) -> Vec<(ActivityKind, &'static str, &'static str)> {
     let lower = user_text.to_lowercase();
     if lower.contains("test") || lower.contains("check") {
         vec![
             (
-                "Ran the offline checks".to_string(),
-                "$ cargo test --locked\n41 passed, 0 failed".to_string(),
+                ActivityKind::Command,
+                "Ran the offline checks",
+                "$ cargo test --locked\n41 passed, 0 failed",
             ),
             (
-                "Read the test notes".to_string(),
-                "notes/gpui-poc.md — anchor and draft sections".to_string(),
+                ActivityKind::Read,
+                "Read the test notes",
+                "notes/gpui-poc.md — anchor and draft sections",
             ),
         ]
     } else if lower.contains("code") || lower.contains("rust") || lower.contains("gpui") {
         vec![
             (
-                "Read the relevant files".to_string(),
-                "native/src/poc.rs\nnative/src/poc/state.rs".to_string(),
+                ActivityKind::Read,
+                "Read the relevant files",
+                "native/src/poc.rs\nnative/src/poc/state.rs",
             ),
             (
-                "Sketched the change".to_string(),
-                "kept to the shell only; no other module touched".to_string(),
+                ActivityKind::Tool,
+                "Sketched the change",
+                "kept to the shell only; no other module touched",
             ),
         ]
     } else {
         vec![(
-            "Looked through the demo notes".to_string(),
-            "matched topics: timeline anchor, sidebar, drafts".to_string(),
+            ActivityKind::Read,
+            "Looked through the demo notes",
+            "matched topics: timeline anchor, sidebar, drafts",
         )]
     }
+}
+
+/// Simulated tool steps for a demo reply: `(summary, details)` pairs
+/// rendered by the root as `Role::System` messages.
+pub fn demo_tool_steps(user_text: &str) -> Vec<(String, String)> {
+    demo_tool_step_specs(user_text)
+        .into_iter()
+        .map(|(_, summary, details)| (summary.to_string(), details.to_string()))
+        .collect()
+}
+
+/// The same simulated steps with their typed cards attached: the
+/// `(summary, details)` text is identical to [`demo_tool_steps`]
+/// (the root renders `summary\n details` exactly as before), and
+/// each step carries status `Done` — these are completed simulated
+/// steps revealed in sequence, with no run/attempt identity.
+pub fn demo_tool_steps_typed(user_text: &str) -> Vec<(String, String, Activity)> {
+    demo_tool_step_specs(user_text)
+        .into_iter()
+        .map(|(kind, summary, details)| {
+            (
+                summary.to_string(),
+                details.to_string(),
+                Activity {
+                    kind,
+                    status: ActivityStatus::Done,
+                    run_id: None,
+                    attempt_id: None,
+                    label: summary.to_string(),
+                    detail: details.to_string(),
+                    truncated: false,
+                },
+            )
+        })
+        .collect()
 }
 
 /// The full simulated assistant reply for a demo send. Deterministic and
@@ -621,6 +691,89 @@ mod tests {
             .find(|t| t.id == created.id)
             .expect("created thread");
         assert_eq!(t.title, "A question about resizing");
+    }
+
+    #[test]
+    fn demo_tool_fixtures_carry_typed_cards_without_changing_text() {
+        let data = demo_data();
+        let mut tool_count = 0usize;
+        for messages in data.histories.values() {
+            for m in messages {
+                if m.role == Role::System {
+                    tool_count += 1;
+                    let action = m
+                        .action
+                        .as_ref()
+                        .unwrap_or_else(|| panic!("tool fixture {} needs a typed card", m.id));
+                    assert_eq!(action.status, ActivityStatus::Done);
+                    assert_eq!(action.run_id, None);
+                    assert_eq!(action.attempt_id, None);
+                    assert!(!action.truncated);
+                    // Legacy text is label + details, byte for byte.
+                    assert_eq!(m.text, format!("{}\n{}", action.label, action.detail));
+                } else {
+                    assert!(
+                        m.action.is_none(),
+                        "prose message {} must never gain a typed card",
+                        m.id
+                    );
+                }
+            }
+        }
+        assert!(tool_count >= 3, "every demo history tool fixture is typed");
+        // Authored kinds at the fixture sites.
+        let by_id = |id: &str| {
+            data.histories
+                .values()
+                .flat_map(|msgs| msgs.iter())
+                .find(|m| m.id == id)
+                .unwrap_or_else(|| panic!("fixture {id}"))
+        };
+        assert_eq!(
+            by_id("demo-long-tool2").action.as_ref().unwrap().kind,
+            ActivityKind::Command
+        );
+        assert_eq!(
+            by_id("demo-dtool0").action.as_ref().unwrap().kind,
+            ActivityKind::Tool
+        );
+        assert_eq!(
+            by_id("demo-btool0").action.as_ref().unwrap().kind,
+            ActivityKind::Tool
+        );
+    }
+
+    #[test]
+    fn demo_tool_steps_typed_matches_legacy_steps_and_kinds() {
+        let cases: [(&str, &[ActivityKind]); 3] = [
+            (
+                "please run the tests",
+                &[ActivityKind::Command, ActivityKind::Read],
+            ),
+            ("show rust code", &[ActivityKind::Read, ActivityKind::Tool]),
+            ("hello there", &[ActivityKind::Read]),
+        ];
+        for (ask, kinds) in cases {
+            let typed = demo_tool_steps_typed(ask);
+            assert_eq!(
+                typed
+                    .iter()
+                    .map(|(s, d, _)| (s.clone(), d.clone()))
+                    .collect::<Vec<_>>(),
+                demo_tool_steps(ask),
+                "typed steps keep the legacy summary/details text"
+            );
+            assert_eq!(typed.len(), kinds.len());
+            for ((summary, details, action), kind) in typed.iter().zip(kinds.iter()) {
+                assert_eq!(&action.kind, kind, "step kind for {ask:?}");
+                assert_eq!(action.status, ActivityStatus::Done);
+                assert_eq!(&action.label, summary);
+                assert_eq!(&action.detail, details);
+                assert_eq!(action.run_id, None);
+                assert_eq!(action.attempt_id, None);
+                assert!(!action.truncated);
+            }
+        }
     }
 
     #[test]

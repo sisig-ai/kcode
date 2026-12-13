@@ -1798,6 +1798,7 @@ async function runActionsApp(
   let malformed = false;
   let readyCount = 0;
   let passCount = 0;
+  let lastStageObservedAt = Date.now();
   const seenReady = new Set<ActionStage>();
 
   const safeStopChild = (): void => {
@@ -1856,6 +1857,7 @@ async function runActionsApp(
       return;
     }
     seenReady.add(parsed.stage);
+    lastStageObservedAt = Date.now();
     queue.push(parsed);
   };
   const handleStderrLine = (line: string): void => {
@@ -1912,15 +1914,20 @@ async function runActionsApp(
   } else {
     info = raced.value as Awaited<typeof exitPromise>;
   }
-  if (passCount === 0) {
-    queue.fail(
-      new Error(`child exited (code=${info.code} signal=${info.signal}) before ACTION_PASS`),
-    );
-  }
-  const oracle = await withTimeout(oracleSettled, 90_000);
-  await withTimeout(streamsClosed, 5_000);
+  // Exit can fire before the pipes drain, so an ACTION_PASS may still be in
+  // flight (same order as runApp): drain both streams and flush tails before
+  // testing passCount or failing the queue.
+  const streamsDrained = (await withTimeout(streamsClosed, 5_000)) !== null;
   stdoutPump.flush();
   stderrPump.flush();
+  if (passCount === 0) {
+    const diagnostics =
+      `msSinceLastStage=${Date.now() - lastStageObservedAt} exitCode=${info.code} ` +
+      `signal=${info.signal} streamsDrained=${streamsDrained}`;
+    record("actions child no-pass diagnostics", false, diagnostics, false);
+    queue.fail(new Error(`child exited (${diagnostics}) before ACTION_PASS`));
+  }
+  const oracle = await withTimeout(oracleSettled, 90_000);
 
   record(
     "actions oracle completed",

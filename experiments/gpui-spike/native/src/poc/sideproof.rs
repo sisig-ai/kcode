@@ -118,6 +118,14 @@ fn provider_thread_id(index: usize) -> String {
     format!("proof-prov-{index}")
 }
 
+/// Provider indices whose fixture threads belong to `PROOF_ALPHA`
+/// (see the match in `proof_fixture`: 0-4 and 7-8; 5 is Maestro,
+/// 6 is No project, 9+ are Omega). `MEMBER_LOCAL_ID` also carries
+/// the Alpha project id but renders as a suite member outside its
+/// project folder, so collapsing Alpha must not hide it and it is
+/// deliberately absent here.
+const ALPHA_PROVIDER_INDICES: [usize; 7] = [0, 1, 2, 3, 4, 7, 8];
+
 fn retry_receipt_id(scoped_key: &str) -> String {
     format!("__retry__{scoped_key}")
 }
@@ -444,7 +452,15 @@ struct Proof {
     painted: BTreeSet<String>,
     restored_at_startup: bool,
     startup_suites: BTreeSet<String>,
-    folder_seq_at_click: u64,
+    /// `(row seq, stage draws)` snapshotted the first time the
+    /// collapsed state is actually observed after the real
+    /// mouse-up; frames and row seqs at or before it never count
+    /// toward the collapsed assertion (the pressed/hover render
+    /// between mouse-down and mouse-up paints expanded rows).
+    folder_collapsed_cutoff: Option<(u64, u64)>,
+    /// Same cutoff, taken the first time the folder is observed
+    /// expanded again after the real mouse-up.
+    folder_expanded_cutoff: Option<(u64, u64)>,
     suite_seq_at_click: u64,
     cpu: Option<CpuWindow>,
     appearance_dark: bool,
@@ -487,7 +503,8 @@ impl Proof {
             painted: BTreeSet::new(),
             restored_at_startup: false,
             startup_suites: BTreeSet::new(),
-            folder_seq_at_click: 0,
+            folder_collapsed_cutoff: None,
+            folder_expanded_cutoff: None,
             suite_seq_at_click: 0,
             cpu: None,
             appearance_dark: false,
@@ -1008,7 +1025,11 @@ impl PocRoot {
                     },
                 ) {
                     Some(pending) => {
-                        with_proof(|p| p.folder_seq_at_click = p.seq);
+                        // No cutoff here: a hover/pressed render
+                        // between this mouse-down and the mouse-up
+                        // legitimately paints the expanded rows.
+                        // The cutoff is taken in `FolderCollapsed`
+                        // once the collapsed state is observed.
                         self.sidebar_enter(if stage == Stage::FolderDown {
                             Stage::FolderUp
                         } else {
@@ -1051,48 +1072,86 @@ impl PocRoot {
                 }
             }
             Stage::FolderCollapsed => {
-                if draws >= 2 {
-                    let folder_id = format!("__folder__{PROOF_ALPHA}");
-                    // Watermark = global row seq when the down
-                    // event was prepared. After collapse the
-                    // folder paints again (seq advances) and no
-                    // Proof Alpha row paints at all.
-                    let (folder_fresh, alpha_fresh) = with_proof(|p| {
-                        let wm = p.folder_seq_at_click;
-                        let folder_fresh = p.rows.get(&folder_id).is_some_and(|r| r.seq > wm);
-                        let alpha_fresh = [0usize, 1, 2, 3, 4, 7, 8].iter().any(|&i| {
-                            let id = provider_thread_id(i);
-                            p.rows.get(&id).is_some_and(|r| r.seq > wm)
-                        });
-                        (folder_fresh, alpha_fresh)
-                    });
-                    if !self.state.collapsed.contains(PROOF_ALPHA) {
+                if !self.state.collapsed.contains(PROOF_ALPHA) {
+                    if stage_start.elapsed() > Duration::from_secs(20) {
                         proof_fail(stage, "folder_click_did_not_collapse");
                     }
-                    if !folder_fresh {
-                        proof_fail(stage, "folder_row_not_repainted");
-                    }
-                    if alpha_fresh {
-                        proof_fail(stage, "alpha_rows_painted_while_collapsed");
-                    }
-                    println!("poc-sidebar-smoke: folder_click_collapse_ok=true");
-                    flush_stdout();
-                    self.sidebar_enter(Stage::FolderExpandDown);
-                    return SidebarStep::idle();
+                    return SidebarStep::draw();
                 }
-                SidebarStep::draw()
+                // Deterministic cutoff: snapshot the row seq and
+                // stage-draw count only now that the collapse from
+                // the real mouse-up is actually observed. Every
+                // paint at or before it (including the hover/pressed
+                // render between mouse-down and mouse-up, which
+                // legitimately paints the still-expanded rows)
+                // cannot fail the checks below; every paint after
+                // it is a genuinely collapsed frame, checked
+                // strictly: 2 fresh drawn frames must repaint the
+                // folder and no Alpha provider row at all.
+                let (cutoff_seq, cutoff_draws) =
+                    with_proof(|p| *p.folder_collapsed_cutoff.get_or_insert((p.seq, draws)));
+                if draws.saturating_sub(cutoff_draws) < 2 {
+                    return SidebarStep::draw();
+                }
+                let folder_id = format!("__folder__{PROOF_ALPHA}");
+                let (folder_fresh, alpha_fresh) = with_proof(|p| {
+                    let folder_fresh =
+                        p.rows.get(&folder_id).is_some_and(|r| r.seq > cutoff_seq);
+                    let alpha_fresh = ALPHA_PROVIDER_INDICES.iter().any(|&i| {
+                        let id = provider_thread_id(i);
+                        p.rows.get(&id).is_some_and(|r| r.seq > cutoff_seq)
+                    });
+                    (folder_fresh, alpha_fresh)
+                });
+                if !folder_fresh {
+                    proof_fail(stage, "folder_row_not_repainted");
+                }
+                if alpha_fresh {
+                    proof_fail(stage, "alpha_rows_painted_while_collapsed");
+                }
+                println!("poc-sidebar-smoke: folder_click_collapse_ok=true");
+                flush_stdout();
+                self.sidebar_enter(Stage::FolderExpandDown);
+                SidebarStep::idle()
             }
             Stage::FolderExpanded => {
-                if draws >= 2 {
-                    if self.state.collapsed.contains(PROOF_ALPHA) {
+                if self.state.collapsed.contains(PROOF_ALPHA) {
+                    if stage_start.elapsed() > Duration::from_secs(20) {
                         proof_fail(stage, "folder_click_did_not_expand");
                     }
-                    println!("poc-sidebar-smoke: folder_click_expand_ok=true");
-                    flush_stdout();
-                    self.sidebar_enter(Stage::SuiteDown);
-                    return SidebarStep::idle();
+                    return SidebarStep::draw();
                 }
-                SidebarStep::draw()
+                // Same deterministic cutoff on the expand side:
+                // taken only once the expanded state from the
+                // real mouse-up is observed, then 2 fresh frames
+                // must repaint the folder and every Alpha provider
+                // row, proving the collapse hid real paint (not
+                // rows that never painted) and the expand restored it.
+                let (cutoff_seq, cutoff_draws) =
+                    with_proof(|p| *p.folder_expanded_cutoff.get_or_insert((p.seq, draws)));
+                if draws.saturating_sub(cutoff_draws) < 2 {
+                    return SidebarStep::draw();
+                }
+                let folder_id = format!("__folder__{PROOF_ALPHA}");
+                let (folder_fresh, alpha_restored) = with_proof(|p| {
+                    let folder_fresh =
+                        p.rows.get(&folder_id).is_some_and(|r| r.seq > cutoff_seq);
+                    let alpha_restored = ALPHA_PROVIDER_INDICES.iter().all(|&i| {
+                        let id = provider_thread_id(i);
+                        p.rows.get(&id).is_some_and(|r| r.seq > cutoff_seq)
+                    });
+                    (folder_fresh, alpha_restored)
+                });
+                if !folder_fresh {
+                    proof_fail(stage, "folder_row_not_repainted");
+                }
+                if !alpha_restored {
+                    proof_fail(stage, "alpha_rows_not_restored_after_expand");
+                }
+                println!("poc-sidebar-smoke: folder_click_expand_ok=true");
+                flush_stdout();
+                self.sidebar_enter(Stage::SuiteDown);
+                SidebarStep::idle()
             }
             Stage::SuiteDown => {
                 if !entered {
@@ -1902,6 +1961,30 @@ mod tests {
         assert_eq!(provider_thread_id(0), "proof-prov-0");
         assert_eq!(provider_thread_id(2), "proof-prov-2");
         assert_ne!(provider_thread_id(3), provider_thread_id(4));
+    }
+
+    #[test]
+    fn alpha_provider_indices_match_the_fixture() {
+        let (projects, threads, _) = proof_fixture();
+        assert!(projects.iter().any(|p| p.id == PROOF_ALPHA));
+        let mut fixture_alpha: Vec<String> = threads
+            .iter()
+            .filter(|t| t.project_id == PROOF_ALPHA && t.id.starts_with("proof-prov-"))
+            .map(|t| t.id.clone())
+            .collect();
+        fixture_alpha.sort();
+        let mut listed: Vec<String> =
+            ALPHA_PROVIDER_INDICES.iter().map(|&i| provider_thread_id(i)).collect();
+        listed.sort();
+        assert_eq!(listed, fixture_alpha);
+        // The Alpha-project suite member paints outside its
+        // project folder, so folder collapse must never count it.
+        assert!(
+            threads
+                .iter()
+                .any(|t| t.id == MEMBER_LOCAL_ID && t.project_id == PROOF_ALPHA)
+        );
+        assert!(!listed.iter().any(|id| id == MEMBER_LOCAL_ID));
     }
 
     #[test]

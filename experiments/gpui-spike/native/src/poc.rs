@@ -17,6 +17,7 @@ pub mod clicks;
 pub mod controls;
 pub mod demo;
 pub mod folds;
+pub mod logproof;
 pub mod marks;
 pub mod nesting;
 pub mod shimmer;
@@ -30,7 +31,7 @@ use crate::model::Message;
 use crate::session::catalog::Choice;
 use crate::session::{Command, Event, Session, ThreadMeta};
 use crate::transcript::Transcript;
-use demo::{demo_reply_text, demo_tool_steps, DemoEngine};
+use demo::{demo_reply_text, demo_tool_steps_typed, DemoEngine};
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, Focusable, FontWeight, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Render, ScrollHandle, StatefulInteractiveElement,
@@ -384,6 +385,7 @@ impl PocRoot {
                         | "--poc-click-smoke"
                         | "--poc-tree-smoke"
                         | "--poc-sidebar-smoke"
+                        | "--poc-worklog-smoke"
                 )
             )
         });
@@ -1027,6 +1029,11 @@ impl PocRoot {
                     continue;
                 }
             }
+            // Regular streaming deltas ride the single-message
+            // upsert below (never a whole-transcript replace, which
+            // is reserved for history snapshots). The decoder sends
+            // complete updates with the typed action on every
+            // turn-item update, so the message forwards untouched.
             self.state.apply_update(&thread_id, &message);
             if self.state.selected.as_deref() == Some(thread_id.as_str())
                 && self.state.screen == Screen::Chat
@@ -1041,6 +1048,15 @@ impl PocRoot {
         // transition. Catalog/Requests/Response go to the controls
         // owner keyed by their exact scoped thread key. (Uncertain
         // is handled in-order above, like Rejected.)
+        //
+        // The pending strip lives in the timeline area, so a
+        // Requests/Response flip changes the transcript's height on
+        // the next layout. Capture the pin state now — before that
+        // layout, while the native viewport still reports the
+        // pre-flip position — so the flip below can re-pin only a
+        // viewport that was already at the bottom.
+        let pending_before = self.controls_pending_visible();
+        let pinned_at_bottom = self.transcript.read(cx).at_bottom();
         if live_now {
             for (catalog_idx, thread_id, catalog, current) in deferred_catalogs {
                 if !before_boundary(catalog_idx) {
@@ -1062,6 +1078,17 @@ impl PocRoot {
                     self.controls_policy(thread_id, started, handoff, runtime_instance, cx);
                 }
             }
+        }
+
+        // Pending strip appeared or cleared: the transcript area
+        // grows/shrinks on the next layout. Preserve the bottom pin
+        // explicitly for a viewport that was at the bottom before
+        // the flip — `jump` re-pins immediately and again after
+        // layout, so the strip cannot strand it mid-document. A
+        // detached (scrolled-up) viewport is never touched: its
+        // reading anchor stays exactly where the user left it.
+        if pending_before != self.controls_pending_visible() && pinned_at_bottom {
+            self.transcript.update(cx, |t, cx| t.jump(cx));
         }
 
         self.sync_panel(cx);
@@ -1612,7 +1639,7 @@ impl PocRoot {
             crate::model::Role::User,
             text.clone(),
         );
-        let tool_steps = demo_tool_steps(&text);
+        let tool_steps = demo_tool_steps_typed(&text);
         let reply = demo_reply_text(&text);
         {
             let engine = self.demo.as_mut().expect("demo engine");
@@ -1635,14 +1662,17 @@ impl PocRoot {
         let task = cx.spawn(async move |this, cx| {
             // Tool steps first, then the assistant text grows by upserts.
             let mut steps: Vec<(String, Message)> = Vec::new();
-            for (i, (summary, details)) in tool_steps.iter().enumerate() {
+            for (i, (summary, details, activity)) in tool_steps.iter().enumerate() {
+                // Typed card attached at construction in demo.rs;
+                // the legacy summary/details text is unchanged.
                 steps.push((
                     thread_owned.clone(),
                     Message::new(
                         format!("demo-tool-{seq}-{i}"),
                         crate::model::Role::System,
                         format!("{summary}\n{details}"),
-                    ),
+                    )
+                    .with_action(activity.clone()),
                 ));
             }
             let chars: Vec<char> = reply.chars().collect();
@@ -2607,8 +2637,10 @@ impl PocRoot {
             );
         }
 
-        // Pending approval/input requests render in the controls area
-        // above the composer, not as a banner here.
+        // Pending approval/input requests render as the sticky
+        // trailing rows immediately after the transcript area below
+        // (`render_pending_rows`), still inside the timeline column
+        // and above the composer — not in the composer area.
 
         // Transcript area with its loading/error/empty states. A thread
         // error or pending load never shows the previous timeline.
@@ -2732,6 +2764,11 @@ impl PocRoot {
             }
         }
         center = center.child(transcript_area);
+        // Sticky trailing pending rows within the timeline area:
+        // flex-none below the scrollable transcript, so the strip
+        // stays put while the transcript scrolls, and the composer
+        // area remains the next sibling in the center column.
+        center = center.child(self.render_pending_rows(palette, cx));
         center
     }
 
@@ -2976,12 +3013,14 @@ impl PocRoot {
             );
         }
 
-        // Provider/model pickers, pending runtime requests, and the
-        // new-thread confirm step (controls owner). Rendered above
-        // the composer even with no thread selected, so creating a
-        // thread works before any selection exists. While the
-        // confirm sheet is open, caption its project and server
-        // openly above it (see `new_thread_target_caption`).
+        // Provider/model pickers and the new-thread confirm step
+        // (controls owner). Rendered above the composer even with
+        // no thread selected, so creating a thread works before any
+        // selection exists. Pending approval/input request cards
+        // are NOT here: they render as the timeline's sticky
+        // trailing rows (`render_pending_rows` in the chat center).
+        // While the confirm sheet is open, caption its project and
+        // server openly above it (see `new_thread_target_caption`).
         if let Some(project_id) = self.new_sheet_project.clone() {
             area = area.child(
                 div()

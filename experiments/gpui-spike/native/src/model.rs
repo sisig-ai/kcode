@@ -22,11 +22,73 @@ impl Role {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    Reasoning,
+    Command,
+    Read,
+    Search,
+    Web,
+    Edit,
+    Mcp,
+    Tool,
+    Delegate,
+    Plan,
+    Todo,
+    Approval,
+    Question,
+    Notice,
+    Error,
+    Compaction,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityStatus {
+    Idle,
+    Pending,
+    Running,
+    Waiting,
+    Done,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+/// Structured form of one non-message turn item. Carries display data
+/// only (kind, status, run/attempt ids, label, bounded detail); never
+/// a wire payload. `truncated` marks label/detail cut to fit bounds.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Activity {
+    pub kind: ActivityKind,
+    pub status: ActivityStatus,
+    pub run_id: Option<String>,
+    pub attempt_id: Option<String>,
+    pub label: String,
+    pub detail: String,
+    pub truncated: bool,
+}
+
+/// Counts-only Debug: label/detail text and run/attempt ids must
+/// never reach logs through `{:?}` formatting.
+impl std::fmt::Debug for Activity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Activity")
+            .field("kind", &self.kind)
+            .field("status", &self.status)
+            .field("label_chars", &self.label.chars().count())
+            .field("detail_chars", &self.detail.chars().count())
+            .field("truncated", &self.truncated)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Message {
     pub id: String,
     pub role: Role,
     pub text: String,
+    pub action: Option<std::sync::Arc<Activity>>,
 }
 
 impl Message {
@@ -35,7 +97,27 @@ impl Message {
             id: id.into(),
             role,
             text: text.into(),
+            action: None,
         }
+    }
+
+    pub fn with_action(self, action: Activity) -> Self {
+        Self {
+            action: Some(std::sync::Arc::new(action)),
+            ..self
+        }
+    }
+}
+
+/// Counts-only Debug: message id and text must never reach logs
+/// through `{:?}` formatting.
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Message")
+            .field("role", &self.role)
+            .field("text_chars", &self.text.chars().count())
+            .field("has_action", &self.action.is_some())
+            .finish()
     }
 }
 
@@ -398,6 +480,65 @@ mod tests {
 
     fn msg(id: &str, role: Role, text: &str) -> Message {
         Message::new(id, role, text)
+    }
+
+    #[test]
+    fn message_action_defaults_none_and_debug_hides_content() {
+        let plain = msg("id-plain", Role::User, "plain body");
+        assert!(plain.action.is_none());
+
+        let activity = Activity {
+            kind: ActivityKind::Command,
+            status: ActivityStatus::Running,
+            run_id: Some("RUN-MARKER".to_string()),
+            attempt_id: Some("ATTEMPT-MARKER".to_string()),
+            label: "LABEL-MARKER".to_string(),
+            detail: "DETAIL-MARKER".to_string(),
+            truncated: true,
+        };
+        let with = msg("id-with", Role::System, "legacy body").with_action(activity.clone());
+        assert_eq!(with.id, "id-with");
+        assert_eq!(with.text, "legacy body");
+        let attached = with.action.as_ref().expect("action attached");
+        assert_eq!(**attached, activity);
+        assert!(std::sync::Arc::ptr_eq(
+            &with.action.clone().expect("action"),
+            attached
+        ));
+
+        let message_debug = format!("{with:?}");
+        assert!(
+            !message_debug.contains("legacy body"),
+            "message debug stays counts-only"
+        );
+        assert!(
+            !message_debug.contains("id-with"),
+            "message debug hides ids"
+        );
+        let activity_debug = format!("{:?}", activity);
+        assert!(
+            activity_debug.contains("Command"),
+            "kind shown: {activity_debug}"
+        );
+        assert!(
+            activity_debug.contains("Running"),
+            "status shown: {activity_debug}"
+        );
+        for marker in [
+            "LABEL-MARKER",
+            "DETAIL-MARKER",
+            "RUN-MARKER",
+            "ATTEMPT-MARKER",
+        ] {
+            assert!(
+                !activity_debug.contains(marker),
+                "activity debug hides content"
+            );
+            assert!(
+                !message_debug.contains(marker),
+                "message debug hides content"
+            );
+        }
     }
 
     #[test]

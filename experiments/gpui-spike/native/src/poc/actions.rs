@@ -44,6 +44,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const STEP_SECS: u64 = 90;
@@ -630,6 +631,7 @@ struct DrvView {
     active: bool,
     cfg: Option<Cfg>,
     op: Option<Op>,
+    pc: usize,
     deadline: Instant,
     click: Option<ClickState>,
     pick_stage: PickStage,
@@ -638,6 +640,7 @@ struct DrvView {
     row_cutoff: u64,
     probe_cutoff: u64,
     selected_before_create: Option<String>,
+    pass_candidate: bool,
 }
 
 fn driver_view() -> DrvView {
@@ -645,6 +648,7 @@ fn driver_view() -> DrvView {
         active: d.active,
         cfg: d.cfg.clone(),
         op: d.ops.get(d.pc).cloned(),
+        pc: d.pc,
         deadline: d.deadline,
         click: d.click.clone(),
         pick_stage: d.pick_stage,
@@ -653,7 +657,67 @@ fn driver_view() -> DrvView {
         row_cutoff: d.row_cutoff,
         probe_cutoff: d.probe_cutoff,
         selected_before_create: d.selected_before_create.clone(),
+        pass_candidate: d.pass_candidate,
     })
+}
+
+/// Set only on the explicit `ACTION_PASS` path in
+/// [`PocRoot::poc_actions_post`]. The binary reads it after the GPUI
+/// run loop returns: a smoke run that reaches that point without
+/// PASS (window closed, app quit) must exit nonzero, not 0.
+static ACTION_PASSED: AtomicBool = AtomicBool::new(false);
+
+pub fn smoke_passed() -> bool {
+    ACTION_PASSED.load(Ordering::SeqCst)
+}
+
+/// Fixed-string actions-only exit-path diagnostic: op index, draw
+/// count, the current op/marker stage label, click stage/target
+/// labels, and the pass-candidate flag. Labels only — never ids,
+/// titles, texts, or reasons. Inert while the driver is inactive.
+/// `reason` must be a fixed literal at every call site.
+pub fn diag(reason: &'static str) {
+    let snap = driver_view();
+    if !snap.active {
+        return;
+    }
+    let stage = match &snap.op {
+        Some(Op::PrintReady { stage }) | Some(Op::WaitMarker { stage }) => *stage,
+        Some(op) => op.label(),
+        None => "<none>",
+    };
+    let (click_stage, click_target) = match &snap.click {
+        Some(click) => (click.stage.label(), click.label.as_str()),
+        None => ("<none>", "<none>"),
+    };
+    println!(
+        "poc-actions-smoke: diag reason={reason} pc={} draws={} stage={stage} click_stage={click_stage} click_target={click_target} pass_candidate={}",
+        snap.pc, snap.draws, snap.pass_candidate
+    );
+    flush_stdout();
+}
+
+/// Pre-delivery record for one real down/up event: the pending
+/// stage label, window-relative GPUI point, and window number
+/// only, plus the driver op index and draw count at posting time.
+/// Printed by the binary driver loop immediately before the event
+/// is delivered, so a misclick (wrong point/stage) is visible in
+/// the log even when the run then exits without PASS. Inert while
+/// the driver is inactive; never retries anything.
+pub fn diag_before_deliver(pending: &ActionPendingClick) {
+    let snap = driver_view();
+    if !snap.active {
+        return;
+    }
+    let kind = match pending.kind {
+        ClickKind::Down => "down",
+        ClickKind::Up => "up",
+    };
+    println!(
+        "poc-actions-smoke: deliver kind={kind} stage={} x={:.1} y={:.1} window={} pc={} draws={}",
+        pending.stage, pending.gpui_x, pending.gpui_y, pending.window_number, snap.pc, snap.draws
+    );
+    flush_stdout();
 }
 
 fn flush_stdout() {
@@ -690,6 +754,19 @@ fn effort_in_options(selection: &serde_json::Value, value: &str) -> bool {
         || ["reasoningEffort", "effort", "effortOption"]
             .iter()
             .any(|field| selection.get(*field).and_then(serde_json::Value::as_str) == Some(value))
+}
+
+/// Map an `action_pending` kind label to the transcript work-row
+/// kind it must also have rendered: `approval_request` and
+/// `user_input_request` are both turn items in the active
+/// projection, so a pending card with no matching work row has
+/// not proven the timeline itself.
+fn activity_kind_for_pending(kind: &str) -> Option<crate::model::ActivityKind> {
+    match kind {
+        "approval" => Some(crate::model::ActivityKind::Approval),
+        "input" => Some(crate::model::ActivityKind::Question),
+        _ => None,
+    }
 }
 
 enum ClickOutcome {
@@ -982,7 +1059,7 @@ impl PocRoot {
                     self.target_center(window, &click, true, snap.row_cutoff, snap.probe_cutoff)
                 else {
                     if Instant::now() >= click.arm_deadline {
-                        self.actions_fail(cfg, "timeout_arm");
+                        self.actions_fail(cx, cfg, "timeout_arm");
                     }
                     return ClickOutcome::Waiting;
                 };
@@ -1011,13 +1088,13 @@ impl PocRoot {
                 click.stable_count = count;
                 if count < STABLE_FRAMES {
                     if Instant::now() >= click.arm_deadline {
-                        self.actions_fail(cfg, "timeout_arm");
+                        self.actions_fail(cx, cfg, "timeout_arm");
                     }
                     with_driver(|d| d.click = Some(click));
                     return ClickOutcome::Waiting;
                 }
                 if super::clicks::own_ns_view(window) == 0 {
-                    self.actions_fail(cfg, "no_ns_view");
+                    self.actions_fail(cx, cfg, "no_ns_view");
                 }
                 click.await_count = self.down_count_for(&click) + 1;
                 click.stage = ClickStage::Up;
@@ -1029,7 +1106,7 @@ impl PocRoot {
             ClickStage::Up => {
                 if self.down_count_for(&click) < click.await_count {
                     if Instant::now() >= click.arm_deadline {
-                        self.actions_fail(cfg, "timeout_down_receipt");
+                        self.actions_fail(cx, cfg, "timeout_down_receipt");
                     }
                     return ClickOutcome::Waiting;
                 }
@@ -1039,7 +1116,7 @@ impl PocRoot {
                     self.target_center(window, &click, true, snap.row_cutoff, snap.probe_cutoff)
                 else {
                     if Instant::now() >= click.arm_deadline {
-                        self.actions_fail(cfg, "timeout_arm");
+                        self.actions_fail(cx, cfg, "timeout_arm");
                     }
                     return ClickOutcome::Waiting;
                 };
@@ -1112,6 +1189,21 @@ impl PocRoot {
         self.state.error.is_none()
             && self.state.failed_for(&cfg.linked_key).is_none()
             && self.state.uncertain_for(&cfg.linked_key).is_none()
+    }
+
+    /// The selected thread's transcript holds a work row of the
+    /// pending kind (`approval` / `input`): the timeline-side
+    /// counterpart of the pending card, for local and linked
+    /// threads alike. Unknown kinds never pass.
+    fn pending_work_row(&self, cx: &Context<Self>, kind: &str) -> bool {
+        let Some(activity_kind) = activity_kind_for_pending(kind) else {
+            return false;
+        };
+        self.state.selected.as_deref().is_some_and(|selected| {
+            self.transcript
+                .read(cx)
+                .has_work_row(selected, activity_kind)
+        })
     }
 
     /// One picker sub-step sequence: open the menu with the picker
@@ -1417,14 +1509,14 @@ impl PocRoot {
             d.probe_seq_at_pre = probe_seq;
         });
         if self.smoke.as_ref().is_some_and(|s| s.failure.is_some()) {
-            self.actions_fail(&cfg, "origin_mismatch");
+            self.actions_fail(cx, &cfg, "origin_mismatch");
         }
         if self.smoke.as_ref().is_some_and(|s| s.expired()) {
-            self.actions_fail(&cfg, "timeout_overall");
+            self.actions_fail(cx, &cfg, "timeout_overall");
         }
         if let Some(env) = self.state.environment_id.as_deref() {
             if env != cfg.primary_env.as_str() {
-                self.actions_fail(&cfg, "env_mismatch");
+                self.actions_fail(cx, &cfg, "env_mismatch");
             }
         }
         if let Some(want_dark) = cfg.forced_dark {
@@ -1435,12 +1527,12 @@ impl PocRoot {
                         "poc-actions-smoke: appearance_requested={} appearance_actual={}",
                         cfg.appearance_label, actual_label
                     );
-                    self.actions_fail(&cfg, "appearance_mismatch");
+                    self.actions_fail(cx, &cfg, "appearance_mismatch");
                 }
             }
         }
         if Instant::now() >= snap.deadline {
-            self.actions_fail(&cfg, "timeout_op");
+            self.actions_fail(cx, &cfg, "timeout_op");
         }
 
         for _ in 0..12 {
@@ -1607,9 +1699,13 @@ impl PocRoot {
                     return None;
                 }
                 Op::WaitPending { kind } => {
+                    // Pending card AND its work row in the selected
+                    // thread's transcript (local and linked alike):
+                    // the card alone never completes this op.
                     if self
                         .action_pending()
                         .is_some_and(|(k, busy)| k == *kind && !busy)
+                        && self.pending_work_row(cx, kind)
                     {
                         self.advance_op();
                         continue;
@@ -1711,6 +1807,7 @@ impl PocRoot {
                 println!(
                     "poc-actions-smoke: proof stream_step1_rendered=true proof_offline_draft_retained=true proof_offline_failed_definite=true proof_offline_failed_reason_visible=true"
                 );
+                ACTION_PASSED.store(true, Ordering::SeqCst);
                 println!("ACTION_PASS");
                 flush_stdout();
                 std::process::exit(0);
@@ -1720,7 +1817,7 @@ impl PocRoot {
         false
     }
 
-    fn actions_fail(&self, cfg: &Cfg, reason: &str) -> ! {
+    fn actions_fail(&self, cx: &Context<Self>, cfg: &Cfg, reason: &str) -> ! {
         let snap = driver_view();
         let op_label = snap.op.as_ref().map_or("<none>", Op::label);
         let (click_label, click_stage, target_fresh, downs) = match &snap.click {
@@ -1747,6 +1844,8 @@ impl PocRoot {
             Some((kind, busy)) => (kind, busy, true),
             None => ("<none>", false, false),
         };
+        let work_row_approval = self.pending_work_row(cx, "approval");
+        let work_row_question = self.pending_work_row(cx, "input");
         let selected = self.state.selected.as_deref();
         let (hit_class, ns_x, ns_y, gpui_x, gpui_y, window_number, ups) =
             super::clicks::action_delivery_snapshot();
@@ -1768,7 +1867,7 @@ impl PocRoot {
             self.state.is_working(&cfg.linked_key)
         );
         println!(
-            "poc-actions-smoke: pending_present={pending_present} pending_kind={pending_kind} pending_busy={pending_busy} failed_present={} uncertain_present={} draft_retained={} table_local={}",
+            "poc-actions-smoke: pending_present={pending_present} pending_kind={pending_kind} pending_busy={pending_busy} work_row_approval_present={work_row_approval} work_row_question_present={work_row_question} failed_present={} uncertain_present={} draft_retained={} table_local={}",
             self.state.failed_for(&cfg.linked_key).is_some(),
             self.state.uncertain_for(&cfg.linked_key).is_some(),
             self.state.draft_for(&cfg.linked_key) == OFFLINE_TEXT,
@@ -1970,6 +2069,20 @@ mod tests {
         assert_eq!(count, STABLE_FRAMES);
         assert!(tracked.is_some_and(|b| same_bounds(b, widened)));
         assert_eq!(tracked_seq, 15);
+    }
+
+    #[test]
+    fn pending_kinds_map_to_their_work_row_kinds() {
+        assert!(matches!(
+            activity_kind_for_pending("approval"),
+            Some(crate::model::ActivityKind::Approval)
+        ));
+        assert!(matches!(
+            activity_kind_for_pending("input"),
+            Some(crate::model::ActivityKind::Question)
+        ));
+        assert!(activity_kind_for_pending("other").is_none());
+        assert!(activity_kind_for_pending("").is_none());
     }
 
     #[test]

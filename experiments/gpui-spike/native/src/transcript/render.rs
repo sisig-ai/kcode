@@ -163,6 +163,10 @@ pub struct Run {
     /// Table cell this run belongs to, when it is table content
     /// (including the newline terminating the cell paragraph).
     pub table_cell: Option<TableCellRef>,
+    /// Exact paragraph line height in points for a spacer run
+    /// (see [`spacer`]); `None` for ordinary runs. The native layer
+    /// applies it as both paragraph minimum and maximum line height.
+    pub spacer_height: Option<u32>,
 }
 
 impl Run {
@@ -176,6 +180,7 @@ impl Run {
             link: None,
             action: None,
             table_cell: None,
+            spacer_height: None,
         }
     }
 }
@@ -319,6 +324,29 @@ pub fn decode_action(s: &str) -> Option<(String, RunAction)> {
     let (index, id) = rest.split_once(':')?;
     let index: usize = index.parse().ok()?;
     Some((id.to_string(), RunAction::CopyCode(index)))
+}
+
+/// A segment reserving exactly `height` logical points of vertical
+/// space for a whole GPUI work block painted over the transcript
+/// (GPUI paints native-view overlays after the view, so the overlay
+/// covers this reserved band and intercepts its mouse actions; the
+/// single `NSScrollView` stays the only text view). The segment is
+/// one blank space — invisible, with no label or detail text — whose
+/// paragraph minimum and maximum line heights are both exactly
+/// `height`, applied by the native layer through
+/// [`Run::spacer_height`]. Segments joined to it keep their ordinary
+/// blank-line separators: the spacer paragraph is a paragraph of its
+/// own between the surrounding separators.
+pub(crate) fn spacer(id: &str, height: u32) -> RenderedSegment {
+    let mut run = Run::plain(" ", Style::Body);
+    run.spacer_height = Some(height);
+    RenderedSegment {
+        id: id.to_string(),
+        plain: " ".to_string(),
+        runs: vec![run],
+        codes: Vec::new(),
+        tables: Vec::new(),
+    }
 }
 
 const SEPARATOR: &str = "\n\n";
@@ -1147,6 +1175,31 @@ mod tests {
         );
         assert_eq!(decode_action("something-else"), None);
         assert_eq!(decode_action("kcode-copy:x:y"), None);
+    }
+
+    #[test]
+    fn spacer_segment_is_one_blank_space_with_exact_line_height() {
+        let seg = spacer("work-1", 120);
+        assert_eq!(seg.id, "work-1");
+        // One blank space, never a visible marker or label text.
+        assert_eq!(seg.plain, " ");
+        assert_eq!(seg.utf16_len(), 1);
+        assert_eq!(seg.runs.len(), 1);
+        let run = &seg.runs[0];
+        assert_eq!(run.text, " ");
+        assert_eq!(run.spacer_height, Some(120));
+        assert_eq!(run.action, None);
+        assert_eq!(run.link, None);
+        assert_eq!(run.table_cell, None);
+        assert!(!run.bold && !run.italic && !run.strike);
+        assert!(seg.codes.is_empty() && seg.tables.is_empty());
+        // Zero height stays exact (the native layer clamps the
+        // paragraph to it like any other height).
+        assert_eq!(spacer("w", 0).runs[0].spacer_height, Some(0));
+        // Ordinary rendered runs never carry an exact line height, so
+        // their paragraphs lay out at natural height.
+        let normal = render_message(&msg(Role::Assistant, "plain body"), false);
+        assert!(normal.runs.iter().all(|r| r.spacer_height.is_none()));
     }
 
     #[test]

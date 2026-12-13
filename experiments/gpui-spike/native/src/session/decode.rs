@@ -26,7 +26,10 @@
 //! user/assistant text; turn items supply ordering and activity rows.
 //! Non-message turn items (commands, tools, file changes, notices, …)
 //! become `Role::System` messages: first line a one-line summary, the
-//! remaining lines details.
+//! remaining lines details, with the structured form (kind, status,
+//! run/attempt, label, bounded detail) on `Message.action` (see
+//! `activity`). A terminal run status ends that run's abandoned
+//! live items in the same decode.
 //!
 //! Older history pages come from the real HTTP contract
 //! (`GET /api/orchestration/threads/:threadId/history?cursor=…`,
@@ -48,13 +51,16 @@
 //! The local shell refuses NUL-prefixed wire ids: they are spoofed
 //! linked keys, never local threads.
 
+mod activity;
+
 use super::metadata::{
     failed_patch_from_run, patch_from_thread_object, waiting_kind, MetaPatch, LIVE_THREAD_STATUSES,
 };
 use super::{Event, Thread, ThreadMeta};
 use crate::live::{merge_thread_messages, model_selection_in_value};
-use crate::model::{Message, Project, Role};
+use crate::model::{ActivityStatus, Message, Project, Role};
 use crate::tree;
+use activity::{activity_message, AttemptIndex};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -105,6 +111,16 @@ pub(super) struct State {
     /// runtime requests are absent; resolution still arrives via
     /// runtime-request events or an answered user-input item.
     pending_turns: HashMap<String, HashMap<String, String>>,
+    /// Run-attempt resolution index from the latest projection
+    /// snapshots (see `activity::AttemptIndex`); cleared with the
+    /// other caches when a linked selection changes environment.
+    attempt_index: AttemptIndex,
+    /// Selected thread's terminal runs keyed by full run id,
+    /// learned from projection snapshots and run events. Older
+    /// history pages carry no runs, so page items belonging to
+    /// these runs end through this map instead of staying live.
+    /// Cleared when the selection changes thread or environment.
+    terminal_runs: HashMap<String, ActivityStatus>,
     /// Raw selected thread id (the peer id for a linked selection,
     /// whose scoped key lives in `selected_key`).
     selected_id: Option<String>,
@@ -566,6 +582,8 @@ impl State {
                 .is_some_and(|key| tree::linked(key).is_some());
         if scoped_changed && linked_involved {
             self.drivers.clear();
+            self.attempt_index.clear();
+            self.terminal_runs.clear();
         }
         let raw = raw_thread_id(thread_id);
         if self.selected_id.as_deref() == Some(raw.as_str()) {
@@ -582,12 +600,15 @@ impl State {
                     self.active_runs.remove(&raw);
                     self.pending_runtime.remove(&raw);
                     self.pending_turns.remove(&raw);
+                    self.attempt_index.clear();
+                    self.terminal_runs.clear();
                 }
             }
         }
         self.selected_id = Some(raw);
         self.selected_key = Some(thread_id.to_string());
         self.selected_messages.clear();
+        self.terminal_runs.clear();
         self.history_cursor = None;
         self.has_more = false;
     }
@@ -789,13 +810,23 @@ impl State {
         if let Some(items) = page.get("items").and_then(Value::as_array) {
             for row in items {
                 let item = row.get("item").unwrap_or(row);
-                if let Some(msg) = turn_item_any_message(item, &self.selected_messages) {
+                if let Some(msg) =
+                    turn_item_any_message(item, &self.selected_messages, &self.attempt_index)
+                {
                     upsert_message(&mut page_messages, msg);
                 }
             }
         }
         let held = std::mem::take(&mut self.selected_messages);
         self.selected_messages = merge_thread_messages(&page_messages, held, true);
+        // Pages carry no runs in the wire contract; any runs array a
+        // peer/local variant does carry merges in, then every
+        // terminal run learned from snapshots/events ends its
+        // abandoned page items in one keyed pass.
+        if let Some(runs) = page.get("runs").and_then(Value::as_array) {
+            self.terminal_runs.extend(activity::terminal_runs(runs));
+        }
+        activity::end_terminal_runs(&mut self.selected_messages, &self.terminal_runs);
         let has_more = page.get("hasMoreHistory").and_then(Value::as_bool) == Some(true);
         self.has_more = has_more;
         self.history_cursor = if has_more {
@@ -825,6 +856,7 @@ impl State {
                 return Vec::new();
             }
         }
+        self.attempt_index.ingest_projection(projection);
         self.store_model_selection(thread_id, model_selection_in_value(value));
         // Provider sessions name each instance's driver on the wire
         // (`OrchestrationV2ProviderSession`); merge them as verified
@@ -868,8 +900,12 @@ impl State {
             .get("turnItemsOmitLocalVisible")
             .and_then(Value::as_bool)
             == Some(true);
-        let decoded =
-            decode_projection_messages(projection, &self.selected_messages, prefer_visible);
+        let decoded = decode_projection_messages(
+            projection,
+            &self.selected_messages,
+            prefer_visible,
+            &self.attempt_index,
+        );
         let cursor = value
             .get("historyCursor")
             .and_then(Value::as_str)
@@ -884,6 +920,15 @@ impl State {
         } else {
             self.selected_messages = decoded;
         }
+        // Every terminal run in the projection is authoritative:
+        // merge them (keyed by full run id) into the retained map
+        // and end all abandoned live items of those runs in one
+        // pass, instead of spinning forever in the timeline. The
+        // retained map also ends matching older-page items later.
+        if let Some(runs) = projection.get("runs").and_then(Value::as_array) {
+            self.terminal_runs.extend(activity::terminal_runs(runs));
+        }
+        activity::end_terminal_runs(&mut self.selected_messages, &self.terminal_runs);
         self.history_cursor = if has_more { cursor } else { None };
         self.has_more = has_more;
         let mut events = vec![Event::History {
@@ -950,7 +995,7 @@ impl State {
                         None => Vec::new(),
                     }
                 } else {
-                    match activity_message(payload) {
+                    match activity_message(payload, &self.attempt_index) {
                         Some(message) => {
                             upsert_message(&mut self.selected_messages, message.clone());
                             vec![Event::Update {
@@ -970,7 +1015,7 @@ impl State {
                 // failed while another run is live — the same guard
                 // `run_payload_active` applies to the working flag.
                 let mut patch = patch_from_thread_object(payload);
-                let payload_run = str_field(payload, "id");
+                let payload_run = str_field(payload, "id").map(|id| id.trim().to_string());
                 let terminal = payload
                     .get("status")
                     .and_then(Value::as_str)
@@ -985,11 +1030,33 @@ impl State {
                     patch.suppress_failed();
                 }
                 self.apply_meta_patch(thread_id, &patch);
-                working_event_if_changed(
+                let mut events = working_event_if_changed(
                     self,
                     thread_id,
                     run_payload_active(self, thread_id, payload),
-                )
+                );
+                // A terminal run payload is authoritative for its
+                // own run: end its abandoned live items with
+                // `Update` upserts (the selected timeline only).
+                if is_selected {
+                    let run_status = payload.get("status").and_then(Value::as_str).unwrap_or("");
+                    if let (Some(run_id), Some(status)) =
+                        (&payload_run, activity::terminal_status_for_run(run_status))
+                    {
+                        self.terminal_runs.insert(run_id.clone(), status);
+                        for message in activity::end_run_activities(
+                            &mut self.selected_messages,
+                            run_id,
+                            status,
+                        ) {
+                            events.push(Event::Update {
+                                thread_id: thread_id.to_string(),
+                                message,
+                            });
+                        }
+                    }
+                }
+                events
             }
             Some("runtime-request.updated") => {
                 self.apply_runtime_request_update(thread_id, payload);
@@ -1305,7 +1372,7 @@ fn working_event_if_changed(
 /// Active run implied by one run payload: a non-terminal payload
 /// activates its run; a terminal payload clears only its own run.
 fn run_payload_active(state: &State, thread_id: &str, payload: &Value) -> Option<String> {
-    let run_id = str_field(payload, "id")?;
+    let run_id = str_field(payload, "id").map(|id| id.trim().to_string())?;
     let status = payload.get("status").and_then(Value::as_str)?;
     if NONTERMINAL_RUN_STATUSES.contains(&status) {
         Some(run_id)
@@ -1326,7 +1393,7 @@ fn active_run_in_runs(runs: &[Value]) -> Option<String> {
         let status = run.get("status").and_then(Value::as_str)?;
         NONTERMINAL_RUN_STATUSES
             .contains(&status)
-            .then(|| str_field(run, "id"))
+            .then(|| str_field(run, "id").map(|id| id.trim().to_string()))
             .flatten()
     })
 }
@@ -1590,11 +1657,15 @@ fn turn_item_message(value: &Value, held: &[Message]) -> Option<Message> {
 
 /// Any turn item as a model message: message items keep their role,
 /// every other known item becomes a `Role::System` activity row.
-fn turn_item_any_message(value: &Value, held: &[Message]) -> Option<Message> {
+fn turn_item_any_message(
+    value: &Value,
+    held: &[Message],
+    attempts: &AttemptIndex,
+) -> Option<Message> {
     if is_message_turn_item(value) {
         turn_item_message(value, held)
     } else {
-        activity_message(value)
+        activity_message(value, attempts)
     }
 }
 
@@ -1607,6 +1678,7 @@ fn decode_projection_messages(
     projection: &Value,
     held: &[Message],
     prefer_visible: bool,
+    attempts: &AttemptIndex,
 ) -> Vec<Message> {
     let mut conversations: Vec<Message> = Vec::new();
     if let Some(list) = projection.get("messages").and_then(Value::as_array) {
@@ -1651,7 +1723,7 @@ fn decode_projection_messages(
             } else if let Some(msg) = turn_item_message(item, held) {
                 upsert_message(&mut out, msg);
             }
-        } else if let Some(msg) = activity_message(item) {
+        } else if let Some(msg) = activity_message(item, attempts) {
             upsert_message(&mut out, msg);
         }
     }
@@ -1661,373 +1733,6 @@ fn decode_projection_messages(
         }
     }
     out
-}
-
-fn clip(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(max_chars).collect();
-    out.push('…');
-    out
-}
-
-fn field_text(value: &Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .filter(|s| !s.trim().is_empty())
-}
-
-fn push_detail(details: &mut Vec<String>, text: Option<String>, max_chars: usize) {
-    if let Some(text) = text {
-        let clipped = clip(text.trim(), max_chars);
-        if !clipped.is_empty() {
-            details.push(clipped);
-        }
-    }
-}
-
-/// Compact rendering of an unknown-valued tool input/output field.
-fn render_unknown(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => String::new(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::Array(_) | Value::Object(_) => serde_json::to_string(value).unwrap_or_default(),
-    }
-}
-
-/// First line of `text`, clipped, for building one-line summaries.
-fn first_line(text: &str, max_chars: usize) -> String {
-    let line = text.lines().next().unwrap_or("").trim();
-    clip(line, max_chars)
-}
-
-/// Summary line for an activity item: its wire title when present,
-/// else the per-type fallback, with a live/failed status suffix.
-fn activity_summary(item: &Value, fallback: &str) -> String {
-    let mut summary = field_text(item, "title")
-        .map(|t| clip(t.trim(), 200))
-        .unwrap_or_else(|| fallback.to_string());
-    let status = item.get("status").and_then(Value::as_str).unwrap_or("");
-    const SUFFIX_STATUSES: [&str; 8] = [
-        "preparing",
-        "queued",
-        "starting",
-        "running",
-        "waiting",
-        "pending",
-        "failed",
-        "cancelled",
-    ];
-    if SUFFIX_STATUSES.contains(&status) && !summary.ends_with(status) {
-        summary.push_str(&format!(" ({status})"));
-    }
-    summary
-}
-
-/// Render one non-message turn item as a `Role::System` row: first
-/// line summary, remaining lines details. Unknown item types yield
-/// nothing, matching the wire forward-compatibility rule.
-#[allow(clippy::too_many_lines)]
-fn activity_message(item: &Value) -> Option<Message> {
-    let id = str_field(item, "id").filter(|s| !s.is_empty())?;
-    let kind = item.get("type").and_then(Value::as_str)?;
-    let mut details: Vec<String> = Vec::new();
-    let summary = match kind {
-        "reasoning" => {
-            push_detail(&mut details, field_text(item, "text"), 4000);
-            activity_summary(item, "Reasoning")
-        }
-        "proposed_plan" => {
-            push_detail(&mut details, field_text(item, "markdown"), 4000);
-            activity_summary(item, "Plan")
-        }
-        "todo_list" => {
-            push_detail(&mut details, field_text(item, "explanation"), 1000);
-            if let Some(steps) = item.get("steps").and_then(Value::as_array) {
-                for step in steps {
-                    let text = field_text(step, "text").unwrap_or_default();
-                    let step_status = field_text(step, "status").unwrap_or_default();
-                    let mark = if step_status == "completed" {
-                        "x"
-                    } else if step_status == "running" {
-                        "…"
-                    } else {
-                        " "
-                    };
-                    if !text.is_empty() {
-                        details.push(clip(&format!("- [{mark}] {text}"), 500));
-                    }
-                }
-            }
-            activity_summary(item, "Plan checklist")
-        }
-        "user_input_request" => {
-            if let Some(questions) = item.get("questions").and_then(Value::as_array) {
-                for question in questions {
-                    if let Some(text) = field_text(question, "question") {
-                        details.push(clip(text.trim(), 1000));
-                    }
-                }
-            }
-            if item.get("questionAnswer").is_some_and(|v| !v.is_null()) {
-                details.push("Answered".to_string());
-            }
-            activity_summary(item, "Question for you")
-        }
-        "file_change" => {
-            let file_name = field_text(item, "fileName").unwrap_or_default();
-            push_detail(&mut details, field_text(item, "path"), 1000);
-            if let Some(old_path) = field_text(item, "oldPath") {
-                details.push(format!("from {old_path}"));
-            }
-            if let (Some(adds), Some(dels)) = (
-                item.get("additions").and_then(Value::as_i64),
-                item.get("deletions").and_then(Value::as_i64),
-            ) {
-                details.push(format!("+{adds} -{dels}"));
-            }
-            push_detail(&mut details, field_text(item, "diffStr"), 4000);
-            let fallback = if file_name.is_empty() {
-                "Edited file".to_string()
-            } else {
-                format!("Edited {file_name}")
-            };
-            activity_summary(item, &fallback)
-        }
-        "command_execution" => {
-            let input = field_text(item, "input").unwrap_or_default();
-            push_detail(
-                &mut details,
-                Some(input.clone()).filter(|s| !s.trim().is_empty()),
-                4000,
-            );
-            push_detail(&mut details, field_text(item, "output"), 4000);
-            if item.get("outputOmitted").and_then(Value::as_bool) == Some(true) {
-                details.push("Output withheld by provider.".to_string());
-            }
-            if let Some(code) = item.get("exitCode").and_then(Value::as_i64) {
-                details.push(format!("Exit code: {code}"));
-            }
-            let fallback = if input.trim().is_empty() {
-                "Ran command".to_string()
-            } else {
-                format!("Ran {}", first_line(&input, 160))
-            };
-            activity_summary(item, &fallback)
-        }
-        "file_search" => {
-            if let Some(pattern) = field_text(item, "pattern") {
-                details.push(clip(pattern.trim(), 500));
-            }
-            if let Some(results) = item.get("results").and_then(Value::as_array) {
-                for result in results {
-                    let name = field_text(result, "fileName").unwrap_or_default();
-                    let line = result.get("line").and_then(Value::as_i64);
-                    let preview = field_text(result, "preview").unwrap_or_default();
-                    let mut row = name;
-                    if let Some(line) = line {
-                        row.push_str(&format!(":{line}"));
-                    }
-                    if !preview.is_empty() {
-                        row.push_str(&format!(" {}", clip(preview.trim(), 200)));
-                    }
-                    if !row.trim().is_empty() {
-                        details.push(clip(row.trim(), 500));
-                    }
-                }
-            }
-            activity_summary(item, "Searched files")
-        }
-        "web_search" => {
-            if let Some(patterns) = item.get("patterns").and_then(Value::as_array) {
-                for pattern in patterns {
-                    if let Some(text) = pattern.as_str() {
-                        if !text.trim().is_empty() {
-                            details.push(clip(text.trim(), 500));
-                        }
-                    }
-                }
-            }
-            if let Some(results) = item.get("results").and_then(Value::as_array) {
-                for result in results {
-                    let mut row = field_text(result, "title").unwrap_or_default();
-                    if let Some(url) = field_text(result, "url") {
-                        if !row.is_empty() {
-                            row.push(' ');
-                        }
-                        row.push_str(&url);
-                    }
-                    if !row.trim().is_empty() {
-                        details.push(clip(row.trim(), 500));
-                    }
-                    push_detail(&mut details, field_text(result, "snippet"), 500);
-                }
-            }
-            activity_summary(item, "Searched the web")
-        }
-        "approval_request" => {
-            push_detail(&mut details, field_text(item, "prompt"), 1000);
-            push_detail(&mut details, field_text(item, "reason"), 1000);
-            push_detail(&mut details, field_text(item, "appName"), 200);
-            activity_summary(item, "Approval requested")
-        }
-        "checkpoint" => {
-            push_detail(&mut details, field_text(item, "checkpointId"), 200);
-            if let Some(files) = item.get("files").and_then(Value::as_array) {
-                details.push(format!("Files: {}", files.len()));
-                for file in files {
-                    if let Some(path) = field_text(file, "path") {
-                        details.push(clip(&format!("- {path}"), 500));
-                    }
-                }
-            }
-            if let Some(total) = item.get("filesTotal").and_then(|t| t.get("count")) {
-                details.push(format!("Total files: {total}"));
-            }
-            activity_summary(item, "Checkpoint")
-        }
-        "run_interrupt_request" => {
-            push_detail(&mut details, field_text(item, "message"), 1000);
-            activity_summary(item, "Interrupt requested")
-        }
-        "run_interrupt_result" => {
-            push_detail(&mut details, field_text(item, "message"), 1000);
-            activity_summary(item, "Run interrupted")
-        }
-        "system_notice" => {
-            push_detail(&mut details, field_text(item, "message"), 4000);
-            if field_text(item, "mcpSignIn").is_some() {
-                details.push("Sign-in required.".to_string());
-            }
-            activity_summary(item, "Notice")
-        }
-        "error" => {
-            if let Some(failure) = item.get("failure") {
-                push_detail(&mut details, field_text(failure, "message"), 2000);
-                let class = field_text(failure, "class").unwrap_or_default();
-                let code = field_text(failure, "code").unwrap_or_default();
-                if !class.is_empty() || !code.is_empty() {
-                    details.push(clip(format!("{class} {code}").trim(), 300));
-                }
-            }
-            activity_summary(item, "Error")
-        }
-        "compaction" => {
-            push_detail(&mut details, field_text(item, "summary"), 4000);
-            if let Some(before) = item.get("beforeTokenCount").and_then(Value::as_i64) {
-                if let Some(after) = item.get("afterTokenCount").and_then(Value::as_i64) {
-                    details.push(format!("Tokens: {before} -> {after}"));
-                }
-            }
-            activity_summary(item, "Compacted context")
-        }
-        "handoff" => {
-            push_detail(&mut details, field_text(item, "strategy"), 200);
-            push_detail(&mut details, field_text(item, "summary"), 4000);
-            activity_summary(item, "Handoff")
-        }
-        "fork" => {
-            if let Some(target) = field_text(item, "targetThreadId") {
-                details.push(format!("Thread: {target}"));
-            }
-            activity_summary(item, "Forked thread")
-        }
-        "thread_created" => {
-            if let Some(target) = field_text(item, "targetThreadId") {
-                details.push(format!("Thread: {target}"));
-            }
-            if let Some(model) = field_text(item, "targetModel") {
-                details.push(format!("Model: {model}"));
-            }
-            activity_summary(item, "Created thread")
-        }
-        "secret_request" => {
-            push_detail(&mut details, field_text(item, "reason"), 1000);
-            let status = field_text(item, "secretStatus").unwrap_or_default();
-            if !status.is_empty() {
-                details.push(format!("Status: {status}"));
-            }
-            // Field definitions only; secret values never ride this wire.
-            activity_summary(item, "Secret requested")
-        }
-        "link_request" => {
-            push_detail(&mut details, field_text(item, "reason"), 1000);
-            push_detail(&mut details, field_text(item, "url"), 500);
-            push_detail(&mut details, field_text(item, "label"), 200);
-            activity_summary(item, "Link request")
-        }
-        "feedback_request" => {
-            if let Some(preview) = item.get("preview") {
-                push_detail(&mut details, field_text(preview, "subject"), 500);
-                push_detail(&mut details, field_text(preview, "actual"), 2000);
-            }
-            activity_summary(item, "Feedback request")
-        }
-        "handoff_request" => {
-            push_detail(&mut details, field_text(item, "label"), 200);
-            push_detail(&mut details, field_text(item, "hint"), 500);
-            let status = field_text(item, "handoffStatus").unwrap_or_default();
-            if !status.is_empty() {
-                details.push(format!("Status: {status}"));
-            }
-            activity_summary(item, "Handoff request")
-        }
-        "subagent" => {
-            if item.get("promptOmitted").and_then(Value::as_bool) != Some(true) {
-                push_detail(&mut details, field_text(item, "prompt"), 2000);
-            }
-            push_detail(&mut details, field_text(item, "progress"), 1000);
-            if item.get("resultOmitted").and_then(Value::as_bool) != Some(true) {
-                push_detail(&mut details, field_text(item, "result"), 4000);
-            }
-            activity_summary(item, "Subagent")
-        }
-        "dynamic_tool" => {
-            let tool_name = field_text(item, "toolName").unwrap_or_default();
-            if !tool_name.is_empty() {
-                details.push(format!("Tool: {tool_name}"));
-            }
-            if let Some(input) = item.get("input") {
-                let rendered = render_unknown(input);
-                if !rendered.trim().is_empty() {
-                    details.push(clip(rendered.trim(), 2000));
-                }
-            }
-            if item.get("outputOmitted").and_then(Value::as_bool) == Some(true) {
-                details.push("Output withheld by provider.".to_string());
-            } else if let Some(output) = item.get("output") {
-                let rendered = render_unknown(output);
-                if !rendered.trim().is_empty() {
-                    details.push(clip(rendered.trim(), 4000));
-                }
-            }
-            push_detail(&mut details, field_text(item, "viewedImagePath"), 500);
-            let fallback = if tool_name.is_empty() {
-                "Tool call".to_string()
-            } else {
-                tool_name
-            };
-            activity_summary(item, &fallback)
-        }
-        "notification" => {
-            push_detail(&mut details, field_text(item, "detail"), 4000);
-            let fallback =
-                field_text(item, "summary").unwrap_or_else(|| "Notification".to_string());
-            activity_summary(item, &fallback)
-        }
-        _ => return None,
-    };
-    let mut text = summary;
-    for line in details {
-        text.push('\n');
-        text.push_str(&line);
-    }
-    Some(Message::new(id, Role::System, text))
 }
 
 fn safe_history_error(status: u16) -> String {
@@ -2343,9 +2048,9 @@ mod tests {
                 let mut lines = activity.text.lines();
                 assert_eq!(lines.next(), Some("Ran cargo test"));
                 let rest = lines.collect::<Vec<_>>().join("\n");
-                assert!(rest.contains("cargo test"), "{rest}");
-                assert!(rest.contains("41 passed"), "{rest}");
-                assert!(rest.contains("Exit code: 0"), "{rest}");
+                assert!(rest.contains("cargo test"));
+                assert!(rest.contains("41 passed"));
+                assert!(rest.contains("Exit code: 0"));
             }
             other => panic!("expected History, got {other:?}"),
         }
@@ -2457,7 +2162,7 @@ mod tests {
             Event::Update { message, .. } => {
                 assert_eq!(message.role, Role::System);
                 let mut lines = message.text.lines();
-                assert_eq!(lines.next(), Some("read_file (running)"));
+                assert_eq!(lines.next(), Some("Read src/main.rs (running)"));
                 assert!(lines.any(|l| l.contains("src/main.rs")), "{}", message.text);
             }
             other => panic!("{other:?}"),
@@ -2838,7 +2543,10 @@ mod tests {
                                        "createdAt": "2026-12-12T10:00:00Z"}}
         ])));
         let prep = row(&state, "prep");
-        assert!(prep.working && prep.sidebar_working(), "preparing is working");
+        assert!(
+            prep.working && prep.sidebar_working(),
+            "preparing is working"
+        );
         let regen = row(&state, "regen");
         assert!(!regen.working, "regenerating alone is not an active run");
         assert!(regen.meta.regenerating && regen.sidebar_working());
@@ -2851,7 +2559,10 @@ mod tests {
             "failed run is failed, not working"
         );
         let auth = row(&state, "auth");
-        assert!(auth.working && auth.sidebar_working(), "auth_refresh blocks nothing");
+        assert!(
+            auth.working && auth.sidebar_working(),
+            "auth_refresh blocks nothing"
+        );
         assert!(!auth.meta.waiting);
 
         // Regeneration completion arrives as an explicit null and
@@ -3240,18 +2951,24 @@ mod tests {
 
     #[test]
     fn activity_summaries_are_first_line_with_details() {
-        let notice = activity_message(&json!({
-            "id": "n1", "type": "system_notice", "status": "completed",
-            "message": "index rebuilt"
-        }))
+        let notice = activity_message(
+            &json!({
+                "id": "n1", "type": "system_notice", "status": "completed",
+                "message": "index rebuilt"
+            }),
+            &AttemptIndex::default(),
+        )
         .expect("notice renders");
         assert_eq!(notice.role, Role::System);
         assert_eq!(notice.text, "Notice\nindex rebuilt");
 
-        let error = activity_message(&json!({
-            "id": "e1", "type": "error", "status": "failed", "title": "Turn failed",
-            "failure": {"class": "provider_error", "code": null, "message": "provider unavailable"}
-        }))
+        let error = activity_message(
+            &json!({
+                "id": "e1", "type": "error", "status": "failed", "title": "Turn failed",
+                "failure": {"class": "provider_error", "code": null, "message": "provider unavailable"}
+            }),
+            &AttemptIndex::default(),
+        )
         .expect("error renders");
         let mut lines = error.text.lines();
         assert_eq!(lines.next(), Some("Turn failed"));
@@ -3259,7 +2976,337 @@ mod tests {
         assert!(error.text.contains("provider_error"));
 
         // Unknown future item types are skipped, never half-rendered.
-        assert!(activity_message(&json!({"id": "u1", "type": "future_thing"})).is_none());
+        assert!(activity_message(
+            &json!({"id": "u1", "type": "future_thing"}),
+            &AttemptIndex::default()
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn snapshot_terminal_run_ends_abandoned_items() {
+        let mut state = State::default();
+        state.select("t1");
+        let snap = thread_snapshot(
+            json!([]),
+            json!([
+                {"id": "ti1", "type": "command_execution", "status": "running",
+                 "runId": "r1", "input": "make"},
+                {"id": "ti2", "type": "reasoning", "status": "waiting",
+                 "runId": "r1", "text": "hm"},
+                {"id": "ti3", "type": "command_execution", "status": "running",
+                 "runId": "r-other", "input": "keep"}
+            ]),
+            json!([{"id": "r1", "threadId": "t1", "status": "interrupted"}]),
+        );
+        let events = state.thread("t1", &snap);
+        let messages = match &events[0] {
+            Event::History { messages, .. } => messages.clone(),
+            other => panic!("expected History, got {other:?}"),
+        };
+        let statuses: Vec<ActivityStatus> = messages
+            .iter()
+            .map(|m| m.action.as_ref().expect("action").status)
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                ActivityStatus::Interrupted,
+                ActivityStatus::Interrupted,
+                ActivityStatus::Running
+            ],
+            "only the terminal run's abandoned items end"
+        );
+        assert!(messages[0].text.starts_with("Ran make\n") || messages[0].text == "Ran make");
+        assert!(!messages[0].text.contains("(running)"));
+    }
+
+    #[test]
+    fn run_interrupted_event_ends_live_items_with_updates() {
+        let mut state = State::default();
+        state.select("t1");
+        let snap = thread_snapshot(
+            json!([]),
+            json!([
+                {"id": "ti1", "type": "command_execution", "status": "running",
+                 "runId": "r5", "input": "make"},
+                {"id": "ti2", "type": "approval_request", "status": "waiting",
+                 "runId": "r5", "requestId": "a1", "prompt": "run it?"}
+            ]),
+            json!([{"id": "r5", "threadId": "t1", "status": "running"}]),
+        );
+        let _ = state.thread("t1", &snap);
+        let interrupted = json!({
+            "kind": "event", "sequence": 22,
+            "event": {"type": "run.updated", "threadId": "t1",
+                "payload": {"id": "r5", "threadId": "t1", "status": "interrupted"}}
+        });
+        let events = state.thread("t1", &interrupted);
+        let updates: Vec<&Message> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Update { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(updates.len(), 2, "one Update per ended item");
+        assert!(updates
+            .iter()
+            .all(|m| m.action.as_ref().expect("action").status == ActivityStatus::Interrupted));
+        assert!(state
+            .selected_messages
+            .iter()
+            .all(|m| { m.action.as_ref().expect("action").status == ActivityStatus::Interrupted }));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, Event::Working { active: false, .. })));
+    }
+
+    #[test]
+    fn failed_run_snapshot_ends_waiting_approval() {
+        let mut state = State::default();
+        state.select("t1");
+        let snap = thread_snapshot(
+            json!([]),
+            json!([
+                {"id": "ti-a", "type": "approval_request", "status": "waiting",
+                 "runId": "r9", "requestId": "a1", "prompt": "run it?"}
+            ]),
+            json!([{"id": "r9", "threadId": "t1", "status": "failed"}]),
+        );
+        let events = state.thread("t1", &snap);
+        match &events[0] {
+            Event::History { messages, .. } => {
+                let activity = messages[0].action.as_ref().expect("action");
+                assert_eq!(activity.kind, crate::model::ActivityKind::Approval);
+                assert_eq!(activity.status, ActivityStatus::Failed);
+            }
+            other => panic!("expected History, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn snapshot_ends_all_terminal_runs_not_only_last() {
+        let long_run = format!("run-{}", "r".repeat(220));
+        let mut state = State::default();
+        state.select("t1");
+        let snap = thread_snapshot(
+            json!([]),
+            json!([
+                {"id": "ti1", "type": "command_execution", "status": "running",
+                 "runId": long_run.clone(), "input": "make"},
+                {"id": "ti2", "type": "file_search", "status": "pending",
+                 "runId": "r2", "pattern": "x"},
+                {"id": "ti3", "type": "command_execution", "status": "running",
+                 "runId": "r3", "input": "keep"}
+            ]),
+            json!([
+                {"id": long_run.clone(), "threadId": "t1", "status": "failed"},
+                {"id": "r2", "threadId": "t1", "status": "interrupted"},
+                {"id": "r3", "threadId": "t1", "status": "running"}
+            ]),
+        );
+        let events = state.thread("t1", &snap);
+        match &events[0] {
+            Event::History { messages, .. } => {
+                let statuses: Vec<ActivityStatus> = messages
+                    .iter()
+                    .map(|m| m.action.as_ref().expect("action").status)
+                    .collect();
+                assert_eq!(
+                    statuses,
+                    [
+                        ActivityStatus::Failed,
+                        ActivityStatus::Interrupted,
+                        ActivityStatus::Running
+                    ],
+                    "every terminal run ends its items; the live last run does not"
+                );
+                assert_eq!(
+                    messages[0]
+                        .action
+                        .as_ref()
+                        .expect("action")
+                        .run_id
+                        .as_deref(),
+                    Some(long_run.as_str()),
+                    "full run id preserved for identity"
+                );
+            }
+            other => panic!("expected History, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn older_page_ends_abandoned_items_of_retained_terminal_runs() {
+        let mut state = State::default();
+        state.select("t1");
+        let mut snap = thread_snapshot(
+            json!([]),
+            json!([]),
+            json!([
+                {"id": "r1", "threadId": "t1", "status": "failed"},
+                {"id": "r2", "threadId": "t1", "status": "cancelled"}
+            ]),
+        );
+        snap["hasMoreHistory"] = json!(true);
+        snap["historyCursor"] = json!("cur-1");
+        let _ = state.thread("t1", &snap);
+        let page = json!({
+            "snapshotSequence": 9,
+            "items": [
+                {"position": 0, "visibility": "local", "sourceThreadId": "t1", "sourceItemId": "ti1",
+                 "item": {"id": "ti1", "type": "command_execution", "status": "running",
+                          "runId": "r1", "input": "make"}},
+                {"position": 1, "visibility": "local", "sourceThreadId": "t1", "sourceItemId": "ti2",
+                 "item": {"id": "ti2", "type": "file_search", "status": "pending",
+                          "runId": "r2", "pattern": "x"}},
+                {"position": 2, "visibility": "local", "sourceThreadId": "t1", "sourceItemId": "ti3",
+                 "item": {"id": "ti3", "type": "reasoning", "status": "running",
+                          "runId": "r-live", "text": "hm"}}
+            ],
+            "nextCursor": null,
+            "hasMoreHistory": false
+        });
+        let event = state.apply_history_page("t1", &page);
+        match event {
+            Event::History { messages, .. } => {
+                let statuses: Vec<ActivityStatus> = messages
+                    .iter()
+                    .map(|m| m.action.as_ref().expect("action").status)
+                    .collect();
+                assert_eq!(
+                    statuses,
+                    [
+                        ActivityStatus::Failed,
+                        ActivityStatus::Cancelled,
+                        ActivityStatus::Running
+                    ],
+                    "page items of terminal runs end; live run items stay live"
+                );
+            }
+            other => panic!("expected History, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn run_event_ends_only_its_own_run() {
+        let mut state = State::default();
+        state.select("t1");
+        let snap = thread_snapshot(
+            json!([]),
+            json!([
+                {"id": "ti1", "type": "command_execution", "status": "running",
+                 "runId": "r1", "input": "one"},
+                {"id": "ti2", "type": "command_execution", "status": "pending",
+                 "runId": "r2", "input": "two"}
+            ]),
+            json!([
+                {"id": "r1", "threadId": "t1", "status": "running"},
+                {"id": "r2", "threadId": "t1", "status": "running"}
+            ]),
+        );
+        let _ = state.thread("t1", &snap);
+        let done = json!({
+            "kind": "event", "sequence": 22,
+            "event": {"type": "run.updated", "threadId": "t1",
+                "payload": {"id": "r1", "threadId": "t1", "status": "completed"}}
+        });
+        let events = state.thread("t1", &done);
+        let updates: Vec<&Message> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Update { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(updates.len(), 1, "only r1's item ends: {events:?}");
+        assert_eq!(
+            updates[0].action.as_ref().expect("action").status,
+            ActivityStatus::Done
+        );
+        assert_eq!(
+            state.selected_messages[1]
+                .action
+                .as_ref()
+                .expect("action")
+                .status,
+            ActivityStatus::Pending,
+            "the other run's pending item stays live"
+        );
+        assert_eq!(
+            state.terminal_runs.get("r1"),
+            Some(&ActivityStatus::Done),
+            "event terminal run is retained for later pages"
+        );
+    }
+
+    #[test]
+    fn linked_snapshot_and_older_page_carry_actions() {
+        let scoped = linked_key("t1");
+        let mut state = State::default();
+        state.select(&scoped);
+        let mut snap = thread_snapshot(
+            json!([]),
+            json!([
+                {"id": "ti1", "type": "command_execution", "status": "completed",
+                 "runId": "r1", "nodeId": "n1", "input": "make", "exitCode": 0}
+            ]),
+            json!([{"id": "r1", "threadId": "t1", "status": "completed"}]),
+        );
+        snap["projection"]["attempts"] = json!([
+            {"id": "att-1", "runId": "r1", "rootNodeId": "n-root"}
+        ]);
+        snap["projection"]["nodes"] = json!([
+            {"id": "n1", "rootNodeId": "n-root", "parentNodeId": "n-root"},
+            {"id": "n-root", "rootNodeId": "n-root", "parentNodeId": null}
+        ]);
+        snap["hasMoreHistory"] = json!(true);
+        snap["historyCursor"] = json!("cur-1");
+        let events = state.thread(&scoped, &snap);
+        match &events[0] {
+            Event::History {
+                thread_id,
+                messages,
+                ..
+            } => {
+                assert_eq!(thread_id, &scoped, "remapped to the scoped key");
+                let activity = messages[0].action.as_ref().expect("linked action");
+                assert_eq!(activity.kind, crate::model::ActivityKind::Command);
+                assert_eq!(activity.status, ActivityStatus::Done);
+                assert_eq!(activity.run_id.as_deref(), Some("r1"));
+                assert_eq!(activity.attempt_id.as_deref(), Some("att-1"));
+            }
+            other => panic!("expected History, got {other:?}"),
+        }
+
+        // The linked older-history page decodes through the same
+        // activity path against the raw id, then remaps.
+        let page = json!({
+            "snapshotSequence": 9,
+            "items": [
+                {"position": 0, "visibility": "local", "sourceThreadId": "t1", "sourceItemId": "ti0",
+                 "item": {"id": "ti0", "type": "file_change", "status": "completed",
+                          "fileName": "src/lib.rs", "additions": 2, "deletions": 1}}
+            ],
+            "nextCursor": null,
+            "hasMoreHistory": false
+        });
+        let mut event = state.apply_history_page("t1", &page);
+        remap_thread_events(std::slice::from_mut(&mut event), &scoped);
+        match event {
+            Event::History {
+                thread_id,
+                messages,
+                ..
+            } => {
+                assert_eq!(thread_id, scoped);
+                let activity = messages[0].action.as_ref().expect("older-page action");
+                assert_eq!(activity.kind, crate::model::ActivityKind::Edit);
+                assert!(activity.detail.contains("+2 -1"));
+            }
+            other => panic!("expected History, got {other:?}"),
+        }
     }
 
     fn linked_key(raw: &str) -> String {
