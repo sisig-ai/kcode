@@ -16,7 +16,18 @@
 //! if let Some(saved) = saved {
 //!     let client = poc::resume(&saved.endpoint, &saved.token).await?;
 //! }
-//! poc::forget(Path::new(home))?; // Disconnect: forget credentials
+//! // PK-011 permanent pairing: remember a reusable code, then resume
+//! // with the saved bearer first (exactly one OAuth exchange, only on
+//! // a typed bearer 401 against a code bound to this server). The
+//! // caller saves the returned token with `save` above, as with `pair`.
+//! let client = poc::pair_remember(Path::new(home), &local, pairing_code).await?;
+//! let client = poc::resume_saved(Path::new(home), &local, &saved.token).await?;
+//! match poc::classify_error(&err) {
+//!     poc::ErrorKind::PermanentCodeRejected => { /* prompt to pair again */ }
+//!     _ => {}
+//! }
+//! poc::forget(Path::new(home))?; // Disconnect: forget the saved server
+//! poc::forget_server(Path::new(home), &local)?; // Forget one named server
 //! ```
 //!
 //! All functions in this module return `Result<T, String>` with safe UI
@@ -66,10 +77,39 @@
 //!   (directory mode 0700, file mode 0600), written atomically via a
 //!   uniquely named same-directory temp file and rename. Any symlink
 //!   component under `home` (Library, Application Support, KCode GPUI,
-//!   or the session file) refuses save, load and forget alike. Only the
-//!   session token is stored, never the pairing code.
+//!   or the session file) refuses save, load and forget alike.
+//!   `save` stores only the session token, never a pairing code.
 //!   `home` is the user's home directory (or a disposable fixture home in
 //!   tests); this module never reads the pairing store of any other app.
+//! - Permanent pairing (PK-011): `pair_remember` persists a code only
+//!   after a fully successful pairing and only when the entered code
+//!   normalizes to a permanent code under the contracts rule
+//!   (whitespace and hyphens removed, uppercase, the `KCP` prefix plus
+//!   exactly 32 contract-alphabet characters). Lowercase, spaced and
+//!   misgrouped spellings are normalized to the compact form before
+//!   validation, exchange and storage. One-use codes are never
+//!   persisted. Remembered codes live in a
+//!   separate `pairing.json` as entries bound to environment id and
+//!   exact normalized origin; pairing another server adds an entry
+//!   and preserves prior ones, and any failed pairing leaves the file
+//!   untouched. `resume_saved` tries the saved bearer first: only a
+//!   typed bearer 401 (WebSocket upgrade) may trigger exactly one
+//!   OAuth exchange, and only with an entry matching the
+//!   descriptor-checked environment and origin (a discovered loopback
+//!   entry may follow a port move on the same loopback host/scheme
+//!   when the environment checks out; there is no other cross-origin
+//!   fallback, so a remembered code is never sent to an arbitrary
+//!   origin override). A 401 from that exchange is a permanent
+//!   rejection: only the rejected entry is removed and the error is
+//!   [`PERMANENT_PAIRING_CODE_REJECTED_MESSAGE`] (classifiable as
+//!   [`ErrorKind::PermanentCodeRejected`]). Offline, 5xx, bearer 403,
+//!   protocol and descriptor failures never exchange and never
+//!   delete, and a pairing-storage read failure surfaces as a storage
+//!   error instead of looking like an empty store. `forget` forgets
+//!   the currently saved server (session plus its pairing entry),
+//!   retaining other servers' codes; `forget_server` does the same
+//!   for a named endpoint. Both also remove this module's own temp
+//!   files.
 
 use std::fmt;
 use std::io::Write as _;
@@ -93,7 +133,8 @@ pub struct Endpoint {
 }
 
 /// A saved POC session: where to reconnect and the bearer token for it.
-/// The pairing code is never stored. `Debug` redacts the token.
+/// This shape never contains a pairing code (see `pair_remember` for
+/// the separate permanent-code store). `Debug` redacts the token.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Saved {
     pub endpoint: Endpoint,
@@ -136,6 +177,106 @@ fn safe(error: &RpcError) -> String {
 
 fn invalid_address() -> String {
     "server address is not valid".to_string()
+}
+
+/// Exact user-facing message when a remembered permanent pairing code
+/// is rejected by the server during [`resume_saved`]. Compare against
+/// this constant, or use [`classify_error`].
+pub const PERMANENT_PAIRING_CODE_REJECTED_MESSAGE: &str =
+    "Permanent pairing code rejected. Pair again.";
+
+/// Stable, safe classification of the `String` errors returned by this
+/// module, for the session actor. Variants carry no server body,
+/// transport detail, pairing code or token text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ErrorKind {
+    /// Server address failed parsing or the plain-HTTP policy.
+    InvalidAddress,
+    /// A user-entered pairing code was empty or not well formed.
+    InvalidCode,
+    /// The endpoint carried no environment identity to check against.
+    IdentityUnavailable,
+    /// The live descriptor is a different environment than expected.
+    EnvironmentMismatch,
+    /// The live descriptor speaks an unsupported orchestration protocol.
+    IncompatibleProtocol,
+    /// Typed HTTP 401: a pairing code or bearer token was rejected.
+    CredentialsRejected,
+    /// The remembered permanent code itself was rejected (typed 401
+    /// from the OAuth exchange in [`resume_saved`]); that entry alone
+    /// has been removed. Prompt the user to pair again.
+    PermanentCodeRejected,
+    /// Typed HTTP 403.
+    Forbidden,
+    /// The server requires a protocol upgrade (HTTP 426).
+    UpgradeRequired,
+    /// Offline, timeout, connection loss, or HTTP 408/429/5xx. Safe to
+    /// retry later; stored credentials are preserved.
+    Transient,
+    /// Any other non-success HTTP status from the server.
+    ServerHttpError,
+    /// The server sent a response this client cannot use, or issued an
+    /// unsupported credential type.
+    Protocol,
+    /// Saved session or pairing storage is corrupt, unreadable, or
+    /// could not be stored or removed.
+    StorageInvalid,
+    /// A message this module does not produce; treat it as opaque and
+    /// show the string.
+    Unknown,
+}
+
+impl ErrorKind {
+    /// True only for [`ErrorKind::Transient`]: retrying later may work
+    /// and no stored credential was consumed or removed.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, ErrorKind::Transient)
+    }
+
+    /// True only for [`ErrorKind::PermanentCodeRejected`].
+    pub fn requires_pairing(&self) -> bool {
+        matches!(self, ErrorKind::PermanentCodeRejected)
+    }
+}
+
+/// Classify a safe error string returned by this module into its
+/// stable [`ErrorKind`]. Matching is on the exact sanitized messages
+/// this module produces (plus the `server returned HTTP <status>`
+/// prefix); anything else is [`ErrorKind::Unknown`].
+pub fn classify_error(message: &str) -> ErrorKind {
+    match message {
+        "server address is not valid"
+        | "server address must not contain credentials"
+        | "plain HTTP is only allowed for loopback, LAN or Tailnet servers; use HTTPS"
+        | "enter a full https:// address for a public server" => ErrorKind::InvalidAddress,
+        "enter the pairing code" | "pairing code is not valid" => ErrorKind::InvalidCode,
+        "server identity is not available" => ErrorKind::IdentityUnavailable,
+        "server identity does not match the saved server" => ErrorKind::EnvironmentMismatch,
+        "server protocol is not supported by this app" => ErrorKind::IncompatibleProtocol,
+        "server rejected the credentials" => ErrorKind::CredentialsRejected,
+        PERMANENT_PAIRING_CODE_REJECTED_MESSAGE => ErrorKind::PermanentCodeRejected,
+        "server forbade the request" => ErrorKind::Forbidden,
+        "server protocol is out of date" => ErrorKind::UpgradeRequired,
+        "could not reach the server" | "connection closed" | "stream ended" => ErrorKind::Transient,
+        "server issued an unsupported credential" | "server sent an invalid response" => {
+            ErrorKind::Protocol
+        }
+        "saved session is not valid"
+        | "saved session could not be stored"
+        | "saved session could not be read"
+        | "saved session could not be removed"
+        | "saved pairing code is not valid"
+        | "pairing code could not be stored" => ErrorKind::StorageInvalid,
+        _ => match message.strip_prefix("server returned HTTP ") {
+            Some(rest) => match rest.trim().parse::<u16>() {
+                Ok(408) | Ok(429) | Ok(500..=599) => ErrorKind::Transient,
+                Ok(426) => ErrorKind::UpgradeRequired,
+                Ok(_) => ErrorKind::ServerHttpError,
+                Err(_) => ErrorKind::Unknown,
+            },
+            None => ErrorKind::Unknown,
+        },
+    }
 }
 
 /// Host classification for the plain-HTTP policy. This is the one
@@ -573,6 +714,71 @@ fn check_token(token: &str) -> Result<&str, String> {
     Ok(token)
 }
 
+/// Contract alphabet for permanent pairing codes
+/// (`PAIRING_CODE_ALPHABET` in packages/contracts/src/auth.ts).
+const PERMANENT_CODE_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+/// The compact canonical form of `input` when it is a permanent
+/// pairing code per the contracts
+/// (`normalizePermanentPairingCode` in
+/// `packages/contracts/src/auth.ts`): remove whitespace and hyphens,
+/// uppercase, then require the `KCP` prefix followed by exactly 32
+/// contract-alphabet characters. Grouping, spacing and case are
+/// cosmetic, so lowercase, spaced and misgrouped spellings normalize
+/// to the same compact form. Anything else — a wrong prefix, a body
+/// of any other length, off-alphabet characters, a bare body, or a
+/// one-use code — is `None` and is never persisted by
+/// `pair_remember`. This is the one shared permanent-code classifier:
+/// the connect panel delegates to [`is_permanent_pairing_code`].
+pub fn normalize_permanent_pairing_code(input: &str) -> Option<String> {
+    let mut compact = String::new();
+    for ch in input.chars() {
+        if ch.is_whitespace() || ch == '-' {
+            continue;
+        }
+        for upper in ch.to_uppercase() {
+            compact.push(upper);
+            if compact.len() > 35 {
+                return None;
+            }
+        }
+    }
+    if compact.len() != 35 || !compact.starts_with("KCP") {
+        return None;
+    }
+    let body = &compact.as_bytes()[3..];
+    body.iter()
+        .all(|b| PERMANENT_CODE_ALPHABET.contains(b))
+        .then_some(compact)
+}
+
+/// Whether `input` normalizes to a permanent pairing code; see
+/// [`normalize_permanent_pairing_code`]. The connect panel's code-kind
+/// label delegates to this predicate, so the label and the RPC
+/// persistence decision can never disagree.
+pub fn is_permanent_pairing_code(input: &str) -> bool {
+    normalize_permanent_pairing_code(input).is_some()
+}
+
+/// One remembered permanent pairing code, bound to one server. `code`
+/// is the compact canonical form. `Debug` redacts the code.
+#[derive(Clone, PartialEq, Eq)]
+struct StoredPairing {
+    environment_id: String,
+    origin: String,
+    code: String,
+}
+
+impl fmt::Debug for StoredPairing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredPairing")
+            .field("environment_id", &self.environment_id)
+            .field("origin", &self.origin)
+            .field("code", &"<redacted>")
+            .finish()
+    }
+}
+
 /// Pair with `endpoint` using a user-entered pairing code (direct code;
 /// no URL grant parsing). The endpoint identity is re-validated against
 /// the live descriptor before the code is exchanged, and the bearer
@@ -588,7 +794,14 @@ fn require_identity(endpoint: &Endpoint) -> Result<&str, String> {
 }
 
 pub async fn pair(endpoint: &Endpoint, code: &str) -> Result<Client, String> {
-    let code = check_code(code)?;
+    // Accepted permanent input is normalized before code validation,
+    // so spaced, lowercase and misgrouped spellings pass; every other
+    // code keeps the one-time validation in `check_code`.
+    let permanent = normalize_permanent_pairing_code(code);
+    let code = match &permanent {
+        Some(compact) => compact.as_str(),
+        None => check_code(code)?,
+    };
     let expected_id = require_identity(endpoint)?;
     let parsed = parse_origin(&endpoint.origin)?;
     let http = super::http_client().map_err(|e| safe(&e))?;
@@ -611,6 +824,241 @@ pub async fn resume(endpoint: &Endpoint, token: &str) -> Result<Client, String> 
     let http = super::http_client().map_err(|e| safe(&e))?;
     let descriptor = fetch_validated(&http, &parsed, expected_id).await?;
     Client::connect_validated(parsed.origin, descriptor, token.to_string(), http)
+        .await
+        .map_err(|e| safe(&e))
+}
+
+/// Error returned when remembered pairing storage cannot be written.
+const PAIRING_STORE_ERROR: &str = "pairing code could not be stored";
+/// Error used internally when stored pairing data fails validation.
+/// The session actor only sees this through `classify_error` when a
+/// storage failure surfaces; `resume_saved` never leaks it in place of
+/// the bearer result.
+const PAIRING_INVALID_ERROR: &str = "saved pairing code is not valid";
+
+/// Remember `code` for `(environment_id, origin)` in `pairing.json`,
+/// preserving entries for other servers. Any storage failure leaves
+/// the prior file untouched.
+fn remember_pairing_code(
+    home: &Path,
+    environment_id: &str,
+    origin: &str,
+    compact_code: &str,
+) -> Result<(), String> {
+    let mut entries = load_pairing_entries(home).map_err(|_| PAIRING_STORE_ERROR.to_string())?;
+    entries.retain(|entry| !(entry.environment_id == environment_id && entry.origin == origin));
+    entries.push(StoredPairing {
+        environment_id: environment_id.to_string(),
+        origin: origin.to_string(),
+        code: compact_code.to_string(),
+    });
+    save_pairing_entries(home, &entries)
+}
+
+/// Remove exactly the rejected entry (same environment, stored origin
+/// and code); every other entry is preserved. Best-effort by design:
+/// the caller reports the permanent rejection regardless.
+fn remove_rejected_pairing_code(home: &Path, rejected: &StoredPairing) -> Result<(), String> {
+    let mut entries = load_pairing_entries(home)?;
+    let before = entries.len();
+    entries.retain(|entry| {
+        !(entry.environment_id == rejected.environment_id
+            && entry.origin == rejected.origin
+            && entry.code == rejected.code)
+    });
+    if entries.len() == before {
+        return Ok(());
+    }
+    save_pairing_entries(home, &entries)
+}
+
+/// Pair with `endpoint` like [`pair`], and additionally remember the
+/// code when it is a reusable permanent pairing code. The code is
+/// persisted only after the pairing fully succeeds (descriptor check,
+/// OAuth exchange and socket connect) and only when the entered code
+/// normalizes to a permanent code under
+/// [`normalize_permanent_pairing_code`] (lowercase, spaced and
+/// misgrouped spellings normalize to the compact form before
+/// validation and exchange); a one-use code pairs normally under the
+/// unchanged one-time validation but is never persisted and leaves
+/// any remembered codes untouched. The saved
+/// entry is bound to the descriptor-checked environment id and the
+/// exact normalized origin; entries for other servers are preserved,
+/// as they are on every failure path. If remembering fails after a
+/// successful pairing, the client is closed and the storage error is
+/// returned instead of a session the caller would believe saved.
+pub async fn pair_remember(home: &Path, endpoint: &Endpoint, code: &str) -> Result<Client, String> {
+    // Accepted permanent input is normalized before code validation,
+    // so spaced, lowercase and misgrouped spellings pass and persist
+    // in compact form; every other code keeps the one-time validation
+    // in `check_code` and is never persisted.
+    let permanent = normalize_permanent_pairing_code(code);
+    let exchange_code = match &permanent {
+        Some(compact) => compact.as_str(),
+        None => check_code(code)?,
+    };
+    let expected_id = require_identity(endpoint)?;
+    let parsed = parse_origin(&endpoint.origin)?;
+    let http = super::http_client().map_err(|e| safe(&e))?;
+    let descriptor = fetch_validated(&http, &parsed, expected_id).await?;
+    let token = super::exchange_grant(&http, &parsed.origin, exchange_code, "KCode GPUI")
+        .await
+        .map_err(|e| safe(&e))?;
+    let client = Client::connect_validated(parsed.origin.clone(), descriptor.clone(), token, http)
+        .await
+        .map_err(|e| safe(&e))?;
+    if let Some(compact) = permanent
+        && let Err(error) =
+            remember_pairing_code(home, &descriptor.environment_id, &parsed.origin, &compact)
+    {
+        let _ = client.close().await;
+        return Err(error);
+    }
+    Ok(client)
+}
+
+/// Whether a stored `(environment_id, origin)` pair may be used for
+/// `current` on the descriptor-checked environment
+/// `environment_id`: exact normalized origin, or — for a discovered
+/// loopback server only — the same scheme and host with a different
+/// port. No other origin drift ever matches, so a remembered code is
+/// never sent to an arbitrary origin override.
+fn origin_matches_env(
+    stored_environment_id: &str,
+    stored_origin: &str,
+    current: &ParsedOrigin,
+    environment_id: &str,
+) -> bool {
+    if stored_environment_id != environment_id {
+        return false;
+    }
+    if stored_origin == current.origin {
+        return true;
+    }
+    if !current.loopback {
+        return false;
+    }
+    let Ok(stored_parsed) = parse_origin(stored_origin) else {
+        return false;
+    };
+    if !stored_parsed.loopback || stored_parsed.https != current.https {
+        return false;
+    }
+    let (Ok(stored_url), Ok(current_url)) = (
+        reqwest::Url::parse(&stored_parsed.origin),
+        reqwest::Url::parse(&current.origin),
+    ) else {
+        return false;
+    };
+    stored_url.scheme() == current_url.scheme() && stored_url.host_str() == current_url.host_str()
+}
+
+/// Whether `stored` may be used for `current`; see `origin_matches_env`.
+fn pairing_origin_matches(
+    stored: &StoredPairing,
+    current: &ParsedOrigin,
+    environment_id: &str,
+) -> bool {
+    origin_matches_env(
+        &stored.environment_id,
+        &stored.origin,
+        current,
+        environment_id,
+    )
+}
+
+/// The remembered entry to use for `current`, preferring an exact
+/// origin match over a loopback port-move match.
+fn find_pairing_entry<'a>(
+    entries: &'a [StoredPairing],
+    current: &ParsedOrigin,
+    environment_id: &str,
+) -> Option<&'a StoredPairing> {
+    entries
+        .iter()
+        .find(|entry| entry.environment_id == environment_id && entry.origin == current.origin)
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|entry| pairing_origin_matches(entry, current, environment_id))
+        })
+}
+
+/// Resume the saved bearer `token` against `endpoint`, falling back to
+/// a remembered permanent pairing code only when the bearer itself is
+/// rejected. The endpoint and environment identity are re-validated
+/// against the live descriptor first, exactly as in [`resume`]; the
+/// bearer is attempted before any pairing storage is read. Only a
+/// typed bearer 401 (WebSocket upgrade) triggers exactly one OAuth
+/// exchange, using a remembered code whose environment id and origin
+/// match this descriptor-checked endpoint (loopback port moves on the
+/// same loopback host and scheme allowed; see
+/// `pairing_origin_matches`). Offline and transport failures, HTTP
+/// 5xx, a bearer 403, protocol errors, any other status, and every
+/// descriptor failure never trigger an exchange and never remove a
+/// remembered code. If the exchange itself is rejected with a typed
+/// 401, only that rejected entry is removed and the error is
+/// [`PERMANENT_PAIRING_CODE_REJECTED_MESSAGE`]; any other exchange
+/// failure preserves the entry and surfaces its safe description. A
+/// pairing-storage read failure after a bearer 401 surfaces visibly
+/// as a storage error (never as "no remembered code") and neither
+/// exchanges nor deletes. A successful exchange connects with the
+/// fresh token and never exchanges twice. The caller persists the
+/// returned client's token with [`save`], as with [`pair`]. Failed
+/// re-exchanges classify through [`classify_error`]: a transient
+/// failure (offline, HTTP 5xx/429/408) is [`ErrorKind::Transient`]
+/// with the code preserved for a later resume, a typed 401 is the
+/// terminal [`ErrorKind::PermanentCodeRejected`], and every other
+/// status keeps the code. Each call makes at most one exchange
+/// attempt, so no failure here can loop inside the call; the actor
+/// retries transient failures only on a later resume.
+pub async fn resume_saved(home: &Path, endpoint: &Endpoint, token: &str) -> Result<Client, String> {
+    let token = check_token(token)?;
+    let expected_id = require_identity(endpoint)?;
+    let parsed = parse_origin(&endpoint.origin)?;
+    let http = super::http_client().map_err(|e| safe(&e))?;
+    let descriptor = fetch_validated(&http, &parsed, expected_id).await?;
+    // Bearer first. Only a typed 401 from the socket upgrade may fall
+    // through to the pairing exchange below; every other failure is
+    // final and leaves remembered codes untouched.
+    let bearer_error = match Client::connect_validated(
+        parsed.origin.clone(),
+        descriptor.clone(),
+        token.to_string(),
+        http.clone(),
+    )
+    .await
+    {
+        Ok(client) => return Ok(client),
+        Err(error @ RpcError::Unauthorized { status: 401, .. }) => error,
+        Err(error) => return Err(safe(&error)),
+    };
+    // A storage read failure surfaces visibly: it is never silently
+    // treated as "no remembered code", and it neither exchanges nor
+    // deletes anything.
+    let entries = load_pairing_entries(home)?;
+    let Some(entry) = find_pairing_entry(&entries, &parsed, &descriptor.environment_id) else {
+        return Err(safe(&bearer_error));
+    };
+    let rejected_candidate = entry.clone();
+    // Exactly one exchange attempt, against the descriptor-checked
+    // origin the bearer was just refused by.
+    let fresh_token = match super::exchange_grant(
+        &http,
+        &parsed.origin,
+        &rejected_candidate.code,
+        "KCode GPUI",
+    )
+    .await
+    {
+        Ok(token) => token,
+        Err(RpcError::Unauthorized { .. }) => {
+            let _ = remove_rejected_pairing_code(home, &rejected_candidate);
+            return Err(PERMANENT_PAIRING_CODE_REJECTED_MESSAGE.to_string());
+        }
+        Err(error) => return Err(safe(&error)),
+    };
+    Client::connect_validated(parsed.origin, descriptor, fresh_token, http)
         .await
         .map_err(|e| safe(&e))
 }
@@ -646,14 +1094,69 @@ fn checked_store_dir(home: &Path, message: &str) -> Result<PathBuf, String> {
 }
 
 #[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
+fn set_mode(path: &Path, mode: u32, message: &str) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-        .map_err(|_| "saved session could not be stored".to_string())
+        .map_err(|_| message.to_string())
 }
 
 #[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
+fn set_mode(_path: &Path, _mode: u32, _message: &str) -> Result<(), String> {
+    Ok(())
+}
+
+/// Write `payload` to `file` atomically: a uniquely named same-directory
+/// temp file (`tmp_prefix` + pid + wall clock + counter, each component
+/// decimal) created with `create_new` at mode 0600, synced, renamed
+/// over `file`, then mode-enforced and directory-synced (best effort).
+/// A symlink destination is refused. Only a temp this call created is
+/// ever removed on failure, so a collision never deletes another
+/// process's file.
+fn write_atomic(
+    dir: &Path,
+    file: &Path,
+    tmp_prefix: &str,
+    payload: &str,
+    message: &str,
+) -> Result<(), String> {
+    if is_symlink(file) {
+        return Err(message.to_string());
+    }
+    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = dir.join(format!(
+        "{tmp_prefix}{}-{nanos}-{}",
+        std::process::id(),
+        TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(&tmp).map_err(|_| message.to_string())?;
+    if f.write_all(payload.as_bytes())
+        .and_then(|()| f.sync_all())
+        .is_err()
+    {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(message.to_string());
+    }
+    drop(f);
+    if std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(message.to_string());
+    }
+    set_mode(file, 0o600, message)?;
+    if let Ok(dir_file) = std::fs::File::open(dir) {
+        let _ = dir_file.sync_all();
+    }
     Ok(())
 }
 
@@ -669,11 +1172,8 @@ pub fn save(home: &Path, session: &Saved) -> Result<(), String> {
     let dir = checked_store_dir(home, "saved session could not be stored")?;
     std::fs::create_dir_all(&dir).map_err(|_| "saved session could not be stored".to_string())?;
     let dir = checked_store_dir(home, "saved session could not be stored")?;
-    set_mode(&dir, 0o700)?;
+    set_mode(&dir, 0o700, "saved session could not be stored")?;
     let file = dir.join("session.json");
-    if is_symlink(&file) {
-        return Err("saved session could not be stored".to_string());
-    }
     let payload = json!({
         "version": 1,
         "endpoint": {
@@ -685,48 +1185,150 @@ pub fn save(home: &Path, session: &Saved) -> Result<(), String> {
         "token": session.token,
     })
     .to_string();
-    // Unique temp name (pid + wall clock + counter). It is created with
-    // create_new, so a collision refuses the save instead of deleting a
-    // file another process may have created; only a temp this call
-    // created is ever removed below.
-    static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = dir.join(format!(
-        ".session.json.tmp-{}-{nanos}-{}",
-        std::process::id(),
-        TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
+    write_atomic(
+        &dir,
+        &file,
+        ".session.json.tmp-",
+        &payload,
+        "saved session could not be stored",
+    )
+}
+
+/// Unix checks for a remembered-pairing file before it is read or
+/// replaced: a regular file with exactly one hard link and no
+/// group/other permission bits. Anything else is refused, so a
+/// world-readable, hard-linked, or otherwise tampered store is never
+/// trusted or silently overwritten.
+#[cfg(unix)]
+fn pairing_file_metadata_ok(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.file_type().is_file() && meta.nlink() == 1 && meta.mode() & 0o077 == 0
+}
+
+#[cfg(not(unix))]
+fn pairing_file_metadata_ok(meta: &std::fs::Metadata) -> bool {
+    meta.file_type().is_file()
+}
+
+/// Validate one entry for storage and return its normalized form:
+/// non-blank environment id without whitespace or controls, origin
+/// re-validated through the transport policy, and a code that
+/// normalizes to a permanent code (stored compact).
+fn validated_pairing_entry(entry: &StoredPairing) -> Result<StoredPairing, String> {
+    let environment_id = entry.environment_id.trim();
+    if environment_id.is_empty()
+        || environment_id
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        return Err(PAIRING_INVALID_ERROR.to_string());
     }
-    let mut f = options
-        .open(&tmp)
-        .map_err(|_| "saved session could not be stored".to_string())?;
-    if f.write_all(payload.as_bytes())
-        .and_then(|()| f.sync_all())
-        .is_err()
-    {
-        drop(f);
-        let _ = std::fs::remove_file(&tmp);
-        return Err("saved session could not be stored".to_string());
+    let parsed = parse_origin(&entry.origin).map_err(|_| PAIRING_INVALID_ERROR.to_string())?;
+    let code = normalize_permanent_pairing_code(&entry.code)
+        .ok_or_else(|| PAIRING_INVALID_ERROR.to_string())?;
+    Ok(StoredPairing {
+        environment_id: environment_id.to_string(),
+        origin: parsed.origin,
+        code,
+    })
+}
+
+/// Persist all remembered pairing entries to `pairing.json` (mode
+/// 0600) under the 0700 store directory, atomically. A symlink
+/// destination, a non-regular destination, or (on unix) a hard-linked
+/// or group/other-readable destination is refused without touching
+/// the existing file.
+fn save_pairing_entries(home: &Path, entries: &[StoredPairing]) -> Result<(), String> {
+    let mut normalized = Vec::with_capacity(entries.len());
+    for entry in entries {
+        normalized.push(validated_pairing_entry(entry)?);
     }
-    drop(f);
-    if std::fs::rename(&tmp, &file).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return Err("saved session could not be stored".to_string());
+    let dir = checked_store_dir(home, PAIRING_STORE_ERROR)?;
+    std::fs::create_dir_all(&dir).map_err(|_| PAIRING_STORE_ERROR.to_string())?;
+    let dir = checked_store_dir(home, PAIRING_STORE_ERROR)?;
+    set_mode(&dir, 0o700, PAIRING_STORE_ERROR)?;
+    let file = dir.join("pairing.json");
+    match std::fs::symlink_metadata(&file) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(PAIRING_STORE_ERROR.to_string());
+        }
+        Ok(meta) if !pairing_file_metadata_ok(&meta) => {
+            return Err(PAIRING_STORE_ERROR.to_string());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(PAIRING_STORE_ERROR.to_string()),
     }
-    set_mode(&file, 0o600)?;
-    if let Ok(dir_file) = std::fs::File::open(&dir) {
-        let _ = dir_file.sync_all();
+    let payload = json!({
+        "version": 1,
+        "entries": normalized
+            .iter()
+            .map(|entry| json!({
+                "environment_id": entry.environment_id,
+                "origin": entry.origin,
+                "code": entry.code,
+            }))
+            .collect::<Vec<_>>(),
+    })
+    .to_string();
+    write_atomic(
+        &dir,
+        &file,
+        ".pairing.json.tmp-",
+        &payload,
+        PAIRING_STORE_ERROR,
+    )
+}
+
+/// Load remembered pairing entries for `home`. A missing file is an
+/// empty list. Symlink components or file, a non-regular or
+/// hard-linked file, group/other-readable permissions, corrupt JSON,
+/// a wrong version, or any entry failing validation is an error; no
+/// entry from a refused file is ever used.
+fn load_pairing_entries(home: &Path) -> Result<Vec<StoredPairing>, String> {
+    let invalid = || PAIRING_INVALID_ERROR.to_string();
+    let file = checked_store_dir(home, PAIRING_INVALID_ERROR)?.join("pairing.json");
+    match std::fs::symlink_metadata(&file) {
+        Ok(meta) if meta.file_type().is_symlink() => return Err(invalid()),
+        Ok(meta) if !pairing_file_metadata_ok(&meta) => return Err(invalid()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(invalid()),
     }
-    Ok(())
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(invalid()),
+    };
+    let value: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
+    if value.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err(invalid());
+    }
+    let raw_entries = value
+        .get("entries")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    let mut entries = Vec::with_capacity(raw_entries.len());
+    for raw in raw_entries {
+        let environment_id = raw
+            .get("environment_id")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let origin = raw
+            .get("origin")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let code = raw
+            .get("code")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        entries.push(validated_pairing_entry(&StoredPairing {
+            environment_id: environment_id.to_string(),
+            origin: origin.to_string(),
+            code: code.to_string(),
+        })?);
+    }
+    Ok(entries)
 }
 
 /// Load the saved POC session for `home`, if any. A missing file is
@@ -784,50 +1386,132 @@ pub fn load(home: &Path) -> Result<Option<Saved>, String> {
     }))
 }
 
-/// True only for the canonical temp names `save` creates:
-/// `.session.json.tmp-<pid>-<nanos>-<counter>`, each component a
-/// decimal integer in the form this module writes it (no leading
-/// zeros except the value zero itself).
-fn is_own_session_temp_name(name: &str) -> bool {
+/// True only for the `<pid>-<nanos>-<counter>` suffix of the temp
+/// names this module creates, each component a decimal integer in the
+/// form `write_atomic` writes it (no leading zeros except zero).
+fn has_canonical_temp_suffix(rest: &str) -> bool {
     fn canonical_decimal(part: &str) -> bool {
         !part.is_empty()
             && part.bytes().all(|b| b.is_ascii_digit())
             && (part.len() == 1 || !part.starts_with('0'))
     }
-    let Some(rest) = name.strip_prefix(".session.json.tmp-") else {
-        return false;
-    };
     let parts: Vec<&str> = rest.split('-').collect();
     parts.len() == 3 && parts.iter().all(|part| canonical_decimal(part))
 }
 
-/// Forget the saved POC session for `home` (removing the file if
-/// present), plus any leftover temp files of this module's own
-/// interrupted saves in the same store directory. Only regular files
-/// strictly matching the save temp pattern are removed; symlinks,
-/// directories and every other entry are left untouched.
-pub fn forget(home: &Path) -> Result<(), String> {
+/// True only for this module's own temp names:
+/// `.session.json.tmp-<pid>-<nanos>-<counter>` and
+/// `.pairing.json.tmp-<pid>-<nanos>-<counter>`.
+fn is_own_temp_name(name: &str) -> bool {
+    [".session.json.tmp-", ".pairing.json.tmp-"]
+        .iter()
+        .filter_map(|prefix| name.strip_prefix(prefix))
+        .any(has_canonical_temp_suffix)
+}
+
+/// Remove one credential file by path, if present. A symlink is
+/// unlinked itself, never followed; a regular file is unlinked; a
+/// missing file is fine; anything else records a failure.
+fn remove_credential_file(file: &Path, failed: &mut bool) {
+    match std::fs::symlink_metadata(file) {
+        Ok(meta) if meta.file_type().is_file() || meta.file_type().is_symlink() => {
+            match std::fs::remove_file(file) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => *failed = true,
+            }
+        }
+        Ok(_) => *failed = true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => *failed = true,
+    }
+}
+
+/// Whether the saved session file is removed by a scoped forget:
+/// always (the saved session is the scope source, or is corrupt and
+/// being discarded by path), or only when it belongs to the scoped
+/// server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionForget {
+    Always,
+    OnlyIfMatches,
+}
+
+fn forget_impl(
+    home: &Path,
+    scope: Option<&(String, ParsedOrigin)>,
+    session_mode: SessionForget,
+    initial_failed: bool,
+) -> Result<(), String> {
     let err = "saved session could not be removed";
     let dir = checked_store_dir(home, err)?;
-    let file = dir.join("session.json");
-    match std::fs::remove_file(&file) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(err.to_string()),
+    let mut failed = initial_failed;
+    // Pairing codes are forgotten only for the scoped server: entries
+    // for other environments (and other non-loopback origins) are
+    // retained, and the file is removed only when nothing remains.
+    // A storage read failure retains the file untouched and surfaces
+    // as an error at the end.
+    if let Some((environment_id, parsed)) = scope {
+        match load_pairing_entries(home) {
+            Ok(entries) => {
+                let retained: Vec<StoredPairing> = entries
+                    .iter()
+                    .filter(|entry| !pairing_origin_matches(entry, parsed, environment_id))
+                    .cloned()
+                    .collect();
+                if retained.len() != entries.len() {
+                    if retained.is_empty() {
+                        remove_credential_file(&dir.join("pairing.json"), &mut failed);
+                    } else if save_pairing_entries(home, &retained).is_err() {
+                        failed = true;
+                    }
+                }
+            }
+            Err(_) => failed = true,
+        }
+    }
+    match session_mode {
+        SessionForget::Always => {
+            remove_credential_file(&dir.join("session.json"), &mut failed);
+        }
+        SessionForget::OnlyIfMatches => {
+            if let Some((environment_id, parsed)) = scope {
+                match load(home) {
+                    Ok(Some(saved))
+                        if origin_matches_env(
+                            &saved.endpoint.environment_id,
+                            &saved.endpoint.origin,
+                            parsed,
+                            environment_id,
+                        ) =>
+                    {
+                        remove_credential_file(&dir.join("session.json"), &mut failed);
+                    }
+                    Ok(_) => {}
+                    Err(_) => failed = true,
+                }
+            }
+        }
     }
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return if failed { Err(err.to_string()) } else { Ok(()) };
+        }
         Err(_) => return Err(err.to_string()),
     };
     let mut leftovers = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|_| err.to_string())?;
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if is_own_session_temp_name(&name) {
-            leftovers.push(entry.path());
+        match entry {
+            Ok(entry) => {
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if is_own_temp_name(&name) {
+                    leftovers.push(entry.path());
+                }
+            }
+            Err(_) => failed = true,
         }
     }
     for path in leftovers {
@@ -837,22 +1521,74 @@ pub fn forget(home: &Path) -> Result<(), String> {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if !is_own_session_temp_name(name) {
+        if !is_own_temp_name(name) {
             continue;
         }
         match std::fs::symlink_metadata(&path) {
             Ok(meta) if meta.file_type().is_file() => {}
             Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(err.to_string()),
+            Err(_) => {
+                failed = true;
+                continue;
+            }
         }
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(err.to_string()),
+            Err(_) => failed = true,
         }
     }
-    Ok(())
+    if failed { Err(err.to_string()) } else { Ok(()) }
+}
+
+/// Forget the currently saved server for `home`: the saved session
+/// (`session.json`) and any remembered permanent pairing code for
+/// that saved endpoint/environment (exact origin, or a loopback
+/// port-move match on the same loopback host and scheme). Remembered
+/// codes for other servers are retained; `pairing.json` is removed
+/// only when no entries remain. Leftover temp files of this module's
+/// own interrupted saves are removed as well. With no saved session
+/// there is no current server to scope to, so remembered codes are
+/// retained (use [`forget_server`] with a known endpoint instead).
+/// A saved session that fails to load is removed by path, retains
+/// every remembered code (its scope is unknowable), and is reported
+/// as an error. Only regular files (and symlinks, unlinked
+/// themselves, never followed) matching the credential or temp
+/// patterns are removed; directories and every other entry are left
+/// untouched, and a symlinked store-directory component refuses the
+/// whole operation. Failures in one part do not stop the others;
+/// the error is reported at the end.
+pub fn forget(home: &Path) -> Result<(), String> {
+    match load(home) {
+        Ok(Some(saved)) => {
+            let scope = parse_origin(&saved.endpoint.origin)
+                .ok()
+                .map(|parsed| (saved.endpoint.environment_id.clone(), parsed));
+            match scope {
+                Some(scope) => forget_impl(home, Some(&scope), SessionForget::Always, false),
+                None => forget_impl(home, None, SessionForget::Always, true),
+            }
+        }
+        Ok(None) => forget_impl(home, None, SessionForget::Always, false),
+        Err(_) => forget_impl(home, None, SessionForget::Always, true),
+    }
+}
+
+/// Forget one specific server for `home`, scoped to `endpoint`
+/// (re-validated here: identity required, origin through the
+/// transport policy; an invalid endpoint removes nothing). The
+/// remembered pairing entry for that environment/origin (or its
+/// loopback port-move match) is removed while other servers' codes
+/// are retained, the `pairing.json` file goes away only when empty,
+/// and the saved session file is removed only when it belongs to
+/// this same server. Own leftover temp files are removed as well.
+/// See [`forget`] for the file-handling rules.
+pub fn forget_server(home: &Path, endpoint: &Endpoint) -> Result<(), String> {
+    let environment_id = require_identity(endpoint)?.to_string();
+    let parsed = parse_origin(&endpoint.origin)?;
+    let scope = (environment_id, parsed);
+    forget_impl(home, Some(&scope), SessionForget::OnlyIfMatches, false)
 }
 
 #[cfg(test)]
@@ -1164,6 +1900,29 @@ mod tests {
         }
     }
 
+    fn pairing_file(home: &Path) -> PathBuf {
+        store_dir(home).join("pairing.json")
+    }
+
+    fn stored_pairing(environment_id: &str, origin: &str, code: &str) -> StoredPairing {
+        StoredPairing {
+            environment_id: environment_id.to_string(),
+            origin: origin.to_string(),
+            code: code.to_string(),
+        }
+    }
+
+    fn write_pairing_raw(home: &Path, contents: &str) {
+        std::fs::create_dir_all(store_dir(home)).unwrap();
+        std::fs::write(pairing_file(home), contents).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(pairing_file(home), std::fs::Permissions::from_mode(0o600))
+                .unwrap();
+        }
+    }
+
     #[test]
     fn storage_roundtrip_and_privacy() {
         let home = TempHome::new("storage");
@@ -1214,10 +1973,7 @@ mod tests {
         let dir = store_dir(home.path());
 
         // Strict own interrupted-save leftovers must go.
-        let own = [
-            ".session.json.tmp-123-456789-0",
-            ".session.json.tmp-1-0-42",
-        ];
+        let own = [".session.json.tmp-123-456789-0", ".session.json.tmp-1-0-42"];
         for name in own {
             std::fs::write(dir.join(name), "leftover").unwrap();
         }
@@ -1321,14 +2077,541 @@ mod tests {
         }
     }
 
+    #[test]
+    fn permanent_code_normalization_follows_contracts() {
+        let compact = permanent_compact();
+        let grouped = permanent_grouped();
+        assert_eq!(
+            normalize_permanent_pairing_code(&compact),
+            Some(compact.clone())
+        );
+        assert_eq!(
+            normalize_permanent_pairing_code(&grouped),
+            Some(compact.clone())
+        );
+        assert_eq!(
+            normalize_permanent_pairing_code(OTHER_PERMANENT_COMPACT),
+            Some(OTHER_PERMANENT_COMPACT.to_string())
+        );
+        // Case, spacing and grouping are cosmetic under the contracts
+        // rule: every spelling below is the same permanent code, and
+        // the shared predicate agrees with the normalizer.
+        let misgrouped = {
+            let body = &compact[3..];
+            let mut out = compact[..5].to_string();
+            out.push('-');
+            out.push_str(&body[2..9]);
+            out.push_str("--");
+            out.push_str(&body[9..]);
+            out
+        };
+        for accepted in [
+            grouped.to_lowercase(),
+            compact.to_lowercase(),
+            format!("KCP{}", PERMANENT_BODY.to_lowercase()),
+            grouped.replace('-', " "),
+            format!(" \t{grouped}\n"),
+            format!("{} {}", &compact[..8], &compact[8..]),
+            misgrouped,
+            format!("{}-{}", compact[..3].to_lowercase(), &compact[3..]),
+        ] {
+            assert_eq!(
+                normalize_permanent_pairing_code(&accepted),
+                Some(compact.clone()),
+                "{accepted} must normalize to the compact permanent code"
+            );
+            assert!(is_permanent_pairing_code(&accepted), "{accepted}");
+        }
+
+        let off_alphabet = |from: &str, to: &str| -> String {
+            format!("KCP{}", PERMANENT_BODY.replacen(from, to, 1))
+        };
+        let grouped_groups: Vec<&str> = grouped.split('-').collect();
+        let wrong_group = {
+            let mut parts = grouped_groups.clone();
+            parts[1] = "234";
+            parts.join("-")
+        };
+        let missing_group = grouped_groups[..grouped_groups.len() - 1].join("-");
+        let extra_group = format!("{grouped}-2345");
+        for rejected in [
+            format!("KCP {}", &PERMANENT_BODY[..4]),
+            off_alphabet("2", "0"),
+            off_alphabet("6", "1"),
+            off_alphabet("A", "I"),
+            off_alphabet("B", "O"),
+            off_alphabet("A", "i"),
+            off_alphabet("B", "o"),
+            grouped.to_lowercase().replacen('a', "0", 1),
+            grouped.replace('-', " ").replacen('2', "1", 1),
+            compact[..compact.len() - 1].to_string(),
+            format!("{compact}2"),
+            wrong_group,
+            missing_group,
+            extra_group,
+            PERMANENT_BODY.to_string(),
+            format!("XXX{PERMANENT_BODY}"),
+            "good-code".to_string(),
+            "Q8RZ3NWD5KTC".to_string(),
+            "KCP".to_string(),
+            String::new(),
+            "  \t\n".to_string(),
+            "-".to_string(),
+        ] {
+            assert_eq!(
+                normalize_permanent_pairing_code(&rejected),
+                None,
+                "{rejected} must not normalize to a permanent code"
+            );
+            assert!(!is_permanent_pairing_code(&rejected), "{rejected}");
+        }
+    }
+
+    #[test]
+    fn pairing_origin_matching_rules() {
+        let stored = |env: &str, origin: &str| stored_pairing(env, origin, &permanent_compact());
+        // Exact origin plus environment always matches.
+        assert!(pairing_origin_matches(
+            &stored("env", "https://example.com:8443"),
+            &origin_ok("https://example.com:8443"),
+            "env"
+        ));
+        // Environment mismatch never matches, even on the exact origin.
+        assert!(!pairing_origin_matches(
+            &stored("env-a", "https://example.com:8443"),
+            &origin_ok("https://example.com:8443"),
+            "env-b"
+        ));
+        // Non-loopback port moves never match.
+        assert!(!pairing_origin_matches(
+            &stored("env", "https://example.com:8443"),
+            &origin_ok("https://example.com:9443"),
+            "env"
+        ));
+        assert!(!pairing_origin_matches(
+            &stored("env", "http://192.168.1.5:43117"),
+            &origin_ok("http://192.168.1.5:9999"),
+            "env"
+        ));
+        // Loopback port moves on the same scheme and host match.
+        assert!(pairing_origin_matches(
+            &stored("env", "http://127.0.0.1:43117"),
+            &origin_ok("http://127.0.0.1:9999"),
+            "env"
+        ));
+        // Loopback host or scheme changes do not.
+        assert!(!pairing_origin_matches(
+            &stored("env", "http://localhost:43117"),
+            &origin_ok("http://127.0.0.1:43117"),
+            "env"
+        ));
+        assert!(!pairing_origin_matches(
+            &stored("env", "http://127.0.0.1:43117"),
+            &origin_ok("https://127.0.0.1:43117"),
+            "env"
+        ));
+    }
+
+    #[test]
+    fn error_classification_is_stable() {
+        assert_eq!(
+            classify_error(PERMANENT_PAIRING_CODE_REJECTED_MESSAGE),
+            ErrorKind::PermanentCodeRejected
+        );
+        assert!(
+            ErrorKind::PermanentCodeRejected.requires_pairing()
+                && !ErrorKind::Transient.requires_pairing()
+        );
+        assert_eq!(
+            classify_error("server rejected the credentials"),
+            ErrorKind::CredentialsRejected
+        );
+        assert_eq!(
+            classify_error("could not reach the server"),
+            ErrorKind::Transient
+        );
+        assert_eq!(
+            classify_error("server returned HTTP 503"),
+            ErrorKind::Transient
+        );
+        assert_eq!(
+            classify_error("server returned HTTP 429"),
+            ErrorKind::Transient
+        );
+        assert!(ErrorKind::Transient.is_transient());
+        assert!(!ErrorKind::PermanentCodeRejected.is_transient());
+        assert_eq!(
+            classify_error("server returned HTTP 400"),
+            ErrorKind::ServerHttpError
+        );
+        assert_eq!(
+            classify_error("server returned HTTP 426"),
+            ErrorKind::UpgradeRequired
+        );
+        assert_eq!(
+            classify_error("server forbade the request"),
+            ErrorKind::Forbidden
+        );
+        assert_eq!(
+            classify_error("server identity does not match the saved server"),
+            ErrorKind::EnvironmentMismatch
+        );
+        assert_eq!(
+            classify_error("server protocol is not supported by this app"),
+            ErrorKind::IncompatibleProtocol
+        );
+        assert_eq!(
+            classify_error("server address is not valid"),
+            ErrorKind::InvalidAddress
+        );
+        assert_eq!(
+            classify_error("pairing code is not valid"),
+            ErrorKind::InvalidCode
+        );
+        assert_eq!(
+            classify_error("saved session is not valid"),
+            ErrorKind::StorageInvalid
+        );
+        assert_eq!(
+            classify_error("saved pairing code is not valid"),
+            ErrorKind::StorageInvalid
+        );
+        assert_eq!(classify_error("something unforeseen"), ErrorKind::Unknown);
+    }
+
+    #[test]
+    fn pairing_storage_roundtrip_privacy_and_preservation() {
+        let home = TempHome::new("pairing-storage");
+        assert!(load_pairing_entries(home.path()).unwrap().is_empty());
+
+        let entry_a = stored_pairing("env-a", "http://192.168.1.5:43117", &permanent_compact());
+        let entry_b = stored_pairing("env-b", "https://example.com:8443", OTHER_PERMANENT_COMPACT);
+        save_pairing_entries(home.path(), &[entry_a.clone(), entry_b.clone()]).unwrap();
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap(),
+            vec![entry_a.clone(), entry_b.clone()]
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(store_dir(home.path()))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(pairing_file(home.path()))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+
+        // Debug must never reveal a remembered code.
+        let debug = format!("{:?}", entry_a);
+        assert!(!debug.contains(&permanent_compact()), "{debug}");
+
+        // Remembering a rotated code for one server preserves the other.
+        remember_pairing_code(
+            home.path(),
+            "env-a",
+            "http://192.168.1.5:43117",
+            OTHER_PERMANENT_COMPACT,
+        )
+        .unwrap();
+        let entries = load_pairing_entries(home.path()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(
+            entries.contains(&stored_pairing(
+                "env-a",
+                "http://192.168.1.5:43117",
+                OTHER_PERMANENT_COMPACT
+            )),
+            "rotated code replaces only the env-a entry"
+        );
+        assert!(entries.contains(&entry_b), "the env-b entry is preserved");
+
+        // An invalid entry is refused and the file is left untouched.
+        let before = std::fs::read(pairing_file(home.path())).unwrap();
+        assert!(
+            save_pairing_entries(
+                home.path(),
+                &[stored_pairing("env-x", "https://example.com", "good-code")]
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read(pairing_file(home.path())).unwrap(), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pairing_storage_rejects_symlink_hardlink_mode_and_corrupt() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = TempHome::new("pairing-reject");
+        let valid = vec![stored_pairing(
+            "env-a",
+            "http://127.0.0.1:43117",
+            &permanent_compact(),
+        )];
+
+        // Symlink destination: load and save both refuse, victim intact.
+        let victim_home = TempHome::new("pairing-victim");
+        let victim = victim_home.path().join("victim.txt");
+        std::fs::write(&victim, "keep me").unwrap();
+        std::fs::create_dir_all(store_dir(home.path())).unwrap();
+        std::os::unix::fs::symlink(&victim, pairing_file(home.path())).unwrap();
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap_err(),
+            PAIRING_INVALID_ERROR
+        );
+        assert!(save_pairing_entries(home.path(), &valid).is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+        std::fs::remove_file(pairing_file(home.path())).unwrap();
+
+        // Hard-linked file: refused until the extra link is gone.
+        save_pairing_entries(home.path(), &valid).unwrap();
+        let copy = store_dir(home.path()).join("link-copy.json");
+        std::fs::hard_link(pairing_file(home.path()), &copy).unwrap();
+        assert!(load_pairing_entries(home.path()).is_err());
+        assert!(save_pairing_entries(home.path(), &valid).is_err());
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(load_pairing_entries(home.path()).unwrap(), valid);
+
+        // Group/other-readable mode: refused until tightened.
+        std::fs::set_permissions(
+            pairing_file(home.path()),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        assert!(load_pairing_entries(home.path()).is_err());
+        std::fs::set_permissions(
+            pairing_file(home.path()),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        assert_eq!(load_pairing_entries(home.path()).unwrap(), valid);
+
+        // Corrupt or invalid contents: refused wholesale.
+        write_pairing_raw(home.path(), "garbage");
+        assert!(load_pairing_entries(home.path()).is_err());
+        write_pairing_raw(
+            home.path(),
+            &json!({"version": 2, "entries": []}).to_string(),
+        );
+        assert!(load_pairing_entries(home.path()).is_err());
+        let bad_code = permanent_compact().replacen('2', "0", 1);
+        write_pairing_raw(
+            home.path(),
+            &json!({
+                "version": 1,
+                "entries": [{
+                    "environment_id": "env-a",
+                    "origin": "http://127.0.0.1:43117",
+                    "code": bad_code,
+                }],
+            })
+            .to_string(),
+        );
+        assert!(load_pairing_entries(home.path()).is_err());
+        write_pairing_raw(
+            home.path(),
+            &json!({
+                "version": 1,
+                "entries": [{
+                    "environment_id": "env-a",
+                    "origin": "http://8.8.8.8:43117",
+                    "code": permanent_compact(),
+                }],
+            })
+            .to_string(),
+        );
+        assert!(load_pairing_entries(home.path()).is_err());
+    }
+
+    #[test]
+    fn forget_is_scoped_to_saved_server() {
+        let home = TempHome::new("forget-scoped");
+        let saved_a = Saved {
+            endpoint: Endpoint {
+                origin: "http://127.0.0.1:43117".to_string(),
+                environment_id: "env-a".to_string(),
+                server_version: String::new(),
+                local: true,
+            },
+            token: "token-a".to_string(),
+        };
+        save(home.path(), &saved_a).unwrap();
+        let entry_a_moved =
+            stored_pairing("env-a", "http://127.0.0.1:9999", OTHER_PERMANENT_COMPACT);
+        let entry_b = stored_pairing("env-b", "https://example.com:8443", OTHER_PERMANENT_COMPACT);
+        save_pairing_entries(
+            home.path(),
+            &[
+                stored_pairing("env-a", "http://127.0.0.1:43117", &permanent_compact()),
+                entry_a_moved,
+                entry_b.clone(),
+            ],
+        )
+        .unwrap();
+        let dir = store_dir(home.path());
+        std::fs::write(dir.join(".pairing.json.tmp-123-456-0"), "leftover").unwrap();
+        std::fs::write(dir.join(".session.json.tmp-123-456-0"), "leftover").unwrap();
+        std::fs::write(dir.join(".pairing.json.tmp-123-456"), "keep me").unwrap();
+        std::fs::write(dir.join("keep.txt"), "keep me").unwrap();
+
+        forget(home.path()).unwrap();
+
+        assert!(
+            load(home.path()).unwrap().is_none(),
+            "saved session forgotten"
+        );
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap(),
+            vec![entry_b.clone()],
+            "only the saved server entries are forgotten"
+        );
+        assert!(!dir.join(".pairing.json.tmp-123-456-0").exists());
+        assert!(!dir.join(".session.json.tmp-123-456-0").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".pairing.json.tmp-123-456")).unwrap(),
+            "keep me"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("keep.txt")).unwrap(),
+            "keep me"
+        );
+
+        // With no saved session there is no scope: codes are retained.
+        forget(home.path()).unwrap();
+        assert_eq!(load_pairing_entries(home.path()).unwrap(), vec![entry_b]);
+
+        // forget_server scopes explicitly and removes the file when empty.
+        forget_server(
+            home.path(),
+            &Endpoint {
+                origin: "https://example.com:8443".to_string(),
+                environment_id: "env-b".to_string(),
+                server_version: String::new(),
+                local: false,
+            },
+        )
+        .unwrap();
+        assert!(!pairing_file(home.path()).exists());
+    }
+
+    #[test]
+    fn forget_server_keeps_other_servers_session_and_code() {
+        let home = TempHome::new("forget-server-scoped");
+        let saved_a = Saved {
+            endpoint: Endpoint {
+                origin: "https://a.example:8443".to_string(),
+                environment_id: "env-a".to_string(),
+                server_version: String::new(),
+                local: false,
+            },
+            token: "token-a".to_string(),
+        };
+        save(home.path(), &saved_a).unwrap();
+        let entry_a = stored_pairing("env-a", "https://a.example:8443", &permanent_compact());
+        let entry_b = stored_pairing("env-b", "https://b.example:8443", OTHER_PERMANENT_COMPACT);
+        save_pairing_entries(home.path(), &[entry_a.clone(), entry_b]).unwrap();
+
+        let endpoint_b = Endpoint {
+            origin: "https://b.example:8443".to_string(),
+            environment_id: "env-b".to_string(),
+            server_version: String::new(),
+            local: false,
+        };
+        forget_server(home.path(), &endpoint_b).unwrap();
+        assert_eq!(
+            load(home.path()).unwrap(),
+            Some(saved_a.clone()),
+            "another server's session is retained"
+        );
+        assert_eq!(load_pairing_entries(home.path()).unwrap(), vec![entry_a]);
+
+        // An invalid scope removes nothing.
+        let before = std::fs::read(pairing_file(home.path())).unwrap();
+        let mut blank = endpoint_b.clone();
+        blank.environment_id = String::new();
+        assert!(forget_server(home.path(), &blank).is_err());
+        assert_eq!(std::fs::read(pairing_file(home.path())).unwrap(), before);
+        assert!(load(home.path()).unwrap().is_some());
+
+        // Forgetting the saved server itself clears both stores.
+        forget_server(home.path(), &saved_a.endpoint).unwrap();
+        assert!(load(home.path()).unwrap().is_none());
+        assert!(!pairing_file(home.path()).exists());
+    }
+
     // --- Disposable loopback HTTP/WebSocket fixture --------------------
 
     const FIXTURE_ENV: &str = "fixture-environment";
+    /// A canonical permanent code body (the contract alphabet itself,
+    /// 32 characters). Grouped/compact forms are built from it at
+    /// runtime; no hyphenated example literal appears in this source.
+    const PERMANENT_BODY: &str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const OTHER_PERMANENT_COMPACT: &str = "KCP98765432ZYXWVUTSRQPNMLKJHGFEDCBA";
+
+    fn permanent_compact() -> String {
+        format!("KCP{PERMANENT_BODY}")
+    }
+
+    fn permanent_grouped() -> String {
+        let groups: Vec<&str> = PERMANENT_BODY
+            .as_bytes()
+            .chunks(4)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap())
+            .collect();
+        ["KCP", &groups.join("-")].join("-")
+    }
+
+    struct FixtureShared {
+        env_id: Arc<StdMutex<String>>,
+        exchanges: Arc<AtomicU64>,
+        accepted_tokens: Arc<StdMutex<Vec<String>>>,
+        ws_force_status: Arc<StdMutex<Option<u16>>>,
+        permanent_exchange_status: Arc<AtomicU64>,
+    }
 
     struct Fixture {
         origin: String,
         env_id: Arc<StdMutex<String>>,
+        shared: Arc<FixtureShared>,
         handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl Fixture {
+        fn exchanges(&self) -> u64 {
+            self.shared.exchanges.load(AtomicOrdering::SeqCst)
+        }
+        fn set_accepted_tokens(&self, tokens: &[&str]) {
+            *self.shared.accepted_tokens.lock().unwrap() =
+                tokens.iter().map(|t| t.to_string()).collect();
+        }
+        fn set_ws_force_status(&self, status: Option<u16>) {
+            *self.shared.ws_force_status.lock().unwrap() = status;
+        }
+        fn set_permanent_exchange_status(&self, status: u64) {
+            self.shared
+                .permanent_exchange_status
+                .store(status, AtomicOrdering::SeqCst);
+        }
+        fn endpoint(&self) -> Endpoint {
+            Endpoint {
+                origin: self.origin.clone(),
+                environment_id: self.env_id.lock().unwrap().clone(),
+                server_version: "9.9.9".to_string(),
+                local: true,
+            }
+        }
     }
 
     fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1375,7 +2658,7 @@ mod tests {
         num.parse().unwrap_or(0)
     }
 
-    async fn handle_fixture_conn(mut stream: TcpStream, env_id: Arc<StdMutex<String>>) {
+    async fn handle_fixture_conn(mut stream: TcpStream, shared: Arc<FixtureShared>) {
         let mut peek = [0u8; 2048];
         let n = match tokio::time::timeout(Duration::from_secs(5), stream.peek(&mut peek)).await {
             Ok(Ok(n)) => n,
@@ -1383,6 +2666,27 @@ mod tests {
         };
         let head_text = String::from_utf8_lossy(&peek[..n]).to_lowercase();
         if head_text.contains("upgrade: websocket") {
+            let bearer = head_text
+                .split("authorization: bearer ")
+                .nth(1)
+                .and_then(|rest| rest.split_whitespace().next())
+                .unwrap_or("")
+                .to_string();
+            let forced = *shared.ws_force_status.lock().unwrap();
+            let accepted = shared.accepted_tokens.lock().unwrap().contains(&bearer);
+            let reject_status = forced.or_else(|| (!accepted).then_some(401));
+            if let Some(status) = reject_status {
+                let reason = match status {
+                    401 => "Unauthorized",
+                    403 => "Forbidden",
+                    _ => "Internal Server Error",
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                return;
+            }
             let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
                 return;
             };
@@ -1410,7 +2714,7 @@ mod tests {
         };
         let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
         let (status, reason, payload) = if path.starts_with("/.well-known/kcode/environment") {
-            let env = env_id.lock().unwrap().clone();
+            let env = shared.env_id.lock().unwrap().clone();
             (
                 200,
                 "OK",
@@ -1422,12 +2726,36 @@ mod tests {
                 .to_string(),
             )
         } else if path.starts_with("/oauth/token") {
+            shared.exchanges.fetch_add(1, AtomicOrdering::SeqCst);
+            let permanent_status = shared
+                .permanent_exchange_status
+                .load(AtomicOrdering::SeqCst);
             if body.contains("bad-code") {
                 (
                     401,
                     "Unauthorized",
                     "{\"error\":\"marker-secret-body\"}".to_string(),
                 )
+            } else if body.contains(&permanent_compact()) {
+                if permanent_status == 200 {
+                    (
+                        200,
+                        "OK",
+                        "{\"access_token\":\"fresh-token\",\"token_type\":\"Bearer\"}".to_string(),
+                    )
+                } else if permanent_status == 401 {
+                    (
+                        401,
+                        "Unauthorized",
+                        "{\"error\":\"marker-secret-body\"}".to_string(),
+                    )
+                } else {
+                    (
+                        u16::try_from(permanent_status).unwrap_or(500),
+                        "Internal Server Error",
+                        "{}".to_string(),
+                    )
+                }
             } else if body.contains("good-code") {
                 (
                     200,
@@ -1450,19 +2778,30 @@ mod tests {
     async fn start_fixture() -> Fixture {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let env_id = Arc::new(StdMutex::new(FIXTURE_ENV.to_string()));
-        let env_clone = env_id.clone();
+        let shared = Arc::new(FixtureShared {
+            env_id: Arc::new(StdMutex::new(FIXTURE_ENV.to_string())),
+            exchanges: Arc::new(AtomicU64::new(0)),
+            accepted_tokens: Arc::new(StdMutex::new(vec![
+                "fixture-token".to_string(),
+                "fresh-token".to_string(),
+            ])),
+            ws_force_status: Arc::new(StdMutex::new(None)),
+            permanent_exchange_status: Arc::new(AtomicU64::new(200)),
+        });
+        let env_id = shared.env_id.clone();
+        let shared_clone = shared.clone();
         let handle = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let env = env_clone.clone();
+                let conn_shared = shared_clone.clone();
                 tokio::spawn(async move {
-                    handle_fixture_conn(stream, env).await;
+                    handle_fixture_conn(stream, conn_shared).await;
                 });
             }
         });
         Fixture {
             origin: format!("http://127.0.0.1:{port}"),
             env_id,
+            shared,
             handle,
         }
     }
@@ -1610,6 +2949,428 @@ mod tests {
         let client2 = resume(&discovered, "fixture-token").await.unwrap();
         *fx.env_id.lock().unwrap() = "swapped-env".to_string();
         assert!(client2.reconnect().await.is_err());
+
+        fx.handle.abort();
+    }
+
+    #[tokio::test]
+    async fn pair_remember_persists_only_permanent_and_preserves_prior() {
+        let fx = start_fixture().await;
+        let home = TempHome::new("pair-remember");
+        let ep = fx.endpoint();
+
+        // A grouped canonical permanent code pairs and is remembered
+        // in compact form, bound to this environment and origin.
+        let before = fx.exchanges();
+        let client = pair_remember(home.path(), &ep, &permanent_grouped())
+            .await
+            .unwrap();
+        assert_eq!(fx.exchanges() - before, 1);
+        assert_eq!(client.token(), "fresh-token");
+        let probe = client.call("server.probe", json!({})).await.unwrap();
+        assert_eq!(probe["ok"], json!(true));
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap(),
+            vec![stored_pairing(
+                FIXTURE_ENV,
+                &fx.origin,
+                &permanent_compact()
+            )]
+        );
+        let remembered_bytes = std::fs::read(pairing_file(home.path())).unwrap();
+
+        // A one-use code pairs but is never persisted, and the prior
+        // remembered code is preserved byte for byte.
+        let before = fx.exchanges();
+        let client = pair_remember(home.path(), &ep, "good-code").await.unwrap();
+        assert_eq!(client.token(), "fixture-token");
+        assert_eq!(fx.exchanges() - before, 1);
+        assert_eq!(
+            std::fs::read(pairing_file(home.path())).unwrap(),
+            remembered_bytes
+        );
+
+        // On a fresh home a one-use pairing creates no pairing file.
+        let home2 = TempHome::new("pair-remember-one-use");
+        pair_remember(home2.path(), &ep, "good-code").await.unwrap();
+        assert!(!pairing_file(home2.path()).exists());
+
+        // A rejected code preserves the remembered entry.
+        let before = fx.exchanges();
+        let err = pair_remember(home.path(), &ep, "bad-code")
+            .await
+            .unwrap_err();
+        assert_eq!(classify_error(&err), ErrorKind::CredentialsRejected);
+        assert!(!err.contains("marker-secret"), "{err}");
+        assert!(!err.contains("bad-code"), "{err}");
+        assert_eq!(fx.exchanges() - before, 1);
+        assert_eq!(
+            std::fs::read(pairing_file(home.path())).unwrap(),
+            remembered_bytes
+        );
+
+        // A transient exchange failure also preserves it.
+        fx.set_permanent_exchange_status(500);
+        let before = fx.exchanges();
+        let err = pair_remember(home.path(), &ep, &permanent_compact())
+            .await
+            .unwrap_err();
+        assert_eq!(classify_error(&err), ErrorKind::Transient);
+        assert_eq!(fx.exchanges() - before, 1);
+        assert_eq!(
+            std::fs::read(pairing_file(home.path())).unwrap(),
+            remembered_bytes
+        );
+        fx.set_permanent_exchange_status(200);
+
+        // A descriptor mismatch never reaches the exchange at all.
+        let mut wrong = ep.clone();
+        wrong.environment_id = "other-env".to_string();
+        let before = fx.exchanges();
+        let err = pair_remember(home.path(), &wrong, &permanent_compact())
+            .await
+            .unwrap_err();
+        assert_eq!(classify_error(&err), ErrorKind::EnvironmentMismatch);
+        assert_eq!(fx.exchanges(), before);
+        assert_eq!(
+            std::fs::read(pairing_file(home.path())).unwrap(),
+            remembered_bytes
+        );
+
+        // A typed lowercase grouped permanent code is normalized
+        // before validation and exchange, and the compact form is
+        // what gets persisted.
+        let lower_home = TempHome::new("pair-remember-lower-grouped");
+        let before = fx.exchanges();
+        let client = pair_remember(lower_home.path(), &ep, &permanent_grouped().to_lowercase())
+            .await
+            .unwrap();
+        assert_eq!(client.token(), "fresh-token");
+        assert_eq!(fx.exchanges() - before, 1);
+        assert_eq!(
+            load_pairing_entries(lower_home.path()).unwrap(),
+            vec![stored_pairing(
+                FIXTURE_ENV,
+                &fx.origin,
+                &permanent_compact()
+            )]
+        );
+
+        // The spaced spelling of a permanent code normalizes the
+        // same way, in `pair_remember` and in plain `pair`.
+        let spaced = permanent_grouped().replace('-', " ");
+        let spaced_home = TempHome::new("pair-remember-spaced");
+        let before = fx.exchanges();
+        pair_remember(spaced_home.path(), &ep, &spaced)
+            .await
+            .unwrap();
+        assert_eq!(fx.exchanges() - before, 1);
+        assert_eq!(
+            load_pairing_entries(spaced_home.path()).unwrap(),
+            vec![stored_pairing(
+                FIXTURE_ENV,
+                &fx.origin,
+                &permanent_compact()
+            )]
+        );
+        let client = pair(&ep, &spaced).await.unwrap();
+        assert_eq!(client.token(), "fresh-token");
+
+        // One-time validation is unchanged: a spaced one-time code
+        // is rejected before any exchange and persists nothing.
+        let one_time_home = TempHome::new("pair-remember-spaced-one-time");
+        let before = fx.exchanges();
+        let err = pair_remember(one_time_home.path(), &ep, "good code")
+            .await
+            .unwrap_err();
+        assert_eq!(classify_error(&err), ErrorKind::InvalidCode);
+        assert_eq!(fx.exchanges(), before);
+        assert!(!pairing_file(one_time_home.path()).exists());
+
+        fx.handle.abort();
+    }
+
+    #[tokio::test]
+    async fn resume_saved_bearer_first_401_once_and_port_move() {
+        let fx = start_fixture().await;
+        let fx2 = start_fixture().await;
+        let home = TempHome::new("resume-saved");
+        let ep = fx.endpoint();
+
+        pair_remember(home.path(), &ep, &permanent_grouped())
+            .await
+            .unwrap();
+
+        // A valid bearer resumes with no exchange at all.
+        let before = fx.exchanges();
+        let client = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap();
+        assert_eq!(client.token(), "fixture-token");
+        assert_eq!(fx.exchanges(), before);
+
+        // A rejected bearer (typed 401) triggers exactly one exchange
+        // with the remembered code, and the fresh client carries the
+        // newly issued token for the actor to save via `save`.
+        fx.set_accepted_tokens(&["fresh-token"]);
+        let before = fx.exchanges();
+        let client = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap();
+        assert_eq!(client.token(), "fresh-token");
+        assert_eq!(fx.exchanges() - before, 1);
+        save(
+            home.path(),
+            &Saved {
+                endpoint: ep.clone(),
+                token: client.token().to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(load(home.path()).unwrap().unwrap().token, "fresh-token");
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap(),
+            vec![stored_pairing(
+                FIXTURE_ENV,
+                &fx.origin,
+                &permanent_compact()
+            )]
+        );
+
+        // A discovered loopback port move (same host, same checked
+        // environment, different port) may use the remembered code.
+        fx2.set_accepted_tokens(&["fresh-token"]);
+        let ep2 = fx2.endpoint();
+        assert_ne!(ep2.origin, ep.origin);
+        assert_eq!(ep2.environment_id, ep.environment_id);
+        let before2 = fx2.exchanges();
+        let before1 = fx.exchanges();
+        let client = resume_saved(home.path(), &ep2, "fixture-token")
+            .await
+            .unwrap();
+        assert_eq!(client.token(), "fresh-token");
+        assert_eq!(fx2.exchanges() - before2, 1);
+        assert_eq!(fx.exchanges(), before1);
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap(),
+            vec![stored_pairing(
+                FIXTURE_ENV,
+                &fx.origin,
+                &permanent_compact()
+            )],
+            "the stored origin is not rewritten by a port-move resume"
+        );
+
+        fx.handle.abort();
+        fx2.handle.abort();
+    }
+
+    #[tokio::test]
+    async fn resume_saved_valid_bearer_never_reads_pairing_storage() {
+        let fx = start_fixture().await;
+        let home = TempHome::new("resume-bearer-first");
+        write_pairing_raw(home.path(), "garbage");
+        let before_bytes = std::fs::read(pairing_file(home.path())).unwrap();
+
+        let before = fx.exchanges();
+        let client = resume_saved(home.path(), &fx.endpoint(), "fixture-token")
+            .await
+            .unwrap();
+        assert_eq!(client.token(), "fixture-token");
+        assert_eq!(fx.exchanges(), before);
+        assert_eq!(
+            std::fs::read(pairing_file(home.path())).unwrap(),
+            before_bytes
+        );
+
+        fx.handle.abort();
+    }
+
+    #[tokio::test]
+    async fn resume_saved_transient_mismatch_scope_and_storage_never_exchange_or_delete() {
+        let fx = start_fixture().await;
+        let fx2 = start_fixture().await;
+        let home = TempHome::new("resume-transient");
+        let ep = fx.endpoint();
+        let entry_b = stored_pairing("env-b", "https://example.com:8443", OTHER_PERMANENT_COMPACT);
+        save_pairing_entries(
+            home.path(),
+            &[
+                stored_pairing(FIXTURE_ENV, &fx.origin, &permanent_compact()),
+                entry_b,
+            ],
+        )
+        .unwrap();
+        let before_bytes = std::fs::read(pairing_file(home.path())).unwrap();
+        let unchanged = |home: &std::path::Path| {
+            assert_eq!(
+                std::fs::read(pairing_file(home)).unwrap(),
+                before_bytes,
+                "pairing storage must be untouched"
+            );
+        };
+
+        // Bearer 403: never triggers an exchange.
+        fx.set_ws_force_status(Some(403));
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(classify_error(&err), ErrorKind::Forbidden, "{err}");
+        assert_eq!(fx.exchanges(), before);
+        unchanged(home.path());
+        fx.set_ws_force_status(None);
+
+        // Bearer 500: never triggers an exchange.
+        fx.set_ws_force_status(Some(500));
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(err, "server returned HTTP 500");
+        assert_eq!(classify_error(&err), ErrorKind::Transient);
+        assert_eq!(fx.exchanges(), before);
+        unchanged(home.path());
+        fx.set_ws_force_status(None);
+
+        // Bearer 401 followed by a transient (500) exchange failure:
+        // exactly one exchange, code preserved.
+        fx.set_accepted_tokens(&["fresh-token"]);
+        fx.set_permanent_exchange_status(500);
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(classify_error(&err), ErrorKind::Transient, "{err}");
+        assert_eq!(fx.exchanges() - before, 1);
+        unchanged(home.path());
+        fx.set_permanent_exchange_status(200);
+        fx.set_accepted_tokens(&["fixture-token", "fresh-token"]);
+
+        // Descriptor mismatch: the bearer is never even attempted.
+        let mut wrong = ep.clone();
+        wrong.environment_id = "swapped-env".to_string();
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &wrong, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(classify_error(&err), ErrorKind::EnvironmentMismatch);
+        assert_eq!(fx.exchanges(), before);
+        unchanged(home.path());
+
+        // Offline (closed loopback port): descriptor fetch fails first.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let offline_ep = Endpoint {
+            origin: format!("http://127.0.0.1:{closed_port}"),
+            environment_id: FIXTURE_ENV.to_string(),
+            server_version: String::new(),
+            local: true,
+        };
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &offline_ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(err, "could not reach the server");
+        assert_eq!(classify_error(&err), ErrorKind::Transient);
+        assert_eq!(fx.exchanges(), before);
+        unchanged(home.path());
+
+        // Corrupt pairing storage after a bearer 401: visible storage
+        // error, no exchange, corrupt file untouched.
+        let storage_home = TempHome::new("resume-storage-error");
+        write_pairing_raw(storage_home.path(), "garbage");
+        let corrupt_bytes = std::fs::read(pairing_file(storage_home.path())).unwrap();
+        fx.set_accepted_tokens(&["fresh-token"]);
+        let before = fx.exchanges();
+        let err = resume_saved(storage_home.path(), &ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(err, PAIRING_INVALID_ERROR);
+        assert_eq!(classify_error(&err), ErrorKind::StorageInvalid);
+        assert_eq!(fx.exchanges(), before);
+        assert_eq!(
+            std::fs::read(pairing_file(storage_home.path())).unwrap(),
+            corrupt_bytes
+        );
+        fx.set_accepted_tokens(&["fixture-token", "fresh-token"]);
+
+        // Another server (different environment and origin): the
+        // remembered code is out of scope, so no exchange happens on
+        // either fixture and the store is preserved.
+        *fx2.env_id.lock().unwrap() = "env-b-server".to_string();
+        fx2.set_accepted_tokens(&["fresh-token"]);
+        let ep2 = Endpoint {
+            origin: fx2.origin.clone(),
+            environment_id: "env-b-server".to_string(),
+            server_version: "9.9.9".to_string(),
+            local: true,
+        };
+        let before2 = fx2.exchanges();
+        let before1 = fx.exchanges();
+        let err = resume_saved(home.path(), &ep2, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            classify_error(&err),
+            ErrorKind::CredentialsRejected,
+            "{err}"
+        );
+        assert_eq!(fx2.exchanges(), before2);
+        assert_eq!(fx.exchanges(), before1);
+        unchanged(home.path());
+
+        fx.handle.abort();
+        fx2.handle.abort();
+    }
+
+    #[tokio::test]
+    async fn resume_saved_permanent_rejection_removes_only_own_code() {
+        let fx = start_fixture().await;
+        let home = TempHome::new("resume-rejected");
+        let ep = fx.endpoint();
+        let entry_b = stored_pairing("env-b", "https://example.com:8443", OTHER_PERMANENT_COMPACT);
+        save_pairing_entries(
+            home.path(),
+            &[
+                stored_pairing(FIXTURE_ENV, &fx.origin, &permanent_compact()),
+                entry_b.clone(),
+            ],
+        )
+        .unwrap();
+        fx.set_accepted_tokens(&["fresh-token"]);
+        fx.set_permanent_exchange_status(401);
+
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(err, PERMANENT_PAIRING_CODE_REJECTED_MESSAGE);
+        assert_eq!(classify_error(&err), ErrorKind::PermanentCodeRejected);
+        assert!(
+            ErrorKind::PermanentCodeRejected.requires_pairing(),
+            "the stable marker must be usable by the actor"
+        );
+        assert!(!err.contains(&permanent_compact()), "{err}");
+        assert!(!err.contains("marker-secret"), "{err}");
+        assert!(!err.contains("fixture-token"), "{err}");
+        assert_eq!(fx.exchanges() - before, 1, "exactly one exchange attempt");
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap(),
+            vec![entry_b],
+            "only the rejected code is removed"
+        );
+
+        // A later resume makes no further exchange attempt for the
+        // removed code, and the surviving entry is still preserved.
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(err, "server rejected the credentials");
+        assert_eq!(fx.exchanges(), before);
+        assert_eq!(load_pairing_entries(home.path()).unwrap().len(), 1);
 
         fx.handle.abort();
     }

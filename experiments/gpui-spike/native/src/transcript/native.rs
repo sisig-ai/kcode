@@ -13,8 +13,9 @@
 //!   clicks back to Rust through a channel — nothing reaches the
 //!   pasteboard or `NSWorkspace` except from those explicit-click
 //!   messages,
-//! - reports scroll-bounds changes so the entity can track whether
-//!   the user is detached from the bottom,
+//! - reports scroll-bounds changes (with the viewport size) so
+//!   the entity can tell a manual scroll from a layout resize
+//!   and track the bottom pin,
 //! - answers scroll queries (distance from bottom, top character,
 //!   scroll a character index to the top) for smart scrolling,
 //! - pins Aqua/DarkAqua `NSAppearance` on scroll/clip/text views and
@@ -114,8 +115,13 @@ unsafe impl RefEncode for CGColor {
 /// only ever originate from an explicit mouse click.
 #[derive(Debug)]
 pub(crate) enum NativeMsg {
-    /// The clip view bounds changed (user or programmatic scroll).
-    BoundsChanged,
+    /// The clip view bounds changed (user or programmatic scroll,
+    /// or a viewport size change from layout/resize). Carries the
+    /// viewport size at notification time.
+    BoundsChanged {
+        viewport_width: f64,
+        viewport_height: f64,
+    },
     /// A run carrying an action attribute was clicked. The string is
     /// the raw attribute value; the entity decodes it.
     Action(String),
@@ -383,7 +389,7 @@ impl NativeTranscript {
 
     /// Current scroll origin Y in points (0 = top; the document view
     /// is flipped).
-    fn origin_y(&self) -> f64 {
+    pub(crate) fn origin_y(&self) -> f64 {
         // SAFETY: as above.
         unsafe {
             let bounds: CGRect = msg_send![self.clip_view(), bounds];
@@ -420,20 +426,38 @@ impl NativeTranscript {
         }
     }
 
+    /// `(distance from the bottom, maximum scroll travel)` in
+    /// points. Measurement only: the scroll origin is never
+    /// changed here.
+    pub(crate) fn bottom_metrics(&self) -> (f64, f64) {
+        let document_height = self.document_height();
+        let viewport_height = self.viewport_height();
+        let distance =
+            super::distance_from_bottom(self.origin_y(), document_height, viewport_height);
+        (
+            distance,
+            super::max_scroll_travel(document_height, viewport_height),
+        )
+    }
+
+    /// Current clip-view bounds size in points.
+    pub(crate) fn viewport_size(&self) -> (f64, f64) {
+        // SAFETY: as above.
+        unsafe {
+            let bounds: CGRect = msg_send![self.clip_view(), bounds];
+            (bounds.size.width, bounds.size.height)
+        }
+    }
+
     /// Points between the viewport's bottom edge and the document
     /// end; 0 when at (or effectively at) the bottom.
     pub(crate) fn distance_from_bottom(&self) -> f64 {
-        super::distance_from_bottom(
-            self.origin_y(),
-            self.document_height(),
-            self.viewport_height(),
-        )
+        self.bottom_metrics().0
     }
 
     /// Scroll so the document end is visible.
     pub(crate) fn scroll_to_bottom(&self) {
-        let y = (self.document_height() - self.viewport_height()).max(0.0);
-        self.set_origin_y(y);
+        self.set_origin_y(self.bottom_metrics().1);
     }
 
     /// UTF-16 character index at the top of the viewport. This is
@@ -1130,8 +1154,39 @@ unsafe fn link_object_string(link: *mut AnyObject) -> String {
     }
 }
 
-extern "C" fn bounds_changed(this: &AnyObject, _sel: Sel, _note: *mut AnyObject) {
-    send(this, NativeMsg::BoundsChanged);
+extern "C" fn bounds_changed(this: &AnyObject, _sel: Sel, note: *mut AnyObject) {
+    // SAFETY: AppKit posts this on the main thread with a live
+    // notification whose object is the clip view.
+    let (viewport_width, viewport_height) = unsafe { viewport_size_from_note(note) };
+    send(
+        this,
+        NativeMsg::BoundsChanged {
+            viewport_width,
+            viewport_height,
+        },
+    );
+}
+
+/// Clip-view bounds size from a bounds-change notification
+/// (0x0 when the notification or its object is missing).
+///
+/// # Safety
+///
+/// `note` must be a live `NSNotification` (or null) on the main
+/// thread.
+unsafe fn viewport_size_from_note(note: *mut AnyObject) -> (f64, f64) {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        if note.is_null() {
+            return (0.0, 0.0);
+        }
+        let object: *mut AnyObject = msg_send![note, object];
+        if object.is_null() {
+            return (0.0, 0.0);
+        }
+        let bounds: CGRect = msg_send![object, bounds];
+        (bounds.size.width, bounds.size.height)
+    }
 }
 
 /// Retain an autoreleased object into a `Retained`.
@@ -1446,7 +1501,12 @@ unsafe fn storage_color(native: &NativeTranscript, index: usize, key: &str) -> *
 /// prepend-anchor preservation (scroll to a
 /// marker glyph, prepend a tall segment, scroll to the same marker
 /// at its shifted index, and confirm the top glyph and scroll Y are
-/// consistent with only the prepended height added). It then flips
+/// consistent with only the prepended height added). It also
+/// verifies bottom-metrics purity (measuring never scrolls),
+/// manual detachment at the top, streaming appends while detached
+/// (origin and top glyph unchanged) and while following (the
+/// re-pin lands at distance 0), and a prepend restore that stays
+/// detached instead of snapping to the bottom. It then flips
 /// this transcript between the dark and light palettes — its own
 /// views only, never a global appearance — and verifies effective
 /// AppKit appearance, opaque paper drawing, stored run colors for
@@ -1768,6 +1828,99 @@ pub fn layout_proof() -> Result<String, String> {
         ));
     }
 
+    // Bottom metrics and pin/detach behaviour at the native
+    // level. The entity decides sticking; here the exact native
+    // operations it composes are verified: measuring never
+    // scrolls, a manual scroll to the top detaches (distance is
+    // the full travel), appending while detached moves neither
+    // the origin nor the top glyph, re-pinning after an append
+    // lands at distance 0, and a prepend anchor restore lands
+    // mid-document — still detached, never snapped to the
+    // bottom. Numbers only in errors; no document text.
+    native.set_all(&[seg_a.clone(), seg_b.clone()]);
+    native.scroll_to_bottom();
+    let (pin_distance, pin_travel) = native.bottom_metrics();
+    if pin_distance > 2.0 || pin_travel < 100.0 {
+        return Err(format!(
+            "proof: bottom metrics at pin (distance={pin_distance:.1} travel={pin_travel:.1})"
+        ));
+    }
+    let pin_origin = native.origin_y();
+    let (pin_distance2, pin_travel2) = native.bottom_metrics();
+    if (pin_distance2 - pin_distance).abs() > 0.5
+        || (pin_travel2 - pin_travel).abs() > 0.5
+        || (native.origin_y() - pin_origin).abs() > 0.5
+    {
+        return Err("proof: bottom_metrics changed the scroll position".to_string());
+    }
+
+    // Manual detachment: scroll to the very top, as a user would.
+    native.set_origin_y(0.0);
+    let (top_distance, top_travel) = native.bottom_metrics();
+    if top_distance <= super::STICK_EPSILON_PX || (top_distance - top_travel).abs() > 2.0 {
+        return Err(format!(
+            "proof: manual detach at top (distance={top_distance:.1} travel={top_travel:.1})"
+        ));
+    }
+    let detach_origin = native.origin_y();
+    let detach_top = native.top_utf16_index();
+
+    // Streaming append while detached: content grows below the
+    // viewport; origin and top glyph must not move.
+    let stream_seg = render_message(
+        &Message::new("proof-stream", Role::Assistant, filler(6, "S")),
+        false,
+    );
+    native.append_segment(&stream_seg);
+    let (stream_detached_distance, stream_detached_travel) = native.bottom_metrics();
+    if stream_detached_travel <= top_travel + 20.0
+        || (native.origin_y() - detach_origin).abs() > 0.5
+        || native.top_utf16_index() != detach_top
+        || stream_detached_distance <= super::STICK_EPSILON_PX
+    {
+        return Err(format!(
+            "proof: append while detached moved the viewport (distance={stream_detached_distance:.1} travel={stream_detached_travel:.1})"
+        ));
+    }
+
+    // Re-pin (the entity's jump/stick path), then stream again:
+    // the second append plus re-pin still lands at distance 0.
+    native.scroll_to_bottom();
+    let (repinned_distance, repinned_travel) = native.bottom_metrics();
+    if repinned_distance > 2.0 {
+        return Err(format!(
+            "proof: re-pin did not reach the bottom (distance={repinned_distance:.1} travel={repinned_travel:.1})"
+        ));
+    }
+    let stream_seg2 = render_message(
+        &Message::new("proof-stream-2", Role::Assistant, filler(4, "T")),
+        false,
+    );
+    native.append_segment(&stream_seg2);
+    native.scroll_to_bottom();
+    let (stream_bottom_distance, stream_bottom_travel) = native.bottom_metrics();
+    if stream_bottom_distance > 2.0 || stream_bottom_travel <= repinned_travel + 10.0 {
+        return Err(format!(
+            "proof: streaming while following lost the bottom (distance={stream_bottom_distance:.1} travel={stream_bottom_travel:.1})"
+        ));
+    }
+
+    // Prepend while detached: restoring the shifted marker lands
+    // mid-document, still detached — it must not snap to the
+    // bottom.
+    native.set_all(&[seg_pre.clone(), seg_a.clone(), seg_b.clone()]);
+    native.scroll_top_to_utf16(anchor_after);
+    let (prepend_distance, prepend_travel) = native.bottom_metrics();
+    let prepend_top = native.top_utf16_index();
+    if prepend_distance <= super::STICK_EPSILON_PX
+        || prepend_travel < 100.0
+        || !drift_ok(anchor_after, prepend_top, 4)
+    {
+        return Err(format!(
+            "proof: prepend restore not detached at marker (distance={prepend_distance:.1} travel={prepend_travel:.1} top={prepend_top} expected near {anchor_after})"
+        ));
+    }
+
     // Live palette flips on this proof transcript alone (no global
     // appearance is touched): dark, then back to light. Only colors
     // change, so glyph positions, the scroll anchor, and the
@@ -1939,7 +2092,7 @@ pub fn layout_proof() -> Result<String, String> {
     }
 
     Ok(format!(
-        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={} palette=ok appearances=ok drawing=ok run_colors=ok anchor_selection=ok",
+        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={} palette=ok appearances=ok drawing=ok run_colors=ok anchor_selection=ok bottom_metrics=ok detach=ok stream_detached=ok stream_bottom=ok prepend_detached=ok",
         height_after - height_before,
         y_after - y_before,
         seg.utf16_len()

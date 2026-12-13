@@ -20,8 +20,9 @@
 //! ```
 //!
 //! - [`Transcript::replace`] swaps a whole thread's messages. A
-//!   different thread scrolls to the bottom; the same thread keeps
-//!   its scroll anchor when the user has scrolled up (history
+//!   different thread opens fully scrolled to the bottom (right
+//!   away, then again after layout); the same thread keeps its
+//!   scroll anchor when the user has scrolled up (history
 //!   prepends included).
 //! - [`Transcript::upsert`] inserts or updates one message by id.
 //!   Upserts between frames are coalesced: only the latest text per
@@ -30,12 +31,18 @@
 //! - [`Transcript::at_bottom`] reads the native scroll position
 //!   live (distance-to-bottom within [`STICK_EPSILON_PX`]); poll it
 //!   from the root to drive the Jump-to-latest button.
-//! - [`Transcript::jump`] re-attaches to the bottom.
+//! - [`Transcript::bottom_metrics`] returns `(distance from
+//!   bottom, max scroll travel)` in points for real-window
+//!   tests; it never scrolls.
+//! - [`Transcript::jump`] re-attaches to the bottom, including a
+//!   post-layout pin for an explicit same-thread re-open.
 //!
 //! Smart scrolling: while the viewport is within the stick epsilon
-//! of the bottom, new content keeps it pinned. Scrolling up detaches;
-//! appended content no longer moves the viewport, and edits above
-//! the viewport restore the exact anchor glyph position. Nothing is
+//! of the bottom, new content keeps it pinned. Scrolling up detaches
+//! and cancels any pending post-layout pin, so nothing snaps the
+//! viewport back; appended content no longer moves the viewport,
+//! and edits above the viewport restore the exact anchor glyph
+//! position. Nothing is
 //! copied to the pasteboard and no URL is opened except from the
 //! user's own click on a Copy span or a link.
 //!
@@ -69,8 +76,10 @@ use render::{decode_action, is_http_url, render_message, RenderedSegment, RunAct
 /// https link, and collapsed/expanded tool rows in a real offscreen
 /// `NSTextView` at a fixed nonzero viewport through the transcript's
 /// own code paths, then verifies measured height, detach/bottom
-/// detection, selection round-trip, glyph-anchor round-trip, and
-/// prepend-anchor preservation. It never displays views, clicks,
+/// detection, selection round-trip, glyph-anchor round-trip,
+/// prepend-anchor preservation, bottom-metrics purity, manual
+/// detachment, streaming while detached and following, and a
+/// prepend restore that stays detached. It never displays views, clicks,
 /// writes the pasteboard, or opens URLs. On non-macOS platforms it
 /// returns `Err` without touching AppKit.
 pub fn layout_proof() -> Result<String, String> {
@@ -103,6 +112,33 @@ pub(crate) fn distance_from_bottom(
 
 pub(crate) fn should_stick(distance_from_bottom: f64) -> bool {
     distance_from_bottom <= STICK_EPSILON_PX
+}
+
+/// Maximum scroll travel in points: how far the viewport origin
+/// can move from the top to the bottom. Zero when the document
+/// fits in the viewport.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn max_scroll_travel(document_height: f64, viewport_height: f64) -> f64 {
+    (document_height - viewport_height).max(0.0)
+}
+
+/// Decision for one bounds-change report: `(follow_bottom,
+/// re-pin to bottom)`. A viewport-size change is a layout pass
+/// (first attach, resize, rewrap): while following, the stale
+/// origin must not detach the user, so re-pin instead. A pure
+/// origin change is a scroll: following tracks the stick
+/// epsilon, so a manual scroll up releases.
+#[cfg(any(target_os = "macos", test))]
+fn bounds_follow(
+    follow_bottom: bool,
+    viewport_size_changed: bool,
+    distance_from_bottom: f64,
+) -> (bool, bool) {
+    if viewport_size_changed && follow_bottom {
+        (true, true)
+    } else {
+        (should_stick(distance_from_bottom), false)
+    }
 }
 
 /// `(message_id, intra-message UTF-16 offset)` for the segment
@@ -176,11 +212,21 @@ pub struct Transcript {
     pending: Vec<Message>,
     /// Tool-row message ids currently expanded.
     expanded_tools: HashSet<String>,
-    /// Last known detached state (user scrolled up). The native
-    /// query in [`Self::at_bottom`] is authoritative when present;
-    /// this covers the pre-native-attach window and flush-time
-    /// decisions.
-    detached: bool,
+    /// Whether new content keeps the viewport pinned to the
+    /// bottom. The native query in [`Self::at_bottom`] is
+    /// authoritative for the live position when present; this
+    /// intent covers the pre-attach window and is released by a
+    /// manual scroll up.
+    follow_bottom: bool,
+    /// A bottom pin was requested (thread open, `jump`) but its
+    /// post-layout application has not run yet.
+    pending_bottom: bool,
+    /// A deferred post-layout pin callback is already scheduled.
+    bottom_scheduled: bool,
+    /// Last clip-view viewport size reported by AppKit, so a
+    /// layout-driven size change can be told from a manual scroll.
+    #[cfg(target_os = "macos")]
+    last_viewport: Option<(f64, f64)>,
     fallback_scroll: ScrollHandle,
     #[cfg(target_os = "macos")]
     native: Option<native::NativeTranscript>,
@@ -203,7 +249,11 @@ impl Transcript {
             segments: Vec::new(),
             pending: Vec::new(),
             expanded_tools: HashSet::new(),
-            detached: false,
+            follow_bottom: true,
+            pending_bottom: true,
+            bottom_scheduled: false,
+            #[cfg(target_os = "macos")]
+            last_viewport: None,
             fallback_scroll: ScrollHandle::new(),
             #[cfg(target_os = "macos")]
             native: None,
@@ -219,13 +269,20 @@ impl Transcript {
     }
 
     /// Replace the whole timeline with `messages` for `thread_id`.
-    /// A different thread starts at the bottom; the same thread
-    /// preserves its scroll anchor when detached (this is the
-    /// history-prepend path: the actor sends the full page including
-    /// older messages at the front).
+    /// A different thread opens fully scrolled to the bottom —
+    /// immediately at the current layout, with a post-layout pin
+    /// requested so first attach / resize cannot strand it off
+    /// the bottom. The same thread preserves its scroll anchor
+    /// when the user has scrolled up (this is the history-prepend
+    /// path: the actor sends the full page including older
+    /// messages at the front).
     pub fn replace(&mut self, thread_id: &str, messages: Vec<Message>, cx: &mut Context<Self>) {
         let same_thread = self.thread_id.as_deref() == Some(thread_id);
-        let anchor = if same_thread && self.detached {
+        // The live distance decides, not the last processed
+        // bounds report: a manual scroll-up whose report is
+        // still queued must still preserve the anchor.
+        let preserve_anchor = same_thread && !self.at_bottom();
+        let anchor = if preserve_anchor {
             self.capture_anchor()
         } else {
             None
@@ -251,7 +308,9 @@ impl Transcript {
             native.set_all(&rendered);
         }
 
-        if same_thread && self.detached {
+        if preserve_anchor {
+            self.follow_bottom = false;
+            self.pending_bottom = false;
             if let Some((id, intra)) = anchor {
                 if let Some(index) = self.utf16_for_anchor(&id, intra) {
                     #[cfg(target_os = "macos")]
@@ -261,11 +320,13 @@ impl Transcript {
                 }
             }
         } else {
-            self.detached = false;
+            self.follow_bottom = true;
+            self.pending_bottom = true;
             #[cfg(target_os = "macos")]
             if let Some(native) = &self.native {
                 native.scroll_to_bottom();
             }
+            self.fallback_scroll.scroll_to_bottom();
         }
         cx.notify();
     }
@@ -283,14 +344,20 @@ impl Transcript {
     }
 
     /// Re-attach to the bottom and scroll there. Also flushes any
-    /// pending upserts first so the bottom reflects the latest text.
+    /// pending upserts first so the bottom reflects the latest
+    /// text. The scroll applies at the current layout and a
+    /// post-layout pin is requested too, so an explicit
+    /// same-thread re-open lands fully at the bottom even when
+    /// the frame's layout is still settling.
     pub fn jump(&mut self, cx: &mut Context<Self>) {
         self.flush_pending();
-        self.detached = false;
+        self.follow_bottom = true;
+        self.pending_bottom = true;
         #[cfg(target_os = "macos")]
         if let Some(native) = &self.native {
             native.scroll_to_bottom();
         }
+        self.fallback_scroll.scroll_to_bottom();
         cx.notify();
     }
 
@@ -302,7 +369,20 @@ impl Transcript {
         if let Some(native) = &self.native {
             return should_stick(native.distance_from_bottom());
         }
-        !self.detached
+        self.follow_bottom
+    }
+
+    /// `(distance from the bottom, maximum scroll travel)` in
+    /// points for the live native view, or `None` before attach
+    /// (headless tests, non-macOS). Purely a measurement: it
+    /// never changes the scroll origin, so real-window tests
+    /// can assert a fully-scrolled-to-bottom open.
+    pub fn bottom_metrics(&self) -> Option<(f64, f64)> {
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            return Some(native.bottom_metrics());
+        }
+        None
     }
 
     /// Click-proof check: `true` only when `thread_id` is the thread
@@ -392,13 +472,15 @@ impl Transcript {
         }
 
         if stick {
-            self.detached = false;
+            self.follow_bottom = true;
             #[cfg(target_os = "macos")]
             if let Some(native) = &self.native {
                 native.scroll_to_bottom();
             }
+            self.fallback_scroll.scroll_to_bottom();
         } else {
-            self.detached = true;
+            self.follow_bottom = false;
+            self.pending_bottom = false;
             if let Some(anchor) = &anchor {
                 self.restore_anchor(anchor);
             }
@@ -460,9 +542,31 @@ impl Transcript {
     #[cfg(target_os = "macos")]
     fn handle_native_msg(&mut self, msg: native::NativeMsg, cx: &mut Context<Self>) {
         match msg {
-            native::NativeMsg::BoundsChanged => {
+            native::NativeMsg::BoundsChanged {
+                viewport_width,
+                viewport_height,
+            } => {
                 if let Some(native) = &self.native {
-                    self.detached = !should_stick(native.distance_from_bottom());
+                    let size_changed = self.last_viewport.is_some_and(|(w, h)| {
+                        (w - viewport_width).abs() > 0.5 || (h - viewport_height).abs() > 0.5
+                    });
+                    self.last_viewport = Some((viewport_width, viewport_height));
+                    let (follow, repin) = bounds_follow(
+                        self.follow_bottom,
+                        size_changed,
+                        native.distance_from_bottom(),
+                    );
+                    self.follow_bottom = follow;
+                    if repin {
+                        // Layout pass while following: the
+                        // deferred pin is satisfied now; later
+                        // size reports re-pin the same way.
+                        self.pending_bottom = false;
+                        native.scroll_to_bottom();
+                    } else if !follow {
+                        // Manual scroll-up releases the pin.
+                        self.pending_bottom = false;
+                    }
                 }
             }
             native::NativeMsg::Action(encoded) => {
@@ -531,10 +635,14 @@ impl Transcript {
             .collect();
         native.apply_palette(palette, &rendered);
         if stick {
-            self.detached = false;
+            self.follow_bottom = true;
             native.scroll_to_bottom();
-        } else if let Some(anchor) = &anchor {
-            self.restore_anchor(anchor);
+        } else {
+            self.follow_bottom = false;
+            self.pending_bottom = false;
+            if let Some(anchor) = &anchor {
+                self.restore_anchor(anchor);
+            }
         }
         self.applied_palette = Some(palette);
     }
@@ -563,8 +671,15 @@ impl Transcript {
         self.native_view = Some(view);
         self.native = Some(native);
         self.applied_palette = Some(palette);
+        if let Some(native) = &self.native {
+            self.last_viewport = Some(native.viewport_size());
+        }
         // A timeline built before the first render exists only in
-        // Rust state; push it into the fresh native view in one build.
+        // Rust state; push it into the fresh native view in one
+        // build. Landing at the bottom here (when following) is
+        // what makes a pre-attach replacement open at the latest
+        // message; the post-layout pin in `render` covers the
+        // frame that sizes this view.
         if !self.segments.is_empty() {
             let rendered: Vec<RenderedSegment> = self
                 .segments
@@ -573,6 +688,9 @@ impl Transcript {
                 .collect();
             if let Some(native) = &self.native {
                 native.set_all(&rendered);
+                if self.follow_bottom {
+                    native.scroll_to_bottom();
+                }
             }
         }
         self._listener = Some(cx.spawn(async move |this, cx| loop {
@@ -614,12 +732,67 @@ impl Transcript {
 
     #[cfg(not(target_os = "macos"))]
     fn ensure_native(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    /// Schedule the deferred half of a requested bottom pin:
+    /// two frames out (GPUI has sized the native view and
+    /// TextKit has relaid out at the final width), pin once more
+    /// if still following and the user has not scrolled since.
+    fn schedule_pending_bottom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pending_bottom || self.bottom_scheduled {
+            return;
+        }
+        self.bottom_scheduled = true;
+        #[cfg(target_os = "macos")]
+        let origin_at_schedule = self.native.as_ref().map(|native| native.origin_y());
+        #[cfg(not(target_os = "macos"))]
+        let origin_at_schedule: Option<f64> = None;
+        let weak = cx.weak_entity();
+        window.on_next_frame(move |window, _cx| {
+            let weak_inner = weak.clone();
+            window.on_next_frame(move |_window, cx| {
+                let _ = weak_inner.update(cx, |this, _cx| {
+                    this.apply_pending_bottom(origin_at_schedule);
+                });
+            });
+        });
+    }
+
+    fn apply_pending_bottom(&mut self, origin_at_schedule: Option<f64>) {
+        self.bottom_scheduled = false;
+        if !self.pending_bottom {
+            return;
+        }
+        self.pending_bottom = false;
+        if !self.follow_bottom {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            // A scroll since scheduling (origin moved, now well
+            // away from the bottom) is the user taking over:
+            // release instead of snapping back. Layout-driven
+            // re-pins land at distance 0 and do not trip this.
+            let intervening_scroll = origin_at_schedule.is_some_and(|origin| {
+                (native.origin_y() - origin).abs() > 0.5
+                    && native.distance_from_bottom() > STICK_EPSILON_PX
+            });
+            if intervening_scroll {
+                self.follow_bottom = false;
+                return;
+            }
+            native.scroll_to_bottom();
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = origin_at_schedule;
+        self.fallback_scroll.scroll_to_bottom();
+    }
 }
 
 impl Render for Transcript {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_native(window, cx);
         self.flush_pending();
+        self.schedule_pending_bottom(window, cx);
 
         #[cfg(target_os = "macos")]
         if let Some(view) = self.native_view.clone() {
@@ -706,6 +879,32 @@ mod tests {
         assert_eq!(utf16_for_anchor(&after, &anchor.0, anchor.1), Some(20));
         // And indexing the shifted position maps back to the anchor.
         assert_eq!(anchor_for_utf16(&after, 20), Some(anchor.clone()));
+    }
+
+    #[test]
+    fn max_travel_and_distance_math() {
+        assert_eq!(max_scroll_travel(1000.0, 400.0), 600.0);
+        assert_eq!(max_scroll_travel(400.0, 400.0), 0.0);
+        assert_eq!(max_scroll_travel(100.0, 400.0), 0.0);
+        // At the top of a 1000pt document in a 400pt viewport,
+        // the distance from the bottom equals the full travel.
+        assert_eq!(distance_from_bottom(0.0, 1000.0, 400.0), 600.0);
+        assert_eq!(distance_from_bottom(600.0, 1000.0, 400.0), 0.0);
+    }
+
+    #[test]
+    fn bounds_follow_releases_only_on_pure_scroll_up() {
+        // Manual scroll up (viewport size unchanged): release.
+        assert_eq!(bounds_follow(true, false, 300.0), (false, false));
+        // Manual scroll back into the stick epsilon: follow again.
+        assert_eq!(bounds_follow(false, false, STICK_EPSILON_PX), (true, false));
+        // Layout resize while following: the stale origin must
+        // not detach; re-pin to the bottom instead.
+        assert_eq!(bounds_follow(true, true, 300.0), (true, true));
+        // Layout resize while detached: stay detached, no pin.
+        assert_eq!(bounds_follow(false, true, 300.0), (false, false));
+        // Pure scroll to the bottom: follow, no forced pin needed.
+        assert_eq!(bounds_follow(false, false, 0.0), (true, false));
     }
 
     #[test]

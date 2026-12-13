@@ -619,6 +619,16 @@ pub struct Client {
     inner: Arc<ClientInner>,
 }
 
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Client")
+            .field("origin", &self.inner.origin)
+            .field("descriptor", &self.inner.descriptor)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
 impl Client {
     /// Pair with a fresh pairing grant: validate the origin and descriptor,
     /// exchange the grant for a bearer access token, open the socket.
