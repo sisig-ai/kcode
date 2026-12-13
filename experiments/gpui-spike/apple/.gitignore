@@ -1,0 +1,3 @@
+# prepared by prepare.sh from the published crate; do not commit
+font-kit/
+.font-kit-stage/

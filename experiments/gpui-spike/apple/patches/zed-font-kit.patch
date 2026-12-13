@@ -1,0 +1,18 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -122,1 +122,1 @@
+-[target.'cfg(not(any(target_arch = "wasm32", target_family = "windows", target_os = "android", target_env = "ohos")))'.dependencies.dirs]
++[target.'cfg(not(any(target_arch = "wasm32", target_family = "windows", target_os = "android", target_os = "macos", target_env = "ohos")))'.dependencies.dirs]
+--- a/src/sources/fs.rs
++++ b/src/sources/fs.rs
+@@ -22,1 +22,6 @@
+-#[cfg(not(any(target_os = "android", target_family = "windows", target_env = "ohos")))]
++#[cfg(not(any(
++    target_os = "android",
++    target_family = "windows",
++    target_os = "macos",
++    target_env = "ohos"
++)))]
+@@ -206,1 +211,1 @@
+-    if let Some(mut path) = dirs::home_dir() {
++    if let Some(mut path) = std::env::home_dir() {
