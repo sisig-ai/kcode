@@ -11,7 +11,10 @@
 //! plus a `Working` event when a thread's working flag transitions.
 //! Thread snapshots emit one `History` (the merged selected timeline);
 //! per-message wire events emit single `Update` upserts, so streaming
-//! text never copies the full timeline per token.
+//! text never copies the full timeline per token. Selected-thread
+//! snapshots and metadata-changing updates also emit one `Metadata`
+//! with the fully merged values (see `metadata`); a snapshot without a
+//! projection surfaces a scoped `ThreadError` instead of silence.
 //!
 //! Wire shapes follow `packages/contracts/src/orchestrationV2.ts`:
 //! shell items are `snapshot` / `project.updated` / `project.removed` /
@@ -31,7 +34,8 @@
 //! HTTP client and bearer token. Error strings returned to the actor
 //! are fixed safe descriptions; server bodies are never surfaced.
 
-use super::{Event, Thread};
+use super::metadata::{patch_from_thread_object, waiting_kind, MetaPatch};
+use super::{Event, Thread, ThreadMeta};
 use crate::live::{merge_thread_messages, model_selection_in_value};
 use crate::model::{Message, Project, Role};
 use serde_json::Value;
@@ -50,6 +54,9 @@ const TERMINAL_RUN_STATUSES: [&str; 5] = [
     "cancelled",
     "rolled_back",
 ];
+/// Reason carried by `ThreadError` when a selected thread snapshot
+/// arrives without a projection (or the stream item kind is unknown).
+const UNSUPPORTED_PROJECTION_REASON: &str = "thread data format is not supported by this app";
 
 /// Cached decode state: the last shell plus the selected thread's
 /// merged timeline, its history cursor, and per-thread model/run
@@ -65,6 +72,18 @@ pub(super) struct State {
     thread_models: HashMap<String, Value>,
     /// Thread id -> active run id (present only while a run is active).
     active_runs: HashMap<String, String>,
+    /// Thread id -> merged provider/session metadata (canonical copy;
+    /// shell rows carry a synced snapshot of the same value).
+    metas: HashMap<String, ThreadMeta>,
+    /// Thread id -> pending runtime request id -> kind, from shell
+    /// summaries, projection `runtimeRequests`, and
+    /// `runtime-request.updated` events (pending status only).
+    pending_runtime: HashMap<String, HashMap<String, String>>,
+    /// Thread id -> unresolved approval/user-input turn-item request
+    /// id -> item type. A fallback pending signal for payloads whose
+    /// runtime requests are absent; resolution still arrives via
+    /// runtime-request events or an answered user-input item.
+    pending_turns: HashMap<String, HashMap<String, String>>,
     selected_id: Option<String>,
     selected_messages: Vec<Message>,
     history_cursor: Option<String>,
@@ -80,6 +99,11 @@ struct ParsedThread {
     thread: Thread,
     model: Option<Value>,
     active_run: Option<String>,
+    meta_patch: MetaPatch,
+    /// Shell pending summary: outer `None` = key absent (patch keeps
+    /// prior pending state), `Some(None)` = explicit null (cleared),
+    /// `Some(Some((id, kind)))` = one pending request.
+    pending: Option<Option<(String, String)>>,
 }
 
 impl State {
@@ -90,12 +114,182 @@ impl State {
         }
     }
 
+    /// Merged metadata currently held for one thread (default when a
+    /// thread was never named by any payload).
+    fn meta_for(&self, thread_id: &str) -> ThreadMeta {
+        self.metas.get(thread_id).cloned().unwrap_or_default()
+    }
+
+    /// Copy the canonical metadata onto the thread's shell row, when
+    /// one exists, so `Shell` events and `Metadata` events agree.
+    fn sync_meta_row(&mut self, thread_id: &str) {
+        let meta = self.meta_for(thread_id);
+        if let Some(slot) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            slot.meta = meta;
+        }
+    }
+
+    /// Merge one metadata patch into a thread's canonical metadata and
+    /// return the merged value. Fields the patch does not name are
+    /// preserved; the shell row is synced to the merged result.
+    fn apply_meta_patch(&mut self, thread_id: &str, patch: &MetaPatch) -> ThreadMeta {
+        let entry = self.metas.entry(thread_id.to_string()).or_default();
+        patch.apply(entry);
+        let merged = entry.clone();
+        self.sync_meta_row(thread_id);
+        merged
+    }
+
+    /// Recompute `waiting` from the pending-request sets and sync the
+    /// shell row. Waiting mirrors the client-runtime shell derivation:
+    /// any pending runtime request that is not an `auth_refresh`, or
+    /// any unresolved approval/user-input turn item.
+    fn recompute_waiting(&mut self, thread_id: &str) {
+        let runtime_waiting = self
+            .pending_runtime
+            .get(thread_id)
+            .is_some_and(|requests| requests.values().any(|kind| waiting_kind(kind)));
+        let turn_waiting = self
+            .pending_turns
+            .get(thread_id)
+            .is_some_and(|requests| !requests.is_empty());
+        let waiting = runtime_waiting || turn_waiting;
+        self.metas.entry(thread_id.to_string()).or_default().waiting = waiting;
+        self.sync_meta_row(thread_id);
+    }
+
+    /// Replace one thread's pending runtime set from a shell row's
+    /// `pendingRuntimeRequest` summary: present-and-null clears,
+    /// present object records its one request, absent key (older
+    /// payloads) leaves the tracked set untouched.
+    fn apply_shell_pending(&mut self, thread_id: &str, pending: &Option<Option<(String, String)>>) {
+        let Some(pending) = pending else {
+            return;
+        };
+        let set = self
+            .pending_runtime
+            .entry(thread_id.to_string())
+            .or_default();
+        set.clear();
+        if let Some((id, kind)) = pending {
+            set.insert(id.clone(), kind.clone());
+        }
+        self.recompute_waiting(thread_id);
+    }
+
+    /// Replace the pending sets from a thread projection snapshot:
+    /// `runtimeRequests` (when the key is present) contributes its
+    /// `pending`-status requests; turn items (when present)
+    /// contribute currently-waiting approval/user-input items and
+    /// pending secret/link cards. Resolved/expired/cancelled
+    /// requests name no pending state, and when the runtime list is
+    /// present it is definitive for approval/user-input items: only
+    /// turn items whose request id is still pending there count
+    /// (secret/link cards have no runtime request and keep their own
+    /// waiting signal).
+    fn apply_projection_pending(&mut self, thread_id: &str, projection: &Value) {
+        let runtime_list = projection.get("runtimeRequests").and_then(Value::as_array);
+        if let Some(list) = runtime_list {
+            let mut set: HashMap<String, String> = HashMap::new();
+            for request in list {
+                if request.get("status").and_then(Value::as_str) != Some("pending") {
+                    continue;
+                }
+                let Some(id) = str_field(request, "id") else {
+                    continue;
+                };
+                let kind = str_field(request, "kind").unwrap_or_default();
+                set.insert(id, kind);
+            }
+            self.pending_runtime.insert(thread_id.to_string(), set);
+        }
+        let turn_lists: Vec<&Vec<Value>> = [
+            projection.get("turnItems").and_then(Value::as_array),
+            projection.get("visibleTurnItems").and_then(Value::as_array),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if !turn_lists.is_empty() {
+            let mut set: HashMap<String, String> = HashMap::new();
+            for list in turn_lists {
+                for row in list {
+                    let item = row.get("item").unwrap_or(row);
+                    record_turn_pending(&mut set, item);
+                }
+            }
+            if runtime_list.is_some() {
+                let pending_runtime = self
+                    .pending_runtime
+                    .get(thread_id)
+                    .cloned()
+                    .unwrap_or_default();
+                set.retain(|id, kind| {
+                    kind == "secret_request"
+                        || kind == "link_request"
+                        || pending_runtime.contains_key(id)
+                });
+            }
+            self.pending_turns.insert(thread_id.to_string(), set);
+        }
+        self.recompute_waiting(thread_id);
+    }
+
+    /// Fold one approval/user-input/secret/link turn item into the
+    /// pending-turn set: a currently-waiting item pends its key; the
+    /// same item later observed resolved (answered, non-waiting
+    /// status, saved/linked) clears it.
+    fn apply_turn_item_pending(&mut self, thread_id: &str, item: &Value) {
+        let Some(key) = turn_pending_key(item) else {
+            return;
+        };
+        if turn_item_is_waiting(item) {
+            let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
+            self.pending_turns
+                .entry(thread_id.to_string())
+                .or_default()
+                .insert(key, kind.to_string());
+        } else if let Some(pending) = self.pending_turns.get_mut(thread_id) {
+            pending.remove(&key);
+        }
+        self.recompute_waiting(thread_id);
+    }
+
+    /// Fold one `runtime-request.updated` payload into the pending
+    /// runtime set: `pending` status records the request, every other
+    /// status (`resolved`/`expired`/`cancelled`) resolves it in both
+    /// pending sets.
+    fn apply_runtime_request_update(&mut self, thread_id: &str, payload: &Value) {
+        let Some(request_id) = str_field(payload, "id") else {
+            return;
+        };
+        if payload.get("status").and_then(Value::as_str) == Some("pending") {
+            let kind = str_field(payload, "kind").unwrap_or_default();
+            self.pending_runtime
+                .entry(thread_id.to_string())
+                .or_default()
+                .insert(request_id, kind);
+        } else {
+            if let Some(pending) = self.pending_runtime.get_mut(thread_id) {
+                pending.remove(&request_id);
+            }
+            if let Some(pending) = self.pending_turns.get_mut(thread_id) {
+                pending.remove(&request_id);
+            }
+        }
+        self.recompute_waiting(thread_id);
+    }
+
     /// Decode one shell stream value. Recognized snapshot and
     /// incremental commands emit the full current `Shell` after the
     /// change is applied, preceded or followed by `Working` events for
     /// threads whose working flag changed. Markers and unknown kinds
     /// emit nothing.
     pub(super) fn shell(&mut self, value: &Value) -> Vec<Event> {
+        let selected_before = self
+            .selected_id
+            .as_ref()
+            .map(|id| (id.clone(), self.meta_for(id)));
         let mut events = Vec::new();
         match value.get("kind").and_then(Value::as_str) {
             Some("snapshot") => {
@@ -177,6 +371,20 @@ impl State {
                 }
             }
         }
+        // A shell change that moved the selected thread's merged
+        // metadata surfaces it as one `Metadata` event (the `Shell`
+        // rows carry the same values for other consumers).
+        if let Some((thread_id, before)) = &selected_before {
+            if self.selected_id.as_deref() == Some(thread_id.as_str()) {
+                let now = self.meta_for(thread_id);
+                if &now != before {
+                    events.push(Event::Metadata {
+                        thread_id: thread_id.clone(),
+                        meta: now,
+                    });
+                }
+            }
+        }
         events
     }
 
@@ -204,14 +412,33 @@ impl State {
             self.selected_id = Some(thread_id.to_string());
         }
         let is_selected = self.selected_id.as_deref() == Some(thread_id);
-        match value.get("kind").and_then(Value::as_str) {
+        let meta_before = self.meta_for(thread_id);
+        let mut events = match value.get("kind").and_then(Value::as_str) {
             Some("snapshot") => match projection_of(value) {
                 Some(projection) => self.thread_snapshot(thread_id, is_selected, value, projection),
-                None => Vec::new(),
+                None => {
+                    if is_selected {
+                        vec![Event::ThreadError {
+                            thread_id: thread_id.to_string(),
+                            reason: UNSUPPORTED_PROJECTION_REASON.to_string(),
+                        }]
+                    } else {
+                        Vec::new()
+                    }
+                }
             },
             Some("event") => self.thread_event(thread_id, is_selected, value),
             Some("synchronized") | Some("unknown-event") => Vec::new(),
-            Some(_) => Vec::new(),
+            Some(_) => {
+                if is_selected {
+                    vec![Event::ThreadError {
+                        thread_id: thread_id.to_string(),
+                        reason: UNSUPPORTED_PROJECTION_REASON.to_string(),
+                    }]
+                } else {
+                    Vec::new()
+                }
+            }
             None => match projection_of(value) {
                 Some(projection)
                     if projection.get("messages").is_some()
@@ -222,7 +449,24 @@ impl State {
                 }
                 _ => Vec::new(),
             },
+        };
+        // The actual selected thread emits its fully merged metadata
+        // on snapshots (a `History` was just emitted) and whenever an
+        // update changed any merged field. Other threads only refresh
+        // the caches above.
+        if is_selected {
+            let now = self.meta_for(thread_id);
+            let saw_history = events
+                .iter()
+                .any(|event| matches!(event, Event::History { .. }));
+            if saw_history || now != meta_before {
+                events.push(Event::Metadata {
+                    thread_id: thread_id.to_string(),
+                    meta: now,
+                });
+            }
         }
+        events
     }
 
     /// Model selection for launching a new thread in a project: the
@@ -351,6 +595,11 @@ impl State {
             }
         }
         self.store_model_selection(thread_id, model_selection_in_value(value));
+        if let Some(thread) = projection.get("thread").filter(|v| v.is_object()) {
+            let patch = patch_from_thread_object(thread);
+            self.apply_meta_patch(thread_id, &patch);
+        }
+        self.apply_projection_pending(thread_id, projection);
         let active = projection
             .get("runs")
             .and_then(Value::as_array)
@@ -421,6 +670,9 @@ impl State {
                 }
             }
             Some("turn-item.updated") => {
+                // Approval / user-input items move the pending set
+                // even before the selected-only rendering below.
+                self.apply_turn_item_pending(thread_id, payload);
                 if !is_selected {
                     return Vec::new();
                 }
@@ -455,11 +707,19 @@ impl State {
             }
             Some("run.created") | Some("run.updated") => {
                 self.store_model_selection(thread_id, model_selection_in_value(value));
+                // Run payloads name provider + model selection; other
+                // merged fields survive untouched.
+                let patch = patch_from_thread_object(payload);
+                self.apply_meta_patch(thread_id, &patch);
                 working_event_if_changed(
                     self,
                     thread_id,
                     run_payload_active(self, thread_id, payload),
                 )
+            }
+            Some("runtime-request.updated") => {
+                self.apply_runtime_request_update(thread_id, payload);
+                Vec::new()
             }
             Some(kind) if kind.starts_with("thread.") => {
                 if str_field(payload, "id").as_deref() == Some(thread_id) {
@@ -468,6 +728,13 @@ impl State {
                         self.thread_models
                             .insert(thread_id.to_string(), selection.clone());
                     }
+                    let mut patch = patch_from_thread_object(payload);
+                    patch.set_settled_override(match kind {
+                        "thread.settled" => Some(true),
+                        "thread.unsettled" => Some(false),
+                        _ => None,
+                    });
+                    self.apply_meta_patch(thread_id, &patch);
                 }
                 Vec::new()
             }
@@ -532,15 +799,45 @@ impl State {
         let mut threads: Vec<Thread> = Vec::new();
         let mut thread_models: HashMap<String, Value> = HashMap::new();
         let mut active_runs: HashMap<String, String> = HashMap::new();
+        // Authoritative snapshot: metadata rebuilds from its rows
+        // alone (like the model/run caches above). Legacy
+        // pending-turn state survives for rows whose shell shape
+        // carries no `pendingRuntimeRequest` key at all; an explicit
+        // summary (object or null) supersedes it.
+        let mut metas: HashMap<String, ThreadMeta> = HashMap::new();
+        let mut pending_runtime: HashMap<String, HashMap<String, String>> = HashMap::new();
+        let mut pending_turns: HashMap<String, HashMap<String, String>> = HashMap::new();
         if let Some(list) = snapshot.get("threads").and_then(Value::as_array) {
             for raw in list {
-                if let Some(parsed) = parse_thread(raw) {
+                if let Some(mut parsed) = parse_thread(raw) {
                     if let Some(model) = &parsed.model {
                         thread_models.insert(parsed.thread.id.clone(), model.clone());
                     }
                     if let Some(run) = &parsed.active_run {
                         active_runs.insert(parsed.thread.id.clone(), run.clone());
                     }
+                    let thread_id = parsed.thread.id.clone();
+                    let mut meta = ThreadMeta::default();
+                    parsed.meta_patch.apply(&mut meta);
+                    if let Some(Some((request_id, kind))) = &parsed.pending {
+                        pending_runtime
+                            .entry(thread_id.clone())
+                            .or_default()
+                            .insert(request_id.clone(), kind.clone());
+                    }
+                    if parsed.pending.is_none() {
+                        if let Some(legacy) = self.pending_turns.get(&thread_id) {
+                            pending_turns.insert(thread_id.clone(), legacy.clone());
+                        }
+                    }
+                    meta.waiting = pending_runtime
+                        .get(&thread_id)
+                        .is_some_and(|set| set.values().any(|kind| waiting_kind(kind)))
+                        || pending_turns
+                            .get(&thread_id)
+                            .is_some_and(|set| !set.is_empty());
+                    metas.insert(thread_id, meta.clone());
+                    parsed.thread.meta = meta;
                     upsert_thread_row(&mut threads, parsed.thread);
                 }
             }
@@ -550,6 +847,9 @@ impl State {
         self.threads = threads;
         self.thread_models = thread_models;
         self.active_runs = active_runs;
+        self.metas = metas;
+        self.pending_runtime = pending_runtime;
+        self.pending_turns = pending_turns;
         events.push(self.shell_event());
         for thread in &self.threads {
             match old_working.get(&thread.id) {
@@ -616,11 +916,19 @@ impl State {
     /// and `Shell` when the visible row changed. Returns true when a
     /// new/changed row was stored.
     fn upsert_thread(&mut self, raw: &Value, events: &mut Vec<Event>) -> bool {
-        let Some(parsed) = parse_thread(raw) else {
+        let Some(mut parsed) = parse_thread(raw) else {
             return false;
         };
         let id = parsed.thread.id.clone();
         let old_working = self.threads.iter().find(|t| t.id == id).map(|t| t.working);
+        // Merge the patch over the canonical metadata so fields this
+        // row does not name survive; the shell pending summary (when
+        // the key is present) then refreshes `waiting`.
+        let mut merged = self.meta_for(&id);
+        parsed.meta_patch.apply(&mut merged);
+        self.metas.insert(id.clone(), merged);
+        self.apply_shell_pending(&id, &parsed.pending);
+        parsed.thread.meta = self.meta_for(&id);
         if let Some(model) = &parsed.model {
             self.thread_models.insert(id.clone(), model.clone());
         }
@@ -667,6 +975,9 @@ impl State {
     fn remove_thread(&mut self, thread_id: &str, events: &mut Vec<Event>) {
         self.thread_models.remove(thread_id);
         self.active_runs.remove(thread_id);
+        self.metas.remove(thread_id);
+        self.pending_runtime.remove(thread_id);
+        self.pending_turns.remove(thread_id);
         if let Some(index) = self.threads.iter().position(|t| t.id == thread_id) {
             let was_working = self.threads[index].working;
             self.threads.remove(index);
@@ -754,6 +1065,72 @@ fn str_field(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
+/// Key under which a turn item's pending state is tracked: the
+/// runtime request id for approval/user-input items, the item's own
+/// id for secret/link cards (the server synthesizes their pending
+/// summary from the item id, `ProjectionStore.ts`).
+fn turn_pending_key(item: &Value) -> Option<String> {
+    match item.get("type").and_then(Value::as_str) {
+        Some("approval_request") | Some("user_input_request") => str_field(item, "requestId"),
+        Some("secret_request") | Some("link_request") => str_field(item, "id"),
+        _ => None,
+    }
+}
+
+/// Whether one turn item currently waits on the user. Historical
+/// items never count: where the item carries a `status`, only
+/// `waiting`/`pending` qualify (a completed approval stays in the
+/// timeline forever but is not pending). Absent status (legacy
+/// payloads) leaves the per-type resolution fields to decide:
+/// unanswered user input, or a `secretStatus`/`linkStatus` still
+/// `pending` on a node-bound card, neither of which the runtime
+/// request list ever clears.
+fn turn_item_is_waiting(item: &Value) -> bool {
+    if let Some(status) = item.get("status").and_then(Value::as_str) {
+        if status != "waiting" && status != "pending" {
+            return false;
+        }
+    }
+    let node_bound = item.get("nodeId").is_some_and(|node| !node.is_null());
+    match item.get("type").and_then(Value::as_str) {
+        Some("approval_request") => true,
+        Some("user_input_request") => item
+            .get("questionAnswer")
+            .is_none_or(|answer| answer.is_null()),
+        Some("secret_request") => {
+            node_bound
+                && item
+                    .get("secretStatus")
+                    .and_then(Value::as_str)
+                    .is_none_or(|status| status == "pending")
+        }
+        Some("link_request") => {
+            node_bound
+                && item
+                    .get("linkStatus")
+                    .and_then(Value::as_str)
+                    .is_none_or(|status| status == "pending")
+        }
+        _ => false,
+    }
+}
+
+/// Record one turn item in a pending-turn set when it currently
+/// waits on the user. Returns true when the item named a pending
+/// request (the caller then merges the set); a resolved item
+/// returns false so its resolution can clear a tracked request.
+fn record_turn_pending(set: &mut HashMap<String, String>, item: &Value) -> bool {
+    if !turn_item_is_waiting(item) {
+        return false;
+    }
+    let Some(key) = turn_pending_key(item) else {
+        return false;
+    };
+    let kind = item.get("type").and_then(Value::as_str).unwrap_or_default();
+    set.insert(key, kind.to_string());
+    true
+}
+
 /// Normalize a wire model selection to `{instanceId, model, …}`.
 /// Accepts the legacy `provider` spelling for the instance id.
 /// Selections without a usable model or instance are unusable for
@@ -824,6 +1201,17 @@ fn parse_thread(raw: &Value) -> Option<ParsedThread> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    // Shell pending summary: absent key keeps prior pending state,
+    // explicit null clears it, an object records its one request.
+    let pending = raw.get("pendingRuntimeRequest").map(|summary| {
+        if summary.is_object() {
+            let request_id = str_field(summary, "id").unwrap_or_default();
+            let kind = str_field(summary, "kind").unwrap_or_default();
+            Some((request_id, kind))
+        } else {
+            None
+        }
+    });
     Some(ParsedThread {
         thread: Thread {
             project_id: str_field(raw, "projectId").unwrap_or_default(),
@@ -832,10 +1220,13 @@ fn parse_thread(raw: &Value) -> Option<ParsedThread> {
                 .unwrap_or_else(|| id.clone()),
             updated_at: str_field(raw, "updatedAt").unwrap_or_default(),
             working: thread_is_working(raw),
+            meta: ThreadMeta::default(),
             id,
         },
         model,
         active_run,
+        meta_patch: patch_from_thread_object(raw),
+        pending,
     })
 }
 
@@ -1636,7 +2027,12 @@ mod tests {
             json!([{"id": "r1", "threadId": "t1", "status": "completed"}]),
         );
         let events = state.thread("t1", &value);
-        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events.len(), 2, "History plus merged Metadata: {events:?}");
+        assert!(matches!(
+            &events[1],
+            Event::Metadata { thread_id, meta }
+                if thread_id == "t1" && meta.model.as_deref() == Some("showcase")
+        ));
         match &events[0] {
             Event::History {
                 thread_id,
@@ -1789,8 +2185,11 @@ mod tests {
         };
         let events = state.thread("t1", &run_event("running"));
         assert!(
-            matches!(&events[..], [Event::Working { active: true, .. }]),
-            "{events:?}"
+            matches!(
+                &events[..],
+                [Event::Working { active: true, .. }, Event::Metadata { .. }]
+            ),
+            "Working plus the selection merged from the run payload: {events:?}"
         );
         assert_eq!(state.active_run("t1").as_deref(), Some("r5"));
         assert_eq!(
@@ -1890,6 +2289,374 @@ mod tests {
         }
         assert_eq!(state.history_cursor, None);
         assert!(!state.has_more);
+    }
+
+    fn meta_of(events: &[Event]) -> Option<ThreadMeta> {
+        events.iter().find_map(|event| match event {
+            Event::Metadata { meta, .. } => Some(meta.clone()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn shell_row_fills_meta_and_patch_preserves_unnamed_fields() {
+        let mut state = State::default();
+        let full = json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "projects": [{"id": "p1", "title": "KCode", "defaultModelSelection": null}],
+                "threads": [{
+                    "id": "thread:with:colons", "projectId": "p1", "title": "T",
+                    "updatedAt": "2026-12-12T10:00:00Z", "activeRunId": "r1",
+                    "activityRunStatus": "waiting", "status": "waiting",
+                    "providerInstanceId": "codex_personal",
+                    "modelSelection": {"instanceId": "codex_personal", "model": "gpt-5-codex",
+                                       "options": [{"id": "reasoningEffort", "value": "high"}]},
+                    "runtimeMode": "full-access", "interactionMode": "plan",
+                    "branch": "feat/x", "worktreePath": "/repo/wt",
+                    "settledOverride": null, "settledAt": null,
+                    "pendingRuntimeRequest": {"id": "req1", "kind": "command",
+                                              "createdAt": "2026-12-12T10:00:00Z"}
+                }]
+            }
+        });
+        let events = state.shell(&full);
+        let row = state
+            .threads
+            .iter()
+            .find(|t| t.id == "thread:with:colons")
+            .expect("row kept with colon id intact");
+        assert!(row.working);
+        assert_eq!(row.meta.provider.as_deref(), Some("codex_personal"));
+        assert_eq!(row.meta.model.as_deref(), Some("gpt-5-codex"));
+        assert_eq!(row.meta.effort.as_deref(), Some("high"));
+        assert_eq!(row.meta.runtime_mode.as_deref(), Some("full-access"));
+        assert_eq!(row.meta.interaction_mode.as_deref(), Some("plan"));
+        assert_eq!(row.meta.branch.as_deref(), Some("feat/x"));
+        assert_eq!(row.meta.worktree.as_deref(), Some("/repo/wt"));
+        assert!(row.meta.waiting, "pending command request waits");
+        assert!(!row.meta.settled);
+        assert!(meta_of(&events).is_none(), "no selection, no Metadata");
+
+        // Partial patch naming only the title: every meta field and
+        // the pending state survive, and the row is unchanged.
+        let patch = json!({
+            "kind": "thread.updated", "sequence": 4, "location": "active",
+            "thread": {"id": "thread:with:colons", "projectId": "p1", "title": "T",
+                       "updatedAt": "2026-12-12T10:00:00Z", "activeRunId": "r1",
+                       "activityRunStatus": "waiting", "status": "waiting"}
+        });
+        let events = state.shell(&patch);
+        assert!(
+            events.is_empty(),
+            "identical partial row emits nothing: {events:?}"
+        );
+        let row = &state.threads[0];
+        assert_eq!(row.meta.model.as_deref(), Some("gpt-5-codex"));
+        assert!(row.meta.waiting);
+
+        // Explicit null pending summary clears waiting; settle sticks.
+        let settled = json!({
+            "kind": "thread.updated", "sequence": 5, "location": "active",
+            "thread": {"id": "thread:with:colons", "projectId": "p1", "title": "T",
+                       "updatedAt": "2026-12-12T11:00:00Z", "activeRunId": null,
+                       "status": "idle", "pendingRuntimeRequest": null,
+                       "settledOverride": "settled",
+                       "settledAt": "2026-12-12T11:00:00Z"}
+        });
+        let _ = state.shell(&settled);
+        let row = &state.threads[0];
+        assert!(!row.meta.waiting, "null pending summary resolves waiting");
+        assert!(row.meta.settled);
+        assert_eq!(
+            row.meta.branch.as_deref(),
+            Some("feat/x"),
+            "unnamed fields preserved"
+        );
+    }
+
+    #[test]
+    fn selected_snapshot_and_updates_emit_fully_merged_metadata() {
+        let mut state = State::default();
+        let _ = state.shell(&shell_snapshot());
+        state.select("t1");
+        // Shell learned t1's selection; the projection patch names a
+        // new effort and a pending user input but no branch/mode.
+        let mut snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "hi"}]),
+            json!([{"id": "ti1", "type": "user_input_request", "requestId": "q1",
+                    "questions": [{"id": "q", "question": "which?"}]}]),
+            json!([]),
+        );
+        snap["projection"]["thread"] = json!({
+            "id": "t1", "title": "Older",
+            "providerInstanceId": "codex",
+            "modelSelection": {"instanceId": "codex", "model": "gpt-5-codex",
+                               "options": [{"id": "reasoningEffort", "value": "low"}]},
+            "runtimeMode": "auto", "branch": null, "worktreePath": "/repo/wt1",
+            "settledOverride": "active", "settledAt": null
+        });
+        snap["projection"]["runtimeRequests"] = json!([
+            {"id": "q1", "kind": "user_input", "status": "pending",
+             "createdAt": "2026-12-12T10:00:00Z", "resolvedAt": null}
+        ]);
+        let events = state.thread("t1", &snap);
+        let meta = meta_of(&events).expect("selected snapshot emits Metadata");
+        assert_eq!(meta.provider.as_deref(), Some("codex"));
+        assert_eq!(meta.model.as_deref(), Some("gpt-5-codex"));
+        assert_eq!(meta.effort.as_deref(), Some("low"));
+        assert_eq!(meta.runtime_mode.as_deref(), Some("auto"));
+        assert_eq!(meta.worktree.as_deref(), Some("/repo/wt1"));
+        assert_eq!(meta.branch, None);
+        assert!(meta.waiting, "pending user_input waits");
+        assert!(!meta.settled);
+
+        // Resolution via runtime-request.updated clears waiting only.
+        let resolved = json!({
+            "kind": "event", "sequence": 30,
+            "event": {"type": "runtime-request.updated", "threadId": "t1",
+                "payload": {"id": "q1", "kind": "user_input", "status": "resolved",
+                            "createdAt": "2026-12-12T10:00:00Z",
+                            "resolvedAt": "2026-12-12T10:05:00Z"}}
+        });
+        let events = state.thread("t1", &resolved);
+        let meta = meta_of(&events).expect("resolution emits Metadata");
+        assert!(!meta.waiting);
+        assert_eq!(
+            meta.model.as_deref(),
+            Some("gpt-5-codex"),
+            "merge preserved"
+        );
+
+        // thread.settled flips only settlement.
+        let settled_event = json!({
+            "kind": "event", "sequence": 31,
+            "event": {"type": "thread.settled", "threadId": "t1",
+                "payload": {"id": "t1", "settledOverride": "settled",
+                            "settledAt": "2026-12-12T12:00:00Z"}}
+        });
+        let events = state.thread("t1", &settled_event);
+        let meta = meta_of(&events).expect("settle emits Metadata");
+        assert!(meta.settled);
+        assert_eq!(
+            meta.provider.as_deref(),
+            Some("codex"),
+            "patch preserved provider"
+        );
+
+        // The same resolution for a non-selected thread emits nothing.
+        let events = state.thread("t2", &resolved);
+        assert!(events.is_empty(), "{events:?}");
+    }
+
+    #[test]
+    fn missing_projection_is_a_scoped_thread_error() {
+        let mut state = State::default();
+        state.select("thread:with:colons");
+        let bare = json!({"kind": "snapshot", "snapshotSequence": 1});
+        let events = state.thread("thread:with:colons", &bare);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(matches!(
+            &events[0],
+            Event::ThreadError { thread_id, reason }
+                if thread_id == "thread:with:colons"
+                    && reason == "thread data format is not supported by this app"
+        ));
+        // Stale thread values stay silent.
+        let events = state.thread("other-thread", &bare);
+        assert!(events.is_empty(), "{events:?}");
+        // A snapshot whose projection belongs to another thread is
+        // stale scope, not an error and not a history leak.
+        let foreign = thread_snapshot(json!([]), json!([]), json!([]));
+        let events = state.thread("thread:with:colons", &foreign);
+        assert!(events.is_empty(), "{events:?}");
+        assert!(state.selected_messages.is_empty());
+    }
+
+    #[test]
+    fn approval_turn_item_waits_until_runtime_resolution() {
+        let mut state = State::default();
+        state.select("t1");
+        let approval = json!({
+            "kind": "event", "sequence": 40,
+            "event": {"type": "turn-item.updated", "threadId": "t1",
+                "payload": {"id": "ti-a", "type": "approval_request",
+                            "requestId": "a1", "requestKind": "command",
+                            "prompt": "run it?"}}
+        });
+        let events = state.thread("t1", &approval);
+        let meta = meta_of(&events).expect("approval emits Metadata");
+        assert!(meta.waiting);
+        let resolved = json!({
+            "kind": "event", "sequence": 41,
+            "event": {"type": "runtime-request.updated", "threadId": "t1",
+                "payload": {"id": "a1", "kind": "command", "status": "resolved",
+                            "createdAt": "2026-12-12T10:00:00Z",
+                            "resolvedAt": "2026-12-12T10:01:00Z"}}
+        });
+        let events = state.thread("t1", &resolved);
+        let meta = meta_of(&events).expect("resolution emits Metadata");
+        assert!(!meta.waiting, "resolved approval no longer waits");
+    }
+
+    #[test]
+    fn resolved_snapshot_never_waits_on_historical_approval() {
+        let mut state = State::default();
+        state.select("t1");
+        // The approval item is still in the timeline but completed,
+        // and its runtime request is resolved: definitively not
+        // waiting, even though the item carries no other signal.
+        let mut snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "hi"}]),
+            json!([{"id": "ti-a", "type": "approval_request", "status": "completed",
+                    "requestId": "a1", "requestKind": "command", "prompt": "run it?"}]),
+            json!([]),
+        );
+        snap["projection"]["runtimeRequests"] = json!([
+            {"id": "a1", "kind": "command", "status": "resolved",
+             "createdAt": "2026-12-12T10:00:00Z", "resolvedAt": "2026-12-12T10:01:00Z"}
+        ]);
+        let events = state.thread("t1", &snap);
+        let meta = meta_of(&events).expect("snapshot emits Metadata");
+        assert!(!meta.waiting, "historical approval must not wait forever");
+
+        // Status-less historical item + definitive resolved runtime
+        // list: the runtime ids win over the turn fallback.
+        let mut snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "hi"}]),
+            json!([{"id": "ti-a", "type": "approval_request",
+                    "requestId": "a1", "requestKind": "command"}]),
+            json!([]),
+        );
+        snap["projection"]["runtimeRequests"] = json!([
+            {"id": "a1", "kind": "command", "status": "resolved",
+             "createdAt": "2026-12-12T10:00:00Z", "resolvedAt": "2026-12-12T10:01:00Z"}
+        ]);
+        let events = state.thread("t1", &snap);
+        let meta = meta_of(&events).expect("snapshot emits Metadata");
+        assert!(!meta.waiting, "runtime list is definitive when present");
+
+        // Same item while its request is genuinely pending waits.
+        let mut snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "hi"}]),
+            json!([{"id": "ti-a", "type": "approval_request", "status": "waiting",
+                    "requestId": "a1", "requestKind": "command"}]),
+            json!([]),
+        );
+        snap["projection"]["runtimeRequests"] = json!([
+            {"id": "a1", "kind": "command", "status": "pending",
+             "createdAt": "2026-12-12T10:00:00Z", "resolvedAt": null}
+        ]);
+        let events = state.thread("t1", &snap);
+        let meta = meta_of(&events).expect("snapshot emits Metadata");
+        assert!(meta.waiting);
+    }
+
+    #[test]
+    fn secret_and_link_cards_wait_until_answered() {
+        let mut state = State::default();
+        state.select("t1");
+        let secret = json!({
+            "kind": "event", "sequence": 50,
+            "event": {"type": "turn-item.updated", "threadId": "t1",
+                "payload": {"id": "ti-s", "type": "secret_request", "status": "waiting",
+                            "nodeId": "node-1", "runId": "r1", "label": "API key",
+                            "reason": "needed", "secretStatus": "pending"}}
+        });
+        let events = state.thread("t1", &secret);
+        let meta = meta_of(&events).expect("secret card emits Metadata");
+        assert!(meta.waiting, "pending secret card waits on the user");
+
+        let link = json!({
+            "kind": "event", "sequence": 51,
+            "event": {"type": "turn-item.updated", "threadId": "t1",
+                "payload": {"id": "ti-l", "type": "link_request", "status": "waiting",
+                            "nodeId": "node-1", "runId": null, "reason": "link",
+                            "linkStatus": "pending"}}
+        });
+        let events = state.thread("t1", &link);
+        assert!(
+            meta_of(&events).is_none(),
+            "already waiting on the secret card: no Metadata"
+        );
+        assert!(state.meta_for("t1").waiting, "link card also waits");
+
+        // Answering the secret card clears only its own wait.
+        let answered = json!({
+            "kind": "event", "sequence": 52,
+            "event": {"type": "turn-item.updated", "threadId": "t1",
+                "payload": {"id": "ti-s", "type": "secret_request", "status": "completed",
+                            "nodeId": "node-1", "runId": "r1", "label": "API key",
+                            "reason": "needed", "secretStatus": "saved"}}
+        });
+        let events = state.thread("t1", &answered);
+        assert!(
+            meta_of(&events).is_none(),
+            "waiting unchanged (link still pending): no Metadata"
+        );
+        assert!(
+            state.meta_for("t1").waiting,
+            "link card still waits after secret resolves"
+        );
+
+        let link_done = json!({
+            "kind": "event", "sequence": 53,
+            "event": {"type": "turn-item.updated", "threadId": "t1",
+                "payload": {"id": "ti-l", "type": "link_request", "status": "completed",
+                            "nodeId": "node-1", "runId": null, "reason": "link",
+                            "linkStatus": "linked"}}
+        });
+        let events = state.thread("t1", &link_done);
+        let meta = meta_of(&events).expect("resolution emits Metadata");
+        assert!(!meta.waiting);
+    }
+
+    #[test]
+    fn shell_replace_keeps_legacy_turns_until_summary_names_them() {
+        let mut state = State::default();
+        let _ = state.shell(&shell_snapshot());
+        state.select("t1");
+        // Legacy snapshot: waiting approval item, no runtimeRequests
+        // key and no item status — the turn fallback carries it.
+        let snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "hi"}]),
+            json!([{"id": "ti-a", "type": "approval_request",
+                    "requestId": "a1", "requestKind": "command"}]),
+            json!([]),
+        );
+        let events = state.thread("t1", &snap);
+        assert!(meta_of(&events).expect("Metadata").waiting);
+
+        // Authoritative shell snapshot whose rows carry no
+        // pendingRuntimeRequest key: legacy turn state survives.
+        let events = state.shell(&shell_snapshot());
+        let row = state.threads.iter().find(|t| t.id == "t1").expect("row");
+        assert!(row.meta.waiting, "legacy pending turns kept across shell");
+        assert!(
+            matches!(&events[events.len() - 1], Event::Metadata { .. }),
+            "selected meta unchanged would not re-emit, got: {events:?}"
+        );
+
+        // A row explicitly naming pendingRuntimeRequest: null
+        // supersedes the legacy fallback.
+        let summarized = json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "projects": [{"id": "p1", "title": "KCode", "defaultModelSelection": null}],
+                "threads": [{
+                    "id": "t1", "projectId": "p1", "title": "Older",
+                    "updatedAt": "2026-12-12T10:00:00Z", "activeRunId": null,
+                    "status": "idle", "pendingRuntimeRequest": null,
+                    "modelSelection": {"instanceId": "devReplay", "model": "multi-turn"}
+                }]
+            }
+        });
+        let _ = state.shell(&summarized);
+        let row = state.threads.iter().find(|t| t.id == "t1").expect("row");
+        assert!(
+            !row.meta.waiting,
+            "explicit null summary clears legacy turns"
+        );
     }
 
     #[test]

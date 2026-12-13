@@ -36,6 +36,10 @@ pub(crate) struct NativeField {
     placeholder: String,
     #[cfg(target_os = "macos")]
     mac: Option<MacField>,
+    /// Palette last pushed to AppKit, so a change re-applies colors and
+    /// appearance while an unchanged palette leaves the field untouched.
+    #[cfg(target_os = "macos")]
+    applied_palette: Option<kcode_composer::Palette>,
     #[cfg(target_os = "macos")]
     view: Option<gpui::NativeView>,
     #[cfg(not(target_os = "macos"))]
@@ -57,6 +61,8 @@ impl NativeField {
             #[cfg(target_os = "macos")]
             mac: None,
             #[cfg(target_os = "macos")]
+            applied_palette: None,
+            #[cfg(target_os = "macos")]
             view: None,
             #[cfg(not(target_os = "macos"))]
             text_mirror: String::new(),
@@ -73,6 +79,7 @@ impl NativeField {
         &mut self,
         window: &mut gpui::Window,
         cx: &mut gpui::App,
+        palette: kcode_composer::Palette,
         mirror: &str,
         fallback_focus: &gpui::FocusHandle,
     ) -> bool {
@@ -82,7 +89,16 @@ impl NativeField {
         }
         #[cfg(target_os = "macos")]
         {
-            if self.view.is_some() || cx.is_test() {
+            if cx.is_test() {
+                return false;
+            }
+            if self.mac.is_some() {
+                if self.applied_palette != Some(palette) {
+                    if let Some(mac) = &self.mac {
+                        mac.apply_palette(palette);
+                    }
+                    self.applied_palette = Some(palette);
+                }
                 return false;
             }
             // SAFETY: GPUI renders on the main thread, where AppKit objects
@@ -96,6 +112,11 @@ impl NativeField {
                     self.sender.clone(),
                 )
             };
+            // Push the current palette before the field attaches, so its
+            // appearance and colors match the GPUI panel from the first
+            // frame; later palette changes re-apply above.
+            mac.apply_palette(palette);
+            self.applied_palette = Some(palette);
             let ptr = mac.as_void_ptr();
             // SAFETY: `ptr` is the live field, which is in no view hierarchy
             // yet, and GPUI retains it until the handle drops.
@@ -216,8 +237,6 @@ impl MacField {
 
             let font: Retained<AnyObject> = msg_send![class!(NSFont), systemFontOfSize: 14.0_f64];
             let _: () = msg_send![&*field, setFont: &*font];
-            let color: Retained<AnyObject> = msg_send![class!(NSColor), labelColor];
-            let _: () = msg_send![&*field, setTextColor: &*color];
             let _: () = msg_send![&*field, setEditable: true];
             let _: () = msg_send![&*field, setSelectable: true];
             let _: () = msg_send![&*field, setBordered: true];
@@ -242,6 +261,34 @@ impl MacField {
         std::ptr::NonNull::from(&*self.field).cast()
     }
 
+    /// Match the field to the GPUI palette: Aqua or DarkAqua appearance
+    /// (so the bordered chrome and secure dots follow the window), the
+    /// paper background, and navy text, all as sRGB colors. The secure
+    /// subclass and its masking are untouched.
+    fn apply_palette(&self, palette: kcode_composer::Palette) {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        // SAFETY: the field is live for as long as `self` is; the
+        // appearance names are the built-in `NSAppearanceNameAqua` /
+        // `NSAppearanceNameDarkAqua` values, guarded against a nil
+        // return, and every color passed in outlives the call.
+        unsafe {
+            let name = ns_string(if palette.dark {
+                "NSAppearanceNameDarkAqua"
+            } else {
+                "NSAppearanceNameAqua"
+            });
+            let raw: *mut AnyObject = msg_send![class!(NSAppearance), appearanceNamed: &*name];
+            if let Some(appearance) = Retained::<AnyObject>::retain(raw) {
+                let _: () = msg_send![&*self.field, setAppearance: &*appearance];
+            }
+            let background = srgb_color(palette.paper);
+            let _: () = msg_send![&*self.field, setBackgroundColor: &*background];
+            let _: () = msg_send![&*self.field, setDrawsBackground: true];
+            let foreground = srgb_color(palette.navy);
+            let _: () = msg_send![&*self.field, setTextColor: &*foreground];
+        }
+    }
+
     fn text(&self) -> String {
         // SAFETY: the field is live for as long as `self` is.
         unsafe { string_value_of(&self.field) }
@@ -255,6 +302,31 @@ impl MacField {
             let ns = ns_string(text);
             let _: () = msg_send![&*self.field, setStringValue: &*ns];
         }
+    }
+}
+
+/// An sRGB `NSColor` from a `0xrrggbb` value.
+///
+/// # Safety
+///
+/// Must run on the main thread with AppKit available, which holds inside
+/// GPUI rendering on macOS.
+#[cfg(target_os = "macos")]
+unsafe fn srgb_color(rgb: u32) -> objc2::rc::Retained<objc2::runtime::AnyObject> {
+    use objc2::{class, msg_send};
+    let red = ((rgb >> 16) & 0xff) as f64 / 255.0;
+    let green = ((rgb >> 8) & 0xff) as f64 / 255.0;
+    let blue = (rgb & 0xff) as f64 / 255.0;
+    // SAFETY: `colorWithSRGBRed:green:blue:alpha:` is the documented AppKit
+    // factory for a color in the sRGB color space.
+    unsafe {
+        msg_send![
+            class!(NSColor),
+            colorWithSRGBRed: red,
+            green: green,
+            blue: blue,
+            alpha: 1.0_f64
+        ]
     }
 }
 

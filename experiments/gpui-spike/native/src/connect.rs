@@ -30,6 +30,7 @@ use gpui::{
     FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle,
     Styled, Task, Window,
 };
+use kcode_composer::Palette;
 use native_field::{FieldMsg, NativeField};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -38,29 +39,6 @@ use model::{
     ConnectModel, FieldKind, Mode, PlainHttpWarning, PAIRING_CODE_GUIDANCE_LOCAL,
     PAIRING_CODE_GUIDANCE_REMOTE, PLAIN_HTTP_WARNING, PUBLIC_HTTP_BODY, PUBLIC_HTTP_HEADING,
 };
-
-// Shell palette (brief section "GPUI integration").
-const PAGE_BG: u32 = 0xf5f6f8;
-const CARD_BG: u32 = 0xffffff;
-const INK: u32 = 0x202831;
-const SLATE: u32 = 0x637083;
-const ACCENT: u32 = 0x4055c8;
-const ACCENT_HOVER: u32 = 0x354aa8;
-const ACCENT_TINT: u32 = 0xeef0fc;
-const BORDER: u32 = 0xdfe3ea;
-const LIVE_BADGE_BG: u32 = 0xe4e8fa;
-const DEMO_BADGE_BG: u32 = 0xf6ead0;
-const DEMO_BADGE_TEXT: u32 = 0x7d5f14;
-const DEMO_BUTTON_BG: u32 = 0x202831;
-const OK_GREEN: u32 = 0x1f9d55;
-const WARN_AMBER: u32 = 0xb97b12;
-const WARN_BG: u32 = 0xfff6e0;
-const WARN_BORDER: u32 = 0xeed9a3;
-const WARN_TEXT: u32 = 0x6d5310;
-const ERROR_BG: u32 = 0xfdecec;
-const ERROR_BORDER: u32 = 0xf2c1c1;
-const ERROR_TEXT: u32 = 0x92261f;
-const DISABLED_BG: u32 = 0xb9c4de;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonAction {
@@ -106,6 +84,9 @@ pub struct ConnectPanel {
     retry_focus: FocusHandle,
     try_again_focus: FocusHandle,
     scroll: ScrollHandle,
+    /// Palette for the current render, set at the top of `render` from the
+    /// window (light or dark) before any helper builds elements.
+    render_palette: Option<Palette>,
     /// Focus to apply on the next render pass (the field may not exist as a
     /// native view yet). Cleared once the focus call succeeds.
     pending_focus: Option<PendingFocus>,
@@ -152,10 +133,16 @@ impl ConnectPanel {
             retry_focus: cx.focus_handle(),
             try_again_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            render_palette: None,
             // Land in the pairing-code field once it attaches; emits nothing.
             pending_focus: Some(PendingFocus::Field(FieldKind::Code)),
             _listeners: [url_task, code_task],
         }
+    }
+
+    fn palette(&self) -> Palette {
+        self.render_palette
+            .expect("palette is set at the start of render")
     }
 
     /// Replace the shell-reported state. Typed text, the chosen mode, and
@@ -269,20 +256,30 @@ impl ConnectPanel {
         cx.notify();
     }
 
-    fn ensure_visible_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn ensure_visible_fields(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        palette: Palette,
+    ) {
         match self.model.mode {
             Mode::Local => {
                 let mirror = self.model.code_text.clone();
                 self.code_field
-                    .ensure(window, cx, &mirror, &self.code_fallback_focus);
+                    .ensure(window, cx, palette, &mirror, &self.code_fallback_focus);
             }
             Mode::Remote => {
                 let url_mirror = self.model.url_text.clone();
                 self.url_field
-                    .ensure(window, cx, &url_mirror, &self.url_fallback_focus);
+                    .ensure(window, cx, palette, &url_mirror, &self.url_fallback_focus);
                 let code_mirror = self.model.code_text.clone();
-                self.code_field
-                    .ensure(window, cx, &code_mirror, &self.code_fallback_focus);
+                self.code_field.ensure(
+                    window,
+                    cx,
+                    palette,
+                    &code_mirror,
+                    &self.code_fallback_focus,
+                );
             }
             Mode::Demo => {}
         }
@@ -304,10 +301,11 @@ impl ConnectPanel {
     }
 
     fn badge(&self, text: &str, kind: BadgeKind) -> AnyElement {
+        let palette = self.palette();
         let (bg, fg) = match kind {
-            BadgeKind::Live => (rgb(LIVE_BADGE_BG), rgb(ACCENT)),
-            BadgeKind::Demo => (rgb(DEMO_BADGE_BG), rgb(DEMO_BADGE_TEXT)),
-            BadgeKind::Saved => (rgb(LIVE_BADGE_BG), rgb(ACCENT)),
+            BadgeKind::Live => (rgb(palette.indigo_tint), rgb(palette.indigo)),
+            BadgeKind::Demo => (rgb(palette.demo_bg), rgb(palette.demo_text)),
+            BadgeKind::Saved => (rgb(palette.indigo_tint), rgb(palette.indigo)),
         };
         div()
             .flex_none()
@@ -340,13 +338,23 @@ impl ConnectPanel {
             ButtonAction::RetryDiscover => &self.retry_focus,
             ButtonAction::TryAgain => &self.try_again_focus,
         };
+        let palette = self.palette();
         let (bg, hover_bg, fg) = if !enabled {
-            (rgb(DISABLED_BG), rgb(DISABLED_BG), rgb(CARD_BG))
+            (
+                rgb(palette.hover_bg),
+                rgb(palette.hover_bg),
+                rgb(palette.slate),
+            )
         } else {
             match kind {
-                ButtonKind::Accent => (rgb(ACCENT), rgb(ACCENT_HOVER), rgb(CARD_BG)),
-                ButtonKind::Demo => (rgb(DEMO_BUTTON_BG), rgb(0x36445a), rgb(CARD_BG)),
-                ButtonKind::Outline => (rgb(CARD_BG), rgb(PAGE_BG), rgb(INK)),
+                ButtonKind::Accent | ButtonKind::Demo => (
+                    rgb(palette.button),
+                    rgb(palette.button_hover),
+                    rgb(palette.on_button),
+                ),
+                ButtonKind::Outline => {
+                    (rgb(palette.paper), rgb(palette.hover_bg), rgb(palette.navy))
+                }
             }
         };
         div()
@@ -355,7 +363,7 @@ impl ConnectPanel {
             .rounded_lg()
             .bg(bg)
             .when(kind == ButtonKind::Outline, |d| {
-                d.border_1().border_color(rgb(BORDER))
+                d.border_1().border_color(rgb(palette.border))
             })
             .px(px(16.))
             .py(px(9.))
@@ -364,7 +372,7 @@ impl ConnectPanel {
             .justify_center()
             .cursor_pointer()
             .track_focus(focus)
-            .focus(|s| s.border_1().border_color(rgb(ACCENT)))
+            .focus(|s| s.border_1().border_color(rgb(palette.indigo)))
             .when(enabled, |d| d.hover(move |s| s.bg(hover_bg)))
             .on_click(cx.listener(move |this, _ev, window, cx| {
                 this.activate(action, window, cx);
@@ -405,18 +413,19 @@ impl ConnectPanel {
                 "Try KCode with sample data. No server involved.",
             ),
         };
+        let palette = self.palette();
         let selected = self.model.mode == mode;
         let card_bg = if selected {
-            rgb(ACCENT_TINT)
+            rgb(palette.indigo_tint)
         } else {
-            rgb(CARD_BG)
+            rgb(palette.paper)
         };
-        let hover_bg = if selected {
-            rgb(0xe2e7fa)
+        let hover_bg = rgb(palette.hover_bg);
+        let dot_border = if selected {
+            rgb(palette.indigo)
         } else {
-            rgb(PAGE_BG)
+            rgb(palette.slate)
         };
-        let dot_border = if selected { rgb(ACCENT) } else { rgb(SLATE) };
 
         let mut radio = div()
             .flex_none()
@@ -430,7 +439,13 @@ impl ConnectPanel {
             .items_center()
             .justify_center();
         if selected {
-            radio = radio.child(div().w(px(8.)).h(px(8.)).rounded_full().bg(rgb(ACCENT)));
+            radio = radio.child(
+                div()
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(rgb(palette.indigo)),
+            );
         }
 
         div()
@@ -438,8 +453,10 @@ impl ConnectPanel {
             .w_full()
             .rounded_lg()
             .bg(card_bg)
-            .when(selected, |d| d.border_2().border_color(rgb(ACCENT)))
-            .when(!selected, |d| d.border_1().border_color(rgb(BORDER)))
+            .when(selected, |d| d.border_2().border_color(rgb(palette.indigo)))
+            .when(!selected, |d| {
+                d.border_1().border_color(rgb(palette.border))
+            })
             .px(px(16.))
             .py(px(11.))
             .flex()
@@ -447,7 +464,7 @@ impl ConnectPanel {
             .gap(px(12.))
             .cursor_pointer()
             .track_focus(&self.choice_focus[index])
-            .focus(|s| s.border_1().border_color(rgb(ACCENT)))
+            .focus(|s| s.border_1().border_color(rgb(palette.indigo)))
             .hover(move |s| s.bg(hover_bg))
             .on_click(cx.listener(move |this, _ev, _window, cx| {
                 this.select_mode(mode, cx);
@@ -475,7 +492,7 @@ impl ConnectPanel {
                                 div()
                                     .text_base()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK))
+                                    .text_color(rgb(palette.navy))
                                     .child(title.to_string()),
                             )
                             .child(self.badge(badge_text, badge_kind)),
@@ -483,7 +500,7 @@ impl ConnectPanel {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(SLATE))
+                            .text_color(rgb(palette.slate))
                             .child(description.to_string()),
                     ),
             )
@@ -503,6 +520,7 @@ impl ConnectPanel {
                 "connect-code-fallback",
             ),
         };
+        let palette = self.palette();
         let mut wrap = div().relative().w_full().h(px(30.));
         if let Some(view) = field.view() {
             wrap = wrap.child(view);
@@ -531,14 +549,14 @@ impl ConnectPanel {
                     .id(fallback_id)
                     .size_full()
                     .rounded_md()
-                    .bg(rgb(CARD_BG))
+                    .bg(rgb(palette.paper))
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(palette.border))
                     .px(px(10.))
                     .flex()
                     .items_center()
                     .text_sm()
-                    .text_color(rgb(SLATE))
+                    .text_color(rgb(palette.slate))
                     .track_focus(fallback_focus)
                     .on_click(cx.listener(move |_this, _ev, window, cx| {
                         window.focus(&handle, cx);
@@ -557,6 +575,7 @@ impl ConnectPanel {
         helper: &str,
         error: Option<&str>,
     ) -> AnyElement {
+        let palette = self.palette();
         let mut group = div()
             .flex()
             .flex_col()
@@ -565,13 +584,13 @@ impl ConnectPanel {
                 div()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(INK))
+                    .text_color(rgb(palette.navy))
                     .child(label.to_string()),
             )
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(SLATE))
+                    .text_color(rgb(palette.slate))
                     .child(helper.to_string()),
             )
             .child(self.field_element(cx, kind));
@@ -579,7 +598,7 @@ impl ConnectPanel {
             group = group.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(ERROR_TEXT))
+                    .text_color(rgb(palette.error_text))
                     .child(error.to_string()),
             );
         }
@@ -587,21 +606,22 @@ impl ConnectPanel {
     }
 
     fn local_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette();
         let detected = self.model.local_origin.is_some();
         let (dot_color, title, subtitle) = match &self.model.local_origin {
             Some(origin) => (
-                rgb(OK_GREEN),
+                rgb(palette.success),
                 "Local server detected — not connected yet".to_string(),
                 origin.clone(),
             ),
             None => (
-                rgb(WARN_AMBER),
+                rgb(palette.demo_text),
                 "No local server detected".to_string(),
                 "Start KCode on this Mac, then retry detection.".to_string(),
             ),
         };
         let mono = detected;
-        let mut subtitle_el = div().text_xs().text_color(rgb(SLATE));
+        let mut subtitle_el = div().text_xs().text_color(rgb(palette.slate));
         if mono {
             subtitle_el = subtitle_el.font_family("Menlo");
         }
@@ -617,9 +637,9 @@ impl ConnectPanel {
             .child(
                 div()
                     .rounded_lg()
-                    .bg(rgb(PAGE_BG))
+                    .bg(rgb(palette.mist))
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(palette.border))
                     .px(px(14.))
                     .py(px(12.))
                     .flex()
@@ -645,7 +665,7 @@ impl ConnectPanel {
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK))
+                                    .text_color(rgb(palette.navy))
                                     .child(title),
                             )
                             .child(subtitle_el.child(div().truncate().child(subtitle))),
@@ -678,6 +698,7 @@ impl ConnectPanel {
     }
 
     fn remote_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette();
         let primary_label = if self.model.busy {
             "Connecting…"
         } else {
@@ -704,9 +725,9 @@ impl ConnectPanel {
             detail = detail.child(
                 div()
                     .rounded_lg()
-                    .bg(rgb(WARN_BG))
+                    .bg(rgb(palette.demo_bg))
                     .border_1()
-                    .border_color(rgb(WARN_BORDER))
+                    .border_color(rgb(palette.demo_border))
                     .px(px(14.))
                     .py(px(10.))
                     .flex()
@@ -716,13 +737,13 @@ impl ConnectPanel {
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(WARN_TEXT))
+                            .text_color(rgb(palette.demo_text))
                             .child(heading.to_string()),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(WARN_TEXT))
+                            .text_color(rgb(palette.demo_text))
                             .child(body.to_string()),
                     ),
             );
@@ -747,6 +768,7 @@ impl ConnectPanel {
     }
 
     fn demo_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.palette();
         let label = if self.model.busy {
             "Starting…"
         } else {
@@ -759,9 +781,9 @@ impl ConnectPanel {
             .child(
                 div()
                     .rounded_lg()
-                    .bg(rgb(DEMO_BADGE_BG))
+                    .bg(rgb(palette.demo_bg))
                     .border_1()
-                    .border_color(rgb(WARN_BORDER))
+                    .border_color(rgb(palette.demo_border))
                     .px(px(14.))
                     .py(px(12.))
                     .flex()
@@ -777,7 +799,7 @@ impl ConnectPanel {
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK))
+                                    .text_color(rgb(palette.navy))
                                     .child("Demo mode — sample data only"),
                             )
                             .child(self.badge("DEMO", BadgeKind::Demo)),
@@ -785,7 +807,7 @@ impl ConnectPanel {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(SLATE))
+                            .text_color(rgb(palette.slate))
                             .child(
                                 "Everything here is synthetic data kept inside this app. No server is contacted, nothing is paired, and no real projects or messages are touched. Choose Local or Remote above to connect for real.",
                             ),
@@ -809,6 +831,7 @@ impl ConnectPanel {
     }
 
     fn saved_card(&self, cx: &mut Context<Self>, origin: &str) -> AnyElement {
+        let palette = self.palette();
         let label = if self.model.busy {
             "Please wait…"
         } else {
@@ -816,9 +839,9 @@ impl ConnectPanel {
         };
         div()
             .rounded_lg()
-            .bg(rgb(PAGE_BG))
+            .bg(rgb(palette.mist))
             .border_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(palette.border))
             .px(px(16.))
             .py(px(13.))
             .flex()
@@ -842,7 +865,7 @@ impl ConnectPanel {
                                 div()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(INK))
+                                    .text_color(rgb(palette.navy))
                                     .child("Saved server"),
                             )
                             .child(self.badge("LIVE", BadgeKind::Saved)),
@@ -850,14 +873,14 @@ impl ConnectPanel {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(SLATE))
+                            .text_color(rgb(palette.slate))
                             .child("Resume your last live connection. No pairing code needed."),
                     )
                     .child(
                         div()
                             .text_xs()
                             .font_family("Menlo")
-                            .text_color(rgb(INK))
+                            .text_color(rgb(palette.navy))
                             .child(div().truncate().child(origin.to_string())),
                     ),
             )
@@ -873,11 +896,12 @@ impl ConnectPanel {
     }
 
     fn error_banner(&self, cx: &mut Context<Self>, error: &str) -> AnyElement {
+        let palette = self.palette();
         div()
             .rounded_lg()
-            .bg(rgb(ERROR_BG))
+            .bg(rgb(palette.error_bg))
             .border_1()
-            .border_color(rgb(ERROR_BORDER))
+            .border_color(rgb(palette.error_border))
             .px(px(14.))
             .py(px(11.))
             .flex()
@@ -889,7 +913,7 @@ impl ConnectPanel {
                     .flex_1()
                     .min_w(px(0.))
                     .text_sm()
-                    .text_color(rgb(ERROR_TEXT))
+                    .text_color(rgb(palette.error_text))
                     .child(error.to_string()),
             )
             .child(self.button(
@@ -927,7 +951,9 @@ impl Focusable for ConnectPanel {
 
 impl Render for ConnectPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_visible_fields(window, cx);
+        let palette = Palette::for_window(window);
+        self.render_palette = Some(palette);
+        self.ensure_visible_fields(window, cx, palette);
         self.try_apply_pending_focus(window, cx);
 
         let detail = match self.model.mode {
@@ -939,9 +965,9 @@ impl Render for ConnectPanel {
         let mut card = div()
             .w(px(560.))
             .rounded_xl()
-            .bg(rgb(CARD_BG))
+            .bg(rgb(palette.paper))
             .border_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(palette.border))
             .p(px(22.))
             .flex()
             .flex_col()
@@ -955,13 +981,13 @@ impl Render for ConnectPanel {
                         div()
                             .text_xl()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(INK))
+                            .text_color(rgb(palette.navy))
                             .child("Connect to KCode"),
                     )
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(SLATE))
+                            .text_color(rgb(palette.slate))
                             .child(
                                 "Discovery only checks whether a server answers. Nothing pairs or connects until you confirm below.",
                             ),
@@ -978,7 +1004,7 @@ impl Render for ConnectPanel {
                 div()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(SLATE))
+                    .text_color(rgb(palette.slate))
                     .child("CONNECTION"),
             )
             .child(
@@ -995,7 +1021,7 @@ impl Render for ConnectPanel {
         div()
             .id("connect-root")
             .size_full()
-            .bg(rgb(PAGE_BG))
+            .bg(rgb(palette.mist))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(

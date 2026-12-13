@@ -8,41 +8,30 @@
 //! shell wins, updates keyed by message id, histories last-per-thread),
 //! and applied with a single notify — an empty drain never redraws.
 
+pub mod clicks;
 pub mod demo;
 pub mod smoke;
 pub mod state;
 
 use crate::connect::{ConnectPanel, Intent};
 use crate::model::Message;
-use crate::session::{Command, Event, Session};
+use crate::session::{Command, Event, Session, ThreadMeta};
 use crate::transcript::Transcript;
 use demo::{demo_reply_text, demo_tool_steps, DemoEngine};
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, Styled, Subscription, Task, Window,
+    IntoElement, MouseButton, ParentElement, Render, ScrollHandle, StatefulInteractiveElement,
+    Styled, Subscription, Task, Window,
 };
-use kcode_composer::{Composer, ComposerEvent};
+use kcode_composer::{Composer, ComposerEvent, Palette};
 use smoke::{normalize_origin, SmokeKind, SmokeState};
 use state::{group_threads, Screen, ShellState, Source};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-// Light palette from the PK-009 brief.
-const PAPER: u32 = 0xffffff;
-const MIST: u32 = 0xf5f6f8;
-const NAVY: u32 = 0x202831;
-const SLATE: u32 = 0x637083;
-const INDIGO: u32 = 0x4055c8;
-const INDIGO_TINT: u32 = 0xe9ecfb;
-const BORDER: u32 = 0xe2e6ee;
-const DEMO_BG: u32 = 0xfdf0d5;
-const DEMO_TEXT: u32 = 0x8a5a12;
-const DEMO_BORDER: u32 = 0xf0dcae;
-const ERROR_BG: u32 = 0xfdecec;
-const ERROR_TEXT: u32 = 0x8c2b23;
-const ERROR_BORDER: u32 = 0xf3c2c2;
-const HOVER_BG: u32 = 0xeceff5;
+// All colors come from `Palette::for_window` (kcode-composer), computed on
+// each render from the window's current appearance. No hardcoded hex here.
 
 fn button_base(id: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
@@ -57,7 +46,7 @@ fn button_base(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .text_sm()
 }
 
-fn badge(source: Option<Source>) -> gpui::Div {
+fn badge(source: Option<Source>, palette: Palette) -> gpui::Div {
     match source {
         Some(Source::Live) => div()
             .flex()
@@ -65,12 +54,12 @@ fn badge(source: Option<Source>) -> gpui::Div {
             .h(px(22.))
             .px(px(8.))
             .rounded_md()
-            .bg(rgb(INDIGO_TINT))
+            .bg(rgb(palette.indigo_tint))
             .border_1()
-            .border_color(rgb(INDIGO))
+            .border_color(rgb(palette.indigo))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(INDIGO))
+            .text_color(rgb(palette.indigo))
             .child("● Live"),
         Some(Source::Demo) => div()
             .flex()
@@ -78,15 +67,122 @@ fn badge(source: Option<Source>) -> gpui::Div {
             .h(px(22.))
             .px(px(8.))
             .rounded_md()
-            .bg(rgb(DEMO_BG))
+            .bg(rgb(palette.demo_bg))
             .border_1()
-            .border_color(rgb(DEMO_BORDER))
+            .border_color(rgb(palette.demo_border))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(DEMO_TEXT))
+            .text_color(rgb(palette.demo_text))
             .child("● Demo · offline"),
         None => div().h(px(22.)),
     }
+}
+
+/// Tooltip body for a header badge: the badge's full value (e.g. a
+/// worktree path whose basename is all the badge shows).
+struct MetaTooltip {
+    text: String,
+    bg: u32,
+    border: u32,
+    fg: u32,
+}
+
+impl Render for MetaTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(480.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded_md()
+            .bg(rgb(self.bg))
+            .border_1()
+            .border_color(rgb(self.border))
+            .text_xs()
+            .text_color(rgb(self.fg))
+            .child(self.text.clone())
+    }
+}
+
+/// One labeled header metadata segment (`Effort: high`): muted label,
+/// navy value, clamped so a long value cannot push the row wide.
+fn labeled_value(label: &'static str, value: String, palette: Palette) -> gpui::Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(palette.slate))
+                .child(format!("{label}:")),
+        )
+        .child(
+            div()
+                .min_w(px(0.))
+                .max_w(px(220.))
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(palette.navy))
+                .child(value),
+        )
+}
+
+/// A distinctly legible header badge (branch / worktree): fixed
+/// height, tinted surface, semibold value, clamped width, and the
+/// full value on hover for when the clamp cuts it.
+fn meta_badge(
+    label: &'static str,
+    display: String,
+    full: String,
+    bg: u32,
+    border: u32,
+    fg: u32,
+) -> gpui::Stateful<gpui::Div> {
+    // Stateful (id'd) because gpui tooltips live on
+    // StatefulInteractiveElement. The id is unique in the header:
+    // at most one branch badge and one worktree badge can render.
+    div()
+        .id(format!("poc-meta:{label}:{full}"))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .max_w(px(280.))
+        .h(px(20.))
+        .px(px(8.))
+        .rounded_md()
+        .bg(rgb(bg))
+        .border_1()
+        .border_color(rgb(border))
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(fg))
+                .child(label),
+        )
+        .child(
+            div()
+                .min_w(px(0.))
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(fg))
+                .child(display),
+        )
+        .tooltip(move |_window, cx| {
+            let text = full.clone();
+            cx.new(move |_cx| MetaTooltip {
+                text,
+                bg,
+                border,
+                fg,
+            })
+            .into()
+        })
 }
 
 pub struct PocRoot {
@@ -97,6 +193,7 @@ pub struct PocRoot {
     _panel_sub: Subscription,
     _composer_sub: Subscription,
     _activation_sub: Subscription,
+    _appearance_sub: Subscription,
     state: ShellState,
     demo: Option<DemoEngine>,
     demo_gen: u64,
@@ -116,6 +213,15 @@ pub struct PocRoot {
     /// clicked +New on a non-selected project.
     pending_new_project: Option<String>,
     smoke: Option<SmokeState>,
+    /// True only under `--poc-click-smoke`: gates the one-time legacy
+    /// re-borrow probe in the row callback. Never set interactively.
+    click_smoke: bool,
+    /// Sidebar filter: settled threads hidden unless active/working/
+    /// waiting. Default false per brief.
+    show_settled: bool,
+    /// Per-thread receipt failures (`Event::ThreadError`), scoped to
+    /// their thread; only the selected thread's is ever displayed.
+    thread_errors: BTreeMap<String, String>,
 }
 
 impl PocRoot {
@@ -152,6 +258,9 @@ impl PocRoot {
                 root.on_activate(window, cx);
             }
         });
+        let _appearance_sub = cx.observe_window_appearance(window, |root, window, cx| {
+            root.on_appearance(window, cx);
+        });
 
         let mut root = Self {
             session,
@@ -161,6 +270,7 @@ impl PocRoot {
             _panel_sub,
             _composer_sub,
             _activation_sub,
+            _appearance_sub,
             state: ShellState::default(),
             demo: None,
             demo_gen: 0,
@@ -172,7 +282,12 @@ impl PocRoot {
             expecting_connection: false,
             pending_new_project: None,
             smoke: None,
+            click_smoke: std::env::args_os().any(|a| a.to_str() == Some("--poc-click-smoke")),
+            show_settled: false,
+            thread_errors: BTreeMap::new(),
         };
+        let palette = Palette::for_window(window);
+        crate::diagnostics::record(if palette.dark { "dark" } else { "light" }, None);
         root.session.send(Command::Discover);
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor()
@@ -217,6 +332,18 @@ impl PocRoot {
         if self.state.screen == Screen::Chat {
             self.focus_composer(window, cx);
         }
+    }
+
+    /// Window appearance changed (system light/dark flip): log the new
+    /// mode and refresh every embedded surface so each re-renders with
+    /// `Palette::for_window` for the new appearance.
+    fn on_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let palette = Palette::for_window(window);
+        crate::diagnostics::record(if palette.dark { "dark" } else { "light" }, None);
+        self.transcript.update(cx, |_t, cx| cx.notify());
+        self.composer.update(cx, |_c, cx| cx.notify());
+        self.panel.update(cx, |_p, cx| cx.notify());
+        cx.notify();
     }
 
     fn sync_panel(&self, cx: &mut gpui::App) {
@@ -267,6 +394,7 @@ impl PocRoot {
         self.demo_gen += 1;
         self.demo_task = None;
         self.pending_new_project = None;
+        self.thread_errors.clear();
         if self.demo.is_none() {
             self.demo = Some(DemoEngine::new());
         }
@@ -299,6 +427,8 @@ impl PocRoot {
         self.transcript
             .update(cx, |t, cx| t.replace(thread_id, page, cx));
         self.state.note_transcript_replace();
+        crate::diagnostics::record("timeline", Some(thread_id));
+        self.thread_errors.remove(thread_id);
     }
 
     // -- Session drain (frame-batched) ------------------------------------
@@ -330,6 +460,14 @@ impl PocRoot {
             Vec<crate::session::Thread>,
         )> = None;
         let mut histories: BTreeMap<String, (usize, Vec<Message>, bool)> = BTreeMap::new();
+        // Metadata is deferred past the shell application below: a
+        // later-in-batch Metadata must not be overwritten by the
+        // (earlier) deferred Shell snapshot replacing the thread list.
+        let mut metadatas: Vec<(usize, String, ThreadMeta)> = Vec::new();
+        // ThreadError is deferred likewise and dropped when it predates
+        // the batch's last connection transition (an error from the
+        // previous connection must never surface in the new one).
+        let mut deferred_errors: Vec<(usize, String, String)> = Vec::new();
         let mut working: BTreeMap<String, (bool, usize)> = BTreeMap::new();
         let mut updates: Vec<(String, Message, usize)> = Vec::new();
         let mut simple: Vec<Event> = Vec::new();
@@ -359,6 +497,12 @@ impl PocRoot {
                 }
                 Event::Working { thread_id, active } => {
                     working.insert(thread_id, (active, idx));
+                }
+                Event::Metadata { thread_id, meta } => {
+                    metadatas.push((idx, thread_id, meta));
+                }
+                Event::ThreadError { thread_id, reason } => {
+                    deferred_errors.push((idx, thread_id, reason));
                 }
                 other => simple.push(other),
             }
@@ -412,6 +556,9 @@ impl PocRoot {
                             self.state.note_transcript_replace();
                             self.composer.update(cx, |c, cx| c.set_text("", cx));
                             self.pending_new_project = None;
+                            // Identical thread ids in another
+                            // environment must not inherit failures.
+                            self.thread_errors.clear();
                         }
                         if was_connect {
                             self.pending_focus = true;
@@ -432,6 +579,7 @@ impl PocRoot {
                         if self.state.source == Some(Source::Live) {
                             self.save_current_draft(cx);
                         }
+                        self.thread_errors.clear();
                         self.state.mark_disconnected();
                     }
                 }
@@ -476,7 +624,9 @@ impl PocRoot {
                 Event::Shell { .. }
                 | Event::History { .. }
                 | Event::Update { .. }
-                | Event::Working { .. } => {}
+                | Event::Working { .. }
+                | Event::Metadata { .. }
+                | Event::ThreadError { .. } => {}
             }
         }
 
@@ -486,6 +636,7 @@ impl PocRoot {
         // Demo or the connect screen.
         let live_now = self.state.source == Some(Source::Live);
         let before_boundary = |idx: usize| boundary.is_some_and(|b| idx < b);
+        let shell_pos = last_shell.as_ref().map(|(i, _, _)| *i);
         if let Some((shell_idx, projects, threads)) = last_shell {
             if live_now && !before_boundary(shell_idx) {
                 // Snapshot the outgoing thread's native draft before
@@ -504,14 +655,13 @@ impl PocRoot {
                 let picked = self.state.apply_shell(projects, threads);
                 match picked {
                     Some(id) => {
-                        if disappeared {
-                            // Never leave the vanished thread's
-                            // timeline visible under its replacement
-                            // while the replacement's history loads.
-                            self.transcript
-                                .update(cx, |t, cx| t.replace(&id, Vec::new(), cx));
-                            self.state.note_transcript_replace();
-                        }
+                        // Never leave the previous thread's timeline
+                        // visible under its replacement while the
+                        // replacement's history loads.
+                        self.transcript
+                            .update(cx, |t, cx| t.replace(&id, Vec::new(), cx));
+                        self.state.note_transcript_replace();
+                        crate::diagnostics::record("timeline", Some(&id));
                         // apply_shell only picks an id present in
                         // the new shell; never Select a vanished one.
                         self.session.send(Command::Select(id));
@@ -536,6 +686,34 @@ impl PocRoot {
             }
         }
 
+        // Deferred Metadata: apply only facts newer than this batch's
+        // shell snapshot, after that snapshot replaced the thread
+        // list, so a later Metadata is never overwritten by it.
+        if live_now {
+            for (meta_idx, thread_id, meta) in metadatas {
+                if before_boundary(meta_idx) {
+                    continue;
+                }
+                if shell_pos.is_some_and(|sp| meta_idx < sp) {
+                    continue;
+                }
+                self.apply_metadata(&thread_id, meta);
+            }
+        }
+
+        // Deferred ThreadError: same boundary guard as Metadata. The
+        // actor emits a reconnect failure after `Connected`, so an
+        // error accepted here belongs to the current connection.
+        if live_now {
+            for (error_idx, thread_id, reason) in deferred_errors {
+                if before_boundary(error_idx) {
+                    continue;
+                }
+                crate::diagnostics::record("timeline-error", Some(&thread_id));
+                self.thread_errors.insert(thread_id, reason);
+            }
+        }
+
         for (thread_id, (history_idx, messages, has_more)) in &histories {
             if !live_now {
                 break;
@@ -551,6 +729,8 @@ impl PocRoot {
                 self.transcript
                     .update(cx, |t, cx| t.replace(thread_id, page, cx));
                 self.state.note_transcript_replace();
+                crate::diagnostics::record("timeline", Some(thread_id.as_str()));
+                self.thread_errors.remove(thread_id);
             }
         }
 
@@ -632,6 +812,56 @@ impl PocRoot {
         self.composer.update(cx, |c, cx| c.set_text(&draft, cx));
     }
 
+    /// Apply a receipt `Metadata` snapshot to the thread it names.
+    /// The actor sends fully merged field state, so a `None` can be an
+    /// explicit clear (branch/worktree/effort): replace wholesale.
+    fn apply_metadata(&mut self, thread_id: &str, meta: ThreadMeta) {
+        if let Some(thread) = self.state.threads.iter_mut().find(|t| t.id == thread_id) {
+            thread.meta = meta;
+        }
+    }
+
+    /// Sidebar visibility: settled threads hide unless Show settled is
+    /// on, or the thread is the active selection, working, or waiting.
+    fn thread_is_visible(&self, thread: &crate::session::Thread) -> bool {
+        self.show_settled
+            || !thread.meta.settled
+            || self.state.selected.as_deref() == Some(thread.id.as_str())
+            || self.state.is_working(&thread.id)
+            || thread.meta.waiting
+    }
+
+    fn visible_threads(&self) -> Vec<crate::session::Thread> {
+        self.state
+            .threads
+            .iter()
+            .filter(|t| self.thread_is_visible(t))
+            .cloned()
+            .collect()
+    }
+
+    /// Inline thread-error Retry: clear the stored failure and re-select
+    /// the same thread, which resubscribes its timeline.
+    fn retry_thread_action(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        self.thread_errors.remove(thread_id);
+        crate::diagnostics::record("select-action", Some(thread_id));
+        match self.state.source {
+            Some(Source::Live) => {
+                // Loading until the fresh history lands; the cleared
+                // timeline keeps nothing stale visible meanwhile.
+                self.state.loading_thread = true;
+                self.session.send(Command::Select(thread_id.to_string()));
+                self.transcript
+                    .update(cx, |t, cx| t.replace(thread_id, Vec::new(), cx));
+                self.state.note_transcript_replace();
+                crate::diagnostics::record("timeline", Some(thread_id));
+            }
+            Some(Source::Demo) => self.load_demo_thread(thread_id, cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
     pub(crate) fn select_thread_by_id(
         &mut self,
         thread_id: &str,
@@ -646,8 +876,17 @@ impl PocRoot {
         if !self.state.select(thread_id) {
             return;
         }
+        crate::diagnostics::record("select-action", Some(thread_id));
         match self.state.source {
-            Some(Source::Live) => self.session.send(Command::Select(thread_id.to_string())),
+            Some(Source::Live) => {
+                self.session.send(Command::Select(thread_id.to_string()));
+                // Never leave the previous thread's timeline visible
+                // under the new selection while its history loads.
+                self.transcript
+                    .update(cx, |t, cx| t.replace(thread_id, Vec::new(), cx));
+                self.state.note_transcript_replace();
+                crate::diagnostics::record("timeline", Some(thread_id));
+            }
             Some(Source::Demo) => self.load_demo_thread(thread_id, cx),
             None => {}
         }
@@ -712,6 +951,7 @@ impl PocRoot {
                 self.transcript
                     .update(cx, |t, cx| t.replace(&created.id, Vec::new(), cx));
                 self.state.note_transcript_replace();
+                crate::diagnostics::record("timeline", Some(&created.id));
                 self.composer.update(cx, |c, cx| c.set_text("", cx));
                 self.focus_composer(window, cx);
             }
@@ -887,6 +1127,7 @@ impl PocRoot {
     fn disconnect_action(&mut self, cx: &mut Context<Self>) {
         self.expecting_connection = false;
         self.pending_new_project = None;
+        self.thread_errors.clear();
         self.save_current_draft(cx);
         self.demo_gen += 1;
         self.demo_task = None;
@@ -926,6 +1167,7 @@ impl PocRoot {
             dst.title = src.title.clone();
             dst.updated_at = src.updated_at.clone();
             dst.working = src.working;
+            dst.meta = src.meta.clone();
         }
     }
 
@@ -1362,81 +1604,183 @@ impl PocRoot {
         &self,
         thread: &crate::session::Thread,
         selected: bool,
-        row_index: usize,
-        weak: gpui::WeakEntity<Self>,
+        palette: Palette,
+        cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let working = self.state.is_working(&thread.id);
         let id = thread.id.clone();
+        let title = thread.title.clone();
+        let label = state::format_ts_label(&thread.updated_at);
+        let provider = thread
+            .meta
+            .provider
+            .clone()
+            .filter(|p| !p.trim().is_empty());
+        let click_id = id.clone();
+        let mouse_id = id.clone();
+        let bounds_id = id.clone();
+        let bounds_title = title.clone();
+        // Handlers go through `cx.listener`, which receives the window
+        // GPUI supplies for this input event. The old path called
+        // `weak.update_in(cx, ..)` here, re-borrowing the current
+        // window during input handling, which silently failed.
         let mut row = div()
-            .id(("poc-thread", row_index))
-            .h(px(34.))
-            .px(px(8.))
+            .id(format!("poc-thread:{id}"))
+            .relative()
+            .flex_none()
+            .h(px(46.))
             .flex()
             .items_center()
-            .gap_2()
             .rounded_md()
             .cursor_pointer()
             .text_sm()
-            .text_color(rgb(if selected { NAVY } else { 0x33404f }))
-            .on_click(move |_ev, _window, cx| {
-                let tid = id.clone();
-                let _ = weak.update_in(cx, |root, window, cx| {
-                    root.select_thread_by_id(&tid, window, cx)
-                });
-            });
+            .text_color(rgb(palette.navy))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_this, _ev, _window, _cx| {
+                    crate::diagnostics::record("mouse-down", Some(&mouse_id));
+                }),
+            )
+            .on_click(cx.listener(move |this, _ev, window, cx| {
+                if this.click_smoke {
+                    // Click-smoke only: reproduce the legacy re-entrant
+                    // re-borrow with a no-op closure and report whether
+                    // it failed, before the corrected handling below.
+                    let weak = cx.entity().downgrade();
+                    let failed = weak.update_in(cx, |_, _, _| ()).is_err();
+                    println!("legacy_window_reborrow_failed={failed}");
+                }
+                crate::diagnostics::record("row-click", Some(&click_id));
+                this.select_thread_by_id(&click_id, window, cx);
+            }));
         if selected {
-            row = row.bg(rgb(INDIGO_TINT)).font_weight(FontWeight::SEMIBOLD);
+            row = row
+                .bg(rgb(palette.indigo_tint))
+                .font_weight(FontWeight::SEMIBOLD);
         } else {
-            row = row.hover(|s| s.bg(rgb(HOVER_BG)));
+            row = row.hover(|s| s.bg(rgb(palette.hover_bg)));
         }
-        let label = state::format_ts_label(&thread.updated_at);
-        row.child(
+        // Two lines at sidebar width: title (with a compact static
+        // running dot while working) over a provider badge + timestamp,
+        // so the title keeps nearly the full row width.
+        let mut line1 = div().flex().items_center().gap_1().min_w(px(0.));
+        if working {
+            line1 = line1.child(
+                div()
+                    .flex_none()
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(rgb(palette.indigo)),
+            );
+        }
+        line1 = line1.child(
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .truncate()
-                .child(thread.title.clone()),
-        )
-        .child(div().text_xs().text_color(rgb(SLATE)).child(label))
-        .when(working, |d| {
-            d.child(
+                .child(title),
+        );
+        let mut line2 = div().flex().items_center().gap_2().min_w(px(0.));
+        if let Some(provider) = provider {
+            // Compact provider badge (same indigo pairing as the Live
+            // badge above). Capped at 104px so the flex_none timestamp
+            // beside it always keeps its room at sidebar width.
+            line2 = line2.child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
+                    .max_w(px(104.))
                     .h(px(18.))
                     .px(px(6.))
-                    .rounded_md()
-                    .bg(rgb(INDIGO_TINT))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(INDIGO))
-                    .child("Working"),
-            )
-        })
+                    .rounded_full()
+                    .bg(rgb(palette.indigo_tint))
+                    .border_1()
+                    .border_color(rgb(palette.indigo))
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.indigo))
+                            .child(provider),
+                    ),
+            );
+        }
+        line2 = line2.child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(palette.slate))
+                .child(label),
+        );
+        let inner = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap_1()
+            .px(px(8.))
+            .child(line1)
+            .child(line2);
+        let mut row = row.child(inner);
+        if self.click_smoke {
+            row = row.child(
+                gpui::canvas(
+                    move |bounds, _window, _cx| {
+                        clicks::record_row(&bounds_id, &bounds_title, bounds);
+                    },
+                    |_bounds, _state, _window, _cx| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        row
     }
 
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let weak = cx.entity().downgrade();
-        let groups = group_threads(&self.state.projects, &self.state.threads);
+    fn render_sidebar(
+        &mut self,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let visible = self.visible_threads();
+        let mut groups = group_threads(&self.state.projects, &visible);
+        if !self.show_settled {
+            // Hide groups left empty only because their threads are
+            // settled-and-hidden; genuinely empty projects still show.
+            groups.retain(|g| {
+                !g.threads.is_empty()
+                    || !self
+                        .state
+                        .threads
+                        .iter()
+                        .any(|t| t.project_id == g.project.id)
+            });
+        }
         let selected = self.state.selected.clone();
         let mut list = div()
             .id("poc-sidebar-scroll")
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h(px(0.))
             .gap_1()
             .px(px(8.))
             .pb(px(10.))
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_scroll);
-        let mut row_index = 0usize;
         for group in &groups {
             let project_id = group.project.id.clone();
             let collapsed = self.state.collapsed.contains(&project_id);
             let chevron = if collapsed { "▸" } else { "▾" };
-            let weak_toggle = weak.clone();
             let toggle_id = project_id.clone();
             let folder = div()
-                .id(("poc-folder", row_index))
+                .id(format!("poc-folder:{project_id}"))
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -1444,18 +1788,17 @@ impl PocRoot {
                 .px(px(6.))
                 .rounded_md()
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(HOVER_BG)))
-                .on_click(move |_ev, _window, cx| {
+                .hover(|s| s.bg(rgb(palette.hover_bg)))
+                .on_click(cx.listener(move |this, _ev, _window, cx| {
                     cx.stop_propagation();
-                    let _ = weak_toggle.update(cx, |root, cx| {
-                        root.state.toggle_collapsed(&toggle_id);
-                        cx.notify();
-                    });
-                })
+                    this.state.toggle_collapsed(&toggle_id);
+                    cx.notify();
+                }))
                 .child(
                     div()
+                        .flex_none()
                         .text_xs()
-                        .text_color(rgb(SLATE))
+                        .text_color(rgb(palette.slate))
                         .child(chevron.to_string()),
                 )
                 .child(
@@ -1465,20 +1808,21 @@ impl PocRoot {
                         .truncate()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(SLATE))
+                        .text_color(rgb(palette.slate))
                         .child(group.project.name.clone()),
                 )
                 .child(
                     div()
+                        .flex_none()
                         .text_xs()
-                        .text_color(rgb(SLATE))
+                        .text_color(rgb(palette.slate))
                         .child(group.threads.len().to_string()),
                 );
-            let weak_new = weak.clone();
             let new_id = project_id.clone();
             let folder = folder.child(
                 div()
-                    .id(("poc-new-thread", row_index))
+                    .id(format!("poc-new-thread:{project_id}"))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .h(px(20.))
@@ -1486,75 +1830,74 @@ impl PocRoot {
                     .rounded_md()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(INDIGO))
+                    .text_color(rgb(palette.indigo))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(INDIGO_TINT)))
-                    .on_click(move |_ev, _window, cx| {
+                    .hover(|s| s.bg(rgb(palette.indigo_tint)))
+                    .on_click(cx.listener(move |this, _ev, window, cx| {
                         cx.stop_propagation();
-                        let _ = weak_new.update_in(cx, |root, window, cx| {
-                            root.new_thread_in_project(&new_id, window, cx)
-                        });
-                    })
+                        this.new_thread_in_project(&new_id, window, cx);
+                    }))
                     .child("+ New"),
             );
             list = list.child(folder);
-            row_index += 1;
             if !collapsed {
                 for thread in &group.threads {
                     let is_selected = selected.as_deref() == Some(thread.id.as_str());
-                    list =
-                        list.child(self.thread_row(thread, is_selected, row_index, weak.clone()));
-                    row_index += 1;
+                    list = list.child(self.thread_row(thread, is_selected, palette, cx));
                 }
             }
         }
         if groups.is_empty() {
+            let text = if self.state.threads.is_empty() {
+                "No projects yet."
+            } else {
+                "No visible threads."
+            };
             list = list.child(
                 div()
                     .px(px(8.))
                     .py(px(10.))
                     .text_sm()
-                    .text_color(rgb(SLATE))
-                    .child("No projects yet."),
+                    .text_color(rgb(palette.slate))
+                    .child(text),
             );
         }
         list
     }
 
-    fn render_chat_center(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let weak = cx.entity().downgrade();
+    fn render_chat_center(&mut self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let selected_id = self.state.selected.clone();
         let mut center = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w(px(0.))
-            .bg(rgb(PAPER));
+            .min_h(px(0.))
+            .bg(rgb(palette.paper));
 
         // Load-earlier row (root-owned per the transcript contract).
         let show_older = selected_id
             .as_deref()
             .is_some_and(|id| self.state.has_more.get(id).copied() == Some(true));
         if show_older {
-            let weak_older = weak.clone();
             let loading = self.state.loading_older;
             center = center.child(
                 div()
+                    .flex_none()
                     .flex()
                     .justify_center()
                     .py(px(6.))
                     .border_b_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(palette.border))
                     .child(
                         button_base("poc-load-earlier")
                             .h(px(24.))
                             .text_xs()
-                            .text_color(rgb(INDIGO))
-                            .hover(|s| s.bg(rgb(INDIGO_TINT)))
-                            .on_click(move |_ev, _window, cx| {
-                                let _ =
-                                    weak_older.update(cx, |root, cx| root.load_older_action(cx));
-                            })
+                            .text_color(rgb(palette.indigo))
+                            .hover(|s| s.bg(rgb(palette.indigo_tint)))
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.load_older_action(cx);
+                            }))
                             .child(if loading {
                                 "Loading earlier…"
                             } else {
@@ -1564,7 +1907,33 @@ impl PocRoot {
             );
         }
 
-        // Transcript area with its loading/empty states.
+        // Waiting banner: approval/input is handled in the Electron app.
+        let waiting = selected_id.as_deref().is_some_and(|id| {
+            self.state
+                .thread_by_id(id)
+                .is_some_and(|t| t.meta.waiting)
+        });
+        if waiting {
+            center = center.child(
+                div()
+                    .flex_none()
+                    .px(px(16.))
+                    .py(px(6.))
+                    .bg(rgb(palette.demo_bg))
+                    .border_b_1()
+                    .border_color(rgb(palette.demo_border))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .text_color(rgb(palette.demo_text))
+                            .child("Waiting for approval / input — handle in Electron"),
+                    ),
+            );
+        }
+
+        // Transcript area with its loading/error/empty states. A thread
+        // error or pending load never shows the previous timeline.
         let loading = self.state.loading_thread;
         let has_messages = selected_id
             .as_deref()
@@ -1572,6 +1941,10 @@ impl PocRoot {
         let seen = selected_id
             .as_deref()
             .is_some_and(|id| self.state.history_seen(id));
+        let thread_error = selected_id
+            .as_deref()
+            .and_then(|id| self.thread_errors.get(id))
+            .cloned();
         let at_bottom = self.transcript.read(cx).at_bottom();
         let mut transcript_area = div().relative().flex_1().min_h(px(0.)).overflow_hidden();
         if selected_id.is_none() {
@@ -1586,23 +1959,61 @@ impl PocRoot {
                     .child(
                         div()
                             .text_base()
-                            .text_color(rgb(SLATE))
+                            .text_color(rgb(palette.slate))
                             .child("No threads yet."),
                     ),
             );
             if self.state.source == Some(Source::Live) {
-                let weak_reconnect = weak.clone();
                 transcript_area = transcript_area.child(
                     button_base("poc-reconnect-empty")
                         .border_1()
-                        .border_color(rgb(BORDER))
-                        .text_color(rgb(NAVY))
-                        .on_click(move |_ev, _window, cx| {
-                            let _ = weak_reconnect.update(cx, |root, cx| root.reconnect_action(cx));
-                        })
+                        .border_color(rgb(palette.border))
+                        .text_color(rgb(palette.navy))
+                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                            this.reconnect_action(cx);
+                        }))
                         .child("Reconnect"),
                 );
             }
+        } else if let Some(error) = thread_error {
+            let error_id = selected_id.clone().unwrap_or_default();
+            transcript_area = transcript_area.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .px(px(16.))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.error_text))
+                            .child("Couldn't load this thread."),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(480.))
+                            .text_sm()
+                            .text_color(rgb(palette.error_text))
+                            .child(error),
+                    )
+                    .child(
+                        button_base("poc-thread-retry")
+                            .border_1()
+                            .border_color(rgb(palette.error_border))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.error_text))
+                            .hover(|s| s.bg(rgb(palette.error_bg)))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.retry_thread_action(&error_id, cx);
+                            }))
+                            .child("Retry"),
+                    ),
+            );
         } else if loading && !has_messages {
             transcript_area = transcript_area.child(
                 div()
@@ -1611,7 +2022,7 @@ impl PocRoot {
                     .items_center()
                     .justify_center()
                     .text_sm()
-                    .text_color(rgb(SLATE))
+                    .text_color(rgb(palette.slate))
                     .child("Loading conversation…"),
             );
         } else if seen && !has_messages {
@@ -1622,22 +2033,21 @@ impl PocRoot {
                     .items_center()
                     .justify_center()
                     .text_sm()
-                    .text_color(rgb(SLATE))
+                    .text_color(rgb(palette.slate))
                     .child("No messages yet — send the first one below."),
             );
         } else {
             transcript_area = transcript_area.child(self.transcript.clone());
             if !at_bottom {
-                let weak_jump = weak.clone();
                 transcript_area = transcript_area.child(
                     div().absolute().bottom(px(12.)).right(px(12.)).child(
                         button_base("poc-jump-latest")
-                            .bg(rgb(NAVY))
-                            .text_color(rgb(PAPER))
+                            .bg(rgb(palette.button))
+                            .text_color(rgb(palette.on_button))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .on_click(move |_ev, _window, cx| {
-                                let _ = weak_jump.update(cx, |root, cx| root.jump_action(cx));
-                            })
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.jump_action(cx);
+                            }))
                             .child("↓ Jump to latest"),
                     ),
                 );
@@ -1647,27 +2057,23 @@ impl PocRoot {
         center
     }
 
-    fn render_composer_area(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let weak = cx.entity().downgrade();
+    fn render_composer_area(&mut self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let selected_id = self.state.selected.clone().unwrap_or_default();
         let working = self.state.is_working(&selected_id);
         let draft_empty = self.composer.read(cx).text().trim().is_empty();
-        let weak_submit = weak.clone();
-        let weak_interrupt = weak.clone();
 
         let mut area = div()
+            .flex_none()
             .flex()
             .flex_col()
             .border_t_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PAPER))
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.paper))
             .px(px(16.))
             .py(px(10.))
             .gap_2();
 
         if let Some(failed) = self.state.failed_for(&selected_id).cloned() {
-            let weak_retry = weak.clone();
-            let weak_dismiss = weak.clone();
             let fid = selected_id.clone();
             area = area.child(
                 div()
@@ -1678,16 +2084,16 @@ impl PocRoot {
                     .px(px(10.))
                     .py(px(6.))
                     .rounded_md()
-                    .bg(rgb(DEMO_BG))
+                    .bg(rgb(palette.demo_bg))
                     .border_1()
-                    .border_color(rgb(DEMO_BORDER))
+                    .border_color(rgb(palette.demo_border))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
                             .text_sm()
-                            .text_color(rgb(DEMO_TEXT))
+                            .text_color(rgb(palette.demo_text))
                             .child(format!("Couldn't send that message. {}", failed.reason)),
                     )
                     .child(
@@ -1695,31 +2101,27 @@ impl PocRoot {
                             .h(px(24.))
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(DEMO_TEXT))
-                            .on_click(move |_ev, _window, cx| {
-                                let _ = weak_retry.update(cx, |root, cx| root.retry_action(cx));
-                            })
+                            .text_color(rgb(palette.demo_text))
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.retry_action(cx);
+                            }))
                             .child("Retry send"),
                     )
                     .child(
                         button_base("poc-dismiss-failed")
                             .h(px(24.))
                             .text_xs()
-                            .text_color(rgb(DEMO_TEXT))
-                            .on_click(move |_ev, _window, cx| {
-                                let _ = weak_dismiss.update(cx, |root, cx| {
-                                    root.state.clear_failed(&fid);
-                                    cx.notify();
-                                });
-                            })
+                            .text_color(rgb(palette.demo_text))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.state.clear_failed(&fid);
+                                cx.notify();
+                            }))
                             .child("Dismiss"),
                     ),
             );
         }
 
         if let Some(error) = self.state.error.clone() {
-            let weak_retry = weak.clone();
-            let weak_dismiss = weak.clone();
             let is_live = self.state.source == Some(Source::Live);
             let mut banner = div()
                 .flex()
@@ -1729,16 +2131,16 @@ impl PocRoot {
                 .px(px(10.))
                 .py(px(6.))
                 .rounded_md()
-                .bg(rgb(ERROR_BG))
+                .bg(rgb(palette.error_bg))
                 .border_1()
-                .border_color(rgb(ERROR_BORDER))
+                .border_color(rgb(palette.error_border))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
                         .text_sm()
-                        .text_color(rgb(ERROR_TEXT))
+                        .text_color(rgb(palette.error_text))
                         .child(error),
                 );
             if is_live {
@@ -1747,10 +2149,10 @@ impl PocRoot {
                         .h(px(24.))
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(ERROR_TEXT))
-                        .on_click(move |_ev, _window, cx| {
-                            let _ = weak_retry.update(cx, |root, cx| root.reconnect_action(cx));
-                        })
+                        .text_color(rgb(palette.error_text))
+                        .on_click(cx.listener(|this, _ev, _window, cx| {
+                            this.reconnect_action(cx);
+                        }))
                         .child("Reconnect"),
                 );
             }
@@ -1758,18 +2160,15 @@ impl PocRoot {
                 button_base("poc-dismiss-error")
                     .h(px(24.))
                     .text_xs()
-                    .text_color(rgb(ERROR_TEXT))
-                    .on_click(move |_ev, _window, cx| {
-                        let _ = weak_dismiss.update(cx, |root, cx| {
-                            root.state.dismiss_error();
-                            cx.notify();
-                        });
-                    })
+                    .text_color(rgb(palette.error_text))
+                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                        this.state.dismiss_error();
+                        cx.notify();
+                    }))
                     .child("Dismiss"),
             );
             area = area.child(banner);
         } else if self.state.reconnecting && self.state.source == Some(Source::Live) {
-            let weak_reconnect = weak.clone();
             area = area.child(
                 div()
                     .flex()
@@ -1779,16 +2178,16 @@ impl PocRoot {
                     .px(px(10.))
                     .py(px(6.))
                     .rounded_md()
-                    .bg(rgb(INDIGO_TINT))
+                    .bg(rgb(palette.indigo_tint))
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(palette.border))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
                             .text_sm()
-                            .text_color(rgb(NAVY))
+                            .text_color(rgb(palette.navy))
                             .child("Connection lost — reconnecting…"),
                     )
                     .child(
@@ -1796,13 +2195,11 @@ impl PocRoot {
                             .h(px(24.))
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(INDIGO))
-                            .on_click(move |_ev, _window, cx| {
-                                let _ = weak_reconnect.update(cx, |root, cx| {
-                                    root.session.send(Command::ForceReconnect);
-                                    cx.notify();
-                                });
-                            })
+                            .text_color(rgb(palette.indigo))
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.session.send(Command::ForceReconnect);
+                                cx.notify();
+                            }))
                             .child("Reconnect now"),
                     ),
             );
@@ -1810,30 +2207,29 @@ impl PocRoot {
 
         let send_button = if working {
             button_base("poc-interrupt")
-                .bg(rgb(ERROR_BG))
+                .bg(rgb(palette.error_bg))
                 .border_1()
-                .border_color(rgb(ERROR_BORDER))
-                .text_color(rgb(ERROR_TEXT))
+                .border_color(rgb(palette.error_border))
+                .text_color(rgb(palette.error_text))
                 .font_weight(FontWeight::SEMIBOLD)
-                .on_click(move |_ev, _window, cx| {
-                    let _ = weak_interrupt.update(cx, |root, cx| root.handle_composer_cancel(cx));
-                })
+                .on_click(cx.listener(|this, _ev, _window, cx| {
+                    this.handle_composer_cancel(cx);
+                }))
                 .child("Interrupt")
         } else if draft_empty {
             button_base("poc-send")
-                .bg(rgb(HOVER_BG))
-                .text_color(rgb(SLATE))
+                .bg(rgb(palette.hover_bg))
+                .text_color(rgb(palette.slate))
                 .child("Send")
         } else {
             button_base("poc-send")
-                .bg(rgb(INDIGO))
-                .text_color(rgb(PAPER))
+                .bg(rgb(palette.button))
+                .text_color(rgb(palette.on_button))
                 .font_weight(FontWeight::SEMIBOLD)
-                .hover(|s| s.bg(rgb(0x35479e)))
-                .on_click(move |_ev, _window, cx| {
-                    let _ = weak_submit
-                        .update_in(cx, |root, window, cx| root.submit_from_button(window, cx));
-                })
+                .hover(|s| s.bg(rgb(palette.button_hover)))
+                .on_click(cx.listener(|this, _ev, window, cx| {
+                    this.submit_from_button(window, cx);
+                }))
                 .child("Send")
         };
 
@@ -1846,8 +2242,8 @@ impl PocRoot {
                 .py(px(8.))
                 .rounded_lg()
                 .border_1()
-                .border_color(rgb(BORDER))
-                .bg(rgb(PAPER))
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
                 .child(self.composer.clone())
                 .child(
                     div()
@@ -1856,8 +2252,11 @@ impl PocRoot {
                         .justify_between()
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
                                 .text_xs()
-                                .text_color(rgb(SLATE))
+                                .text_color(rgb(palette.slate))
                                 .child(
                                     "Return to send · Shift+Return for a new line · Esc interrupts a running reply",
                                 ),
@@ -1874,23 +2273,129 @@ impl Render for PocRoot {
             self.pending_focus = false;
             self.focus_composer(window, cx);
         }
+        let palette = Palette::for_window(window);
         let root = div()
             .id("poc-root")
             .flex()
             .size_full()
-            .bg(rgb(PAPER))
-            .text_color(rgb(NAVY));
+            .bg(rgb(palette.paper))
+            .text_color(rgb(palette.navy));
 
         match self.state.screen {
             Screen::Connect => root.child(self.panel.clone()),
             Screen::Chat => {
-                let weak_disconnect = cx.entity().downgrade();
-                let weak_new_thread = cx.entity().downgrade();
                 let title = self
                     .state
                     .selected_thread()
                     .map(|t| t.title.clone())
                     .unwrap_or_else(|| "KCode".to_string());
+                if let Some(t) = self.state.selected_thread() {
+                    clicks::record_header(&t.id, &t.title);
+                }
+                // Header metadata row: provider and model stay prominent,
+                // effort/runtime/interaction carry short labels, and
+                // branch/worktree render as badges when present. The
+                // row wraps (see below) so every field stays visible
+                // at narrow widths instead of truncating away.
+                let cleaned = |v: &Option<String>| {
+                    v.as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                };
+                let meta_row = self.state.selected_thread().and_then(|t| {
+                    let provider = cleaned(&t.meta.provider);
+                    let model = cleaned(&t.meta.model);
+                    let effort = cleaned(&t.meta.effort);
+                    let runtime = cleaned(&t.meta.runtime_mode);
+                    let interaction = cleaned(&t.meta.interaction_mode);
+                    let branch = cleaned(&t.meta.branch);
+                    let worktree = cleaned(&t.meta.worktree);
+                    let mut row = div().flex().flex_wrap().items_center().gap_2().min_w(px(0.));
+                    let mut any = false;
+                    if provider.is_some() || model.is_some() {
+                        any = true;
+                        let mut segment =
+                            div().flex_none().flex().items_center().gap_1().min_w(px(0.));
+                        let mut has_provider = false;
+                        if let Some(provider) = provider {
+                            has_provider = true;
+                            segment = segment.child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(palette.navy))
+                                    .child(provider),
+                            );
+                        }
+                        if let Some(model) = model {
+                            if has_provider {
+                                segment = segment.child(
+                                    div()
+                                        .flex_none()
+                                        .text_xs()
+                                        .text_color(rgb(palette.slate))
+                                        .child("·"),
+                                );
+                            }
+                            segment = segment.child(
+                                div()
+                                    .min_w(px(0.))
+                                    .max_w(px(240.))
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(palette.navy))
+                                    .child(model),
+                            );
+                        }
+                        row = row.child(segment);
+                    }
+                    if let Some(effort) = effort {
+                        any = true;
+                        row = row.child(labeled_value("Effort", effort, palette));
+                    }
+                    if let Some(runtime) = runtime {
+                        any = true;
+                        row = row.child(labeled_value("Runtime", runtime, palette));
+                    }
+                    if let Some(interaction) = interaction {
+                        any = true;
+                        row = row.child(labeled_value("Interaction", interaction, palette));
+                    }
+                    if let Some(branch) = branch {
+                        any = true;
+                        row = row.child(meta_badge(
+                            "Branch",
+                            branch.clone(),
+                            branch,
+                            palette.mist,
+                            palette.border,
+                            palette.navy,
+                        ));
+                    }
+                    if let Some(worktree) = worktree {
+                        any = true;
+                        // Show the basename in the badge; the full path
+                        // stays one hover away in the tooltip, and the
+                        // badge width clamps long names either way.
+                        let display = std::path::Path::new(&worktree)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| worktree.clone());
+                        row = row.child(meta_badge(
+                            "Worktree",
+                            display,
+                            worktree,
+                            palette.indigo_tint,
+                            palette.indigo,
+                            palette.indigo,
+                        ));
+                    }
+                    any.then_some(row)
+                });
                 let working_selected = self
                     .state
                     .selected
@@ -1918,77 +2423,101 @@ impl Render for PocRoot {
                         .unwrap_or_else(|| "Live connection".to_string()),
                 };
 
-                let header = div()
+                let mut header = div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .h(px(54.))
+                    .flex_col()
+                    .flex_none()
+                    .gap_1()
                     .px(px(16.))
+                    .py(px(8.))
                     .border_b_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(PAPER))
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.paper))
                     .child(
                         div()
                             .flex()
                             .items_center()
+                            .justify_between()
                             .gap_3()
-                            .min_w(px(0.))
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(NAVY))
-                                    .child("KCode"),
-                            )
-                            .child(
-                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .truncate()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(NAVY))
-                                    .child(title),
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_sm()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(palette.navy))
+                                            .child("KCode"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .truncate()
+                                            .text_base()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(palette.navy))
+                                            .child(title),
+                                    )
+                                    .child(badge(self.state.source, palette)),
                             )
-                            .child(badge(self.state.source)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(rgb(SLATE))
-                                    .child(status.to_string()),
-                            )
-                            .child(
-                                button_base("poc-disconnect")
-                                    .border_1()
-                                    .border_color(rgb(BORDER))
-                                    .text_color(rgb(INDIGO))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .hover(|s| s.bg(rgb(INDIGO_TINT)))
-                                    .on_click(move |_ev, _window, cx| {
-                                        let _ = weak_disconnect
-                                            .update(cx, |root, cx| root.disconnect_action(cx));
-                                    })
-                                    .child(disconnect_label),
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(palette.slate))
+                                            .child(status.to_string()),
+                                    )
+                                    .child(
+                                        button_base("poc-disconnect")
+                                            .border_1()
+                                            .border_color(rgb(palette.border))
+                                            .text_color(rgb(palette.indigo))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .hover(|s| s.bg(rgb(palette.indigo_tint)))
+                                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                                this.disconnect_action(cx);
+                                            }))
+                                            .child(disconnect_label),
+                                    ),
                             ),
                     );
+                if let Some(meta_row) = meta_row {
+                    // Wraps instead of truncating: every set field stays
+                    // visible at common widths; the header grows to fit.
+                    header = header.child(meta_row);
+                }
 
+                let visible_count = self
+                    .state
+                    .threads
+                    .iter()
+                    .filter(|t| self.thread_is_visible(t))
+                    .count();
+                let show_settled = self.show_settled;
                 let sidebar = div()
                     .w(px(264.))
                     .flex_none()
                     .flex()
                     .flex_col()
+                    .min_h(px(0.))
+                    .overflow_hidden()
                     .border_r_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(MIST))
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.mist))
                     .child(
                         div()
+                            .flex_none()
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1999,28 +2528,64 @@ impl Render for PocRoot {
                                 div()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(SLATE))
+                                    .text_color(rgb(palette.slate))
                                     .child("PROJECTS"),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(SLATE))
-                                    .child(self.state.threads.len().to_string()),
+                                    .text_color(rgb(palette.slate))
+                                    .child(visible_count.to_string()),
                             ),
                     )
-                    .child(div().flex_1().min_h(px(0.)).child(self.render_sidebar(cx)))
                     .child(
                         div()
+                            .flex_none()
+                            .px(px(14.))
+                            .pb(px(6.))
+                            .child(
+                                button_base("poc-toggle-settled")
+                                    .h(px(24.))
+                                    .text_xs()
+                                    .font_weight(if show_settled {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(rgb(palette.indigo))
+                                    .hover(|s| s.bg(rgb(palette.indigo_tint)))
+                                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                                        this.show_settled = !this.show_settled;
+                                        cx.notify();
+                                    }))
+                                    .child(if show_settled {
+                                        "Hide settled"
+                                    } else {
+                                        "Show settled"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_hidden()
+                            .child(self.render_sidebar(palette, cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
                             .border_t_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(palette.border))
                             .px(px(14.))
                             .py(px(8.))
                             .child(
                                 div()
                                     .truncate()
                                     .text_xs()
-                                    .text_color(rgb(SLATE))
+                                    .text_color(rgb(palette.slate))
                                     .child(footer_text),
                             ),
                     );
@@ -2030,27 +2595,28 @@ impl Render for PocRoot {
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(self.render_chat_center(cx))
-                    .child(self.render_composer_area(cx));
+                    .min_h(px(0.))
+                    .child(self.render_chat_center(palette, cx))
+                    .child(self.render_composer_area(palette, cx));
 
                 root.child(
                     div()
                         .id("poc-chat")
-                        .on_action(move |_: &crate::chrome::NewThread, _window, cx| {
-                            let _ = weak_new_thread.update_in(cx, |root, window, cx| {
-                                root.new_thread_action(window, cx)
-                            });
-                        })
+                        .on_action(cx.listener(|this, _: &crate::chrome::NewThread, window, cx| {
+                            this.new_thread_action(window, cx);
+                        }))
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w(px(0.))
+                        .min_h(px(0.))
                         .child(header)
                         .child(
                             div()
                                 .flex()
                                 .flex_1()
                                 .min_h(px(0.))
+                                .overflow_hidden()
                                 .child(sidebar)
                                 .child(center_column),
                         ),

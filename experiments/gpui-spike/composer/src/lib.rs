@@ -54,23 +54,27 @@
 //!
 //! No key bindings are needed for the composer itself: AppKit receives keys
 //! first while the composer is focused, and keys it does not use (such as
-//! the host's command palette) still reach GPUI bindings. The composer is
-//! transparent and draws no border; wrap it in a styled container for the
-//! border, background, and corner radius. Its height grows with the content
+//! the host's command palette) still reach GPUI bindings. The composer
+//! paints the current [`Palette`] paper surface (light or dark, from the
+//! window appearance) and draws no border; wrap it in a styled container
+//! for the border and corner radius. Its height grows with the content
 //! between one line and six lines, then the native text view scrolls.
 //!
 //! On non-macOS platforms, and before the native view can attach, the
 //! composer renders a plain read-only fallback showing the mirrored text.
 
 mod text;
+pub mod theme;
 
 #[cfg(target_os = "macos")]
 mod native;
 
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, NativeView, Pixels, Render,
-    Task, Window, div, hsla, prelude::*, px,
+    App, Context, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, NativeView, Pixels,
+    Render, Task, Window, div, hsla, prelude::*, px, rgb,
 };
+
+pub use theme::Palette;
 
 #[cfg(target_os = "macos")]
 use futures::StreamExt as _;
@@ -90,6 +94,33 @@ use native::{NativeMsg, NativeText};
 
 /// Placeholder shown while the draft is empty.
 const PLACEHOLDER: &str = "Message";
+
+/// A `0xRRGGBB` palette color as translucent GPUI HSLA (for the placeholder).
+fn soft_color(rgb_value: u32, alpha: f32) -> Hsla {
+    let r = ((rgb_value >> 16) & 0xff) as f32 / 255.0;
+    let g = ((rgb_value >> 8) & 0xff) as f32 / 255.0;
+    let b = (rgb_value & 0xff) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let lightness = (max + min) / 2.0;
+    if (max - min).abs() < f32::EPSILON {
+        return hsla(0.0, 0.0, lightness, alpha);
+    }
+    let delta = max - min;
+    let saturation = if lightness > 0.5 {
+        delta / (2.0 - max - min)
+    } else {
+        delta / (max + min)
+    };
+    let hue = if max == r {
+        (((g - b) / delta) % 6.0 + 6.0) % 6.0
+    } else if max == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    hsla(hue / 6.0, saturation, lightness, alpha)
+}
 
 /// Events emitted by [`Composer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,7 +342,13 @@ impl Composer {
             let (sender, mut receiver) = futures::channel::mpsc::unbounded();
             // SAFETY: GPUI renders on the main thread, where AppKit objects
             // may be created. The returned views are handed to GPUI below.
-            let native = unsafe { NativeText::new(sender, Arc::clone(&self.generation)) };
+            let native = unsafe {
+                NativeText::new(
+                    sender,
+                    Arc::clone(&self.generation),
+                    Palette::for_window(window),
+                )
+            };
             let ptr = native.as_void_ptr();
             // SAFETY: `ptr` is the live scroll view, which is in no view
             // hierarchy yet, and GPUI retains it until the handle drops.
@@ -376,7 +413,20 @@ impl Render for Composer {
         }
         self.sync_height();
 
-        let mut root = div().relative().w_full().h(self.height).overflow_hidden();
+        // Derive from the window on every render: an appearance flip
+        // re-renders, and the native side swaps themes only on a change.
+        let palette = Palette::for_window(window);
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            native.apply_palette(palette);
+        }
+
+        let mut root = div()
+            .relative()
+            .w_full()
+            .h(self.height)
+            .overflow_hidden()
+            .bg(rgb(palette.paper));
 
         if self.text.is_empty() {
             root = root.child(
@@ -386,7 +436,7 @@ impl Render for Composer {
                     .pl(px(INSET_X))
                     .pt(px(INSET_Y))
                     .text_size(px(FONT_SIZE))
-                    .text_color(hsla(0.0, 0.0, 0.5, 0.55))
+                    .text_color(soft_color(palette.slate, 0.7))
                     .child(PLACEHOLDER),
             );
         }
@@ -407,6 +457,7 @@ impl Render for Composer {
                     .pl(px(INSET_X))
                     .pt(px(INSET_Y))
                     .text_size(px(FONT_SIZE))
+                    .text_color(rgb(palette.navy))
                     .on_click(cx.listener(|this, _, window, cx| {
                         let handle = this.fallback_focus.clone();
                         window.focus(&handle, cx);

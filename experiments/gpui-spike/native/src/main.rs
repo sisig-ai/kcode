@@ -16,6 +16,12 @@
 //!   `.kcode/userdata/server-runtime.json`), plus `SPIKE_ORIGIN`,
 //!   `SPIKE_GRANT`, and `SPIKE_THREAD_ID`. Verifies the temp prefix and
 //!   that the connected origin matches `SPIKE_ORIGIN`; refuses otherwise.
+//! - `--poc-click-smoke`: like `--poc-live-smoke` (same guards, plus
+//!   `SPIKE_THREAD_ID_B`) but proves real sidebar mouse input: driver
+//!   posts AppKit mouse down/up events at painted row centers and
+//!   verifies start → other → start selection from rendered state.
+//!   `--dark`/`--light` force the window appearance for this guarded
+//!   run only; the normal app always follows the system appearance.
 //! - Phase 0 diagnostics (original workload, old `view::KCodeView`,
 //!   not the POC UI): `--benchmark`, `--benchmark-offscreen`,
 //!   `--live-smoke`, and `--synthetic`/`--phase0` keep their original
@@ -28,7 +34,7 @@ use gpui::{
 use kcode_gpui_spike::live::{LiveConfig, LiveHandle};
 use kcode_gpui_spike::model::synthetic_workspace;
 use kcode_gpui_spike::poc::smoke::{
-    demo_smoke_home, live_smoke_guard_from, verify_live_smoke_runtime, LiveSmokeGuard, SmokeKind,
+    demo_smoke_home, live_smoke_guard_from, verify_live_smoke_runtime, LiveSmokeGuard,
 };
 use kcode_gpui_spike::poc::PocRoot;
 use kcode_gpui_spike::view::KCodeView;
@@ -58,7 +64,12 @@ fn print_help() {
          \x20                        server only. Requires HOME to be the\n\
          \x20                        harness kcode-gpui-spike- temp home plus\n\
          \x20                        SPIKE_ORIGIN, SPIKE_GRANT, SPIKE_THREAD_ID.\n\
-         \x20                        Refuses a real home or an origin mismatch.\n\n\
+         \x20                        Refuses a real home or an origin mismatch.\n\
+         \x20 --poc-click-smoke     real-mouse sidebar switch proof against\n\
+         \x20                        the same guarded harness (also requires\n\
+         \x20                        SPIKE_THREAD_ID_B). Optional --dark or\n\
+         \x20                        --light forces appearance for this run\n\
+         \x20                        only; never a global setting.\n\n\
          Phase 0 diagnostics (original workload, old spike window — not\n\
          the POC UI):\n\
          \x20 --benchmark           synthetic paint benchmark, prints p50/p95\n\
@@ -72,13 +83,14 @@ fn print_help() {
     );
 }
 
-/// Fail-fast guard for `--poc-live-smoke`. No fallback: any refused
-/// guard exits nonzero before a session or window exists.
-fn require_live_smoke_guard() -> LiveSmokeGuard {
+/// Fail-fast guard for `--poc-live-smoke` / `--poc-click-smoke`. No
+/// fallback: any refused guard exits nonzero before a session or
+/// window exists.
+fn require_live_smoke_guard(label: &str) -> LiveSmokeGuard {
     let guard = match live_smoke_guard_from(|key| std::env::var(key).ok()) {
         Ok(guard) => guard,
         Err(reason) => {
-            println!("poc-live-smoke: FAIL guard: {reason}");
+            println!("{label}: FAIL guard: {reason}");
             flush();
             std::process::exit(2);
         }
@@ -88,11 +100,33 @@ fn require_live_smoke_guard() -> LiveSmokeGuard {
     // home's runtime file is never read — the guard already proved
     // HOME is the harness temp home (basename-checked).
     if let Err(reason) = verify_live_smoke_runtime(&guard.home, &guard.origin) {
-        println!("poc-live-smoke: FAIL guard: {reason}");
+        println!("{label}: FAIL guard: {reason}");
         flush();
         std::process::exit(2);
     }
     guard
+}
+
+/// Second harness thread for `--poc-click-smoke`. Both ids are
+/// colon-containing and distinct by harness construction; anything
+/// else is a wrong-env refusal, never a fallback to one thread.
+fn require_click_thread_b(thread_a: &str) -> String {
+    let fail = |reason: &str| -> ! {
+        println!("poc-click-smoke: FAIL guard: {reason}");
+        flush();
+        std::process::exit(2);
+    };
+    let thread_b = match std::env::var("SPIKE_THREAD_ID_B") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => fail("SPIKE_THREAD_ID_B is unset or empty"),
+    };
+    if !thread_a.contains(':') || !thread_b.contains(':') {
+        fail("SPIKE_THREAD_ID and SPIKE_THREAD_ID_B must be colon-containing ids");
+    }
+    if thread_a == thread_b {
+        fail("SPIKE_THREAD_ID and SPIKE_THREAD_ID_B must be distinct");
+    }
+    thread_b
 }
 
 fn poc_smoke_home() -> PathBuf {
@@ -116,20 +150,44 @@ fn normal_home() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
-/// New POC UI. `smoke=None` is the interactive app; `Some(kind)` runs
-/// the drawn-window smoke driver and exits through the root's checks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PocMode {
+    Normal,
+    Demo,
+    Live,
+    Click,
+}
+
+/// Guarded `--poc-click-smoke` parameters (grant is never printed).
+#[derive(Clone)]
+struct ClickParams {
+    grant: String,
+    id_a: String,
+    id_b: String,
+    origin: String,
+    forced_dark: Option<bool>,
+}
+
+/// New POC UI. `PocMode::Normal` is the interactive app (system
+/// appearance, no forced theme); the smoke modes run their drawn-window
+/// drivers and exit through the root's checks.
 fn run_poc(
     home: PathBuf,
-    smoke: Option<SmokeKind>,
+    mode: PocMode,
     live: Option<(String, String, String)>, // (grant, thread_id, origin)
+    click: Option<ClickParams>,
+    appearance: Option<WindowAppearance>,
 ) {
+    kcode_gpui_spike::diagnostics::init(&home);
     // Watchdog backstop, independent of GPUI callbacks (locked screens
     // still get explicit draws from the driver, so this is only a guard
     // against a wedged step machine).
-    if smoke.is_some() {
-        let (label, secs) = match smoke {
-            Some(SmokeKind::Demo) => ("poc-smoke", 45u64),
-            _ => ("poc-live-smoke", 60u64),
+    if mode != PocMode::Normal {
+        let (label, secs) = match mode {
+            PocMode::Demo => ("poc-smoke", 45u64),
+            PocMode::Live => ("poc-live-smoke", 60u64),
+            PocMode::Click => ("poc-click-smoke", 90u64),
+            PocMode::Normal => unreachable!("normal mode has no watchdog"),
         };
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(secs));
@@ -140,7 +198,12 @@ fn run_poc(
     }
 
     gpui_platform::application().run(move |cx: &mut App| {
-        cx.set_window_appearance(Some(WindowAppearance::Light));
+        // Appearance is forced only for a guarded click run that asked
+        // for it (`--dark`/`--light`); the normal app and the other
+        // smokes follow the system appearance.
+        if let Some(appearance) = appearance {
+            cx.set_window_appearance(Some(appearance));
+        }
         // No Cmd-Q binding here: chrome::install owns it (QuitApp).
         kcode_gpui_spike::chrome::install(cx);
         // Last window close quits the app; dropping the root drops the
@@ -153,7 +216,7 @@ fn run_poc(
 
         // Transcript layout proof, once at startup, on the AppKit main
         // thread, before any window exists. A failure is a smoke FAIL.
-        if smoke == Some(SmokeKind::Demo) {
+        if mode == PocMode::Demo {
             match kcode_gpui_spike::transcript::layout_proof() {
                 // Non-secret measured summary (synthetic fixture stats).
                 Ok(info) => println!("poc-smoke: layout_proof=ok {info}"),
@@ -171,7 +234,13 @@ fn run_poc(
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(820.0), px(560.0))),
                 titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("KCode GPUI".into()),
+                    title: Some(
+                        format!(
+                            "KCode GPUI ({})",
+                            option_env!("KCODE_GPUI_SHA").unwrap_or("dev")
+                        )
+                        .into(),
+                    ),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -183,17 +252,74 @@ fn run_poc(
         cx.spawn(async move |cx| {
             let window = opening.await?;
             cx.update(|cx| {
-                window.update(cx, |view, window, cx| match smoke {
-                    Some(SmokeKind::Demo) => view.enable_poc_smoke(),
-                    Some(SmokeKind::Live) => {
+                window.update(cx, |view, window, cx| match mode {
+                    PocMode::Demo => view.enable_poc_smoke(),
+                    PocMode::Live => {
                         let (grant, thread_id, origin) = live.clone().expect("live smoke params");
                         view.enable_poc_live_smoke(grant, thread_id, origin, cx);
                     }
-                    None => view.on_activate(window, cx),
+                    PocMode::Click => {
+                        let params = click.clone().expect("click smoke params");
+                        view.enable_poc_click_smoke(
+                            params.grant,
+                            params.id_a,
+                            params.id_b,
+                            params.origin,
+                            params.forced_dark,
+                            cx,
+                        );
+                        if let Some(number) =
+                            kcode_gpui_spike::poc::clicks::ns_window_number(window)
+                        {
+                            println!("poc-click-smoke: window_number={number}");
+                            flush();
+                        }
+                    }
+                    PocMode::Normal => view.on_activate(window, cx),
                 })
             })
             .ok();
-            if smoke.is_some() {
+            if mode == PocMode::Click {
+                // Click driver: prepare inside a view update, then
+                // deliver with no borrow held (hit-test + AppKit
+                // postEvent into the real platform event loop), draw
+                // one real frame, and verify — all on GPUI's
+                // foreground/main executor task.
+                let executor = cx.background_executor().clone();
+                let driver_window = window;
+                cx.spawn(async move |cx| loop {
+                    executor.timer(Duration::from_millis(2)).await;
+                    let pending = match cx.update(|cx| {
+                        driver_window.update(cx, |view, window, cx| view.poc_click_pre(window, cx))
+                    }) {
+                        Ok(pending) => pending,
+                        Err(_) => break,
+                    };
+                    if let Some(pending) = &pending {
+                        kcode_gpui_spike::poc::clicks::deliver_pending_click(pending);
+                    }
+                    let any_handle: gpui::AnyWindowHandle = driver_window.into();
+                    let draw_ok = cx.update(|cx| {
+                        any_handle.update(cx, |_view, window, cx| {
+                            PocRoot::draw_window(window, cx);
+                        })
+                    });
+                    if draw_ok.is_err() {
+                        break;
+                    }
+                    executor.timer(Duration::from_millis(2)).await;
+                    let done = cx
+                        .update(|cx| {
+                            driver_window.update(cx, |view, _window, _cx| view.poc_click_post())
+                        })
+                        .ok()
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                })
+                .detach();
+            } else if mode != PocMode::Normal {
                 // Drawn-window driver: step the root, draw one real
                 // frame via the erased handle (no root borrow held),
                 // then verify — the Phase 0 locked-screen pattern.
@@ -390,28 +516,78 @@ fn main() {
         return;
     }
     let poc_live_smoke = has("--poc-live-smoke");
+    let poc_click_smoke = has("--poc-click-smoke");
     let poc_smoke = has("--poc-smoke");
+    let click_dark = has("--dark");
+    let click_light = has("--light");
     let benchmark = has("--benchmark");
     let benchmark_offscreen = has("--benchmark-offscreen");
     let live_smoke = has("--live-smoke");
     let synthetic = has("--synthetic") || has("--phase0");
 
-    if poc_live_smoke {
-        let guard = require_live_smoke_guard();
+    // Appearance forcing exists only inside the guarded click run:
+    // never a global/normal-app setting, never both at once.
+    if (click_dark || click_light) && !poc_click_smoke {
+        println!("poc-click-smoke: FAIL guard: --dark/--light require --poc-click-smoke");
+        flush();
+        std::process::exit(2);
+    }
+    if poc_click_smoke && click_dark && click_light {
+        println!("poc-click-smoke: FAIL guard: pass only one of --dark/--light");
+        flush();
+        std::process::exit(2);
+    }
+    let click_appearance = if click_dark {
+        Some(WindowAppearance::Dark)
+    } else if click_light {
+        Some(WindowAppearance::Light)
+    } else {
+        None
+    };
+    let click_forced_dark = if click_dark {
+        Some(true)
+    } else if click_light {
+        Some(false)
+    } else {
+        None
+    };
+
+    if poc_click_smoke {
+        let guard = require_live_smoke_guard("poc-click-smoke");
+        let thread_b = require_click_thread_b(&guard.thread_id);
         run_poc(
             guard.home,
-            Some(SmokeKind::Live),
+            PocMode::Click,
+            None,
+            Some(ClickParams {
+                grant: guard.grant,
+                id_a: guard.thread_id,
+                id_b: thread_b,
+                origin: guard.origin,
+                forced_dark: click_forced_dark,
+            }),
+            click_appearance,
+        );
+        return;
+    }
+    if poc_live_smoke {
+        let guard = require_live_smoke_guard("poc-live-smoke");
+        run_poc(
+            guard.home,
+            PocMode::Live,
             Some((guard.grant, guard.thread_id, guard.origin)),
+            None,
+            None,
         );
         return;
     }
     if poc_smoke {
-        run_poc(poc_smoke_home(), Some(SmokeKind::Demo), None);
+        run_poc(poc_smoke_home(), PocMode::Demo, None, None, None);
         return;
     }
     if benchmark || benchmark_offscreen || live_smoke || synthetic {
         run_phase0(benchmark, benchmark_offscreen, live_smoke, synthetic);
         return;
     }
-    run_poc(normal_home(), None, None);
+    run_poc(normal_home(), PocMode::Normal, None, None, None);
 }

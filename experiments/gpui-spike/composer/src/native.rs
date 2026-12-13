@@ -13,6 +13,7 @@
 //! example. The sender box is freed in `dealloc`.
 
 use crate::text::{FONT_SIZE, INSET_X, INSET_Y, KeyAction, decide_key};
+use crate::theme::Palette;
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
     Encode, class, msg_send,
@@ -22,6 +23,7 @@ use objc2::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use std::{
+    cell::Cell,
     ffi::{CStr, c_char, c_void},
     ptr::NonNull,
     sync::{
@@ -44,6 +46,12 @@ const NS_UTF8_ENCODING: usize = 4;
 const NO_BORDER: isize = 0;
 /// `NSViewWidthSizable`.
 const WIDTH_SIZABLE: usize = 2;
+/// Actual string value of AppKit's `NSForegroundColorAttributeName`.
+/// The constant's name is not its value: AppKit exports `"NSColor"`.
+/// The self-check verifies this against the exported constant itself.
+const FOREGROUND_COLOR_ATTRIBUTE_NAME: &str = "NSColor";
+/// Actual string value of AppKit's `NSBackgroundColorAttributeName`.
+const BACKGROUND_COLOR_ATTRIBUTE_NAME: &str = "NSBackgroundColor";
 
 /// `NSRange`, defined locally because `objc2-foundation` is not a
 /// dependency of this crate. `CFRange` has the same layout but a
@@ -64,6 +72,25 @@ unsafe impl objc2::Encode for NsRange {
 
 // SAFETY: see the `Encode` impl above.
 unsafe impl objc2::RefEncode for NsRange {
+    const ENCODING_REF: objc2::Encoding = objc2::Encoding::Pointer(&Self::ENCODING);
+}
+
+/// Opaque `CGColor` (Core Graphics is not a dependency of this crate).
+/// Only pointers to it cross the boundary; the layout is never inspected.
+/// The encoding must name the struct: `msg_send!` rejects a `c_void`
+/// pointer for `CGColor` properties with an encoding mismatch.
+#[repr(C)]
+struct CgColor {
+    _opaque: std::ffi::c_void,
+}
+
+// SAFETY: the encoding names the Core Graphics `CGColor` struct exactly.
+unsafe impl objc2::Encode for CgColor {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGColor", &[]);
+}
+
+// SAFETY: see the `Encode` impl above.
+unsafe impl objc2::RefEncode for CgColor {
     const ENCODING_REF: objc2::Encoding = objc2::Encoding::Pointer(&Self::ENCODING);
 }
 
@@ -124,6 +151,8 @@ pub(crate) struct NativeText {
     scroll: Retained<AnyObject>,
     text_view: Retained<AnyObject>,
     generation: Arc<AtomicU64>,
+    /// Last palette applied; `None` until the first apply in `new`.
+    palette: Cell<Option<Palette>>,
 }
 
 impl Drop for NativeText {
@@ -163,6 +192,7 @@ impl NativeText {
     pub(crate) unsafe fn new(
         sender: UnboundedSender<NativeMsg>,
         generation: Arc<AtomicU64>,
+        palette: Palette,
     ) -> Self {
         // SAFETY: AppKit classes are used as documented and every pointer
         // passed here is a live object owned by a `Retained` below.
@@ -173,7 +203,6 @@ impl NativeText {
             let _: () = msg_send![&*scroll, setHasVerticalScroller: true];
             let _: () = msg_send![&*scroll, setHasHorizontalScroller: false];
             let _: () = msg_send![&*scroll, setBorderType: NO_BORDER];
-            let _: () = msg_send![&*scroll, setDrawsBackground: false];
 
             let content: CGSize = msg_send![&*scroll, contentSize];
             let text_frame = CGRect::new(CGPoint::new(0.0, 0.0), content);
@@ -190,11 +219,8 @@ impl NativeText {
             let font: Retained<AnyObject> =
                 msg_send![class!(NSFont), systemFontOfSize: f64::from(FONT_SIZE)];
             let _: () = msg_send![&*text_view, setFont: &*font];
-            let color: Retained<AnyObject> = msg_send![class!(NSColor), labelColor];
-            let _: () = msg_send![&*text_view, setTextColor: &*color];
             let _: () = msg_send![&*text_view, setRichText: false];
             let _: () = msg_send![&*text_view, setAllowsUndo: true];
-            let _: () = msg_send![&*text_view, setDrawsBackground: false];
             let _: () = msg_send![&*text_view, setTextContainerInset: CGSize::new(f64::from(INSET_X), f64::from(INSET_Y))];
 
             let container: *mut AnyObject = msg_send![&*text_view, textContainer];
@@ -214,13 +240,37 @@ impl NativeText {
             let empty = ns_string_from_str("");
             let _: () = msg_send![&*text_view, setString: &*empty];
 
-            Self {
+            let native = Self {
                 undo_manager,
                 scroll,
                 text_view,
                 generation,
-            }
+                palette: Cell::new(None),
+            };
+            native.apply_palette(palette);
+            native
         }
+    }
+
+    /// Apply `palette` to every surface and text attribute. No-op when
+    /// the same palette is already applied, so callers may invoke this on
+    /// every render. Preserves the draft, selection, marked IME text,
+    /// focus, and undo history: storage is only recolored (with undo
+    /// registration disabled and the marked range skipped), never
+    /// replaced, and the generation is untouched.
+    pub(crate) fn apply_palette(&self, palette: Palette) {
+        if self.palette.get() == Some(palette) {
+            return;
+        }
+        self.palette.set(Some(palette));
+        // SAFETY: the views are live for as long as `self` is.
+        unsafe { apply_palette_to_views(&self.scroll, &self.text_view, palette) };
+    }
+
+    /// The last palette applied, if any.
+    #[cfg_attr(not(test), allow(dead_code))] // exercised by the AppKit self-check
+    pub(crate) fn current_palette(&self) -> Option<Palette> {
+        self.palette.get()
     }
 
     /// Pointer for `gpui::NativeView::new`.
@@ -320,6 +370,266 @@ impl NativeText {
             }
             let rect: CGRect = msg_send![layout, usedRectForTextContainer: container];
             (rect.size.height + f64::from(INSET_Y) * 2.0) as f32
+        }
+    }
+}
+
+/// sRGB `NSColor` for a `0xRRGGBB` token, created directly in the sRGB
+/// color space (no device-RGB step, no later conversion).
+///
+/// # Safety
+///
+/// AppKit only; call on the main thread.
+unsafe fn ns_color(rgb: u32) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the AppKit contract.
+    unsafe {
+        let r = f64::from((rgb >> 16) & 0xff) / 255.0;
+        let g = f64::from((rgb >> 8) & 0xff) / 255.0;
+        let b = f64::from(rgb & 0xff) / 255.0;
+        let raw: *mut AnyObject = msg_send![
+            class!(NSColor),
+            colorWithSRGBRed: r,
+            green: g,
+            blue: b,
+            alpha: 1.0_f64
+        ];
+        Retained::retain(raw).expect("sRGB NSColor from components")
+    }
+}
+
+/// Explicit Aqua/DarkAqua appearance for `dark`.
+///
+/// # Safety
+///
+/// AppKit only; call on the main thread.
+unsafe fn appearance_for(dark: bool) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the AppKit contract.
+    unsafe {
+        let name = ns_string_from_str(if dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        });
+        let raw: *mut AnyObject = msg_send![class!(NSAppearance), appearanceNamed: &*name];
+        Retained::retain(raw).expect("NSAppearance for Aqua/DarkAqua")
+    }
+}
+
+/// Make one view an opaque `paper` surface in the palette appearance:
+/// explicit appearance, drawn background, token background color, and an
+/// opaque layer with the same color when the view is layer-backed.
+///
+/// # Safety
+///
+/// `view` must be a live `NSView` with background drawing (`NSScrollView`,
+/// `NSClipView`, or `NSTextView`).
+unsafe fn apply_surface(view: &AnyObject, palette: Palette, force_layer: bool) {
+    // SAFETY: the caller upholds the view contract.
+    unsafe {
+        let appearance = appearance_for(palette.dark);
+        let _: () = msg_send![view, setAppearance: &*appearance];
+        let bg = ns_color(palette.paper);
+        let _: () = msg_send![view, setDrawsBackground: true];
+        let _: () = msg_send![view, setBackgroundColor: &*bg];
+        if force_layer {
+            let _: () = msg_send![view, setWantsLayer: true];
+        }
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setOpaque: true];
+            let cg: *const CgColor = msg_send![&*bg, CGColor];
+            if !cg.is_null() {
+                let _: () = msg_send![layer, setBackgroundColor: cg];
+            }
+        }
+    }
+}
+
+/// Sub-ranges of `[start, end)` with `exclude` removed, in order.
+fn segments_excluding(start: usize, end: usize, exclude: Option<NsRange>) -> Vec<(usize, usize)> {
+    let Some(exclude) = exclude else {
+        return vec![(start, end)];
+    };
+    let ex_end = exclude.location.saturating_add(exclude.length);
+    let overlap_start = exclude.location.max(start);
+    let overlap_end = ex_end.min(end);
+    if overlap_start >= overlap_end {
+        return vec![(start, end)];
+    }
+    let mut out = Vec::new();
+    if overlap_start > start {
+        out.push((start, overlap_start));
+    }
+    if overlap_end < end {
+        out.push((overlap_end, end));
+    }
+    out
+}
+
+/// Recolor every existing text run to the palette primary text color,
+/// preserving all other attributes, the marked range, and undo history.
+///
+/// # Safety
+///
+/// `text_view` must be a live `NSTextView`.
+unsafe fn recolor_text_storage(text_view: &AnyObject, palette: Palette, exclude: Option<NsRange>) {
+    // SAFETY: the caller upholds the text view contract.
+    unsafe {
+        let storage: *mut AnyObject = msg_send![text_view, textStorage];
+        if storage.is_null() {
+            return;
+        }
+        let length: usize = msg_send![storage, length];
+        if length == 0 {
+            return;
+        }
+        // Color-only edits must not become undoable steps nor disturb the
+        // existing history.
+        let manager: *mut AnyObject = msg_send![text_view, undoManager];
+        if !manager.is_null() {
+            let _: () = msg_send![manager, disableUndoRegistration];
+        }
+        let fg = ns_color(palette.navy);
+        let fg_key = ns_string_from_str(FOREGROUND_COLOR_ATTRIBUTE_NAME);
+        let _: () = msg_send![storage, beginEditing];
+        let mut index = 0_usize;
+        while index < length {
+            let mut range = NsRange {
+                location: 0,
+                length: 0,
+            };
+            let _: *mut AnyObject =
+                msg_send![storage, attributesAtIndex: index, effectiveRange: &mut range];
+            if range.length == 0 {
+                break;
+            }
+            let start = range.location.max(index);
+            let end = range.location.saturating_add(range.length).min(length);
+            if end <= start {
+                break;
+            }
+            for (seg_start, seg_end) in segments_excluding(start, end, exclude) {
+                let seg = NsRange {
+                    location: seg_start,
+                    length: seg_end - seg_start,
+                };
+                let _: () = msg_send![storage, addAttribute: &*fg_key, value: &*fg, range: seg];
+            }
+            index = end;
+        }
+        let _: () = msg_send![storage, endEditing];
+        if !manager.is_null() {
+            let _: () = msg_send![manager, enableUndoRegistration];
+        }
+    }
+}
+
+/// A mutable copy of `existing` (or a fresh dictionary when nil) with
+/// `updates` applied. Existing keys (font, underline) are preserved.
+///
+/// # Safety
+///
+/// `existing` must be nil or a live `NSDictionary`.
+unsafe fn merged_attributes(
+    existing: *mut AnyObject,
+    updates: &[(&str, *mut AnyObject)],
+) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the dictionary contract.
+    unsafe {
+        let dict: Retained<AnyObject> = if existing.is_null() {
+            let allocated: Allocated<AnyObject> = msg_send![class!(NSMutableDictionary), alloc];
+            msg_send![allocated, init]
+        } else {
+            msg_send![existing, mutableCopy]
+        };
+        for &(key_name, value) in updates {
+            let key = ns_string_from_str(key_name);
+            let _: () = msg_send![&*dict, setObject: &*value, forKey: &*key];
+        }
+        dict
+    }
+}
+
+/// Apply `palette` to the scroll view, its clip view, and the text view.
+///
+/// # Safety
+///
+/// Both views must be live and owned as in `NativeText`.
+unsafe fn apply_palette_to_views(scroll: &AnyObject, text_view: &AnyObject, palette: Palette) {
+    // SAFETY: the caller upholds the view contract.
+    unsafe {
+        let selected_before: NsRange = msg_send![text_view, selectedRange];
+        let marked: NsRange = msg_send![text_view, markedRange];
+        let exclude = if marked.location == usize::MAX {
+            None
+        } else {
+            Some(marked)
+        };
+
+        apply_surface(scroll, palette, false);
+        let clip: *mut AnyObject = msg_send![scroll, contentView];
+        if !clip.is_null() {
+            apply_surface(&*clip, palette, true);
+        }
+        apply_surface(text_view, palette, true);
+
+        let fg = ns_color(palette.navy);
+        let _: () = msg_send![text_view, setTextColor: &*fg];
+        let caret = ns_color(palette.caret);
+        let _: () = msg_send![text_view, setInsertionPointColor: &*caret];
+
+        let typing: *mut AnyObject = msg_send![text_view, typingAttributes];
+        let typing = merged_attributes(
+            typing,
+            &[(
+                FOREGROUND_COLOR_ATTRIBUTE_NAME,
+                Retained::as_ptr(&fg).cast_mut(),
+            )],
+        );
+        let _: () = msg_send![text_view, setTypingAttributes: &*typing];
+
+        // Marked attributes keep their underline styling; only the
+        // foreground becomes the palette token, so a live composition
+        // stays visibly composed and reads in the new theme.
+        let marked_attrs: *mut AnyObject = msg_send![text_view, markedTextAttributes];
+        let marked_attrs = merged_attributes(
+            marked_attrs,
+            &[(
+                FOREGROUND_COLOR_ATTRIBUTE_NAME,
+                Retained::as_ptr(&fg).cast_mut(),
+            )],
+        );
+        let _: () = msg_send![text_view, setMarkedTextAttributes: &*marked_attrs];
+
+        let has_selection_attrs: bool =
+            msg_send![text_view, respondsToSelector: sel!(setSelectedTextAttributes:)];
+        if has_selection_attrs {
+            let sel_bg = ns_color(palette.selection);
+            let sel_fg = ns_color(palette.selection_text);
+            let existing: *mut AnyObject = msg_send![text_view, selectedTextAttributes];
+            let merged = merged_attributes(
+                existing,
+                &[
+                    (
+                        BACKGROUND_COLOR_ATTRIBUTE_NAME,
+                        Retained::as_ptr(&sel_bg).cast_mut(),
+                    ),
+                    (
+                        FOREGROUND_COLOR_ATTRIBUTE_NAME,
+                        Retained::as_ptr(&sel_fg).cast_mut(),
+                    ),
+                ],
+            );
+            let _: () = msg_send![text_view, setSelectedTextAttributes: &*merged];
+        }
+
+        recolor_text_storage(text_view, palette, exclude);
+
+        // Recoloring is length-preserving; restore defensively so a
+        // theme swap can never move the user's selection.
+        let selected_after: NsRange = msg_send![text_view, selectedRange];
+        if selected_after != selected_before {
+            let _: () = msg_send![text_view, setSelectedRange: selected_before];
         }
     }
 }
@@ -667,8 +977,55 @@ mod tests {
 
     // The composer crate does not link AppKit (GPUI's platform layer does
     // that for real apps), so the self-check binary links it explicitly.
+    // The two attribute-name constants are the real exported AppKit
+    // objects: tests look attributes up through them (and compare the
+    // production key strings against their values), never through the
+    // production literals, so a wrong production key fails here.
     #[link(name = "AppKit", kind = "framework")]
-    unsafe extern "C" {}
+    unsafe extern "C" {
+        static NSForegroundColorAttributeName: *mut AnyObject;
+        static NSBackgroundColorAttributeName: *mut AnyObject;
+    }
+
+    /// The real `NSForegroundColorAttributeName` object from AppKit.
+    ///
+    /// # Safety
+    ///
+    /// The constant is a live `NSString` for the life of the process.
+    unsafe fn real_fg_key() -> *mut AnyObject {
+        // SAFETY: see above; the symbol is linked from AppKit.
+        unsafe { NSForegroundColorAttributeName }
+    }
+
+    /// The real `NSBackgroundColorAttributeName` object from AppKit.
+    ///
+    /// # Safety
+    ///
+    /// The constant is a live `NSString` for the life of the process.
+    unsafe fn real_bg_key() -> *mut AnyObject {
+        // SAFETY: see above; the symbol is linked from AppKit.
+        unsafe { NSBackgroundColorAttributeName }
+    }
+
+    /// String value of a live `NSString` pointer.
+    ///
+    /// # Safety
+    ///
+    /// `obj` must be nil or a live `NSString`.
+    unsafe fn ns_string_value(obj: *mut AnyObject, what: &str) -> Result<String, String> {
+        if obj.is_null() {
+            return Err(format!("{what} is nil"));
+        }
+        // SAFETY: the caller upholds the string contract.
+        unsafe {
+            let utf8: *const c_char = msg_send![&*obj, UTF8String];
+            if utf8.is_null() {
+                Err(format!("{what} is not UTF-8"))
+            } else {
+                Ok(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+            }
+        }
+    }
 
     /// Environment flag that turns a fresh copy of this test binary into
     /// the standalone self-check process. See `self_check_init`.
@@ -798,6 +1155,194 @@ mod tests {
         println!("PK009_CKPT {step}");
     }
 
+    #[test]
+    fn segments_exclusion_cases() {
+        let excl = |location, length| NsRange { location, length };
+        assert_eq!(segments_excluding(0, 10, None), vec![(0, 10)]);
+        assert_eq!(
+            segments_excluding(0, 10, Some(excl(3, 2))),
+            vec![(0, 3), (5, 10)]
+        );
+        assert_eq!(segments_excluding(0, 10, Some(excl(0, 10))), Vec::new());
+        assert_eq!(segments_excluding(5, 10, Some(excl(0, 2))), vec![(5, 10)]);
+        assert_eq!(segments_excluding(0, 10, Some(excl(20, 5))), vec![(0, 10)]);
+        assert_eq!(segments_excluding(0, 10, Some(excl(0, 4))), vec![(4, 10)]);
+        assert_eq!(segments_excluding(0, 10, Some(excl(6, 4))), vec![(0, 6)]);
+    }
+
+    /// RGB components of a live `NSColor` pointer, as `0xRRGGBB`.
+    ///
+    /// # Safety
+    ///
+    /// `color` must be nil or a live `NSColor`.
+    unsafe fn color_rgb_of(color: *mut AnyObject, what: &str) -> Result<u32, String> {
+        if color.is_null() {
+            return Err(format!("{what} is nil"));
+        }
+        // SAFETY: the caller upholds the color contract.
+        unsafe {
+            let (mut r, mut g, mut b, mut a) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+            let _: () =
+                msg_send![&*color, getRed: &mut r, green: &mut g, blue: &mut b, alpha: &mut a];
+            if (a - 1.0).abs() > 0.01 {
+                return Err(format!("{what} alpha {a} is not opaque"));
+            }
+            let byte = |c: f64| (c * 255.0).round().clamp(0.0, 255.0) as u32;
+            Ok((byte(r) << 16) | (byte(g) << 8) | byte(b))
+        }
+    }
+
+    /// # Safety
+    ///
+    /// `view` must be a live `NSView`.
+    unsafe fn appearance_name_of(view: &AnyObject, selector: Sel) -> Result<String, String> {
+        // SAFETY: the caller upholds the view contract.
+        unsafe {
+            let appearance: *mut AnyObject = msg_send![view, performSelector: selector];
+            if appearance.is_null() {
+                return Err("appearance is nil".to_string());
+            }
+            let name: *mut AnyObject = msg_send![&*appearance, name];
+            if name.is_null() {
+                return Err("appearance name is nil".to_string());
+            }
+            let utf8: *const c_char = msg_send![name, UTF8String];
+            if utf8.is_null() {
+                return Err("appearance name is not UTF-8".to_string());
+            }
+            Ok(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+        }
+    }
+
+    /// Verify one surface is opaque `paper` in the palette appearance.
+    ///
+    /// # Safety
+    ///
+    /// `view` must be a live background-drawing `NSView`.
+    unsafe fn verify_surface(
+        view: &AnyObject,
+        palette: Palette,
+        what: &str,
+        require_layer: bool,
+    ) -> Result<(), String> {
+        // SAFETY: the caller upholds the view contract.
+        unsafe {
+            let expected_name = if palette.dark {
+                "NSAppearanceNameDarkAqua"
+            } else {
+                "NSAppearanceNameAqua"
+            };
+            let name = appearance_name_of(view, sel!(appearance))?;
+            if name != expected_name {
+                return Err(format!("{what} appearance {name} != {expected_name}"));
+            }
+            let draws: bool = msg_send![view, drawsBackground];
+            if !draws {
+                return Err(format!("{what} drawsBackground is false"));
+            }
+            let bg: *mut AnyObject = msg_send![view, backgroundColor];
+            let got = color_rgb_of(bg, &format!("{what} backgroundColor"))?;
+            if got != palette.paper {
+                return Err(format!(
+                    "{what} background {got:06x} != paper {:06x}",
+                    palette.paper
+                ));
+            }
+            let layer: *mut AnyObject = msg_send![view, layer];
+            if layer.is_null() {
+                if require_layer {
+                    return Err(format!("{what} has no layer"));
+                }
+            } else {
+                let opaque: bool = msg_send![&*layer, isOpaque];
+                if !opaque {
+                    return Err(format!("{what} layer is not opaque"));
+                }
+                let cg: *const CgColor = msg_send![&*layer, backgroundColor];
+                if cg.is_null() {
+                    return Err(format!("{what} layer backgroundColor is nil"));
+                }
+                let raw: *mut AnyObject = msg_send![class!(NSColor), colorWithCGColor: cg];
+                let layer_rgb = color_rgb_of(raw, &format!("{what} layer color"))?;
+                if layer_rgb != palette.paper {
+                    return Err(format!(
+                        "{what} layer background {layer_rgb:06x} != paper {:06x}",
+                        palette.paper
+                    ));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Object stored under `key` in an attributes dictionary, if any.
+    ///
+    /// # Safety
+    ///
+    /// `dict` must be nil or a live `NSDictionary`; `key` a live `NSString`.
+    unsafe fn attr_object(dict: *mut AnyObject, key: *mut AnyObject) -> *mut AnyObject {
+        if dict.is_null() || key.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the caller upholds the dictionary contract.
+        unsafe { msg_send![&*dict, objectForKey: &*key] }
+    }
+
+    /// Foreground/background attribute color from an attributes dictionary,
+    /// looked up through a caller-supplied key object (the self-check
+    /// passes the real exported AppKit constants, independently of the
+    /// production key strings).
+    ///
+    /// # Safety
+    ///
+    /// `dict` must be nil or a live `NSDictionary`; `key` a live `NSString`.
+    unsafe fn attr_color(dict: *mut AnyObject, key: *mut AnyObject, what: &str) -> Result<u32, String> {
+        if dict.is_null() {
+            return Err(format!("{what} is nil"));
+        }
+        // SAFETY: the caller upholds the dictionary contract.
+        unsafe {
+            let value = attr_object(dict, key);
+            color_rgb_of(value, what)
+        }
+    }
+
+    /// Raw stored attribute under `key` for the text run at `index` (UTF-16).
+    ///
+    /// # Safety
+    ///
+    /// `text_view` must be a live `NSTextView` with text at `index`;
+    /// `key` a live `NSString`.
+    unsafe fn storage_attr_at(
+        text_view: &AnyObject,
+        index: usize,
+        key: *mut AnyObject,
+    ) -> *mut AnyObject {
+        // SAFETY: the caller upholds the text view contract.
+        unsafe {
+            let storage: *mut AnyObject = msg_send![text_view, textStorage];
+            if storage.is_null() || key.is_null() {
+                return std::ptr::null_mut();
+            }
+            msg_send![storage, attribute: &*key, atIndex: index, effectiveRange: std::ptr::null_mut::<NsRange>()]
+        }
+    }
+
+    /// Stored foreground color of the text run at `index` (UTF-16), read
+    /// through the real `NSForegroundColorAttributeName` constant.
+    ///
+    /// # Safety
+    ///
+    /// `text_view` must be a live `NSTextView` with text at `index`.
+    unsafe fn storage_fg_at(text_view: &AnyObject, index: usize) -> Result<u32, String> {
+        // SAFETY: the caller upholds the text view contract; the key is
+        // AppKit's own exported constant, not a production literal.
+        unsafe {
+            let value = storage_attr_at(text_view, index, real_fg_key());
+            color_rgb_of(value, "storage foreground")
+        }
+    }
+
     fn run_self_check() -> Result<(), String> {
         objc2::rc::autoreleasepool(|_| {
             // SAFETY: this process owns every object below and runs on the
@@ -812,7 +1357,7 @@ mod tests {
 
                 let (sender, mut receiver) = futures::channel::mpsc::unbounded::<NativeMsg>();
                 let generation = Arc::new(AtomicU64::new(0));
-                let native = NativeText::new(sender, Arc::clone(&generation));
+                let native = NativeText::new(sender, Arc::clone(&generation), Palette::new(false));
 
                 ckpt("native-created");
                 let window_rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(320.0, 120.0));
@@ -937,6 +1482,179 @@ mod tests {
                 );
 
                 ckpt("cancel-asserted");
+
+                // Theme proof: both appearances on the live surfaces,
+                // with the draft, selection, marked text, focus, and
+                // undo history preserved across every swap. Generation
+                // only moves on programmatic sets, never on a theme swap.
+                ckpt("theme-begins");
+                // Attribute keys, verified independently of production:
+                // the production key strings must equal the values of
+                // the real exported AppKit constants, and the bogus
+                // literal (the foreground constant's name, not its
+                // value) must differ from the real foreground value.
+                let real_fg = real_fg_key();
+                let real_bg = real_bg_key();
+                let real_fg_value = ns_string_value(real_fg, "NSForegroundColorAttributeName")?;
+                let real_bg_value =
+                    ns_string_value(real_bg, "NSBackgroundColorAttributeName")?;
+                assert_eq!(
+                    real_fg_value, FOREGROUND_COLOR_ATTRIBUTE_NAME,
+                    "production foreground key is not the real NSForegroundColorAttributeName value"
+                );
+                assert_eq!(
+                    real_bg_value, BACKGROUND_COLOR_ATTRIBUTE_NAME,
+                    "production background key is not the real NSBackgroundColorAttributeName value"
+                );
+                assert_ne!(
+                    real_fg_value, "NSForegroundColor",
+                    "real foreground key unexpectedly equals the bogus literal"
+                );
+                // The bogus key, kept only to prove below that nothing
+                // is stored under it any more.
+                let bogus_fg = ns_string_from_str("NSForegroundColor");
+                let light = Palette::new(false);
+                let dark = Palette::new(true);
+                assert_eq!(native.current_palette(), Some(light));
+                let clip: *mut AnyObject = msg_send![&*native.scroll, contentView];
+                assert!(!clip.is_null(), "scroll view has no clip view");
+                verify_surface(&native.scroll, light, "scroll light", false)?;
+                verify_surface(&*clip, light, "clip light", true)?;
+                verify_surface(&native.text_view, light, "text light", true)?;
+                let knob: *mut AnyObject = msg_send![&*native.scroll, verticalScroller];
+                assert!(!knob.is_null(), "scroll knob missing");
+                assert_eq!(
+                    appearance_name_of(&*knob, sel!(effectiveAppearance))?,
+                    "NSAppearanceNameAqua"
+                );
+
+                native.set_text("héllo theme");
+                let _: () = msg_send![&*native.text_view, setSelectedRange: NsRange { location: 0, length: 5 }];
+                let gen_before = generation.load(Ordering::SeqCst);
+                native.apply_palette(dark);
+                ckpt("theme-dark-applied");
+                assert_eq!(native.current_palette(), Some(dark));
+                assert_eq!(generation.load(Ordering::SeqCst), gen_before);
+                assert_eq!(native.text(), "héllo theme");
+                assert_eq!(native.selected_range(), (0, 5));
+                let first: *mut AnyObject = msg_send![&*window, firstResponder];
+                assert_eq!(
+                    first,
+                    Retained::as_ptr(&native.text_view).cast_mut(),
+                    "focus moved on theme swap"
+                );
+                verify_surface(&native.scroll, dark, "scroll dark", false)?;
+                verify_surface(&*clip, dark, "clip dark", true)?;
+                verify_surface(&native.text_view, dark, "text dark", true)?;
+                assert_eq!(
+                    appearance_name_of(&*knob, sel!(effectiveAppearance))?,
+                    "NSAppearanceNameDarkAqua"
+                );
+                let text_color: *mut AnyObject = msg_send![&*native.text_view, textColor];
+                assert_eq!(color_rgb_of(text_color, "dark textColor")?, dark.navy);
+                let caret_color: *mut AnyObject =
+                    msg_send![&*native.text_view, insertionPointColor];
+                assert_eq!(color_rgb_of(caret_color, "dark caret")?, dark.caret);
+                let typing_attrs: *mut AnyObject = msg_send![&*native.text_view, typingAttributes];
+                assert_eq!(
+                    attr_color(typing_attrs, real_fg, "dark typing fg")?,
+                    dark.navy
+                );
+                assert!(
+                    attr_object(typing_attrs, Retained::as_ptr(&bogus_fg).cast_mut()).is_null(),
+                    "typing attributes still use the bogus foreground key"
+                );
+                let marked_attrs: *mut AnyObject =
+                    msg_send![&*native.text_view, markedTextAttributes];
+                assert_eq!(
+                    attr_color(marked_attrs, real_fg, "dark marked fg")?,
+                    dark.navy
+                );
+                assert!(
+                    attr_object(marked_attrs, Retained::as_ptr(&bogus_fg).cast_mut()).is_null(),
+                    "marked attributes still use the bogus foreground key"
+                );
+                let has_sel_attrs: bool = msg_send![&*native.text_view, respondsToSelector: sel!(setSelectedTextAttributes:)];
+                assert!(
+                    has_sel_attrs,
+                    "NSTextView lacks selectedTextAttributes here"
+                );
+                let sel_attrs: *mut AnyObject =
+                    msg_send![&*native.text_view, selectedTextAttributes];
+                assert_eq!(
+                    attr_color(sel_attrs, real_bg, "dark selection bg")?,
+                    dark.selection
+                );
+                assert_eq!(
+                    attr_color(sel_attrs, real_fg, "dark selection fg")?,
+                    dark.selection_text
+                );
+                assert!(
+                    attr_object(sel_attrs, Retained::as_ptr(&bogus_fg).cast_mut()).is_null(),
+                    "selection attributes still use the bogus foreground key"
+                );
+                // The existing draft itself was recolored, not just new typing.
+                assert_eq!(storage_fg_at(&native.text_view, 0)?, dark.navy);
+                assert_eq!(storage_fg_at(&native.text_view, 10)?, dark.navy);
+                assert!(
+                    storage_attr_at(
+                        &native.text_view,
+                        0,
+                        Retained::as_ptr(&bogus_fg).cast_mut()
+                    )
+                    .is_null(),
+                    "text storage still uses the bogus foreground key"
+                );
+                ckpt("theme-dark-verified");
+
+                // A live IME composition survives the swap to light.
+                let _: () = msg_send![&*native.text_view, setSelectedRange: NsRange { location: 11, length: 0 }];
+                let marked_str = ns_string_from_str("zz");
+                let _: () = msg_send![&*native.text_view, setMarkedText: &*marked_str, selectedRange: NsRange { location: 2, length: 0 }];
+                let composing: bool = msg_send![&*native.text_view, hasMarkedText];
+                assert!(composing, "marked text did not start");
+                assert_eq!(native.text(), "héllo themezz");
+                let marked_sel = native.selected_range();
+                native.apply_palette(light);
+                ckpt("theme-light-applied");
+                let composing: bool = msg_send![&*native.text_view, hasMarkedText];
+                assert!(composing, "marked text lost on theme swap");
+                assert_eq!(native.text(), "héllo themezz");
+                assert_eq!(native.selected_range(), marked_sel);
+                verify_surface(&native.scroll, light, "scroll light2", false)?;
+                verify_surface(&*clip, light, "clip light2", true)?;
+                verify_surface(&native.text_view, light, "text light2", true)?;
+                assert_eq!(storage_fg_at(&native.text_view, 0)?, light.navy);
+                let marked_attrs: *mut AnyObject =
+                    msg_send![&*native.text_view, markedTextAttributes];
+                assert_eq!(
+                    attr_color(marked_attrs, real_fg, "light marked fg")?,
+                    light.navy
+                );
+                assert!(
+                    attr_object(marked_attrs, Retained::as_ptr(&bogus_fg).cast_mut()).is_null(),
+                    "light marked attributes still use the bogus foreground key"
+                );
+                let _: () = msg_send![&*native.text_view, unmarkText];
+                ckpt("theme-light-verified");
+
+                // Undo history survives a swap, and the swap itself is not
+                // an undo step: one Undo after a delete restores the text.
+                // (Fresh baseline first: AppKit groups the marked-text
+                // insertion above into the same undo step as the delete.)
+                native.set_text("undo proof");
+                let gen_before = generation.load(Ordering::SeqCst);
+                let before_delete = native.text();
+                native.perform(TextEdit::SelectAll);
+                native.perform(TextEdit::DeleteBackward);
+                assert_eq!(native.text(), "");
+                native.apply_palette(dark);
+                native.perform(TextEdit::Undo);
+                assert_eq!(native.text(), before_delete);
+                assert_eq!(generation.load(Ordering::SeqCst), gen_before);
+                verify_surface(&native.text_view, dark, "text dark2", true)?;
+                ckpt("theme-done");
+
                 let _: () = msg_send![&*window, orderOut: std::ptr::null_mut::<AnyObject>()];
                 ckpt("ordered-out");
                 Ok(())

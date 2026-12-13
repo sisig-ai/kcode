@@ -18,6 +18,7 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = [
   "runtime_shaders",
   "font-kit",
 ] }
+jiff = "=0.2.46"
 pulldown-cmark = { version = "=0.13.0", default-features = false, features = ["simd"] }
 kcode-composer = { path = "../composer" }
 kcode-rpc = { path = "../rpc" }

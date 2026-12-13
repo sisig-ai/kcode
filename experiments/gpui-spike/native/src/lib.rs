@@ -7,6 +7,7 @@
 pub mod bench;
 pub mod chrome;
 pub mod connect;
+pub mod diagnostics;
 pub mod keyinject;
 pub mod live;
 pub mod markdown;

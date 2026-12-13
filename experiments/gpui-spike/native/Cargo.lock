@@ -2543,6 +2543,7 @@ dependencies = [
  "anyhow",
  "gpui",
  "gpui_platform",
+ "jiff",
  "kcode-composer",
  "kcode-rpc",
  "objc2 0.6.5",

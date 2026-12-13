@@ -23,6 +23,7 @@
 
 mod commands;
 mod decode;
+mod metadata;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -36,6 +37,25 @@ use tokio::sync::mpsc;
 use crate::live::{TAG_SUBSCRIBE_SHELL, TAG_SUBSCRIBE_THREAD};
 use crate::model::{Message, Project};
 
+/// Provider/session metadata for one thread, decoded from shell rows,
+/// thread projections, and thread/run events. Every string field is
+/// `None` until a wire payload actually names it; patches preserve
+/// fields they do not name. `waiting` marks a pending user-facing
+/// runtime request (approval or user input); `settled` mirrors the
+/// server settlement state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadMeta {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub runtime_mode: Option<String>,
+    pub interaction_mode: Option<String>,
+    pub branch: Option<String>,
+    pub worktree: Option<String>,
+    pub waiting: bool,
+    pub settled: bool,
+}
+
 /// One thread row in the shell. `updated_at` is ISO UTC text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
@@ -44,6 +64,7 @@ pub struct Thread {
     pub title: String,
     pub updated_at: String,
     pub working: bool,
+    pub meta: ThreadMeta,
 }
 
 #[derive(Clone)]
@@ -93,6 +114,14 @@ pub enum Event {
         thread_id: String,
         active: bool,
     },
+    Metadata {
+        thread_id: String,
+        meta: ThreadMeta,
+    },
+    ThreadError {
+        thread_id: String,
+        reason: String,
+    },
     Sent(String),
     Rejected {
         thread_id: String,
@@ -139,6 +168,8 @@ impl std::fmt::Debug for Event {
             Event::History { .. } => "History",
             Event::Update { .. } => "Update",
             Event::Working { .. } => "Working",
+            Event::Metadata { .. } => "Metadata",
+            Event::ThreadError { .. } => "ThreadError",
             Event::Sent(_) => "Sent",
             Event::Rejected { .. } => "Rejected",
         })
@@ -157,6 +188,11 @@ const MAX_ATTEMPTS: u32 = 3;
 const UNCERTAIN_SEND: &str = "Delivery uncertain. Check this thread before sending again.";
 const UNCERTAIN_CANCEL: &str =
     "Stop request delivery uncertain. Check this thread before sending again.";
+/// Bounded wait for a thread subscription's first response. On expiry
+/// the selected thread surfaces a `ThreadError` once (retry is a fresh
+/// `Select` of the same id) instead of loading forever.
+const THREAD_LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+const THREAD_LOAD_TIMEOUT_REASON: &str = "thread did not load in time; try again";
 
 /// Handle to the actor. Send commands in, drain events out. Dropping
 /// the handle stops the actor and closes the socket only; saved
@@ -192,6 +228,9 @@ impl Session {
                 state: decode::State::default(),
                 selected: None,
                 shell_threads: Vec::new(),
+                thread_load_due: None,
+                thread_load_id: None,
+                awaiting_first: false,
                 want_connected: false,
                 down: false,
                 reconnect_due: None,
@@ -389,6 +428,7 @@ enum CoalesceKey {
     Shell,
     History(String),
     Working(String),
+    Metadata(String),
     Update(String, String),
 }
 
@@ -397,6 +437,7 @@ fn coalesce_key(event: &Event) -> Option<CoalesceKey> {
         Event::Shell { .. } => Some(CoalesceKey::Shell),
         Event::History { thread_id, .. } => Some(CoalesceKey::History(thread_id.clone())),
         Event::Working { thread_id, .. } => Some(CoalesceKey::Working(thread_id.clone())),
+        Event::Metadata { thread_id, .. } => Some(CoalesceKey::Metadata(thread_id.clone())),
         Event::Update { thread_id, message } => {
             Some(CoalesceKey::Update(thread_id.clone(), message.id.clone()))
         }
@@ -436,6 +477,21 @@ fn push_event(queue: &mut VecDeque<Event>, event: Event) {
     if key.is_none() {
         queue.push_back(event);
     }
+}
+
+/// Whether decoded thread events settle the initial load for
+/// `thread_id`: only a matching `History` (a decoded snapshot for
+/// this thread) or a matching `ThreadError` (missing projection)
+/// count. Junk values, `synchronized` markers, owner-mismatched
+/// snapshots (which decode to no events), and updates for other
+/// threads never disarm the deadline.
+fn load_settled(events: &[Event], thread_id: &str) -> bool {
+    events.iter().any(|event| match event {
+        Event::History { thread_id: id, .. } | Event::ThreadError { thread_id: id, .. } => {
+            id == thread_id
+        }
+        _ => false,
+    })
 }
 
 /// True when the selected thread is absent from an authoritative
@@ -482,6 +538,14 @@ struct Actor {
     state: decode::State,
     selected: Option<String>,
     shell_threads: Vec<Thread>,
+    /// First-response deadline for the current thread subscription.
+    thread_load_due: Option<tokio::time::Instant>,
+    /// Thread the deadline belongs to; a stale deadline (superseded
+    /// subscription or selection) never fires for another thread.
+    thread_load_id: Option<String>,
+    /// True from subscribe success until the first stream value, the
+    /// load timeout, or a stream error settles the wait.
+    awaiting_first: bool,
     want_connected: bool,
     down: bool,
     reconnect_due: Option<tokio::time::Instant>,
@@ -523,11 +587,77 @@ impl Actor {
         self.reconnect_due = None;
     }
 
+    /// Arm the bounded first-response wait for a fresh thread
+    /// subscription. Cleared by the first stream value, a stream error,
+    /// or the timeout itself firing (exactly once).
+    fn begin_thread_load(&mut self, thread_id: &str) {
+        self.thread_load_id = Some(thread_id.to_string());
+        self.awaiting_first = true;
+        self.thread_load_due = Some(tokio::time::Instant::now() + THREAD_LOAD_TIMEOUT);
+    }
+
+    /// Disarm the first-response wait (subscription gone or settled).
+    fn clear_thread_load(&mut self) {
+        self.thread_load_due = None;
+        self.thread_load_id = None;
+        self.awaiting_first = false;
+    }
+
+    /// Record the settling first response and disarm the load
+    /// timeout. Only called from the run loop when the decoded
+    /// events settle the load (see `load_settled`).
+    fn note_thread_response(&mut self) {
+        if self.awaiting_first {
+            let thread_id = self.thread_load_id.clone().unwrap_or_default();
+            crate::diagnostics::record("response", Some(&thread_id));
+            self.clear_thread_load();
+        }
+    }
+
+    /// The load deadline is live only while it still names the
+    /// subscribed, selected thread.
+    fn thread_load_live(&self) -> bool {
+        self.awaiting_first
+            && self.thread_load_id.as_deref() == Some(self.thread_sub_id.as_str())
+            && self.thread_load_id.as_deref() == self.selected.as_deref()
+    }
+
+    /// Initial load stalled: surface one scoped `ThreadError` and stop
+    /// waiting. The subscription stays in place (a late snapshot still
+    /// decodes normally); retrying means `Select` of the same id.
+    fn on_thread_load_timeout(&mut self) {
+        let due = self
+            .thread_load_due
+            .is_some_and(|due| due <= tokio::time::Instant::now());
+        if !due || !self.thread_load_live() {
+            if due {
+                self.clear_thread_load();
+            }
+            return;
+        }
+        let thread_id = self.thread_load_id.clone().unwrap_or_default();
+        crate::diagnostics::record("fetch-timeout", Some(&thread_id));
+        self.clear_thread_load();
+        self.emit(Event::ThreadError {
+            thread_id,
+            reason: THREAD_LOAD_TIMEOUT_REASON.to_string(),
+        });
+    }
+
+    /// Earliest pending timer (reconnect backoff or thread-load wait).
+    fn next_timer_due(&self) -> Option<tokio::time::Instant> {
+        match (self.reconnect_due, self.thread_load_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Socket loss while connected: drop the dead subscriptions, tell
     /// the UI once, and let the timer drive reconnect attempts.
     fn mark_outage(&mut self) {
         self.shell_sub = None;
         self.thread_sub = None;
+        self.clear_thread_load();
         if !self.down {
             self.down = true;
             if self.want_connected {
@@ -545,6 +675,36 @@ impl Actor {
         } else {
             self.shell_sub = None;
             self.thread_sub = None;
+            self.clear_thread_load();
+        }
+    }
+
+    /// Thread-stream failure, scoped to the subscribed thread.
+    /// Terminal failures keep the exact terminal shutdown (never a
+    /// scoped substitute); transport-class failures keep the reconnect
+    /// path. An RPC refusal, by contrast, will never succeed by
+    /// resubscribing on a reconnect timer, so it surfaces once as a
+    /// `ThreadError` for that thread and waits for an explicit
+    /// `Select` retry — the shell and session stay connected.
+    async fn on_thread_stream_error(&mut self, error: kcode_rpc::Error) {
+        let thread_id = self.thread_sub_id.clone();
+        self.clear_thread_load();
+        if terminal(&error) {
+            self.terminal_shutdown(&error).await;
+        } else if ambiguous(&error) {
+            self.thread_sub = None;
+            if self.want_connected {
+                self.mark_outage();
+            }
+        } else {
+            self.thread_sub = None;
+            if !thread_id.is_empty() {
+                crate::diagnostics::record("fetch-error", Some(&thread_id));
+                self.emit(Event::ThreadError {
+                    thread_id,
+                    reason: safe_error(&error),
+                });
+            }
         }
     }
 
@@ -562,6 +722,7 @@ impl Actor {
         self.terminate_all_pending(&safe_error(error));
         self.shell_sub = None;
         self.thread_sub = None;
+        self.clear_thread_load();
         if let Some(client) = self.client.take() {
             let _ = client.close().await;
         }
@@ -584,6 +745,7 @@ impl Actor {
         }
         self.selected = None;
         self.thread_sub_id.clear();
+        self.clear_thread_load();
         if let Some(mut sub) = self.thread_sub.take() {
             let _ = sub.interrupt().await;
         }
@@ -764,19 +926,30 @@ impl Actor {
 
     async fn subscribe_thread(&mut self, thread_id: &str) -> Result<(), kcode_rpc::Error> {
         let client = self.client.clone().ok_or(kcode_rpc::Error::Disconnected)?;
-        let sub = client
+        crate::diagnostics::record("subscribe", Some(thread_id));
+        let sub = match client
             .subscribe(
                 TAG_SUBSCRIBE_THREAD,
                 json!({ "threadId": thread_id, "acceptBoundedSnapshot": true }),
             )
-            .await?;
+            .await
+        {
+            Ok(sub) => sub,
+            Err(error) => {
+                crate::diagnostics::record("subscribe-error", Some(thread_id));
+                return Err(error);
+            }
+        };
+        crate::diagnostics::record("subscribed", Some(thread_id));
         self.thread_sub_id = thread_id.to_string();
         self.thread_sub = Some(sub);
+        self.begin_thread_load(thread_id);
         Ok(())
     }
 
     async fn drop_subscriptions(&mut self) {
         self.shell_sub = None;
+        self.clear_thread_load();
         if let Some(mut sub) = self.thread_sub.take() {
             let _ = sub.interrupt().await;
         }
@@ -836,6 +1009,7 @@ impl Actor {
     async fn resubscribe_after_reconnect(&mut self) -> bool {
         self.shell_sub = None;
         self.thread_sub = None;
+        self.clear_thread_load();
         // Refresh endpoint facts from the live descriptor (a local
         // restart on a new port keeps host class and environment).
         if let Some(client) = &self.client {
@@ -857,6 +1031,11 @@ impl Actor {
             }
             return false;
         }
+        // A refused thread resubscribe is held until after the
+        // `Connected` announcement: the UI drops same-batch events
+        // preceding its epoch boundary, so the scoped error must
+        // land after `Connected` to stay visible.
+        let mut thread_error: Option<Event> = None;
         if let Some(thread_id) = self.selected.clone() {
             match self.subscribe_thread(&thread_id).await {
                 Ok(()) => {}
@@ -865,13 +1044,21 @@ impl Actor {
                     return false;
                 }
                 Err(error) if ambiguous(&error) => return false,
-                Err(error) => self.emit(Event::Error(safe_error(&error))),
+                Err(error) => {
+                    thread_error = Some(Event::ThreadError {
+                        thread_id: thread_id.clone(),
+                        reason: safe_error(&error),
+                    });
+                }
             }
         }
         self.down = false;
         self.reset_backoff();
         self.emit(self.connected_event());
         self.try_launch();
+        if let Some(event) = thread_error {
+            self.emit(event);
+        }
         true
     }
 
@@ -1100,29 +1287,45 @@ impl Actor {
             Command::ConnectRemote { url, code } => self.do_connect_remote(url, code).await,
             Command::Resume => self.do_resume().await,
             Command::Select(thread_id) => {
+                // Retry after a ThreadError is exactly this command
+                // with the same id: it re-interrupts any previous
+                // subscription and subscribes again below (the
+                // decode cache is kept for the same thread).
+                crate::diagnostics::record("select", Some(&thread_id));
                 if self.selected.as_deref() != Some(thread_id.as_str()) {
                     self.state.select(&thread_id);
                     self.selected = Some(thread_id.clone());
                 }
                 if self.client.is_none() {
                     if !self.want_connected {
-                        self.emit(Event::Error("not connected".to_string()));
+                        self.emit(Event::ThreadError {
+                            thread_id: thread_id.clone(),
+                            reason: "not connected".to_string(),
+                        });
                     }
                     return;
                 }
                 if self.down {
                     return; // subscribe on reconnect
                 }
+                self.clear_thread_load();
                 if let Some(mut old) = self.thread_sub.take() {
                     let _ = old.interrupt().await;
                 }
+                self.thread_sub_id.clear();
                 if let Err(error) = self.subscribe_thread(&thread_id).await {
                     if terminal(&error) {
                         self.terminal_shutdown(&error).await;
                     } else if ambiguous(&error) {
                         self.mark_outage();
                     } else {
-                        self.emit(Event::Error(safe_error(&error)));
+                        // RPC refusal: scoped once, no reconnect loop.
+                        // The selection stays so a later Select of
+                        // this same id resubscribes.
+                        self.emit(Event::ThreadError {
+                            thread_id: thread_id.clone(),
+                            reason: safe_error(&error),
+                        });
                     }
                 }
             }
@@ -1271,6 +1474,7 @@ impl Actor {
                 }
                 self.shell_sub = None;
                 self.thread_sub = None;
+                self.clear_thread_load();
                 if let Some(client) = self.client.clone() {
                     let _ = client.force_disconnect().await;
                 }
@@ -1287,7 +1491,7 @@ impl Actor {
 
     async fn run(mut self) {
         loop {
-            let due = self.reconnect_due;
+            let due = self.next_timer_due();
             tokio::select! {
                 biased;
                 command = self.cmd_rx.recv() => {
@@ -1320,13 +1524,22 @@ impl Actor {
                         Ok(value) => {
                             let thread_id = self.thread_sub_id.clone();
                             let events = self.state.thread(&thread_id, &value);
+                            if load_settled(&events, &thread_id) {
+                                self.note_thread_response();
+                            }
                             self.emit_many(events);
                         }
-                        Err(error) => self.on_stream_error(error).await,
+                        Err(error) => self.on_thread_stream_error(error).await,
                     }
                 }
                 _ = wait_until(due) => {
-                    self.reconnect_now().await;
+                    let now = tokio::time::Instant::now();
+                    if self.thread_load_due.is_some_and(|deadline| deadline <= now) {
+                        self.on_thread_load_timeout();
+                    }
+                    if self.reconnect_due.is_some_and(|deadline| deadline <= now) {
+                        self.reconnect_now().await;
+                    }
                 }
             }
         }
@@ -1615,6 +1828,9 @@ mod tests {
             state: decode::State::default(),
             selected: None,
             shell_threads: Vec::new(),
+            thread_load_due: None,
+            thread_load_id: None,
+            awaiting_first: false,
             want_connected: false,
             down: false,
             reconnect_due: None,
@@ -1664,6 +1880,7 @@ mod tests {
             title: "t".to_string(),
             updated_at: String::new(),
             working: false,
+            meta: ThreadMeta::default(),
         };
         let threads = vec![row("t-1"), row("t-2")];
         assert!(!selection_is_stale(Some("t-2"), &threads));
@@ -1671,5 +1888,149 @@ mod tests {
         assert!(selection_is_stale(Some("t-1"), &[]));
         assert!(!selection_is_stale(None, &threads));
         assert!(!selection_is_stale(None, &[]));
+    }
+
+    #[test]
+    fn thread_meta_defaults_empty() {
+        let meta = ThreadMeta::default();
+        assert_eq!(meta, ThreadMeta::default());
+        assert!(meta.provider.is_none());
+        assert!(meta.model.is_none());
+        assert!(meta.effort.is_none());
+        assert!(meta.runtime_mode.is_none());
+        assert!(meta.interaction_mode.is_none());
+        assert!(meta.branch.is_none());
+        assert!(meta.worktree.is_none());
+        assert!(!meta.waiting);
+        assert!(!meta.settled);
+        assert!(
+            format!("{meta:?}").contains("ThreadMeta"),
+            "derived Debug names the type"
+        );
+    }
+
+    #[test]
+    fn metadata_events_coalesce_per_thread_at_cap() {
+        let mut queue: VecDeque<Event> = (0..MAX_QUEUED_EVENTS)
+            .map(|i| update_event(&format!("m-{i}"), "x"))
+            .collect();
+        push_event(
+            &mut queue,
+            Event::Metadata {
+                thread_id: "thread:with:colons".to_string(),
+                meta: ThreadMeta {
+                    model: Some("first".to_string()),
+                    ..ThreadMeta::default()
+                },
+            },
+        );
+        push_event(
+            &mut queue,
+            Event::Metadata {
+                thread_id: "thread:with:colons".to_string(),
+                meta: ThreadMeta {
+                    model: Some("latest".to_string()),
+                    ..ThreadMeta::default()
+                },
+            },
+        );
+        let metas: Vec<&ThreadMeta> = queue
+            .iter()
+            .filter_map(|event| match event {
+                Event::Metadata { thread_id, meta } if thread_id == "thread:with:colons" => {
+                    Some(meta)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(metas.len(), 1, "same-thread superseded metadata replaced");
+        assert_eq!(metas[0].model.as_deref(), Some("latest"));
+        assert_eq!(queued_update(&queue, "m-1").as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn load_timeout_fires_once_for_live_deadline_only() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let id = "thread:with:colons";
+        actor.selected = Some(id.to_string());
+        actor.thread_sub_id = id.to_string();
+        actor.thread_load_id = Some(id.to_string());
+        actor.awaiting_first = true;
+        actor.thread_load_due = Some(tokio::time::Instant::now() - Duration::from_secs(1));
+
+        // Live deadline (subscribed id == selected == load id): one
+        // scoped ThreadError with the colon id intact, then disarmed.
+        actor.on_thread_load_timeout();
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::ThreadError { thread_id, reason }
+                if thread_id == id && reason == THREAD_LOAD_TIMEOUT_REASON
+        ));
+        actor.on_thread_load_timeout();
+        assert!(drain_events(&events).is_empty(), "fires exactly once");
+        assert!(!actor.awaiting_first);
+
+        // Stale deadline for a superseded thread: dropped silently.
+        actor.thread_load_id = Some("other-thread".to_string());
+        actor.awaiting_first = true;
+        actor.thread_load_due = Some(tokio::time::Instant::now() - Duration::from_secs(1));
+        actor.on_thread_load_timeout();
+        assert!(
+            drain_events(&events).is_empty(),
+            "stale deadline never fires"
+        );
+        assert!(!actor.awaiting_first, "stale deadline cleared");
+
+        // Not yet due: nothing happens and the wait stays armed.
+        actor.thread_load_id = Some(id.to_string());
+        actor.awaiting_first = true;
+        actor.thread_load_due = Some(tokio::time::Instant::now() + Duration::from_secs(60));
+        actor.on_thread_load_timeout();
+        assert!(actor.awaiting_first);
+        assert!(drain_events(&events).is_empty());
+
+        // First response disarms without an error.
+        actor.note_thread_response();
+        assert!(!actor.awaiting_first);
+        assert!(actor.thread_load_due.is_none());
+    }
+
+    #[test]
+    fn load_settles_only_on_matching_history_or_thread_error() {
+        let id = "thread:with:colons";
+        let history = |thread_id: &str| Event::History {
+            thread_id: thread_id.to_string(),
+            messages: Vec::new(),
+            has_more: false,
+        };
+        let thread_error = |thread_id: &str| Event::ThreadError {
+            thread_id: thread_id.to_string(),
+            reason: "x".to_string(),
+        };
+        assert!(load_settled(&[history(id)], id));
+        assert!(load_settled(&[thread_error(id)], id));
+        // Junk, synchronized markers, and owner/thread mismatches
+        // decode to none of these (or to other threads' events) and
+        // must never disarm the deadline.
+        assert!(!load_settled(&[], id));
+        assert!(!load_settled(&[history("other-thread")], id));
+        assert!(!load_settled(&[thread_error("other-thread")], id));
+        assert!(!load_settled(
+            &[Event::Metadata {
+                thread_id: id.to_string(),
+                meta: ThreadMeta::default(),
+            }],
+            id
+        ));
+        assert!(!load_settled(
+            &[Event::Update {
+                thread_id: id.to_string(),
+                message: Message::new("m1", crate::model::Role::Assistant, "hi"),
+            }],
+            id
+        ));
     }
 }

@@ -8,7 +8,8 @@
 //! rejected sends, shell replacement) are unit-testable without a window.
 
 use crate::model::{Message, Project};
-use crate::session::Thread as SessionThread;
+use crate::session::{Thread as SessionThread, ThreadMeta};
+use jiff::{tz::TimeZone, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,28 +102,48 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// `"2026-12-13T14:32:05Z"` → `"Dec 13, 14:32"`. Unparseable input falls
-/// back to its date prefix (or the raw string) so a row never looks broken.
-pub fn format_ts_label(iso: &str) -> String {
+/// The `YYYY-MM-DD` prefix of `iso`, when its first ten bytes are
+/// exactly that shape (ASCII digits and dashes, so on char boundaries).
+fn date_prefix(iso: &str) -> Option<&str> {
     let bytes = iso.as_bytes();
-    let digits = |range: std::ops::Range<usize>| -> Option<u32> { iso.get(range)?.parse().ok() };
-    if bytes.len() >= 16 && bytes.get(4) == Some(&b'-') && bytes.get(7) == Some(&b'-') {
-        if let (Some(month), Some(day), Some(hour), Some(min)) =
-            (digits(5..7), digits(8..10), digits(11..13), digits(14..16))
-        {
-            if (1..=12).contains(&month) {
-                return format!(
-                    "{} {}, {:02}:{:02}",
-                    MONTHS[(month - 1) as usize],
-                    day,
-                    hour,
-                    min
-                );
-            }
+    let digits = |slice: &[u8]| slice.iter().all(u8::is_ascii_digit);
+    if bytes.len() >= 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && digits(&bytes[0..4])
+        && digits(&bytes[5..7])
+        && digits(&bytes[8..10])
+    {
+        iso.get(..10)
+    } else {
+        None
+    }
+}
+
+/// `"2026-12-13T14:32:05Z"` → `"Dec 13, 14:32"` in the system local
+/// timezone (the macOS zone the app runs in), honoring DST and any
+/// ISO offset/fraction in the input. Unparseable input falls back to
+/// its date prefix (or the raw string) so a row never looks broken.
+pub fn format_ts_label(iso: &str) -> String {
+    format_ts_label_in_zone(iso, &TimeZone::system())
+}
+
+fn format_ts_label_in_zone(iso: &str, zone: &TimeZone) -> String {
+    if let Ok(timestamp) = iso.parse::<Timestamp>() {
+        let zoned = timestamp.to_zoned(zone.clone());
+        let month = zoned.month();
+        if (1..=12).contains(&month) {
+            return format!(
+                "{} {}, {:02}:{:02}",
+                MONTHS[(month - 1) as usize],
+                zoned.day(),
+                zoned.hour(),
+                zoned.minute()
+            );
         }
-        if let Some(date) = iso.get(..10) {
-            return date.to_string();
-        }
+    }
+    if let Some(date) = date_prefix(iso) {
+        return date.to_string();
     }
     iso.chars().take(16).collect()
 }
@@ -231,6 +252,15 @@ impl ShellState {
     /// Replace the full shell. Returns the newly selected thread id when
     /// the previous selection is gone (or none was selected), so the root
     /// can issue `Select` for it; `None` when the selection still stands.
+    ///
+    /// The full thread list stays authoritative (settled threads remain
+    /// for the Show-settled filter, which another owner renders), but a
+    /// default or replacement pick only chooses a row visible by
+    /// default: non-settled, or working, or waiting. When every thread
+    /// is settled the selection becomes `None` rather than dragging a
+    /// hidden settled thread into view. A selection that still exists
+    /// — including an explicitly chosen settled thread — is preserved
+    /// until the user switches away.
     pub fn apply_shell(
         &mut self,
         projects: Vec<Project>,
@@ -250,11 +280,15 @@ impl ShellState {
         self.loading_older = false;
         let mut sorted = self.threads.clone();
         sorted.sort_by(thread_order);
-        sorted.first().map(|t| {
-            self.selected = Some(t.id.clone());
-            self.loading_thread = !self.history_seen(&t.id);
-            t.id.clone()
-        })
+        let picked = sorted
+            .iter()
+            .find(|t| !t.meta.settled || t.meta.waiting || self.is_working(&t.id))
+            .map(|t| t.id.clone());
+        if let Some(id) = &picked {
+            self.selected = Some(id.clone());
+            self.loading_thread = !self.history_seen(id);
+        }
+        picked
     }
 
     /// Select a known thread. Returns true when the selection changed.
@@ -282,6 +316,7 @@ impl ShellState {
                 title: "New thread".to_string(),
                 updated_at: updated_at.to_string(),
                 working: false,
+                meta: ThreadMeta::default(),
             });
         }
         self.selected = Some(thread_id.to_string());
@@ -556,12 +591,32 @@ mod tests {
     use crate::model::Role;
 
     fn thread(id: &str, project: &str, title: &str, updated: &str) -> SessionThread {
+        thread_with_meta(id, project, title, updated, false, ThreadMeta::default())
+    }
+
+    fn thread_with_meta(
+        id: &str,
+        project: &str,
+        title: &str,
+        updated: &str,
+        working: bool,
+        meta: ThreadMeta,
+    ) -> SessionThread {
         SessionThread {
             id: id.to_string(),
             project_id: project.to_string(),
             title: title.to_string(),
             updated_at: updated.to_string(),
-            working: false,
+            working,
+            meta,
+        }
+    }
+
+    fn meta(waiting: bool, settled: bool) -> ThreadMeta {
+        ThreadMeta {
+            waiting,
+            settled,
+            ..ThreadMeta::default()
         }
     }
 
@@ -708,12 +763,262 @@ mod tests {
     }
 
     #[test]
-    fn ts_label_formats_iso_and_falls_back() {
-        assert_eq!(format_ts_label("2026-12-13T14:32:05Z"), "Dec 13, 14:32");
-        assert_eq!(format_ts_label("2026-01-02T03:04:05Z"), "Jan 2, 03:04");
+    fn ts_label_in_asia_manila_zone() {
+        let manila = TimeZone::get("Asia/Manila").expect("Asia/Manila tz");
+        // UTC+8 with no DST: the label is the instant shifted by eight
+        // hours, fractions dropped rather than rounded.
+        assert_eq!(
+            format_ts_label_in_zone("2026-12-13T14:32:05Z", &manila),
+            "Dec 13, 22:32"
+        );
+        assert_eq!(
+            format_ts_label_in_zone("2026-01-02T03:04:05Z", &manila),
+            "Jan 2, 11:04"
+        );
+        // The same instant with an explicit +08:00 offset, a compact
+        // +0800 offset, and a fraction lands on the same label.
+        assert_eq!(
+            format_ts_label_in_zone("2026-12-13T22:32:05+08:00", &manila),
+            "Dec 13, 22:32"
+        );
+        assert_eq!(
+            format_ts_label_in_zone("2026-12-13T22:32:05+0800", &manila),
+            "Dec 13, 22:32"
+        );
+        assert_eq!(
+            format_ts_label_in_zone("2026-12-13T22:32:05.987654+08:00", &manila),
+            "Dec 13, 22:32"
+        );
+        // Conversion can cross the date (and year) boundary.
+        assert_eq!(
+            format_ts_label_in_zone("2026-12-31T20:00:00Z", &manila),
+            "Jan 1, 04:00"
+        );
+    }
+
+    #[test]
+    fn ts_label_honors_dst_in_scoped_zone() {
+        let new_york = TimeZone::get("America/New_York").expect("America/New_York tz");
+        // Spring forward on 2026-03-08: 06:30Z is 01:30 EST and
+        // 07:30Z is already 03:30 EDT.
+        assert_eq!(
+            format_ts_label_in_zone("2026-03-08T06:30:00Z", &new_york),
+            "Mar 8, 01:30"
+        );
+        assert_eq!(
+            format_ts_label_in_zone("2026-03-08T07:30:00Z", &new_york),
+            "Mar 8, 03:30"
+        );
+        assert_eq!(
+            format_ts_label_in_zone("2026-03-08T03:30:00-04:00", &new_york),
+            "Mar 8, 03:30"
+        );
+        // Fall back on 2026-11-01: the 01:30 wall time occurs twice,
+        // once per offset, and both instants label it 01:30.
+        assert_eq!(
+            format_ts_label_in_zone("2026-11-01T05:30:00Z", &new_york),
+            "Nov 1, 01:30"
+        );
+        assert_eq!(
+            format_ts_label_in_zone("2026-11-01T06:30:00Z", &new_york),
+            "Nov 1, 01:30"
+        );
+    }
+
+    #[test]
+    fn ts_label_uses_the_system_zone() {
+        assert_eq!(
+            format_ts_label("2026-12-13T14:32:05.987654Z"),
+            format_ts_label_in_zone("2026-12-13T14:32:05.987654Z", &TimeZone::system())
+        );
+    }
+
+    #[test]
+    fn ts_label_falls_back_for_unparseable_input() {
         assert_eq!(format_ts_label("2026-12-13"), "2026-12-13");
         assert_eq!(format_ts_label(""), "");
         assert_eq!(format_ts_label("not-a-date"), "not-a-date");
+        // Invalid month/day keep the date prefix so the row is honest.
+        assert_eq!(format_ts_label("2026-13-02T03:04:05Z"), "2026-13-02");
+        assert_eq!(format_ts_label("2026-02-30T03:04:05Z"), "2026-02-30");
+    }
+
+    #[test]
+    fn shell_default_pick_is_default_visible() {
+        // Latest is settled and hidden by default: pick the older
+        // visible thread instead, without dropping the settled row.
+        let mut s = ShellState::default();
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread_with_meta(
+                    "t-settled",
+                    "p1",
+                    "done",
+                    "2026-12-12T10:00:00Z",
+                    false,
+                    meta(false, true),
+                ),
+                thread("t-visible", "p1", "open", "2026-12-11T10:00:00Z"),
+            ],
+        );
+        assert_eq!(picked.as_deref(), Some("t-visible"));
+        assert_eq!(s.threads.len(), 2, "settled rows stay authoritative");
+        assert!(s.thread_by_id("t-settled").is_some());
+
+        // A settled thread that is working or waiting is visible.
+        let mut s = ShellState::default();
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread_with_meta(
+                    "t-working",
+                    "p1",
+                    "running",
+                    "2026-12-12T10:00:00Z",
+                    true,
+                    meta(false, true),
+                ),
+                thread("t-visible", "p1", "open", "2026-12-11T10:00:00Z"),
+            ],
+        );
+        assert_eq!(picked.as_deref(), Some("t-working"));
+
+        let mut s = ShellState::default();
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread_with_meta(
+                    "t-waiting",
+                    "p1",
+                    "waiting",
+                    "2026-12-12T10:00:00Z",
+                    false,
+                    meta(true, true),
+                ),
+                thread("t-visible", "p1", "open", "2026-12-11T10:00:00Z"),
+            ],
+        );
+        assert_eq!(picked.as_deref(), Some("t-waiting"));
+    }
+
+    #[test]
+    fn shell_all_settled_selects_none() {
+        let mut s = ShellState::default();
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread_with_meta(
+                    "t1",
+                    "p1",
+                    "a",
+                    "2026-12-12T10:00:00Z",
+                    false,
+                    meta(false, true),
+                ),
+                thread_with_meta(
+                    "t2",
+                    "p1",
+                    "b",
+                    "2026-12-11T10:00:00Z",
+                    false,
+                    meta(false, true),
+                ),
+            ],
+        );
+        assert_eq!(picked, None);
+        assert_eq!(s.selected, None);
+        assert!(!s.loading_thread);
+        assert_eq!(s.threads.len(), 2, "settled rows are kept, not filtered");
+    }
+
+    #[test]
+    fn shell_preserves_explicit_settled_selection_until_switched() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread_with_meta(
+                    "t-settled",
+                    "p1",
+                    "done",
+                    "2026-12-12T10:00:00Z",
+                    false,
+                    meta(false, true),
+                ),
+                thread("t-visible", "p1", "open", "2026-12-11T10:00:00Z"),
+            ],
+        );
+        assert!(s.select("t-settled"), "explicit pick may choose settled");
+        // A refresh with a newer visible thread does not yank the
+        // user's explicit settled selection away.
+        assert_eq!(
+            s.apply_shell(
+                vec![project("p1", "P1")],
+                vec![
+                    thread("t-newer", "p1", "newer", "2026-12-13T10:00:00Z"),
+                    thread_with_meta(
+                        "t-settled",
+                        "p1",
+                        "done",
+                        "2026-12-12T10:00:00Z",
+                        false,
+                        meta(false, true),
+                    ),
+                ],
+            ),
+            None
+        );
+        assert_eq!(s.selected.as_deref(), Some("t-settled"));
+        assert!(s.select("t-newer"), "switching away ends the hold");
+        assert_eq!(s.selected.as_deref(), Some("t-newer"));
+    }
+
+    #[test]
+    fn shell_repick_after_selected_vanishes_skips_settled() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t-gone", "p1", "gone", "2026-12-13T10:00:00Z")],
+        );
+        assert_eq!(s.selected.as_deref(), Some("t-gone"));
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread_with_meta(
+                    "t-settled",
+                    "p1",
+                    "done",
+                    "2026-12-12T10:00:00Z",
+                    false,
+                    meta(false, true),
+                ),
+                thread("t-visible", "p1", "open", "2026-12-11T10:00:00Z"),
+            ],
+        );
+        assert_eq!(picked.as_deref(), Some("t-visible"));
+
+        // When only settled threads remain, the repick is none.
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t-gone", "p1", "gone", "2026-12-13T10:00:00Z")],
+        );
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread_with_meta(
+                "t-settled",
+                "p1",
+                "done",
+                "2026-12-12T10:00:00Z",
+                false,
+                meta(false, true),
+            )],
+        );
+        assert_eq!(picked, None);
+        assert_eq!(s.selected, None);
+        assert!(!s.loading_thread);
+        assert_eq!(s.threads.len(), 1);
     }
 
     #[test]
@@ -728,6 +1033,11 @@ mod tests {
         assert!(!s.loading_thread);
         assert_eq!(s.message_count("t-new"), 0);
         assert_eq!(s.thread_by_id("t-new").unwrap().title, "New thread");
+        assert_eq!(
+            s.thread_by_id("t-new").unwrap().meta,
+            ThreadMeta::default(),
+            "a created thread starts with no carried-over metadata"
+        );
     }
 
     #[test]

@@ -16,7 +16,12 @@
 //! - reports scroll-bounds changes so the entity can track whether
 //!   the user is detached from the bottom,
 //! - answers scroll queries (distance from bottom, top character,
-//!   scroll a character index to the top) for smart scrolling.
+//!   scroll a character index to the top) for smart scrolling,
+//! - pins Aqua/DarkAqua `NSAppearance` on scroll/clip/text views and
+//!   paints fixed sRGB palette tokens (opaque paper layers, run
+//!   colors, caret, selected-text attributes — never dynamic colors),
+//!   rebuilding all ranges on a palette flip without losing the
+//!   selection.
 //!
 //! Clicks are intercepted in an `NSTextView` subclass `mouseDown:`
 //! override: the clicked glyph is found with
@@ -31,6 +36,7 @@
 
 use super::render::{encode_action, render_message, RenderedSegment, Run, Style};
 use crate::model::{Message, Role};
+use kcode_composer::Palette;
 use objc2::{
     class,
     encode::Encoding,
@@ -41,6 +47,7 @@ use objc2::{
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use std::{
+    cell::Cell,
     ffi::{c_char, c_void, CStr},
     ptr::NonNull,
     sync::{mpsc, OnceLock},
@@ -82,6 +89,27 @@ unsafe impl RefEncode for NSRange {
     const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
 }
 
+/// Opaque `CGColor`. CoreGraphics is not a direct dependency of this
+/// crate, and only the pointer encoding matters for message sends:
+/// a `CGColorRef` is `^{CGColor=}`, never a bare `^v` (`*const c_void`
+/// is rejected by objc2 at runtime for `CGColor`/`colorWithCGColor:`).
+#[repr(C)]
+#[allow(dead_code)] // only ever handled behind a pointer
+struct CGColor {
+    _inner: [u8; 0],
+}
+
+// SAFETY: mirrors the generated `CGColor` encoding in
+// objc2-core-graphics (`cf_objc2_type` named `"CGColor"`).
+unsafe impl Encode for CGColor {
+    const ENCODING: Encoding = Encoding::Struct("CGColor", &[]);
+}
+
+// SAFETY: mirror of the `Encode` impl above.
+unsafe impl RefEncode for CGColor {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
+}
+
 /// Events from AppKit to the transcript entity. `Action` and `Link`
 /// only ever originate from an explicit mouse click.
 #[derive(Debug)]
@@ -102,6 +130,9 @@ pub(crate) struct NativeTranscript {
     scroll: Retained<AnyObject>,
     text_view: Retained<AnyObject>,
     observer: Retained<AnyObject>,
+    /// Palette the attributed ranges were last built with. Interior
+    /// mutability because every builder takes `&self`.
+    palette: Cell<Palette>,
 }
 
 impl NativeTranscript {
@@ -112,7 +143,7 @@ impl NativeTranscript {
     /// Must run on the main thread with AppKit available, which holds
     /// inside GPUI rendering on macOS. Callers gate this to real
     /// (non-test) apps.
-    pub(crate) unsafe fn new(sender: mpsc::Sender<NativeMsg>) -> Self {
+    pub(crate) unsafe fn new(sender: mpsc::Sender<NativeMsg>, palette: Palette) -> Self {
         // SAFETY: AppKit classes are used as documented and every
         // pointer passed here is a live object owned by a `Retained`.
         unsafe {
@@ -122,7 +153,6 @@ impl NativeTranscript {
             let _: () = msg_send![&*scroll, setHasVerticalScroller: true];
             let _: () = msg_send![&*scroll, setHasHorizontalScroller: false];
             let _: () = msg_send![&*scroll, setBorderType: NO_BORDER];
-            let _: () = msg_send![&*scroll, setDrawsBackground: false];
 
             let content: CGSize = msg_send![&*scroll, contentSize];
             let text_frame = CGRect::new(CGPoint::new(0.0, 0.0), content);
@@ -135,7 +165,6 @@ impl NativeTranscript {
             let _: () = msg_send![&*text_view, setSelectable: true];
             let _: () = msg_send![&*text_view, setAllowsUndo: false];
             let _: () = msg_send![&*text_view, setRichText: true];
-            let _: () = msg_send![&*text_view, setDrawsBackground: false];
             let _: () =
                 msg_send![&*text_view, setTextContainerInset: CGSize::new(INSET_X, INSET_Y)];
 
@@ -156,6 +185,10 @@ impl NativeTranscript {
 
             // Observe clip-view bounds so scroll-ups are reported.
             let clip_view: *mut AnyObject = msg_send![&*scroll, contentView];
+            // Pin appearance and opaque paper surfaces before the first
+            // draw, so a dark window never shows light colors (or the
+            // window showing through a transparent text view).
+            apply_view_style(&scroll, clip_view, &text_view, palette);
             let _: () = msg_send![clip_view, setPostsBoundsChangedNotifications: true];
             let obs_alloc: Allocated<AnyObject> = msg_send![bounds_observer_class(), alloc];
             let observer: Retained<AnyObject> = msg_send![obs_alloc, init];
@@ -171,6 +204,7 @@ impl NativeTranscript {
                 scroll,
                 text_view,
                 observer,
+                palette: Cell::new(palette),
             }
         }
     }
@@ -178,6 +212,60 @@ impl NativeTranscript {
     /// Pointer for `gpui::NativeView::new`.
     pub(crate) fn as_void_ptr(&self) -> NonNull<c_void> {
         NonNull::from(&*self.scroll).cast()
+    }
+
+    /// Switch every surface and attributed range to `palette`: view
+    /// appearance/backgrounds/caret/selection first, then a full
+    /// rebuild of all ranges from `segments`. The selection range is
+    /// preserved (clamped to the rebuilt document); the caller owns
+    /// scroll-anchor restoration, which is purely geometric.
+    pub(crate) fn apply_palette(&self, palette: Palette, segments: &[RenderedSegment]) {
+        let selection = self.selected_range();
+        self.palette.set(palette);
+        // SAFETY: the views are live for as long as `self` is.
+        unsafe {
+            let clip_view: *mut AnyObject = msg_send![&*self.scroll, contentView];
+            apply_view_style(&self.scroll, clip_view, &self.text_view, palette);
+        }
+        self.set_all(segments);
+        self.set_selected_range(selection);
+    }
+
+    /// Current selection as `(location, length)` in UTF-16 units.
+    pub(crate) fn selected_range(&self) -> (usize, usize) {
+        // SAFETY: the text view is live for as long as `self` is.
+        unsafe {
+            let range: NSRange = msg_send![&*self.text_view, selectedRange];
+            (range.location, range.length)
+        }
+    }
+
+    /// Restore a selection, clamped to the current document.
+    pub(crate) fn set_selected_range(&self, selection: (usize, usize)) {
+        // SAFETY: the text view is live for as long as `self` is.
+        unsafe {
+            let len = self.storage_len();
+            let location = selection.0.min(len);
+            let length = selection.1.min(len - location);
+            let _: () = msg_send![&*self.text_view,
+                setSelectedRange: NSRange { location, length }];
+        }
+    }
+
+    /// Whether the document actually stored in the text view contains
+    /// `needle`. Reads `textStorage.string` in place; the needle is
+    /// never part of any log or error.
+    pub(crate) fn stored_text_contains(&self, needle: &str) -> bool {
+        // SAFETY: the text storage is live for as long as `self` is.
+        unsafe {
+            let storage = self.storage();
+            let string: *mut AnyObject = msg_send![storage, string];
+            if string.is_null() {
+                return false;
+            }
+            let ns_needle = ns_string_from_str(needle);
+            msg_send![string, containsString: &*ns_needle]
+        }
     }
 
     fn storage(&self) -> *mut AnyObject {
@@ -199,13 +287,15 @@ impl NativeTranscript {
             let ms_alloc: Allocated<AnyObject> =
                 msg_send![class!(NSMutableAttributedString), alloc];
             let ms: Retained<AnyObject> = msg_send![ms_alloc, init];
+            let palette = self.palette.get();
             for (i, seg) in segments.iter().enumerate() {
                 if i > 0 {
-                    let sep = attributed_string(&Run::plain("\n\n", Style::Body), &seg.id);
+                    let sep =
+                        attributed_string(&Run::plain("\n\n", Style::Body), &seg.id, palette);
                     let _: () = msg_send![&*ms, appendAttributedString: &*sep];
                 }
                 for run in &seg.runs {
-                    let attr = attributed_string(run, &seg.id);
+                    let attr = attributed_string(run, &seg.id, palette);
                     let _: () = msg_send![&*ms, appendAttributedString: &*attr];
                 }
             }
@@ -231,7 +321,7 @@ impl NativeTranscript {
             let _: () = msg_send![storage,
                 replaceCharactersInRange: NSRange { location: start, length: old_len },
                 withString: &*ns];
-            apply_run_attrs(storage, start, seg);
+            apply_run_attrs(storage, start, seg, self.palette.get());
             let _: () = msg_send![storage, endEditing];
         }
         self.sync_frame_height();
@@ -255,7 +345,7 @@ impl NativeTranscript {
             let _: () = msg_send![storage,
                 replaceCharactersInRange: NSRange { location: len, length: 0 },
                 withString: &*ns];
-            apply_run_attrs(storage, base, seg);
+            apply_run_attrs(storage, base, seg, self.palette.get());
             let _: () = msg_send![storage, endEditing];
         }
         self.sync_frame_height();
@@ -449,7 +539,12 @@ impl Drop for NativeTranscript {
 /// # Safety
 ///
 /// `storage` must be a live `NSTextStorage` on the main thread.
-unsafe fn apply_run_attrs(storage: *mut AnyObject, base: usize, seg: &RenderedSegment) {
+unsafe fn apply_run_attrs(
+    storage: *mut AnyObject,
+    base: usize,
+    seg: &RenderedSegment,
+    palette: Palette,
+) {
     // SAFETY: the caller upholds the contract above.
     unsafe {
         for (i, run) in seg.runs.iter().enumerate() {
@@ -459,7 +554,7 @@ unsafe fn apply_run_attrs(storage: *mut AnyObject, base: usize, seg: &RenderedSe
             if len == 0 {
                 continue;
             }
-            let dict = attrs_dict(run, &seg.id);
+            let dict = attrs_dict(run, &seg.id, palette);
             let _: () = msg_send![storage,
                 setAttributes: &*dict,
                 range: NSRange { location: base + loc, length: len }];
@@ -472,12 +567,16 @@ unsafe fn apply_run_attrs(storage: *mut AnyObject, base: usize, seg: &RenderedSe
 /// # Safety
 ///
 /// AppKit calls on the main thread.
-unsafe fn attributed_string(run: &Run, message_id: &str) -> Retained<AnyObject> {
+unsafe fn attributed_string(
+    run: &Run,
+    message_id: &str,
+    palette: Palette,
+) -> Retained<AnyObject> {
     // SAFETY: the caller upholds the contract above.
     unsafe {
         let alloc: Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
         let ns = ns_string_from_str(&run.text);
-        let dict = attrs_dict(run, message_id);
+        let dict = attrs_dict(run, message_id, palette);
         msg_send![alloc, initWithString: &*ns, attributes: &*dict]
     }
 }
@@ -489,7 +588,7 @@ unsafe fn attributed_string(run: &Run, message_id: &str) -> Retained<AnyObject> 
 /// # Safety
 ///
 /// AppKit calls on the main thread.
-unsafe fn attrs_dict(run: &Run, message_id: &str) -> Retained<AnyObject> {
+unsafe fn attrs_dict(run: &Run, message_id: &str, palette: Palette) -> Retained<AnyObject> {
     // SAFETY: the caller upholds the contract above.
     unsafe {
         let alloc: Allocated<AnyObject> = msg_send![class!(NSMutableDictionary), alloc];
@@ -504,10 +603,10 @@ unsafe fn attrs_dict(run: &Run, message_id: &str) -> Retained<AnyObject> {
         set("NSFont", &font);
 
         let linked = run.link.is_some();
-        let color = color_for(run, linked);
+        let color = color_for(run, linked, palette);
         set("NSColor", &color);
 
-        if let Some(bg) = background_for(run) {
+        if let Some(bg) = background_for(run, palette) {
             set("NSBackgroundColor", &bg);
         }
         if linked {
@@ -621,46 +720,133 @@ unsafe fn font_for(run: &Run) -> Retained<AnyObject> {
     }
 }
 
+/// Fixed sRGB color from a `0xRRGGBB` palette token. Never a dynamic
+/// (appearance-resolved) color: the token already encodes the
+/// appearance, and the views are pinned to the matching
+/// `NSAppearance`, so drawing cannot drift from the stored values.
+///
 /// # Safety
 ///
 /// AppKit calls on the main thread.
-unsafe fn color_for(run: &Run, linked: bool) -> Retained<AnyObject> {
+unsafe fn srgb_color(rgb: u32) -> Retained<AnyObject> {
     // SAFETY: the caller upholds the contract above.
     unsafe {
-        let rgb = if linked {
-            0x4055c8 // indigo accent
-        } else {
-            match run.style {
-                Style::Meta | Style::CodeHeader | Style::Quote => 0x637083, // muted slate
-                Style::CodeCopy => 0x4055c8,
-                Style::ToolDetail => 0x3c4756,
-                Style::Heading(_) | Style::ToolSummary => 0x202831, // navy
-                _ => 0x202831,
-            }
-        };
         let r = ((rgb >> 16) & 0xff) as f64 / 255.0;
         let g = ((rgb >> 8) & 0xff) as f64 / 255.0;
         let b = (rgb & 0xff) as f64 / 255.0;
-        msg_send![class!(NSColor), colorWithRed: r, green: g, blue: b, alpha: 1.0_f64]
+        msg_send![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0_f64]
+    }
+}
+
+/// Pin `NSAppearance` (Aqua/DarkAqua) on the scroll view, its clip
+/// view, and the text view, then fill every surface with the palette:
+/// opaque paper backgrounds (view and layer), navy text color, caret
+/// color, and selection attributes.
+///
+/// # Safety
+///
+/// The views must be live AppKit objects on the main thread.
+unsafe fn apply_view_style(
+    scroll: &AnyObject,
+    clip_view: *mut AnyObject,
+    text_view: &AnyObject,
+    palette: Palette,
+) {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let appearance_name = if palette.dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        };
+        let name = ns_string_from_str(appearance_name);
+        let raw_appearance: *mut AnyObject =
+            msg_send![class!(NSAppearance), appearanceNamed: &*name];
+        if let Some(appearance) = retain_raw(raw_appearance) {
+            let _: () = msg_send![scroll, setAppearance: &*appearance];
+            if !clip_view.is_null() {
+                let clip = &*clip_view;
+                let _: () = msg_send![clip, setAppearance: &*appearance];
+            }
+            let _: () = msg_send![text_view, setAppearance: &*appearance];
+        }
+
+        let paper = srgb_color(palette.paper);
+        for view in [scroll, text_view] {
+            let _: () = msg_send![view, setDrawsBackground: true];
+            let _: () = msg_send![view, setBackgroundColor: &*paper];
+            let _: () = msg_send![view, setWantsLayer: true];
+            let layer: *mut AnyObject = msg_send![view, layer];
+            if !layer.is_null() {
+                let cg: *const CGColor = msg_send![&*paper, CGColor];
+                let _: () = msg_send![layer, setOpaque: true];
+                let _: () = msg_send![layer, setBackgroundColor: cg];
+            }
+            let _: () = msg_send![view, setNeedsDisplay: true];
+        }
+        if !clip_view.is_null() {
+            let clip = &*clip_view;
+            let _: () = msg_send![clip, setDrawsBackground: true];
+            let _: () = msg_send![clip, setBackgroundColor: &*paper];
+        }
+
+        let text_color = srgb_color(palette.navy);
+        let _: () = msg_send![text_view, setTextColor: &*text_color];
+        let caret = srgb_color(palette.caret);
+        let _: () = msg_send![text_view, setInsertionPointColor: &*caret];
+
+        // Selected-text attributes are the public selection-color hook:
+        // temporary foreground/background applied only to the selection.
+        let sel_bg = srgb_color(palette.selection);
+        let sel_fg = srgb_color(palette.selection_text);
+        let alloc: Allocated<AnyObject> = msg_send![class!(NSMutableDictionary), alloc];
+        let dict: Retained<AnyObject> = msg_send![alloc, init];
+        let fg_key = ns_string_from_str("NSColor");
+        let _: () = msg_send![&*dict, setObject: &*sel_fg, forKey: &*fg_key];
+        let bg_key = ns_string_from_str("NSBackgroundColor");
+        let _: () = msg_send![&*dict, setObject: &*sel_bg, forKey: &*bg_key];
+        let _: () = msg_send![text_view, setSelectedTextAttributes: &*dict];
     }
 }
 
 /// # Safety
 ///
 /// AppKit calls on the main thread.
-unsafe fn background_for(run: &Run) -> Option<Retained<AnyObject>> {
+unsafe fn color_for(run: &Run, linked: bool, palette: Palette) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let rgb = if linked {
+            palette.indigo
+        } else {
+            match run.style {
+                // Role label and headings carry the primary text color.
+                Style::Meta | Style::Heading(_) | Style::ToolSummary => palette.navy,
+                Style::CodeHeader | Style::Quote | Style::ToolDetail => palette.slate,
+                Style::CodeCopy => palette.indigo,
+                Style::InlineCode => palette.inline_text,
+                Style::CodeBlock => palette.code_text,
+                _ => palette.navy,
+            }
+        };
+        srgb_color(rgb)
+    }
+}
+
+/// # Safety
+///
+/// AppKit calls on the main thread.
+unsafe fn background_for(run: &Run, palette: Palette) -> Option<Retained<AnyObject>> {
     // SAFETY: the caller upholds the contract above.
     unsafe {
         let rgb = match run.style {
-            Style::InlineCode => 0xeef0f4,
-            Style::CodeBlock => 0xf5f6f8, // mist
-            Style::ToolDetail => 0xf5f6f8,
+            Style::InlineCode => palette.inline_bg,
+            // Header (language + Copy) sits on the block background so
+            // the whole fenced block reads as one surface.
+            Style::CodeBlock | Style::CodeHeader | Style::CodeCopy => palette.code_bg,
+            Style::ToolDetail => palette.mist,
             _ => return None,
         };
-        let r = ((rgb >> 16) & 0xff) as f64 / 255.0;
-        let g = ((rgb >> 8) & 0xff) as f64 / 255.0;
-        let b = (rgb & 0xff) as f64 / 255.0;
-        Some(msg_send![class!(NSColor), colorWithRed: r, green: g, blue: b, alpha: 1.0_f64])
+        Some(srgb_color(rgb))
     }
 }
 
@@ -1109,6 +1295,133 @@ fn drift_ok(expected: usize, got: usize, tolerance: usize) -> bool {
     (expected as i64 - got as i64).abs() <= tolerance as i64
 }
 
+/// Effective `NSAppearance` name of a live view (layout-proof reads).
+///
+/// # Safety
+///
+/// `view` must be a live AppKit view on the main thread.
+unsafe fn effective_appearance_name(view: &AnyObject) -> String {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let appearance: *mut AnyObject = msg_send![view, effectiveAppearance];
+        if appearance.is_null() {
+            return String::new();
+        }
+        let name: *mut AnyObject = msg_send![appearance, name];
+        if name.is_null() {
+            return String::new();
+        }
+        let utf8: *const c_char = msg_send![name, UTF8String];
+        if utf8.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(utf8).to_string_lossy().into_owned()
+        }
+    }
+}
+
+/// sRGB `(r, g, b, a)` components of an `NSColor` (layout-proof reads).
+///
+/// # Safety
+///
+/// `color` must be a live `NSColor` (or null) on the main thread.
+unsafe fn srgb_components(color: *mut AnyObject) -> Option<(f64, f64, f64, f64)> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        if color.is_null() {
+            return None;
+        }
+        let space: *mut AnyObject = msg_send![class!(NSColorSpace), sRGBColorSpace];
+        if space.is_null() {
+            return None;
+        }
+        let converted: *mut AnyObject = msg_send![color, colorUsingColorSpace: space];
+        if converted.is_null() {
+            return None;
+        }
+        let (mut r, mut g, mut b, mut a) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+        let _: () = msg_send![converted,
+            getRed: &mut r,
+            green: &mut g,
+            blue: &mut b,
+            alpha: &mut a];
+        Some((r, g, b, a))
+    }
+}
+
+/// Whether sRGB components match a `0xRRGGBB` token (tolerant of the
+/// CGColor round-trip through a view layer).
+fn token_matches(components: Option<(f64, f64, f64, f64)>, token: u32) -> bool {
+    let Some((r, g, b, a)) = components else {
+        return false;
+    };
+    let channel = |shift: u32| ((token >> shift) & 0xff) as f64 / 255.0;
+    (r - channel(16)).abs() <= 0.01
+        && (g - channel(8)).abs() <= 0.01
+        && (b - channel(0)).abs() <= 0.01
+        && (a - 1.0).abs() <= 0.01
+}
+
+/// sRGB components of a view's layer background color, if layer-backed.
+///
+/// # Safety
+///
+/// `view` must be a live AppKit view on the main thread.
+unsafe fn layer_bg_components(view: &AnyObject) -> Option<(f64, f64, f64, f64)> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if layer.is_null() {
+            return None;
+        }
+        let cg: *const CGColor = msg_send![layer, backgroundColor];
+        if cg.is_null() {
+            return None;
+        }
+        let color: *mut AnyObject = msg_send![class!(NSColor), colorWithCGColor: cg];
+        srgb_components(color)
+    }
+}
+
+/// Whether a view's layer exists and is marked opaque.
+///
+/// # Safety
+///
+/// `view` must be a live AppKit view on the main thread.
+unsafe fn layer_is_opaque(view: &AnyObject) -> bool {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if layer.is_null() {
+            return false;
+        }
+        msg_send![layer, isOpaque]
+    }
+}
+
+/// `NSColor` attribute `key` stored at a UTF-16 index, if present.
+///
+/// # Safety
+///
+/// `native`'s views are live and this runs on the main thread.
+unsafe fn storage_color(native: &NativeTranscript, index: usize, key: &str) -> *mut AnyObject {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let storage = native.storage();
+        if index >= native.storage_len() {
+            return std::ptr::null_mut();
+        }
+        let attrs: *mut AnyObject = msg_send![storage,
+            attributesAtIndex: index,
+            effectiveRange: std::ptr::null_mut::<NSRange>()];
+        if attrs.is_null() {
+            return std::ptr::null_mut();
+        }
+        let ns_key = ns_string_from_str(key);
+        msg_send![attrs, objectForKey: &*ns_key]
+    }
+}
+
 /// Self-contained macOS layout proof, exposed to the shell as
 /// `crate::transcript::layout_proof` for AppKit-main-thread harnesses
 /// (e.g. a `--poc-smoke` flag). Builds a real
@@ -1133,7 +1446,12 @@ fn drift_ok(expected: usize, got: usize, tolerance: usize) -> bool {
 /// prepend-anchor preservation (scroll to a
 /// marker glyph, prepend a tall segment, scroll to the same marker
 /// at its shifted index, and confirm the top glyph and scroll Y are
-/// consistent with only the prepended height added).
+/// consistent with only the prepended height added). It then flips
+/// this transcript between the dark and light palettes — its own
+/// views only, never a global appearance — and verifies effective
+/// AppKit appearance, opaque paper drawing, stored run colors for
+/// body/role/heading/link/inline/fenced code, and that anchor and
+/// selection survive each rebuild.
 ///
 /// Nothing is displayed, clicked, copied, or opened: no pasteboard
 /// writes and no browser launches occur. Returns a one-line summary
@@ -1161,7 +1479,7 @@ pub fn layout_proof() -> Result<String, String> {
     // SAFETY: harnesses call this on the main thread with AppKit
     // present (see the doc comment); the proof never installs its
     // views into a window.
-    let native = unsafe { NativeTranscript::new(sender) };
+    let native = unsafe { NativeTranscript::new(sender, Palette::new(false)) };
     native.set_all(std::slice::from_ref(&seg));
 
     let doc_height = native.document_height();
@@ -1450,8 +1768,178 @@ pub fn layout_proof() -> Result<String, String> {
         ));
     }
 
+    // Live palette flips on this proof transcript alone (no global
+    // appearance is touched): dark, then back to light. Only colors
+    // change, so glyph positions, the scroll anchor, and the
+    // selection must survive each rebuild. Error strings carry static
+    // labels only — never document text.
+    let palette_text = format!(
+        "# Head\n\n{}\n\nBody `inline_code` and [docs](https://example.com/docs) here.\n\n```rust\nlet proof = 1;\n```\n\n{}",
+        filler(8, "F"),
+        filler(20, "G")
+    );
+    let palette_seg = render_message(
+        &Message::new("proof-palette", Role::Assistant, &palette_text),
+        false,
+    );
+    let run_at = |pred: &dyn Fn(&Run) -> bool| -> Result<(usize, usize), String> {
+        let idx = palette_seg
+            .runs
+            .iter()
+            .position(pred)
+            .ok_or("proof: palette run missing from render")?;
+        palette_seg
+            .run_utf16_range(idx)
+            .ok_or_else(|| "proof: palette run range".to_string())
+    };
+    let (meta_loc, _) = run_at(&|r| r.style == Style::Meta)?;
+    let (heading_loc, _) = run_at(&|r| r.style == Style::Heading(1))?;
+    let (body_loc, _) = run_at(&|r| r.style == Style::Body && r.text.contains("Body"))?;
+    let (link_loc2, _) = run_at(&|r| r.link.is_some())?;
+    let (inline_loc, inline_len) = run_at(&|r| r.style == Style::InlineCode)?;
+    let (code_loc, _) =
+        run_at(&|r| r.style == Style::CodeBlock && r.text.contains("let proof"))?;
+
+    native.set_all(std::slice::from_ref(&palette_seg));
+    native.set_selected_range((inline_loc, inline_len));
+    native.scroll_top_to_utf16(inline_loc);
+    // The insertion-point probe at the scrolled-to glyph can round to
+    // the start of that glyph's line, so the actually visible top —
+    // not the target index — is the ground truth the flips must
+    // reproduce exactly.
+    let flip_y = native.origin_y();
+    let flip_top = native.top_utf16_index();
+    if flip_y <= 0.0 {
+        return Err("proof: pre-flip anchor did not scroll".to_string());
+    }
+
+    for dark in [true, false] {
+        let palette = Palette::new(dark);
+        let theme = if dark { "dark" } else { "light" };
+        let want_appearance = if dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        };
+        native.apply_palette(palette, std::slice::from_ref(&palette_seg));
+
+        // Effective appearance pinned on scroll, clip, and text views.
+        // SAFETY: main thread, live views.
+        let (scroll_name, clip_name, text_name) = unsafe {
+            let clip = native.clip_view();
+            let clip_ref: &AnyObject = if clip.is_null() {
+                &native.text_view
+            } else {
+                &*clip
+            };
+            (
+                effective_appearance_name(&native.scroll),
+                effective_appearance_name(clip_ref),
+                effective_appearance_name(&native.text_view),
+            )
+        };
+        if scroll_name != want_appearance
+            || clip_name != want_appearance
+            || text_name != want_appearance
+        {
+            return Err(format!(
+                "proof: {theme} effective appearance mismatch (scroll={scroll_name} clip={clip_name} text={text_name})"
+            ));
+        }
+
+        // Opaque paper drawing: background colors, layer fill, caret,
+        // and selection attributes all carry the palette tokens.
+        // SAFETY: main thread, live views.
+        let drawing_ok = unsafe {
+            let clip = native.clip_view();
+            let clip_ref: &AnyObject = if clip.is_null() {
+                &native.scroll
+            } else {
+                &*clip
+            };
+            let scroll_bg: *mut AnyObject = msg_send![&*native.scroll, backgroundColor];
+            let clip_bg: *mut AnyObject = msg_send![clip_ref, backgroundColor];
+            let text_bg: *mut AnyObject = msg_send![&*native.text_view, backgroundColor];
+            let caret_color: *mut AnyObject =
+                msg_send![&*native.text_view, insertionPointColor];
+            let sel_attrs: *mut AnyObject =
+                msg_send![&*native.text_view, selectedTextAttributes];
+            let (sel_fg, sel_bg) = if sel_attrs.is_null() {
+                (std::ptr::null_mut(), std::ptr::null_mut())
+            } else {
+                let fg_key = ns_string_from_str("NSColor");
+                let bg_key = ns_string_from_str("NSBackgroundColor");
+                (
+                    msg_send![sel_attrs, objectForKey: &*fg_key],
+                    msg_send![sel_attrs, objectForKey: &*bg_key],
+                )
+            };
+            let draws_scroll: bool = msg_send![&*native.scroll, drawsBackground];
+            let draws_clip: bool = msg_send![clip_ref, drawsBackground];
+            let draws_text: bool = msg_send![&*native.text_view, drawsBackground];
+            let views = [&*native.scroll, &*native.text_view];
+            draws_scroll
+                && draws_clip
+                && draws_text
+                && token_matches(srgb_components(scroll_bg), palette.paper)
+                && token_matches(srgb_components(clip_bg), palette.paper)
+                && token_matches(srgb_components(text_bg), palette.paper)
+                && token_matches(srgb_components(caret_color), palette.caret)
+                && token_matches(srgb_components(sel_bg), palette.selection)
+                && token_matches(srgb_components(sel_fg), palette.selection_text)
+                && views
+                    .iter()
+                    .all(|v| layer_is_opaque(v) && token_matches(layer_bg_components(v), palette.paper))
+        };
+        if !drawing_ok {
+            return Err(format!("proof: {theme} drawing tokens mismatch"));
+        }
+
+        // Stored run colors in the real text storage.
+        let run_color = |loc: usize, key: &str, token: u32| {
+            // SAFETY: main thread, live views, indexes in the document.
+            unsafe {
+                token_matches(srgb_components(storage_color(&native, loc, key)), token)
+            }
+        };
+        let colors_ok = run_color(meta_loc, "NSColor", palette.navy)
+            && run_color(heading_loc, "NSColor", palette.navy)
+            && run_color(body_loc, "NSColor", palette.navy)
+            && run_color(link_loc2, "NSColor", palette.indigo)
+            && run_color(inline_loc, "NSColor", palette.inline_text)
+            && run_color(inline_loc, "NSBackgroundColor", palette.inline_bg)
+            && run_color(code_loc, "NSColor", palette.code_text)
+            && run_color(code_loc, "NSBackgroundColor", palette.code_bg);
+        if !colors_ok {
+            return Err(format!("proof: {theme} stored run colors mismatch"));
+        }
+
+        // Selection survives the rebuild verbatim; the caller-side
+        // anchor restore (scroll the same glyph back to the top, as
+        // the transcript entity does) lands on the same geometry.
+        if native.selected_range() != (inline_loc, inline_len) {
+            return Err(format!("proof: {theme} flip lost the selection"));
+        }
+        native.scroll_top_to_utf16(inline_loc);
+        let top_after_flip = native.top_utf16_index();
+        if top_after_flip != flip_top || native.origin_y() != flip_y {
+            return Err(format!(
+                "proof: {theme} flip moved the visible top (top {top_after_flip} vs {flip_top}, y {:.1} vs {flip_y:.1})",
+                native.origin_y()
+            ));
+        }
+    }
+
+    // The stored native string is what `rendered_matches` checks.
+    if !native.stored_text_contains("inline_code") {
+        return Err("proof: stored native text missing inline code".to_string());
+    }
+    if native.stored_text_contains("proof-absent-marker") {
+        return Err("proof: stored native text matched an absent marker".to_string());
+    }
+
     Ok(format!(
-        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={}",
+        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={} palette=ok appearances=ok drawing=ok run_colors=ok anchor_selection=ok",
         height_after - height_before,
         y_after - y_before,
         seg.utf16_len()

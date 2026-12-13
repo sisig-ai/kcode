@@ -84,7 +84,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kcode_gpui_spike::model::{Message, Project, Role};
-use kcode_gpui_spike::session::{Command, Event, Session, Thread};
+use kcode_gpui_spike::session::{Command, Event, Session, Thread, ThreadMeta};
 
 const PHASE_TIMEOUT: Duration = Duration::from_secs(60);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -326,6 +326,8 @@ struct Observed {
     assistant_updates_by_thread: HashMap<String, usize>,
     last_assistant_text_len: HashMap<String, usize>,
     working_latest: HashMap<String, bool>,
+    latest_meta: HashMap<String, ThreadMeta>,
+    thread_errors: Vec<(String, String)>,
     ever_active: HashSet<String>,
     sent_by_thread: HashMap<String, usize>,
     rejected: Vec<(String, String, String)>,
@@ -402,6 +404,12 @@ impl Observed {
                     self.ever_active.insert(thread_id);
                 }
             }
+            Event::Metadata { thread_id, meta } => {
+                self.latest_meta.insert(thread_id, meta);
+            }
+            Event::ThreadError { thread_id, reason } => {
+                self.thread_errors.push((thread_id, reason));
+            }
             Event::Sent(thread_id) => {
                 *self.sent_by_thread.entry(thread_id).or_insert(0) += 1;
             }
@@ -439,7 +447,7 @@ impl Observed {
 
     fn diagnostics(&self) -> String {
         format!(
-            "{{\"type\":\"diagnostics\",\"detail\":\"connected={} disconnected={} reconnecting={} errors={} shellThreads={} historyEvents={} created={} rejected={}\"}}",
+            "{{\"type\":\"diagnostics\",\"detail\":\"connected={} disconnected={} reconnecting={} errors={} shellThreads={} historyEvents={} created={} rejected={} metadatas={} threadErrors={}\"}}",
             self.connected_count,
             self.disconnected_count,
             self.reconnecting_count,
@@ -447,7 +455,9 @@ impl Observed {
             self.threads.len(),
             self.history_events,
             self.created.len(),
-            self.rejected.len()
+            self.rejected.len(),
+            self.latest_meta.len(),
+            self.thread_errors.len()
         )
     }
 }

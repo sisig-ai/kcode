@@ -34,6 +34,16 @@ export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_PROFILE_DEV_DEBUG=0
 export ZERO_AR_DATE=1
 
+# Build stamp for the binary's option_env!("KCODE_GPUI_SHA"): export
+# the short HEAD sha before the locked build. Taken from git only
+# (never from the environment/caller) and validated as lowercase hex
+# before it enters the build environment.
+KCODE_GPUI_SHA=$(git rev-parse --short=10 HEAD)
+case "$KCODE_GPUI_SHA" in
+  ''|*[!0-9a-f]*) echo "build-app: invalid git sha: $KCODE_GPUI_SHA" >&2; exit 1 ;;
+esac
+export KCODE_GPUI_SHA
+
 # Strip build-machine paths from the binary. Encoded rustflags keep
 # paths containing spaces intact; longest prefixes come first.
 SEP=$(printf '\037')

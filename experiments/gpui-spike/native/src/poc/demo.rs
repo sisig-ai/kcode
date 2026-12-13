@@ -6,7 +6,7 @@
 //! remaining lines details), matching the live session's convention.
 
 use crate::model::{Message, Project, Role};
-use crate::session::Thread as SessionThread;
+use crate::session::{Thread as SessionThread, ThreadMeta};
 use std::collections::BTreeMap;
 
 /// Messages revealed per page when paging demo history backwards.
@@ -23,13 +23,21 @@ fn msg(id: &str, role: Role, text: &str) -> Message {
     Message::new(id.to_string(), role, text.to_string())
 }
 
-fn thread(id: &str, project: &str, title: &str, updated: &str, working: bool) -> SessionThread {
+fn thread(
+    id: &str,
+    project: &str,
+    title: &str,
+    updated: &str,
+    working: bool,
+    meta: ThreadMeta,
+) -> SessionThread {
     SessionThread {
         id: id.to_string(),
         project_id: project.to_string(),
         title: title.to_string(),
         updated_at: updated.to_string(),
         working,
+        meta,
     }
 }
 
@@ -96,6 +104,10 @@ pub fn demo_data() -> DemoData {
             name: "Home lab".to_string(),
         },
     ];
+    // Each thread carries its own believable metadata: one waiting
+    // example (the release-notes draft run) and one settled example
+    // (the finished backup check, hidden until Show settled). The
+    // latest thread stays non-settled, so Demo still opens on it.
     let threads = vec![
         thread(
             "demo-t-rail",
@@ -103,6 +115,17 @@ pub fn demo_data() -> DemoData {
             "Reworking the GPUI timeline anchor",
             "2026-12-13T15:48:00Z",
             false,
+            ThreadMeta {
+                provider: Some("codex".to_string()),
+                model: Some("gpt-5-codex".to_string()),
+                effort: Some("high".to_string()),
+                runtime_mode: Some("approval-required".to_string()),
+                interaction_mode: Some("default".to_string()),
+                branch: Some("kp-gpui-timeline-anchor".to_string()),
+                worktree: Some("gpui-timeline-anchor".to_string()),
+                waiting: false,
+                settled: false,
+            },
         ),
         thread(
             "demo-t-density",
@@ -110,6 +133,17 @@ pub fn demo_data() -> DemoData {
             "Sidebar grouping and density",
             "2026-12-13T14:05:00Z",
             false,
+            ThreadMeta {
+                provider: Some("devReplay".to_string()),
+                model: Some("showcase".to_string()),
+                effort: Some("medium".to_string()),
+                runtime_mode: Some("approval-required".to_string()),
+                interaction_mode: Some("default".to_string()),
+                branch: Some("main".to_string()),
+                worktree: None,
+                waiting: false,
+                settled: false,
+            },
         ),
         thread(
             "demo-t-release",
@@ -117,6 +151,17 @@ pub fn demo_data() -> DemoData {
             "Release notes for the December update",
             "2026-12-12T17:20:00Z",
             true,
+            ThreadMeta {
+                provider: Some("devReplay".to_string()),
+                model: Some("multi-turn".to_string()),
+                effort: Some("low".to_string()),
+                runtime_mode: Some("approval-required".to_string()),
+                interaction_mode: Some("default".to_string()),
+                branch: Some("kp-december-release-notes".to_string()),
+                worktree: None,
+                waiting: true,
+                settled: false,
+            },
         ),
         thread(
             "demo-t-standup",
@@ -124,6 +169,17 @@ pub fn demo_data() -> DemoData {
             "Standup notes, week 50",
             "2026-12-11T09:15:00Z",
             false,
+            ThreadMeta {
+                provider: Some("codex".to_string()),
+                model: Some("gpt-5-codex".to_string()),
+                effort: Some("low".to_string()),
+                runtime_mode: Some("approval-required".to_string()),
+                interaction_mode: Some("default".to_string()),
+                branch: Some("main".to_string()),
+                worktree: None,
+                waiting: false,
+                settled: false,
+            },
         ),
         thread(
             "demo-t-backup",
@@ -131,6 +187,17 @@ pub fn demo_data() -> DemoData {
             "Quiet-hours backup check",
             "2026-12-10T23:40:00Z",
             false,
+            ThreadMeta {
+                provider: Some("devReplay".to_string()),
+                model: Some("showcase".to_string()),
+                effort: Some("low".to_string()),
+                runtime_mode: Some("approval-required".to_string()),
+                interaction_mode: Some("default".to_string()),
+                branch: None,
+                worktree: None,
+                waiting: false,
+                settled: true,
+            },
         ),
         thread(
             "demo-t-scratch",
@@ -138,6 +205,7 @@ pub fn demo_data() -> DemoData {
             "Scratchpad",
             "2026-12-09T08:00:00Z",
             false,
+            ThreadMeta::default(),
         ),
     ];
     let mut histories: BTreeMap<String, Vec<Message>> = BTreeMap::new();
@@ -321,6 +389,9 @@ impl DemoEngine {
             title: "New thread".to_string(),
             updated_at: updated_at.to_string(),
             working: false,
+            // A fresh thread has no selection yet; never inherit the
+            // metadata of whichever thread was open before it.
+            meta: ThreadMeta::default(),
         };
         self.data.histories.insert(created.id.clone(), Vec::new());
         self.loaded_start.insert(created.id.clone(), 0);
@@ -474,10 +545,66 @@ mod tests {
     }
 
     #[test]
+    fn demo_metadata_is_per_thread_with_waiting_and_settled_examples() {
+        let data = demo_data();
+        let by_id = |id: &str| {
+            data.threads
+                .iter()
+                .find(|t| t.id == id)
+                .unwrap_or_else(|| panic!("demo thread {id}"))
+        };
+        let waiting: Vec<&str> = data
+            .threads
+            .iter()
+            .filter(|t| t.meta.waiting)
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(waiting, vec!["demo-t-release"]);
+        let settled: Vec<&str> = data
+            .threads
+            .iter()
+            .filter(|t| t.meta.settled)
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(settled, vec!["demo-t-backup"]);
+
+        let rail = by_id("demo-t-rail");
+        assert!(
+            !rail.meta.waiting && !rail.meta.settled,
+            "the latest demo thread stays the default-visible pick"
+        );
+        assert_eq!(rail.meta.provider.as_deref(), Some("codex"));
+        assert_eq!(rail.meta.model.as_deref(), Some("gpt-5-codex"));
+        assert_eq!(rail.meta.effort.as_deref(), Some("high"));
+        assert_eq!(rail.meta.runtime_mode.as_deref(), Some("approval-required"));
+        assert_eq!(rail.meta.branch.as_deref(), Some("kp-gpui-timeline-anchor"));
+        assert_eq!(rail.meta.worktree.as_deref(), Some("gpui-timeline-anchor"));
+
+        let release = by_id("demo-t-release");
+        assert!(release.working && release.meta.waiting && !release.meta.settled);
+        assert_eq!(release.meta.model.as_deref(), Some("multi-turn"));
+
+        let backup = by_id("demo-t-backup");
+        assert!(!backup.working && backup.meta.settled && !backup.meta.waiting);
+
+        assert_eq!(by_id("demo-t-scratch").meta, ThreadMeta::default());
+        assert_ne!(
+            rail.meta,
+            by_id("demo-t-density").meta,
+            "threads do not share one metadata value"
+        );
+    }
+
+    #[test]
     fn demo_new_thread_and_retitle() {
         let mut engine = DemoEngine::new();
         let created = engine.new_thread("demo-p-kcode", "2026-12-13T16:00:00Z");
         assert_eq!(created.title, "New thread");
+        assert_eq!(
+            created.meta,
+            ThreadMeta::default(),
+            "a new demo thread inherits no other thread's metadata"
+        );
         let (page, has_more) = engine.page(&created.id);
         assert!(page.is_empty());
         assert!(!has_more);

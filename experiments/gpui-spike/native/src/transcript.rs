@@ -38,6 +38,14 @@
 //! the viewport restore the exact anchor glyph position. Nothing is
 //! copied to the pasteboard and no URL is opened except from the
 //! user's own click on a Copy span or a link.
+//!
+//! Appearance: colors come from `kcode_composer::Palette` for the
+//! window appearance, applied on attach and rebuilt live on
+//! appearance flips (anchor and selection preserved). The native
+//! views pin Aqua/DarkAqua and draw opaque paper surfaces, so stored
+//! sRGB run colors never resolve against the wrong appearance.
+//! [`Transcript::rendered_matches`] verifies a needle against the
+//! string actually stored in the native text view.
 
 mod render;
 
@@ -48,8 +56,10 @@ use std::collections::HashSet;
 
 use crate::model::Message;
 use gpui::{
-    div, prelude::*, px, Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, Window,
+    div, prelude::*, px, rgb, Context, IntoElement, ParentElement, Render, ScrollHandle, Styled,
+    Window,
 };
+use kcode_composer::Palette;
 use render::{decode_action, is_http_url, render_message, RenderedSegment, RunAction};
 
 /// Self-contained macOS layout proof for shell harnesses (e.g. a
@@ -178,6 +188,12 @@ pub struct Transcript {
     native_view: Option<gpui::NativeView>,
     #[cfg(target_os = "macos")]
     _listener: Option<gpui::Task<()>>,
+    /// Palette the native ranges were last built with; a window
+    /// appearance flip rebuilds them (anchor/selection preserved).
+    #[cfg(target_os = "macos")]
+    applied_palette: Option<Palette>,
+    #[cfg(target_os = "macos")]
+    _appearance_sub: Option<gpui::Subscription>,
 }
 
 impl Transcript {
@@ -195,6 +211,10 @@ impl Transcript {
             native_view: None,
             #[cfg(target_os = "macos")]
             _listener: None,
+            #[cfg(target_os = "macos")]
+            applied_palette: None,
+            #[cfg(target_os = "macos")]
+            _appearance_sub: None,
         }
     }
 
@@ -283,6 +303,28 @@ impl Transcript {
             return should_stick(native.distance_from_bottom());
         }
         !self.detached
+    }
+
+    /// Click-proof check: `true` only when `thread_id` is the thread
+    /// currently applied to this transcript *and* the string actually
+    /// stored in the native `NSTextView` contains `needle`. Reads the
+    /// live native storage, never the Rust-side segments, so a stale
+    /// or never-applied timeline cannot pass. Always `false` without
+    /// a native view (non-macOS, pre-attach, headless tests).
+    pub fn rendered_matches(&self, thread_id: &str, needle: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.thread_id.as_deref() == Some(thread_id)
+                && self
+                    .native
+                    .as_ref()
+                    .is_some_and(|native| native.stored_text_contains(needle))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (thread_id, needle);
+            false
+        }
     }
 
     fn render_for(&self, message: &Message) -> RenderedSegment {
@@ -467,9 +509,40 @@ impl Transcript {
         cx.notify();
     }
 
+    /// Rebuild every attributed range when the window appearance no
+    /// longer matches the applied palette. The native layer preserves
+    /// the selection; here the scroll anchor (or bottom stick) is
+    /// preserved around the rebuild. No-op when already current.
+    #[cfg(target_os = "macos")]
+    fn sync_palette(&mut self, window: &Window) {
+        let palette = Palette::for_window(window);
+        if self.applied_palette == Some(palette) {
+            return;
+        }
+        let Some(native) = &self.native else {
+            return;
+        };
+        let stick = self.at_bottom();
+        let anchor = if stick { None } else { self.capture_anchor() };
+        let rendered: Vec<RenderedSegment> = self
+            .segments
+            .iter()
+            .map(|s| self.render_for(&s.message))
+            .collect();
+        native.apply_palette(palette, &rendered);
+        if stick {
+            self.detached = false;
+            native.scroll_to_bottom();
+        } else if let Some(anchor) = &anchor {
+            self.restore_anchor(anchor);
+        }
+        self.applied_palette = Some(palette);
+    }
+
     #[cfg(target_os = "macos")]
     fn ensure_native(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.native_view.is_some() {
+            self.sync_palette(window);
             return;
         }
         // Headless test apps have no AppKit surface to attach to; the
@@ -480,7 +553,8 @@ impl Transcript {
         let (sender, receiver) = std::sync::mpsc::channel::<native::NativeMsg>();
         // SAFETY: GPUI renders on the main thread, where AppKit
         // objects may be created. GPUI retains the returned views.
-        let native = unsafe { native::NativeTranscript::new(sender) };
+        let palette = Palette::for_window(window);
+        let native = unsafe { native::NativeTranscript::new(sender, palette) };
         let ptr = native.as_void_ptr();
         // SAFETY: `ptr` is the live scroll view, which is in no view
         // hierarchy yet, and GPUI retains it until the handle drops.
@@ -488,6 +562,7 @@ impl Transcript {
         let Ok(view) = view else { return };
         self.native_view = Some(view);
         self.native = Some(native);
+        self.applied_palette = Some(palette);
         // A timeline built before the first render exists only in
         // Rust state; push it into the fresh native view in one build.
         if !self.segments.is_empty() {
@@ -530,6 +605,11 @@ impl Transcript {
                 break;
             }
         }));
+        // Live appearance flips rebuild the native colors immediately,
+        // even between frames; render-time sync is the backstop.
+        self._appearance_sub = Some(cx.observe_window_appearance(window, |this, window, _cx| {
+            this.sync_palette(window);
+        }));
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -552,9 +632,13 @@ impl Render for Transcript {
         }
 
         // Fallback for non-macOS platforms and headless test apps:
-        // the same rendered text in a plain scrollable column.
+        // the same rendered text in a plain scrollable column, on the
+        // window appearance's palette surface like the native view.
+        let palette = Palette::for_window(window);
         let mut column = div()
             .id("kcode-transcript-fallback")
+            .bg(rgb(palette.paper))
+            .text_color(rgb(palette.navy))
             .size_full()
             .flex()
             .flex_col()
