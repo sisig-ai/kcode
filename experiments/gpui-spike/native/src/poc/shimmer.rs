@@ -27,8 +27,14 @@
 //! whole root from its canvas prepaint. The claim spawns one detached
 //! ~73 ms one-shot timer; when it fires it clears the slot and, only
 //! if this frame's painted flag is still set and the window is still
-//! visible, advances the shared step and notifies the root through a
-//! weak handle. The flag is cleared at the start of every root render
+//! visible, advances the cumulative tick count and notifies the root
+//! through a weak handle. The painted step is not the tick count: it
+//! is the monotonic running time over the 2.2 s / 30-step cycle
+//! (timer lateness therefore skips steps instead of accumulating
+//! drift), accumulated only while a visible working row paints and
+//! frozen from the first unpainted frame or a stale/hidden fire
+//! until the next visible paint resumes it, as the CSS play-state
+//! pauses. The flag is cleared at the start of every root render
 //! and set only by a visible working prepaint, so a timer left
 //! outstanding when the last working row is clipped, collapsed, or
 //! resolved — or the window is hidden — fires stale: it consumes the
@@ -39,7 +45,7 @@
 //! that render repaints and re-arms a shimmer stopped while hidden.
 //! There are no continuous frames, at most one timer per root is ever
 //! outstanding, and off-screen rows shape no glyphs. The claim, the
-//! step, and the flag live in interior cells shared with the paint
+//! phase, and the flag live in interior cells shared with the paint
 //! closures, so no canvas callback ever re-borrows the root entity
 //! mid-paint.
 //!
@@ -65,12 +71,16 @@ use gpui::{
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// One sweep step: 2.2 s / 30 steps, ~73 ms, matching the CSS timing.
+/// Timer cadence only: ~73 ms between repaints (unchanged). The
+/// painted phase is derived from elapsed time over the exact cycle
+/// below, not from counting these timers.
 pub(crate) const STEP_MS: u64 = 73;
 /// Steps per sweep cycle (`steps(30)` in the CSS animation).
 const STEPS: u32 = 30;
+/// Exact animation cycle, 2.2 s in the CSS `live-activity-focus`.
+const CYCLE: Duration = Duration::from_millis(2200);
 /// Width of the moving mask window, in logical pixels (4.5 rem).
 const MASK_WIDTH: f32 = 72.;
 /// Half the mask window; the gradient peak sits at the window center.
@@ -86,11 +96,13 @@ const ELLIPSIS: &str = "\u{2026}";
 const REDUCED_DOT: u32 = 0x2b7fff;
 
 /// Shared sweep state for one root: the cumulative tick count used as
-/// proof (`ticks`), the single-outstanding-tick claim, and the
-/// painted flag a visible working prepaint sets for the current
-/// frame. All live in cells so canvas paint closures and the
-/// detached timer can share them without borrowing the root entity
-/// during paint.
+/// proof (`ticks`), the single-outstanding-tick claim, the painted
+/// flag a visible working prepaint sets for the current frame, and
+/// the monotonic phase (running time accumulated before the current
+/// segment, the segment anchor, and the first frame start that has
+/// not painted yet). All live in cells so canvas paint closures and
+/// the detached timer can share them without borrowing the root
+/// entity during paint.
 /// Last working-title prepaint evaluation, for smoke diagnostics
 /// only (booleans and numbers; never text). `seen` is false until a
 /// working canvas prepaints.
@@ -121,6 +133,10 @@ pub struct Shimmer {
     claim_attempts: Rc<Cell<u64>>,
     claim_granted: Rc<Cell<u64>>,
     diag: Rc<RefCell<PrepaintDiag>>,
+    phase_accum: Rc<Cell<Duration>>,
+    phase_anchor: Rc<Cell<Option<Instant>>>,
+    phase_candidate: Rc<Cell<Option<Instant>>>,
+    phase_candidate_confirmed: Rc<Cell<bool>>,
 }
 
 impl Default for Shimmer {
@@ -133,6 +149,10 @@ impl Default for Shimmer {
             claim_attempts: Rc::new(Cell::new(0)),
             claim_granted: Rc::new(Cell::new(0)),
             diag: Rc::new(RefCell::new(PrepaintDiag::default())),
+            phase_accum: Rc::new(Cell::new(Duration::ZERO)),
+            phase_anchor: Rc::new(Cell::new(None)),
+            phase_candidate: Rc::new(Cell::new(None)),
+            phase_candidate_confirmed: Rc::new(Cell::new(false)),
         }
     }
 }
@@ -143,11 +163,42 @@ impl Shimmer {
         self.ticks.get()
     }
 
-    /// Current step within the 30-step sweep cycle.
+    /// Current step within the 30-step sweep cycle, from monotonic
+    /// running time over the 2.2 s cycle (not from `ticks`): a late
+    /// timer skips steps instead of stretching the cycle. While a
+    /// frame is in flight the phase is frozen at that frame's start.
     pub fn step(&self) -> u32 {
-        (self.ticks.get() % u64::from(STEPS)) as u32
+        self.step_at(Instant::now())
     }
 
+    fn step_at(&self, now: Instant) -> u32 {
+        step_for_elapsed(self.elapsed_at(now))
+    }
+
+    /// Running time so far: accumulated segments plus the current
+    /// segment, capped at a pending candidate pause (the first
+    /// frame start that has not painted yet).
+    fn elapsed_at(&self, now: Instant) -> Duration {
+        match self.phase_anchor.get() {
+            Some(anchor) => {
+                let end = self.phase_candidate.get().unwrap_or(now);
+                self.phase_accum.get() + end.saturating_duration_since(anchor)
+            }
+            None => self.phase_accum.get(),
+        }
+    }
+
+    /// Freeze the phase at `at`, discarding any candidate pause.
+    fn pause_phase_at(&self, at: Instant) {
+        if let Some(anchor) = self.phase_anchor.replace(None) {
+            self.phase_accum
+                .set(self.phase_accum.get() + at.saturating_duration_since(anchor));
+        }
+        self.phase_candidate.set(None);
+        self.phase_candidate_confirmed.set(false);
+    }
+
+    /// Cumulative fired ticks (proof only; unchanged by the phase).
     pub(crate) fn advance(&self) {
         self.ticks.set(self.ticks.get().wrapping_add(1));
     }
@@ -206,23 +257,70 @@ impl Shimmer {
     /// working row that is still actually visible re-sets it during
     /// that frame's prepaint; a row clipped, collapsed, resolved, or
     /// hidden leaves it cleared, so an outstanding timer goes stale.
+    /// Also records the candidate pause point for the phase: the
+    /// first frame start that does not paint. A candidate carried
+    /// over from an earlier unpainted frame becomes confirmed, so
+    /// the next visible paint resumes from it instead of jumping.
     pub(crate) fn begin_frame(&self) {
+        self.begin_frame_at(Instant::now());
+    }
+
+    fn begin_frame_at(&self, now: Instant) {
+        if self.phase_anchor.get().is_some() {
+            if self.phase_candidate.get().is_none() {
+                self.phase_candidate.set(Some(now));
+                self.phase_candidate_confirmed.set(false);
+            } else {
+                self.phase_candidate_confirmed.set(true);
+            }
+        }
         self.painted.set(false);
     }
 
     /// Record that a visible working row painted during this frame.
     fn mark_painted(&self) {
+        self.mark_painted_at(Instant::now());
+    }
+
+    fn mark_painted_at(&self, now: Instant) {
         self.painted.set(true);
+        match self.phase_anchor.get() {
+            Some(anchor) if self.phase_candidate_confirmed.get() => {
+                // An earlier frame went unpainted: fold the pause at
+                // its start and resume from this paint. An unconfirmed
+                // candidate is this frame's render gap, not a pause,
+                // so the segment stays continuous across frames.
+                let at = self.phase_candidate.get().unwrap_or(now);
+                self.phase_accum
+                    .set(self.phase_accum.get() + at.saturating_duration_since(anchor));
+                self.phase_anchor.set(Some(now));
+            }
+            Some(_) => {}
+            None => self.phase_anchor.set(Some(now)),
+        }
+        self.phase_candidate.set(None);
+        self.phase_candidate_confirmed.set(false);
     }
 
     /// Consume the painted flag when the outstanding timer fires.
     /// Returns true only when a visible working row painted since
     /// the last consume (or frame reset) and the window is still
     /// visible; the flag is consumed either way, so a stale fire
-    /// cannot be spent later by an unrelated repaint.
+    /// cannot be spent later by an unrelated repaint. A stale or
+    /// hidden fire also freezes the phase (at the candidate frame
+    /// start, or at the fire when the last paint is still flagged).
     fn consume_tick(&self, window_visible: bool) -> bool {
+        self.consume_tick_at(window_visible, Instant::now())
+    }
+
+    fn consume_tick_at(&self, window_visible: bool, now: Instant) -> bool {
         let painted = self.painted.replace(false);
-        window_visible && painted
+        let tick = window_visible && painted;
+        if !tick {
+            let at = self.phase_candidate.get().unwrap_or(now);
+            self.pause_phase_at(at);
+        }
+        tick
     }
 }
 
@@ -254,6 +352,14 @@ fn sweep_alpha(distance: f32) -> f32 {
         }
     }
     0.
+}
+
+/// Step within the cycle for a monotonic running `elapsed`, over
+/// the exact 2.2 s cycle (`steps(30)`), wrapping each cycle.
+fn step_for_elapsed(elapsed: Duration) -> u32 {
+    let cycle_ms = CYCLE.as_millis();
+    let within_ms = elapsed.as_millis() % cycle_ms;
+    ((within_ms * u128::from(STEPS)) / cycle_ms) as u32
 }
 
 /// Mask center, in title-local x, for `step` of the cycle. The
@@ -308,18 +414,20 @@ fn bounds_visible(bounds: Bounds<Pixels>, window: &Window, simulate_present: boo
 }
 
 /// Per-glyph extents: each glyph extends to the next distinct glyph
-/// x (or the line width for the last), so glyphs sharing an x (a base
-/// and its combining marks) share the same extent and travel together
-/// through truncation and coloring.
+/// x greater than its own (or the line width when none is greater),
+/// so glyphs sharing an x (a base and its combining marks) share the
+/// same extent and travel together through truncation and coloring.
+/// The next-greater is global, not the following glyph, so
+/// nonmonotonic shaped runs keep the same widths; sorting the
+/// distinct xs once makes each lookup a binary search.
 fn glyph_widths(xs: &[f32], total: f32) -> Vec<f32> {
+    let mut distinct: Vec<f32> = xs.to_vec();
+    distinct.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    distinct.dedup();
     xs.iter()
         .map(|&x| {
-            let end = xs
-                .iter()
-                .copied()
-                .filter(|&other| other > x)
-                .fold(f32::INFINITY, f32::min);
-            let end = if end.is_finite() { end } else { total };
+            let next = distinct.partition_point(|&v| v <= x);
+            let end = distinct.get(next).copied().unwrap_or(total);
             (end - x).max(0.)
         })
         .collect()
@@ -445,7 +553,7 @@ fn prepare(text: &str, bounds: Bounds<Pixels>, window: &mut Window, color: Hsla)
 
 /// Arm the root's next tick, if no tick is already outstanding. The
 /// detached one-shot clears the claim when it fires and advances the
-/// shared step only when it consumes this frame's painted flag
+/// tick count only when it consumes this frame's painted flag
 /// while the window is still visible; a stale fire (last working
 /// row clipped, collapsed, or resolved, or the window hidden since
 /// the claim) neither advances nor notifies. Re-arming is left to
@@ -699,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    fn ticks_are_cumulative_while_step_wraps() {
+    fn ticks_are_cumulative_and_do_not_drive_the_step() {
         let pulse = Shimmer::default();
         assert_eq!(pulse.ticks(), 0);
         assert_eq!(pulse.step(), 0);
@@ -707,7 +815,9 @@ mod tests {
             pulse.advance();
         }
         assert_eq!(pulse.ticks(), 31);
-        assert_eq!(pulse.step(), 1);
+        // No visible paint has started the monotonic phase, so fired
+        // ticks alone leave the step at the cycle start.
+        assert_eq!(pulse.step(), 0);
         let clone = pulse.clone();
         clone.advance();
         assert_eq!(pulse.ticks(), 32);
@@ -715,6 +825,98 @@ mod tests {
         assert!(!pulse.claim());
         pulse.release();
         assert!(pulse.claim());
+    }
+
+    #[test]
+    fn step_for_elapsed_uses_the_exact_2p2s_cycle() {
+        assert_eq!(step_for_elapsed(Duration::ZERO), 0);
+        assert_eq!(step_for_elapsed(Duration::from_millis(73)), 0);
+        assert_eq!(step_for_elapsed(Duration::from_millis(74)), 1);
+        assert_eq!(step_for_elapsed(Duration::from_millis(1100)), 15);
+        assert_eq!(step_for_elapsed(Duration::from_millis(2199)), 29);
+        assert_eq!(step_for_elapsed(Duration::from_millis(2200)), 0);
+        assert_eq!(step_for_elapsed(Duration::from_millis(2274)), 1);
+    }
+
+    #[test]
+    fn late_timers_skip_steps_instead_of_drifting() {
+        let pulse = Shimmer::default();
+        let t0 = Instant::now();
+        pulse.mark_painted_at(t0);
+        // One tick fired late, at +200 ms: the step follows elapsed
+        // time (200 ms is step 2), not the single counted tick.
+        assert!(pulse.consume_tick_at(true, t0 + Duration::from_millis(200)));
+        pulse.advance();
+        assert_eq!(pulse.ticks(), 1);
+        assert_eq!(pulse.step_at(t0 + Duration::from_millis(200)), 2);
+    }
+
+    #[test]
+    fn steady_frames_keep_one_continuous_phase_segment() {
+        let pulse = Shimmer::default();
+        let t0 = Instant::now();
+        pulse.mark_painted_at(t0);
+        // 30 frames, each painting 1 ms after its frame start: the
+        // render-to-paint gap is not a pause, so after a full cycle
+        // of frame starts the phase wraps exactly with elapsed time.
+        for frame in 1..=30u64 {
+            let begin = t0 + Duration::from_millis(frame * 73);
+            pulse.begin_frame_at(begin);
+            assert_eq!(
+                pulse.step_at(begin),
+                step_for_elapsed(Duration::from_millis(frame * 73)),
+                "frame {frame}"
+            );
+            pulse.mark_painted_at(begin + Duration::from_millis(1));
+        }
+        assert_eq!(
+            pulse.step_at(t0 + Duration::from_millis(2200)),
+            0,
+            "render gaps must not accumulate as pauses"
+        );
+    }
+
+    #[test]
+    fn unpainted_frames_freeze_and_visible_paint_resumes_the_phase() {
+        let pulse = Shimmer::default();
+        let t0 = Instant::now();
+        pulse.mark_painted_at(t0);
+        // An unpainted frame starts at +100 ms and stays unpainted:
+        // the phase freezes there across later frames and time.
+        pulse.begin_frame_at(t0 + Duration::from_millis(100));
+        pulse.begin_frame_at(t0 + Duration::from_millis(5000));
+        assert_eq!(
+            pulse.step_at(t0 + Duration::from_millis(5000)),
+            step_for_elapsed(Duration::from_millis(100))
+        );
+        // The next visible paint resumes from the freeze point, so
+        // +74 ms of new running time reaches step 2 (100 + 74 ms).
+        pulse.mark_painted_at(t0 + Duration::from_millis(5000));
+        assert_eq!(pulse.ticks(), 0, "pausing must not invent ticks");
+        pulse.begin_frame_at(t0 + Duration::from_millis(5074));
+        assert_eq!(
+            pulse.step_at(t0 + Duration::from_millis(5074)),
+            step_for_elapsed(Duration::from_millis(174))
+        );
+    }
+
+    #[test]
+    fn hidden_fire_freezes_the_phase_until_the_next_visible_paint() {
+        let pulse = Shimmer::default();
+        let t0 = Instant::now();
+        pulse.mark_painted_at(t0);
+        assert!(!pulse.consume_tick_at(false, t0 + Duration::from_millis(100)));
+        assert_eq!(
+            pulse.step_at(t0 + Duration::from_millis(5000)),
+            step_for_elapsed(Duration::from_millis(100))
+        );
+        pulse.mark_painted_at(t0 + Duration::from_millis(5000));
+        pulse.begin_frame_at(t0 + Duration::from_millis(5074));
+        assert_eq!(
+            pulse.step_at(t0 + Duration::from_millis(5074)),
+            step_for_elapsed(Duration::from_millis(174))
+        );
+        assert_eq!(pulse.ticks(), 0);
     }
 
     #[test]
@@ -824,5 +1026,22 @@ mod tests {
         // A combining mark shares its base x and extent.
         assert_eq!(glyph_widths(&[0., 0., 8.], 12.), vec![8., 8., 4.]);
         assert!(glyph_widths(&[], 0.).is_empty());
+        // The greatest x extends to the line width, clamped at zero
+        // when the line is narrower than the glyph position.
+        assert_eq!(glyph_widths(&[5., 5.], 9.), vec![4., 4.]);
+        assert_eq!(glyph_widths(&[10.], 5.), vec![0.]);
+    }
+
+    #[test]
+    fn glyph_widths_use_the_global_next_greater_for_nonmonotonic_runs() {
+        // Out-of-order shaped runs: each glyph still extends to the
+        // next distinct x greater than its own, wherever it occurs.
+        assert_eq!(
+            glyph_widths(&[10., 0., 25., 10.], 40.),
+            vec![15., 10., 15., 15.]
+        );
+        assert_eq!(glyph_widths(&[25., 10., 0.], 40.), vec![15., 15., 10.]);
+        // Same-x glyphs stay together even when nonmonotonic.
+        assert_eq!(glyph_widths(&[8., 0., 0., 8.], 12.), vec![4., 8., 8., 4.]);
     }
 }

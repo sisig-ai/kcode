@@ -11,7 +11,9 @@
 //! Decoding is tolerant extraction of the stored fields only, in the
 //! spike's existing style: extra wire fields are ignored (never
 //! stored, so peer `urls` and suite prose such as `goal` cannot leak
-//! through `Debug`), row order is preserved as sent, and members on
+//! through `Debug`), suite order follows `listScopedSuites` (title
+//! case-insensitive, then `createdAt`, read off the wire before the
+//! field is dropped), member order is preserved as sent, and members on
 //! offline or unknown linked environments stay listed. A stored
 //! field that is absent or has the wrong JSON type is malformed and
 //! fails the whole decode with a fixed string that never echoes the
@@ -194,9 +196,14 @@ fn required_id(row: &Value, key: &str, malformed: &str) -> Result<String, String
 /// `visibleSuites`. An absent `archivedAt` (older server) counts as
 /// active. Members are kept as sent, including members on offline
 /// or unknown linked environments; their `settled` defaults to
-/// false when the wire omits it.
+/// false when the wire omits it. Suites come back sorted by title
+/// case-insensitive, then wire `createdAt` ascending, mirroring
+/// `listScopedSuites`; `createdAt` is sort-only input here and is
+/// never stored on [`Suite`].
 pub fn decode_suites(value: &serde_json::Value) -> Result<Vec<Suite>, String> {
-    let mut suites = Vec::new();
+    // (lowercased title, wire `createdAt`, suite): the sort keys ride
+    // beside the suite and are dropped with the tuple after sorting.
+    let mut keyed: Vec<(String, String, Suite)> = Vec::new();
     for row in rows(value, "suites", SUITE_DIRECTORY_MALFORMED)? {
         if row.as_object().is_none() {
             return Err(SUITE_ENTRY_MALFORMED.to_string());
@@ -228,14 +235,22 @@ pub fn decode_suites(value: &serde_json::Value) -> Result<Vec<Suite>, String> {
                 added_at: required_string(member, "addedAt", SUITE_MEMBER_MALFORMED)?,
             });
         }
-        suites.push(Suite {
+        let suite = Suite {
             id: required_id(row, "id", SUITE_ENTRY_MALFORMED)?,
             title: required_string(row, "title", SUITE_ENTRY_MALFORMED)?,
             coordinator_thread_id: required_id(row, "coordinatorThreadId", SUITE_ENTRY_MALFORMED)?,
             members,
-        });
+        };
+        let created_at = row
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        keyed.push((suite.title.to_lowercase(), created_at, suite));
     }
-    Ok(suites)
+    // Stable: suites equal on both keys keep their wire order.
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Ok(keyed.into_iter().map(|(_, _, suite)| suite).collect())
 }
 
 /// Decode a peer links value (`{ "links": [...] }`) into peers.
@@ -673,6 +688,56 @@ mod tests {
             .collect();
         assert_ne!(keys[0], keys[1]);
         assert_eq!(keys[0], keys[2]);
+    }
+
+    #[test]
+    fn suites_sort_by_title_case_insensitive_then_created_at() {
+        let titled = |id: &str, title: &str, created_at: &str| {
+            let mut suite = suite_json(id);
+            suite["title"] = json!(title);
+            suite["createdAt"] = json!(created_at);
+            suite
+        };
+        // Wire order is deliberately scrambled: case-insensitive
+        // title first (the two "alpha" spellings tie), then the
+        // wire `createdAt` ascending breaks the tie.
+        let value = json!({
+            "suites": [
+                titled("suite-beta", "beta", "2026-01-01T00:00:00.000Z"),
+                titled("suite-alpha-late", "Alpha", "2026-03-01T00:00:00.000Z"),
+                titled("suite-alpha-early", "alpha", "2026-02-01T00:00:00.000Z"),
+                titled("suite-gamma", "Gamma", "2026-01-15T00:00:00.000Z"),
+            ]
+        });
+        let suites = decode_suites(&value).expect("valid snapshot");
+        let ids: Vec<&str> = suites.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "suite-alpha-early",
+                "suite-alpha-late",
+                "suite-beta",
+                "suite-gamma"
+            ]
+        );
+        // `createdAt` was sort-only input: equal-keyorder suites keep
+        // exactly the stored fields, with no stamp anywhere.
+        assert!(!format!("{suites:?}").contains("2026-03-01"));
+        assert_eq!(
+            suites[0],
+            Suite {
+                id: "suite-alpha-early".to_string(),
+                title: "alpha".to_string(),
+                coordinator_thread_id: "coord-1".to_string(),
+                members: vec![Member {
+                    environment_id: PRIMARY.to_string(),
+                    thread_id: "thread-1".to_string(),
+                    title: "thread title".to_string(),
+                    settled: false,
+                    added_at: "2026-01-01T00:00:00.000Z".to_string(),
+                }],
+            }
+        );
     }
 
     #[test]

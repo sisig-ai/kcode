@@ -52,6 +52,20 @@
 //! delivers no vsync to repaint after the timer's notify. The
 //! default run is unchanged and still fails when a visible working
 //! title produces no ticks.
+//!
+//! The `Checks` step first runs a bounded retry-bounds probe: a
+//! depth-3 failed thread with the long title (great-grandparent,
+//! grandparent, parent, failed child, plus its own child so the
+//! failed row is a real collapsible parent) and the linked suite
+//! member, both armed through the real `thread_errors` map (the
+//! linked member also gets the long environment label and the long
+//! title). Paint receipts `__retry__{scoped_key}` /
+//! `__title__{scoped_key}` from the production rows must show a
+//! nonzero Retry wholly inside its row and the 256px sidebar,
+//! clear of the nonzero title; the depth-3 row must also paint
+//! its `__nested__` toggle and keep a title at least 32px wide.
+//! The probe fixture is removed and the old checks then run on
+//! the restored rows, long before the CPU phases.
 
 use super::clicks::{ClickKind, ClickRole, PendingClick};
 use super::state::{Screen, Source, MAESTRO_PROJECT_ID, SUITES_PROJECT_ID};
@@ -82,6 +96,15 @@ lengthy thread title keeps going with more and more descriptive words about \
 the sidebar proof fixture until its natural rendered width is far wider \
 than any sidebar row could ever offer it, so truncation must engage.";
 
+const DEEP_GGP_ID: &str = "proof-deep-ggp";
+const DEEP_GP_ID: &str = "proof-deep-gp";
+const DEEP_PARENT_ID: &str = "proof-deep-parent";
+const DEEP_FAILED_ID: &str = "proof-deep-failed";
+const DEEP_CHILD_ID: &str = "proof-deep-child";
+const LONG_ENV_LABEL: &str =
+    "Proof linked peer with a deliberately extensive environment label for the \
+     sidebar retry truncation measurement";
+
 const SETTLE_SECS: u64 = 2;
 const MEASURE_SECS: u64 = 12;
 const OVERALL_SECS: u64 = 150;
@@ -93,6 +116,14 @@ const MIN_VISIBLE_TICKS: u64 = 10;
 
 fn provider_thread_id(index: usize) -> String {
     format!("proof-prov-{index}")
+}
+
+fn retry_receipt_id(scoped_key: &str) -> String {
+    format!("__retry__{scoped_key}")
+}
+
+fn title_receipt_id(scoped_key: &str) -> String {
+    format!("__title__{scoped_key}")
 }
 
 fn ts(hour: u32, min: u32) -> String {
@@ -432,6 +463,14 @@ struct Proof {
     simulate_requested: bool,
     simulate_enabled: bool,
     last_tick_seen: u64,
+    /// Retry-bounds probe phase inside `Checks`: 0 not injected,
+    /// 1 injected (assert on fresh receipts), 2 restored (old
+    /// checks run on fresh restored-layout receipts).
+    retry_probe_phase: u8,
+    retry_probe_seq: u64,
+    saved_peer_label: Option<String>,
+    saved_member_title: Option<String>,
+    saved_thread_title: Option<String>,
 }
 
 impl Proof {
@@ -467,6 +506,11 @@ impl Proof {
             simulate_requested: false,
             simulate_enabled: false,
             last_tick_seen: 0,
+            retry_probe_phase: 0,
+            retry_probe_seq: 0,
+            saved_peer_label: None,
+            saved_member_title: None,
+            saved_thread_title: None,
         }
     }
 
@@ -880,9 +924,69 @@ impl PocRoot {
                 SidebarStep::draw()
             }
             Stage::Checks => {
-                self.sidebar_checks(window, stage);
-                self.sidebar_enter(Stage::FolderDown);
-                SidebarStep::draw()
+                // Retry-bounds probe first (isolated, restored
+                // below); the original checks run unchanged on
+                // the restored rows in phase 2.
+                let phase = with_proof(|p| p.retry_probe_phase);
+                match phase {
+                    0 => {
+                        self.sidebar_retry_inject(cx);
+                        with_proof(|p| {
+                            p.retry_probe_phase = 1;
+                            p.retry_probe_seq = p.seq;
+                        });
+                        SidebarStep::draw()
+                    }
+                    1 => {
+                        let linked_key = tree::scoped(PROOF_ENV, LINKED_ENV, MEMBER_LINKED_ID);
+                        let fresh = with_proof(|p| {
+                            let wm = p.retry_probe_seq;
+                            [DEEP_FAILED_ID, linked_key.as_str()].iter().all(|key| {
+                                p.rows.get(*key).is_some_and(|r| r.seq > wm)
+                                    && p.rows
+                                        .get(&retry_receipt_id(key))
+                                        .is_some_and(|r| r.seq > wm)
+                                    && p.rows
+                                        .get(&title_receipt_id(key))
+                                        .is_some_and(|r| r.seq > wm)
+                            }) && p
+                                .rows
+                                .get(&format!("__nested__{DEEP_FAILED_ID}"))
+                                .is_some_and(|r| r.seq > wm)
+                        });
+                        if !fresh {
+                            if stage_start.elapsed() > Duration::from_secs(20) {
+                                proof_fail(stage, "retry_probe_not_painted");
+                            }
+                            return SidebarStep::draw();
+                        }
+                        self.sidebar_retry_assert(stage, &linked_key);
+                        self.sidebar_retry_restore(&linked_key);
+                        with_proof(|p| {
+                            p.retry_probe_phase = 2;
+                            p.retry_probe_seq = p.seq;
+                        });
+                        SidebarStep::draw()
+                    }
+                    _ => {
+                        let fresh = with_proof(|p| {
+                            let wm = p.retry_probe_seq;
+                            p.rows
+                                .get(&provider_thread_id(0))
+                                .is_some_and(|r| r.seq > wm)
+                                && p.rows.get(MEMBER_LOCAL_ID).is_some_and(|r| r.seq > wm)
+                        });
+                        if !fresh {
+                            if stage_start.elapsed() > Duration::from_secs(20) {
+                                proof_fail(stage, "retry_probe_restore_not_painted");
+                            }
+                            return SidebarStep::draw();
+                        }
+                        self.sidebar_checks(window, stage);
+                        self.sidebar_enter(Stage::FolderDown);
+                        SidebarStep::draw()
+                    }
+                }
             }
             Stage::FolderDown | Stage::FolderExpandDown => {
                 if stage == Stage::FolderDown && !entered {
@@ -1286,6 +1390,256 @@ impl PocRoot {
         }
     }
 
+    /// Inject the retry-bounds probe cases into the live fixture:
+    /// a depth-3 failed long-title thread (great-grandparent,
+    /// grandparent, parent, failed) with a real child of its own,
+    /// and the linked suite member with a long environment label
+    /// and long title. Both errors go through the real
+    /// `thread_errors` map, so the production rows render their
+    /// trailing Error + Retry. Originals the probe overwrites are
+    /// stashed for restore.
+    fn sidebar_retry_inject(&mut self, cx: &mut Context<Self>) {
+        let provider = super::marks::PROVIDERS[3];
+        for id in [DEEP_GGP_ID, DEEP_GP_ID, DEEP_PARENT_ID, DEEP_FAILED_ID] {
+            self.state
+                .collapsed
+                .remove(&super::nesting::parent_key(id));
+        }
+        self.state.threads.push(proof_thread(
+            DEEP_GGP_ID,
+            PROOF_ALPHA,
+            "Proof deep great-grandparent thread".to_string(),
+            ts(15, 2),
+            proof_meta(provider, false, None),
+        ));
+        self.state.threads.push(proof_thread(
+            DEEP_GP_ID,
+            PROOF_ALPHA,
+            "Proof deep grandparent thread".to_string(),
+            ts(15, 1),
+            proof_meta(provider, false, Some(DEEP_GGP_ID)),
+        ));
+        self.state.threads.push(proof_thread(
+            DEEP_PARENT_ID,
+            PROOF_ALPHA,
+            "Proof deep parent thread".to_string(),
+            ts(15, 0),
+            proof_meta(provider, false, Some(DEEP_GP_ID)),
+        ));
+        self.state.threads.push(proof_thread(
+            DEEP_FAILED_ID,
+            PROOF_ALPHA,
+            LONG_TITLE.to_string(),
+            ts(14, 59),
+            proof_meta(provider, true, Some(DEEP_PARENT_ID)),
+        ));
+        self.state.threads.push(proof_thread(
+            DEEP_CHILD_ID,
+            PROOF_ALPHA,
+            "Proof deep child thread".to_string(),
+            ts(14, 58),
+            proof_meta(provider, false, Some(DEEP_FAILED_ID)),
+        ));
+        self.thread_errors.insert(
+            DEEP_FAILED_ID.to_string(),
+            "proof synthetic load failure".to_string(),
+        );
+        let linked_key = tree::scoped(PROOF_ENV, LINKED_ENV, MEMBER_LINKED_ID);
+        self.thread_errors.insert(
+            linked_key.clone(),
+            "proof synthetic load failure".to_string(),
+        );
+        if let Some(dir) = self.state.directory.as_mut() {
+            for peer in &mut dir.peers {
+                if peer.environment_id == LINKED_ENV {
+                    with_proof(|p| {
+                        if p.saved_peer_label.is_none() {
+                            p.saved_peer_label = Some(peer.label.clone());
+                        }
+                    });
+                    peer.label = LONG_ENV_LABEL.to_string();
+                }
+            }
+            for suite in &mut dir.suites {
+                if suite.id == SUITE_MAIN_ID {
+                    for member in &mut suite.members {
+                        if member.environment_id == LINKED_ENV
+                            && member.thread_id == MEMBER_LINKED_ID
+                        {
+                            with_proof(|p| {
+                                if p.saved_member_title.is_none() {
+                                    p.saved_member_title = Some(member.title.clone());
+                                }
+                            });
+                            member.title = LONG_TITLE.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        let thread_title = self
+            .state
+            .thread_by_id(&linked_key)
+            .map(|t| t.title.clone());
+        with_proof(|p| {
+            if p.saved_thread_title.is_none() && thread_title.is_some() {
+                p.saved_thread_title = thread_title;
+            }
+        });
+        if let Some(thread) = self.state.thread_mut(&linked_key) {
+            thread.title = LONG_TITLE.to_string();
+        }
+        cx.notify();
+    }
+
+    /// Undo `sidebar_retry_inject`: drop the deep threads and
+    /// their errors, clear the linked member error, and put the
+    /// peer label and titles back.
+    fn sidebar_retry_restore(&mut self, linked_key: &str) {
+        self.state.threads.retain(|t| {
+            t.id != DEEP_GGP_ID
+                && t.id != DEEP_GP_ID
+                && t.id != DEEP_PARENT_ID
+                && t.id != DEEP_FAILED_ID
+                && t.id != DEEP_CHILD_ID
+        });
+        for id in [DEEP_GGP_ID, DEEP_GP_ID, DEEP_PARENT_ID, DEEP_FAILED_ID] {
+            self.state
+                .collapsed
+                .remove(&super::nesting::parent_key(id));
+        }
+        self.thread_errors.remove(DEEP_FAILED_ID);
+        self.thread_errors.remove(linked_key);
+        let (peer_label, member_title, thread_title) = with_proof(|p| {
+            (
+                p.saved_peer_label.take(),
+                p.saved_member_title.take(),
+                p.saved_thread_title.take(),
+            )
+        });
+        if let Some(dir) = self.state.directory.as_mut() {
+            if let Some(label) = &peer_label {
+                for peer in &mut dir.peers {
+                    if peer.environment_id == LINKED_ENV {
+                        peer.label = label.clone();
+                    }
+                }
+            }
+            if let Some(title) = &member_title {
+                for suite in &mut dir.suites {
+                    if suite.id == SUITE_MAIN_ID {
+                        for member in &mut suite.members {
+                            if member.environment_id == LINKED_ENV
+                                && member.thread_id == MEMBER_LINKED_ID
+                            {
+                                member.title = title.clone();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(title) = thread_title {
+            if let Some(thread) = self.state.thread_mut(linked_key) {
+                thread.title = title;
+            }
+        }
+    }
+
+    /// Assert the probe receipts: Retry nonzero, wholly within
+    /// its row and the sidebar (folder receipt plus the 8px list
+    /// padding each side; 256px fallback), clear of the nonzero
+    /// title. One numeric log line per case precedes any failure.
+    /// The long title at project root has ~217px available;
+    /// indented rows with trailing cues must stay under that. The
+    /// depth-3 nested case additionally requires its
+    /// `__nested__{DEEP_FAILED_ID}` toggle receipt and a title at
+    /// least 32px wide.
+    fn sidebar_retry_assert(&self, stage: Stage, linked_key: &str) {
+        fn rect(b: Bounds<Pixels>) -> (f32, f32, f32, f32) {
+            (
+                f32::from(b.origin.x),
+                f32::from(b.origin.y),
+                f32::from(b.size.width),
+                f32::from(b.size.height),
+            )
+        }
+        const EPS: f32 = 1.0;
+        let folder_id = format!("__folder__{PROOF_ALPHA}");
+        let (sidebar_left, sidebar_right) = with_proof(|p| {
+            p.rows.get(&folder_id).map_or((0.0, 256.0), |r| {
+                let (x, _y, w, _h) = rect(r.bounds);
+                (x - 8.0, x + w + 8.0)
+            })
+        });
+        for (case, key) in [("nested", DEEP_FAILED_ID), ("suite", linked_key)] {
+            let (row, title, retry, nested_seen) = with_proof(|p| {
+                (
+                    p.rows.get(key).map(|r| rect(r.bounds)),
+                    p.rows.get(&title_receipt_id(key)).map(|r| rect(r.bounds)),
+                    p.rows.get(&retry_receipt_id(key)).map(|r| rect(r.bounds)),
+                    p.rows.contains_key(&format!("__nested__{key}")),
+                )
+            });
+            let (row_x, row_y, row_w, row_h) = row.unwrap_or((0.0, 0.0, 0.0, 0.0));
+            let (title_x, title_y, title_w, title_h) = title.unwrap_or((0.0, 0.0, 0.0, 0.0));
+            let (retry_x, retry_y, retry_w, retry_h) = retry.unwrap_or((0.0, 0.0, 0.0, 0.0));
+            let row_right = row_x + row_w;
+            let row_bottom = row_y + row_h;
+            let title_right = title_x + title_w;
+            let retry_right = retry_x + retry_w;
+            let retry_bottom = retry_y + retry_h;
+            let overlap_w = (title_right.min(retry_right) - title_x.max(retry_x)).max(0.0);
+            let overlap_h = ((title_y + title_h).min(retry_bottom) - title_y.max(retry_y)).max(0.0);
+            println!(
+                "poc-sidebar-smoke: retry_probe case={case} row_seen={} row_x={row_x:.1} row_y={row_y:.1} row_w={row_w:.1} row_h={row_h:.1} row_right={row_right:.1} title_seen={} title_x={title_x:.1} title_y={title_y:.1} title_w={title_w:.1} title_h={title_h:.1} title_right={title_right:.1} retry_seen={} nested_seen={nested_seen} retry_x={retry_x:.1} retry_y={retry_y:.1} retry_w={retry_w:.1} retry_h={retry_h:.1} retry_right={retry_right:.1} sidebar_left={sidebar_left:.1} sidebar_right={sidebar_right:.1} overlap_w={overlap_w:.1} overlap_h={overlap_h:.1}",
+                row.is_some(),
+                title.is_some(),
+                retry.is_some(),
+            );
+            flush_stdout();
+            if row.is_none() {
+                proof_fail(stage, "retry_probe_row_not_painted");
+            }
+            if retry.is_none() {
+                proof_fail(stage, "retry_receipt_missing");
+            }
+            if title.is_none() {
+                proof_fail(stage, "title_receipt_missing");
+            }
+            if !(retry_w > 0.0 && retry_h > 0.0) {
+                proof_fail(stage, "retry_receipt_zero");
+            }
+            if !(title_w > 0.0 && title_h > 0.0) {
+                proof_fail(stage, "title_receipt_zero");
+            }
+            if case == "nested" {
+                if !nested_seen {
+                    proof_fail(stage, "nested_toggle_receipt_missing");
+                }
+                if title_w < 32.0 {
+                    proof_fail(stage, "nested_title_too_narrow");
+                }
+            }
+            if title_w > 218.0 {
+                proof_fail(stage, "title_wider_than_expected_avail");
+            }
+            if retry_x < row_x - EPS
+                || retry_right > row_right + EPS
+                || retry_y < row_y - EPS
+                || retry_bottom > row_bottom + EPS
+            {
+                proof_fail(stage, "retry_outside_row");
+            }
+            if retry_x < sidebar_left - EPS || retry_right > sidebar_right + EPS {
+                proof_fail(stage, "retry_outside_sidebar");
+            }
+            if overlap_w > EPS && overlap_h > EPS {
+                proof_fail(stage, "retry_overlaps_title");
+            }
+        }
+    }
+
     /// Marks decode vs painted proof, GPUI title measurement,
     /// nesting/suite depth, and the fixture rows (empty suite,
     /// No project, failed). Prints each line separately; any
@@ -1548,6 +1902,82 @@ mod tests {
         assert_eq!(provider_thread_id(0), "proof-prov-0");
         assert_eq!(provider_thread_id(2), "proof-prov-2");
         assert_ne!(provider_thread_id(3), provider_thread_id(4));
+    }
+
+    #[test]
+    fn retry_probe_receipt_ids_are_scoped() {
+        assert_eq!(
+            retry_receipt_id("proof-deep-failed"),
+            "__retry__proof-deep-failed"
+        );
+        assert_eq!(
+            title_receipt_id("proof-deep-failed"),
+            "__title__proof-deep-failed"
+        );
+        assert_ne!(
+            retry_receipt_id(DEEP_FAILED_ID),
+            title_receipt_id(DEEP_FAILED_ID)
+        );
+        assert_ne!(DEEP_GGP_ID, DEEP_GP_ID);
+        assert_ne!(DEEP_GP_ID, DEEP_PARENT_ID);
+        assert_ne!(DEEP_PARENT_ID, DEEP_FAILED_ID);
+        assert_ne!(DEEP_FAILED_ID, DEEP_CHILD_ID);
+        assert_eq!(
+            format!("__nested__{DEEP_FAILED_ID}"),
+            "__nested__proof-deep-failed"
+        );
+        assert!(LONG_ENV_LABEL.chars().count() > 80);
+        assert!(!LONG_ENV_LABEL.contains('\n'));
+    }
+
+    #[test]
+    fn retry_probe_chain_is_depth3_with_collapsible_child() {
+        let provider = super::super::marks::PROVIDERS[3];
+        let threads = vec![
+            proof_thread(
+                DEEP_GGP_ID,
+                PROOF_ALPHA,
+                "ggp".to_string(),
+                ts(15, 2),
+                proof_meta(provider, false, None),
+            ),
+            proof_thread(
+                DEEP_GP_ID,
+                PROOF_ALPHA,
+                "gp".to_string(),
+                ts(15, 1),
+                proof_meta(provider, false, Some(DEEP_GGP_ID)),
+            ),
+            proof_thread(
+                DEEP_PARENT_ID,
+                PROOF_ALPHA,
+                "parent".to_string(),
+                ts(15, 0),
+                proof_meta(provider, false, Some(DEEP_GP_ID)),
+            ),
+            proof_thread(
+                DEEP_FAILED_ID,
+                PROOF_ALPHA,
+                LONG_TITLE.to_string(),
+                ts(14, 59),
+                proof_meta(provider, true, Some(DEEP_PARENT_ID)),
+            ),
+            proof_thread(
+                DEEP_CHILD_ID,
+                PROOF_ALPHA,
+                "child".to_string(),
+                ts(14, 58),
+                proof_meta(provider, false, Some(DEEP_FAILED_ID)),
+            ),
+        ];
+        let rows = super::super::nesting::rows(&threads, &BTreeSet::new(), true, None);
+        let depth = |id: &str| rows.iter().find(|r| r.thread.id == id).map(|r| r.depth);
+        assert_eq!(depth(DEEP_GGP_ID), Some(0));
+        assert_eq!(depth(DEEP_FAILED_ID), Some(3));
+        assert_eq!(depth(DEEP_CHILD_ID), Some(4));
+        let failed = rows.iter().find(|r| r.thread.id == DEEP_FAILED_ID).unwrap();
+        assert!(failed.has_children);
+        assert!(!failed.collapsed);
     }
 
     #[test]

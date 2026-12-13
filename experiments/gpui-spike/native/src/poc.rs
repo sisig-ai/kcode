@@ -2034,8 +2034,11 @@ impl PocRoot {
     /// a 28px line on the list's 32px pitch — provider mark, nested
     /// disclosure when the thread has children, a status dot for
     /// failed/waiting, then the single ellipsized title — indented
-    /// 22px per nesting depth with the elbow marker before the
-    /// mark. Working titles sweep via `shimmer::title` (no static
+    /// as Electron indents folder rows: a 22px base for the folder
+    /// root plus 22px per nesting level, capped at four steps so
+    /// deep rows keep a legible title in the 256px sidebar, with
+    /// the elbow marker before the mark. Working titles sweep via
+    /// `shimmer::title` (no static
     /// dot in normal motion; the dot is Electron's reduced-motion
     /// cue and its closed-folder aggregate). Settled rows recede
     /// to the secondary label at 70% (settled parents at 75% ink),
@@ -2053,7 +2056,7 @@ impl PocRoot {
         let has_children = row.has_children;
         let nested_collapsed = row.collapsed;
         let colors = sidebar::SideColors::new(palette.dark);
-        let working = thread.sidebar_working();
+        let working = sidebar::shimmer_working(thread, cx.reduce_motion());
         let id = thread.id.clone();
         let title = thread.title.clone();
         let provider_id = thread
@@ -2071,6 +2074,27 @@ impl PocRoot {
             colors.ink
         };
         let has_error = self.thread_errors.contains_key(&thread.id);
+        // Painting only: a collapsed row hiding the selected
+        // thread reads selected too. Selection itself is unchanged.
+        let paint_selected = selected || row.selected_descendant;
+        // Electron folder indent: 22px base (depth 1) plus 22px per
+        // nesting level, capped at four steps (88px) so deep rows
+        // keep a legible title in the 256px sidebar.
+        let indent = (depth + 1).min(4) as f32 * 22.;
+        // Deep rows trade cues for title room: past the first
+        // nesting level the elbow marker drops, and at depth 3+
+        // gaps and side padding shrink too, so a crowded row
+        // (children, disclosure, provider, Retry) still leaves
+        // the title a legible one-line slot.
+        let show_marker = depth == 1;
+        let row_gap = if depth >= 3 { 3. } else { 6. };
+        let row_px = if depth >= 3 {
+            4.
+        } else if depth > 0 {
+            10.
+        } else {
+            8.
+        };
         let primary = self.state.primary_env();
         let click_id = id.clone();
         let mouse_id = id.clone();
@@ -2085,11 +2109,11 @@ impl PocRoot {
             .relative()
             .flex_none()
             .h(px(28.))
-            .ml(px(depth as f32 * 22.))
+            .ml(px(indent))
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(if depth > 0 { px(10.) } else { px(8.) })
+            .gap(px(row_gap))
+            .px(px(row_px))
             .rounded_md()
             .cursor_pointer()
             .text_sm()
@@ -2120,7 +2144,7 @@ impl PocRoot {
                 crate::diagnostics::record("row-click", Some(&click_id));
                 this.select_thread_by_id(&click_id, window, cx);
             }));
-        row = if selected {
+        row = if paint_selected {
             let mut row = row.bg(rgb(colors.selected));
             if !palette.dark {
                 // Light selection carries a 1px inset border at 70%.
@@ -2136,7 +2160,7 @@ impl PocRoot {
         } else {
             row.hover(|s| s.bg(rgb(colors.hover)))
         };
-        if depth > 0 {
+        if show_marker {
             row = row.child(
                 div()
                     .flex_none()
@@ -2175,10 +2199,11 @@ impl PocRoot {
                 .hover(|s| s.bg(rgb(colors.hover)))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _ev, _window, _cx| {
+                    cx.listener(move |this, _ev, _window, cx| {
                         if this.record_rows {
                             clicks::record_mouse_down(&nested_mouse);
                         }
+                        cx.stop_propagation();
                     }),
                 )
                 .on_click(cx.listener(move |this, _ev, _window, cx| {
@@ -2215,17 +2240,65 @@ impl PocRoot {
                     .bg(rgb(colors.amber)),
             );
         }
-        // The title keeps at least 48px beside the trailing cues;
-        // the wrapper floors it while the shimmer element itself
-        // ellipsizes inside.
-        row = row.child(div().flex().flex_1().min_w(px(48.)).child(shimmer::title(
-            title.clone(),
-            colors.ink,
-            colors.sweep_muted,
-            working,
-            &self.shimmer,
-            cx,
-        )));
+        // Width budget for the peer label: the 256px sidebar less
+        // the list's 8px side padding (240px), this row's indent
+        // and side padding. The label takes what the leading cues,
+        // trailing cues, and the title reserve leave; the title
+        // then ellipsizes into whatever remains.
+        let content_w = 240. - indent - row_px * 2.;
+        let peer_present = crate::tree::linked(&id)
+            .is_some_and(|(env, _)| env != primary.as_str());
+        let leading_w = (if show_marker { 14. + row_gap } else { 0. })
+            + (if provider_id.is_some() {
+                14. + row_gap
+            } else {
+                0.
+            })
+            + (if has_children { 20. + row_gap } else { 0. })
+            + (if thread.meta.failed || thread.meta.waiting {
+                6. + row_gap
+            } else {
+                0.
+            });
+        // The Error label shows only when the title reserve still
+        // fits beside it; crowded rows keep the red Retry alone
+        // (with the failed dot) so the title stays legible.
+        let show_error = has_error
+            && content_w
+                - leading_w
+                - sidebar::error_retry_w(row_gap)
+                - if peer_present { row_gap } else { 0. }
+                >= sidebar::TITLE_RESERVE_W;
+        let trailing_w = if has_error {
+            if show_error {
+                sidebar::error_retry_w(row_gap)
+            } else {
+                sidebar::retry_w(row_gap)
+            }
+        } else {
+            0.
+        };
+        let peer_max = sidebar::peer_label_max(content_w, leading_w, trailing_w);
+        // One-line shrinkable title slot: no minimum width, so it
+        // ellipsizes instead of pushing trailing cues out. In smoke
+        // modes the slot paints a geometry receipt under
+        // `__title__<scoped key>` on its actual bounds.
+        let title_slot = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w(px(0.))
+            .child(shimmer::title(
+                title.clone(),
+                colors.ink,
+                colors.sweep_muted,
+                working,
+                &self.shimmer,
+                cx,
+            ));
+        let title_slot =
+            self.with_row_canvas(title_slot, &format!("__title__{id}"), &title, None);
+        row = row.child(title_slot);
         if let Some((env, _)) = crate::tree::linked(&id) {
             if env != primary.as_str() {
                 let label = self.state.peer_for(&env).map_or_else(
@@ -2238,14 +2311,10 @@ impl PocRoot {
                         }
                     },
                 );
-                // Clamp the peer label tighter when an error/retry
-                // also trails the title, so the title's 48px floor
-                // always fits the 256px sidebar.
-                let env_max = if has_error { 56. } else { 104. };
                 row = row.child(
                     div()
                         .flex_none()
-                        .max_w(px(env_max))
+                        .max_w(px(peer_max))
                         .min_w(px(0.))
                         .truncate()
                         .text_xs()
@@ -2254,17 +2323,18 @@ impl PocRoot {
                 );
             }
         }
+        if show_error {
+            row = row.child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.red))
+                    .child("Error"),
+            );
+        }
         if has_error {
-            row = row
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(colors.red))
-                        .child("Error"),
-                )
-                .child(self.row_retry_button(&id, colors, cx));
+            row = row.child(self.row_retry_button(&id, colors, cx));
         }
         if self.record_rows {
             row = row.child(
@@ -2448,6 +2518,12 @@ impl PocRoot {
                     .text_color(rgb(colors.muted))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(colors.selected)).text_color(rgb(colors.ink)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_this, _ev, _window, cx| {
+                            cx.stop_propagation();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _ev, window, cx| {
                         cx.stop_propagation();
                         this.new_thread_in_project(&new_id, window, cx);

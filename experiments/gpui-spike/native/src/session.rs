@@ -85,6 +85,14 @@ use crate::model::{Message, Project};
 /// `regenerating` mirrors a title regeneration in flight (the wire
 /// `titleRegeneration` object): it is sidebar-only state and never
 /// makes the thread itself working — see [`Thread::sidebar_working`].
+/// The `activity` stamps are the v2 shell activity fields
+/// (`latestUserMessageAt`, `latestRunRequestedAt`,
+/// `latestRunStartedAt`, `latestRunCompletedAt`), stored as parsed
+/// epoch milliseconds behind one box so `ThreadMeta` stays small:
+/// only shell-shaped payloads carry them, so partial run/projection
+/// patches preserve them (see `metadata`). They feed
+/// [`Thread::sidebar_activity_ms`] only; the raw `updated_at` on
+/// the row stays untouched for every other reader.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadMeta {
     pub provider: Option<String>,
@@ -97,10 +105,23 @@ pub struct ThreadMeta {
     pub parent_id: Option<String>,
     pub driver: Option<String>,
     pub created_at: Option<String>,
+    /// Shell activity stamps (see [`ActivityStamps`]): `None` until
+    /// a shell row names a parseable one.
+    pub activity: Option<Box<ActivityStamps>>,
     pub waiting: bool,
     pub settled: bool,
     pub failed: bool,
     pub regenerating: bool,
+}
+
+/// The four v2 shell activity stamps as parsed epoch milliseconds,
+/// grouped behind one box in [`ThreadMeta::activity`] (see there).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityStamps {
+    pub latest_user_message_at: Option<i64>,
+    pub latest_run_requested_at: Option<i64>,
+    pub latest_run_started_at: Option<i64>,
+    pub latest_run_completed_at: Option<i64>,
 }
 
 /// One thread row in the shell. `updated_at` is ISO UTC text.
@@ -114,7 +135,40 @@ pub struct Thread {
     pub meta: ThreadMeta,
 }
 
+/// Parse an ISO-8601 stamp to epoch milliseconds, or `None` when it
+/// does not parse (the web's `toSortableTimestamp`).
+fn activity_stamp_ms(stamp: &str) -> Option<i64> {
+    stamp
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(|ts| ts.as_millisecond())
+}
+
 impl Thread {
+    /// Sidebar activity instant in epoch milliseconds, mirroring
+    /// `resolveThreadActivityTimestamp` in
+    /// `packages/client-runtime/src/state/threadSort.ts` as used by
+    /// `compareSidebarThreadsByActivity` in the web sidebar: the
+    /// newest parseable of `latestUserMessageAt` and the latest
+    /// run's requested/started/completed stamps (the flat v2 shell
+    /// fields in `meta`), falling back to the raw `updated_at` when
+    /// none of those parse. `None` when nothing parses (the web
+    /// sorts that as oldest). The raw `updated_at` field itself is
+    /// never rewritten, so non-sidebar readers keep seeing it.
+    pub(crate) fn sidebar_activity_ms(&self) -> Option<i64> {
+        let activity = self.meta.activity.as_deref();
+        [
+            activity.and_then(|a| a.latest_user_message_at),
+            activity.and_then(|a| a.latest_run_requested_at),
+            activity.and_then(|a| a.latest_run_started_at),
+            activity.and_then(|a| a.latest_run_completed_at),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+        .or_else(|| activity_stamp_ms(&self.updated_at))
+    }
+
     /// Whether the sidebar row reads as working: a title
     /// regeneration in flight shimmers even while idle, and an
     /// active run shimmers unless the thread is waiting on the user
@@ -4349,6 +4403,67 @@ mod tests {
         // Regenerating wins even while waiting.
         assert!(row(true, true, true).sidebar_working());
         assert!(row(false, true, true).sidebar_working());
+    }
+
+    #[test]
+    fn sidebar_activity_ms_picks_newest_user_or_run_stamp() {
+        let row = |updated_at: &str, meta: ThreadMeta| Thread {
+            id: "t".to_string(),
+            project_id: "p".to_string(),
+            title: "t".to_string(),
+            updated_at: updated_at.to_string(),
+            working: false,
+            meta,
+        };
+        let ms = activity_stamp_ms("2026-12-12T10:00:00Z").expect("iso parses");
+        // No shell activity fields: the raw `updated_at` is the
+        // fallback, parsed (offset forms read as their instant).
+        assert_eq!(
+            row("2026-12-12T10:00:00Z", ThreadMeta::default()).sidebar_activity_ms(),
+            Some(ms)
+        );
+        assert_eq!(
+            row(
+                "2026-12-12T18:00:00+08:00",
+                ThreadMeta::default()
+            )
+            .sidebar_activity_ms(),
+            Some(ms)
+        );
+        // The newest of latest-user and latest-run stamps wins over
+        // `updated_at`, whichever side it falls on.
+        let meta = ThreadMeta {
+            activity: Some(Box::new(ActivityStamps {
+                latest_user_message_at: activity_stamp_ms("2026-12-11T10:00:00Z"),
+                latest_run_requested_at: activity_stamp_ms("2026-12-12T09:00:00Z"),
+                latest_run_started_at: activity_stamp_ms("2026-12-12T10:00:00Z"),
+                latest_run_completed_at: activity_stamp_ms("2026-12-12T08:00:00Z"),
+            })),
+            ..ThreadMeta::default()
+        };
+        assert_eq!(
+            row("2026-12-10T10:00:00Z", meta).sidebar_activity_ms(),
+            Some(ms),
+            "run started stamp is newest"
+        );
+        let meta = ThreadMeta {
+            activity: Some(Box::new(ActivityStamps {
+                latest_user_message_at: activity_stamp_ms("2026-12-13T10:00:00Z"),
+                latest_run_completed_at: activity_stamp_ms("2026-12-12T10:00:00Z"),
+                ..ActivityStamps::default()
+            })),
+            ..ThreadMeta::default()
+        };
+        assert_eq!(
+            row("2026-12-10T10:00:00Z", meta.clone()).sidebar_activity_ms(),
+            activity_stamp_ms("2026-12-13T10:00:00Z"),
+            "a newer user stamp beats run stamps and updated_at"
+        );
+        // Nothing parseable anywhere reads as `None`; the raw
+        // `updated_at` text on the row is left exactly as decoded.
+        let row = row("also-not-a-date", ThreadMeta::default());
+        assert_eq!(row.sidebar_activity_ms(), None);
+        assert_eq!(row.updated_at, "also-not-a-date");
     }
 
     #[test]

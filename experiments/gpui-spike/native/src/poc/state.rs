@@ -64,17 +64,41 @@ pub struct ProjectGroup {
     pub threads: Vec<SessionThread>,
 }
 
-pub(crate) fn thread_order(a: &SessionThread, b: &SessionThread) -> std::cmp::Ordering {
-    // Latest first. ISO-8601 UTC strings sort lexicographically.
-    b.updated_at
-        .cmp(&a.updated_at)
-        .then_with(|| a.title.cmp(&b.title))
-        .then_with(|| a.id.cmp(&b.id))
+/// Folder sidebar order, mirroring `compareSidebarThreadsByActivity`
+/// in the web sidebar (via `resolveThreadActivityTimestamp`):
+/// newest sidebar activity first (parsed milliseconds, never raw
+/// `updated_at` text), ties by scoped key ascending. Rows whose
+/// stamps do not parse at all — synthetic rows with empty or
+/// non-ISO stamps — sort after every parseable row, keeping the
+/// legacy lexicographic `updated_at` order (then title, then id)
+/// among themselves. Computed once per row so sorting never parses
+/// inside the comparator.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ThreadActivityKey {
+    Parsed(std::cmp::Reverse<i64>, String),
+    Unparsed(std::cmp::Reverse<String>, String, String),
 }
 
-/// Group threads by project, sorted latest-first at both levels. Projects
-/// are ordered by their most recent thread (empty projects last). Threads
-/// naming an unknown project keep a placeholder group so nothing vanishes.
+pub(super) fn thread_activity_key(thread: &SessionThread) -> ThreadActivityKey {
+    match thread.sidebar_activity_ms() {
+        Some(ms) => ThreadActivityKey::Parsed(std::cmp::Reverse(ms), thread.id.clone()),
+        None => ThreadActivityKey::Unparsed(
+            std::cmp::Reverse(thread.updated_at.clone()),
+            thread.title.clone(),
+            thread.id.clone(),
+        ),
+    }
+}
+
+pub(super) fn sort_threads_by_activity(threads: &mut [SessionThread]) {
+    threads.sort_by_cached_key(thread_activity_key);
+}
+
+/// Group threads by project, sorted by sidebar activity at both
+/// levels (see [`ThreadActivityKey`]). Projects are ordered by their
+/// most recent thread activity (empty projects last). Threads
+/// naming an unknown project keep a placeholder group so nothing
+/// vanishes.
 pub fn group_threads(projects: &[Project], threads: &[SessionThread]) -> Vec<ProjectGroup> {
     let mut groups: Vec<ProjectGroup> = projects
         .iter()
@@ -106,21 +130,23 @@ pub fn group_threads(projects: &[Project], threads: &[SessionThread]) -> Vec<Pro
         }
     }
     for g in &mut groups {
-        g.threads.sort_by(thread_order);
+        sort_threads_by_activity(&mut g.threads);
     }
-    groups.sort_by(|a, b| {
-        let latest = |g: &ProjectGroup| {
-            g.threads
-                .iter()
-                .map(|t| t.updated_at.as_str())
-                .max()
-                .unwrap_or("")
-                .to_string()
-        };
-        latest(b)
-            .cmp(&latest(a))
-            .then_with(|| a.project.name.cmp(&b.project.name))
-            .then_with(|| a.project.id.cmp(&b.project.id))
+    // One activity parse per group, never per comparison: newest
+    // latest-activity first, empty folders last among equals (even
+    // beside a folder whose stamps do not parse), then name, then id.
+    groups.sort_by_cached_key(|g| {
+        (
+            std::cmp::Reverse(
+                g.threads
+                    .iter()
+                    .filter_map(|t| t.sidebar_activity_ms())
+                    .max(),
+            ),
+            g.threads.is_empty(),
+            g.project.name.clone(),
+            g.project.id.clone(),
+        )
     });
     groups
 }
@@ -516,7 +542,7 @@ impl ShellState {
         self.loading_thread = false;
         self.loading_older = false;
         let mut sorted = self.threads.clone();
-        sorted.sort_by(thread_order);
+        sort_threads_by_activity(&mut sorted);
         let picked = sorted
             .iter()
             .find(|t| !t.meta.settled || t.meta.waiting || self.is_working(&t.id))
@@ -968,6 +994,86 @@ mod tests {
         assert_eq!(groups[2].project.id, "p-new");
         let old_ids: Vec<&str> = groups[1].threads.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(old_ids, vec!["t2", "t1"], "threads latest first");
+    }
+
+    #[test]
+    fn folder_order_uses_latest_user_or_run_activity_not_updated_at() {
+        let projects = vec![project("p-a", "A"), project("p-b", "B")];
+        let stamp_ms = |stamp: &str| {
+            stamp
+                .parse::<Timestamp>()
+                .expect("iso parses")
+                .as_millisecond()
+        };
+        let run_meta = ThreadMeta {
+            activity: Some(Box::new(crate::session::ActivityStamps {
+                latest_run_completed_at: Some(stamp_ms("2026-12-14T10:00:00Z")),
+                ..crate::session::ActivityStamps::default()
+            })),
+            ..ThreadMeta::default()
+        };
+        let user_meta = ThreadMeta {
+            activity: Some(Box::new(crate::session::ActivityStamps {
+                latest_user_message_at: Some(stamp_ms("2026-12-13T11:00:00Z")),
+                ..crate::session::ActivityStamps::default()
+            })),
+            ..ThreadMeta::default()
+        };
+        let threads = vec![
+            thread("a1", "p-a", "plain", "2026-12-13T10:00:00Z"),
+            thread_with_meta(
+                "a2",
+                "p-a",
+                "user-newer",
+                "2026-12-09T10:00:00Z",
+                false,
+                user_meta,
+            ),
+            thread_with_meta(
+                "b1",
+                "p-b",
+                "run-newest",
+                "2026-12-10T10:00:00Z",
+                false,
+                run_meta,
+            ),
+        ];
+        let groups = group_threads(&projects, &threads);
+        // Project B's only thread has the newest activity (its run
+        // completed Dec 14) even though its raw `updated_at` is the
+        // oldest of the three; raw stamps are never rewritten.
+        assert_eq!(groups[0].project.id, "p-b");
+        assert_eq!(groups[0].threads[0].updated_at, "2026-12-10T10:00:00Z");
+        // Within A, the newer user message outranks the newer raw
+        // `updated_at`.
+        let a_ids: Vec<&str> = groups[1]
+            .threads
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect();
+        assert_eq!(a_ids, vec!["a2", "a1"]);
+        assert_eq!(groups[1].threads[0].updated_at, "2026-12-09T10:00:00Z");
+    }
+
+    #[test]
+    fn folder_activity_ties_are_scoped_ascending_and_unparseable_stay_last() {
+        let projects = vec![project("p1", "P1")];
+        let threads = vec![
+            // Same instant as t-a, in +08:00 form: lexicographic text
+            // order and title order would both put t-b first, but the
+            // parsed tie breaks by scoped key ascending only.
+            thread("t-b", "p1", "aaa", "2026-12-13T22:32:05+08:00"),
+            thread("t-a", "p1", "zzz", "2026-12-13T14:32:05Z"),
+            thread("t-old", "p1", "old", "2026-12-01T10:00:00Z"),
+            // Truly malformed synthetic stamps: parseable rows win
+            // even over "zzz…", and among themselves the legacy
+            // lexicographic `updated_at` order holds (title loses).
+            thread("t-mal-z", "p1", "z-title", "zzz-synthetic"),
+            thread("t-mal-a", "p1", "a-title", "aaa-synthetic"),
+        ];
+        let groups = group_threads(&projects, &threads);
+        let ids: Vec<&str> = groups[0].threads.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["t-a", "t-b", "t-old", "t-mal-z", "t-mal-a"]);
     }
 
     #[test]

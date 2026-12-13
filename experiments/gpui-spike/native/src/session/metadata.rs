@@ -50,8 +50,24 @@
 //! `"failed"` — and a `lastError` only decides when no status string
 //! is present at all (older/partial payloads). `created_at` is the
 //! wire `createdAt` every shell/projection thread carries.
+//!
+//! The sidebar activity stamps (`activity`) are read from the flat
+//! v2 shell fields (`latestUserMessageAt`, `latestRunRequestedAt`,
+//! `latestRunStartedAt`, `latestRunCompletedAt`) that feed the
+//! web's `resolveThreadActivityTimestamp`. Only shell rows carry
+//! those keys: projection threads and `thread.*` payloads
+//! (app-thread shapes) and run payloads (their own
+//! `requestedAt`/`startedAt`/`completedAt` keys) name none of them,
+//! so the present-key merge preserves the shell-learned stamps
+//! instead of letting a stale run or selection payload overwrite
+//! or clear them. A shell row that names `latestRunId` as
+//! null/empty has no latest run (the web's `presentThreadShell`
+//! reads it the same way), so its run stamps clear even when the
+//! row still carries stale flat times beside the null id. Stamps
+//! are stored as parsed epoch milliseconds; a present but
+//! unparseable stamp clears its field at decode.
 
-use super::ThreadMeta;
+use super::{ActivityStamps, ThreadMeta};
 use serde_json::Value;
 
 /// Shell/run statuses that read as an active run, mirroring
@@ -75,6 +91,10 @@ pub(super) struct MetaPatch {
     parent_id: Option<Option<String>>,
     driver: Option<Option<String>>,
     created_at: Option<Option<String>>,
+    latest_user_message_at: Option<Option<i64>>,
+    latest_run_requested_at: Option<Option<i64>>,
+    latest_run_started_at: Option<Option<i64>>,
+    latest_run_completed_at: Option<Option<i64>>,
     settled: Option<bool>,
     failed: Option<bool>,
     regenerating: Option<bool>,
@@ -113,6 +133,29 @@ impl MetaPatch {
         }
         if let Some(value) = &self.created_at {
             meta.created_at.clone_from(value);
+        }
+        // Activity stamps merge field by field behind the one box:
+        // a set allocates it, a clear only touches an existing box,
+        // and a box left with no stamps reads as absent again.
+        apply_activity_stamp(meta, self.latest_user_message_at, |a| {
+            &mut a.latest_user_message_at
+        });
+        apply_activity_stamp(meta, self.latest_run_requested_at, |a| {
+            &mut a.latest_run_requested_at
+        });
+        apply_activity_stamp(meta, self.latest_run_started_at, |a| {
+            &mut a.latest_run_started_at
+        });
+        apply_activity_stamp(meta, self.latest_run_completed_at, |a| {
+            &mut a.latest_run_completed_at
+        });
+        if meta.activity.as_deref().is_some_and(|a| {
+            a.latest_user_message_at.is_none()
+                && a.latest_run_requested_at.is_none()
+                && a.latest_run_started_at.is_none()
+                && a.latest_run_completed_at.is_none()
+        }) {
+            meta.activity = None;
         }
         if let Some(value) = self.settled {
             meta.settled = value;
@@ -168,6 +211,30 @@ impl MetaPatch {
     }
 }
 
+/// Merge one activity-stamp patch into `meta`'s boxed stamps (see
+/// `MetaPatch::apply`): a set allocates the box, a clear only
+/// touches an existing one, an absent patch leaves it untouched.
+fn apply_activity_stamp(
+    meta: &mut ThreadMeta,
+    patch: Option<Option<i64>>,
+    pick: impl FnOnce(&mut ActivityStamps) -> &mut Option<i64>,
+) {
+    match patch {
+        Some(Some(ms)) => {
+            let activity = meta
+                .activity
+                .get_or_insert_with(|| Box::new(ActivityStamps::default()));
+            *pick(activity) = Some(ms);
+        }
+        Some(None) => {
+            if let Some(activity) = meta.activity.as_mut() {
+                *pick(activity) = None;
+            }
+        }
+        None => {}
+    }
+}
+
 /// Trimmed non-empty string field of a wire object, else `None`.
 fn non_empty_str(value: &Value) -> Option<String> {
     value
@@ -181,6 +248,27 @@ fn non_empty_str(value: &Value) -> Option<String> {
 /// when the key is present but null/empty/non-string (an explicit clear).
 fn present_string(raw: &Value, key: &str) -> Option<Option<String>> {
     raw.get(key).map(non_empty_str)
+}
+
+/// A timestamp field patch, parsed to epoch milliseconds at decode
+/// so sorting never re-parses: outer `None` when the key is absent,
+/// inner `None` when the key is present but null/empty/non-string/
+/// unparseable (an explicit clear, matching the web's
+/// `toSortableTimestamp` skipping unparseable candidates).
+fn present_stamp_ms(raw: &Value, key: &str) -> Option<Option<i64>> {
+    raw.get(key).map(|value| {
+        value.as_str().and_then(|stamp| {
+            let stamp = stamp.trim();
+            if stamp.is_empty() {
+                None
+            } else {
+                stamp
+                    .parse::<jiff::Timestamp>()
+                    .ok()
+                    .map(|ts| ts.as_millisecond())
+            }
+        })
+    })
 }
 
 /// Provider instance id named by a model selection: the canonical
@@ -328,6 +416,19 @@ fn regenerating_in(raw: &Value) -> Option<bool> {
         .map(|value| value.is_object())
 }
 
+/// Whether a thread-shaped object names no latest run: a present
+/// `latestRunId` that is null, empty, or not a string. An absent key
+/// (older/partial payloads) leaves the question open, so the flat
+/// run stamps decide by their own presence.
+fn latest_run_absent(raw: &Value) -> bool {
+    match raw.get("latestRunId") {
+        None => false,
+        Some(value) => value
+            .as_str()
+            .is_none_or(|id| id.trim().is_empty()),
+    }
+}
+
 /// Patch from a shell row, projection thread, `thread.*` payload, or run
 /// payload: every metadata field those shapes carry. Absent keys stay
 /// absent in the patch, so partial payloads preserve merged values.
@@ -341,11 +442,22 @@ pub(super) fn patch_from_thread_object(raw: &Value) -> MetaPatch {
         parent_id: parent_id_in(raw),
         driver: present_string(raw, "driver"),
         created_at: present_string(raw, "createdAt"),
+        latest_user_message_at: present_stamp_ms(raw, "latestUserMessageAt"),
+        latest_run_requested_at: present_stamp_ms(raw, "latestRunRequestedAt"),
+        latest_run_started_at: present_stamp_ms(raw, "latestRunStartedAt"),
+        latest_run_completed_at: present_stamp_ms(raw, "latestRunCompletedAt"),
         settled: settled_in(raw),
         failed: failed_in(raw),
         regenerating: regenerating_in(raw),
         ..MetaPatch::default()
     };
+    // No latest run named: stale flat run stamps beside the null id
+    // must not resurrect a run the web would read as absent.
+    if latest_run_absent(raw) {
+        patch.latest_run_requested_at = Some(None);
+        patch.latest_run_started_at = Some(None);
+        patch.latest_run_completed_at = Some(None);
+    }
     // The selection's instance is the provider when the object itself does
     // not name one (run payloads name both; either route agrees there).
     patch.provider = present_string(raw, "providerInstanceId")
@@ -712,5 +824,112 @@ mod tests {
         patch_from_thread_object(&json!({"providerInstanceId": "mystery", "driver": "pi"}))
             .apply_with_driver_lookup(&mut meta, &lookup);
         assert_eq!(meta.driver.as_deref(), Some("pi"));
+    }
+
+    #[test]
+    fn activity_stamps_follow_shell_keys_and_survive_partial_patches() {
+        let ms = |stamp: &str| {
+            stamp
+                .parse::<jiff::Timestamp>()
+                .expect("iso parses")
+                .as_millisecond()
+        };
+        // A full v2 shell row fills every activity stamp, parsed to
+        // epoch milliseconds at decode.
+        let base = applied(
+            ThreadMeta::default(),
+            &json!({
+                "createdAt": "2026-12-01T00:00:00Z",
+                "latestUserMessageAt": "2026-12-11T10:00:00Z",
+                "latestRunId": "r9",
+                "latestRunRequestedAt": "2026-12-12T09:00:00Z",
+                "latestRunStartedAt": "2026-12-12T09:30:00Z",
+                "latestRunCompletedAt": "2026-12-12T10:00:00Z",
+            }),
+        );
+        assert_eq!(
+            base.activity.as_deref(),
+            Some(&ActivityStamps {
+                latest_user_message_at: Some(ms("2026-12-11T10:00:00Z")),
+                latest_run_requested_at: Some(ms("2026-12-12T09:00:00Z")),
+                latest_run_started_at: Some(ms("2026-12-12T09:30:00Z")),
+                latest_run_completed_at: Some(ms("2026-12-12T10:00:00Z")),
+            })
+        );
+        // A present but unparseable stamp clears only its own field.
+        let meta = applied(base.clone(), &json!({"latestUserMessageAt": "junk"}));
+        assert_eq!(
+            meta.activity.as_deref().and_then(|a| a.latest_user_message_at),
+            None
+        );
+        assert_eq!(
+            meta.activity
+                .as_deref()
+                .and_then(|a| a.latest_run_completed_at),
+            Some(ms("2026-12-12T10:00:00Z"))
+        );
+        // Partial payloads that name none of the shell activity keys
+        // preserve all four: an app-thread projection/`thread.*`
+        // shape, a shell row naming only its title, and a run payload
+        // carrying its own (non-flat) time keys — a superseded run
+        // must not overwrite or clear the shell stamps.
+        for raw in [
+            json!({"id": "t1", "title": "x", "createdAt": "2026-12-01T00:00:00Z"}),
+            json!({"id": "r10", "status": "completed",
+                   "requestedAt": "2027-01-01T00:00:00Z",
+                   "startedAt": "2027-01-01T00:01:00Z",
+                   "completedAt": "2027-01-01T00:02:00Z"}),
+            json!({"title": "renamed"}),
+        ] {
+            assert_eq!(applied(base.clone(), &raw), base, "{raw}");
+        }
+        // An explicit null clears only its own stamp.
+        let meta = applied(
+            base.clone(),
+            &json!({"latestUserMessageAt": null}),
+        );
+        assert_eq!(
+            meta.activity.as_deref().and_then(|a| a.latest_user_message_at),
+            None
+        );
+        assert_eq!(
+            meta.activity
+                .as_deref()
+                .and_then(|a| a.latest_run_completed_at),
+            Some(ms("2026-12-12T10:00:00Z")),
+            "run stamps survive a user-stamp clear"
+        );
+        // `latestRunId: null` names no latest run: the run trio
+        // clears even when stale flat stamps ride beside it, while
+        // the user stamp still merges by its own key.
+        let meta = applied(
+            base.clone(),
+            &json!({
+                "latestRunId": null,
+                "latestRunRequestedAt": "2026-12-12T09:00:00Z",
+                "latestRunStartedAt": "2026-12-12T09:30:00Z",
+                "latestRunCompletedAt": "2026-12-12T10:00:00Z",
+                "latestUserMessageAt": "2026-12-12T08:00:00Z",
+            }),
+        );
+        assert_eq!(
+            meta.activity.as_deref(),
+            Some(&ActivityStamps {
+                latest_run_requested_at: None,
+                latest_run_started_at: None,
+                latest_run_completed_at: None,
+                latest_user_message_at: Some(ms("2026-12-12T08:00:00Z")),
+            })
+        );
+        // The run-only failure patch never touches activity stamps.
+        let mut meta = base;
+        failed_patch_from_run(&json!({"id": "r9", "status": "failed"})).apply(&mut meta);
+        assert!(meta.failed);
+        assert_eq!(
+            meta.activity
+                .as_deref()
+                .and_then(|a| a.latest_run_completed_at),
+            Some(ms("2026-12-12T10:00:00Z"))
+        );
     }
 }

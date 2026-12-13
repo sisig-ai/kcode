@@ -2683,6 +2683,118 @@ mod tests {
     }
 
     #[test]
+    fn shell_activity_stamps_reach_rows_and_survive_run_and_projection_patches() {
+        let mut state = State::default();
+        let snapshot = json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "projects": [{"id": "p1", "title": "KCode", "defaultModelSelection": null}],
+                "threads": [
+                    {
+                        "id": "t1", "projectId": "p1", "title": "T1",
+                        "updatedAt": "2026-12-10T10:00:00Z", "activeRunId": null,
+                        "status": "idle",
+                        "latestUserMessageAt": "2026-12-09T10:00:00Z",
+                        "latestRunId": "r1",
+                        "latestRunRequestedAt": "2026-12-11T09:00:00Z",
+                        "latestRunStartedAt": "2026-12-11T10:00:00Z",
+                        "latestRunCompletedAt": "2026-12-11T11:00:00Z"
+                    },
+                    {
+                        "id": "t2", "projectId": "p1", "title": "T2",
+                        "updatedAt": "2026-12-13T10:00:00Z", "activeRunId": null,
+                        "status": "idle", "latestRunId": null,
+                        "latestUserMessageAt": null
+                    }
+                ]
+            }
+        });
+        let _ = state.shell(&snapshot);
+        let ms = |stamp: &str| {
+            stamp
+                .parse::<jiff::Timestamp>()
+                .expect("iso parses")
+                .as_millisecond()
+        };
+        let row = state.threads.iter().find(|t| t.id == "t1").expect("t1 row");
+        assert_eq!(
+            row.meta
+                .activity
+                .as_deref()
+                .and_then(|a| a.latest_user_message_at),
+            Some(ms("2026-12-09T10:00:00Z"))
+        );
+        assert_eq!(
+            row.meta
+                .activity
+                .as_deref()
+                .and_then(|a| a.latest_run_completed_at),
+            Some(ms("2026-12-11T11:00:00Z"))
+        );
+        // The raw stamp stays untouched for non-sidebar readers; the
+        // sidebar activity reads the newest shell stamp instead.
+        assert_eq!(row.updated_at, "2026-12-10T10:00:00Z");
+        let completed_ms = ms("2026-12-11T11:00:00Z");
+        assert_eq!(row.sidebar_activity_ms(), Some(completed_ms));
+
+        // A partial shell row naming no activity keys preserves them.
+        let partial = json!({
+            "kind": "thread.updated", "sequence": 4, "location": "active",
+            "thread": {"id": "t1", "projectId": "p1", "title": "T1 renamed",
+                       "updatedAt": "2026-12-10T10:00:00Z", "activeRunId": null,
+                       "status": "idle"}
+        });
+        let _ = state.shell(&partial);
+        let row = state.threads.iter().find(|t| t.id == "t1").expect("t1 row");
+        assert_eq!(row.sidebar_activity_ms(), Some(completed_ms));
+
+        // The selected thread's projection snapshot (app-thread shape
+        // plus a runs list) and a later run event carrying its own
+        // far-future times must not overwrite or clear the stamps a
+        // stale run/selection payload would otherwise move.
+        state.select("t1");
+        let snap = thread_snapshot(
+            json!([]),
+            json!([]),
+            json!([{"id": "r1", "threadId": "t1", "status": "completed",
+                    "requestedAt": "2027-01-01T00:00:00Z",
+                    "startedAt": "2027-01-01T00:01:00Z",
+                    "completedAt": "2027-01-01T00:02:00Z"}]),
+        );
+        let events = state.thread("t1", &snap);
+        let meta = meta_of(&events).expect("merged metadata emitted");
+        assert_eq!(
+            meta.activity
+                .as_deref()
+                .and_then(|a| a.latest_run_completed_at),
+            Some(completed_ms),
+            "projection runs do not rewrite shell activity stamps"
+        );
+        let run_event = json!({
+            "kind": "event", "sequence": 20,
+            "event": {"type": "run.updated", "threadId": "t1",
+                "payload": {"id": "r2", "threadId": "t1", "status": "running",
+                            "requestedAt": "2027-02-01T00:00:00Z",
+                            "startedAt": "2027-02-01T00:01:00Z"}}
+        });
+        let _ = state.thread("t1", &run_event);
+        let meta = state.meta_for("t1");
+        assert_eq!(
+            meta.activity
+                .as_deref()
+                .and_then(|a| a.latest_run_started_at),
+            Some(ms("2026-12-11T10:00:00Z")),
+            "a run payload's own times never become shell activity"
+        );
+        assert_eq!(
+            meta.activity
+                .as_deref()
+                .and_then(|a| a.latest_run_requested_at),
+            Some(ms("2026-12-11T09:00:00Z"))
+        );
+    }
+
+    #[test]
     fn shell_working_is_active_run_only_sidebar_layers_the_rest() {
         let mut state = State::default();
         let row = |state: &State, id: &str| {

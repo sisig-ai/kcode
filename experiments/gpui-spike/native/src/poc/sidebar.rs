@@ -24,7 +24,7 @@
 //! additionally record `clicks::record_disabled` with their short
 //! reason.
 
-use super::state::{thread_order, MAESTRO_PROJECT_ID};
+use super::state::{sort_threads_by_activity, MAESTRO_PROJECT_ID};
 use super::{button_base, clicks, PocRoot};
 use crate::tree::{self, Member, Suite};
 use gpui::{
@@ -186,10 +186,62 @@ fn suite_mark(title: &str, color: u32) -> gpui::Div {
 /// same encoding as a linked scoped key, so the id is stable,
 /// includes env+thread, and never collides across colon pairs),
 /// never a row index.
+/// Web scoped-ref key (`environmentId:rawThreadId`) used only as
+/// the member-order tie-break, matching `orderSuiteMembers`. The
+/// native scoped key stays the storage/lookup key; it must not
+/// break ties, because its encoding sorts every peer environment
+/// ahead of the local one.
+fn member_tie_key(member: &Member) -> String {
+    format!("{}:{}", member.environment_id, member.thread_id)
+}
+
 fn member_element_id(suite_id: &str, member: &Member) -> String {
     let pair = serde_json::to_string(&(member.environment_id.as_str(), member.thread_id.as_str()))
         .unwrap_or_else(|_| format!("{}:{}", member.environment_id, member.thread_id));
     format!("poc-suite-member:{suite_id}:{pair}")
+}
+
+/// Width the title keeps beside the trailing cues when the row can
+/// afford it; below that the title ellipsizes toward zero instead
+/// of pushing cues out of the 256px sidebar.
+pub(super) const TITLE_RESERVE_W: f32 = 48.;
+
+/// Generous estimate of the trailing Retry button alone (leading
+/// gap plus the button at `text_xs`).
+pub(super) fn retry_w(gap: f32) -> f32 {
+    gap + 48.
+}
+
+/// Generous estimate of the trailing Error label plus Retry button
+/// (leading gap, both labels, inner gap) at `text_xs`. Crowded
+/// rows hide the redundant Error label (the red Retry and failed
+/// dot already read as failure) and keep only [`retry_w`].
+pub(super) fn error_retry_w(gap: f32) -> f32 {
+    gap + 36. + gap + 48.
+}
+
+/// Peer-label cap for one row: what remains of the row's content
+/// width after the leading cues, the trailing cues, and the title
+/// reserve, clamped to the 104px label cap. Deep or crowded rows
+/// shrink the label (to nothing) before the title floor breaks.
+pub(super) fn peer_label_max(content_w: f32, leading_w: f32, trailing_w: f32) -> f32 {
+    (content_w - leading_w - trailing_w - TITLE_RESERVE_W - 6.).clamp(0., 104.)
+}
+
+/// Whether `shimmer::title` should treat the thread as working.
+/// An active run (not waiting) always counts; a title regeneration
+/// alone shimmers only in normal motion — under reduced motion
+/// Electron shows no static dot for regeneration alone (its dot
+/// is the working/preparing cue), so the row renders static.
+pub(super) fn shimmer_working(thread: &crate::session::Thread, reduce_motion: bool) -> bool {
+    (thread.working && !thread.meta.waiting)
+        || (thread.meta.regenerating && !reduce_motion)
+}
+
+/// Parse an ISO timestamp to epoch milliseconds, or `None` when it
+/// does not parse (the web's `toSortableTimestamp` fallback input).
+fn timestamp_ms(iso: &str) -> Option<i64> {
+    iso.parse::<jiff::Timestamp>().ok().map(|ts| ts.as_millisecond())
 }
 
 impl PocRoot {
@@ -241,7 +293,10 @@ impl PocRoot {
     /// The compact trailing Retry for a row whose thread failed to
     /// load: reselecting the thread resubscribes its timeline (the
     /// same action as the center error banner's Retry). The click
-    /// never also selects through the row beneath it.
+    /// never also selects through the row beneath it, and the press
+    /// never bubbles mouse-down to the row. In smoke modes the
+    /// button paints a geometry receipt under
+    /// `__retry__<scoped key>` (see [`Self::with_row_canvas`]).
     pub(super) fn row_retry_button(
         &self,
         thread_id: &str,
@@ -249,8 +304,9 @@ impl PocRoot {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let retry_id = thread_id.to_string();
-        div()
+        let button = div()
             .id(format!("poc-thread-retry:{thread_id}"))
+            .relative()
             .flex_none()
             .flex()
             .items_center()
@@ -262,11 +318,18 @@ impl PocRoot {
             .text_color(rgb(colors.red))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(colors.selected)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_this, _ev, _window, cx| {
+                    cx.stop_propagation();
+                }),
+            )
             .on_click(cx.listener(move |this, _ev, _window, cx| {
                 cx.stop_propagation();
                 this.retry_thread_action(&retry_id, cx);
             }))
-            .child("Retry")
+            .child("Retry");
+        self.with_row_canvas(button, &format!("__retry__{thread_id}"), "Retry", None)
     }
 
     fn refresh_directory_action(&mut self, cx: &mut Context<Self>) {
@@ -280,11 +343,13 @@ impl PocRoot {
     /// Members to render for one suite: settled leaves filtered
     /// unless Show settled is on (or the member is selected,
     /// working, waiting, or explicitly offline/unlinked), ordered
-    /// newest activity first by shell timestamp, falling back to
-    /// the member's `added_at`.
+    /// as the web's `orderSuiteMembers`: newest activity first
+    /// (`Thread::sidebar_activity_ms`, falling back to the parsed
+    /// `added_at`), then newest `added_at`, then the web
+    /// scoped-ref key (`environmentId:rawId`, comparison only).
     fn ordered_visible_members(&self, suite: &Suite) -> Vec<Member> {
         let primary = self.state.primary_env();
-        let mut rows: Vec<(String, String, Member)> = Vec::new();
+        let mut rows: Vec<(i64, i64, String, Member)> = Vec::new();
         for member in &suite.members {
             let key = tree::scoped(&primary, &member.environment_id, &member.thread_id);
             let thread = self.state.thread_by_id(&key);
@@ -305,17 +370,20 @@ impl PocRoot {
             {
                 continue;
             }
-            let activity = thread
-                .and_then(|t| (!t.updated_at.is_empty()).then(|| t.updated_at.clone()))
-                .unwrap_or_else(|| member.added_at.clone());
-            rows.push((activity, key, member.clone()));
+            let added_ms = timestamp_ms(&member.added_at).unwrap_or(i64::MIN);
+            let activity_ms = thread
+                .and_then(|t| t.sidebar_activity_ms())
+                .unwrap_or(added_ms);
+            rows.push((activity_ms, added_ms, member_tie_key(member), member.clone()));
         }
         rows.sort_by(|a, b| {
             b.0.cmp(&a.0)
-                .then_with(|| b.2.added_at.cmp(&a.2.added_at))
-                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.2.cmp(&b.2))
         });
-        rows.into_iter().map(|(_, _, member)| member).collect()
+        rows.into_iter()
+            .map(|(_, _, _, member)| member)
+            .collect()
     }
 
     fn member_row(
@@ -340,7 +408,9 @@ impl PocRoot {
             .linked_disabled_reason(member)
             .filter(|_| linked_env.is_some());
         let selected = self.state.selected.as_deref() == Some(key.as_str());
-        let working = thread.as_ref().is_some_and(|t| t.sidebar_working());
+        let working = thread
+            .as_ref()
+            .is_some_and(|t| shimmer_working(t, cx.reduce_motion()));
         let settled = thread.as_ref().map_or(member.settled, |t| t.meta.settled);
         let waiting = thread.as_ref().is_some_and(|t| t.meta.waiting);
         let failed = thread.as_ref().is_some_and(|t| t.meta.failed);
@@ -447,23 +517,57 @@ impl PocRoot {
                     .bg(rgb(colors.amber)),
             );
         }
-        // The title keeps at least 48px beside the trailing cues;
-        // the wrapper floors it while the shimmer element itself
-        // ellipsizes inside.
-        row = row.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w(px(48.))
-                .child(super::shimmer::title(
-                    title.clone(),
-                    colors.ink,
-                    colors.sweep_muted,
-                    working && reason.is_none(),
-                    &self.shimmer,
-                    cx,
-                )),
-        );
+        // Width budget for the trailing cues: the 256px sidebar
+        // less the list's 8px side padding (240px), this row's 22px
+        // indent and 8px side padding. The peer label takes what
+        // the leading cues, trailing cues, and the title reserve
+        // leave; the title then ellipsizes into whatever remains.
+        let content_w = 240. - 22. - 16.;
+        let dot_shown = failed || (waiting && reason.is_none());
+        let leading_w =
+            (if provider_id.is_some() { 20. } else { 0. }) + (if dot_shown { 12. } else { 0. });
+        // The Error label shows only when the title reserve still
+        // fits beside it; otherwise the red Retry alone carries
+        // the failure and the title keeps its room.
+        let show_error = has_error
+            && content_w
+                - leading_w
+                - error_retry_w(6.)
+                - if linked_env.is_some() { 6. } else { 0. }
+                >= TITLE_RESERVE_W;
+        let trailing_w = if has_error {
+            if show_error {
+                error_retry_w(6.)
+            } else {
+                retry_w(6.)
+            }
+        } else if let Some(reason_text) = reason {
+            6. + reason_text.len() as f32 * 7.
+        } else {
+            0.
+        };
+        let peer_max = peer_label_max(content_w, leading_w, trailing_w);
+        // One-line shrinkable title slot: no minimum width, so it
+        // ellipsizes instead of pushing trailing cues out. In smoke
+        // modes the slot paints a geometry receipt under
+        // `__title__<scoped key>` on its actual bounds.
+        let title_reading = title.clone();
+        let title_slot = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w(px(0.))
+            .child(super::shimmer::title(
+                title.clone(),
+                colors.ink,
+                colors.sweep_muted,
+                working && reason.is_none(),
+                &self.shimmer,
+                cx,
+            ));
+        let title_slot =
+            self.with_row_canvas(title_slot, &format!("__title__{key}"), &title_reading, None);
+        row = row.child(title_slot);
         if let Some(env) = &linked_env {
             let label = self.state.peer_for(env).map_or_else(
                 || "Remote".to_string(),
@@ -475,18 +579,10 @@ impl PocRoot {
                     }
                 },
             );
-            // Clamp the peer label tighter when a reason or an
-            // error/retry also trails the title, so the title's
-            // 48px floor always fits the 256px sidebar.
-            let env_max = if reason.is_some() || has_error {
-                56.
-            } else {
-                104.
-            };
             row = row.child(
                 div()
                     .flex_none()
-                    .max_w(px(env_max))
+                    .max_w(px(peer_max))
                     .min_w(px(0.))
                     .truncate()
                     .text_xs()
@@ -494,25 +590,25 @@ impl PocRoot {
                     .child(label),
             );
         }
-        if has_error {
-            row = row
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(colors.red))
-                        .child("Error"),
-                )
-                .child(self.row_retry_button(&key, colors, cx));
-        }
-        if let Some(reason) = reason {
+        if show_error {
             row = row.child(
                 div()
                     .flex_none()
-                    .min_w(px(0.))
-                    .max_w(px(96.))
-                    .truncate()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(colors.red))
+                    .child("Error"),
+            );
+        }
+        if has_error {
+            row = row.child(self.row_retry_button(&key, colors, cx));
+        }
+        if let Some(reason) = reason {
+            // The short offline reason keeps its full natural
+            // width; the peer label and title already yielded.
+            row = row.child(
+                div()
+                    .flex_none()
                     .text_xs()
                     .text_color(rgb(colors.muted))
                     .child(reason.to_string()),
@@ -547,10 +643,11 @@ impl PocRoot {
             .hover(|s| s.bg(rgb(colors.hover)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _ev, _window, _cx| {
+                cx.listener(move |this, _ev, _window, cx| {
                     if this.record_rows {
                         clicks::record_mouse_down(&toggle_record);
                     }
+                    cx.stop_propagation();
                 }),
             )
             .on_click(cx.listener(move |this, _ev, _window, cx| {
@@ -578,7 +675,9 @@ impl PocRoot {
             .map_or_else(|| suite.title.clone(), |t| t.title.clone());
         let coord_enabled = !suite.coordinator_thread_id.is_empty();
         let coord_selected = self.state.selected.as_deref() == Some(coord_key.as_str());
-        let coord_working = coord_thread.as_ref().is_some_and(|t| t.sidebar_working());
+        let coord_working = coord_thread
+            .as_ref()
+            .is_some_and(|t| shimmer_working(t, cx.reduce_motion()));
         let coord_click = coord_key.clone();
         let coord_mouse = coord_key.clone();
         let mut coord = div()
@@ -628,8 +727,14 @@ impl PocRoot {
         } else {
             coord = coord.text_color(rgb(colors.muted));
         }
-        coord = coord
-            .child(suite_mark(&suite.title, colors.muted))
+        // Title slot with its smoke geometry receipt on the
+        // slot's actual bounds, like the member rows.
+        let coord_title_reading = coord_title.clone();
+        let coord_title_slot = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w(px(0.))
             .child(super::shimmer::title(
                 coord_title.clone(),
                 colors.ink,
@@ -638,6 +743,15 @@ impl PocRoot {
                 &self.shimmer,
                 cx,
             ));
+        let coord_title_slot = self.with_row_canvas(
+            coord_title_slot,
+            &format!("__title__{coord_key}"),
+            &coord_title_reading,
+            None,
+        );
+        coord = coord
+            .child(suite_mark(&suite.title, colors.muted))
+            .child(coord_title_slot);
         let coord = if coord_enabled {
             self.with_row_canvas(coord, &coord_key, &coord_title, None)
         } else {
@@ -846,7 +960,7 @@ impl PocRoot {
             .cloned()
             .collect();
         let mut threads = threads;
-        threads.sort_by(thread_order);
+        sort_threads_by_activity(&mut threads);
         let collapsed = self.state.collapsed.contains(MAESTRO_PROJECT_ID);
         let chevron = if collapsed { "▸" } else { "▾" };
         // Closed-folder aggregate dot: the most urgent hidden
@@ -1047,5 +1161,59 @@ mod tests {
     fn suites_section_key_is_namespaced_outside_project_ids() {
         assert!(SUITES_SECTION_KEY.starts_with('\u{0}'));
         assert_ne!(SUITES_SECTION_KEY, MAESTRO_PROJECT_ID);
+    }
+
+    #[test]
+    fn peer_label_max_reserves_title_and_shrinks_to_zero() {
+        // Roomy row: the 104px cap stands.
+        assert_eq!(peer_label_max(202., 22., 0.), 104.);
+        // Error/retry trailing: the label yields before the title.
+        assert_eq!(peer_label_max(202., 22., error_retry_w(6.)), 30.);
+        // Deep crowded row: no room left for the label at all.
+        assert_eq!(peer_label_max(132., 68., error_retry_w(6.)), 0.);
+    }
+
+    #[test]
+    fn member_tie_key_is_the_web_scoped_ref_key() {
+        assert_eq!(member_tie_key(&member("env-b", "t1")), "env-b:t1");
+        // Comparison-only key: environments order by their own id,
+        // so a local member is not forced behind every peer.
+        assert!(member_tie_key(&member("env-a", "t2")) < member_tie_key(&member("env-b", "t1")));
+    }
+
+    #[test]
+    fn shimmer_working_excludes_regeneration_only_under_reduced_motion() {
+        use crate::session::{Thread, ThreadMeta};
+        let row = |working: bool, waiting: bool, regenerating: bool| Thread {
+            id: "t".to_string(),
+            project_id: "p".to_string(),
+            title: "t".to_string(),
+            updated_at: String::new(),
+            working,
+            meta: ThreadMeta {
+                waiting,
+                regenerating,
+                ..ThreadMeta::default()
+            },
+        };
+        // An active run counts in both motions (the reduced-motion dot).
+        assert!(shimmer_working(&row(true, false, false), true));
+        assert!(shimmer_working(&row(true, false, false), false));
+        // Regeneration alone shimmers normally, but shows no dot
+        // under reduced motion.
+        assert!(!shimmer_working(&row(false, false, true), true));
+        assert!(shimmer_working(&row(false, false, true), false));
+        assert!(!shimmer_working(&row(false, false, false), false));
+        assert!(!shimmer_working(&row(true, true, false), false));
+        assert!(!shimmer_working(&row(true, true, true), true));
+    }
+
+    #[test]
+    fn timestamp_ms_parses_iso_and_rejects_garbage() {
+        let zulu = timestamp_ms("2026-12-13T10:00:00Z");
+        assert_eq!(zulu, timestamp_ms("2026-12-13T12:00:00+02:00"));
+        assert!(timestamp_ms("2026-12-13T11:00:00Z") > zulu);
+        assert_eq!(timestamp_ms(""), None);
+        assert_eq!(timestamp_ms("not-a-date"), None);
     }
 }

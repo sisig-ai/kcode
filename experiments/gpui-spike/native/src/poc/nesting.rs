@@ -15,20 +15,26 @@
 use crate::model::Project;
 use crate::session::Thread;
 use crate::tree;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::state::{thread_order, ProjectGroup, MAESTRO_PROJECT_ID, SUITES_PROJECT_ID};
+use super::state::{
+    sort_threads_by_activity, thread_activity_key, ProjectGroup, MAESTRO_PROJECT_ID,
+    SUITES_PROJECT_ID,
+};
 
 /// One flattened sidebar row. `depth` is 0 for roots; `has_children`
 /// counts included children (before collapse pruning); `collapsed`
 /// mirrors membership of [`parent_key`] in the caller's set.
+/// `selected_descendant` is set only on a visible collapsed row
+/// whose hidden subtree contains the selected thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub thread: Thread,
     pub depth: usize,
     pub has_children: bool,
     pub collapsed: bool,
+    pub selected_descendant: bool,
 }
 
 /// Collapse-set key for a parent thread: its id behind a NUL prefix,
@@ -109,6 +115,9 @@ pub fn rows(
         }
     }
     let count = nodes.len();
+    // Exact scoped lookup only: a raw id never resolves to a linked
+    // thread, matching the `selected` visibility check below.
+    let selected_index = selected.and_then(|id| by_id.get(id).copied());
 
     let mut parent_of: Vec<Option<usize>> = vec![None; count];
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
@@ -154,11 +163,11 @@ pub fn rows(
     }
 
     let mut roots: Vec<usize> = (0..count).filter(|&i| parent_of[i].is_none()).collect();
-    roots.sort_by(|&a, &b| thread_order(&nodes[a], &nodes[b]));
+    roots.sort_by_cached_key(|&i| thread_activity_key(&nodes[i]));
     // Latest-first scan for seeding a row set whose members all have
     // parents (a cycle) after the true roots are exhausted.
     let mut latest_order: Vec<usize> = (0..count).collect();
-    latest_order.sort_by(|&a, &b| thread_order(&nodes[a], &nodes[b]));
+    latest_order.sort_by_cached_key(|&i| thread_activity_key(&nodes[i]));
 
     // `claimed` marks every node the walk has taken responsibility
     // for: roots and pushed children, plus the whole hidden subtree
@@ -179,12 +188,12 @@ pub fn rows(
             }
             emitted[index] = true;
             let is_collapsed = collapsed.contains(&parent_key(&nodes[index].id));
-            out.push(Row {
-                thread: nodes[index].clone(),
-                depth,
-                has_children: children[index].iter().any(|&child| included[child]),
-                collapsed: is_collapsed,
-            });
+            // The hidden-subtree walk claims each hidden node once,
+            // so only the visible collapsed row that hid the selected
+            // thread flags it; already-claimed nodes (visible rows,
+            // cycle back-edges) are skipped, and folds below this
+            // row hide inside it without emitting.
+            let mut selected_descendant = false;
             if is_collapsed {
                 let mut walk: Vec<usize> = children[index].clone();
                 while let Some(node) = walk.pop() {
@@ -192,8 +201,20 @@ pub fn rows(
                         continue;
                     }
                     claimed[node] = true;
+                    if Some(node) == selected_index {
+                        selected_descendant = true;
+                    }
                     walk.extend(children[node].iter().copied());
                 }
+            }
+            out.push(Row {
+                thread: nodes[index].clone(),
+                depth,
+                has_children: children[index].iter().any(|&child| included[child]),
+                collapsed: is_collapsed,
+                selected_descendant,
+            });
+            if is_collapsed {
                 continue;
             }
             for &child in children[index].iter().rev() {
@@ -255,7 +276,7 @@ pub fn rows(
 /// thread with no matching project. Duplicate projects and
 /// duplicate thread ids keep their first occurrence, so no group
 /// or thread repeats. Threads inside a group are latest-first
-/// (`thread_order`).
+/// (`sort_threads_by_activity`).
 pub fn groups(projects: &[Project], threads: &[Thread]) -> Vec<ProjectGroup> {
     let mut seen_threads: BTreeSet<&str> = BTreeSet::new();
     let mut unique_threads: Vec<&Thread> = Vec::new();
@@ -300,28 +321,23 @@ pub fn groups(projects: &[Project], threads: &[Thread]) -> Vec<ProjectGroup> {
         }
     }
 
-    fn latest(group: &ProjectGroup) -> String {
-        group
+    for group in &mut known {
+        sort_threads_by_activity(&mut group.threads);
+    }
+    // Nonempty folders first, newest parsed activity first, computed
+    // once per folder. The stable cached-key sort keeps input order
+    // for equal activity and for empty folders (no name tie-break),
+    // mirroring web `orderSidebarProjectFolders`.
+    known.sort_by_cached_key(|group| {
+        let newest = group
             .threads
             .iter()
-            .map(|t| t.updated_at.as_str())
-            .max()
-            .unwrap_or("")
-            .to_string()
-    }
-    fn by_latest_activity(a: &ProjectGroup, b: &ProjectGroup) -> Ordering {
-        latest(b)
-            .cmp(&latest(a))
-            .then_with(|| a.project.name.cmp(&b.project.name))
-            .then_with(|| a.project.id.cmp(&b.project.id))
-    }
-
-    for group in &mut known {
-        group.threads.sort_by(thread_order);
-    }
-    known.sort_by(by_latest_activity);
+            .filter_map(|t| t.sidebar_activity_ms())
+            .max();
+        (u8::from(group.threads.is_empty()), Reverse(newest))
+    });
     if let Some(mut trailing) = no_project {
-        trailing.threads.sort_by(thread_order);
+        sort_threads_by_activity(&mut trailing.threads);
         known.push(trailing);
     }
     known
@@ -392,6 +408,13 @@ mod tests {
     fn ids(rows: &[Row]) -> Vec<(&str, usize)> {
         rows.iter()
             .map(|r| (r.thread.id.as_str(), r.depth))
+            .collect()
+    }
+
+    fn flagged(rows: &[Row]) -> Vec<&str> {
+        rows.iter()
+            .filter(|r| r.selected_descendant)
+            .map(|r| r.thread.id.as_str())
             .collect()
     }
 
@@ -603,6 +626,110 @@ mod tests {
     }
 
     #[test]
+    fn selected_descendant_marks_only_the_visible_collapsed_ancestor() {
+        // Chain a -> b -> c -> d, with d selected.
+        let threads = vec![
+            thread("a", "2026-12-09T10:00:00Z"),
+            child("b", "a", "2026-12-10T10:00:00Z"),
+            child("c", "b", "2026-12-11T10:00:00Z"),
+            child("d", "c", "2026-12-12T10:00:00Z"),
+        ];
+        // Single fold at the root: b and c stay open in the graph,
+        // but only the visible collapsed row a can flag.
+        let at_a = BTreeSet::from([parent_key("a")]);
+        let folded = rows(&threads, &at_a, false, Some("d"));
+        assert_eq!(ids(&folded), vec![("a", 0)]);
+        assert_eq!(flagged(&folded), vec!["a"]);
+        // Nested fold under an open ancestor: a does not flag.
+        let at_b = BTreeSet::from([parent_key("b")]);
+        let nested = rows(&threads, &at_b, false, Some("d"));
+        assert_eq!(ids(&nested), vec![("a", 0), ("b", 1)]);
+        assert_eq!(flagged(&nested), vec!["b"]);
+        // Multi-fold: the lower folds are hidden inside a, so a is
+        // the only row and the only flag.
+        let all_folded = BTreeSet::from([parent_key("a"), parent_key("b"), parent_key("c")]);
+        let folded = rows(&threads, &all_folded, false, Some("d"));
+        assert_eq!(ids(&folded), vec![("a", 0)]);
+        assert_eq!(flagged(&folded), vec!["a"]);
+        // Reopening a exposes the next fold, which takes the flag.
+        let reopened = BTreeSet::from([parent_key("b"), parent_key("c")]);
+        let reopened_rows = rows(&threads, &reopened, false, Some("d"));
+        assert_eq!(ids(&reopened_rows), vec![("a", 0), ("b", 1)]);
+        assert_eq!(flagged(&reopened_rows), vec!["b"]);
+        // Fully reopened: d is visible and exact, nothing flags.
+        let open = rows(&threads, &BTreeSet::new(), false, Some("d"));
+        assert_eq!(
+            ids(&open),
+            vec![("a", 0), ("b", 1), ("c", 2), ("d", 3)]
+        );
+        assert!(flagged(&open).is_empty());
+        assert!(!open[3].selected_descendant);
+        // No selection, or a selection outside the subtree: no flag.
+        assert!(flagged(&rows(&threads, &at_a, false, None)).is_empty());
+        assert!(flagged(&rows(&threads, &at_a, false, Some("a"))).is_empty());
+    }
+
+    #[test]
+    fn selected_descendant_cycle_never_flags_a_visible_selected() {
+        // Two-node cycle a <-> b; b seeds the rows as the latest.
+        let threads = vec![
+            child("a", "b", "2026-12-10T10:00:00Z"),
+            child("b", "a", "2026-12-11T10:00:00Z"),
+        ];
+        // Selected a hidden under the collapsed seed b.
+        let at_b = BTreeSet::from([parent_key("b")]);
+        let folded = rows(&threads, &at_b, false, Some("a"));
+        assert_eq!(ids(&folded), vec![("b", 0)]);
+        assert_eq!(flagged(&folded), vec!["b"]);
+        // Selected b is the visible seed: a's cycle edge back to b
+        // is not a hidden subtree, even when a itself is collapsed.
+        let at_a = BTreeSet::from([parent_key("a")]);
+        let visible_rows = rows(&threads, &at_a, false, Some("b"));
+        assert_eq!(ids(&visible_rows), vec![("b", 0), ("a", 1)]);
+        assert!(flagged(&visible_rows).is_empty());
+        // The collapsed row itself is never its own descendant.
+        let self_folded = rows(&threads, &at_b, false, Some("b"));
+        assert!(flagged(&self_folded).is_empty());
+    }
+
+    #[test]
+    fn selected_descendant_scoped_selection_never_matches_raw_id() {
+        let primary = "env-primary";
+        let linked_parent = tree::scoped(primary, "env-b", "parent");
+        let linked_kid = tree::scoped(primary, "env-b", "kid");
+        let threads = vec![
+            thread_full(
+                &linked_parent,
+                "p1",
+                "parent",
+                "2026-12-10T10:00:00Z",
+                false,
+                ThreadMeta::default(),
+            ),
+            // Settled, so only an exact scoped selection keeps it
+            // included at all; its raw parent id re-scopes to env-b.
+            thread_full(
+                &linked_kid,
+                "p1",
+                "kid",
+                "2026-12-11T10:00:00Z",
+                false,
+                meta(Some("parent"), false, true),
+            ),
+            // A local parent with the same raw id must not flag.
+            thread("parent", "2026-12-09T10:00:00Z"),
+        ];
+        let collapsed = BTreeSet::from([parent_key(&linked_parent), parent_key("parent")]);
+        let exact = rows(&threads, &collapsed, false, Some(&linked_kid));
+        assert_eq!(flagged(&exact), vec![linked_parent.as_str()]);
+        // The raw id selects nothing: the settled scoped kid stays
+        // hidden and no collapsed row claims it as a descendant.
+        let raw = rows(&threads, &collapsed, false, Some("kid"));
+        assert!(!ids(&raw).iter().any(|&(id, _)| id == linked_kid));
+        assert!(flagged(&raw).is_empty());
+    }
+
+    #[test]
     fn orphan_and_self_parent_render_as_roots() {
         let mut blank = thread("blank-parent", "2026-12-12T10:00:00Z");
         blank.meta = meta(Some("  "), false, false);
@@ -779,6 +906,77 @@ mod tests {
         );
         let old_ids: Vec<&str> = groups[0].threads.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(old_ids, vec!["t2", "t1"], "threads latest first");
+    }
+
+    #[test]
+    fn groups_order_parsed_activity_ties_and_empty_keep_input_order() {
+        // Input order is deliberately anti-alphabetical: equal parsed
+        // activity (both 10:00Z below) and empty folders must keep it,
+        // with no name tie-break.
+        let projects = vec![
+            project("p-empty-z", "Zulu empty"),
+            project("p-tie-z", "Zulu tie"),
+            project("p-newest", "Mid newest"),
+            project("p-tie-a", "Alpha tie"),
+            project("p-empty-a", "Alpha empty"),
+            project("p-synth", "Synthetic child"),
+        ];
+        let synth_child = thread_full(
+            "t-synth",
+            "p-synth",
+            "t-synth",
+            // Non-ISO synthetic stamp: no activity parses (web falls
+            // back to `updatedAt` only, never creation), so this
+            // folder sorts below valid activity but above empty.
+            "synthetic",
+            false,
+            ThreadMeta::default(),
+        );
+        let threads = vec![
+            // 10:00Z in offset form; raw text sorts after 11:00Z.
+            thread_full(
+                "t-tie-z",
+                "p-tie-z",
+                "t-tie-z",
+                "2026-12-10T12:00:00+02:00",
+                false,
+                ThreadMeta::default(),
+            ),
+            thread_full(
+                "t-newest",
+                "p-newest",
+                "t-newest",
+                "2026-12-10T11:00:00Z",
+                false,
+                ThreadMeta::default(),
+            ),
+            thread_full(
+                "t-tie-a",
+                "p-tie-a",
+                "t-tie-a",
+                "2026-12-10T10:00:00Z",
+                false,
+                ThreadMeta::default(),
+            ),
+            synth_child,
+            // Newest of all, but the trailing No project group stays last.
+            thread_full(
+                "t-noproj",
+                "ghost",
+                "t-noproj",
+                "2026-12-13T10:00:00Z",
+                false,
+                ThreadMeta::default(),
+            ),
+        ];
+        let groups = groups(&projects, &threads);
+        let order: Vec<&str> = groups.iter().map(|g| g.project.id.as_str()).collect();
+        assert_eq!(
+            order,
+            vec![
+                "p-newest", "p-tie-z", "p-tie-a", "p-synth", "p-empty-z", "p-empty-a", ""
+            ]
+        );
     }
 
     #[test]
