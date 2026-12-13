@@ -595,6 +595,65 @@ async fn oracle_full(ctx: &Ctx) -> BResult<Value> {
     .await
 }
 
+struct ReplayCounts {
+    user_items: usize,
+    user_messages: usize,
+    runs: usize,
+    text_matches: bool,
+}
+
+fn replay_counts(projection: &Value, message_id: &str, text: &str) -> ReplayCounts {
+    let user_items: Vec<&Value> = projection
+        .get("turnItems")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    item.get("type").and_then(Value::as_str) == Some("user_message")
+                        && item.get("messageId").and_then(Value::as_str) == Some(message_id)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let user_messages: Vec<&Value> = projection
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|messages| {
+            messages
+                .iter()
+                .filter(|message| {
+                    message.get("id").and_then(Value::as_str) == Some(message_id)
+                        && message.get("role").and_then(Value::as_str) == Some("user")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let runs: Vec<&Value> = projection
+        .get("runs")
+        .and_then(Value::as_array)
+        .map(|runs| {
+            runs.iter()
+                .filter(|run| {
+                    run.get("userMessageId").and_then(Value::as_str) == Some(message_id)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let text_matches = user_messages
+        .iter()
+        .any(|m| m.get("text").and_then(Value::as_str) == Some(text))
+        || user_items
+            .iter()
+            .any(|i| i.get("text").and_then(Value::as_str) == Some(text));
+    ReplayCounts {
+        user_items: user_items.len(),
+        user_messages: user_messages.len(),
+        runs: runs.len(),
+        text_matches,
+    }
+}
+
 /// Verify the held state (built from snapshots and replayed events only)
 /// against the independent HTTP oracle. The held projection is always a
 /// real value (snapshot, or snapshot plus folded replay events) and must
@@ -1130,6 +1189,7 @@ async fn run() -> BResult<()> {
     // projection, and require full projection equality with the HTTP
     // oracle.
     let mut final_sequences: HashSet<u64> = HashSet::new();
+    let mut completed_first_responses: usize = 0;
     for round in 0..DISCONNECT_ROUNDS {
         let title = format!("spike-{round:03}-{marker}");
         let command = json!({
@@ -1162,11 +1222,14 @@ async fn run() -> BResult<()> {
             .map_err(|e| format!("round {round}: retry dispatch: {e}"))?;
         if let Ok(first_value) = &first_outcome
             && let Some(first_seq) = first_value.get("sequence").and_then(Value::as_u64)
-                && first_seq != retry_seq {
-                    return err(format!(
-                        "round {round}: duplicate application: first sequence {first_seq}, retry sequence {retry_seq}"
-                    ));
-                }
+        {
+            completed_first_responses += 1;
+            if first_seq != retry_seq {
+                return err(format!(
+                    "round {round}: duplicate application: first sequence {first_seq}, retry sequence {retry_seq}"
+                ));
+            }
+        }
         if !final_sequences.insert(retry_seq) {
             return err(format!("round {round}: sequence {retry_seq} shared by two commands"));
         }
@@ -1212,10 +1275,10 @@ async fn run() -> BResult<()> {
         )
         .await?;
         if round % 25 == 24 {
-            println!("PASS disconnect rounds {}/{DISCONNECT_ROUNDS} (heldSeq={held_seq})", round + 1);
+            println!("PASS disconnect rounds {}/{DISCONNECT_ROUNDS} (heldSeq={held_seq}, completedFirstResponses={completed_first_responses})", round + 1);
         }
     }
-    println!("PASS {DISCONNECT_ROUNDS} seeded disconnects: zero duplicate applications, {} distinct sequences", final_sequences.len());
+    println!("PASS {DISCONNECT_ROUNDS} seeded disconnects: zero duplicate applications, {} distinct sequences, completedFirstResponses={completed_first_responses}", final_sequences.len());
 
     // Resume at the head: replay must be contiguous events only (or empty),
     // never a snapshot replacement, and the folded state must still match
@@ -1337,67 +1400,29 @@ async fn run() -> BResult<()> {
             .and_then(Value::as_u64)
             .unwrap_or(0);
         let projection = oracle.get("projection").cloned().unwrap_or(Value::Null);
-        let user_items: Vec<&Value> = projection
-            .get("turnItems")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter(|item| {
-                        item.get("type").and_then(Value::as_str) == Some("user_message")
-                            && item.get("messageId").and_then(Value::as_str)
-                                == Some(replay_message_id.as_str())
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let user_messages: Vec<&Value> = projection
-            .get("messages")
-            .and_then(Value::as_array)
-            .map(|messages| {
-                messages
-                    .iter()
-                    .filter(|message| {
-                        message.get("id").and_then(Value::as_str)
-                            == Some(replay_message_id.as_str())
-                            && message.get("role").and_then(Value::as_str) == Some("user")
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let dispatch_runs: Vec<&Value> = projection
-            .get("runs")
-            .and_then(Value::as_array)
-            .map(|runs| {
-                runs.iter()
-                    .filter(|run| {
+        let counts = replay_counts(&projection, &replay_message_id, &replay_text);
+        if counts.user_items > 1 || counts.user_messages > 1 || counts.runs > 1 {
+            return err(format!(
+                "replay dispatch: duplicate application in authoritative snapshot: userItems={} messages={} runs={}",
+                counts.user_items, counts.user_messages, counts.runs
+            ));
+        }
+        if oracle_seq >= replay_retry_seq
+            && counts.user_items == 1
+            && counts.user_messages == 1
+            && counts.runs == 1
+            && counts.text_matches
+        {
+            let run = projection
+                .get("runs")
+                .and_then(Value::as_array)
+                .and_then(|runs| {
+                    runs.iter().find(|run| {
                         run.get("userMessageId").and_then(Value::as_str)
                             == Some(replay_message_id.as_str())
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
-        if user_items.len() > 1 || user_messages.len() > 1 || dispatch_runs.len() > 1 {
-            return err(format!(
-                "replay dispatch: duplicate application in authoritative snapshot: userItems={} messages={} runs={}",
-                user_items.len(),
-                user_messages.len(),
-                dispatch_runs.len()
-            ));
-        }
-        let text_matches = user_messages
-            .iter()
-            .any(|m| m.get("text").and_then(Value::as_str) == Some(replay_text.as_str()))
-            || user_items
-                .iter()
-                .any(|i| i.get("text").and_then(Value::as_str) == Some(replay_text.as_str()));
-        if oracle_seq >= replay_retry_seq
-            && user_items.len() == 1
-            && user_messages.len() == 1
-            && dispatch_runs.len() == 1
-            && text_matches
-        {
-            let run = dispatch_runs[0];
+                })
+                .ok_or("replay dispatch: run missing despite count")?;
             let run_model = run
                 .pointer("/modelSelection/model")
                 .and_then(Value::as_str)
@@ -1421,15 +1446,55 @@ async fn run() -> BResult<()> {
         }
         if tokio::time::Instant::now() >= replay_deadline {
             return err(format!(
-                "replay dispatch: authoritative snapshot not converged: oracleSeq={oracle_seq} retrySeq={replay_retry_seq} userItems={} messages={} runs={} textMatches={text_matches}",
-                user_items.len(),
-                user_messages.len(),
-                dispatch_runs.len()
+                "replay dispatch: authoritative snapshot not converged: oracleSeq={oracle_seq} retrySeq={replay_retry_seq} userItems={} messages={} runs={} textMatches={}",
+                counts.user_items, counts.user_messages, counts.runs, counts.text_matches
             ));
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
     println!("PASS replay dispatch applied exactly once: userItems=1 messages=1 runs=1 runStatus={replay_run_status}");
+
+    // Deterministic positive dedup proof: the ambiguous retry above may
+    // land on either attempt (firstLanded=false is not dedup evidence).
+    // Now that the independent HTTP oracle has confirmed this dispatch
+    // applied exactly once, reconnect again and transmit the identical
+    // commandId, messageId, and payload. The server must return the
+    // original sequence, and a fresh independent HTTP read after the
+    // retry must still show exactly one user message, turn item, and run.
+    ctx.client_a
+        .force_disconnect()
+        .await
+        .map_err(|e| format!("replay dispatch dedup proof: force disconnect: {e}"))?;
+    with_timeout(20, ctx.client_a.reconnect(), "replay dispatch dedup-proof reconnect")
+        .await?
+        .map_err(|e| format!("replay dispatch dedup proof: reconnect: {e}"))?;
+    let replay_dedup_seq = dispatch(&ctx.client_a, replay_payload.clone(), 20)
+        .await
+        .map_err(|e| format!("replay dispatch dedup proof: {e}"))?;
+    if replay_dedup_seq != replay_retry_seq {
+        return err(format!(
+            "replay dispatch dedup proof: expected original sequence {replay_retry_seq}, got {replay_dedup_seq}"
+        ));
+    }
+    let dedup_oracle = oracle_full(&ctx).await?;
+    let dedup_oracle_seq = dedup_oracle
+        .get("snapshotSequence")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let dedup_projection = dedup_oracle.get("projection").cloned().unwrap_or(Value::Null);
+    let dedup_counts = replay_counts(&dedup_projection, &replay_message_id, &replay_text);
+    if dedup_oracle_seq < replay_retry_seq
+        || dedup_counts.user_items != 1
+        || dedup_counts.user_messages != 1
+        || dedup_counts.runs != 1
+        || !dedup_counts.text_matches
+    {
+        return err(format!(
+            "replay dispatch dedup proof: fresh HTTP state after retry diverged: oracleSeq={dedup_oracle_seq} originalSeq={replay_retry_seq} userItems={} messages={} runs={} textMatches={}",
+            dedup_counts.user_items, dedup_counts.user_messages, dedup_counts.runs, dedup_counts.text_matches
+        ));
+    }
+    println!("PASS replay dispatch deterministic dedup: firstLanded={replay_first_landed} originalSequence={replay_retry_seq} dedupSequence={replay_dedup_seq} oracleSeq={dedup_oracle_seq} userItems=1 messages=1 runs=1 textMatches=true");
 
     // Clean up the bench-stream run so no minutes-long Replay turn is left
     // running on the dev server, then wait for settle.
