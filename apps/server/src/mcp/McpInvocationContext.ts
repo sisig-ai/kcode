@@ -191,6 +191,8 @@ export interface McpInvocationScope {
   readonly maestro?: boolean;
   /** True when the calling thread's advisor resolves active; `/mcp` reads it per request. */
   readonly advisorActive?: boolean;
+  /** The calling thread's own modes; `/mcp` reads it per request. */
+  readonly threadModes?: ClientModes | undefined;
   /** True when the calling thread's current turn is Maestro's; `/mcp` reads it per request. */
   readonly reportsToMaestro?: boolean;
   /** True when the calling thread's current turn is a Suite agent's; `/mcp` reads it per request. */
@@ -263,6 +265,32 @@ export const hiddenFromSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.thread?.subagent !== true;
+};
+
+/**
+ * `McpSchema.EnabledWhen` for `tool_batch`: only a thread caller a full-access/default
+ * thread may batch. Discovery only; the handler re-checks the live caller.
+ */
+export const visibleToBatchCallers = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (scope === undefined) return true;
+  if (scope.thread === undefined || scope.thread.subagent === true) return false;
+  if (scope.runtimeModeCeiling !== undefined && scope.runtimeModeCeiling !== "full-access")
+    return false;
+  const narrowed = scope.client?.narrowedTo;
+  if (
+    narrowed !== undefined &&
+    (narrowed.runtimeMode !== "full-access" || narrowed.interactionMode !== "default")
+  )
+    return false;
+  const modes = scope.threadModes;
+  if (
+    modes !== undefined &&
+    (modes.runtimeMode !== "full-access" || modes.interactionMode !== "default")
+  )
+    return false;
+  return true;
 };
 
 /**

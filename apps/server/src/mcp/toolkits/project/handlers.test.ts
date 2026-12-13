@@ -95,7 +95,12 @@ const clientLaunchHarness = (input: {
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
   /** The Suite the calling thread belongs to, as `/mcp` reads it. */
-  readonly suite?: { readonly suiteId: SuiteId; readonly agent: boolean; readonly title: string };
+  readonly suite?: {
+    readonly suiteId: SuiteId;
+    readonly agent: boolean;
+    readonly title: string;
+    readonly directTurn?: true;
+  };
   /** Where a call that leaves this environment went, and with what. */
   readonly forwarded?: Array<{
     readonly tool: string;
@@ -986,7 +991,12 @@ it.effect(
               },
             ],
           },
-          () => false,
+          {
+            normalize: (name) => name,
+            isKnown: (name) => name === "kcode_thread_launch",
+            isEnabled: () => true,
+            isReadOnly: () => false,
+          },
           invoke,
         ).pipe(
           Effect.map((result) => {
@@ -1023,6 +1033,166 @@ it.effect(
       expect(other.results[0]?.result?.threadId).not.toBe(first.results[0]?.result?.threadId);
       expect(new Set(launched.map((input) => input.threadId)).size).toBe(2);
     }),
+);
+
+// Direct and batched launches run the same real handler in the same scope, so the
+// batch item mirrors the direct outcome, refusal message included.
+it.effect("a batched launch matches a direct launch for Suite and Maestro callers", () =>
+  Effect.gen(function* () {
+    const parity = Effect.fn("test.launchParity")(function* (input: {
+      readonly key: string;
+      readonly callerThread: OrchestrationV2ThreadShell;
+      readonly suite?: {
+        readonly suiteId: SuiteId;
+        readonly agent: boolean;
+        readonly title: string;
+        readonly directTurn?: true;
+      };
+    }) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const members: NonNullable<Parameters<typeof clientLaunchHarness>[0]["suites"]>["members"] =
+        [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        callerThread: input.callerThread,
+        ...(input.suite === undefined
+          ? {}
+          : { suite: input.suite, suites: { suiteId: input.suite.suiteId, members } }),
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const callDirect = (clientRequestId: string) =>
+        toolkit
+          .handle("kcode_thread_launch", {
+            projectId,
+            title: "Worker",
+            message: "Fix the bug",
+            clientRequestId,
+          })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((collected) => collected.at(-1)?.result),
+            Effect.provide(dependencies),
+          );
+      const invoke = (name: string, args: Record<string, unknown>) =>
+        name === "kcode_thread_launch"
+          ? toolkit
+              .handle("kcode_thread_launch", {
+                projectId,
+                title: String(args["title"]),
+                message: String(args["message"]),
+                clientRequestId: String(args["clientRequestId"]),
+              })
+              .pipe(
+                Stream.unwrap,
+                Stream.runCollect,
+                Effect.map((collected) => {
+                  const result = collected.at(-1)?.result as
+                    | { readonly code?: string; readonly message?: string }
+                    | undefined;
+                  const failed = result?.code !== undefined;
+                  return new McpSchema.CallToolResult({
+                    ...(failed ? { isError: true as const } : {}),
+                    structuredContent: failed
+                      ? { message: result?.message ?? "kcode_thread_launch failed" }
+                      : result,
+                    content: [{ type: "text", text: JSON.stringify(result) }],
+                  });
+                }),
+                Effect.provide(dependencies),
+                Effect.mapError(
+                  (error) =>
+                    new McpSchema.InternalError({
+                      message:
+                        typeof error === "object" &&
+                        error !== null &&
+                        "message" in error &&
+                        typeof (error as { readonly message: unknown }).message === "string"
+                          ? (error as { readonly message: string }).message
+                          : "kcode_thread_launch failed",
+                    }),
+                ),
+              )
+          : Effect.die(`unexpected batched tool ${name}`);
+      const direct = (yield* callDirect(`${input.key}-direct`)) as
+        | { readonly threadId?: string; readonly code?: string; readonly message?: string }
+        | undefined;
+      const directOk = direct?.code === undefined && direct?.threadId !== undefined;
+      const beforeBatch = launched.length;
+      const batchResult = yield* runToolBatch(
+        {
+          calls: [
+            {
+              name: "kcode_thread_launch",
+              arguments: {
+                projectId,
+                title: "Worker",
+                message: "Fix the bug",
+                clientRequestId: `${input.key}-batch`,
+              },
+            },
+          ],
+        },
+        {
+          normalize: (name) => name,
+          isKnown: (name) => name === "kcode_thread_launch",
+          isEnabled: () => true,
+          isReadOnly: () => false,
+        },
+        invoke,
+      );
+      const first = batchResult.content[0]!;
+      if (first.type !== "text") throw new Error("expected a text batch result");
+      const item = (
+        JSON.parse(first.text) as {
+          readonly results: ReadonlyArray<{
+            readonly status: string;
+            readonly error?: string;
+          }>;
+        }
+      ).results[0]!;
+      expect(item.status, input.key).toBe(directOk ? "ok" : "error");
+      if (directOk) {
+        expect(launched.length, input.key).toBe(beforeBatch + 1);
+      } else {
+        expect(item.error, input.key).toBe(direct?.message);
+        expect(launched.length, input.key).toBe(beforeBatch);
+      }
+      return { directOk, batchStatus: item.status };
+    });
+
+    const suiteId = SuiteId.make("suite:parity");
+    const suiteCaller = (id: string): OrchestrationV2ThreadShell => ({
+      ...liveThreadShell(ThreadId.make(id)),
+      projectId: SUITES_PROJECT_ID,
+    });
+    // (a) A Suite agent on a background turn: suite agent without directTurn.
+    yield* parity({
+      key: "suite-background",
+      callerThread: suiteCaller("thread:suite-parity-background"),
+      suite: { suiteId, agent: true, title: "Parity" },
+    });
+    // (b) A Suite agent on a direct user turn.
+    yield* parity({
+      key: "suite-direct",
+      callerThread: suiteCaller("thread:suite-parity-direct"),
+      suite: { suiteId, agent: true, title: "Parity", directTurn: true },
+    });
+    yield* parity({
+      key: "maestro",
+      callerThread: {
+        ...liveThreadShell(ThreadId.make("thread:maestro-parity")),
+        projectId: MAESTRO_PROJECT_ID,
+      },
+    });
+  }),
 );
 
 it.effect("a launch binds only an existing checkout that is one of the project's worktrees", () =>

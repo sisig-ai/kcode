@@ -14,6 +14,7 @@ import {
   type OrchestratorMcpCapabilitiesResult,
   type Project,
   OrchestratorMcpTarget,
+  OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -77,12 +78,15 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import { McpSchema } from "effect/ai";
+import { runToolBatch } from "./McpToolBatch.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -1318,6 +1322,90 @@ describe("OrchestratorMcpService provider resolution", () => {
     runtimeRequests: [],
     turnItems: [],
   } as unknown as OrchestrationV2ThreadProjection;
+
+  it.effect("a batched delegate_task from a coordinator thread keeps the service refusal", () =>
+    Effect.gen(function* () {
+      const base = parentProjection([]);
+      const coordinatorProjection = {
+        ...base,
+        thread: { ...base.thread, projectId: SUITES_PROJECT_ID },
+      } as unknown as OrchestrationV2ThreadProjection;
+      const dependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          getThreadRecords: () => Effect.succeed(coordinatorProjection),
+        }),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ServerSettings.layerTest(),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const batch = yield* runToolBatch(
+          {
+            calls: [
+              {
+                name: "delegate_task",
+                arguments: {
+                  task: "Review the change.",
+                  mode: "async",
+                  clientRequestId: "coordinator-1",
+                },
+              },
+            ],
+          },
+          {
+            normalize: (name) => name,
+            isKnown: (name) => name === "delegate_task",
+            isEnabled: () => true,
+            isReadOnly: () => false,
+          },
+          (_name, args) =>
+            service
+              .delegateTask(scope, {
+                task: String(args["task"]),
+                mode: "async",
+                clientRequestId: String(args["clientRequestId"]),
+              })
+              .pipe(
+                Effect.map((result) =>
+                  isOrchestratorMcpFailure(result)
+                    ? new McpSchema.CallToolResult({
+                        isError: true,
+                        content: [{ type: "text", text: result.message }],
+                      })
+                    : new McpSchema.CallToolResult({
+                        content: [{ type: "text", text: JSON.stringify(result) }],
+                      }),
+                ),
+                Effect.mapError((error) => new McpSchema.InternalError({ message: error.message })),
+              ),
+        );
+        const block = batch.content[0]!;
+        if (block.type !== "text") throw new Error("expected a text batch result");
+        const items = (
+          JSON.parse(block.text) as {
+            results: Array<{ status: string; error?: string }>;
+          }
+        ).results;
+        assert.equal(items[0]?.status, "error");
+        assert.include(items[0]?.error ?? "", "project is not a workspace");
+        assert.include(items[0]?.error ?? "", "start work with kcode_thread_launch");
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+    }),
+  );
 
   it.effect.each([
     "parent completion",

@@ -156,12 +156,42 @@ export async function loadMcpBridge(
         params?: unknown;
       };
       requests.push(request);
-      const result =
-        request.method === "tools/list"
-          ? { tools: catalog }
-          : request.method === "tools/call"
-            ? (options.result ?? { content: [{ type: "text", text: "browser snapshot" }] })
-            : {};
+      let result: unknown;
+      if (request.method === "tools/list") {
+        result = { tools: catalog };
+      } else if (
+        request.method === "tools/call" &&
+        options.result === undefined &&
+        (request.params as { name?: string })?.name === "tool_batch"
+      ) {
+        const calls = (request.params as { arguments?: { calls?: unknown } }).arguments?.calls;
+        result = {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                results: (Array.isArray(calls) ? calls : []).map((call, index) =>
+                  typeof call === "object" &&
+                  call !== null &&
+                  (call as { name?: unknown }).name === "__kcode_tool_batch_unavailable__"
+                    ? {
+                        index,
+                        status: "error",
+                        error:
+                          "Unknown KCode tool '__kcode_tool_batch_unavailable__'. Use a bare KCode tool name such as suite_wiki_search; find names with tool_search.",
+                        truncated: true,
+                      }
+                    : { index, status: "ok", result: "sibling" },
+                ),
+              }),
+            },
+          ],
+        };
+      } else if (request.method === "tools/call") {
+        result = options.result ?? { content: [{ type: "text", text: "browser snapshot" }] };
+      } else {
+        result = {};
+      }
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }), {
         headers: { "content-type": "application/json" },
       });

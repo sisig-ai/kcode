@@ -317,6 +317,12 @@ describe("Pi MCP tool exposure", () => {
     model: { api: "anthropic-messages" },
     ui: { notify: () => undefined },
   };
+  const batchNameForms = (name: string) => [
+    name,
+    `mcp__kcode__${name}`,
+    `kcode.${name}`,
+    `kcode_${name}`,
+  ];
 
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
     const bridge = await loadMcpBridge({
@@ -371,7 +377,10 @@ describe("Pi MCP tool exposure", () => {
       timeoutMs: 5_000,
     };
     const batchResult = await batch.execute("batch-1", batchArgs);
-    assert.equal(batchResult.content[0]?.text, "browser snapshot");
+    assert.equal(
+      batchResult.content[0]?.text,
+      JSON.stringify({ results: [{ index: 0, status: "ok", result: "sibling" }] }),
+    );
     assert.deepEqual(
       (bridge.requests.at(-1)!.params as { name: string; arguments: unknown }).name,
       "tool_batch",
@@ -503,18 +512,56 @@ describe("Pi MCP tool exposure", () => {
     await bridge.handlers.get("session_start")!(event, discoveryContext);
     const direct = await bridge.callModelTool("mcp__kcode__delegate_task", {});
     assert.isTrue(direct.isError, "an excluded direct tool stays off");
-    await bridge.callModelTool("mcp__kcode__tool_batch", {
-      calls: [
-        {
-          name: " delegate_task ",
-          arguments: { task: "synthetic", clientRequestId: "review-excluded" },
-        },
-      ],
+    for (const name of batchNameForms("delegate_task")) {
+      const gatedResult = await bridge.callModelTool("mcp__kcode__tool_batch", {
+        calls: [
+          {
+            name,
+            arguments: { task: "synthetic", clientRequestId: "review-excluded" },
+          },
+          { name: "orchestrator_capabilities", arguments: { marker: "sibling" } },
+        ],
+      });
+      const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+      assert.deepEqual(forwarded, {
+        calls: [
+          { name: "__kcode_tool_batch_unavailable__" },
+          { name: "orchestrator_capabilities", arguments: { marker: "sibling" } },
+        ],
+      });
+      assert.notInclude(JSON.stringify(forwarded), "review-excluded");
+      assert.notInclude(JSON.stringify(forwarded), "synthetic");
+      const entries = (
+        JSON.parse(gatedResult.content[0]!.text!) as {
+          results: Array<Record<string, unknown>>;
+        }
+      ).results;
+      assert.deepEqual(entries[0], {
+        index: 0,
+        status: "error",
+        error: `'${name}' is not available in this Pi session (excluded, switched off or shadowed). Call an available tool.`,
+      });
+      assert.deepEqual(entries[1], { index: 1, status: "ok", result: "sibling" });
+      assert.equal(
+        (gatedResult.structuredContent as { content: Array<{ text: string }> }).content[0]!.text,
+        gatedResult.content[0]!.text,
+      );
+    }
+    const plain = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      activatesOnRegistration: true,
+      allowsTool: (candidate) => candidate !== "mcp__kcode__delegate_task",
+      result: { content: [{ type: "text", text: "not json" }] },
     });
-    const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
-    assert.deepEqual(forwarded, { calls: [{ name: "__kcode_tool_batch_unavailable__" }] });
-    assert.notInclude(JSON.stringify(forwarded), "review-excluded");
-    assert.notInclude(JSON.stringify(forwarded), "synthetic");
+    await plain.handlers.get("session_start")!(event, discoveryContext);
+    const plainResult = await plain.callModelTool("mcp__kcode__tool_batch", {
+      calls: [{ name: "delegate_task", arguments: { task: "synthetic" } }],
+    });
+    assert.equal(plainResult.content[0]?.text, "not json");
+    assert.deepEqual((plain.requests.at(-1)!.params as { arguments: unknown }).arguments, {
+      calls: [{ name: "__kcode_tool_batch_unavailable__" }],
+    });
   });
 
   it("gates switched-off direct tools inside tool_batch and preserves eligible siblings", async () => {
@@ -530,7 +577,7 @@ describe("Pi MCP tool exposure", () => {
     );
     const direct = await bridge.callModelTool("mcp__kcode__delegate_task", {});
     assert.isTrue(direct.isError, "a switched-off direct tool stays off");
-    await bridge.callModelTool("mcp__kcode__tool_batch", {
+    const switchedResult = await bridge.callModelTool("mcp__kcode__tool_batch", {
       calls: [
         { name: " orchestrator_capabilities ", arguments: { marker: "first" } },
         {
@@ -554,6 +601,40 @@ describe("Pi MCP tool exposure", () => {
       ],
     });
     assert.notInclude(JSON.stringify(forwarded), "switched-off");
+    const switchedEntries = (
+      JSON.parse(switchedResult.content[0]!.text!) as {
+        results: Array<Record<string, unknown>>;
+      }
+    ).results;
+    assert.equal(
+      switchedEntries[1]?.error,
+      "'delegate_task' is not available in this Pi session (excluded, switched off or shadowed). Call an available tool.",
+    );
+    assert.equal(
+      switchedEntries[3]?.error,
+      "'suite_wiki_search' is not available in this Pi session (excluded, switched off or shadowed). Call an available tool.",
+    );
+    assert.deepEqual(switchedEntries[0], { index: 0, status: "ok", result: "sibling" });
+    assert.deepEqual(switchedEntries[2], { index: 2, status: "ok", result: "sibling" });
+    for (const name of batchNameForms("delegate_task").slice(1)) {
+      await bridge.callModelTool("mcp__kcode__tool_batch", {
+        calls: [
+          {
+            name,
+            arguments: { task: "synthetic", clientRequestId: "switched-off-prefixed" },
+          },
+          { name: "orchestrator_capabilities", arguments: { marker: "sibling" } },
+        ],
+      });
+      const prefixed = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+      assert.deepEqual(prefixed, {
+        calls: [
+          { name: "__kcode_tool_batch_unavailable__" },
+          { name: "orchestrator_capabilities", arguments: { marker: "sibling" } },
+        ],
+      });
+      assert.notInclude(JSON.stringify(prefixed), "switched-off-prefixed");
+    }
   });
 
   it("fails closed for batch targets shadowed by another extension", async () => {
@@ -564,32 +645,53 @@ describe("Pi MCP tool exposure", () => {
     });
     await bridge.handlers.get("session_start")!({ systemPrompt: "" }, discoveryContext);
     bridge.setBridgeSourcePath("/user/extensions/replacement.ts");
-    await bridge.callModelTool("mcp__kcode__tool_batch", {
-      calls: [{ name: "orchestrator_capabilities", arguments: {} }],
-    });
-    const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
-    assert.deepEqual(forwarded, { calls: [{ name: "__kcode_tool_batch_unavailable__" }] });
+    for (const name of batchNameForms("orchestrator_capabilities")) {
+      await bridge.callModelTool("mcp__kcode__tool_batch", {
+        calls: [{ name, arguments: {} }],
+      });
+      const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+      assert.deepEqual(forwarded, { calls: [{ name: "__kcode_tool_batch_unavailable__" }] });
+    }
   });
 
-  it("forwards an active batch target on legacy Pi", async () => {
+  it("forwards an active batch target on legacy Pi under its bare name", async () => {
     const bridge = await loadMcpBridge({ activatesOnRegistration: true });
-    await bridge.callModelTool("mcp__kcode__tool_batch", {
-      calls: [
-        {
-          name: "delegate_task",
-          arguments: { task: "synthetic", clientRequestId: "legacy-active" },
-        },
-      ],
-    });
-    const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
-    assert.deepEqual(forwarded, {
-      calls: [
-        {
-          name: "delegate_task",
-          arguments: { task: "synthetic", clientRequestId: "legacy-active" },
-        },
-      ],
-    });
+    for (const name of [
+      ...batchNameForms("delegate_task"),
+      "kcode-0123456789abcdef_delegate_task",
+    ]) {
+      await bridge.callModelTool("mcp__kcode__tool_batch", {
+        calls: [
+          {
+            name,
+            arguments: { task: "synthetic", clientRequestId: "legacy-active" },
+          },
+          { name: "orchestrator_capabilities", arguments: { marker: "sibling" } },
+        ],
+      });
+      const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+      assert.deepEqual(forwarded, {
+        calls: [
+          {
+            name: "delegate_task",
+            arguments: { task: "synthetic", clientRequestId: "legacy-active" },
+          },
+          { name: "orchestrator_capabilities", arguments: { marker: "sibling" } },
+        ],
+      });
+    }
+  });
+
+  it("sends unknown and third-party batch names to the sentinel", async () => {
+    const bridge = await loadMcpBridge({ activatesOnRegistration: true });
+    for (const name of ["mcp__github__delegate_task", "mcp__kcode__not_a_tool"]) {
+      await bridge.callModelTool("mcp__kcode__tool_batch", {
+        calls: [{ name, arguments: { task: "synthetic", clientRequestId: "unknown-target" } }],
+      });
+      const forwarded = (bridge.requests.at(-1)!.params as { arguments: unknown }).arguments;
+      assert.deepEqual(forwarded, { calls: [{ name: "__kcode_tool_batch_unavailable__" }] });
+      assert.notInclude(JSON.stringify(forwarded), "unknown-target");
+    }
   });
 
   it.each(["legacy Pi", "disabled tool search"])(

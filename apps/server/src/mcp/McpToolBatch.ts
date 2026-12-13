@@ -27,6 +27,13 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   "kcode_thread_list",
   "orchestrator_capabilities",
   "kcode_environment_links",
+  "maestro_recall",
+  "suite_wiki_index",
+  "suite_kanban_list",
+  "suite_memory_read",
+  "suite_artifact_list",
+  "suite_commitment_list",
+  "suite_thread_list",
 ]);
 
 const DELEGATE_TASK = "delegate_task";
@@ -47,7 +54,15 @@ interface ItemResult {
 interface BatchItem {
   readonly index: number;
   readonly name: string;
+  readonly rawName: string;
   readonly args: Record<string, unknown>;
+}
+
+export interface ToolBatchTools {
+  readonly normalize: (name: string) => string;
+  readonly isKnown: (name: string) => boolean;
+  readonly isEnabled: (name: string) => boolean;
+  readonly isReadOnly: (name: string) => boolean;
 }
 
 type Segment = { readonly kind: "read"; readonly items: Array<BatchItem> } | BatchItem;
@@ -194,7 +209,7 @@ const parseEnvelope = Effect.fn("McpToolBatch.parseEnvelope")(function* (payload
 
 export const runToolBatch = Effect.fn("McpToolBatch.runToolBatch")(function* (
   payload: unknown,
-  isReadOnly: (name: string) => boolean,
+  tools: ToolBatchTools,
   invoke: (
     name: string,
     args: Record<string, unknown>,
@@ -222,7 +237,8 @@ export const runToolBatch = Effect.fn("McpToolBatch.runToolBatch")(function* (
       itemError(index, `calls[${index}].arguments must be a JSON object.`);
       continue;
     }
-    items.push({ index, name: rawName.trim(), args: rawArgs ?? {} });
+    const trimmed = rawName.trim();
+    items.push({ index, name: tools.normalize(trimmed), rawName: trimmed, args: rawArgs ?? {} });
   }
 
   const segments: Array<Segment> = [];
@@ -231,14 +247,20 @@ export const runToolBatch = Effect.fn("McpToolBatch.runToolBatch")(function* (
   for (const item of items) {
     const fail = (error: string) => itemError(item.index, error);
     if (WRAPPER_TOOLS.has(item.name)) {
-      fail(`Cannot invoke '${item.name}' via tool_batch.`);
+      fail(`'${item.name}' is a wrapper and cannot be nested inside tool_batch.`);
       continue;
     }
-    if (READ_TOOLS.has(item.name)) {
-      if (isReadOnly(item.name) !== true) {
-        fail(`'${item.name}' is not available for batching. Call it directly.`);
-        continue;
-      }
+    if (!tools.isKnown(item.name)) {
+      fail(
+        `Unknown KCode tool '${item.rawName}'. Use a bare KCode tool name such as suite_wiki_search; find names with tool_search.`,
+      );
+      continue;
+    }
+    if (!tools.isEnabled(item.name)) {
+      fail(`'${item.name}' is not available to this caller.`);
+      continue;
+    }
+    if (READ_TOOLS.has(item.name) && tools.isReadOnly(item.name) === true) {
       const last = segments[segments.length - 1];
       if (last !== undefined && "kind" in last) last.items.push(item);
       else segments.push({ kind: "read", items: [item] });
@@ -266,7 +288,7 @@ export const runToolBatch = Effect.fn("McpToolBatch.runToolBatch")(function* (
       segments.push(item);
       continue;
     }
-    fail(`'${item.name}' cannot be batched. Call it directly.`);
+    fail(`'${item.name}' is not batch-eligible. Call it directly.`);
   }
 
   const startedAt = yield* Clock.currentTimeMillis;

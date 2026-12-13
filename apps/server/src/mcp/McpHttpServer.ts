@@ -24,7 +24,6 @@ import {
   AuthSessionId,
   DeviceToolError,
   MAESTRO_PROJECT_ID,
-  isCoordinatorProjectId,
   McpApiTokenId,
   type McpApiToken,
   OrchestratorMcpFailure,
@@ -69,6 +68,7 @@ import {
   MAX_TOOL_OUTPUT_IMAGES,
 } from "@kcode/shared/toolOutput";
 import { resolveKCodeMcpToolId } from "@kcode/shared/kcodeMcpToolPresentation";
+import { normalizeKcodeMcpToolName } from "@kcode/shared/kcodeMcpToolName";
 import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import {
   MCP_TOOL_EXPOSURE_HEADER,
@@ -462,6 +462,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => false),
           ),
   });
+  // Modes decide whether tool_batch is listed and a client may list once, so they are read per request (a primary-key read).
+  const threadModesOf = (
+    threadId: ThreadId,
+  ): Effect.Effect<McpInvocationContext.ClientModes | undefined> =>
+    Option.isNone(projections)
+      ? Effect.undefined
+      : projections.value.getThreadShell(threadId).pipe(
+          Effect.map((thread) =>
+            thread === null
+              ? undefined
+              : { runtimeMode: thread.runtimeMode, interactionMode: thread.interactionMode },
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
   // Membership can change while a thread runs, so the first request for each thread is reused only
   // briefly. A thread whose Suite lives on a linked machine is known by the mirror kept here.
   const suites = yield* Effect.serviceOption(SuiteService.SuiteService);
@@ -609,6 +623,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(advisorOfThread, limited.thread.threadId);
+    const threadModes =
+      limited.thread === undefined ? undefined : yield* threadModesOf(limited.thread.threadId);
     const ownerKind =
       limited.thread === undefined || maestro === true
         ? undefined
@@ -630,6 +646,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ...(forge === undefined ? {} : { forge }),
       ...(maestro === undefined ? {} : { maestro }),
       ...(advisorActive === undefined ? {} : { advisorActive }),
+      ...(threadModes === undefined ? {} : { threadModes }),
       ...(ownerKind === "maestro" ? { reportsToMaestro: true } : {}),
       ...(ownerKind === "suite" ? { reportsToSuite: true } : {}),
       ...(suite === undefined
@@ -1862,6 +1879,13 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
   );
+  const batchAnnotations = Context.make(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.visibleToBatchCallers,
+  );
+  const isKnownTool = (name: string) =>
+    server.tools.some((candidate) => candidate.tool.name === name);
+  const normalize = (name: string) => normalizeKcodeMcpToolName(name, isKnownTool);
   const clientOf = (context: Context.Context<never>) => {
     const requestContext = Context.getOrUndefined(context, McpSchema.McpRequestContext);
     return (
@@ -1926,7 +1950,8 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
       ),
     );
   // Batching must not widen approvals: only a live full-access/default thread caller may batch,
-  // and never a subagent or a coordinator whose sandbox cannot honour per-item approvals.
+  // and never a subagent. Coordinators and Maestro may batch; each item still runs in the
+  // caller's scope, so its own gates keep applying.
   const assertBatchCaller = Effect.fn("McpHttpServer.assertBatchCaller")(function* (
     invocation: McpInvocationContext.McpInvocationScope,
   ) {
@@ -1934,12 +1959,6 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
         message: "tool_batch is not available to subagents. Call tools directly.",
-      });
-    }
-    if (invocation.suite?.agent === true) {
-      return yield* new OrchestratorMcpFailure({
-        code: "capability_denied",
-        message: "tool_batch is not available to coordinator threads. Call tools directly.",
       });
     }
     if (
@@ -1972,12 +1991,6 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
       callerContext,
       "tool_batch requires a live full-access/default caller. Call tools directly.",
     );
-    if (invocation.maestro === true || isCoordinatorProjectId(callerContext.caller?.projectId)) {
-      return yield* new OrchestratorMcpFailure({
-        code: "capability_denied",
-        message: "tool_batch is not available to coordinator threads. Call tools directly.",
-      });
-    }
   });
   yield* server.addTool({
     tool: new McpSchema.Tool({
@@ -2014,17 +2027,27 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           typeof payload === "object" && payload !== null && !Array.isArray(payload)
             ? (payload as Record<string, unknown>)
             : undefined;
-        const name = typeof record?.name === "string" ? record.name.trim() : "";
-        if (name.length === 0) {
+        const rawName = typeof record?.name === "string" ? record.name.trim() : "";
+        if (rawName.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
         }
+        const name = normalize(rawName);
         if (
           name === McpToolExposure.TOOL_CALL ||
           name === McpToolExposure.TOOL_SEARCH ||
           name === McpToolExposure.TOOL_BATCH
         ) {
           return Effect.fail(
-            new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
+            new McpSchema.InvalidParams({
+              message: `'${name}' is a wrapper and cannot be nested inside tool_call.`,
+            }),
+          );
+        }
+        if (!isKnownTool(name)) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: `Unknown KCode tool '${rawName}'. Use a bare KCode tool name such as suite_wiki_search; find names with tool_search.`,
+            }),
           );
         }
         const rawArgs = record?.arguments;
@@ -2048,7 +2071,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
     tool: new McpSchema.Tool({
       name: McpToolExposure.TOOL_BATCH,
       description:
-        "Invoke 1 to 8 supported KCode MCP tools in one request: reviewed read tools run in parallel; delegate_task and kcode_thread_launch with a stable clientRequestId run serially; all other tools must be called directly. Requires a live full-access/default thread caller; not available to subagents or coordinators.",
+        'Invoke 1 to 8 KCode MCP tools in one request, by bare name: reviewed read tools run in parallel; delegate_task and kcode_thread_launch with a stable clientRequestId run serially; call all other tools directly. For full-access/default threads, Suite agents and Maestro; not subagents. Example: calls:[{name:"suite_wiki_search",arguments:{query:"auth"}},{name:"suite_kanban_search",arguments:{query:"auth"}}]',
       inputSchema: {
         type: "object",
         properties: {
@@ -2060,7 +2083,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             items: {
               type: "object",
               properties: {
-                name: { type: "string", description: "Exact KCode MCP tool name." },
+                name: { type: "string", description: "Bare KCode MCP tool name." },
                 arguments: { type: "object", description: "Arguments object for that tool." },
               },
               required: ["name"],
@@ -2080,7 +2103,7 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         openWorldHint: false,
       },
     }),
-    annotations,
+    annotations: batchAnnotations,
     handle: (payload) =>
       Effect.withFiber((fiber) => {
         const invocation = Context.getOrUndefined(
@@ -2095,6 +2118,12 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
           );
         }
         const client = clientOf(fiber.context);
+        const isEnabled = (name: string): boolean =>
+          server.tools.some(
+            (candidate) =>
+              candidate.tool.name === name &&
+              isToolRegistrationEnabled(candidate.annotations, client.initializePayload),
+          );
         const isReadOnly = (name: string): boolean => {
           const entry = server.tools.find(
             (candidate) =>
@@ -2118,7 +2147,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
             ),
             Effect.flatMap(() => invokeNamed(name, args, invocation, client)),
           );
-        return runToolBatch(payload, isReadOnly, invoke);
+        return runToolBatch(
+          payload,
+          { normalize, isKnown: isKnownTool, isEnabled, isReadOnly },
+          invoke,
+        );
       }),
   });
 });

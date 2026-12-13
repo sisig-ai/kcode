@@ -7,6 +7,11 @@ import {
   SUITE_KNOWLEDGE_BLOCK,
   SUITE_SYSTEM_PROMPT,
 } from "@kcode/provider-core/server/runtimeInstructions";
+import {
+  KCODE_MCP_AMBIGUOUS_TOOL_NAME_PREFIX,
+  KCODE_MCP_HASHED_SERVER_PREFIX_SOURCE,
+  KCODE_MCP_TOOL_NAME_PREFIXES,
+} from "@kcode/shared/kcodeMcpToolName";
 
 export const PI_KCODE_MCP_EXTENSION_FILENAME = "pi-kcode-mcp-extension.ts";
 
@@ -45,6 +50,9 @@ const SUITE_PERSONA = ${JSON.stringify(SUITE_SYSTEM_PROMPT)};
 const MAESTRO_KNOWLEDGE = ${JSON.stringify(MAESTRO_KNOWLEDGE_BLOCK)};
 const SUITE_KNOWLEDGE = ${JSON.stringify(SUITE_KNOWLEDGE_BLOCK)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_KCODE_SERVICE_TIER_COMMAND)};
+const MCP_TOOL_NAME_PREFIXES = ${JSON.stringify(KCODE_MCP_TOOL_NAME_PREFIXES)};
+const HASHED_SERVER_PREFIX_SOURCE = ${JSON.stringify(KCODE_MCP_HASHED_SERVER_PREFIX_SOURCE)};
+const AMBIGUOUS_TOOL_NAME_PREFIX = ${JSON.stringify(KCODE_MCP_AMBIGUOUS_TOOL_NAME_PREFIX)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -547,9 +555,27 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
   // registered even when inactive. Unavailable items become a fixed sentinel
   // so the server still returns a per-index error at the same position.
   const TOOL_BATCH_UNAVAILABLE = "__kcode_tool_batch_unavailable__";
-  const gateToolBatchParams = (params: Record<string, unknown>): Record<string, unknown> => {
+  // Mirrors normalizeKcodeMcpToolName because this string cannot import KCode modules.
+  const normalizeToolName = (rawName: string, isKnown: (name: string) => boolean): string => {
+    const name = rawName.trim();
+    if (isKnown(name)) return name;
+    for (const prefix of MCP_TOOL_NAME_PREFIXES) {
+      if (name.startsWith(prefix)) return name.slice(prefix.length);
+    }
+    const hashed = new RegExp(HASHED_SERVER_PREFIX_SOURCE).exec(name);
+    if (hashed !== null) return name.slice(hashed[0]!.length);
+    if (name.startsWith(AMBIGUOUS_TOOL_NAME_PREFIX)) {
+      const remainder = name.slice(AMBIGUOUS_TOOL_NAME_PREFIX.length);
+      if (isKnown(remainder)) return remainder;
+    }
+    return name;
+  };
+  const gateToolBatchParams = (
+    params: Record<string, unknown>,
+  ): { params: Record<string, unknown>; gated: Map<number, string> } => {
+    const gated = new Map<number, string>();
     const calls = params.calls;
-    if (!Array.isArray(calls)) return params;
+    if (!Array.isArray(calls)) return { params, gated };
     const extensionPath = env(EXTENSION_PATH_ENV);
     const owned = new Set<string>();
     if (extensionPath !== undefined && typeof pi.getAllTools === "function") {
@@ -571,20 +597,21 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
       owned.has("mcp__kcode__" + name) &&
       (isDeferred(name) || active.has("mcp__kcode__" + name));
     let changed = false;
-    const gated = calls.map((call) => {
+    const gatedCalls = calls.map((call, index) => {
       if (typeof call !== "object" || call === null || Array.isArray(call)) return call;
       const rawName = (call as Record<string, unknown>).name;
       if (typeof rawName !== "string" || rawName.trim().length === 0) return call;
-      const name = rawName.trim();
+      const name = normalizeToolName(rawName, (candidate) => catalogNames.has(candidate));
       if (!isAvailable(name)) {
         changed = true;
+        gated.set(index, rawName.trim());
         return { name: TOOL_BATCH_UNAVAILABLE };
       }
       if (name === rawName) return call;
       changed = true;
       return { ...call, name };
     });
-    return changed ? { ...params, calls: gated } : params;
+    return { params: changed ? { ...params, calls: gatedCalls } : params, gated };
   };
 
   const registerTools = () => {
@@ -601,13 +628,59 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
         ...(supportsExposure ? { outputSchema: mcpOutputSchema(tool) } : {}),
         ...(supportsExposure ? { exposure: isDeferred(name) ? "deferred" : "direct" } : {}),
         async execute(_toolCallId, params, signal) {
-          const result = await client.callTool(
-            name,
+          const batch =
             name === "tool_batch"
               ? gateToolBatchParams((params ?? {}) as Record<string, unknown>)
-              : ((params ?? {}) as Record<string, unknown>),
+              : undefined;
+          const result = await client.callTool(
+            name,
+            batch?.params ?? ((params ?? {}) as Record<string, unknown>),
             signal,
           );
+          // Name gated items in the raw reply so the sentinel error reads as a loadout refusal.
+          if (batch !== undefined && batch.gated.size > 0) {
+            try {
+              const resultContent = (result as { content?: unknown })?.content;
+              const textBlock = Array.isArray(resultContent)
+                ? resultContent.find(
+                    (part) =>
+                      typeof part === "object" &&
+                      part !== null &&
+                      (part as { type?: unknown }).type === "text" &&
+                      typeof (part as { text?: unknown }).text === "string",
+                  )
+                : undefined;
+              if (textBlock !== undefined) {
+                const block = textBlock as { text: string };
+                const parsed = JSON.parse(block.text) as { results?: unknown };
+                if (
+                  typeof parsed === "object" &&
+                  parsed !== null &&
+                  Array.isArray(parsed.results)
+                ) {
+                  let rewritten = false;
+                  for (const [index, written] of batch.gated) {
+                    const entry = parsed.results[index] as
+                      | { status?: unknown; error?: string; truncated?: boolean }
+                      | undefined;
+                    if (
+                      typeof entry === "object" &&
+                      entry !== null &&
+                      entry.status === "error"
+                    ) {
+                      entry.error =
+                        "'" +
+                        written +
+                        "' is not available in this Pi session (excluded, switched off or shadowed). Call an available tool.";
+                      delete entry.truncated;
+                      rewritten = true;
+                    }
+                  }
+                  if (rewritten) block.text = JSON.stringify(parsed);
+                }
+              }
+            } catch {}
+          }
           const content = mcpModelContent(result);
           if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
             content.push({ type: "text", text: "MCP tool kcode/" + name + " returned an error" });

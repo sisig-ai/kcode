@@ -507,6 +507,10 @@
       "types": "./src/kcodeMcpToolPresentation.ts",
       "import": "./src/kcodeMcpToolPresentation.ts"
     },
+    "./kcodeMcpToolName": {
+      "types": "./src/kcodeMcpToolName.ts",
+      "import": "./src/kcodeMcpToolName.ts"
+    },
     "./kcodeMcpToolPresentationCopy": {
       "types": "./src/kcodeMcpToolPresentationCopy.ts",
       "import": "./src/kcodeMcpToolPresentationCopy.ts"

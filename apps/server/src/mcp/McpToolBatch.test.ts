@@ -7,12 +7,36 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema } from "effect/ai";
-import { runToolBatch } from "./McpToolBatch.ts";
+import { normalizeKcodeMcpToolName } from "@kcode/shared/kcodeMcpToolName";
+import { runToolBatch, type ToolBatchTools } from "./McpToolBatch.ts";
 
 // Only names the runner admits with a true readOnlyHint are used as reads here;
 // admission itself is runner-owned (see the nested/direct-only test).
-const READ_NAMES = ["suite_wiki_search", "suite_memory_search", "kcode_thread_list"];
-const isReadOnly = (name: string) => READ_NAMES.includes(name);
+const READ_NAMES = [
+  "suite_wiki_search",
+  "suite_memory_search",
+  "kcode_thread_list",
+  "suite_kanban_list",
+];
+const KNOWN_NAMES = [
+  ...READ_NAMES,
+  "delegate_task",
+  "kcode_thread_launch",
+  "tool_batch",
+  "tool_call",
+  "tool_search",
+  "unreviewed_read",
+  "maestro_only_read",
+  "some_write_tool",
+];
+const batchTools = (overrides: Partial<ToolBatchTools> = {}): ToolBatchTools => ({
+  normalize: (name) =>
+    normalizeKcodeMcpToolName(name, (candidate) => KNOWN_NAMES.includes(candidate)),
+  isKnown: (name) => KNOWN_NAMES.includes(name),
+  isEnabled: (name) => name !== "maestro_only_read",
+  isReadOnly: (name) => READ_NAMES.includes(name),
+  ...overrides,
+});
 
 interface BatchItem {
   index: number;
@@ -49,11 +73,8 @@ const sizedInvoke =
   (textFor: (name: string) => string): Invoke =>
   (name) =>
     Effect.succeed(textResult(textFor(name)));
-const runBatch = (
-  calls: unknown,
-  invoke: Invoke,
-  readOnly: (name: string) => boolean = isReadOnly,
-) => runToolBatch({ calls }, readOnly, invoke);
+const runBatch = (calls: unknown, invoke: Invoke, tools: ToolBatchTools = batchTools()) =>
+  runToolBatch({ calls }, tools, invoke);
 const expectItemErrors = (items: Array<BatchItem>) => {
   for (const item of items) {
     expect(typeof item.error).toBe("string");
@@ -231,7 +252,7 @@ it.effect("rejects malformed payloads with InvalidParams and dispatches nothing"
       { calls: [read], timeoutMs: "1000" },
     ];
     for (const payload of payloads) {
-      const error = yield* Effect.flip(runToolBatch(payload, isReadOnly, invoke));
+      const error = yield* Effect.flip(runToolBatch(payload, batchTools(), invoke));
       expect(error).toBeInstanceOf(McpSchema.InvalidParams);
     }
     expect(yield* Ref.get(dispatched)).toBe(0);
@@ -276,8 +297,10 @@ it.effect("refuses nested and direct-only targets per item", () =>
         return textResult("ok");
       });
     // kcode_thread_list loses its readOnlyHint; unreviewed_read keeps one but is not runner-admitted.
-    const readOnly: (name: string) => boolean = (name) =>
-      name !== "kcode_thread_list" && (isReadOnly(name) || name === "unreviewed_read");
+    const tools = batchTools({
+      isReadOnly: (name) =>
+        name !== "kcode_thread_list" && (READ_NAMES.includes(name) || name === "unreviewed_read"),
+    });
     const result = yield* runBatch(
       [
         { name: "suite_wiki_search", arguments: {} },
@@ -290,12 +313,80 @@ it.effect("refuses nested and direct-only targets per item", () =>
         { name: "delegate_task", arguments: { clientRequestId: "sync-1", mode: "wait" } },
       ],
       invoke,
-      readOnly,
+      tools,
     );
     expect(statusesOf(result)).toBe("ok,error,error,error,error,error,error,error");
     expect(dispatched).toEqual(["suite_wiki_search"]);
     expectItemErrors(resultsOf(result).slice(1));
   }),
+);
+
+it.effect("prefixed wrapper names normalize before the wrapper check", () =>
+  Effect.gen(function* () {
+    const dispatched: Array<string> = [];
+    const invoke: Invoke = (name) =>
+      Effect.sync(() => {
+        dispatched.push(name);
+        return textResult("ok");
+      });
+    const result = yield* runBatch(
+      [
+        { name: "mcp__kcode__tool_batch", arguments: {} },
+        { name: "mcp__kcode__tool_call", arguments: {} },
+        { name: "mcp__kcode__tool_search", arguments: {} },
+        { name: "tool_batch", arguments: {} },
+        { name: "tool_call", arguments: {} },
+        { name: "tool_search", arguments: {} },
+        { name: "kcode.tool_batch", arguments: {} },
+        { name: "suite_wiki_search", arguments: {} },
+      ],
+      invoke,
+    );
+    const items = resultsOf(result);
+    expect(statusesOf(result)).toBe("error,error,error,error,error,error,error,ok");
+    expect(items[0]!.error).toBe(
+      "'tool_batch' is a wrapper and cannot be nested inside tool_batch.",
+    );
+    expect(items[1]!.error).toBe(
+      "'tool_call' is a wrapper and cannot be nested inside tool_batch.",
+    );
+    expect(items[2]!.error).toBe(
+      "'tool_search' is a wrapper and cannot be nested inside tool_batch.",
+    );
+    expect(dispatched).toEqual(["suite_wiki_search"]);
+  }),
+);
+
+it.effect(
+  "prefixed reads dispatch bare; unknown, unavailable and ineligible name their reason",
+  () =>
+    Effect.gen(function* () {
+      const dispatched: Array<string> = [];
+      const invoke: Invoke = (name) =>
+        Effect.sync(() => {
+          dispatched.push(name);
+          return textResult("ok");
+        });
+      const result = yield* runBatch(
+        [
+          { name: " suite_wiki_search ", arguments: {} },
+          { name: "mcp__kcode__suite_wiki_search", arguments: {} },
+          { name: " mcp__github__create_issue ", arguments: {} },
+          { name: "maestro_only_read", arguments: {} },
+          { name: "some_write_tool", arguments: {} },
+          { name: "suite_kanban_list", arguments: {} },
+        ],
+        invoke,
+      );
+      const items = resultsOf(result);
+      expect(statusesOf(result)).toBe("ok,ok,error,error,error,ok");
+      expect(items[2]!.error).toBe(
+        "Unknown KCode tool 'mcp__github__create_issue'. Use a bare KCode tool name such as suite_wiki_search; find names with tool_search.",
+      );
+      expect(items[3]!.error).toBe("'maestro_only_read' is not available to this caller.");
+      expect(items[4]!.error).toBe("'some_write_tool' is not batch-eligible. Call it directly.");
+      expect(dispatched).toEqual(["suite_wiki_search", "suite_wiki_search", "suite_kanban_list"]);
+    }),
 );
 
 it.effect("launch keys: missing and duplicate rejected per item", () =>
@@ -352,7 +443,7 @@ it.effect("deadline cancels in-flight work, skips unstarted and past-cap reads",
             },
           ],
         },
-        isReadOnly,
+        batchTools(),
         invoke,
       ),
     );
@@ -377,7 +468,7 @@ it.effect("deadline cancels in-flight work, skips unstarted and past-cap reads",
           timeoutMs: 500,
           calls: Array.from({ length: 8 }, () => ({ name: "suite_wiki_search", arguments: {} })),
         },
-        isReadOnly,
+        batchTools(),
         slowReads,
       ),
     );

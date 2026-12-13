@@ -1791,11 +1791,12 @@ it.effect(
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
                 getThreadShell: (threadId) =>
                   Effect.succeed({
+                    ...McpToolAccessTestkit.liveThreadShell(threadId),
                     projectId:
                       threadId === ThreadId.make("thread-maestroToken")
                         ? MAESTRO_PROJECT_ID
                         : ProjectId.make(threadId.replace("thread-", "project-")),
-                  } as never),
+                  }),
               }),
               NodeServices.layer,
               NodeCrypto.layer,
@@ -2032,8 +2033,11 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
             Layer.mock(Orchestrator.OrchestratorV2)({}),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getThreadShell: () =>
-                Effect.succeed({ projectId: ProjectId.make("project-1") } as never),
+              getThreadShell: (threadId) =>
+                Effect.succeed({
+                  ...McpToolAccessTestkit.liveThreadShell(threadId),
+                  projectId: ProjectId.make("project-1"),
+                }),
             }),
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2283,6 +2287,24 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "suite_artifact_search",
         "Searches Suite artifacts.",
       ).annotate(Tool.Readonly, true);
+      const suiteKanbanSearchTool = tool("suite_kanban_search", "Searches Suite boards.").annotate(
+        Tool.Readonly,
+        true,
+      );
+      const maestroSearchTool = tool("maestro_search", "Searches Maestro memory.").annotate(
+        Tool.Readonly,
+        true,
+      );
+      const threadLaunchTool = Tool.make("kcode_thread_launch", {
+        description: "Launches a thread.",
+        parameters: Schema.Struct({
+          url: Schema.optional(Schema.String),
+          clientRequestId: Schema.optional(Schema.String),
+        }),
+        success: Schema.Struct({ ok: Schema.Boolean }),
+        failure: OrchestratorMcpFailure,
+        failureMode: "return",
+      });
       const environmentLinksTool = tool(
         "kcode_environment_links",
         "Lists machines the user linked.",
@@ -2326,6 +2348,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         wikiSearchTool,
         suiteMemorySearchTool,
         suiteArtifactSearchTool,
+        suiteKanbanSearchTool,
+        maestroSearchTool,
+        threadLaunchTool,
       );
       const invocations: Array<string> = [];
       const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
@@ -2340,9 +2365,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
       ]);
       let flipShellCalls = 0;
+      let planNowFullAccess = false;
       const shellFor = (threadId: ThreadId) => {
         if (threadId === ThreadId.make("thread-planToken")) {
-          return McpToolAccessTestkit.liveThreadShell(threadId, { interactionMode: "plan" });
+          return McpToolAccessTestkit.liveThreadShell(threadId, {
+            interactionMode: planNowFullAccess ? "default" : "plan",
+          });
         }
         if (threadId === ThreadId.make("thread-approvalToken")) {
           return McpToolAccessTestkit.liveThreadShell(threadId, {
@@ -2374,6 +2402,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               suite_wiki_search: recordedReads("suite_wiki_search"),
               suite_memory_search: recordedReads("suite_memory_search"),
               suite_artifact_search: recordedReads("suite_artifact_search"),
+              suite_kanban_search: recordedReads("suite_kanban_search"),
+              maestro_search: recordedReads("maestro_search"),
+              kcode_thread_launch: recordedReads("kcode_thread_launch"),
             }),
           ),
           McpHttpServer.layerDeviceToolkit,
@@ -2420,11 +2451,21 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThreadShell: (threadId) =>
               Effect.succeed({
+                ...McpToolAccessTestkit.liveThreadShell(threadId, {
+                  runtimeMode:
+                    threadId === ThreadId.make("thread-approvalToken")
+                      ? "approval-required"
+                      : "full-access",
+                  interactionMode:
+                    threadId === ThreadId.make("thread-planToken") && !planNowFullAccess
+                      ? "plan"
+                      : "default",
+                }),
                 projectId:
                   threadId === ThreadId.make("thread-maestroToken")
                     ? MAESTRO_PROJECT_ID
                     : ProjectId.make("project"),
-              } as never),
+              }),
           }),
         ),
         Layer.provide(
@@ -2532,7 +2573,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* maestro.listed).toEqual([
         "delegate_task",
         "kcode_environment_links",
+        "kcode_thread_launch",
         "maestro_memory_read",
+        "maestro_search",
+        "suite_kanban_search",
         "suite_wiki_search",
         "tool_batch",
         "tool_search",
@@ -2544,12 +2588,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_open",
         "device_screenshot",
         "kcode_environment_links",
+        "kcode_thread_launch",
         "maestro_memory_read",
+        "maestro_search",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",
         "small_budget_tool",
         "suite_artifact_search",
+        "suite_kanban_search",
         "suite_wiki_search",
         "tool_batch",
       ]);
@@ -2642,7 +2689,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         expect.arrayContaining([expect.objectContaining({ type: "image", mimeType: "image/png" })]),
       );
       const blockedMeta = yield* proxying.call("tool_call", { name: "tool_call", arguments: {} });
-      expect(blockedMeta.error?.message).toContain("Cannot invoke 'tool_call'");
+      expect(blockedMeta.error?.message).toBe(
+        "'tool_call' is a wrapper and cannot be nested inside tool_call.",
+      );
       const blockedDisabled = yield* proxying.call("tool_call", {
         name: "disabled_secret",
         arguments: {},
@@ -2677,7 +2726,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         name: "tool_batch",
         arguments: { calls: [wikiCall] },
       });
-      expect(blockedBatchViaCall.error?.message).toContain("Cannot invoke 'tool_batch'");
+      expect(blockedBatchViaCall.error?.message).toBe(
+        "'tool_batch' is a wrapper and cannot be nested inside tool_call.",
+      );
       const nestedBatch = yield* proxying.call("tool_batch", {
         calls: [{ name: "tool_batch", arguments: { calls: [wikiCall] } }],
       });
@@ -2687,6 +2738,59 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         calls: [{ name: "disabled_secret", arguments: {} }],
       });
       expect(batchResultsOf(disabledBatch)[0]?.status).toBe("error");
+      expect(batchResultsOf(disabledBatch)[0]?.error).toBe(
+        "'disabled_secret' is not available to this caller.",
+      );
+
+      // Harness-prefixed names normalize in both wrappers; bare kcode_ names dispatch unmangled.
+      for (const name of [
+        "suite_wiki_search",
+        "mcp__kcode__suite_wiki_search",
+        "mcp__kcode-direct__suite_wiki_search",
+        "kcode:suite_wiki_search",
+        "kcode/suite_wiki_search",
+        "kcode.suite_wiki_search",
+      ]) {
+        expect(
+          (yield* proxying.call("tool_call", { name, arguments: {} })).result?.structuredContent,
+          name,
+        ).toEqual({ ok: true });
+        const prefixed = yield* proxying.call("tool_batch", { calls: [{ name, arguments: {} }] });
+        expect(batchResultsOf(prefixed)[0]?.status, name).toBe("ok");
+      }
+      expect(
+        (yield* proxying.call("tool_call", { name: "kcode_environment_links", arguments: {} }))
+          .result?.structuredContent,
+      ).toEqual({ ok: true });
+      const unknownMessage =
+        "Unknown KCode tool 'mcp__github__create_issue'. Use a bare KCode tool name such as suite_wiki_search; find names with tool_search.";
+      expect(
+        (yield* proxying.call("tool_call", { name: "mcp__github__create_issue", arguments: {} }))
+          .error?.message,
+      ).toBe(unknownMessage);
+      const unknownBatch = yield* proxying.call("tool_batch", {
+        calls: [{ name: "mcp__github__create_issue", arguments: {} }],
+      });
+      expect(batchResultsOf(unknownBatch)[0]?.error).toBe(unknownMessage);
+      for (const [bare, given] of [
+        ["tool_batch", "tool_batch"],
+        ["tool_call", "tool_call"],
+        ["tool_search", "tool_search"],
+        ["tool_batch", "mcp__kcode__tool_batch"],
+        ["tool_call", "mcp__kcode__tool_call"],
+        ["tool_search", "mcp__kcode__tool_search"],
+      ] as const) {
+        const viaCall = yield* proxying.call("tool_call", { name: given, arguments: {} });
+        expect(viaCall.error?.message, given).toBe(
+          `'${bare}' is a wrapper and cannot be nested inside tool_call.`,
+        );
+        const viaBatch = yield* proxying.call("tool_batch", {
+          calls: [{ name: given, arguments: {} }],
+        });
+        expect(batchResultsOf(viaBatch)[0]?.error, given).toBe(
+          `'${bare}' is a wrapper and cannot be nested inside tool_batch.`,
+        );
+      }
 
       // suite_memory_search is allowlisted and readonly, so only its EnabledWhen (Suite threads
       // only) can deny it here; its handler must never run, direct or batched.
@@ -2705,14 +2809,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(batchResultsOf(deniedMemoryBatch)[0]?.error).toContain("suite_memory_search");
       expect(targetCount("suite_memory_search")).toBe(memoryBefore);
 
-      // An approval-required caller may not batch a keyed launch; its handler must never run.
+      // An approval-required caller does not see tool_batch, and the framework refuses the call
+      // before the handler runs; its target handlers must never run.
       const approval = yield* session("approvalToken", "deferred-proxy");
+      expect(yield* approval.listed).not.toContain("tool_batch");
       const delegateBefore = targetCount("delegate_task");
       const approvalBatch = yield* approval.call("tool_batch", {
         calls: [{ name: "delegate_task", arguments: { clientRequestId: "approval-1" } }],
       });
-      expect(batchResultsOf(approvalBatch)[0]?.status).toBe("error");
-      expect(batchResultsOf(approvalBatch)[0]?.error).toContain("full-access");
+      expect(approvalBatch.error?.message).toBe("Tool 'tool_batch' not found");
       expect(targetCount("delegate_task")).toBe(delegateBefore);
 
       // Same 3 eligible reads: 3 HTTP tools/call individually, 1 as tool_batch; 3 target
@@ -2751,23 +2856,56 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(outsideBatch.error?.message).toContain("tool_batch");
 
       const plan = yield* session("planToken", "deferred-proxy");
+      expect(yield* plan.listed).not.toContain("tool_batch");
+      const wikiBeforePlan = targetCount("suite_wiki_search");
       const planBatch = yield* plan.call("tool_batch", { calls: [wikiCall] });
-      expect(batchResultsOf(planBatch)[0]?.status).toBe("error");
-      expect(batchResultsOf(planBatch)[0]?.error).toContain("full-access");
+      expect(planBatch.error?.message).toBe("Tool 'tool_batch' not found");
+      expect(targetCount("suite_wiki_search")).toBe(wikiBeforePlan);
+
+      // The same session, token and mcp-session-id, lists tool_batch on the very next
+      // tools/list after the shell becomes full-access/default, and hides it again on
+      // the next list after a downgrade back to plan.
+      planNowFullAccess = true;
+      expect(yield* plan.listed).toContain("tool_batch");
+      planNowFullAccess = false;
+      expect(yield* plan.listed).not.toContain("tool_batch");
 
       const subagent = yield* session("subagentToken", "deferred-proxy");
+      expect(yield* subagent.listed).not.toContain("tool_batch");
+      const wikiBeforeSubagent = targetCount("suite_wiki_search");
       const subagentBatch = yield* subagent.call("tool_batch", { calls: [wikiCall] });
-      expect(batchResultsOf(subagentBatch)[0]?.status).toBe("error");
-      expect(batchResultsOf(subagentBatch)[0]?.error).toContain("subagents");
+      expect(subagentBatch.error?.message).toBe("Tool 'tool_batch' not found");
+      expect(targetCount("suite_wiki_search")).toBe(wikiBeforeSubagent);
 
-      const maestroBatch = yield* maestro.call("tool_batch", { calls: [wikiCall] });
-      expect(batchResultsOf(maestroBatch)[0]?.status).toBe("error");
-      expect(batchResultsOf(maestroBatch)[0]?.error).toContain("coordinator");
+      // Maestro and a Suite coordinator may batch; each item still runs in their scope.
+      expect(yield* maestro.listed).toContain("tool_batch");
+      const maestroBatch = yield* maestro.call("tool_batch", {
+        calls: [
+          { name: "maestro_search", arguments: {} },
+          { name: "kcode_environment_links", arguments: {} },
+        ],
+      });
+      expect(batchResultsOf(maestroBatch).map((entry) => entry.status)).toEqual(["ok", "ok"]);
+      const maestroLaunch = yield* maestro.call("tool_batch", {
+        calls: [
+          { name: "kcode_thread_launch", arguments: { clientRequestId: "maestro-launch-1" } },
+        ],
+      });
+      expect(batchResultsOf(maestroLaunch)[0]?.status).toBe("ok");
 
       const suiteAgent = yield* session("suiteToken", "deferred-proxy");
-      const suiteBatch = yield* suiteAgent.call("tool_batch", { calls: [wikiCall] });
-      expect(batchResultsOf(suiteBatch)[0]?.status).toBe("error");
-      expect(batchResultsOf(suiteBatch)[0]?.error).toContain("coordinator");
+      expect(yield* suiteAgent.listed).toContain("tool_batch");
+      const suiteBatch = yield* suiteAgent.call("tool_batch", {
+        calls: [
+          { name: "suite_wiki_search", arguments: {} },
+          { name: "suite_kanban_search", arguments: {} },
+        ],
+      });
+      expect(batchResultsOf(suiteBatch).map((entry) => entry.status)).toEqual(["ok", "ok"]);
+      const suiteLaunch = yield* suiteAgent.call("tool_batch", {
+        calls: [{ name: "kcode_thread_launch", arguments: { clientRequestId: "suite-launch-1" } }],
+      });
+      expect(batchResultsOf(suiteLaunch)[0]?.status).toBe("ok");
 
       // A live mode change mid-batch denies later items without dispatching them.
       const flip = yield* session("flipToken", "deferred-proxy");
@@ -2788,12 +2926,15 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_open",
         "device_screenshot",
         "kcode_environment_links",
+        "kcode_thread_launch",
         "maestro_memory_read",
+        "maestro_search",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",
         "small_budget_tool",
         "suite_artifact_search",
+        "suite_kanban_search",
         "suite_wiki_search",
         "tool_batch",
       ]);

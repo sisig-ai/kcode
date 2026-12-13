@@ -19,7 +19,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Schema from "effect/Schema";
-import type { Tool, Toolkit } from "effect/ai";
+import { McpSchema, type Tool, type Toolkit } from "effect/ai";
 
 import * as ServerConfig from "../../../config.ts";
 import * as MaestroConsolidation from "../../../consolidation/MaestroConsolidation.ts";
@@ -42,6 +42,7 @@ import { categoryCounts } from "../../../wiki/agentView.ts";
 import * as SuiteService from "../../../suite/SuiteService.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { runToolBatch } from "../../McpToolBatch.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as MaestroMemoryHandlers from "../maestroMemory/handlers.ts";
 import { MaestroMemoryToolkit } from "../maestroMemory/tools.ts";
@@ -2203,6 +2204,74 @@ it.effect("a Suite thread never sees another Suite's wiki and cannot name anothe
         code: "invalid_request",
         message: "A Suite thread can only use its own Suite; omit suite.",
       });
+    }),
+  );
+});
+
+it.effect("a batched Suite search naming another Suite is refused by the Suite store", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites, wiki }) {
+      const alpha = yield* suites.create({ title: "Alpha" });
+      const beta = yield* suites.create({ title: "Beta" });
+      const invokeItem = (
+        name: string,
+        args: Record<string, unknown>,
+      ): Effect.Effect<
+        McpSchema.CallToolResult,
+        McpSchema.InvalidParams | McpSchema.InternalError
+      > =>
+        (name === "suite_wiki_search"
+          ? invoke(wiki, alpha.coordinatorThreadId, "suite_wiki_search", args as never).pipe(
+              Effect.map((result) => {
+                const failure = result as { readonly code?: unknown; readonly message?: unknown };
+                const failed =
+                  typeof failure?.code === "string" && typeof failure?.message === "string";
+                return new McpSchema.CallToolResult({
+                  isError: failed,
+                  content: [
+                    {
+                      type: "text",
+                      text: failed ? (failure.message as string) : JSON.stringify(result),
+                    },
+                  ],
+                });
+              }),
+              Effect.mapError(
+                (error) =>
+                  new McpSchema.InternalError({
+                    message: error instanceof Error ? error.message : String(error),
+                  }),
+              ),
+            )
+          : Effect.die(`unexpected batched tool ${name}`)) as never;
+      const batch = yield* runToolBatch(
+        {
+          calls: [
+            { name: "suite_wiki_search", arguments: { query: "x", suite: beta.slug } },
+            { name: "suite_wiki_search", arguments: { query: "x" } },
+          ],
+        },
+        {
+          normalize: (name) => name,
+          isKnown: (name) => name === "suite_wiki_search",
+          isEnabled: () => true,
+          isReadOnly: () => true,
+        },
+        invokeItem,
+      );
+      const block = batch.content[0]!;
+      if (block.type !== "text") throw new Error("expected a text batch result");
+      const items = (
+        JSON.parse(block.text) as {
+          results: Array<{ status: string; error?: string }>;
+        }
+      ).results;
+      expect(items[0]).toMatchObject({
+        status: "error",
+        error: "A Suite thread can only use its own Suite; omit suite.",
+      });
+      expect(items[1]!.status).toBe("ok");
     }),
   );
 });

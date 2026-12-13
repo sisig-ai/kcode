@@ -24,7 +24,7 @@ describe("KCode parallel-work guidance", () => {
       assert.include(joined, "agent dispatches");
       assert.include(joined, "Keep dependent calls sequential");
       assert.include(joined, "full-access/default");
-      assert.include(joined, "prefer `tool_batch` for eligible KCode calls");
+      assert.include(joined, "prefer `tool_batch` with bare tool names for eligible KCode calls");
       assert.include(joined, "distinct stable `clientRequestId`");
       assert.include(joined, "reuse it only on retry");
       for (const section of sections) {

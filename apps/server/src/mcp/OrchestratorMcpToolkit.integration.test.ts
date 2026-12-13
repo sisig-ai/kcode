@@ -840,7 +840,12 @@ describe("orchestrator MCP toolkit", () => {
               },
             ],
           },
-          () => false,
+          {
+            normalize: (name) => name,
+            isKnown: (name) => name === "delegate_task",
+            isEnabled: () => true,
+            isReadOnly: () => false,
+          },
           (name, args) =>
             invoke(name, args).pipe(
               Effect.mapError((error) =>
