@@ -3004,6 +3004,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       readonly nested?: ReadonlyMap<string, EnvironmentThreadShell[]>;
                       // The row is a depth-1 Suite member, not a nested child.
                       readonly suiteMember?: boolean;
+                      // Every row under that member: children take their own settled section.
+                      readonly suiteTree?: boolean;
                       // Folder rows only: indents from the list edge, like a nested row at this depth.
                       readonly indentDepth?: number;
                     } = {},
@@ -3105,14 +3107,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     // A thread this one started sits right under it, whatever its own place in the list.
                     // A folder row already sits at depth 1, so its children start at depth 2.
+                    const inSuiteTree = options.suiteTree === true || options.suiteMember === true;
                     const nestedRows = nestedCollapsed
                       ? []
                       : nestedChildren.map((child) =>
                           renderThreadRow(
                             child,
-                            section,
+                            inSuiteTree
+                              ? child.settledOverride === "settled"
+                                ? "settled"
+                                : "active"
+                              : section,
                             folderRow,
                             nestedDepth === 0 && folderRow !== undefined ? 2 : nestedDepth + 1,
+                            inSuiteTree ? { suiteTree: true } : {},
                           ),
                         );
                     const row = isNested ? (
@@ -3154,11 +3162,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       openThreadKey={routeThreadKey}
                       memberThreadByKey={memberThreadByKey}
                       renderMemberThread={(thread) =>
-                        renderThreadRow(thread, "active", undefined, 1, {
-                          threadContextMenu: true,
-                          nested: allNestedThreadsByParent,
-                          suiteMember: true,
-                        })
+                        renderThreadRow(
+                          thread,
+                          thread.settledOverride === "settled" ? "settled" : "active",
+                          undefined,
+                          1,
+                          {
+                            threadContextMenu: true,
+                            nested: allNestedThreadsByParent,
+                            suiteMember: true,
+                          },
+                        )
                       }
                     />,
                   ];

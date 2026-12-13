@@ -738,6 +738,13 @@ const make = Effect.gen(function* () {
     }
     peer.readsRefusals = result.memoryRefusals === true;
     peer.readsOrigins = result.memoryOrigins === true;
+    if (result.settledThreadIds !== undefined) {
+      yield* suites.setRemoteSettledMembers({
+        suiteId: suite.id,
+        environmentId: target,
+        threadIds: result.settledThreadIds,
+      });
+    }
     const appliesMemory = peer.sharesMemory === "yes";
     const appliesWiki = peer.sharesWiki === "yes";
     // An answer without a Kanban revision while already "yes" (that machine's Kanban failed)

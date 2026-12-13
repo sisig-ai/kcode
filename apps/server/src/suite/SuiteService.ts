@@ -78,6 +78,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -340,6 +341,15 @@ export interface SuiteServiceShape {
   >;
   /** Publishes the current snapshot, after the sweep changed rows behind the service's back. */
   readonly refresh: Effect.Effect<void, SuiteStoreError>;
+  /**
+   * Which of a Suite's members on a linked environment are settled there, as that machine last
+   * reported; held in memory and reported again by the next sync after a restart.
+   */
+  readonly setRemoteSettledMembers: (input: {
+    readonly suiteId: SuiteId;
+    readonly environmentId: EnvironmentId;
+    readonly threadIds: ReadonlyArray<ThreadId>;
+  }) => Effect.Effect<void>;
   /**
    * Creates the Suites project when this machine never made a Suite: a Suite that arrived from a
    * linked machine names it, so its chat needs the project row before it can take a turn here.
@@ -755,6 +765,7 @@ const make = Effect.gen(function* () {
   const memoryPermit = yield* Semaphore.make(1);
   const artifactPermit = yield* Semaphore.make(1);
   const changesPubSub = yield* PubSub.unbounded<SuitesSnapshot>();
+  const remoteSettledMembers = yield* Ref.make(new Map<string, ReadonlySet<string>>());
   const resolveModelSelection = makeResolveModelSelection({ serverSettings, providerRegistry });
 
   const storeError = (operation: SuiteStoreError["operation"]) => (cause: unknown) =>
@@ -808,7 +819,14 @@ const make = Effect.gen(function* () {
       WHERE st.suite_id = ${suiteId}
       ORDER BY st.added_at, st.rowid
     `;
-    return rows.map(toSuiteThread);
+    const remoteSettled = Ref.getUnsafe(remoteSettledMembers);
+    return rows.map(toSuiteThread).map((member) => {
+      if (member.environmentId === localEnvironmentId) return member;
+      const settled = remoteSettled
+        .get(`${suiteId}:${member.environmentId}`)
+        ?.has(String(member.threadId));
+      return settled === true ? { ...member, settled: true } : member;
+    });
   });
 
   const loadArtifactSummaries = Effect.fnUntraced(function* (suiteId: SuiteId) {
@@ -2082,6 +2100,17 @@ const make = Effect.gen(function* () {
 
   const refresh: SuiteServiceShape["refresh"] = publish;
 
+  const setRemoteSettledMembers: SuiteServiceShape["setRemoteSettledMembers"] = Effect.fn(
+    "SuiteService.setRemoteSettledMembers",
+  )(function* (input) {
+    const key = `${input.suiteId}:${input.environmentId}`;
+    const next = new Set(input.threadIds.map(String));
+    const stored = (yield* Ref.get(remoteSettledMembers)).get(key) ?? new Set<string>();
+    if (stored.size === next.size && [...next].every((threadId) => stored.has(threadId))) return;
+    yield* Ref.update(remoteSettledMembers, (current) => new Map(current).set(key, next));
+    yield* publish;
+  });
+
   // No provider is ready on a machine that only received a Suite, so its project keeps no default
   // model: the Suite's own chat names one, and every Suite thread is created with one.
   const ensureSuitesProject: SuiteServiceShape["ensureSuitesProject"] = Effect.gen(function* () {
@@ -2943,6 +2972,7 @@ const make = Effect.gen(function* () {
     setCommitmentStateByUser,
     dismissNeedsYou,
     refresh,
+    setRemoteSettledMembers,
     ensureSuitesProject,
     noteThreadDispatch,
     noteThreadReport,

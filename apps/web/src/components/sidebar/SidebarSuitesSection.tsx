@@ -539,8 +539,10 @@ function SuiteMemberFallbackRow({
   const canRemove = useAtomValue(
     suiteCommands.removeSuiteThread.permissionAtom(suiteEnvironmentId),
   );
-  const className =
-    "flex h-7 w-full items-center truncate rounded-sm px-2.5 text-start text-sm text-secondary-label";
+  const className = cn(
+    "flex h-7 w-full items-center truncate rounded-sm px-2.5 text-start text-sm text-secondary-label",
+    member.settled === true && "opacity-70",
+  );
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();

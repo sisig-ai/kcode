@@ -190,6 +190,8 @@ export const SuiteSyncResult = Schema.Struct({
   kanbanRevision: Schema.optional(Schema.NullOr(Schema.Number)),
   /** Queued Kanban writes of member threads here, oldest first. Only sent when the call carried `kanban`. */
   kanbanOps: Schema.optional(Schema.Array(KanbanSyncOp)),
+  /** Member threads here that are settled; absent from older servers. */
+  settledThreadIds: Schema.optional(Schema.Array(ThreadId)),
 });
 export type SuiteSyncResult = typeof SuiteSyncResult.Type;
 
@@ -391,6 +393,8 @@ const make = Effect.gen(function* () {
   const memorySignal = yield* PubSub.unbounded<void>();
   // Bumped by every local change, so a hold that began before one returns instead of sleeping on.
   const writes = yield* Ref.make(0);
+  // Each member's settled state as last seen, so only a real change ends a hold.
+  const settledMembers = yield* Ref.make(new Map<string, boolean>());
   // The wiki copy is read-only here and refilled by the next sync, so it needs no table.
   const wikiCopies = yield* Ref.make(
     new Map<string, { readonly stamp: string; readonly snapshot: SuiteSyncWikiSnapshot }>(),
@@ -429,6 +433,35 @@ const make = Effect.gen(function* () {
     yield* Ref.update(writes, (count) => count + 1);
     yield* PubSub.publish(dirtySignal, undefined);
   });
+
+  yield* threads.streamDomainEvents.pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "thread.settled" ||
+        event.type === "thread.unsettled" ||
+        event.type === "thread.pinned" ||
+        event.type === "thread.guest-share-updated",
+    ),
+    Stream.runForEach((event) =>
+      Effect.gen(function* () {
+        const seen = (yield* Ref.get(settledMembers)).get(String(event.threadId));
+        if (seen === undefined) return;
+        // Events publish only after their transaction commits, so the shell already shows the change.
+        const shellExit = yield* Effect.exit(threads.getThreadShell(event.threadId));
+        if (Exit.isFailure(shellExit) || shellExit.value === null) return;
+        const settled = shellExit.value.settledOverride === "settled";
+        if (seen === settled) return;
+        yield* Ref.update(settledMembers, (members) =>
+          new Map(members).set(String(event.threadId), settled),
+        );
+        yield* markChanged;
+      }),
+    ),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("watching settled Suite members failed", { cause }),
+    ),
+    Effect.forkScoped,
+  );
 
   const markMemoryChanged = Effect.gen(function* () {
     yield* Ref.update(writes, (count) => count + 1);
@@ -829,10 +862,16 @@ const make = Effect.gen(function* () {
         suiteTitle: input.suiteTitle,
         linkSessionId,
       };
+      // Captured before the member shells are read, so a settle landing meanwhile ends the hold.
+      const seen = yield* Ref.get(writes);
       // A thread deleted here drops out of the Suite's set until its environment sends it again, and
       // a coordinator chat is never a member, the same refusal `SuiteService.addThread` makes.
       const members: Array<ThreadId> = [];
       let anyLookupFailed = false;
+      const settledBefore = yield* Ref.get(settledMembers);
+      const settledNow = new Map<string, boolean>();
+      const settledPrune = new Set<string>();
+      let settledChanged = false;
       for (const threadId of input.threadIds) {
         const shellExit = yield* Effect.exit(threads.getThreadShell(threadId));
         if (Exit.isFailure(shellExit)) {
@@ -848,8 +887,24 @@ const make = Effect.gen(function* () {
           !isCoordinatorProjectId(shell.projectId)
         ) {
           members.push(threadId);
+          const settled = shell.settledOverride === "settled";
+          settledNow.set(String(threadId), settled);
+          if ((settledBefore.get(String(threadId)) ?? false) !== settled) settledChanged = true;
+        } else {
+          settledPrune.add(String(threadId));
         }
       }
+      if (settledNow.size > 0 || settledPrune.size > 0) {
+        yield* Ref.update(settledMembers, (current) => {
+          const next = new Map(current);
+          for (const [threadKey, settled] of settledNow) next.set(threadKey, settled);
+          for (const threadKey of settledPrune) next.delete(threadKey);
+          return next;
+        });
+      }
+      // A settled change this read just saw has not been told to the home machine yet, so the
+      // hold must end at once: the bump makes `writes !== seen` for the check below.
+      if (settledChanged) yield* Ref.update(writes, (count) => count + 1);
       const hasMembersForKanban = members.length > 0 || anyLookupFailed;
       const existing = yield* sql<MirrorThreadRow>`
         SELECT thread_id AS "threadId", home_environment_id AS "homeEnvironmentId",
@@ -1082,7 +1137,6 @@ const make = Effect.gen(function* () {
         });
       }
 
-      const seen = yield* Ref.get(writes);
       const seenKanban = yield* kanban.enqueueCount;
       const first = yield* collect(home, input);
       const firstMemory = yield* collectMemory(home, input.memory !== undefined);
@@ -1111,7 +1165,7 @@ const make = Effect.gen(function* () {
               : (copies.get(wikiKeyOf(home))?.stamp ?? null),
           ),
         );
-      const result = (
+      const result = Effect.fnUntraced(function* (
         collected: {
           readonly need: ReadonlyArray<string>;
           readonly changed: ReadonlyArray<SuiteSyncChanged>;
@@ -1124,41 +1178,45 @@ const make = Effect.gen(function* () {
               readonly kanbanOps?: ReadonlyArray<KanbanSyncOp>;
             }
           | undefined,
-      ): SuiteSyncResult => ({
-        need: collected.need,
-        changed: collected.changed,
-        memoryStamp: memory.memoryStamp,
-        ...(memory.memoryChanged === undefined ? {} : { memoryChanged: memory.memoryChanged }),
-        memoryRefusals: true,
-        memoryOrigins: true,
-        wikiStamp,
-        ...(kanbanApplied && collectedKanban !== undefined
-          ? {
-              kanbanRevision: collectedKanban.kanbanRevision,
-              ...(collectedKanban.kanbanOps === undefined
-                ? {}
-                : { kanbanOps: collectedKanban.kanbanOps }),
-            }
-          : {}),
+      ): Effect.fn.Return<SuiteSyncResult> {
+        const settled = yield* Ref.get(settledMembers);
+        return {
+          need: collected.need,
+          changed: collected.changed,
+          memoryStamp: memory.memoryStamp,
+          ...(memory.memoryChanged === undefined ? {} : { memoryChanged: memory.memoryChanged }),
+          memoryRefusals: true,
+          memoryOrigins: true,
+          wikiStamp,
+          ...(kanbanApplied && collectedKanban !== undefined
+            ? {
+                kanbanRevision: collectedKanban.kanbanRevision,
+                ...(collectedKanban.kanbanOps === undefined
+                  ? {}
+                  : { kanbanOps: collectedKanban.kanbanOps }),
+              }
+            : {}),
+          settledThreadIds: members.filter((threadId) => settled.get(String(threadId)) === true),
+        } satisfies SuiteSyncResult;
       });
       const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, input.waitMs ?? 0));
       // Nothing to hold for while the home side still has artifacts to push: it answers in one call.
       if (first.changed.length > 0 || first.need.length > 0 || waitMs === 0) {
-        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
+        return yield* result(first, firstMemory, yield* wikiStampNow(), firstKanban);
       }
       // An older home sends no memory, so a dirty memory row must never end its hold early.
       if (
         input.memory !== undefined &&
         ((firstMemory.memoryChanged?.length ?? 0) > 0 || input.memory.stamp !== storedStamp)
       ) {
-        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
+        return yield* result(first, firstMemory, yield* wikiStampNow(), firstKanban);
       }
       // A wiki stamp this copy does not hold needs its snapshot next call, so do not hold for it.
       // With no members here there is nothing to ask for, so the sent stamp counts as held.
       const heldWikiStamp =
         members.length === 0 && input.wiki !== undefined ? input.wiki.stamp : storedWikiStamp;
       if (input.wiki !== undefined && input.wiki.stamp !== heldWikiStamp) {
-        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
+        return yield* result(first, firstMemory, yield* wikiStampNow(), firstKanban);
       }
       if (
         input.kanban !== undefined &&
@@ -1166,7 +1224,7 @@ const make = Effect.gen(function* () {
         ((firstKanban.kanbanOps?.length ?? 0) > 0 ||
           input.kanban.revision !== firstKanban.kanbanRevision)
       ) {
-        return result(first, firstMemory, yield* wikiStampNow(), firstKanban);
+        return yield* result(first, firstMemory, yield* wikiStampNow(), firstKanban);
       }
       yield* holdForLocalChange(
         waitMs,
@@ -1178,7 +1236,7 @@ const make = Effect.gen(function* () {
       const after = yield* collect(home, input);
       const afterMemory = yield* collectMemory(home, input.memory !== undefined);
       const afterKanban = yield* collectKanban();
-      return result(after, afterMemory, yield* wikiStampNow(), afterKanban);
+      return yield* result(after, afterMemory, yield* wikiStampNow(), afterKanban);
     },
     Effect.mapError(storeError("sync")),
   );

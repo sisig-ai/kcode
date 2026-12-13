@@ -1,4 +1,11 @@
-import { EnvironmentId, ProjectId, SUITES_PROJECT_ID, SuiteId, ThreadId } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2DomainEvent,
+  ProjectId,
+  SUITES_PROJECT_ID,
+  SuiteId,
+  ThreadId,
+} from "@kcode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
@@ -6,6 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -53,6 +62,8 @@ const settle = Effect.gen(function* () {
 const makeLayer = (
   threads: ReadonlyArray<ThreadId> = [thread],
   coordinatorThreads: ReadonlyArray<ThreadId> = [],
+  settledThreads: ReadonlyArray<ThreadId> = [],
+  domainEvents: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty,
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const threadService = Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -62,12 +73,14 @@ const makeLayer = (
           ? ({
               id: threadId,
               deletedAt: null,
+              settledOverride: settledThreads.includes(threadId) ? "settled" : null,
               projectId: coordinatorThreads.includes(threadId)
                 ? SUITES_PROJECT_ID
                 : ProjectId.make("project:one"),
             } as never)
           : null,
       ),
+    streamDomainEvents: domainEvents,
   });
   return Layer.mergeAll(
     database,
@@ -80,13 +93,15 @@ const withMirror = <A, E>(
   body: (mirror: SuiteMirror.SuiteMirrorShape, sql: SqlClient.SqlClient) => Effect.Effect<A, E>,
   threads?: ReadonlyArray<ThreadId>,
   coordinatorThreads?: ReadonlyArray<ThreadId>,
+  settledThreads?: ReadonlyArray<ThreadId>,
+  domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>,
 ) =>
   Effect.gen(function* () {
     yield* runMigrations();
     const mirror = yield* SuiteMirror.SuiteMirror;
     const sql = yield* SqlClient.SqlClient;
     return yield* body(mirror, sql);
-  }).pipe(Effect.provide(makeLayer(threads, coordinatorThreads)));
+  }).pipe(Effect.provide(makeLayer(threads, coordinatorThreads, settledThreads, domainEvents)));
 
 it.effect("a sync registers the Suite's member threads here and replaces the set", () =>
   withMirror(
@@ -211,6 +226,7 @@ it.effect("pushed contents land here, and a local write comes back dirty", () =>
         memoryOrigins: true,
         wikiStamp: null,
         kanbanRevision: null,
+        settledThreadIds: [],
       });
       const kept = yield* mirror.read({ home, name: "plan.md" });
       assert.strictEqual(kept.revision, 5);
@@ -257,6 +273,7 @@ it.effect("an acknowledgement of an earlier edit leaves a later edit here, to be
         memoryOrigins: true,
         wikiStamp: null,
         kanbanRevision: null,
+        settledThreadIds: [],
       });
     }),
   ),
@@ -370,6 +387,7 @@ it.effect("a local delete is a tombstone until the home side acknowledges it", (
         memoryOrigins: true,
         wikiStamp: null,
         kanbanRevision: null,
+        settledThreadIds: [],
       });
     }),
   ),
@@ -449,9 +467,104 @@ it.effect("a held sync call answers empty once the time passes", () =>
         memoryOrigins: true,
         wikiStamp: null,
         kanbanRevision: null,
+        settledThreadIds: [],
       });
     }),
   ),
+);
+
+it.effect("a sync lists only the settled members it holds", () =>
+  withMirror(
+    Effect.fnUntraced(function* (mirror) {
+      const other = ThreadId.make("thread:other");
+      const synced = yield* sync(mirror, syncInput({ threadIds: [thread, other] }));
+      assert.deepStrictEqual(synced.settledThreadIds, [thread]);
+    }),
+    [thread, ThreadId.make("thread:other")],
+    [],
+    [thread],
+  ),
+);
+
+it.effect("a held sync returns when a member settles, and the next when it unsettles", () =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const settledShells: Array<ThreadId> = [];
+    yield* Effect.gen(function* () {
+      yield* runMigrations();
+      const mirror = yield* SuiteMirror.SuiteMirror;
+      yield* sync(mirror, syncInput());
+
+      const waiting = yield* sync(mirror, syncInput({ waitMs: 240_000 })).pipe(Effect.forkChild);
+      yield* settle;
+      // The projection lands before the event publishes, so the shell reads settled first.
+      settledShells.push(thread);
+      yield* Queue.offer(events, {
+        type: "thread.settled",
+        threadId: thread,
+        payload: { settledOverride: "settled" },
+      } as never);
+      const settled = yield* Fiber.join(waiting);
+      assert.deepStrictEqual(settled.settledThreadIds, [thread]);
+
+      const waitingAgain = yield* sync(mirror, syncInput({ waitMs: 240_000 })).pipe(
+        Effect.forkChild,
+      );
+      yield* settle;
+      settledShells.splice(0, settledShells.length);
+      yield* Queue.offer(events, {
+        type: "thread.unsettled",
+        threadId: thread,
+        payload: { settledOverride: "active" },
+      } as never);
+      const unsettled = yield* Fiber.join(waitingAgain);
+      assert.deepStrictEqual(unsettled.settledThreadIds, []);
+    }).pipe(Effect.provide(makeLayer([thread], [], settledShells, Stream.fromQueue(events))));
+  }),
+);
+
+it.effect(
+  "a held sync returns when a settled member is pinned, without listing it as settled",
+  () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const settledShells: Array<ThreadId> = [thread];
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const mirror = yield* SuiteMirror.SuiteMirror;
+        yield* sync(mirror, syncInput());
+
+        const waiting = yield* sync(mirror, syncInput({ waitMs: 240_000 })).pipe(Effect.forkChild);
+        yield* settle;
+        yield* settle;
+        // The pin cleared the settled override here, so the shell no longer reads settled.
+        settledShells.splice(0, settledShells.length);
+        yield* Queue.offer(events, {
+          type: "thread.pinned",
+          threadId: thread,
+          payload: { settledOverride: "active" },
+        } as never);
+        const pinned = yield* Fiber.join(waiting);
+        assert.deepStrictEqual(pinned.settledThreadIds, []);
+      }).pipe(Effect.provide(makeLayer([thread], [], settledShells, Stream.fromQueue(events))));
+    }),
+);
+
+it.effect("a held sync returns at once when its member's shell settled since the last sync", () =>
+  Effect.gen(function* () {
+    const settledShells: Array<ThreadId> = [];
+    yield* Effect.gen(function* () {
+      yield* runMigrations();
+      const mirror = yield* SuiteMirror.SuiteMirror;
+      yield* sync(mirror, syncInput());
+
+      // No domain event fires: only the shell read in the next sync sees the change.
+      settledShells.push(thread);
+      const waiting = yield* sync(mirror, syncInput({ waitMs: 240_000 })).pipe(Effect.forkChild);
+      const settled = yield* Fiber.join(waiting);
+      assert.deepStrictEqual(settled.settledThreadIds, [thread]);
+    }).pipe(Effect.provide(makeLayer([thread], [], settledShells)));
+  }),
 );
 
 it.effect("a stale mirror row of another environment is never touched", () =>
@@ -494,6 +607,7 @@ it.effect("a stale mirror row of another environment is never touched", () =>
           memoryOrigins: true,
           wikiStamp: null,
           kanbanRevision: null,
+          settledThreadIds: [],
         },
       );
       assert.deepStrictEqual(
@@ -905,6 +1019,7 @@ it.effect("a dirty memory row never ends the hold of an older Suite's machine", 
         memoryOrigins: true,
         wikiStamp: null,
         kanbanRevision: null,
+        settledThreadIds: [],
       });
     }),
   ),

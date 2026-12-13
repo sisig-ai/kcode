@@ -9,6 +9,7 @@ import {
   SUITES_PROJECT_ID,
   SUITES_PROJECT_TITLE,
   SuiteId,
+  SuitesSnapshot,
   suiteScopeId,
   ThreadId,
 } from "@kcode/contracts";
@@ -21,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
@@ -868,6 +870,77 @@ it.effect("marks a member settled only on its own environment", () => {
       assert.equal(memberOf(environmentId, settledThread)?.settled, true);
       assert.isFalse("settled" in (memberOf(environmentId, activeThread) ?? {}));
       assert.isFalse("settled" in (memberOf(remoteEnvironment, settledThread) ?? {}));
+    }),
+  );
+});
+
+it.effect("a linked member's settled report lands in the snapshot once per change", () => {
+  const harness = makeHarness();
+  const suites = makeLayer(harness);
+  const remoteEnvironment = EnvironmentId.make("environment-linked");
+  const remoteThread = ThreadId.make("thread:remote-settled");
+  return suites.run(
+    Effect.fnUntraced(function* (service) {
+      const suite = yield* service.create({ title: "Remote settled" });
+      yield* service.addThread({
+        suiteId: suite.id,
+        environmentId: remoteEnvironment,
+        threadId: remoteThread,
+        title: "Remote worker",
+        source: "launched",
+      });
+
+      const seen = yield* Queue.unbounded<SuitesSnapshot>();
+      const collector = yield* service.changes.pipe(
+        Stream.tap((snapshot) => Queue.offer(seen, snapshot)),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      const memberOf = (snapshot: SuitesSnapshot) =>
+        snapshot.suites
+          .find((entry) => entry.id === suite.id)
+          ?.members.find(
+            (member) =>
+              member.environmentId === remoteEnvironment && member.threadId === remoteThread,
+          );
+
+      yield* Queue.take(seen);
+      yield* service.setRemoteSettledMembers({
+        suiteId: suite.id,
+        environmentId: remoteEnvironment,
+        threadIds: [remoteThread],
+      });
+      assert.equal(memberOf(yield* Queue.take(seen))?.settled, true);
+      assert.equal((yield* service.get(suite.id)).members[0]?.settled, true);
+
+      // The same report again emits nothing: the next snapshot is the cleared one.
+      yield* service.setRemoteSettledMembers({
+        suiteId: suite.id,
+        environmentId: remoteEnvironment,
+        threadIds: [remoteThread],
+      });
+      yield* service.setRemoteSettledMembers({
+        suiteId: suite.id,
+        environmentId: remoteEnvironment,
+        threadIds: [],
+      });
+      const cleared = memberOf(yield* Queue.take(seen)) ?? {};
+      assert.isFalse("settled" in cleared);
+      assert.isFalse("settled" in ((yield* service.get(suite.id)).members[0] ?? {}));
+
+      // Clearing again emits nothing either: the next snapshot is the rename's.
+      yield* service.setRemoteSettledMembers({
+        suiteId: suite.id,
+        environmentId: remoteEnvironment,
+        threadIds: [],
+      });
+      yield* service.update({ suiteId: suite.id, title: "Remote settled, renamed" });
+      const renamed = yield* Queue.take(seen);
+      assert.equal(
+        renamed.suites.find((entry) => entry.id === suite.id)?.title,
+        "Remote settled, renamed",
+      );
+      yield* Fiber.interrupt(collector);
     }),
   );
 });

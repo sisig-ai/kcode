@@ -144,6 +144,7 @@ function scopedSuite(input: {
   readonly archivedAt: string | null;
   readonly members: ReadonlyArray<{
     readonly threadId: string;
+    readonly environmentId?: string;
     readonly latestUserMessageAt?: string;
     readonly settled?: boolean;
   }>;
@@ -165,7 +166,10 @@ function scopedSuite(input: {
     createdAt: "2026-01-01T00:00:00.000Z",
     archivedAt: input.archivedAt,
     members: input.members.map((member) => ({
-      environmentId: localEnvironmentId,
+      environmentId:
+        member.environmentId === undefined
+          ? localEnvironmentId
+          : EnvironmentId.make(member.environmentId),
       threadId: ThreadId.make(member.threadId),
       title: `Member ${member.threadId}`,
       source: "launched",
@@ -209,7 +213,7 @@ const suiteRowOf = (screen: Screen, title: string) =>
     .closest<HTMLElement>("[data-testid=sidebar-suite-row]");
 
 async function withSidebar(
-  testBody: (screen: Screen) => Promise<void>,
+  testBody: (screen: Screen, suites: ReadonlyArray<ScopedSuite>) => Promise<void>,
   path = "/",
   options: {
     readonly routeThreadRef?: ScopedThreadRef;
@@ -238,6 +242,8 @@ async function withSidebar(
         },
         // Settled on the server, but its shell is older than the loaded page of 25.
         { threadId: "thread-member-settled-unloaded", settled: true },
+        // On a linked machine, with no shell on this client.
+        { threadId: "thread-member-linked", environmentId: "environment-linked" },
       ],
       color: "teal",
       ...(options.suiteIcon === undefined ? {} : { icon: options.suiteIcon }),
@@ -319,6 +325,18 @@ async function withSidebar(
             lineage: {
               rootThreadId: ThreadId.make("thread-member-active"),
               parentThreadId: ThreadId.make("thread-member-child"),
+              relationshipToParent: "subagent",
+            },
+          }),
+          makeThreadFixture({
+            environmentId: localEnvironmentId,
+            projectId: web.id,
+            id: ThreadId.make("thread-member-settled-child"),
+            title: "Child of settled member thread",
+            runtime: WORKING_RUNTIME,
+            lineage: {
+              rootThreadId: ThreadId.make("thread-member-settled"),
+              parentThreadId: ThreadId.make("thread-member-settled"),
               relationshipToParent: "subagent",
             },
           }),
@@ -423,7 +441,7 @@ async function withSidebar(
     </AppAtomRegistryProvider>,
     { router: path },
   );
-  await testBody(screen);
+  await testBody(screen, suites);
 }
 
 describe("sidebar Suites section", () => {
@@ -519,6 +537,77 @@ describe("sidebar Suites section", () => {
       await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
 
       await expect.element(screen.getByText("Member thread-member-settled-unloaded")).toBeVisible();
+    });
+  });
+
+  it("hides a settled linked member from the snapshot, and shows it again unsettled", async () => {
+    const linkedTitle = "Member thread-member-linked";
+    const withLinkedSettled = (suites: ReadonlyArray<ScopedSuite>, settled: boolean) =>
+      suites.map((suite) =>
+        suite.id !== SuiteId.make("suite-active")
+          ? suite
+          : {
+              ...suite,
+              members: suite.members.map((member) => {
+                if (member.threadId !== ThreadId.make("thread-member-linked")) return member;
+                if (settled) return { ...member, settled: true };
+                const { settled: _settled, ...rest } = member;
+                return rest;
+              }),
+            },
+      );
+    const remountRows = async (screen: Screen) => {
+      // The test settings helper swaps the snapshot without notifying, so remount the rows.
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+    };
+
+    await withSidebar(async (screen, suites) => {
+      await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+      await expect.element(screen.getByText(linkedTitle, { exact: true })).toBeVisible();
+      expect(screen.getByText(linkedTitle, { exact: true }).element().className).not.toContain(
+        "opacity-70",
+      );
+
+      await act(async () => {
+        __setSuitesForTests(withLinkedSettled(suites, true));
+      });
+      expect(screen.container.textContent).not.toContain(linkedTitle);
+
+      __setClientSettingsForTests({ ...getClientSettings(), showSettledSuiteThreads: true });
+      await remountRows(screen);
+      await expect.element(screen.getByText(linkedTitle, { exact: true })).toBeVisible();
+      expect(screen.getByText(linkedTitle, { exact: true }).element().className).toContain(
+        "opacity-70",
+      );
+
+      const settledRow = threadItem(screen, "thread-member-settled")!;
+      expect(settledRow.querySelector("[data-sidebar-row]")?.className).toContain(
+        "text-secondary-label/70",
+      );
+      const settledMenuRow = settledRow.querySelector<HTMLElement>("[data-sidebar-row]");
+      expect(settledMenuRow).not.toBeNull();
+      await act(async () => {
+        settledMenuRow!.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 10,
+            clientY: 10,
+          }),
+        );
+      });
+      await expect.element(page.getByRole("menuitem", { name: "Un-settle thread" })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+
+      __setClientSettingsForTests({ ...getClientSettings(), showSettledSuiteThreads: false });
+      await remountRows(screen);
+      expect(screen.container.textContent).not.toContain(linkedTitle);
+
+      await act(async () => {
+        __setSuitesForTests(withLinkedSettled(suites, false));
+      });
+      await expect.element(screen.getByText(linkedTitle, { exact: true })).toBeVisible();
     });
   });
 
@@ -955,6 +1044,27 @@ describe("sidebar Suites section", () => {
             '[data-testid="sidebar-row-nested"] [data-testid="sidebar-row-nested-marker"]',
           ),
         ).not.toBeNull();
+      },
+      "/",
+      { nestedMemberThreads: true },
+    );
+  });
+
+  it("does not dim an unsettled child under a settled Suite member", async () => {
+    await withSidebar(
+      async (screen) => {
+        __setClientSettingsForTests({ ...getClientSettings(), showSettledSuiteThreads: true });
+        await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+        await expect.element(screen.getByText("Child of settled member thread")).toBeVisible();
+
+        const member = threadItem(screen, "thread-member-settled")!;
+        const child = threadItem(screen, "thread-member-settled-child")!;
+        expect(member.querySelector("[data-sidebar-row]")?.className).toContain(
+          "text-secondary-label/70",
+        );
+        expect(child.querySelector("[data-sidebar-row]")?.className).not.toContain(
+          "text-secondary-label/70",
+        );
       },
       "/",
       { nestedMemberThreads: true },

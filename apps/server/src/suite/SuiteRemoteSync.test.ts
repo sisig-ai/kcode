@@ -69,6 +69,7 @@ const asOlderResult = (result: SuiteMirror.SuiteSyncResult): SuiteMirror.SuiteSy
     wikiStamp: _wikiStamp,
     kanbanRevision: _kanbanRevision,
     kanbanOps: _kanbanOps,
+    settledThreadIds: _settledThreadIds,
     ...rest
   } = result;
   return rest;
@@ -94,6 +95,8 @@ const makeHarness = (
     readonly noRefusals?: boolean;
     /** A peer that shares memory but predates an entry's origin, so it is sent entries without one. */
     readonly noOrigins?: boolean;
+    /** The linked member threads are settled on that machine. */
+    readonly linkedSettled?: boolean;
   } = {},
 ) => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -121,7 +124,11 @@ const makeHarness = (
     getThreadShell: (threadId: ThreadId) =>
       Effect.succeed(
         threadId === linkedThread || threadId === linkedThread2
-          ? ({ id: threadId, deletedAt: null } as never)
+          ? ({
+              id: threadId,
+              deletedAt: null,
+              settledOverride: options.linkedSettled === true ? "settled" : null,
+            } as never)
           : null,
       ),
   });
@@ -421,6 +428,33 @@ const applyRemoteOpsFor = (
     Effect.provideService(SuiteService.SuiteService, tools.suites),
     Effect.provideService(ControlPlane.ControlPlane, input.controlPlane ?? tools.controlPlane),
   );
+
+it.effect("a settled member there arrives here as settled", () => {
+  const harness = makeHarness({ linkedSettled: true });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites }) {
+      const suite = yield* startSuite(suites);
+      yield* drain;
+
+      const loaded = yield* suites.get(suite.id);
+      assert.equal(loaded.members[0]?.settled, true);
+    }),
+  );
+});
+
+it.effect("a peer that reports no settled members changes nothing here", () => {
+  const harness = makeHarness({ legacyPeer: true, linkedSettled: true });
+  return harness.run(
+    Effect.fnUntraced(function* ({ suites }) {
+      const suite = yield* startSuite(suites);
+      yield* drain;
+      yield* drain;
+
+      const loaded = yield* suites.get(suite.id);
+      assert.isFalse("settled" in (loaded.members[0] ?? {}));
+    }),
+  );
+});
 
 it.effect("a held call returns well before a relay drops an idle connection", () => {
   const harness = makeHarness();
