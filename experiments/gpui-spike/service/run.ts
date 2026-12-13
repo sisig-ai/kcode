@@ -26,6 +26,9 @@ const KILL_GRACE_MS = 5_000;
 const TEMP_PREFIX = "kcode-gpui-spike-";
 const DEV_REPLAY_INSTANCE = "devReplay";
 const DEV_REPLAY_MODEL = "multi-turn";
+const SPIKE_FIRST_MESSAGE = "hello from the gpui spike harness";
+const SPIKE_SECOND_MESSAGE = "second sideline from gpui click proof";
+const POC_CLICK_SMOKE_ARG = "--poc-click-smoke";
 const TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
 const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 const BOOTSTRAP_TOKEN_TYPE = "urn:kcode:params:oauth:token-type:environment-bootstrap";
@@ -1261,9 +1264,14 @@ async function connectExchangedClient(
   return { label, token, sessionId: session.sessionId, ws: null, draft: "" };
 }
 
+interface SetupProjectThreadOptions {
+  readonly clickSmoke?: boolean;
+}
+
 async function setupProjectAndThread(
   ctx: HarnessContext,
-): Promise<{ projectId: string; threadId: string }> {
+  options: SetupProjectThreadOptions = {},
+): Promise<{ projectId: string; threadId: string; threadIdB?: string }> {
   const git = await runCapture("git", ["init", "-q"], {
     cwd: ctx.projectDir,
     env: ctx.env,
@@ -1285,56 +1293,81 @@ async function setupProjectAndThread(
   const projectId = match?.[1] ?? ctx.projectDir;
   logLine(`project added: ${projectId.startsWith(ctx.root) ? "(temp project)" : projectId}`);
 
-  const deadline = Date.now() + 90_000;
-  let lastDetail = "";
-  for (;;) {
-    const result = await ctx.cli(
-      [
-        "thread",
-        "start",
-        projectId,
-        "hello from the gpui spike harness",
-        "--provider",
-        DEV_REPLAY_INSTANCE,
-        "--model",
-        DEV_REPLAY_MODEL,
-        "--wait",
-        "--json",
-      ],
-      THREAD_TIMEOUT_MS,
-    );
-    if (result.code === 0) {
-      const parsed = asRecord(extractJson(result.stdout));
-      const threadId = stringField(parsed, "threadId");
-      const launchedProjectId =
-        typeof parsed.projectId === "string" && parsed.projectId.length > 0
-          ? parsed.projectId
-          : projectId;
-      const status = typeof parsed.status === "string" ? parsed.status : "?";
-      const reply = typeof parsed.reply === "string" ? parsed.reply : "";
-      record(
-        "real action: Replay thread completes",
-        status === "completed" && reply.includes("fixture turn complete"),
-        `thread=${threadId} status=${status} reply ${
-          reply.includes("fixture turn complete")
-            ? "contains the replay fixture turn"
-            : "did not contain the expected fixture text"
-        }`,
+  // One bounded Replay start per thread (fresh 90s retry window). Click-smoke
+  // passes the message as explicit --title; cli/thread.ts never generates a
+  // title for that, so both headers stay distinct. Other modes pass none.
+  const startReplayThread = async (
+    message: string,
+    title: string | undefined,
+    recordLabel: string,
+  ): Promise<{ projectId: string; threadId: string }> => {
+    const deadline = Date.now() + 90_000;
+    let lastDetail = "";
+    for (;;) {
+      const result = await ctx.cli(
+        [
+          "thread",
+          "start",
+          projectId,
+          message,
+          ...(title === undefined ? [] : ["--title", title]),
+          "--provider",
+          DEV_REPLAY_INSTANCE,
+          "--model",
+          DEV_REPLAY_MODEL,
+          "--wait",
+          "--json",
+        ],
+        THREAD_TIMEOUT_MS,
       );
-      return { projectId: launchedProjectId, threadId };
+      if (result.code === 0) {
+        const parsed = asRecord(extractJson(result.stdout));
+        const threadId = stringField(parsed, "threadId");
+        const launchedProjectId =
+          typeof parsed.projectId === "string" && parsed.projectId.length > 0
+            ? parsed.projectId
+            : projectId;
+        const status = typeof parsed.status === "string" ? parsed.status : "?";
+        const reply = typeof parsed.reply === "string" ? parsed.reply : "";
+        record(
+          recordLabel,
+          status === "completed" && reply.includes("fixture turn complete"),
+          `thread=${threadId} status=${status} reply ${
+            reply.includes("fixture turn complete")
+              ? "contains the replay fixture turn"
+              : "did not contain the expected fixture text"
+          }`,
+        );
+        return { projectId: launchedProjectId, threadId };
+      }
+      lastDetail = redact(`${result.stderr}\n${result.stdout}`.trim().slice(0, 800));
+      const retryableReplayRejection =
+        lastDetail.includes("No model matches") ||
+        lastDetail.includes(
+          "Model multi-turn is not advertised by provider devReplay. Advertised models: default.",
+        );
+      if (!retryableReplayRejection || Date.now() > deadline) {
+        throw new Error(`thread start failed (code ${result.code}): ${lastDetail}`);
+      }
+      logLine("thread start: Replay model not advertised yet, retrying");
+      await delay(2_000);
     }
-    lastDetail = redact(`${result.stderr}\n${result.stdout}`.trim().slice(0, 800));
-    const retryableReplayRejection =
-      lastDetail.includes("No model matches") ||
-      lastDetail.includes(
-        "Model multi-turn is not advertised by provider devReplay. Advertised models: default.",
-      );
-    if (!retryableReplayRejection || Date.now() > deadline) {
-      throw new Error(`thread start failed (code ${result.code}): ${lastDetail}`);
-    }
-    logLine("thread start: Replay model not advertised yet, retrying");
-    await delay(2_000);
+  };
+
+  const first = await startReplayThread(
+    SPIKE_FIRST_MESSAGE,
+    options.clickSmoke === true ? SPIKE_FIRST_MESSAGE : undefined,
+    "real action: Replay thread completes",
+  );
+  if (options.clickSmoke !== true) {
+    return { projectId: first.projectId, threadId: first.threadId };
   }
+  const second = await startReplayThread(
+    SPIKE_SECOND_MESSAGE,
+    SPIKE_SECOND_MESSAGE,
+    "real action: Replay thread completes (second)",
+  );
+  return { projectId: first.projectId, threadId: first.threadId, threadIdB: second.threadId };
 }
 
 async function revokeHelperScript(ctx: HarnessContext): Promise<string> {
@@ -1703,6 +1736,255 @@ async function runCoexist(ctx: HarnessContext): Promise<number> {
   return failedRequired() === 0 ? 0 : 1;
 }
 
+// poc-click-smoke fixture helpers (exec mode only; see runExec)
+
+function hasPocClickSmokeArg(commandAndArgs: ReadonlyArray<string>): boolean {
+  return commandAndArgs.slice(1).includes(POC_CLICK_SMOKE_ARG);
+}
+
+interface ClickSmokeThreadShell {
+  readonly id: string;
+  readonly title: string;
+  readonly projectId: string;
+  readonly settled: boolean;
+  readonly archived: boolean;
+  readonly deleted: boolean;
+}
+
+/** Thread shell from a subscribeThread snapshot projection, else null. Settled
+ * follows the contract pair: a string settledOverride decides, else settledAt. */
+function clickSmokeShellFromSnapshot(value: unknown): ClickSmokeThreadShell | null {
+  const root = asPlainRecord(value);
+  if (root === null) return null;
+  const snapshot = asPlainRecord(root.snapshot);
+  const candidates = [
+    asPlainRecord(root.projection),
+    snapshot === null ? null : asPlainRecord(snapshot.projection),
+    root,
+    snapshot,
+  ];
+  for (const candidate of candidates) {
+    if (candidate === null) continue;
+    const thread = asPlainRecord(candidate.thread);
+    if (thread === null) continue;
+    const id = thread.id;
+    const title = thread.title;
+    const shellProjectId = thread.projectId;
+    if (typeof id !== "string" || id.length === 0) return null;
+    if (typeof title !== "string" || title.length === 0) return null;
+    if (typeof shellProjectId !== "string" || shellProjectId.length === 0) return null;
+    const override = thread.settledOverride;
+    return {
+      id,
+      title,
+      projectId: shellProjectId,
+      settled: typeof override === "string" ? override === "settled" : thread.settledAt != null,
+      archived: thread.archivedAt != null,
+      deleted: thread.deletedAt != null,
+    };
+  }
+  return null;
+}
+
+/** Bounded snapshot read through the setup client, before it is revoked: at
+ * most two fresh subscriptions; a shell-less first chunk retries once. */
+async function fetchClickSmokeShell(
+  ws: WsRpcClient,
+  threadId: string,
+): Promise<ClickSmokeThreadShell | null> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let snapshot: unknown = null;
+    try {
+      snapshot = await ws.firstChunk(
+        "orchestration.subscribeThread",
+        { threadId, acceptBoundedSnapshot: true },
+        WS_REQUEST_TIMEOUT_MS,
+      );
+    } catch {
+      return null;
+    }
+    const shell = clickSmokeShellFromSnapshot(snapshot);
+    if (shell !== null) return shell.id === threadId ? shell : null;
+    if (attempt === 0) await delay(500);
+  }
+  return null;
+}
+
+/** Fallback shell read through the local CLI thread list when no snapshot
+ * projection could be extracted; same fields, still booleans only. */
+async function fetchClickSmokeShellFromThreadList(
+  ctx: HarnessContext,
+  threadId: string,
+): Promise<ClickSmokeThreadShell | null> {
+  const listed = checkCli(
+    await ctx.cli(["thread", "list", "--json"]),
+    "thread list (poc-click-smoke)",
+  );
+  const entries = extractJson(listed.stdout);
+  if (!Array.isArray(entries)) return null;
+  for (const entry of entries) {
+    const thread = asPlainRecord(entry);
+    if (thread?.threadId !== threadId) continue;
+    const title = thread.title;
+    const shellProjectId = thread.projectId;
+    if (typeof title !== "string" || title.length === 0) return null;
+    if (typeof shellProjectId !== "string" || shellProjectId.length === 0) return null;
+    return {
+      id: threadId,
+      title,
+      projectId: shellProjectId,
+      settled: typeof thread.settled === "boolean" ? thread.settled : thread.settledAt != null,
+      archived: false,
+      deleted: false,
+    };
+  }
+  return null;
+}
+
+/** Click-smoke fixture proof through setup client C before revoke: two real
+ * threads, distinct colon ids, visible un-settled in the same project, titles
+ * distinct and equal to the explicit --title values. Snapshot first; the CLI
+ * thread list is the fallback; neither readable fails closed. Counts only. */
+async function verifyPocClickSmokeThreads(
+  ctx: HarnessContext,
+  ws: WsRpcClient,
+  projectId: string,
+  threadId: string,
+  threadIdB: string,
+): Promise<void> {
+  const idsOk = threadId !== threadIdB && threadId.includes(":") && threadIdB.includes(":");
+  let shellA = idsOk ? await fetchClickSmokeShell(ws, threadId) : null;
+  let shellB = idsOk ? await fetchClickSmokeShell(ws, threadIdB) : null;
+  let source = "snapshot";
+  if (idsOk && (shellA === null || shellB === null)) {
+    source = "cli-list";
+    shellA ??= await fetchClickSmokeShellFromThreadList(ctx, threadId).catch(() => null);
+    shellB ??= await fetchClickSmokeShellFromThreadList(ctx, threadIdB).catch(() => null);
+  }
+  const shellsOk = shellA !== null && shellB !== null;
+  const projectsOk =
+    shellA !== null &&
+    shellB !== null &&
+    shellA.projectId === projectId &&
+    shellB.projectId === projectId;
+  const titlesOk =
+    shellA !== null &&
+    shellB !== null &&
+    shellA.title === SPIKE_FIRST_MESSAGE &&
+    shellB.title === SPIKE_SECOND_MESSAGE &&
+    shellA.title !== shellB.title;
+  const unsettledOk =
+    shellA !== null &&
+    shellB !== null &&
+    !shellA.settled &&
+    !shellB.settled &&
+    !shellA.archived &&
+    !shellB.archived &&
+    !shellA.deleted &&
+    !shellB.deleted;
+  const ok = idsOk && shellsOk && projectsOk && titlesOk && unsettledOk;
+  record(
+    "poc-click-smoke threads visible un-settled",
+    ok,
+    `source=${source} idsDistinctColon=${idsOk ? 1 : 0} shells=${shellsOk ? 2 : 0} ` +
+      `projectsMatch=${projectsOk ? 1 : 0} titlesDistinctExplicit=${titlesOk ? 1 : 0} ` +
+      `unsettled=${unsettledOk ? 1 : 0}`,
+  );
+  if (!ok) {
+    throw new Error(
+      "poc-click-smoke: setup snapshot did not verify two distinct un-settled threads " +
+        "with distinct explicit titles in the same project",
+    );
+  }
+}
+
+const POC_CLICK_SMOKE_STAGES = [
+  "mouse-down",
+  "row-click",
+  "select-action",
+  "select",
+  "subscribe",
+  "subscribed",
+  "response",
+  "timeline",
+  "light",
+  "dark",
+] as const;
+
+/** Token-bounded occurrences: `select` never counts inside `select-action`,
+ * and `subscribe` never counts inside `subscribed`. */
+function countPocClickSmokeStage(text: string, stage: string): number {
+  const escaped = stage.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`, "g");
+  return [...text.matchAll(pattern)].length;
+}
+
+/** Credential-clean verdict for one isolated gpui.log tail: known secrets and
+ * grants, bearer/token shapes, pairing codes, URLs, the origin, and the exact
+ * user messages must all be absent. Boolean only; content is never echoed. */
+function pocClickSmokeLogIsCredentialClean(text: string, origin: string): boolean {
+  if (knownSecrets.some((secret) => secret.length >= 8 && text.includes(secret))) return false;
+  if (origin.length > 0 && text.includes(origin)) return false;
+  if (text.includes(SPIKE_FIRST_MESSAGE) || text.includes(SPIKE_SECOND_MESSAGE)) return false;
+  const candidate = text.split("[redacted]").join("");
+  const dirtyPatterns = [
+    /Bearer\s+\S+/i,
+    /(?:wsTicket|token|access_token|subject_token|credential)\s*[:=]\s*\S+/i,
+    /"(?:access_token|subject_token|credential)"\s*:/i,
+    /(?:Token:|Code:)\s*\S+/,
+    /KCP[0-9A-Z]{20,}/,
+    /https?:\/\//i,
+    /wss?:\/\//i,
+  ];
+  return dirtyPatterns.every((pattern) => !pattern.test(candidate));
+}
+
+interface PocClickSmokeLogReport {
+  readonly present: boolean;
+  readonly credentialClean: boolean;
+  readonly counts: ReadonlyArray<{ readonly stage: string; readonly count: number }>;
+}
+
+/** Isolated diagnostics log at the exact HOME-based path (HOME is the
+ * disposable root for exec); a regular non-symlink file only, never outside. */
+function pocClickSmokeLogPath(ctx: HarnessContext): string | null {
+  const path = NodePath.join(ctx.root, "Library", "Application Support", "KCode GPUI", "gpui.log");
+  try {
+    const stat = NodeFS.lstatSync(path);
+    return stat.isFile() && !stat.isSymbolicLink() ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+function readTextTail(path: string, maxBytes: number): string {
+  const stat = NodeFS.statSync(path);
+  const start = Math.max(0, stat.size - maxBytes);
+  const fd = NodeFS.openSync(path, "r");
+  try {
+    const buffer = Buffer.alloc(stat.size - start);
+    NodeFS.readSync(fd, buffer, 0, buffer.length, start);
+    return buffer.toString("utf8");
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+}
+
+function readPocClickSmokeLog(ctx: HarnessContext, origin: string): PocClickSmokeLogReport {
+  const zeroCounts = POC_CLICK_SMOKE_STAGES.map((stage) => ({ stage, count: 0 }));
+  const path = pocClickSmokeLogPath(ctx);
+  if (path === null) return { present: false, credentialClean: false, counts: zeroCounts };
+  const text = readTextTail(path, 1_000_000);
+  return {
+    present: true,
+    credentialClean: pocClickSmokeLogIsCredentialClean(text, origin),
+    counts: POC_CLICK_SMOKE_STAGES.map((stage) => ({
+      stage,
+      count: countPocClickSmokeStage(text, stage),
+    })),
+  };
+}
+
 // exec: fresh server, then spawn the command with SPIKE_* env
 
 async function runExec(
@@ -1718,6 +2000,7 @@ async function runExec(
     console.error(`exec: command not found relative to ${process.cwd()}: ${command}`);
     return 2;
   }
+  const clickSmoke = hasPocClickSmokeArg(commandAndArgs);
 
   const port = await freePort();
   const server = await ctx.startServer(port);
@@ -1736,7 +2019,10 @@ async function runExec(
     "client-c-setup",
   );
 
-  const { projectId, threadId } = await setupProjectAndThread(ctx);
+  const { projectId, threadId, threadIdB } = await setupProjectAndThread(
+    ctx,
+    clickSmoke ? { clickSmoke: true } : {},
+  );
   const wsC = await connectClient(clientC, origin);
   await wsC.probe();
   const previews = asRecord(await wsC.request("preview.list", { threadId }));
@@ -1745,6 +2031,13 @@ async function runExec(
       Array.isArray(previews.sessions) ? previews.sessions.length : 0
     }`,
   );
+  if (clickSmoke) {
+    if (threadIdB === undefined) {
+      throw new Error("poc-click-smoke: second Replay thread was not created");
+    }
+    await verifyPocClickSmokeThreads(ctx, wsC, projectId, threadId, threadIdB);
+    logLine(`poc-click-smoke: second thread ready threadB=${threadIdB}`);
+  }
 
   const revokePath = await revokeHelperScript(ctx);
   const revokeRun = await runCapture(revokePath, [clientC.sessionId], {
@@ -1771,6 +2064,7 @@ async function runExec(
   execEnv.SPIKE_GRANT_B = grantB;
   execEnv.SPIKE_CWD = ctx.projectDir;
   execEnv.SPIKE_THREAD_ID = threadId;
+  if (clickSmoke && threadIdB !== undefined) execEnv.SPIKE_THREAD_ID_B = threadIdB;
   execEnv.SPIKE_PROJECT_ID = projectId;
   execEnv.SPIKE_REVOKE = revokePath;
 
@@ -1848,12 +2142,37 @@ async function runExec(
     info = await exitPromise;
   }
   await streamsFlushed;
+  let clickSmokeCredentialDirty = false;
+  if (clickSmoke) {
+    try {
+      const report = readPocClickSmokeLog(ctx, origin);
+      const countsText = report.counts.map((entry) => `${entry.stage}=${entry.count}`).join(" ");
+      if (report.present) {
+        record(
+          "poc-click-smoke gpui.log credential-clean",
+          report.credentialClean,
+          `present=1 ${countsText} credentialClean=${report.credentialClean}`,
+        );
+        clickSmokeCredentialDirty = !report.credentialClean;
+      } else {
+        // Diagnostic only: a missing trace never masks the child's own result.
+        record(
+          "poc-click-smoke gpui.log trace",
+          false,
+          `present=0 ${countsText} credentialClean=false`,
+          false,
+        );
+      }
+    } catch {
+      record("poc-click-smoke gpui.log trace", false, "unavailable (diagnostic only)", false);
+    }
+  }
   if (streamError !== null) {
     await stopChild(child);
     throw streamError;
   }
   logLine(`exec: child exited code=${info.code} signal=${info.signal}`);
-  if (info.code !== null) return info.code;
+  if (info.code !== null) return info.code === 0 && clickSmokeCredentialDirty ? 1 : info.code;
   const signals: Record<string, number> = { SIGINT: 2, SIGTERM: 15, SIGKILL: 9, SIGHUP: 1 };
   return 128 + (signals[info.signal ?? ""] ?? 1);
 }
@@ -2613,6 +2932,77 @@ async function runSelftest(): Promise<number> {
     "same scheme/host with a different loopback port passes; same port, other host, path, and https refuse",
   );
 
+  // POC click-smoke helpers: arg gate, snapshot shells, stage counts, verdict.
+  check(
+    "poc-click-smoke arg detection is exec-only",
+    hasPocClickSmokeArg(["native/target/debug/kcode-gpui-spike", "--poc-click-smoke", "--dark"]) &&
+      !hasPocClickSmokeArg(["native/target/debug/kcode-gpui-spike", "--dark"]) &&
+      !hasPocClickSmokeArg(["--poc-click-smoke"]),
+    "flag after the exec command enables the mode; the mode word alone does not",
+  );
+  {
+    const unsettledShell = clickSmokeShellFromSnapshot({
+      kind: "snapshot",
+      projection: {
+        thread: {
+          id: "thread:a",
+          title: SPIKE_FIRST_MESSAGE,
+          projectId: "project:x",
+          settledOverride: null,
+          settledAt: null,
+          archivedAt: null,
+          deletedAt: null,
+        },
+      },
+    });
+    const settledShell = clickSmokeShellFromSnapshot({
+      projection: {
+        thread: {
+          id: "thread:b",
+          title: SPIKE_SECOND_MESSAGE,
+          projectId: "project:x",
+          settledOverride: "settled",
+          settledAt: "2026-01-01T00:00:00Z",
+        },
+      },
+    });
+    check(
+      "poc-click-smoke snapshot shell extraction and settled pair",
+      unsettledShell?.id === "thread:a" &&
+        unsettledShell.settled === false &&
+        settledShell?.settled === true &&
+        clickSmokeShellFromSnapshot({ kind: "synchronized" }) === null,
+      "projection.thread shells parse; override decides settled; synchronized-only chunks yield null",
+    );
+    const stageSample =
+      "mouse-down row-click select-action select subscribe subscribed response timeline light dark";
+    check(
+      "poc-click-smoke stage counts are token-bounded",
+      POC_CLICK_SMOKE_STAGES.every((stage) => countPocClickSmokeStage(stageSample, stage) === 1) &&
+        countPocClickSmokeStage("select-action subscribed", "select") === 0 &&
+        countPocClickSmokeStage("select-action subscribed", "subscribe") === 0,
+      "each fixed stage counts once; select/subscribe do not count inside longer stages",
+    );
+    rememberSecret("click-smoke-grant-value-123");
+    const dirtySamples = [
+      "stage mouse-down click-smoke-grant-value-123",
+      "authorization Bearer abcdefghij",
+      "origin https://127.0.0.1:4321/ws",
+      "pairing KCP1234567890ABCDEFGHIJ",
+      SPIKE_FIRST_MESSAGE,
+      SPIKE_SECOND_MESSAGE,
+      "access_token=abcdefghij",
+    ];
+    check(
+      "poc-click-smoke log verdict rejects credential shapes and message text",
+      pocClickSmokeLogIsCredentialClean(stageSample, "http://127.0.0.1:4321") &&
+        dirtySamples.every(
+          (sample) => !pocClickSmokeLogIsCredentialClean(sample, "http://127.0.0.1:4321"),
+        ),
+      "stage-only text is clean; grants, bearer tokens, codes, urls, and messages are dirty",
+    );
+  }
+
   // Fake-socket wire test: headers, batched frames, Ack, Interrupt, rejects.
   {
     const globals = globalThis as unknown as Record<string, unknown>;
@@ -2739,6 +3129,9 @@ exec env: SPIKE_ORIGIN SPIKE_ENVIRONMENT_ID SPIKE_GRANT SPIKE_GRANT_B
           SPIKE_CWD SPIKE_THREAD_ID SPIKE_PROJECT_ID SPIKE_REVOKE
           PATH HOME KCODE_HOME (prebuilt binaries only; no cargo/rustup forwarding;
           HOME is the disposable temp root so HOME/.kcode resolves exactly)
+          only with --poc-click-smoke: SPIKE_THREAD_ID_B (a second Replay thread
+          in the same project); after the child exits, its isolated gpui.log is
+          counted by fixed stage and checked credential-clean before cleanup
 poc env:  SPIKE_ORIGIN SPIKE_ENVIRONMENT_ID SPIKE_GRANT SPIKE_GRANT_REMOTE
           SPIKE_PROJECT_ID SPIKE_THREAD_ID SPIKE_CWD SPIKE_POC_REPLAY=1 HOME KCODE_HOME
           (the oracle grant stays in this parent; never handed to the binary;
