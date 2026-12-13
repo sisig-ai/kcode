@@ -3,9 +3,10 @@
 # arm64 Mac mini: release build via build-app.sh --release (Rust
 # 1.100.0, --locked --bin kcode-gpui-spike, MACOSX_DEPLOYMENT_TARGET
 # 14.0, path remapping, ad-hoc signing, verify-app.sh), then zip the
-# signed bundle with ditto to dist/KCode-GPUI-POC-arm64.zip plus a
-# SHA256 sidecar, and finally unzip-verify the zip in a disposable
-# temp path containing spaces (signature, system linkage, minos).
+# signed bundle with ditto as a staged archive, unzip-verify the
+# staged archive in a disposable temp path containing spaces
+# (signature, system linkage, minos), and only then promote it to
+# dist/KCode-GPUI-POC-arm64.zip plus a SHA256 sidecar.
 #
 # Usage: scripts/package-poc.sh
 set -eu
@@ -55,20 +56,24 @@ find "$APP" -exec touch -t 198001010000.00 {} +
 sh scripts/verify-app.sh "$APP"
 
 ditto -c -k --keepParent "$APP" "$TMPZIP"
+
+# Unzip-verify the staged archive in a disposable temp path with
+# spaces, before it is promoted under its distributable name. ditto
+# extracts the archive, then the same verify-app.sh contract (strict
+# codesign, system linkage, minos 14.0) runs against the extracted
+# bundle. On failure the staged zip is cleaned up by the EXIT trap
+# and no unverified archive is left at $ZIP.
+VERIFY_ROOT=$(mktemp -d "${TMPDIR_NORM}kcode-gpui-poc-verify.XXXXXX")
+UNZIP_DIR="$VERIFY_ROOT/unzip check"
+mkdir -p "$UNZIP_DIR"
+ditto -x -k "$TMPZIP" "$UNZIP_DIR"
+sh scripts/verify-app.sh "$UNZIP_DIR/KCode GPUI.app"
+
 mv "$TMPZIP" "$ZIP"
 
 # Sidecar in `shasum -c` format, relative to dist/.
 (cd "$DIST" && shasum -a 256 "$ZIP_NAME" > "$SHA_NAME")
 echo "sha256: $(cat "$DIST/$SHA_NAME")"
-
-# Unzip-verify in a disposable temp path with spaces. ditto extracts
-# the archive, then the same verify-app.sh contract (strict codesign,
-# system linkage, minos 14.0) runs against the extracted bundle.
-VERIFY_ROOT=$(mktemp -d "${TMPDIR_NORM}kcode-gpui-poc-verify.XXXXXX")
-UNZIP_DIR="$VERIFY_ROOT/unzip check"
-mkdir -p "$UNZIP_DIR"
-ditto -x -k "$ZIP" "$UNZIP_DIR"
-sh scripts/verify-app.sh "$UNZIP_DIR/KCode GPUI.app"
 
 echo "packaged $ZIP"
 echo "sha256 sidecar: $DIST/$SHA_NAME"

@@ -49,11 +49,19 @@
 //!   loopback destination.
 //! - Local discovery reads only
 //!   `<home>/.kcode/userdata/server-runtime.json` as a hint, constrains it
-//!   to loopback http, then proves identity with the public environment
-//!   descriptor (orchestration protocol 2). A pid alone proves nothing.
+//!   to loopback http, requires version 1, a valid port and a live
+//!   recorded pid (read-only liveness check only), then checks the
+//!   public environment descriptor (orchestration protocol 2). A pid
+//!   alone proves nothing and is not authentication: liveness only
+//!   rules out a stale record left by a killed server, whose port
+//!   another process may now own.
 //! - `pair` and `resume` re-fetch the descriptor on every connection and
 //!   require the environment id to match the endpoint; clients created
-//!   here also re-validate on every `reconnect()`.
+//!   here also re-validate on every `reconnect()`. The environment id
+//!   is a public identifier from an unauthenticated descriptor fetch:
+//!   matching it only detects a mismatch. It is not identity
+//!   authentication, in particular not over LAN HTTP, where any host
+//!   on that LAN can serve a descriptor carrying the same public id.
 //! - Storage lives under `<home>/Library/Application Support/KCode GPUI/`
 //!   (directory mode 0700, file mode 0600), written atomically via a
 //!   uniquely named same-directory temp file and rename. Any symlink
@@ -382,10 +390,11 @@ fn endpoint_from(parsed: &ParsedOrigin, descriptor: &Descriptor) -> Endpoint {
     }
 }
 
-/// Read the loopback origin hinted by `<home>/.kcode/userdata/
-/// server-runtime.json`. The file is a hint only; identity is proven by
-/// the descriptor fetch in [`discover`].
-fn local_origin(home: &Path) -> Result<ParsedOrigin, String> {
+/// Read and parse `<home>/.kcode/userdata/server-runtime.json` once.
+/// Every check in discovery (version, port, pid liveness, loopback
+/// origin) runs against this single snapshot, so a record rewritten
+/// mid-discovery cannot pair a live pid with a different port.
+fn local_runtime_value(home: &Path) -> Result<Value, String> {
     let path = home
         .join(".kcode")
         .join("userdata")
@@ -396,8 +405,13 @@ fn local_origin(home: &Path) -> Result<ParsedOrigin, String> {
         return Err("local server not found".to_string());
     }
     let text = std::fs::read_to_string(&path).map_err(|_| "local server not found".to_string())?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|_| "local server status is invalid".to_string())?;
+    serde_json::from_str(&text).map_err(|_| "local server status is invalid".to_string())
+}
+
+/// Parse the loopback origin hinted by a parsed runtime record. Pure:
+/// no I/O. The record is a hint only; the descriptor fetch in
+/// [`discover`] checks the responding server.
+fn parse_local_origin(value: &Value) -> Result<ParsedOrigin, String> {
     if let Some(version) = value.get("version").and_then(Value::as_u64)
         && version != 1
     {
@@ -448,21 +462,91 @@ fn local_origin(home: &Path) -> Result<ParsedOrigin, String> {
     parse_origin(&format!("http://127.0.0.1:{port}"))
 }
 
+/// Whether `pid` names a live process, by read-only query only: no
+/// signal is sent and no process is controlled. Says nothing about
+/// which process it is; a pid is never authentication.
+#[cfg(target_os = "macos")]
+fn pid_exists(pid: i32) -> bool {
+    #[link(name = "proc")]
+    unsafe extern "C" {
+        fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, buffersize: u32) -> i32;
+    }
+    let mut buffer = [0u8; 4096];
+    // proc_pidpath returns the path length (> 0) for a live pid and 0
+    // when no such process exists.
+    unsafe {
+        proc_pidpath(
+            pid,
+            buffer.as_mut_ptr().cast::<std::ffi::c_void>(),
+            buffer.len() as u32,
+        ) > 0
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pid_exists(_pid: i32) -> bool {
+    false
+}
+
+/// The loopback origin hinted by the runtime record for `home`,
+/// parsed from a single read of that record. Test-only: production
+/// discovery goes through [`live_local_origin`], which also requires
+/// the recorded server to be live.
+#[cfg(test)]
+fn local_origin(home: &Path) -> Result<ParsedOrigin, String> {
+    let value = local_runtime_value(home)?;
+    parse_local_origin(&value)
+}
+
+/// Require a parsed runtime record to describe a still-live server:
+/// version 1, a valid port and a positive pid naming a live process.
+/// A killed server leaves its record behind and another process may
+/// own its port by now, so a stale record must never be dialled.
+/// Liveness is a stale-record check only, never authentication.
+fn checked_live_record(value: &Value) -> Result<(), String> {
+    if value.get("version").and_then(Value::as_u64) != Some(1) {
+        return Err("local server status is invalid".to_string());
+    }
+    let port = value.get("port").and_then(Value::as_u64);
+    if !matches!(port, Some(1..=65535)) {
+        return Err("local server status is invalid".to_string());
+    }
+    let pid = value
+        .get("pid")
+        .and_then(Value::as_i64)
+        .filter(|pid| *pid > 0 && *pid <= i64::from(i32::MAX))
+        .ok_or_else(|| "local server status is invalid".to_string())?;
+    if !pid_exists(pid as i32) {
+        return Err("local server not found".to_string());
+    }
+    Ok(())
+}
+
+/// The validated loopback origin of the live local server for `home`:
+/// one read of the runtime record, liveness-checked, then parsed.
+fn live_local_origin(home: &Path) -> Result<ParsedOrigin, String> {
+    let value = local_runtime_value(home)?;
+    checked_live_record(&value)?;
+    parse_local_origin(&value)
+}
+
 /// Discover the local KCode server for `home` (the user's home directory,
 /// or a disposable fixture home in tests). Reads only
-/// `<home>/.kcode/userdata/server-runtime.json`, constrains the result to
-/// loopback, and verifies the responding server's environment descriptor
-/// and orchestration protocol.
+/// `<home>/.kcode/userdata/server-runtime.json`, requires its recorded
+/// server process to be live, constrains the result to loopback, and
+/// checks the responding server's environment descriptor and
+/// orchestration protocol.
 pub async fn discover(home: &Path) -> Result<Endpoint, String> {
-    let parsed = local_origin(home)?;
+    let parsed = live_local_origin(home)?;
     let http = super::http_client().map_err(|e| safe(&e))?;
     let descriptor = fetch_validated(&http, &parsed, "").await?;
     Ok(endpoint_from(&parsed, &descriptor))
 }
 
-/// Validate an explicitly entered remote server address and prove its
-/// identity via the environment descriptor. No guessing: the entered
-/// scheme and host are used exactly as given.
+/// Validate an explicitly entered remote server address and check its
+/// environment descriptor. No guessing: the entered scheme and host
+/// are used exactly as given. The descriptor id is a mismatch check,
+/// not identity authentication (see the module docs).
 pub async fn remote(url: &str) -> Result<Endpoint, String> {
     let parsed = parse_remote_input(url)?;
     let http = super::http_client().map_err(|e| safe(&e))?;
@@ -700,14 +784,75 @@ pub fn load(home: &Path) -> Result<Option<Saved>, String> {
     }))
 }
 
-/// Forget the saved POC session for `home` (removing the file if present).
-pub fn forget(home: &Path) -> Result<(), String> {
-    let file = checked_store_dir(home, "saved session could not be removed")?.join("session.json");
-    match std::fs::remove_file(file) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err("saved session could not be removed".to_string()),
+/// True only for the canonical temp names `save` creates:
+/// `.session.json.tmp-<pid>-<nanos>-<counter>`, each component a
+/// decimal integer in the form this module writes it (no leading
+/// zeros except the value zero itself).
+fn is_own_session_temp_name(name: &str) -> bool {
+    fn canonical_decimal(part: &str) -> bool {
+        !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && (part.len() == 1 || !part.starts_with('0'))
     }
+    let Some(rest) = name.strip_prefix(".session.json.tmp-") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    parts.len() == 3 && parts.iter().all(|part| canonical_decimal(part))
+}
+
+/// Forget the saved POC session for `home` (removing the file if
+/// present), plus any leftover temp files of this module's own
+/// interrupted saves in the same store directory. Only regular files
+/// strictly matching the save temp pattern are removed; symlinks,
+/// directories and every other entry are left untouched.
+pub fn forget(home: &Path) -> Result<(), String> {
+    let err = "saved session could not be removed";
+    let dir = checked_store_dir(home, err)?;
+    let file = dir.join("session.json");
+    match std::fs::remove_file(&file) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(err.to_string()),
+    }
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(err.to_string()),
+    };
+    let mut leftovers = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| err.to_string())?;
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if is_own_session_temp_name(&name) {
+            leftovers.push(entry.path());
+        }
+    }
+    for path in leftovers {
+        // Re-validate at removal time: a strict own temp name, and a
+        // regular file (not a symlink, directory or anything else)
+        // under the already-checked store directory.
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_own_session_temp_name(name) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(err.to_string()),
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(err.to_string()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1063,6 +1208,77 @@ mod tests {
     }
 
     #[test]
+    fn forget_removes_only_own_session_temps() {
+        let home = TempHome::new("forget-temps");
+        save(home.path(), &sample_saved()).unwrap();
+        let dir = store_dir(home.path());
+
+        // Strict own interrupted-save leftovers must go.
+        let own = [
+            ".session.json.tmp-123-456789-0",
+            ".session.json.tmp-1-0-42",
+        ];
+        for name in own {
+            std::fs::write(dir.join(name), "leftover").unwrap();
+        }
+        // Everything else must survive, near misses included.
+        let keep = [
+            ".session.json.tmp-123-456",       // missing component
+            ".session.json.tmp-123-456-7-x",   // extra component
+            ".session.json.tmp-12a-456-7",     // non-decimal pid
+            ".session.json.tmp--456-7",        // empty pid
+            ".session.json.tmp-123-456-7.txt", // trailing suffix
+            ".session.json.tmp-0123-456-7",    // non-canonical pid
+            "session.json.tmp-123-456-7",      // missing leading dot
+            ".session.json.old",
+            "keep.txt",
+        ];
+        for name in keep {
+            std::fs::write(dir.join(name), "keep me").unwrap();
+        }
+        // A directory and (on unix) a symlink with own-temp names are
+        // not regular files and must also survive.
+        std::fs::create_dir(dir.join(".session.json.tmp-9-9-9")).unwrap();
+        #[cfg(unix)]
+        let link_target = {
+            let target = dir.join("link-target.txt");
+            std::fs::write(&target, "keep me").unwrap();
+            std::os::unix::fs::symlink(&target, dir.join(".session.json.tmp-8-8-8")).unwrap();
+            target
+        };
+
+        forget(home.path()).unwrap();
+
+        assert!(!store_file(home.path()).exists(), "session forgotten");
+        for name in own {
+            assert!(!dir.join(name).exists(), "{name} should be removed");
+        }
+        for name in keep {
+            assert_eq!(
+                std::fs::read_to_string(dir.join(name)).unwrap(),
+                "keep me",
+                "{name} should survive"
+            );
+        }
+        assert!(dir.join(".session.json.tmp-9-9-9").is_dir());
+        #[cfg(unix)]
+        {
+            let link = dir.join(".session.json.tmp-8-8-8");
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "symlink temp should survive"
+            );
+            assert_eq!(std::fs::read_to_string(&link_target).unwrap(), "keep me");
+        }
+
+        // Forgetting again (nothing left to remove) stays fine.
+        forget(home.path()).unwrap();
+    }
+
+    #[test]
     fn storage_rejects_corrupt_and_symlinks() {
         let home = TempHome::new("storage-corrupt");
         std::fs::create_dir_all(store_dir(home.path())).unwrap();
@@ -1252,6 +1468,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn discover_rejects_stale_or_missing_pid() {
+        // A closed loopback port: if the pid gate ever let a record
+        // through, discovery would fail with "could not reach the
+        // server" instead of the asserted stale-record errors.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let origin = format!("http://127.0.0.1:{port}");
+        let home = TempHome::new("stale-pid");
+        let live = std::process::id();
+
+        // Missing pid.
+        write_runtime(
+            &home,
+            &format!("{{\"version\":1,\"port\":{port},\"origin\":\"{origin}\"}}"),
+        );
+        assert_eq!(
+            discover(home.path()).await.unwrap_err(),
+            "local server status is invalid"
+        );
+
+        // Stale pid: well-formed, but no such live process.
+        write_runtime(
+            &home,
+            &format!(
+                "{{\"version\":1,\"pid\":{},\"port\":{port},\"origin\":\"{origin}\"}}",
+                i32::MAX
+            ),
+        );
+        assert_eq!(
+            discover(home.path()).await.unwrap_err(),
+            "local server not found"
+        );
+
+        // Non-positive pid.
+        write_runtime(
+            &home,
+            &format!("{{\"version\":1,\"pid\":0,\"port\":{port},\"origin\":\"{origin}\"}}"),
+        );
+        assert_eq!(
+            discover(home.path()).await.unwrap_err(),
+            "local server status is invalid"
+        );
+
+        // Wrong version and invalid port are rejected with a live pid.
+        write_runtime(
+            &home,
+            &format!("{{\"version\":2,\"pid\":{live},\"port\":{port},\"origin\":\"{origin}\"}}"),
+        );
+        assert_eq!(
+            discover(home.path()).await.unwrap_err(),
+            "local server status is invalid"
+        );
+        write_runtime(
+            &home,
+            &format!("{{\"version\":1,\"pid\":{live},\"port\":0,\"origin\":\"{origin}\"}}"),
+        );
+        assert_eq!(
+            discover(home.path()).await.unwrap_err(),
+            "local server status is invalid"
+        );
+
+        // A live pid passes the gate and discovery proceeds to the
+        // (closed) loopback origin.
+        write_runtime(
+            &home,
+            &format!("{{\"version\":1,\"pid\":{live},\"port\":{port},\"origin\":\"{origin}\"}}"),
+        );
+        assert_eq!(
+            discover(home.path()).await.unwrap_err(),
+            "could not reach the server"
+        );
+    }
+
+    #[tokio::test]
     async fn discover_pair_resume_and_identity() {
         let fx = start_fixture().await;
         let home = TempHome::new("e2e");
@@ -1259,7 +1550,8 @@ mod tests {
         write_runtime(
             &home,
             &format!(
-                "{{\"version\":1,\"pid\":7,\"port\":{port},\"origin\":\"{}\"}}",
+                "{{\"version\":1,\"pid\":{},\"port\":{port},\"origin\":\"{}\"}}",
+                std::process::id(),
                 fx.origin
             ),
         );
