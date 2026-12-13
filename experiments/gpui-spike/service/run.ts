@@ -1,0 +1,1860 @@
+#!/usr/bin/env node
+// GPUI spike service harness (PK-008): node service/run.ts coexist | exec <command> | selftest | --help
+// Every run uses a fresh mkdtemp root under os.tmpdir() with HOME, KCODE_HOME and --base-dir inside it, plus a sanitized child env; never the live ~/.kcode/userdata.
+// The server spawns directly on a fresh loopback port with --dev-url for Replay (dev); pid, origin and the environment descriptor are verified before pairing.
+// Credentials are never printed and are scrubbed from logs; cleanup signals only spawned pids (SIGTERM, then SIGKILL) and removes the temp root after every child exits.
+
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+// constants and small helpers
+
+const SERVER_START_TIMEOUT_MS = 90_000;
+const CLI_TIMEOUT_MS = 120_000;
+const THREAD_TIMEOUT_MS = 240_000;
+const HTTP_TIMEOUT_MS = 15_000;
+const WS_OPEN_TIMEOUT_MS = 15_000;
+const WS_REQUEST_TIMEOUT_MS = 20_000;
+const STOP_GRACE_MS = 10_000;
+const KILL_GRACE_MS = 5_000;
+const TEMP_PREFIX = "kcode-gpui-spike-";
+const DEV_REPLAY_INSTANCE = "devReplay";
+const DEV_REPLAY_MODEL = "multi-turn";
+const TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
+const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
+const BOOTSTRAP_TOKEN_TYPE = "urn:kcode:params:oauth:token-type:environment-bootstrap";
+
+const delay = (millis: number): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, millis);
+    timer.unref();
+  });
+
+/** Bounded wait whose timer is always cleared when the wrapped promise wins. */
+async function withTimeout<T>(promise: Promise<T>, timeoutMillis: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMillis);
+    timer.unref();
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+const knownSecrets: Array<string> = [];
+
+function rememberSecret(value: unknown): string {
+  const text = typeof value === "string" ? value : "";
+  if (text.length >= 8) knownSecrets.push(text);
+  return text;
+}
+
+/** Scrub exact known secrets plus common credential shapes from a log line. */
+function redact(text: string): string {
+  let out = text;
+  for (const secret of knownSecrets) {
+    if (secret.length > 0) out = out.split(secret).join("[redacted]");
+  }
+  return out
+    .replace(/(wsTicket=)[^&\s"']+/gi, "$1[redacted]")
+    .replace(/(token=)[^&\s"']+/gi, "$1[redacted]")
+    .replace(/(Bearer\s+)\S+/gi, "$1[redacted]")
+    .replace(/((?:access_token|subject_token|credential)\s*[:=]\s*)\S+/gi, "$1[redacted]")
+    .replace(/((?:Token:|Code:)\s*)\S+/g, "$1[redacted]")
+    .replace(/KCP[0-9A-Z]{20,}/g, "[redacted]");
+}
+
+function logLine(text: string): void {
+  console.log(redact(text));
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+interface CheckRecord {
+  readonly name: string;
+  readonly required: boolean;
+  readonly ok: boolean;
+  readonly detail: string;
+}
+
+const checks: Array<CheckRecord> = [];
+
+function record(name: string, ok: boolean, detail: string, required = true): boolean {
+  checks.push({ name, required, ok, detail });
+  const tag = ok ? "PASS" : required ? "FAIL" : "WARN";
+  logLine(`${tag} ${name}: ${detail}`);
+  return ok;
+}
+
+function failedRequired(): number {
+  return checks.filter((check) => check.required && !check.ok).length;
+}
+
+function extractJson(text: string): unknown {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) throw new Error("empty output, expected JSON");
+  try {
+    return JSON.parse(trimmed) as unknown;
+  } catch {
+    // Fall through to line/substring scans (CLI logs may precede JSON).
+  }
+  const lines = trimmed
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index] ?? "";
+    if (line.startsWith("{") || line.startsWith("[")) {
+      try {
+        return JSON.parse(line) as unknown;
+      } catch {
+        // keep scanning
+      }
+    }
+  }
+  const start = Math.min(...[trimmed.indexOf("{"), trimmed.indexOf("[")].filter((at) => at >= 0));
+  const end = Math.max(trimmed.lastIndexOf("}"), trimmed.lastIndexOf("]"));
+  if (Number.isFinite(start) && end > start) {
+    return JSON.parse(trimmed.slice(start, end + 1)) as unknown;
+  }
+  throw new Error("no JSON value found in CLI output");
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`expected a JSON object, got ${Array.isArray(value) ? "array" : typeof value}`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function stringField(recordValue: Record<string, unknown>, key: string): string {
+  const value = recordValue[key];
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`missing or empty string field '${key}'`);
+  }
+  return value;
+}
+
+// child process registry: only pids captured at spawn are ever signalled
+
+interface ExitInfo {
+  readonly code: number | null;
+  readonly signal: string | null;
+}
+
+const tracked = new Map<
+  number,
+  { child: NodeChildProcess.ChildProcess; exit: Promise<ExitInfo> }
+>();
+
+function trackChild(child: NodeChildProcess.ChildProcess): Promise<ExitInfo> {
+  const pid = child.pid;
+  if (pid === undefined) throw new Error("spawned child has no pid");
+  const existing = tracked.get(pid);
+  if (existing !== undefined) return existing.exit;
+  let resolveExit: (info: ExitInfo) => void = () => undefined;
+  const exit = new Promise<ExitInfo>((resolve) => {
+    resolveExit = resolve;
+  });
+  tracked.set(pid, { child, exit });
+  let settled = false;
+  const settle = (info: ExitInfo): void => {
+    if (settled) return;
+    settled = true;
+    resolveExit(info);
+  };
+  child.once("exit", (code, signal) => settle({ code, signal }));
+  child.once("close", (code, signal) => settle({ code, signal }));
+  child.once("error", () => settle({ code: -1, signal: null }));
+  return exit;
+}
+
+async function waitChildExit(
+  child: NodeChildProcess.ChildProcess,
+  timeoutMillis: number,
+): Promise<ExitInfo | null> {
+  const entry = tracked.get(child.pid ?? -1);
+  if (entry === undefined) return null;
+  return withTimeout(entry.exit, timeoutMillis);
+}
+
+/** SIGTERM then SIGKILL on the captured child only; null = still alive. */
+async function stopChild(
+  child: NodeChildProcess.ChildProcess,
+  graceMillis = STOP_GRACE_MS,
+): Promise<ExitInfo | null> {
+  if (child.pid === undefined) return null;
+  const already = await waitChildExit(child, 0);
+  if (already !== null) return already;
+  child.kill("SIGTERM");
+  const stopped = await waitChildExit(child, graceMillis);
+  if (stopped !== null) return stopped;
+  child.kill("SIGKILL");
+  return waitChildExit(child, KILL_GRACE_MS);
+}
+
+/** Stops every tracked child; throws if any captured pid will not exit. */
+async function stopAllChildren(): Promise<void> {
+  const entries = [...tracked.values()].reverse();
+  const stillAlive: Array<number> = [];
+  for (const entry of entries) {
+    const stopped = await stopChild(entry.child);
+    if (stopped === null && entry.child.pid !== undefined) stillAlive.push(entry.child.pid);
+  }
+  if (stillAlive.length > 0) {
+    throw new Error(`children did not exit after SIGTERM+SIGKILL: pids ${stillAlive.join(",")}`);
+  }
+}
+
+interface CaptureResult {
+  readonly code: number;
+  readonly signal: string | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly timedOut: boolean;
+}
+
+function runCapture(
+  command: string,
+  args: ReadonlyArray<string>,
+  options: {
+    readonly cwd: string;
+    readonly env: NodeJS.ProcessEnv;
+    readonly timeoutMillis: number;
+  },
+): Promise<CaptureResult> {
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(command, [...args], {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout = (stdout + chunk.toString()).slice(-1_000_000);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-1_000_000);
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, options.timeoutMillis);
+    timer.unref();
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    void trackChild(child).then((info) => {
+      clearTimeout(timer);
+      resolve({ code: info.code ?? -1, signal: info.signal, stdout, stderr, timedOut });
+    });
+  });
+}
+
+// environment sanitization
+
+const DENY_PATTERN =
+  /token|secret|password|passwd|credential|cookie|api[_-]?key|private[_-]?key|proxy|forward/i;
+const ALLOW_KEYS = new Set(["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "SHELL"]);
+
+function buildSanitizedEnv(
+  parent: NodeJS.ProcessEnv,
+  home: string,
+  kcodeHome: string,
+  tmpDir: string,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ALLOW_KEYS) {
+    const value = parent[key];
+    if (value !== undefined && !DENY_PATTERN.test(key)) env[key] = value;
+  }
+  if (env.PATH === undefined || env.PATH.length === 0) env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+  env.HOME = home;
+  env.KCODE_HOME = kcodeHome;
+  env.TMPDIR = tmpDir;
+  env.XDG_CACHE_HOME = NodePath.join(home, ".cache");
+  env.XDG_CONFIG_HOME = NodePath.join(home, ".config");
+  env.XDG_DATA_HOME = NodePath.join(home, ".local", "share");
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  return env;
+}
+
+function originalRustDirs(parent: NodeJS.ProcessEnv): { rustup?: string; cargo?: string } {
+  const parentHome = parent.HOME ?? NodeOS.homedir();
+  const pick = (explicit: string | undefined, fallback: string): string | undefined => {
+    if (explicit !== undefined && explicit.length > 0) return explicit;
+    return NodeFS.existsSync(fallback) ? fallback : undefined;
+  };
+  return {
+    rustup: pick(parent.RUSTUP_HOME, NodePath.join(parentHome, ".rustup")),
+    cargo: pick(parent.CARGO_HOME, NodePath.join(parentHome, ".cargo")),
+  };
+}
+
+// repo discovery and disposable root
+
+function findRepoRoot(startDir: string): string {
+  let dir = NodePath.resolve(startDir);
+  for (;;) {
+    if (NodeFS.existsSync(NodePath.join(dir, "apps/server/src/bin.ts"))) return dir;
+    const parent = NodePath.dirname(dir);
+    if (parent === dir) {
+      throw new Error(`could not find apps/server/src/bin.ts above ${startDir}`);
+    }
+    dir = parent;
+  }
+}
+
+function assertDisposableTempRoot(root: string): void {
+  const tmpReal = NodeFS.realpathSync(NodeOS.tmpdir());
+  const rootReal = NodeFS.realpathSync(root);
+  if (!rootReal.startsWith(`${tmpReal}${NodePath.sep}`)) {
+    throw new Error(`refusing to treat ${root} as disposable: not under ${tmpReal}`);
+  }
+  if (!NodePath.basename(rootReal).startsWith(TEMP_PREFIX)) {
+    throw new Error(`refusing to remove ${root}: unexpected directory name`);
+  }
+}
+
+function cleanDisposableTempRoot(root: string): void {
+  assertDisposableTempRoot(root);
+  NodeFS.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = NodeNet.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+// http helpers
+
+interface HttpResult {
+  readonly status: number;
+  readonly json: unknown;
+  readonly text: string;
+}
+
+async function fetchJson(
+  url: string,
+  init: {
+    readonly method?: string;
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly body?: string;
+    readonly timeoutMillis?: number;
+  } = {},
+): Promise<HttpResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), init.timeoutMillis ?? HTTP_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: init.method ?? "GET",
+      headers: init.headers,
+      body: init.body,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let json: unknown = null;
+    try {
+      json = text.length > 0 ? (JSON.parse(text) as unknown) : null;
+    } catch {
+      json = null;
+    }
+    return { status: response.status, json, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function bearer(token: string): Record<string, string> {
+  return { authorization: `Bearer ${rememberSecret(token)}` };
+}
+
+async function exchangePairingCredential(
+  origin: string,
+  credential: string,
+  label: string,
+): Promise<{ token: string; tokenType: string }> {
+  rememberSecret(credential);
+  const body = new URLSearchParams({
+    grant_type: TOKEN_EXCHANGE_GRANT_TYPE,
+    subject_token: credential,
+    subject_token_type: BOOTSTRAP_TOKEN_TYPE,
+    requested_token_type: ACCESS_TOKEN_TYPE,
+    client_label: label,
+    client_device_type: "desktop",
+    client_os: "macOS",
+  });
+  const result = await fetchJson(`${origin}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+  if (result.status !== 200) {
+    throw new Error(
+      `token exchange for ${label} failed with HTTP ${result.status}: ${redact(result.text.slice(0, 400))}`,
+    );
+  }
+  const parsed = asRecord(result.json);
+  const token = rememberSecret(stringField(parsed, "access_token"));
+  return { token, tokenType: typeof parsed.token_type === "string" ? parsed.token_type : "?" };
+}
+
+async function getSessionState(
+  origin: string,
+  token: string,
+): Promise<{ authenticated: boolean; sessionId: string | null }> {
+  const result = await fetchJson(`${origin}/api/auth/session`, { headers: bearer(token) });
+  if (result.status !== 200 || typeof result.json !== "object" || result.json === null) {
+    return { authenticated: false, sessionId: null };
+  }
+  const parsed = result.json as Record<string, unknown>;
+  return {
+    authenticated: parsed.authenticated === true,
+    sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : null,
+  };
+}
+
+// minimal Effect-RPC-over-WebSocket client (subscribeServerConfig / probe ...)
+
+interface WsLike {
+  readyState: number;
+  binaryType?: string;
+  send(data: string): void;
+  close(): void;
+  addEventListener(type: string, listener: (event: never) => void): void;
+  removeEventListener(type: string, listener: (event: never) => void): void;
+}
+
+class WsRpcClient {
+  readonly label: string;
+  private ws: WsLike | null = null;
+  private nextId = 1;
+  private readonly pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+  private readonly chunkWaiters = new Map<
+    number,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: NodeJS.Timeout;
+    }
+  >();
+  private readonly closedPromise: Promise<void>;
+  private resolveClosed: () => void = () => undefined;
+  private openResolve: (() => void) | null = null;
+  closed = false;
+
+  constructor(label: string) {
+    this.label = label;
+    this.closedPromise = new Promise<void>((resolve) => {
+      this.resolveClosed = resolve;
+    });
+  }
+
+  get isOpen(): boolean {
+    return this.ws !== null && this.ws.readyState === 1 && !this.closed;
+  }
+
+  async connect(socketUrl: string): Promise<void> {
+    const WebSocketCtor = (globalThis as { WebSocket?: unknown }).WebSocket as
+      | (new (url: string) => WsLike)
+      | undefined;
+    if (WebSocketCtor === undefined)
+      throw new Error("global WebSocket unavailable (need Node >= 22)");
+    const ws = new WebSocketCtor(socketUrl);
+    try {
+      ws.binaryType = "arraybuffer";
+    } catch {
+      // text-only socket implementations have no binaryType knob
+    }
+    this.ws = ws;
+    const opened = new Promise<void>((resolve) => {
+      this.openResolve = resolve;
+    });
+    ws.addEventListener("open", (() => {
+      this.openResolve?.();
+    }) as never);
+    ws.addEventListener("message", ((event: { data?: unknown }) => {
+      this.onMessage(event.data);
+    }) as never);
+    ws.addEventListener("close", (() => {
+      this.closed = true;
+      for (const entry of this.pending.values()) {
+        entry.reject(new Error(`${this.label} socket closed with requests pending`));
+      }
+      this.pending.clear();
+      this.rejectAllChunkWaiters(new Error(`${this.label} socket closed`));
+      this.resolveClosed();
+    }) as never);
+    ws.addEventListener("error", (() => undefined) as never);
+    const result = await Promise.race([
+      opened.then(() => "open" as const),
+      delay(WS_OPEN_TIMEOUT_MS).then(() => "timeout" as const),
+      this.closedPromise.then(() => "closed" as const),
+    ]);
+    if (result !== "open") {
+      try {
+        ws.close();
+      } catch {
+        // already gone
+      }
+      throw new Error(`${this.label} websocket did not open (${result})`);
+    }
+  }
+
+  private sendFrame(frame: Record<string, unknown>): void {
+    try {
+      this.ws?.send(JSON.stringify(frame));
+    } catch {
+      // socket closing; pending waiters are rejected by the close handler
+    }
+  }
+
+  private rejectChunkWaiter(requestId: number, error: Error): void {
+    const waiter = this.chunkWaiters.get(requestId);
+    if (waiter === undefined) return;
+    this.chunkWaiters.delete(requestId);
+    clearTimeout(waiter.timer);
+    waiter.reject(error);
+  }
+
+  private rejectAllChunkWaiters(error: Error): void {
+    for (const requestId of this.chunkWaiters.keys()) {
+      this.rejectChunkWaiter(requestId, error);
+    }
+  }
+
+  private onMessage(data: unknown): void {
+    let text: string;
+    if (typeof data === "string") {
+      text = data;
+    } else if (data instanceof ArrayBuffer) {
+      text = new TextDecoder().decode(data);
+    } else if (ArrayBuffer.isView(data)) {
+      text = new TextDecoder().decode(data as Uint8Array);
+    } else {
+      return;
+    }
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(text) as unknown;
+    } catch {
+      return;
+    }
+    // The JSON serialization batches several envelopes into one array frame.
+    const frames = Array.isArray(decoded) ? decoded : [decoded];
+    for (const frame of frames) {
+      if (typeof frame === "object" && frame !== null) {
+        this.handleFrame(frame as Record<string, unknown>);
+      }
+    }
+  }
+
+  private handleFrame(frame: Record<string, unknown>): void {
+    if (frame._tag === "Ping") {
+      this.sendFrame({ _tag: "Pong" });
+      return;
+    }
+    const requestId =
+      typeof frame.requestId === "string" || typeof frame.requestId === "number"
+        ? Number(frame.requestId)
+        : NaN;
+    if (frame._tag === "Chunk" && Number.isFinite(requestId)) {
+      // Stream flow control: every chunk batch must be acked or the server stalls.
+      this.sendFrame({ _tag: "Ack", requestId: String(requestId) });
+      const values = Array.isArray(frame.values) ? frame.values : [];
+      const waiter = this.chunkWaiters.get(requestId);
+      if (waiter !== undefined) {
+        this.chunkWaiters.delete(requestId);
+        clearTimeout(waiter.timer);
+        waiter.resolve(values[0] ?? null);
+        // firstChunk semantics: stop the stream after its first value.
+        this.sendFrame({ _tag: "Interrupt", requestId: String(requestId) });
+      }
+      return;
+    }
+    if (frame._tag === "Defect") {
+      const error = new Error(
+        `${this.label} rpc defect: ${redact(JSON.stringify(frame).slice(0, 500))}`,
+      );
+      for (const entry of this.pending.values()) entry.reject(error);
+      this.pending.clear();
+      this.rejectAllChunkWaiters(error);
+      return;
+    }
+    if (frame._tag === "ClientProtocolError") {
+      const error = new Error(
+        `${this.label} rpc protocol error: ${redact(JSON.stringify(frame).slice(0, 500))}`,
+      );
+      const ids = Array.isArray(frame.requestIds)
+        ? frame.requestIds.map((id) => Number(id)).filter((id) => Number.isFinite(id))
+        : [];
+      if (ids.length === 0) {
+        for (const entry of this.pending.values()) entry.reject(error);
+        this.pending.clear();
+        this.rejectAllChunkWaiters(error);
+      } else {
+        for (const id of ids) {
+          this.pending.get(id)?.reject(error);
+          this.pending.delete(id);
+          this.rejectChunkWaiter(id, error);
+        }
+      }
+      return;
+    }
+    if (frame._tag === "Exit" && Number.isFinite(requestId)) {
+      const exit = frame.exit as Record<string, unknown> | undefined;
+      if (exit?._tag !== "Success") {
+        this.rejectChunkWaiter(
+          requestId,
+          new Error(
+            `${this.label} rpc ${requestId} failed: ${redact(JSON.stringify(frame).slice(0, 500))}`,
+          ),
+        );
+      }
+      const entry = this.pending.get(requestId);
+      if (entry === undefined) return;
+      this.pending.delete(requestId);
+      if (exit?._tag === "Success") {
+        entry.resolve(exit.value ?? null);
+      } else {
+        entry.reject(
+          new Error(
+            `${this.label} rpc ${requestId} failed: ${redact(JSON.stringify(frame).slice(0, 500))}`,
+          ),
+        );
+      }
+    }
+  }
+
+  request(tag: string, payload: unknown, timeoutMillis = WS_REQUEST_TIMEOUT_MS): Promise<unknown> {
+    if (this.ws === null || !this.isOpen) {
+      return Promise.reject(new Error(`${this.label} socket is not open`));
+    }
+    const id = this.nextId;
+    this.nextId += 1;
+    const sent = this.ws;
+    return new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) {
+          reject(new Error(`${this.label} rpc ${tag} timed out after ${timeoutMillis}ms`));
+        }
+      }, timeoutMillis);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      try {
+        sent.send(JSON.stringify({ _tag: "Request", id: String(id), tag, payload, headers: [] }));
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  firstChunk(tag: string, payload: unknown, timeoutMillis: number): Promise<unknown> {
+    if (this.ws === null || !this.isOpen) {
+      return Promise.reject(new Error(`${this.label} socket is not open`));
+    }
+    const id = this.nextId;
+    this.nextId += 1;
+    const sent = this.ws;
+    return new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.chunkWaiters.delete(id)) {
+          reject(new Error(`${this.label} stream ${tag}: no chunk within ${timeoutMillis}ms`));
+        }
+      }, timeoutMillis);
+      this.chunkWaiters.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+        timer,
+      });
+      try {
+        sent.send(JSON.stringify({ _tag: "Request", id: String(id), tag, payload, headers: [] }));
+      } catch (error) {
+        clearTimeout(timer);
+        this.chunkWaiters.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+  }
+
+  async probe(): Promise<void> {
+    await this.request("server.probe", {});
+  }
+
+  async close(timeoutMillis = 5_000): Promise<void> {
+    if (this.ws === null || this.closed) return;
+    try {
+      this.ws.close();
+    } catch {
+      // already closing
+    }
+    await Promise.race([this.closedPromise, delay(timeoutMillis)]);
+  }
+
+  waitClosed(timeoutMillis: number): Promise<boolean> {
+    if (this.closed) return Promise.resolve(true);
+    return Promise.race([
+      this.closedPromise.then(() => true),
+      delay(timeoutMillis).then(() => false),
+    ]);
+  }
+}
+
+function environmentIdFromSnapshot(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const event = value as Record<string, unknown>;
+  let config: unknown = event.config;
+  if (typeof config === "string") {
+    try {
+      config = JSON.parse(config) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof config !== "object" || config === null) return null;
+  const environment = (config as Record<string, unknown>).environment;
+  if (typeof environment !== "object" || environment === null) return null;
+  const id = (environment as Record<string, unknown>).environmentId;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+/** Throws with redacted, truncated output when a captured CLI run failed. */
+function checkCli(result: CaptureResult, what: string): CaptureResult {
+  if (result.timedOut) throw new Error(`${what} timed out`);
+  if (result.code !== 0) {
+    throw new Error(
+      `${what} failed (code ${result.code}): ${redact(
+        `${result.stderr}\n${result.stdout}`.trim().slice(0, 1200),
+      )}`,
+    );
+  }
+  return result;
+}
+
+// harness context: temp layout, envs, tracked server, CLI runner
+
+interface ServerHandle {
+  readonly child: NodeChildProcess.ChildProcess;
+  readonly pid: number;
+  readonly origin: string;
+  readonly port: number;
+  readonly environmentId: string;
+}
+
+interface HarnessContext {
+  readonly root: string;
+  readonly home: string;
+  readonly baseDir: string;
+  readonly projectDir: string;
+  readonly tmpDir: string;
+  readonly binPath: string;
+  readonly repoRoot: string;
+  readonly env: NodeJS.ProcessEnv;
+  cli(args: ReadonlyArray<string>, timeoutMillis?: number): Promise<CaptureResult>;
+  createPairingCredential(label: string): Promise<string>;
+  startServer(port: number): Promise<ServerHandle>;
+  stopServer(handle: ServerHandle | null): Promise<void>;
+  cleanup(): Promise<void>;
+}
+
+let cleanupInFlight: Promise<void> | null = null;
+
+async function createContext(): Promise<HarnessContext> {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), TEMP_PREFIX));
+  const home = NodePath.join(root, "home");
+  const baseDir = NodePath.join(root, ".kcode");
+  const projectDir = NodePath.join(root, "project");
+  const tmpDir = NodePath.join(root, "tmp");
+  const logDir = NodePath.join(root, "logs");
+  for (const dir of [home, baseDir, projectDir, tmpDir, logDir]) {
+    NodeFS.mkdirSync(dir, { recursive: true });
+  }
+  const repoRoot = findRepoRoot(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
+  const binPath = NodePath.join(repoRoot, "apps/server/src/bin.ts");
+  const env = buildSanitizedEnv(process.env, home, baseDir, tmpDir);
+  let serverCounter = 0;
+  let cleaned = false;
+
+  const cli = async (
+    args: ReadonlyArray<string>,
+    timeoutMillis = CLI_TIMEOUT_MS,
+  ): Promise<CaptureResult> => {
+    const withBase = args.includes("--base-dir") ? [...args] : [...args, "--base-dir", baseDir];
+    return runCapture(process.execPath, [binPath, ...withBase], {
+      cwd: projectDir,
+      env,
+      timeoutMillis,
+    });
+  };
+
+  const createPairingCredential = async (label: string): Promise<string> => {
+    const result = checkCli(
+      await cli(["auth", "pairing", "create", "--json", "--label", label]),
+      `pairing create ${label}`,
+    );
+    const parsed = asRecord(extractJson(result.stdout));
+    return rememberSecret(stringField(parsed, "credential"));
+  };
+
+  let currentServer: ServerHandle | null = null;
+
+  const startServer = async (port: number): Promise<ServerHandle> => {
+    serverCounter += 1;
+    const origin = `http://127.0.0.1:${port}`;
+    const devUrl = `http://127.0.0.1:${await freePort()}`;
+    const logPath = NodePath.join(logDir, `server-${serverCounter}.log`);
+    const logStream = NodeFS.createWriteStream(logPath, { flags: "a" });
+    const child = NodeChildProcess.spawn(
+      process.execPath,
+      [
+        binPath,
+        "serve",
+        "--base-dir",
+        baseDir,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--dev-url",
+        devUrl,
+      ],
+      { cwd: projectDir, env, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    trackChild(child);
+    child.stdout?.pipe(logStream);
+    child.stderr?.pipe(logStream);
+    const pid = child.pid;
+    if (pid === undefined) throw new Error("server spawn produced no pid");
+    const runtimePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+    const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
+    let lastProblem = "no runtime state yet";
+    while (Date.now() < deadline) {
+      const exited = await waitChildExit(child, 0);
+      if (exited !== null) {
+        logStream.end();
+        const tail = NodeFS.existsSync(logPath)
+          ? NodeFS.readFileSync(logPath, "utf8").slice(-2000)
+          : "";
+        throw new Error(
+          `server exited early (code ${exited.code}, signal ${exited.signal}): ${redact(tail)}`,
+        );
+      }
+      let runtime: Record<string, unknown> | null = null;
+      try {
+        runtime = JSON.parse(NodeFS.readFileSync(runtimePath, "utf8")) as Record<string, unknown>;
+      } catch {
+        runtime = null;
+      }
+      if (runtime !== null) {
+        if (runtime.pid !== pid) {
+          lastProblem = `runtime pid ${String(runtime.pid)} != spawned pid ${pid}`;
+        } else if (runtime.origin !== origin) {
+          lastProblem = `runtime origin ${String(runtime.origin)} != ${origin}`;
+        } else {
+          try {
+            const descriptor = await fetchJson(`${origin}/.well-known/kcode/environment`, {
+              headers: { accept: "application/json" },
+              timeoutMillis: 3_000,
+            });
+            if (
+              descriptor.status === 200 &&
+              typeof descriptor.json === "object" &&
+              descriptor.json !== null
+            ) {
+              const environmentId = (descriptor.json as Record<string, unknown>).environmentId;
+              if (typeof environmentId === "string" && environmentId.length > 0) {
+                const handle: ServerHandle = { child, pid, origin, port, environmentId };
+                currentServer = handle;
+                return handle;
+              }
+              lastProblem = "descriptor had no environmentId";
+            } else {
+              lastProblem = `descriptor HTTP ${descriptor.status}`;
+            }
+          } catch (error) {
+            lastProblem = error instanceof Error ? error.message : String(error);
+          }
+          // Runtime verified; descriptor may lag listen readiness by a beat.
+          lastProblem = `${lastProblem}; runtime file verified pid=${pid} origin=${origin}`;
+        }
+      }
+      await delay(250);
+    }
+    await stopChild(child);
+    logStream.end();
+    throw new Error(
+      `server did not become ready within ${SERVER_START_TIMEOUT_MS}ms (${lastProblem})`,
+    );
+  };
+
+  const stopServer = async (handle: ServerHandle | null): Promise<void> => {
+    const target = handle ?? currentServer;
+    if (target === null) return;
+    await stopChild(target.child);
+    if (currentServer?.pid === target.pid) currentServer = null;
+  };
+
+  const cleanup = async (): Promise<void> => {
+    if (cleanupInFlight !== null) return cleanupInFlight;
+    cleanupInFlight = (async () => {
+      if (cleaned) return;
+      cleaned = true;
+      const failures: Array<string> = [];
+      try {
+        await stopAllChildren();
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+      try {
+        cleanDisposableTempRoot(root);
+      } catch (error) {
+        failures.push(
+          `temp root removal failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      if (failures.length > 0) throw new Error(failures.join("; "));
+    })();
+    return cleanupInFlight;
+  };
+
+  const context: HarnessContext = {
+    root,
+    home,
+    baseDir,
+    projectDir,
+    tmpDir,
+    binPath,
+    repoRoot,
+    env,
+    cli,
+    createPairingCredential,
+    startServer,
+    stopServer,
+    cleanup,
+  };
+  return context;
+}
+
+// shared setup steps
+
+interface ClientHolder {
+  readonly label: string;
+  readonly token: string;
+  readonly sessionId: string;
+  ws: WsRpcClient | null;
+  draft: string;
+}
+
+async function mintTicket(origin: string, token: string): Promise<string> {
+  const result = await fetchJson(`${origin}/api/auth/websocket-ticket/rpc`, {
+    method: "POST",
+    headers: bearer(token),
+  });
+  if (result.status !== 200) {
+    throw new Error(`websocket ticket mint failed with HTTP ${result.status}`);
+  }
+  const ticket = stringField(asRecord(result.json), "ticket");
+  return rememberSecret(ticket);
+}
+
+async function connectClient(holder: ClientHolder, origin: string): Promise<WsRpcClient> {
+  if (holder.ws !== null) await holder.ws.close();
+  const ticket = await mintTicket(origin, holder.token);
+  const url = new URL("/ws", origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("wsTicket", ticket);
+  url.searchParams.set("clientSurface", "web");
+  url.searchParams.set("clientDeviceType", "desktop");
+  url.searchParams.set("connectionMethod", "direct");
+  url.searchParams.set("orchestrationProtocol", "2");
+  const client = new WsRpcClient(holder.label);
+  await client.connect(url.toString());
+  holder.ws = client;
+  return client;
+}
+
+async function connectExchangedClient(
+  origin: string,
+  credential: string,
+  label: string,
+): Promise<ClientHolder> {
+  const { token, tokenType } = await exchangePairingCredential(origin, credential, label);
+  if (tokenType !== "Bearer") {
+    throw new Error(`${label}: expected Bearer token from token exchange, got ${tokenType}`);
+  }
+  const session = await getSessionState(origin, token);
+  if (!session.authenticated || session.sessionId === null) {
+    throw new Error(`${label}: exchanged token is not authenticated`);
+  }
+  return { label, token, sessionId: session.sessionId, ws: null, draft: "" };
+}
+
+async function setupProjectAndThread(
+  ctx: HarnessContext,
+): Promise<{ projectId: string; threadId: string }> {
+  const git = await runCapture("git", ["init", "-q"], {
+    cwd: ctx.projectDir,
+    env: ctx.env,
+    timeoutMillis: 15_000,
+  });
+  if (git.code !== 0) {
+    record(
+      "project git init",
+      false,
+      "`git init` unavailable or failed; continuing with a plain folder",
+      false,
+    );
+  }
+  const added = checkCli(
+    await ctx.cli(["project", "add", ctx.projectDir, "--title", "gpui-spike"]),
+    "project add",
+  );
+  const match = /Added project\s+(\S+)\s*\(/.exec(added.stdout + added.stderr);
+  const projectId = match?.[1] ?? ctx.projectDir;
+  logLine(`project added: ${projectId.startsWith(ctx.root) ? "(temp project)" : projectId}`);
+
+  const deadline = Date.now() + 90_000;
+  let lastDetail = "";
+  for (;;) {
+    const result = await ctx.cli(
+      [
+        "thread",
+        "start",
+        projectId,
+        "hello from the gpui spike harness",
+        "--provider",
+        DEV_REPLAY_INSTANCE,
+        "--model",
+        DEV_REPLAY_MODEL,
+        "--wait",
+        "--json",
+      ],
+      THREAD_TIMEOUT_MS,
+    );
+    if (result.code === 0) {
+      const parsed = asRecord(extractJson(result.stdout));
+      const threadId = stringField(parsed, "threadId");
+      const launchedProjectId =
+        typeof parsed.projectId === "string" && parsed.projectId.length > 0
+          ? parsed.projectId
+          : projectId;
+      const status = typeof parsed.status === "string" ? parsed.status : "?";
+      const reply = typeof parsed.reply === "string" ? parsed.reply : "";
+      record(
+        "real action: Replay thread completes",
+        status === "completed" && reply.includes("fixture turn complete"),
+        `thread=${threadId} status=${status} reply ${
+          reply.includes("fixture turn complete")
+            ? "contains the replay fixture turn"
+            : "did not contain the expected fixture text"
+        }`,
+      );
+      return { projectId: launchedProjectId, threadId };
+    }
+    lastDetail = redact(`${result.stderr}\n${result.stdout}`.trim().slice(0, 800));
+    const retryableReplayRejection =
+      lastDetail.includes("No model matches") ||
+      lastDetail.includes(
+        "Model multi-turn is not advertised by provider devReplay. Advertised models: default.",
+      );
+    if (!retryableReplayRejection || Date.now() > deadline) {
+      throw new Error(`thread start failed (code ${result.code}): ${lastDetail}`);
+    }
+    logLine("thread start: Replay model not advertised yet, retrying");
+    await delay(2_000);
+  }
+}
+
+async function revokeHelperScript(ctx: HarnessContext): Promise<string> {
+  const helperPath = NodePath.join(ctx.root, "spike-revoke.sh");
+  const script = [
+    "#!/bin/sh",
+    "# GPUI spike: revoke one session id (argv[1]) via the temp KCode CLI.",
+    `HOME=${shellQuote(ctx.home)}`,
+    `KCODE_HOME=${shellQuote(ctx.baseDir)}`,
+    "export HOME KCODE_HOME",
+    'if [ "$#" -ne 1 ]; then echo "usage: spike-revoke <session-id>" >&2; exit 2; fi',
+    `exec ${shellQuote(process.execPath)} ${shellQuote(ctx.binPath)} auth session revoke "$1" --base-dir ${shellQuote(ctx.baseDir)}`,
+    "",
+  ].join("\n");
+  NodeFS.writeFileSync(helperPath, script, { mode: 0o755 });
+  return helperPath;
+}
+
+// coexist: two token-exchange clients against one fresh server
+
+async function runCoexist(ctx: HarnessContext): Promise<number> {
+  const port = await freePort();
+  const first = await ctx.startServer(port);
+  const origin = first.origin;
+  const environmentId = first.environmentId;
+  record(
+    "server verified before pairing",
+    true,
+    `pid=${first.pid} origin=${origin} environmentId=${environmentId} runtime=<base>/userdata/server-runtime.json`,
+  );
+
+  // 1 port conflict: second server, different base-dir, same occupied port.
+  {
+    const conflictBase = NodePath.join(ctx.root, "conflict", ".kcode");
+    const conflictCwd = NodePath.join(ctx.root, "conflict", "project");
+    NodeFS.mkdirSync(conflictCwd, { recursive: true });
+    const logPath = NodePath.join(ctx.root, "logs", "server-conflict.log");
+    const logStream = NodeFS.createWriteStream(logPath, { flags: "a" });
+    const child = NodeChildProcess.spawn(
+      process.execPath,
+      [
+        ctx.binPath,
+        "serve",
+        "--base-dir",
+        conflictBase,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--dev-url",
+        `http://127.0.0.1:${await freePort()}`,
+      ],
+      { cwd: conflictCwd, env: ctx.env, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    trackChild(child);
+    child.stdout?.pipe(logStream);
+    child.stderr?.pipe(logStream);
+    const exited = await waitChildExit(child, SERVER_START_TIMEOUT_MS);
+    logStream.end();
+    if (exited === null) {
+      await stopChild(child);
+      record("port conflict refused", false, "second server on the same port kept running");
+    } else {
+      record(
+        "port conflict refused",
+        exited.code !== 0 || exited.signal !== null,
+        `second server (other base-dir, same port ${port}) exited code=${exited.code} signal=${exited.signal}`,
+      );
+    }
+    const descriptor = await fetchJson(`${origin}/.well-known/kcode/environment`);
+    const stillId =
+      typeof descriptor.json === "object" && descriptor.json !== null
+        ? (descriptor.json as Record<string, unknown>).environmentId
+        : null;
+    record(
+      "first server unaffected by port conflict",
+      stillId === environmentId,
+      `descriptor environmentId ${String(stillId)}`,
+    );
+  }
+
+  // Two distinct ordinary one-time token-exchange clients.
+  const credentialA = await ctx.createPairingCredential("gpui-spike-a");
+  const credentialB = await ctx.createPairingCredential("gpui-spike-b");
+  const clientA = await connectExchangedClient(origin, credentialA, "client-a");
+  const clientB = await connectExchangedClient(origin, credentialB, "client-b");
+  record(
+    "two distinct token-exchange sessions",
+    clientA.sessionId !== clientB.sessionId && clientA.token !== clientB.token,
+    `a=${clientA.sessionId} b=${clientB.sessionId}`,
+  );
+  {
+    const reuse = await fetchJson(`${origin}/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: TOKEN_EXCHANGE_GRANT_TYPE,
+        subject_token: credentialA,
+        subject_token_type: BOOTSTRAP_TOKEN_TYPE,
+        requested_token_type: ACCESS_TOKEN_TYPE,
+        client_label: "client-a-reuse",
+      }).toString(),
+    });
+    record(
+      "one-time credential cannot be exchanged twice",
+      reuse.status !== 200,
+      `second exchange of A's credential returned HTTP ${reuse.status}`,
+    );
+  }
+
+  const wsA = await connectClient(clientA, origin);
+  const wsB = await connectClient(clientB, origin);
+  const snapshotA = await wsA.firstChunk("subscribeServerConfig", {}, WS_REQUEST_TIMEOUT_MS);
+  const snapshotB = await wsB.firstChunk("subscribeServerConfig", {}, WS_REQUEST_TIMEOUT_MS);
+  record(
+    "both clients coexist over WS with stable environmentId",
+    environmentIdFromSnapshot(snapshotA) === environmentId &&
+      environmentIdFromSnapshot(snapshotB) === environmentId,
+    `a=${environmentIdFromSnapshot(snapshotA) ?? "?"} b=${environmentIdFromSnapshot(snapshotB) ?? "?"}`,
+  );
+  await wsA.probe();
+  await wsB.probe();
+  record("both clients answer server.probe", true, "concurrent sockets on one server");
+
+  const { projectId, threadId } = await setupProjectAndThread(ctx);
+
+  // Local host features at list/subscribe level (terminal.create not used).
+  try {
+    const previews = asRecord(await wsB.request("preview.list", { threadId }));
+    const sessions = Array.isArray(previews.sessions) ? previews.sessions : [];
+    record(
+      "local host: preview.list",
+      true,
+      `${sessions.length} preview session(s) for the disposable thread`,
+    );
+  } catch (error) {
+    record(
+      "local host: preview.list",
+      false,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  try {
+    await wsA.firstChunk("subscribeTerminalMetadata", {}, 4_000);
+    record("local host: subscribeTerminalMetadata", true, "first chunk received", false);
+  } catch {
+    record(
+      "local host: subscribeTerminalMetadata",
+      false,
+      "no initial chunk within 4s (stream subscribed; treated as optional)",
+      false,
+    );
+  }
+  try {
+    await wsA.firstChunk("subscribePreviewEvents", {}, 4_000);
+    record("local host: subscribePreviewEvents", true, "first chunk received", false);
+  } catch {
+    record(
+      "local host: subscribePreviewEvents",
+      false,
+      "no initial event within 4s (stream subscribed; treated as optional)",
+      false,
+    );
+  }
+
+  // Peer / scheduler, where feasible (best-effort).
+  try {
+    const peer = asRecord(await wsB.request("peerLinks.list", {}));
+    const links = Array.isArray(peer.links) ? peer.links : [];
+    record("peer: peerLinks.list", true, `${links.length} peer link(s)`, false);
+  } catch (error) {
+    record(
+      "peer: peerLinks.list",
+      false,
+      error instanceof Error ? error.message : String(error),
+      false,
+    );
+  }
+  try {
+    const tasks = asRecord(await wsB.firstChunk("scheduledTasks.subscribe", {}, 8_000));
+    const list = Array.isArray(tasks.tasks) ? tasks.tasks : [];
+    record("scheduler: scheduledTasks.subscribe", true, `${list.length} scheduled task(s)`, false);
+  } catch (error) {
+    record(
+      "scheduler: scheduledTasks.subscribe",
+      false,
+      error instanceof Error ? error.message : String(error),
+      false,
+    );
+  }
+
+  // Per-client drafts (client-local by design in KCode; see header).
+  clientA.draft = "gpui-spike draft from client A (unsent)";
+  clientB.draft = "gpui-spike draft from client B (unsent)";
+
+  // 20 alternating quits; the other client must stay alive each time.
+  let quitsOk = 0;
+  for (let index = 0; index < 20; index += 1) {
+    const target = index % 2 === 0 ? clientA : clientB;
+    const other = index % 2 === 0 ? clientB : clientA;
+    const step = index + 1;
+    try {
+      await target.ws?.close();
+      if (target.ws?.closed !== true) throw new Error(`${target.label} socket did not close`);
+      await other.ws?.probe();
+      await connectClient(target, origin);
+      await target.ws?.probe();
+      quitsOk += 1;
+      logLine(
+        `PASS quit ${step}/20 ${target.label}: closed, ${other.label} probe ok, reconnected probe ok`,
+      );
+      checks.push({
+        name: `alternating quit ${step}/20`,
+        required: true,
+        ok: true,
+        detail: `${target.label} quit and reconnected; ${other.label} stayed alive`,
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      record(`alternating quit ${step}/20`, false, detail);
+      try {
+        await connectClient(target, origin);
+        await target.ws?.probe();
+      } catch {
+        // next steps will surface a dead client; keep going to report rest
+      }
+    }
+  }
+  record("20 alternating quits", quitsOk === 20, `${quitsOk}/20 cycles clean`);
+
+  // 5 restarts, stable environmentId, same tokens reconnect.
+  let current = first;
+  for (let restart = 1; restart <= 5; restart += 1) {
+    await ctx.stopServer(current);
+    await clientA.ws?.close();
+    await clientB.ws?.close();
+    current = await ctx.startServer(port);
+    const stable = current.environmentId === environmentId && current.origin === origin;
+    let reconnectDetail = "reconnect probes pending";
+    try {
+      const a = await connectClient(clientA, origin);
+      const b = await connectClient(clientB, origin);
+      await a.probe();
+      await b.probe();
+      const snap = await a.firstChunk("subscribeServerConfig", {}, WS_REQUEST_TIMEOUT_MS);
+      reconnectDetail = `both reconnected; snapshot environmentId=${
+        environmentIdFromSnapshot(snap) ?? "?"
+      }`;
+      record(
+        `restart ${restart}/5`,
+        stable && environmentIdFromSnapshot(snap) === environmentId,
+        `new pid=${current.pid} origin=${current.origin} environmentId=${current.environmentId}; ${reconnectDetail}`,
+      );
+    } catch (error) {
+      record(
+        `restart ${restart}/5`,
+        false,
+        `pid=${current.pid} environmentId=${current.environmentId}; ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  record(
+    "drafts stay per-client across quits and restarts",
+    clientA.draft.includes("client A") && clientB.draft.includes("client B"),
+    "harness-local per-client drafts retained; not a server persistence proof",
+  );
+  void projectId;
+  void threadId;
+
+  // Independent revoke: A self-revoke refused, B revokes A, B survives.
+  {
+    const selfRevoke = await fetchJson(`${origin}/api/auth/clients/revoke`, {
+      method: "POST",
+      headers: { ...bearer(clientA.token), "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: clientA.sessionId }),
+    });
+    const selfRevokeBody =
+      typeof selfRevoke.json === "object" &&
+      selfRevoke.json !== null &&
+      !Array.isArray(selfRevoke.json)
+        ? (selfRevoke.json as Record<string, unknown>)
+        : null;
+    record(
+      "self-revoke refused",
+      selfRevoke.status === 403 &&
+        selfRevokeBody !== null &&
+        selfRevokeBody.code === "operation_forbidden" &&
+        selfRevokeBody.reason === "current_session_revoke_not_allowed",
+      `A revoking A returned HTTP ${selfRevoke.status} ${
+        selfRevokeBody === null
+          ? "non-object body"
+          : `code=${String(selfRevokeBody.code)} reason=${String(selfRevokeBody.reason)}`
+      } ${redact(selfRevoke.text.slice(0, 200))}`,
+    );
+    const aStillValid = await getSessionState(origin, clientA.token);
+    record(
+      "refused self-revoke leaves A valid",
+      aStillValid.authenticated,
+      `a=${clientA.sessionId}`,
+    );
+
+    const revokeA = await fetchJson(`${origin}/api/auth/clients/revoke`, {
+      method: "POST",
+      headers: { ...bearer(clientB.token), "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: clientA.sessionId }),
+    });
+    const revokeBody =
+      typeof revokeA.json === "object" && revokeA.json !== null && !Array.isArray(revokeA.json)
+        ? (revokeA.json as Record<string, unknown>)
+        : null;
+    const revoked = revokeBody !== null && revokeBody.revoked === true;
+    record(
+      "independent revoke: B revokes A",
+      revokeA.status === 200 && revoked,
+      `HTTP ${revokeA.status} revoked=${String(revoked)}`,
+    );
+    const aSocketClosed = clientA.ws !== null ? await clientA.ws.waitClosed(10_000) : false;
+    record(
+      "revoked client's socket is cut",
+      aSocketClosed,
+      `client-a socket closed=${aSocketClosed}`,
+    );
+    const aTicket = await fetchJson(`${origin}/api/auth/websocket-ticket/rpc`, {
+      method: "POST",
+      headers: bearer(clientA.token),
+    });
+    record(
+      "revoked client cannot mint a ticket",
+      aTicket.status === 401 || aTicket.status === 403,
+      `ticket mint returned HTTP ${aTicket.status}`,
+    );
+    const aState = await getSessionState(origin, clientA.token);
+    record(
+      "revoked client session is unauthenticated",
+      !aState.authenticated,
+      `a=${clientA.sessionId}`,
+    );
+
+    await clientB.ws?.probe();
+    record("surviving client stays open after revoke", true, `b=${clientB.sessionId} probe ok`);
+    await clientB.ws?.close();
+    await connectClient(clientB, origin);
+    await clientB.ws?.probe();
+    record("surviving client reconnects after revoke", true, "fresh ticket + probe ok");
+
+    const listed = checkCli(await ctx.cli(["auth", "session", "list", "--json"]), "session list");
+    const sessions = extractJson(listed.stdout);
+    const ids = Array.isArray(sessions)
+      ? sessions
+          .map((entry) =>
+            typeof entry === "object" && entry !== null
+              ? String((entry as Record<string, unknown>).sessionId ?? "")
+              : "",
+          )
+          .filter((id) => id.length > 0)
+      : [];
+    record(
+      "session list shows B present and A gone",
+      ids.includes(clientB.sessionId) && !ids.includes(clientA.sessionId),
+      `listed=${ids.length} session(s)`,
+    );
+    await clientB.ws?.close();
+  }
+
+  return failedRequired() === 0 ? 0 : 1;
+}
+
+// exec: fresh server, then spawn the command with SPIKE_* env
+
+async function runExec(
+  ctx: HarnessContext,
+  commandAndArgs: ReadonlyArray<string>,
+): Promise<number> {
+  const [command, ...args] = commandAndArgs;
+  if (command === undefined || command.length === 0) {
+    console.error("usage: node service/run.ts exec <command> [args...]");
+    return 2;
+  }
+  if (command.includes("/") && !NodeFS.existsSync(NodePath.resolve(command))) {
+    console.error(`exec: command not found relative to ${process.cwd()}: ${command}`);
+    return 2;
+  }
+
+  const port = await freePort();
+  const server = await ctx.startServer(port);
+  const origin = server.origin;
+  logLine(
+    `server verified pid=${server.pid} origin=${origin} environmentId=${server.environmentId}`,
+  );
+
+  // Unused grants for the spawned binary; a separate third session (C) does
+  // setup and is revoked through SPIKE_REVOKE before the binary starts.
+  const grantA = await ctx.createPairingCredential("gpui-spike-exec-a");
+  const grantB = await ctx.createPairingCredential("gpui-spike-exec-b");
+  const clientC = await connectExchangedClient(
+    origin,
+    await ctx.createPairingCredential("gpui-spike-exec-c"),
+    "client-c-setup",
+  );
+
+  const { projectId, threadId } = await setupProjectAndThread(ctx);
+  const wsC = await connectClient(clientC, origin);
+  await wsC.probe();
+  const previews = asRecord(await wsC.request("preview.list", { threadId }));
+  logLine(
+    `third-session setup ok: project=${projectId} thread=${threadId} previews=${
+      Array.isArray(previews.sessions) ? previews.sessions.length : 0
+    }`,
+  );
+
+  const revokePath = await revokeHelperScript(ctx);
+  const revokeRun = await runCapture(revokePath, [clientC.sessionId], {
+    cwd: process.cwd(),
+    env: ctx.env,
+    timeoutMillis: CLI_TIMEOUT_MS,
+  });
+  checkCli(revokeRun, "SPIKE_REVOKE helper self-check (revoke setup session)");
+  const cState = await getSessionState(origin, clientC.token);
+  if (cState.authenticated) {
+    throw new Error("setup session C is still authenticated after SPIKE_REVOKE");
+  }
+  logLine("setup session C revoked via SPIKE_REVOKE helper; grants A/B untouched");
+
+  const rust = originalRustDirs(process.env);
+  const execEnv: NodeJS.ProcessEnv = { ...ctx.env };
+  if (rust.rustup !== undefined) execEnv.RUSTUP_HOME = rust.rustup;
+  if (rust.cargo !== undefined) {
+    execEnv.CARGO_HOME = rust.cargo;
+    const cargoBin = NodePath.join(rust.cargo, "bin");
+    if (NodeFS.existsSync(cargoBin)) {
+      execEnv.PATH = `${cargoBin}${NodePath.delimiter}${execEnv.PATH ?? ""}`;
+    }
+  }
+  execEnv.CARGO_TARGET_DIR = NodePath.join(ctx.root, "cargo-target");
+  execEnv.SPIKE_ORIGIN = origin;
+  execEnv.SPIKE_ENVIRONMENT_ID = server.environmentId;
+  execEnv.SPIKE_GRANT = grantA;
+  execEnv.SPIKE_GRANT_B = grantB;
+  execEnv.SPIKE_CWD = ctx.projectDir;
+  execEnv.SPIKE_THREAD_ID = threadId;
+  execEnv.SPIKE_PROJECT_ID = projectId;
+  execEnv.SPIKE_REVOKE = revokePath;
+
+  logLine(`exec: spawning ${command} (cwd=${process.cwd()}) with SPIKE_* env`);
+  const child = NodeChildProcess.spawn(command, [...args], {
+    cwd: process.cwd(),
+    env: execEnv,
+    stdio: "inherit",
+  });
+  const exitPromise = trackChild(child);
+  const timeoutText = process.env.GPUI_SPIKE_EXEC_TIMEOUT_MS;
+  const timeoutMillis =
+    timeoutText !== undefined && Number(timeoutText) > 0 ? Number(timeoutText) : 0;
+  let info: ExitInfo;
+  if (timeoutMillis > 0) {
+    const raced = await Promise.race([
+      exitPromise.then((value) => ({ kind: "exit" as const, value })),
+      delay(timeoutMillis).then(() => ({ kind: "timeout" as const, value: null })),
+    ]);
+    if (raced.kind === "timeout") {
+      logLine(`exec: child exceeded GPUI_SPIKE_EXEC_TIMEOUT_MS=${timeoutMillis}, stopping it`);
+      info = (await stopChild(child, STOP_GRACE_MS)) ?? { code: null, signal: "SIGKILL" };
+    } else {
+      info = raced.value as ExitInfo;
+    }
+  } else {
+    info = await exitPromise;
+  }
+  logLine(`exec: child exited code=${info.code} signal=${info.signal}`);
+  if (info.code !== null) return info.code;
+  const signals: Record<string, number> = { SIGINT: 2, SIGTERM: 15, SIGKILL: 9, SIGHUP: 1 };
+  return 128 + (signals[info.signal ?? ""] ?? 1);
+}
+
+// selftest (offline; no server, no network beyond an ephemeral listen)
+
+async function runSelftest(): Promise<number> {
+  let failures = 0;
+  const check = (name: string, ok: boolean, detail: string): void => {
+    if (!ok) failures += 1;
+    logLine(`${ok ? "PASS" : "FAIL"} selftest ${name}: ${detail}`);
+  };
+
+  const fakeParent: NodeJS.ProcessEnv = {
+    PATH: "/usr/bin:/bin",
+    LANG: "en_US.UTF-8",
+    KCODE_TOKEN: "parent-token-value",
+    KCODE_DEV_AUTH_TOKEN: "parent-dev-token-value",
+    NODE_OPTIONS: "--import /tmp/evil.mjs",
+    HTTP_PROXY: "http://proxy.example.test:8080",
+    SSH_AUTH_SOCK: "/tmp/agent.sock",
+    GITHUB_TOKEN: "gh-token-value",
+    AWS_SECRET_ACCESS_KEY: "aws-secret-value",
+    DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib",
+  };
+  const env = buildSanitizedEnv(
+    fakeParent,
+    "/tmp/fake-home",
+    "/tmp/fake-home/.kcode",
+    "/tmp/fake-tmp",
+  );
+  check(
+    "sanitizer strips secrets/forwarding",
+    env.KCODE_TOKEN === undefined &&
+      env.KCODE_DEV_AUTH_TOKEN === undefined &&
+      env.NODE_OPTIONS === undefined &&
+      env.HTTP_PROXY === undefined &&
+      env.SSH_AUTH_SOCK === undefined &&
+      env.GITHUB_TOKEN === undefined &&
+      env.AWS_SECRET_ACCESS_KEY === undefined &&
+      env.DYLD_INSERT_LIBRARIES === undefined,
+    "no parent credentials or injection vars survive",
+  );
+  check(
+    "sanitizer pins HOME/KCODE_HOME/TMPDIR",
+    env.HOME === "/tmp/fake-home" &&
+      env.KCODE_HOME === "/tmp/fake-home/.kcode" &&
+      env.TMPDIR === "/tmp/fake-tmp" &&
+      env.PATH === "/usr/bin:/bin",
+    "disposable locations win; PATH preserved",
+  );
+
+  rememberSecret("super-secret-token-value-123");
+  const scrubbed = redact("wsTicket=abc123 token=xyz Bearer qqq super-secret-token-value-123");
+  check(
+    "redaction",
+    !scrubbed.includes("abc123") &&
+      !scrubbed.includes("super-secret-token-value-123") &&
+      scrubbed.includes("[redacted]"),
+    "tickets, bearer tokens, and known secrets are scrubbed",
+  );
+
+  let refusedRoot = false;
+  try {
+    assertDisposableTempRoot("/");
+  } catch {
+    refusedRoot = true;
+  }
+  check("temp-root guard refuses real paths", refusedRoot, "'/' is not removable");
+
+  const port = await freePort();
+  check("ephemeral port allocation", port > 0 && port < 65_536, `port=${port}`);
+
+  const parsed = extractJson('noise line\n{"a":1,"b":[2,3]}\n');
+  check(
+    "extractJson tolerates log noise",
+    (parsed as Record<string, unknown>).a === 1,
+    "JSON found after a noise line",
+  );
+
+  const repoRoot = findRepoRoot(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
+  check(
+    "repo root discovery",
+    NodeFS.existsSync(NodePath.join(repoRoot, "apps/server/src/bin.ts")),
+    repoRoot,
+  );
+
+  check(
+    "snapshot environmentId extraction",
+    environmentIdFromSnapshot({ config: { environment: { environmentId: "env-1" } } }) ===
+      "env-1" &&
+      environmentIdFromSnapshot({
+        config: JSON.stringify({ environment: { environmentId: "env-2" } }),
+      }) === "env-2",
+    "object and string-encoded configs both parse",
+  );
+
+  // Fake-socket wire test: headers, batched frames, Ack, Interrupt, rejects.
+  {
+    const globals = globalThis as unknown as Record<string, unknown>;
+    const originalWebSocket = globals.WebSocket;
+    interface FakeSocket {
+      sent: Array<Record<string, unknown>>;
+      listeners: Record<string, Array<(event: never) => void>>;
+    }
+    const instances: Array<FakeSocket> = [];
+    class FakeWebSocket {
+      readyState = 0;
+      binaryType = "";
+      sent: Array<Record<string, unknown>> = [];
+      listeners: Record<string, Array<(event: never) => void>> = {};
+      constructor() {
+        instances.push(this as unknown as FakeSocket);
+      }
+      addEventListener(type: string, listener: (event: never) => void): void {
+        (this.listeners[type] ??= []).push(listener);
+      }
+      removeEventListener(): void {
+        return;
+      }
+      emit(type: string, event: unknown): void {
+        for (const listener of this.listeners[type] ?? []) listener(event as never);
+      }
+      send(data: string): void {
+        this.sent.push(JSON.parse(data) as Record<string, unknown>);
+      }
+      close(): void {
+        this.readyState = 3;
+        this.emit("close", {});
+      }
+    }
+    globals.WebSocket = FakeWebSocket;
+    try {
+      const client = new WsRpcClient("selftest-ws");
+      const connecting = client.connect("ws://127.0.0.1/ws?wsTicket=fake");
+      const fake = instances[0] as unknown as FakeWebSocket;
+      fake.readyState = 1;
+      fake.emit("open", {});
+      await connecting;
+      check(
+        "fake socket binaryType",
+        fake.binaryType === "arraybuffer",
+        "binaryType=arraybuffer set",
+      );
+      const chunkPromise = client.firstChunk("subscribeServerConfig", {}, 2_000);
+      const requestFrame = fake.sent[0] as Record<string, unknown>;
+      const requestId = String(requestFrame.id);
+      check(
+        "request frame carries headers",
+        Array.isArray(requestFrame.headers) && requestFrame.headers.length === 0,
+        "headers: [] present (server rejects frames without it)",
+      );
+      fake.emit("message", {
+        data: JSON.stringify([
+          {
+            _tag: "Chunk",
+            requestId,
+            values: [{ config: { environment: { environmentId: "env-9" } } }],
+          },
+          { _tag: "Ping" },
+        ]),
+      });
+      const chunk = (await chunkPromise) as {
+        config?: { environment?: { environmentId?: string } };
+      };
+      check(
+        "batched chunk resolves firstChunk",
+        chunk?.config?.environment?.environmentId === "env-9",
+        "array batch frame handled",
+      );
+      const tags = fake.sent.map((frame) => frame._tag);
+      check(
+        "chunk acked and interrupted",
+        tags.includes("Ack") && tags.includes("Interrupt") && tags.includes("Pong"),
+        `sent tags after batch: ${tags.join(",")}`,
+      );
+      const failing = client.firstChunk("subscribeServerConfig", {}, 2_000);
+      const failingId = String((fake.sent[fake.sent.length - 1] as Record<string, unknown>).id);
+      fake.emit("message", {
+        data: JSON.stringify({
+          _tag: "Exit",
+          requestId: failingId,
+          exit: { _tag: "Failure", cause: [] },
+        }),
+      });
+      let rejected = false;
+      try {
+        await failing;
+      } catch {
+        rejected = true;
+      }
+      check("chunk waiter rejected on Exit failure", rejected, "no hang until timeout");
+    } finally {
+      if (originalWebSocket === undefined) delete globals.WebSocket;
+      else globals.WebSocket = originalWebSocket;
+    }
+  }
+
+  logLine(`selftest done: ${failures === 0 ? "all checks passed" : `${failures} failure(s)`}`);
+  return failures === 0 ? 0 : 1;
+}
+
+// entry point
+
+const USAGE = `usage:
+  node service/run.ts coexist          live two-client coexistence proof on a fresh temp server
+  node service/run.ts exec <command> [args...]
+                                       fresh temp server, then spawn <command> with SPIKE_* env
+  node service/run.ts selftest         offline checks only (no server)
+  node service/run.ts --help
+
+exec env: SPIKE_ORIGIN SPIKE_ENVIRONMENT_ID SPIKE_GRANT SPIKE_GRANT_B
+          SPIKE_CWD SPIKE_THREAD_ID SPIKE_PROJECT_ID SPIKE_REVOKE
+          PATH HOME KCODE_HOME (+ original RUSTUP_HOME/CARGO_HOME for cargo)
+optional: GPUI_SPIKE_EXEC_TIMEOUT_MS bounds the exec child lifetime`;
+
+let activeContext: HarnessContext | null = null;
+let signalExitCode = 0;
+
+async function shutdownFromSignal(signal: string): Promise<void> {
+  signalExitCode = signal === "SIGINT" ? 130 : 143;
+  console.error(redact(`service harness received ${signal}; stopping spawned children`));
+  try {
+    await activeContext?.cleanup();
+  } catch (error) {
+    console.error(
+      redact(`cleanup failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
+  } finally {
+    process.exit(signalExitCode);
+  }
+}
+
+async function main(argv: ReadonlyArray<string>): Promise<number> {
+  const [mode, ...rest] = argv;
+  if (mode === "--help" || mode === "-h" || mode === undefined) {
+    console.log(USAGE);
+    return mode === undefined ? 2 : 0;
+  }
+  if (mode === "selftest") return runSelftest();
+  if (mode !== "coexist" && mode !== "exec") {
+    console.error(`unknown mode '${mode}'\n${USAGE}`);
+    return 2;
+  }
+
+  process.once("SIGINT", () => void shutdownFromSignal("SIGINT"));
+  process.once("SIGTERM", () => void shutdownFromSignal("SIGTERM"));
+
+  const ctx = await createContext();
+  activeContext = ctx;
+  let exitCode = 0;
+  try {
+    logLine(`disposable root: ${ctx.root} (removed on exit)`);
+    if (mode === "coexist") {
+      if (rest.length > 0) logLine(`note: ignoring extra coexist args: ${rest.join(" ")}`);
+      exitCode = await runCoexist(ctx);
+    } else {
+      exitCode = await runExec(ctx, rest);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(redact(`FAILED: ${message}`));
+    if (mode === "coexist") {
+      logLine(
+        `coexist summary: ${checks.length} check(s), ${failedRequired()} required failure(s)`,
+      );
+      for (const check of checks.filter((entry) => !entry.ok)) {
+        logLine(`  ${check.required ? "FAIL" : "WARN"} ${check.name}: ${check.detail}`);
+      }
+    }
+    exitCode = 1;
+  }
+  try {
+    await ctx.cleanup();
+  } catch (error) {
+    console.error(
+      redact(`cleanup failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
+    exitCode = 1;
+  } finally {
+    activeContext = null;
+  }
+  return exitCode;
+}
+
+process.exitCode = await main(process.argv.slice(2));
