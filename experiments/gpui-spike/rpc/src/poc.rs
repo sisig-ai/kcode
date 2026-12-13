@@ -37,6 +37,16 @@
 //!   is rejected. A bare `host[:port]` without a scheme is treated as
 //!   http only when the host qualifies above; there is no probing or
 //!   scheme guessing beyond that deterministic rule.
+//! - [`parse_server_url`] is the pure common policy helper shared with
+//!   the connect panel: same parser, same host classification, no I/O.
+//!   It returns the normalized origin and host [`HostKind`] (including
+//!   `Public`, so the panel can warn); [`parse_origin`] additionally
+//!   rejects plain HTTP to a public host for transport use. Only
+//!   canonical dotted-quad IPv4 and ordinary IPv6 literals are accepted
+//!   as IP hosts: shorthand, decimal-integer, hexadecimal and octal
+//!   IPv4 spellings, and IPv4-mapped IPv6 (`::ffff:0:0/96`) forms, are
+//!   rejected instead of being canonicalized into an eligible LAN or
+//!   loopback destination.
 //! - Local discovery reads only
 //!   `<home>/.kcode/userdata/server-runtime.json` as a hint, constrains it
 //!   to loopback http, then proves identity with the public environment
@@ -120,8 +130,10 @@ fn invalid_address() -> String {
     "server address is not valid".to_string()
 }
 
+/// Host classification for the plain-HTTP policy. This is the one
+/// classification the connect panel and the transport both use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostKind {
+pub enum HostKind {
     Loopback,
     /// Private/LAN/Tailnet: plain http allowed for explicit entry.
     CleartextLan,
@@ -181,6 +193,14 @@ fn classify_ip(ip: IpAddr) -> Result<HostKind, String> {
             if v6.is_unspecified() || v6.is_multicast() {
                 return Err(invalid_address());
             }
+            // IPv4-mapped IPv6 (`::ffff:0:0/96`) is never an eligible
+            // destination in either spelling (dotted or hex groups):
+            // it must not inherit the embedded IPv4 host's LAN or
+            // loopback eligibility.
+            let segments = v6.segments();
+            if segments[..5] == [0, 0, 0, 0, 0] && segments[5] == 0xffff {
+                return Err(invalid_address());
+            }
             if v6.is_loopback() {
                 return Ok(HostKind::Loopback);
             }
@@ -195,17 +215,53 @@ fn classify_ip(ip: IpAddr) -> Result<HostKind, String> {
     }
 }
 
-/// A parsed, policy-checked origin.
+/// A parsed, policy-checked origin. `origin` is the normalized
+/// `scheme://host[:port]` form only: no credentials, path, query or
+/// fragment can appear in it, so it is safe to `Debug`-format.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedOrigin {
-    origin: String,
-    https: bool,
-    loopback: bool,
+pub struct ParsedOrigin {
+    pub origin: String,
+    pub https: bool,
+    pub loopback: bool,
+    pub host_kind: HostKind,
 }
 
-/// Parse and policy-check a full `http(s)://` origin (used for explicit
-/// remote entry and for re-validating stored endpoints).
-fn parse_origin(raw: &str) -> Result<ParsedOrigin, String> {
+/// The host exactly as typed (before URL canonicalization), for spotting
+/// non-canonical numeric IPv4 spellings the URL parser would rewrite.
+fn typed_host(raw: &str) -> Option<String> {
+    let authority = raw.split_once("://")?.1;
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().map(str::to_string)
+    } else {
+        Some(authority.split(':').next().unwrap_or("").to_string())
+    }
+}
+
+/// Reject a host whose canonical form is an IPv4 address but whose typed
+/// spelling is not that canonical dotted quad: shorthand (`127.1`,
+/// `192.168.1`), decimal-integer (`2130706433`), hexadecimal
+/// (`0x7f000001`) and octal/leading-zero forms. Canonical LAN and
+/// loopback IPv4 literals are unaffected.
+fn reject_noncanonical_ipv4(raw: &str, canonical_host: &str) -> Result<(), String> {
+    if let Some(IpAddr::V4(v4)) = parse_ip(canonical_host) {
+        let typed = typed_host(raw).unwrap_or_default().to_ascii_lowercase();
+        if typed != v4.to_string() {
+            return Err(invalid_address());
+        }
+    }
+    Ok(())
+}
+
+/// Parse and policy-check a full `http(s)://` URL into its normalized
+/// origin and host class. Pure: no I/O, no DNS. Plain HTTP to a public
+/// host is *reported* (`host_kind == HostKind::Public`), not rejected,
+/// so callers such as the connect panel can warn on it with the same
+/// classification the transport enforces. Everything else the
+/// transport rejects — credentials, query, fragment, path, bad port,
+/// invalid or non-canonical numeric host forms — is rejected here too.
+pub fn parse_server_url(raw: &str) -> Result<ParsedOrigin, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed
@@ -234,13 +290,8 @@ fn parse_origin(raw: &str) -> Result<ParsedOrigin, String> {
     if host.is_empty() || url.port() == Some(0) {
         return Err(invalid_address());
     }
+    reject_noncanonical_ipv4(trimmed, host)?;
     let kind = classify_host(host)?;
-    if !https && kind == HostKind::Public {
-        return Err(
-            "plain HTTP is only allowed for loopback, LAN or Tailnet servers; use HTTPS"
-                .to_string(),
-        );
-    }
     let display_host = match parse_ip(host) {
         Some(IpAddr::V6(v6)) => format!("[{v6}]"),
         Some(ip) => ip.to_string(),
@@ -255,7 +306,22 @@ fn parse_origin(raw: &str) -> Result<ParsedOrigin, String> {
         loopback: kind == HostKind::Loopback,
         origin,
         https,
+        host_kind: kind,
     })
+}
+
+/// Parse a full `http(s)://` origin for transport use (explicit remote
+/// entry and re-validating stored endpoints): [`parse_server_url`] plus
+/// the transport rule that plain HTTP to a public host is rejected.
+fn parse_origin(raw: &str) -> Result<ParsedOrigin, String> {
+    let parsed = parse_server_url(raw)?;
+    if !parsed.https && parsed.host_kind == HostKind::Public {
+        return Err(
+            "plain HTTP is only allowed for loopback, LAN or Tailnet servers; use HTTPS"
+                .to_string(),
+        );
+    }
+    Ok(parsed)
 }
 
 fn authority_host(authority: &str) -> &str {
@@ -726,10 +792,92 @@ mod tests {
             assert!(parse_origin(raw).is_err(), "{raw} should be rejected");
         }
 
-        // WHATWG numeric IPv4 forms canonicalize to loopback, not a bypass.
-        let p = origin_ok("http://0x7f000001:43117");
-        assert_eq!(p.origin, "http://127.0.0.1:43117");
-        assert!(p.loopback);
+        // Non-canonical numeric IPv4 spellings are rejected, never
+        // canonicalized into a loopback/LAN destination: shorthand,
+        // decimal-integer, hexadecimal and octal forms, over either
+        // scheme, through both entry points.
+        for raw in [
+            "http://127.1:43117",
+            "https://127.1:43117",
+            "http://192.168.1:43117",
+            "http://2130706433:43117",
+            "https://3232235521:43117",
+            "http://0x7f000001:43117",
+            "https://0xc0a80105:43117",
+            "http://0x7f.0.0.1:43117",
+            "http://0177.0.0.1:43117",
+            "http://0300.0250.01.05:43117",
+            "http://127.000.0.1:43117",
+        ] {
+            assert!(parse_origin(raw).is_err(), "{raw} should be rejected");
+            assert!(
+                parse_server_url(raw).is_err(),
+                "{raw} should be rejected by the common helper"
+            );
+        }
+
+        // IPv4-mapped IPv6 is rejected in dotted and hex-group spelling,
+        // over either scheme; it never inherits LAN/loopback eligibility.
+        for raw in [
+            "http://[::ffff:127.0.0.1]:43117",
+            "https://[::ffff:192.168.1.5]:43117",
+            "http://[::ffff:7f00:1]:43117",
+            "https://[0:0:0:0:0:ffff:c0a8:105]:43117",
+        ] {
+            assert!(parse_origin(raw).is_err(), "{raw} should be rejected");
+            assert!(parse_server_url(raw).is_err(), "{raw} via helper");
+        }
+    }
+
+    #[test]
+    fn common_helper_reports_host_kind_without_transport_rejection() {
+        // One parser, one classification: the helper reports Public for
+        // plain HTTP (panel warns/blocks) where transport refuses.
+        let p = parse_server_url("http://example.com:43117").unwrap();
+        assert_eq!(p.host_kind, HostKind::Public);
+        assert!(!p.https && !p.loopback);
+        assert!(parse_origin("http://example.com:43117").is_err());
+        let p = parse_server_url("https://example.com:43117").unwrap();
+        assert_eq!(p.host_kind, HostKind::Public);
+        assert!(p.https);
+
+        // Panel-trusted spellings the transport has always refused stay
+        // Public here: *.localhost and non-allowlisted LAN suffixes.
+        for raw in [
+            "http://dev.localhost:43117",
+            "http://foo.lan:43117",
+            "http://foo.home:43117",
+            "http://foo.internal:43117",
+            "http://foo.intranet:43117",
+        ] {
+            let p = parse_server_url(raw).unwrap();
+            assert_eq!(p.host_kind, HostKind::Public, "{raw}");
+            assert!(parse_origin(raw).is_err(), "{raw} transport");
+        }
+
+        // Normal LAN/Tailnet/loopback classification is unchanged.
+        for (raw, kind) in [
+            ("http://localhost:43117", HostKind::Loopback),
+            ("http://127.0.0.1:43117", HostKind::Loopback),
+            ("http://[::1]:43117", HostKind::Loopback),
+            ("http://192.168.1.5:43117", HostKind::CleartextLan),
+            ("http://100.64.1.2:43117", HostKind::CleartextLan),
+            ("http://macmini.tail1.ts.net:43117", HostKind::CleartextLan),
+            ("http://Mini.local:43117", HostKind::CleartextLan),
+            ("http://macmini:43117", HostKind::CleartextLan),
+            ("http://[fd00::1]:43117", HostKind::CleartextLan),
+            ("http://[fe80::1]:43117", HostKind::CleartextLan),
+        ] {
+            let p = parse_server_url(raw).unwrap();
+            assert_eq!(p.host_kind, kind, "{raw}");
+            assert!(parse_origin(raw).is_ok(), "{raw} transport");
+        }
+
+        // Ordinary IPv6 literals are normalized by the URL parser.
+        assert_eq!(
+            parse_server_url("https://[2001:DB8::1]").unwrap().origin,
+            "https://[2001:db8::1]"
+        );
     }
 
     #[test]
