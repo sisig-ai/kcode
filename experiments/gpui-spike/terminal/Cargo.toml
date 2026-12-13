@@ -1,0 +1,27 @@
+[package]
+name = "gate4-terminal"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100.0"
+publish = false
+license = "MIT"
+description = "Gate 4 live terminal.attach test binary for the GPUI spike (disposable loopback servers only)"
+
+[[bin]]
+name = "gate4-terminal"
+path = "src/main.rs"
+
+[lib]
+name = "gate4_terminal"
+path = "src/lib.rs"
+
+[workspace]
+
+[dependencies]
+alacritty_terminal = "=0.26.0"
+kcode-rpc = { path = "../rpc" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+[profile.dev]
+debug = 0
