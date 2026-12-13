@@ -277,6 +277,12 @@ impl PocRoot {
             .apply_shell(engine.data.projects.clone(), engine.data.threads.clone());
         if let Some(id) = picked {
             self.load_demo_thread(&id, cx);
+        } else if self.state.selected.is_none() {
+            // No demo thread to show: don't leave the previous
+            // source's timeline in the transcript entity.
+            self.transcript
+                .update(cx, |t, cx| t.replace("", Vec::new(), cx));
+            self.state.note_transcript_replace();
         }
         // Never carry a live composer text into the demo thread.
         self.restore_draft_for_selected(cx);
@@ -485,19 +491,47 @@ impl PocRoot {
                 // Snapshot the outgoing thread's native draft before
                 // apply_shell repicks (only when it actually replaces
                 // the selection), under the current env key.
-                let will_repick = match &self.state.selected {
-                    None => true,
-                    Some(id) => !threads.iter().any(|t| &t.id == id),
-                };
-                if will_repick {
+                // `disappeared` includes the empty-shell case, where
+                // there is no replacement thread at all.
+                let disappeared = self
+                    .state
+                    .selected
+                    .as_ref()
+                    .is_some_and(|id| !threads.iter().any(|t| &t.id == id));
+                if disappeared || self.state.selected.is_none() {
                     self.save_current_draft(cx);
                 }
                 let picked = self.state.apply_shell(projects, threads);
-                if let Some(id) = picked {
-                    self.session.send(Command::Select(id));
-                    // A reconnect may re-pick a thread whose draft was
-                    // preserved under this same environment.
-                    self.restore_draft_for_selected(cx);
+                match picked {
+                    Some(id) => {
+                        if disappeared {
+                            // Never leave the vanished thread's
+                            // timeline visible under its replacement
+                            // while the replacement's history loads.
+                            self.transcript
+                                .update(cx, |t, cx| t.replace(&id, Vec::new(), cx));
+                            self.state.note_transcript_replace();
+                        }
+                        // apply_shell only picks an id present in
+                        // the new shell; never Select a vanished one.
+                        self.session.send(Command::Select(id));
+                        // A reconnect may re-pick a thread whose draft was
+                        // preserved under this same environment. This
+                        // also replaces the outgoing composer text with
+                        // the replacement's draft (possibly empty).
+                        self.restore_draft_for_selected(cx);
+                    }
+                    None if disappeared => {
+                        // No replacement: clear the visible stale
+                        // timeline and composer (the draft captured
+                        // above stays in env-scoped state), and send
+                        // nothing — there is no thread to select.
+                        self.transcript
+                            .update(cx, |t, cx| t.replace("", Vec::new(), cx));
+                        self.state.note_transcript_replace();
+                        self.composer.update(cx, |c, cx| c.set_text("", cx));
+                    }
+                    None => {}
                 }
             }
         }
@@ -695,6 +729,14 @@ impl PocRoot {
         // The composer cleared itself when Return sent; the button path
         // clears before calling here. This thread's draft is now empty.
         self.state.set_draft(&thread_id, "");
+        // Resubmitting the identical rejected text consumes the
+        // recorded failure synchronously, before enqueue, so neither a
+        // second submit nor the Retry action can mint a second send
+        // for it while this one is in flight (an ambiguous outcome
+        // records no rejection, so nothing reappears for it).
+        if matches!(self.state.source, Some(Source::Live) | Some(Source::Demo)) {
+            self.state.take_failed_matching(&thread_id, &text);
+        }
         match self.state.source {
             Some(Source::Live) => {
                 self.session.send(Command::Send { thread_id, text });
@@ -763,35 +805,43 @@ impl PocRoot {
     /// server may already have accepted under its original id.
     /// Connection trouble uses `reconnect_action` instead.
     fn retry_action(&mut self, cx: &mut Context<Self>) {
-        if let Some(thread_id) = self.state.selected.clone() {
-            if let Some(failed) = self.state.failed_for(&thread_id).cloned() {
-                // Clear the composer only when it still holds exactly
-                // the failed text (the restored draft being retried).
-                // Newer typing in the native composer is never replaced.
-                let current = self.composer.read(cx).draft();
-                if current == failed.text {
-                    self.composer.update(cx, |c, cx| c.clear(cx));
-                    self.state.set_draft(&thread_id, "");
-                } else {
-                    self.state.set_draft(&thread_id, &current);
-                }
-                match self.state.source {
-                    Some(Source::Live) => {
-                        self.session.send(Command::Send {
-                            thread_id: thread_id.clone(),
-                            text: failed.text,
-                        });
-                    }
-                    Some(Source::Demo) => {
-                        self.state.clear_failed(&thread_id);
-                        self.demo_send(&thread_id, failed.text, cx);
-                    }
-                    None => {}
-                }
-                self.state.dismiss_error();
-                cx.notify();
-            }
+        let Some(thread_id) = self.state.selected.clone() else {
+            return;
+        };
+        if !matches!(self.state.source, Some(Source::Live) | Some(Source::Demo)) {
+            return;
         }
+        // Take the failure synchronously, before enqueue: a fast
+        // second click finds nothing and cannot issue a second fresh
+        // send while this one awaits Sent. An ambiguous outcome for
+        // this resend emits no Rejected, so no retry reappears for it.
+        let Some(failed) = self.state.take_failed(&thread_id) else {
+            return;
+        };
+        // Clear the composer only when it still holds exactly the
+        // failed text (the restored draft being retried). Newer
+        // typing in the native composer is never replaced.
+        let current = self.composer.read(cx).draft();
+        if current == failed.text {
+            self.composer.update(cx, |c, cx| c.clear(cx));
+            self.state.set_draft(&thread_id, "");
+        } else {
+            self.state.set_draft(&thread_id, &current);
+        }
+        match self.state.source {
+            Some(Source::Live) => {
+                self.session.send(Command::Send {
+                    thread_id: thread_id.clone(),
+                    text: failed.text,
+                });
+            }
+            Some(Source::Demo) => {
+                self.demo_send(&thread_id, failed.text, cx);
+            }
+            None => {}
+        }
+        self.state.dismiss_error();
+        cx.notify();
     }
 
     /// Connection-level recovery only: no message is resent, and the

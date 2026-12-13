@@ -21,7 +21,10 @@
 //!    new run, one user message and one user turn for the ambiguous
 //!    text, counted by message id like the rpc replay proof);
 //! 5. after a harness-orchestrated server process restart on the same
-//!    port and environment id, spontaneous auto-reconnect with no
+//!    port and environment id (or, in `--move-port` mode, on a fresh
+//!    loopback port with the same environment id, the new origin proven
+//!    against the runtime file at the restart checkpoint), spontaneous
+//!    auto-reconnect with no
 //!    `Session` command sent at all: the `Connected` count must rise
 //!    from its pre-restart value and both messages must be re-delivered
 //!    exactly once into the automatically restored selected thread
@@ -34,7 +37,9 @@
 //!    saved session, the saved dir if present is empty, and a resume
 //!    cannot reconnect);
 //! 7. (`poc` mode only) the explicit remote path: `ConnectRemote` to
-//!    the exact same loopback `SPIKE_ORIGIN` with a fresh third grant
+//!    the exact effective loopback origin (`SPIKE_ORIGIN`, or its
+//!    moved-port successor proven at the restart checkpoint) with a
+//!    fresh third grant
 //!    (`SPIKE_GRANT_REMOTE`, env only, never printed), verifying the
 //!    same environment, both messages exactly once after select, then
 //!    `Disconnect` with the saved store empty again;
@@ -57,7 +62,9 @@
 //! Parent protocol (`poc` mode): JSON lines on stdout (`pass` /
 //! `fail` / `checkpoint` / `done`). At a checkpoint the binary blocks
 //! reading one line on stdin; the harness replies `go ...` after its
-//! oracle snapshot or server restart, and `abort ...` on any
+//! oracle snapshot or server restart (in `--move-port` mode the restart
+//! reply is `go origin=<new loopback origin>`, no credentials), and
+//! `abort ...` on any
 //! checkpoint failure so the binary fails fast instead of blocking
 //! until the harness lifetime timeout. In `--poc-live-smoke` mode
 //! there is no parent protocol: the harness oracle and restart
@@ -224,6 +231,35 @@ fn runtime_matches_origin(path: &Path, expected_origin: &str, expected_port: u16
         Some(origin) => origin.trim_end_matches('/') == expected_origin.trim_end_matches('/'),
         None => false,
     }
+}
+
+/// First whitespace-delimited token after `key` in a harness reply line.
+fn origin_token_after(line: &str, key: &str) -> Option<String> {
+    let at = line.find(key)? + key.len();
+    let token = line[at..].split_whitespace().next()?;
+    (!token.is_empty()).then(|| token.to_string())
+}
+
+/// True only for two loopback http origins with the same scheme/host
+/// part and different ports (the `--move-port` restart shape).
+fn same_loopback_except_port(first: &str, second: &str) -> bool {
+    let (Some(first_port), Some(second_port)) =
+        (loopback_origin_port(first), loopback_origin_port(second))
+    else {
+        return false;
+    };
+    if first_port == second_port {
+        return false;
+    }
+    let first_trimmed = first.trim_end_matches('/');
+    let second_trimmed = second.trim_end_matches('/');
+    matches!(
+        (
+            first_trimmed.rsplit_once(':'),
+            second_trimmed.rsplit_once(':')
+        ),
+        (Some((first_host, _)), Some((second_host, _))) if first_host == second_host
+    )
 }
 
 /// Identity of the runtime file: inode, size, mtime, mode and a content
@@ -1100,7 +1136,9 @@ fn run() -> i32 {
     }
 
     // Phase 7 (poc mode): harness restarts the server process (same
-    // port/environment id, new pid). Two proofs, in order:
+    // port/environment id, new pid; `--move-port`: fresh loopback port,
+    // same environment id, new origin in the restart reply). Two proofs,
+    // in order:
     // 7a. spontaneous auto-reconnect with NO Session command sent:
     //     locally held history is cleared before the restart request,
     //     then the actor must raise its Connected count from the
@@ -1112,6 +1150,7 @@ fn run() -> i32 {
     // Smoke mode has no parent to restart the server, so it only
     // verifies the saved session is discoverable on the live session.
     let fingerprint_after_restart: String;
+    let mut effective_origin = expected_origin.clone();
     if interactive {
         obs.histories.remove(&new_thread_id);
         obs.history_seen.remove(&new_thread_id);
@@ -1126,6 +1165,36 @@ fn run() -> i32 {
         };
         if restart_line.starts_with("abort") {
             return fail("restart", "harness restart reported failure", &obs);
+        }
+        // `--move-port` reply: the new origin must differ from the
+        // effective origin only by loopback port and must match the
+        // current disposable runtime metadata. No Session command is
+        // sent by this validation (the auto proof below still runs
+        // command-free, and the existing environment match in the
+        // Connected checks still applies).
+        if let Some(new_origin) = origin_token_after(&restart_line, "origin=") {
+            let Some(new_port) = loopback_origin_port(&new_origin) else {
+                return fail(
+                    "restart",
+                    "restart reply origin is not a loopback http origin",
+                    &obs,
+                );
+            };
+            if !same_loopback_except_port(&effective_origin, &new_origin) {
+                return fail(
+                    "restart",
+                    "restart reply origin differs by more than the loopback port",
+                    &obs,
+                );
+            }
+            if !runtime_matches_origin(&runtime_path, &new_origin, new_port) {
+                return fail(
+                    "restart",
+                    "restart reply origin does not match current disposable runtime metadata",
+                    &obs,
+                );
+            }
+            effective_origin = new_origin;
         }
         let Some(fingerprint_now) = runtime_fingerprint(&runtime_path) else {
             return fail("restart", "runtime file unreadable after restart", &obs);
@@ -1149,10 +1218,10 @@ fn run() -> i32 {
                 &obs,
             );
         }
-        if obs.last_origin != discovered_origin {
+        if obs.last_origin != effective_origin {
             return fail(
                 "auto-reconnect-restart",
-                "auto-reconnected origin differs from pre-restart origin",
+                "auto-reconnected origin differs from effective origin",
                 &obs,
             );
         }
@@ -1176,8 +1245,11 @@ fn run() -> i32 {
         emit_pass(
             "auto-reconnect-restart",
             &format!(
-                "autoCommandsSent=0 connectedBefore={connected_before_restart} connectedNow={} environmentId={} firstCount=1 ambiguousCount=1 selectedRestored=1 originSame=1 runtimeFileUntouched=1",
-                obs.connected_count, obs.last_environment_id
+                "autoCommandsSent=0 connectedBefore={connected_before_restart} connectedNow={} environmentId={} firstCount=1 ambiguousCount=1 selectedRestored=1 originSame={} originMoved={} runtimeFileUntouched=1",
+                obs.connected_count,
+                obs.last_environment_id,
+                (effective_origin == discovered_origin) as u8,
+                (effective_origin != discovered_origin) as u8
             ),
         );
 
@@ -1195,7 +1267,7 @@ fn run() -> i32 {
                 &obs,
             );
         }
-        if obs.last_discovered.clone().flatten().as_deref() != Some(discovered_origin.as_str()) {
+        if obs.last_discovered.clone().flatten().as_deref() != Some(effective_origin.as_str()) {
             return fail(
                 "saved-resume-discover",
                 "fresh session discovered a different origin",
@@ -1203,7 +1275,7 @@ fn run() -> i32 {
             );
         }
         match obs.last_saved.clone() {
-            Some(Some(origin)) if origin == discovered_origin => {}
+            Some(Some(origin)) if origin == effective_origin => {}
             _ => {
                 return fail(
                     "saved-resume-discover",
@@ -1222,7 +1294,11 @@ fn run() -> i32 {
         }
         emit_pass(
             "saved-resume-discover",
-            "freshSession=1 previousDropped=1 originSame=1 savedPresent=1 runtimeFileUntouched=1",
+            &format!(
+                "freshSession=1 previousDropped=1 originSame={} originMoved={} savedPresent=1 runtimeFileUntouched=1",
+                (effective_origin == discovered_origin) as u8,
+                (effective_origin != discovered_origin) as u8
+            ),
         );
 
         session.send(Command::Resume);
@@ -1235,10 +1311,10 @@ fn run() -> i32 {
                 &obs,
             );
         }
-        if obs.last_origin != discovered_origin {
+        if obs.last_origin != effective_origin {
             return fail(
                 "saved-resume",
-                "fresh-session resume origin differs from discovered origin",
+                "fresh-session resume origin differs from effective origin",
                 &obs,
             );
         }
@@ -1355,9 +1431,10 @@ fn run() -> i32 {
     );
 
     // Phase 9 (poc mode only): explicit remote path. ConnectRemote to
-    // the exact harness loopback origin (SPIKE_ORIGIN, already proven
-    // loopback and runtime-matched at startup, so this never leaves
-    // the disposable server) with the fresh third grant. The grant is
+    // the exact effective harness loopback origin (SPIKE_ORIGIN, or the
+    // moved-port origin proven at the restart checkpoint; already
+    // proven loopback and runtime-matched, so this never leaves the
+    // disposable server) with the fresh third grant. The grant is
     // read here, used once, and never printed or logged. Smoke mode
     // supplies no SPIKE_GRANT_REMOTE and skips this phase entirely.
     if interactive {
@@ -1378,7 +1455,7 @@ fn run() -> i32 {
         obs.histories.remove(&new_thread_id);
         obs.history_seen.remove(&new_thread_id);
         session.send(Command::ConnectRemote {
-            url: expected_origin.clone(),
+            url: effective_origin.clone(),
             code: remote_grant,
         });
         if !pump_until(&session, &mut obs, PHASE_TIMEOUT, |o| {
@@ -1390,10 +1467,10 @@ fn run() -> i32 {
                 &obs,
             );
         }
-        if obs.last_origin != expected_origin {
+        if obs.last_origin != effective_origin {
             return fail(
                 "remote-connect",
-                "remote-connected origin differs from SPIKE_ORIGIN",
+                "remote-connected origin differs from effective harness origin",
                 &obs,
             );
         }
@@ -1447,8 +1524,10 @@ fn run() -> i32 {
         emit_pass(
             "remote-connect",
             &format!(
-                "origin={} environmentId={} firstCount=1 ambiguousCount=1 firstHash={hash1} ambiguousHash={hash2} loopbackOriginSame=1 remotePath=1",
-                obs.last_origin, obs.last_environment_id
+                "origin={} environmentId={} firstCount=1 ambiguousCount=1 firstHash={hash1} ambiguousHash={hash2} loopbackOriginSame=1 originMoved={} remotePath=1",
+                obs.last_origin,
+                obs.last_environment_id,
+                (effective_origin != discovered_origin) as u8
             ),
         );
         session.send(Command::Disconnect);
@@ -1498,7 +1577,11 @@ fn run() -> i32 {
         }
         emit_pass(
             "remote-disconnect-forget",
-            "savedAfterForget=0 savedDirEmpty=1 runtimeFileUntouched=1 originSame=1 environmentSame=1",
+            &format!(
+                "savedAfterForget=0 savedDirEmpty=1 runtimeFileUntouched=1 originSame={} originMoved={} environmentSame=1",
+                (effective_origin == discovered_origin) as u8,
+                (effective_origin != discovered_origin) as u8
+            ),
         );
     } else {
         emit_pass(

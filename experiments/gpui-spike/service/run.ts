@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// GPUI spike service harness (PK-008): node service/run.ts coexist | exec <command> | poc <binary> | selftest | --help
+// GPUI spike service harness (PK-008): node service/run.ts coexist | exec <command> | poc <binary> [--move-port] | selftest | --help
 // Every run uses a fresh mkdtemp root under os.tmpdir() with HOME, KCODE_HOME and --base-dir inside it, plus a sanitized child env; never the live ~/.kcode/userdata.
 // The server spawns directly on a fresh loopback port with --dev-url for Replay (dev); pid, origin and the environment descriptor are verified before pairing.
 // Credentials are never printed and are scrubbed from logs; cleanup signals only spawned pids and removes the temp root. `poc`/`exec` launch binaries with HOME=<disposable root> so HOME/.kcode resolves exactly; SPIKE_POC_REPLAY=1 is set only in `poc` mode.
@@ -854,6 +854,39 @@ function pocInterruptOracleOk(counts: PocSnapshotCounts): boolean {
     counts.nonTerminalRunsForMessage === 0 &&
     counts.textMatches
   );
+}
+
+/** Loopback http port of an origin, or null for anything else. */
+function loopbackOriginPort(origin: string): number | null {
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:") return null;
+  if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") return null;
+  if (url.username.length > 0 || url.password.length > 0) return null;
+  if (url.search.length > 0 || url.hash.length > 0) return null;
+  if (url.pathname !== "" && url.pathname !== "/") return null;
+  if (url.port.length === 0) return null;
+  const port = Number(url.port);
+  return Number.isInteger(port) && port > 0 && port < 65_536 ? port : null;
+}
+
+/** True only when both origins share scheme and loopback host and
+ * differ solely in port (the --move-port restart shape). */
+function sameLoopbackExceptPort(first: string, second: string): boolean {
+  const firstPort = loopbackOriginPort(first);
+  const secondPort = loopbackOriginPort(second);
+  if (firstPort === null || secondPort === null || firstPort === secondPort) return false;
+  try {
+    const a = new URL(first);
+    const b = new URL(second);
+    return a.protocol === b.protocol && a.hostname === b.hostname;
+  } catch {
+    return false;
+  }
 }
 
 function asPlainRecord(value: unknown): Record<string, unknown> | null {
@@ -1825,10 +1858,10 @@ async function runExec(
   return 128 + (signals[info.signal ?? ""] ?? 1);
 }
 
-// poc: Session contract proof (PK-009). The binary drives the public Session API only;
-// this parent owns server lifecycle, CLI setup, and the independent oracle session (B).
-// At a checkpoint the binary emits a JSON line and blocks on stdin; the parent snapshots
-// the oracle view or restarts the server (captured pid only), then replies.
+// poc: Session contract proof (PK-009). The binary drives only the public Session API;
+// this parent owns server lifecycle, CLI setup, oracle B, and restarts (captured pid only;
+// --move-port: fresh loopback port, new verified origin in the restart reply).
+// At a checkpoint the binary blocks on stdin; the parent replies `go`/`abort`.
 const POC_CHILD_TIMEOUT_MS = 900_000;
 
 interface PocChildMessage {
@@ -1839,9 +1872,13 @@ interface PocChildMessage {
   readonly textHash?: unknown;
 }
 
-async function runPoc(ctx: HarnessContext, binaryArg: string | undefined): Promise<number> {
+async function runPoc(
+  ctx: HarnessContext,
+  binaryArg: string | undefined,
+  movePort = false,
+): Promise<number> {
   if (binaryArg === undefined || binaryArg.length === 0) {
-    console.error("usage: node service/run.ts poc <binary>");
+    console.error("usage: node service/run.ts poc <binary> [--move-port]");
     return 2;
   }
   const binaryPath = NodePath.isAbsolute(binaryArg)
@@ -1863,7 +1900,7 @@ async function runPoc(ctx: HarnessContext, binaryArg: string | undefined): Promi
 
   const port = await freePort();
   let server = await ctx.startServer(port);
-  const origin = server.origin;
+  let origin = server.origin;
   const environmentId = server.environmentId;
   // HOME for the poc binary is the disposable root: HOME/.kcode is
   // exactly the server base-dir, so discovery reads the real runtime
@@ -2099,17 +2136,38 @@ async function runPoc(ctx: HarnessContext, binaryArg: string | undefined): Promi
         }
         if (step === "restart") {
           const oldPid = server.pid;
+          const oldPort = server.port;
+          const oldOrigin = origin;
           const oldEnvironmentId = server.environmentId;
           await ctx.stopServer(server);
-          server = await ctx.startServer(port);
+          let restartPort = oldPort;
+          if (movePort) {
+            do {
+              restartPort = await freePort();
+            } while (restartPort === oldPort);
+          }
+          server = await ctx.startServer(restartPort);
           handledRestart = true;
           fingerprintAfterRestart = fingerprintFile(runtimePath);
-          const stable = server.environmentId === oldEnvironmentId && server.origin === origin;
+          const stable = movePort
+            ? server.environmentId === oldEnvironmentId &&
+              server.pid !== oldPid &&
+              server.port === restartPort &&
+              server.port !== oldPort &&
+              sameLoopbackExceptPort(oldOrigin, server.origin)
+            : server.environmentId === oldEnvironmentId && server.origin === oldOrigin;
           record(
-            "poc server restart (same port/environment)",
+            movePort
+              ? "poc server restart (new port, same environment)"
+              : "poc server restart (same port/environment)",
             stable && server.pid !== oldPid,
-            `oldPid=${oldPid} newPid=${server.pid} origin=${server.origin} environmentId=${server.environmentId}`,
+            `oldPid=${oldPid} newPid=${server.pid} oldOrigin=${oldOrigin} origin=${server.origin} environmentId=${server.environmentId}`,
           );
+          if (stable) origin = server.origin;
+          if (movePort && !stable) {
+            writeToChild("abort restart-not-stable\n");
+            return;
+          }
           try {
             const reconnected = await connectClient(clientB, origin);
             await reconnected.probe();
@@ -2121,7 +2179,7 @@ async function runPoc(ctx: HarnessContext, binaryArg: string | undefined): Promi
               error instanceof Error ? error.message : String(error),
             );
           }
-          writeToChild("go\n");
+          writeToChild(movePort ? `go origin=${server.origin}\n` : "go\n");
           return;
         }
         if (step === "dropping") {
@@ -2543,6 +2601,17 @@ async function runSelftest(): Promise<number> {
       "inactive is not enough: only interrupted/cancelled passes, never relaxed",
     );
   }
+  check(
+    "poc move-port origin differs only by loopback port",
+    sameLoopbackExceptPort("http://127.0.0.1:1111", "http://127.0.0.1:2222") &&
+      !sameLoopbackExceptPort("http://127.0.0.1:1111", "http://127.0.0.1:1111") &&
+      !sameLoopbackExceptPort("http://127.0.0.1:1111", "http://localhost:2222") &&
+      !sameLoopbackExceptPort("http://127.0.0.1:1111", "http://192.0.2.1:2222") &&
+      !sameLoopbackExceptPort("http://127.0.0.1:1111", "http://127.0.0.1:2222/path") &&
+      loopbackOriginPort("http://127.0.0.1:2222") === 2222 &&
+      loopbackOriginPort("https://127.0.0.1:2222") === null,
+    "same scheme/host with a different loopback port passes; same port, other host, path, and https refuse",
+  );
 
   // Fake-socket wire test: headers, batched frames, Ack, Interrupt, rejects.
   {
@@ -2655,11 +2724,14 @@ const USAGE = `usage:
   node service/run.ts coexist          live two-client coexistence proof on a fresh temp server
   node service/run.ts exec <command> [args...]
                                        fresh temp server, then spawn <command> with SPIKE_* env
-  node service/run.ts poc <binary>     Session contract proof: fresh temp server + oracle session,
+  node service/run.ts poc <binary> [--move-port]
+                                       Session contract proof: fresh temp server + oracle session,
                                        spawn <binary> (prebuilt) with HOME=<temp root> and
                                        SPIKE_POC_REPLAY=1, grants only in env; the binary drives
                                        the public Session API, this parent owns CLI setup, the
-                                       oracle snapshot, and any server restart (captured pid only)
+                                       oracle snapshot, and any server restart (captured pid only;
+                                       --move-port restarts on a fresh loopback port and replies
+                                       with the new verified origin)
   node service/run.ts selftest         offline checks only (no server)
   node service/run.ts --help
 
@@ -2714,7 +2786,9 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
       if (rest.length > 0) logLine(`note: ignoring extra coexist args: ${rest.join(" ")}`);
       exitCode = await runCoexist(ctx);
     } else if (mode === "poc") {
-      exitCode = await runPoc(ctx, rest[0]);
+      const movePort = rest.includes("--move-port");
+      const binaryArg = rest.find((arg) => arg !== "--move-port");
+      exitCode = await runPoc(ctx, binaryArg, movePort);
     } else {
       exitCode = await runExec(ctx, rest);
     }

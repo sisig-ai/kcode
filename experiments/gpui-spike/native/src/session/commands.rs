@@ -18,12 +18,43 @@
 //! instance) selects the long-running `bench-stream` scenario instead of
 //! whatever scenario the selection named.
 
+use std::future::Future;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
 const DISPATCH_TAG: &str = "orchestration.dispatchCommand";
 const REPLAY_INSTANCE_ID: &str = "devReplay";
 const REPLAY_SCENARIO: &str = "bench-stream";
 const SAFE_RUNTIME_MODE: &str = "approval-required";
+const DISPATCH_TIMEOUT: Duration = Duration::from_secs(15);
+const DISPATCH_TIMEOUT_MESSAGE: &str = "dispatch timed out";
+
+/// Server dispatch failures that precede commit (`dispatchWasNotAccepted`
+/// in `ThreadMessageIntake.ts`): only these prove the command was refused
+/// rather than possibly applied. Every other failure stays ambiguous.
+const REFUSED_TAGS: [&str; 13] = [
+    "OrchestratorCommandRejectedError",
+    "OrchestratorThreadAlreadyExistsError",
+    "OrchestratorProjectionError",
+    "OrchestratorProviderAdapterError",
+    "OrchestratorCommandPreviouslyRejectedError",
+    "OrchestratorCommandIdConflictError",
+    "OrchestratorSubagentThreadReadOnlyError",
+    "OrchestratorThreadMovedError",
+    "OrchestratorThreadAboveModeLimitError",
+    "OrchestratorProviderSelectionBusyError",
+    "OrchestratorRuntimeModeAboveCeilingError",
+    "ThreadManagementProviderInstanceDisabledError",
+    "ThreadManagementWorktreeRestoreError",
+];
+
+/// The RPC dispatch wrapper (`ws.ts` maps every non-auth dispatch cause
+/// into it, preserving the original error as `cause`).
+const RPC_DISPATCH_WRAPPER_TAG: &str = "OrchestrationV2DispatchCommandError";
+/// The orchestrator's internal generic dispatch wrapper, preserved inside
+/// the RPC wrapper's defect-encoded `cause` chain.
+const DISPATCH_WRAPPER_TAG: &str = "OrchestratorDispatchError";
 
 /// Fresh UUIDv4 string for a command, thread, or message id. Generated
 /// once when a payload is built and frozen into it (see the module docs).
@@ -99,18 +130,91 @@ pub(super) fn cancel(thread_id: &str, run_id: &str) -> Value {
     })
 }
 
-/// Send one prebuilt command payload via `orchestration.dispatchCommand`.
-/// The payload goes out exactly as built — ids are never regenerated here —
-/// so a retry after a lost reply resends the identical payload and the
-/// server dedupes it by `commandId`.
+/// True only when `e` is an RPC failure whose every cause is a `Fail`
+/// carrying one of [`REFUSED_TAGS`] — the failures the server raises
+/// before committing the command. The tag may sit directly on the
+/// `Fail` error, or nested under the genuine dispatch wrappers: the RPC
+/// wrapper preserves the original error as `cause`, where the defect
+/// encoding carries its tag in `name` (a tagged error's prototype name
+/// is its tag), and the orchestrator wrapper may sit between them. Any
+/// unknown, mixed, empty, or non-`Fail` cause — and every non-RPC error
+/// (defect, protocol, transport, auth, disconnect) — stays ambiguous.
+pub(super) fn definitely_refused(e: &kcode_rpc::Error) -> bool {
+    match e {
+        kcode_rpc::Error::Rpc { causes, .. } => {
+            !causes.is_empty() && causes.iter().all(fail_is_definitely_refused)
+        }
+        _ => false,
+    }
+}
+
+fn fail_is_definitely_refused(cause: &Value) -> bool {
+    cause.get("_tag").and_then(Value::as_str) == Some("Fail")
+        && cause.get("error").is_some_and(error_is_definitely_refused)
+}
+
+/// Walk one `Fail` error value: accept a listed tag at any genuine level,
+/// descend only through the known dispatch wrappers, refuse the rest.
+fn error_is_definitely_refused(error: &Value) -> bool {
+    let mut current = error;
+    loop {
+        let Some(tag) = error_tag(current) else {
+            return false;
+        };
+        if REFUSED_TAGS.contains(&tag) {
+            return true;
+        }
+        if tag != RPC_DISPATCH_WRAPPER_TAG && tag != DISPATCH_WRAPPER_TAG {
+            return false;
+        }
+        let Some(cause) = current.get("cause") else {
+            return false;
+        };
+        current = cause;
+    }
+}
+
+/// The error identity of one encoded error object: `_tag` when the object
+/// was schema-encoded, else `name` when it was defect-encoded.
+fn error_tag(error: &Value) -> Option<&str> {
+    error
+        .get("_tag")
+        .and_then(Value::as_str)
+        .or_else(|| error.get("name").and_then(Value::as_str))
+}
+
+/// Bound one dispatch reply wait by `timeout`. An expired wait maps to a
+/// transport error with a fixed message: the reply may still arrive, so
+/// the caller keeps the identical payload for replay instead of treating
+/// the send as refused.
+async fn with_dispatch_timeout<Fut, T>(
+    timeout: Duration,
+    future: Fut,
+) -> Result<T, kcode_rpc::Error>
+where
+    Fut: Future<Output = Result<T, kcode_rpc::Error>>,
+{
+    match tokio::time::timeout(timeout, future).await {
+        Ok(result) => result,
+        Err(_) => Err(kcode_rpc::Error::Transport(
+            DISPATCH_TIMEOUT_MESSAGE.to_string(),
+        )),
+    }
+}
+
+/// Send one prebuilt command payload via `orchestration.dispatchCommand`,
+/// bounded by [`DISPATCH_TIMEOUT`]. The payload goes out exactly as
+/// built — ids are never regenerated here — so a retry after a lost or
+/// timed-out reply resends the identical payload and the server dedupes
+/// it by `commandId`.
 pub(super) async fn dispatch(
     client: &kcode_rpc::Client,
     payload: &Value,
 ) -> Result<(), kcode_rpc::Error> {
-    client
-        .call(DISPATCH_TAG, payload.clone())
-        .await
-        .map(|_| ())
+    with_dispatch_timeout(DISPATCH_TIMEOUT, async {
+        client.call(DISPATCH_TAG, payload.clone()).await.map(|_| ())
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -238,5 +342,198 @@ mod tests {
         assert_ne!(s1["commandId"], s2["commandId"]);
         assert_ne!(s1["messageId"], s2["messageId"]);
         assert_ne!(cancel("t-1", "r-1")["commandId"], cancel("t-1", "r-1")["commandId"]);
+    }
+
+    fn rpc_error(causes: Vec<Value>) -> kcode_rpc::Error {
+        kcode_rpc::Error::Rpc {
+            request_id: 7,
+            causes,
+        }
+    }
+
+    fn fail(error: Value) -> Value {
+        json!({ "_tag": "Fail", "error": error })
+    }
+
+    #[test]
+    fn every_listed_tag_is_definitely_refused() {
+        for tag in REFUSED_TAGS {
+            // Direct schema-encoded error.
+            let direct = rpc_error(vec![fail(json!({ "_tag": tag, "message": "refused" }))]);
+            assert!(definitely_refused(&direct), "direct {tag}");
+            // RPC wrapper with a defect-encoded nested cause (`name`).
+            let wrapped = rpc_error(vec![fail(json!({
+                "_tag": "OrchestrationV2DispatchCommandError",
+                "commandId": "c-1",
+                "commandType": "message.dispatch",
+                "message": "Failed to dispatch orchestration V2 command",
+                "cause": { "name": tag, "message": "refused" },
+            }))]);
+            assert!(definitely_refused(&wrapped), "wrapped {tag}");
+            // RPC wrapper over the orchestrator wrapper over the cause.
+            let dispatch_wrapped = rpc_error(vec![fail(json!({
+                "_tag": "OrchestrationV2DispatchCommandError",
+                "commandId": "c-1",
+                "commandType": "message.dispatch",
+                "message": "Failed to dispatch orchestration V2 command",
+                "cause": {
+                    "name": "OrchestratorDispatchError",
+                    "message": "Failed to dispatch orchestration command message.dispatch (c-1).",
+                    "cause": { "name": tag, "message": "refused" },
+                },
+            }))]);
+            assert!(
+                definitely_refused(&dispatch_wrapped),
+                "dispatch-wrapped {tag}"
+            );
+            // Nested schema-encoded cause (`_tag`).
+            let nested_tag = rpc_error(vec![fail(json!({
+                "_tag": "OrchestrationV2DispatchCommandError",
+                "commandId": "c-1",
+                "commandType": "message.dispatch",
+                "message": "Failed to dispatch orchestration V2 command",
+                "cause": { "_tag": tag, "message": "refused" },
+            }))]);
+            assert!(definitely_refused(&nested_tag), "nested-tag {tag}");
+        }
+        // Every cause listed is still definitely refused.
+        let all_listed = rpc_error(vec![
+            fail(json!({ "_tag": "OrchestratorCommandRejectedError" })),
+            fail(json!({ "_tag": REFUSED_TAGS[1] })),
+        ]);
+        assert!(definitely_refused(&all_listed));
+    }
+
+    #[test]
+    fn everything_else_stays_ambiguous() {
+        let cases: Vec<(&str, kcode_rpc::Error)> = vec![
+            ("empty causes", rpc_error(vec![])),
+            (
+                "unlisted orchestrator error",
+                rpc_error(vec![fail(json!({
+                    "_tag": "OrchestratorDomainEventStreamError",
+                }))]),
+            ),
+            (
+                "auth error passed through unwrapped",
+                rpc_error(vec![fail(
+                    json!({ "_tag": "EnvironmentAuthorizationError" }),
+                )]),
+            ),
+            (
+                "wrapper with unknown nested cause",
+                rpc_error(vec![fail(json!({
+                    "_tag": "OrchestrationV2DispatchCommandError",
+                    "message": "Failed to dispatch orchestration V2 command",
+                    "cause": { "name": "SqliteError", "message": "database is locked" },
+                }))]),
+            ),
+            (
+                "wrapper without a cause",
+                rpc_error(vec![fail(json!({
+                    "_tag": "OrchestrationV2DispatchCommandError",
+                    "message": "Failed to dispatch orchestration V2 command",
+                }))]),
+            ),
+            (
+                "dispatch wrapper ending in an unknown cause",
+                rpc_error(vec![fail(json!({
+                    "_tag": "OrchestrationV2DispatchCommandError",
+                    "cause": {
+                        "name": "OrchestratorDispatchError",
+                        "cause": { "name": "WeirdError", "message": "boom" },
+                    },
+                }))]),
+            ),
+            (
+                "listed tag only inside message text",
+                rpc_error(vec![fail(json!({
+                    "_tag": "OrchestrationV2DispatchCommandError",
+                    "detail": "OrchestratorCommandRejectedError",
+                    "cause": { "name": "UnknownError", "message": "OrchestratorCommandRejectedError" },
+                }))]),
+            ),
+            (
+                "mixed listed and unknown fails",
+                rpc_error(vec![
+                    fail(json!({ "_tag": "OrchestratorCommandRejectedError" })),
+                    fail(json!({ "_tag": "OrchestratorDomainEventStreamError" })),
+                ]),
+            ),
+            (
+                "mixed fail and die",
+                rpc_error(vec![
+                    fail(json!({ "_tag": "OrchestratorCommandRejectedError" })),
+                    json!({ "_tag": "Die", "defect": "boom" }),
+                ]),
+            ),
+            (
+                "die only",
+                rpc_error(vec![json!({ "_tag": "Die", "defect": "boom" })]),
+            ),
+            (
+                "fail without an error",
+                rpc_error(vec![json!({ "_tag": "Fail" })]),
+            ),
+            (
+                "fail error is a bare listed string",
+                rpc_error(vec![fail(json!("OrchestratorCommandRejectedError"))]),
+            ),
+            (
+                "defect frame",
+                kcode_rpc::Error::Defect {
+                    defect: json!({ "name": "OrchestratorCommandRejectedError" }),
+                },
+            ),
+            (
+                "protocol",
+                kcode_rpc::Error::Protocol("OrchestratorCommandRejectedError".into()),
+            ),
+            (
+                "transport",
+                kcode_rpc::Error::Transport("OrchestratorCommandRejectedError".into()),
+            ),
+            ("disconnected", kcode_rpc::Error::Disconnected),
+            ("subscription ended", kcode_rpc::Error::SubscriptionEnded),
+        ];
+        for (why, error) in &cases {
+            assert!(!definitely_refused(error), "{why}");
+        }
+    }
+
+    #[test]
+    fn never_resolving_reply_times_out_as_transport() {
+        assert_eq!(DISPATCH_TIMEOUT, Duration::from_secs(15));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("runtime");
+        let result = runtime.block_on(with_dispatch_timeout(
+            Duration::from_millis(10),
+            std::future::pending::<Result<(), kcode_rpc::Error>>(),
+        ));
+        match &result {
+            Err(kcode_rpc::Error::Transport(message)) => {
+                assert_eq!(message, DISPATCH_TIMEOUT_MESSAGE);
+            }
+            other => panic!("expected fixed transport timeout, got {other:?}"),
+        }
+        assert!(!definitely_refused(&result.unwrap_err()));
+    }
+
+    #[test]
+    fn ready_reply_passes_timeout_helper_unchanged() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("runtime");
+        let ok = runtime.block_on(with_dispatch_timeout(Duration::from_secs(15), async {
+            Ok::<(), kcode_rpc::Error>(())
+        }));
+        assert_eq!(ok, Ok(()));
+        let err = runtime.block_on(with_dispatch_timeout(Duration::from_secs(15), async {
+            Err::<(), kcode_rpc::Error>(kcode_rpc::Error::Disconnected)
+        }));
+        assert!(matches!(err, Err(kcode_rpc::Error::Disconnected)));
     }
 }

@@ -395,6 +395,28 @@ impl ShellState {
         self.failed.remove(&key);
     }
 
+    /// Remove and return the failed send for `thread_id`, if any. The
+    /// caller takes it synchronously before enqueueing a resend, so a
+    /// second click or submit finds nothing and cannot mint a second
+    /// send while the first is still in flight.
+    pub fn take_failed(&mut self, thread_id: &str) -> Option<FailedSend> {
+        self.failed.remove(&self.draft_key(thread_id))
+    }
+
+    /// Like `take_failed`, but only when the failed text is exactly
+    /// `text` — a normal composer resubmit of the rejected words.
+    /// Different (newer) text leaves the recorded failure untouched.
+    pub fn take_failed_matching(&mut self, thread_id: &str, text: &str) -> Option<FailedSend> {
+        if self
+            .failed_for(thread_id)
+            .is_some_and(|failed| failed.text == text)
+        {
+            self.take_failed(thread_id)
+        } else {
+            None
+        }
+    }
+
     pub fn apply_sent(&mut self, thread_id: &str) {
         let key = self.draft_key(thread_id);
         self.failed.remove(&key);
@@ -765,5 +787,73 @@ mod tests {
             "1".to_string(),
         );
         assert_eq!(s.draft_for("t1"), "draft in B");
+    }
+
+    #[test]
+    fn take_failed_consumes_failure_once_and_keeps_newer_draft() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t1", "p1", "a", "2026-12-10T10:00:00Z")],
+        );
+        assert!(s.apply_rejected("t1", "unsent words", "server busy"));
+        // Typing done after the rejection is a newer draft.
+        s.set_draft("t1", "newer typing");
+        let taken = s
+            .take_failed("t1")
+            .expect("retry consumes the recorded failure synchronously");
+        assert_eq!(taken.text, "unsent words");
+        assert_eq!(taken.reason, "server busy");
+        assert_eq!(
+            s.draft_for("t1"),
+            "newer typing",
+            "take never touches the draft"
+        );
+        // A fast second click/submit finds nothing to resend. An
+        // ambiguous outcome for the resend records no new rejection,
+        // so no retry action reappears for it either.
+        assert!(s.take_failed("t1").is_none());
+        assert!(s.failed_for("t1").is_none());
+    }
+
+    #[test]
+    fn take_failed_matching_only_takes_identical_resubmit() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t1", "p1", "a", "2026-12-10T10:00:00Z")],
+        );
+        assert!(s.apply_rejected("t1", "unsent words", "server busy"));
+        // Edited text is a different send: the failure stays recorded.
+        assert!(s.take_failed_matching("t1", "edited words").is_none());
+        assert_eq!(
+            s.failed_for("t1").map(|f| f.text.as_str()),
+            Some("unsent words")
+        );
+        // Resubmitting the identical rejected text consumes it once.
+        let taken = s
+            .take_failed_matching("t1", "unsent words")
+            .expect("identical resubmit takes the failure before enqueue");
+        assert_eq!(taken.reason, "server busy");
+        assert!(s.take_failed_matching("t1", "unsent words").is_none());
+        assert!(s.failed_for("t1").is_none());
+    }
+
+    #[test]
+    fn shell_disappears_without_replacement_clears_selection_keeps_draft() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t1", "p1", "a", "2026-12-10T10:00:00Z")],
+        );
+        assert_eq!(s.selected.as_deref(), Some("t1"));
+        // Draft captured under the outgoing selection/env before the
+        // shell snapshot replaces it.
+        s.set_draft("t1", "keep me");
+        let picked = s.apply_shell(vec![project("p1", "P1")], Vec::new());
+        assert_eq!(picked, None, "no replacement thread to select");
+        assert_eq!(s.selected, None);
+        assert_eq!(s.draft_for("t1"), "keep me");
+        assert!(!s.loading_thread);
     }
 }
