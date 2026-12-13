@@ -7,11 +7,14 @@
 //! `peerLinks.names` always answers with the stored link names (no
 //! status), while `peerLinks.list` also probes each link for a
 //! reachable/unreachable/expired status but needs the higher
-//! manage-access scope. The fetch runs both concurrently under one
-//! timeout: when `list` is not permitted (or times out, or fails),
-//! the names with `unknown` status are the fallback, and only when
-//! both fail does the fetch report no peers at all. Peer addresses
-//! and other summary fields are never read into the model (see
+//! manage-access scope. The fetch runs both concurrently: when
+//! `list` is not permitted (or times out, or fails), the names with
+//! `unknown` status are the fallback, and only when both fail does
+//! the fetch report no peers at all. An initial fetch reports the
+//! names as soon as they land and the probed merge when `list`
+//! lands, so the first directory never waits on the probe (see
+//! `fetch_peer_names`/`fetch_peer_list`). Peer addresses and other
+//! summary fields are never read into the model (see
 //! `crate::tree::decode_peers`).
 
 use std::time::Duration;
@@ -96,6 +99,21 @@ async fn call_peers(client: &kcode_rpc::Client, tag: &str) -> Option<Vec<Peer>> 
     tree::decode_peers(&value).ok()
 }
 
+/// The `peerLinks.names` source alone: stored unexpired link names
+/// with `unknown` status, answered from the server's stored rows
+/// with no peer probe (the read scope every thread reader holds).
+pub(super) async fn fetch_peer_names(client: &kcode_rpc::Client) -> Option<Vec<Peer>> {
+    call_peers(client, TAG_PEER_NAMES).await
+}
+
+/// The `peerLinks.list` source alone: probed statuses, answered
+/// only for the higher manage-access scope. The server probes each
+/// link concurrently under a 3s listing bound, so an offline peer
+/// resolves as `unreachable` inside [`PEER_CALL_TIMEOUT`].
+pub(super) async fn fetch_peer_list(client: &kcode_rpc::Client) -> Option<Vec<Peer>> {
+    call_peers(client, TAG_PEER_LIST).await
+}
+
 /// Fetch the current peers from both unary sources concurrently and
 /// merge them (see [`merge_peer_sources`]). Runs in a spawned task in
 /// the actor, so a slow or refused `list` never blocks connection
@@ -103,8 +121,8 @@ async fn call_peers(client: &kcode_rpc::Client, tag: &str) -> Option<Vec<Peer>> 
 /// one `Directory` event.
 pub(super) async fn fetch_peers(client: &kcode_rpc::Client) -> Option<Vec<Peer>> {
     let (names, listed) = tokio::join!(
-        call_peers(client, TAG_PEER_NAMES),
-        call_peers(client, TAG_PEER_LIST),
+        fetch_peer_names(client),
+        fetch_peer_list(client),
     );
     merge_peer_sources(names, listed)
 }
@@ -112,6 +130,15 @@ pub(super) async fn fetch_peers(client: &kcode_rpc::Client) -> Option<Vec<Peer>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_timeout_bounds_the_server_list_probe() {
+        // `PeerLinks.statusOf` bounds each listing probe at 3s
+        // (concurrently per peer) and resolves offline peers inside
+        // that bound, so the client timeout must stay above it for
+        // probed statuses to arrive instead of timing out locally.
+        assert!(PEER_CALL_TIMEOUT > Duration::from_secs(3));
+    }
 
     fn peer(env: &str, label: &str, status: &str) -> Peer {
         Peer {

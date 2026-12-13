@@ -237,6 +237,11 @@ const PEERS_LOAD_FAILED_REASON: &str = "peer directory could not be loaded";
 /// Visible signal when the suites stream ends: the cached suites
 /// stay up, and a refresh (which resubscribes) is the retry path.
 const SUITES_STREAM_LOST_REASON: &str = "suites directory stream ended; retry";
+/// Visible stop when resubscribing after a re-exchanged token
+/// fails: the one permitted exchange for this outage is spent, so
+/// the reconnect timer must not trade the fresh token for another
+/// one. A manual retry resumes with the saved fresh token.
+const RESUBSCRIBE_AFTER_EXCHANGE_REASON: &str = "connection could not be restored; try again";
 
 /// Handle to the actor. Send commands in, drain events out. Dropping
 /// the handle stops the actor and closes the socket only; saved
@@ -279,6 +284,7 @@ impl Session {
                 directory_generation: 0,
                 peers_fetch_seq: 0,
                 suites_seen: false,
+                peers_seen: false,
                 auto_resume_done: false,
                 selected: None,
                 shell_threads: Vec::new(),
@@ -679,7 +685,10 @@ struct DispatchOutcome {
 /// spawned in the same epoch (stale fetch id), is dropped instead of
 /// publishing another server's — or an older fetch's — peers.
 /// `publish` marks an explicit `RefreshDirectory` fetch, whose
-/// result is published even before the first suites snapshot.
+/// result is published even before the first suites snapshot. An
+/// initial fetch reports twice under one fetch id — the names as
+/// soon as they land, then the probed merge — so the first
+/// directory waits only on the names, never on the list probe.
 struct PeersOutcome {
     generation: u64,
     fetch_id: u64,
@@ -732,6 +741,15 @@ struct Actor {
     /// peer fetches cache silently until then so an empty-suites
     /// directory is never published on their say-so.
     suites_seen: bool,
+    /// True once the initial peer fetch has resolved in this epoch
+    /// (names or merged peers, or total failure): suites snapshots
+    /// decoded before then are held silently so no directory ever
+    /// publishes suites beside not-yet-loaded peers, which would
+    /// read as every remote member `Not linked`. The initial fetch
+    /// reports names first, so the hold lasts one round trip, not
+    /// the list probe. Reconnects in the same epoch keep the last
+    /// resolved value (and cached peers) until the refresh lands.
+    peers_seen: bool,
     /// `AutoResume` is a one-shot startup command.
     auto_resume_done: bool,
     selected: Option<String>,
@@ -791,6 +809,7 @@ impl Actor {
         self.directory = crate::tree::Directory::default();
         self.directory_generation = self.directory_generation.wrapping_add(1);
         self.suites_seen = false;
+        self.peers_seen = false;
     }
 
     /// Spawn the nonblocking peer fetch for the current connection
@@ -799,6 +818,15 @@ impl Actor {
     /// refresh whose result goes out even before the first suites
     /// snapshot. A slow or refused call never delays `Connected`
     /// or shell traffic.
+    ///
+    /// The first fetch of an epoch (`peers_seen` false) is staged:
+    /// both sources start together, the names outcome is reported
+    /// as soon as it lands (stored rows only, no probe), and the
+    /// probed merge follows under the same fetch id when `list`
+    /// lands — skipped when `list` failed, since the names already
+    /// stand as the fallback. A later fetch reports the merge once,
+    /// so a refresh never downgrades probed statuses to `unknown`
+    /// while it runs.
     fn spawn_peers_fetch(&mut self, publish: bool) {
         if !self.connected() {
             return;
@@ -809,16 +837,48 @@ impl Actor {
         self.peers_fetch_seq = self.peers_fetch_seq.wrapping_add(1);
         let generation = self.directory_generation;
         let fetch_id = self.peers_fetch_seq;
+        let initial = !self.peers_seen;
         let tx = self.peers_tx.clone();
-        tokio::spawn(async move {
-            let peers = directory::fetch_peers(&client).await;
-            let _ = tx.send(PeersOutcome {
-                generation,
-                fetch_id,
-                publish,
-                peers,
+        if initial {
+            let names_client = client.clone();
+            tokio::spawn(async move {
+                let list_client = client.clone();
+                let list_task =
+                    tokio::spawn(async move { directory::fetch_peer_list(&list_client).await });
+                let names = directory::fetch_peer_names(&names_client).await;
+                if let Some(peers) = &names {
+                    let _ = tx.send(PeersOutcome {
+                        generation,
+                        fetch_id,
+                        publish,
+                        peers: Some(peers.clone()),
+                    });
+                }
+                let listed: Option<Vec<crate::tree::Peer>> =
+                    list_task.await.unwrap_or_default();
+                // Names already stand when `list` failed; only a
+                // landed list, or both sources failing, changes the
+                // outcome (the latter resolves loading visibly).
+                if listed.is_some() || names.is_none() {
+                    let _ = tx.send(PeersOutcome {
+                        generation,
+                        fetch_id,
+                        publish,
+                        peers: directory::merge_peer_sources(names, listed),
+                    });
+                }
             });
-        });
+        } else {
+            tokio::spawn(async move {
+                let peers = directory::fetch_peers(&client).await;
+                let _ = tx.send(PeersOutcome {
+                    generation,
+                    fetch_id,
+                    publish,
+                    peers,
+                });
+            });
+        }
     }
 
     fn on_peers_outcome(&mut self, outcome: PeersOutcome) {
@@ -830,18 +890,24 @@ impl Actor {
         match outcome.peers {
             Some(peers) => {
                 self.directory.peers = peers;
+                self.peers_seen = true;
                 // Never publish an empty-suites directory on a peer
                 // fetch's say-so: until the first suites snapshot,
                 // the peers simply ride along with it (an explicit
-                // refresh publishes regardless).
+                // refresh publishes regardless). A suites snapshot
+                // held for this first outcome publishes here with
+                // its peers beside it.
                 if self.suites_seen || outcome.publish {
                     self.emit_directory();
                 }
             }
             None => {
                 // Both sources failed: resolve loading with the
-                // cached directory and a visible failure. The next
-                // refresh retries; the connection itself is fine.
+                // cached directory and a visible failure, and mark
+                // the initial directory resolved so a held suites
+                // snapshot is not trapped behind a dead fetch. The
+                // next refresh retries; the connection itself is fine.
+                self.peers_seen = true;
                 self.emit_directory();
                 self.emit(Event::Error(PEERS_LOAD_FAILED_REASON.to_string()));
             }
@@ -851,12 +917,20 @@ impl Actor {
     /// One suites stream value: a decoded snapshot replaces the
     /// cached suites and publishes the directory (carrying any
     /// peers already fetched); a malformed value is an accessory
-    /// failure and keeps everything as it was.
+    /// failure and keeps everything as it was. The first snapshot
+    /// of an epoch is held until the initial peer fetch resolves
+    /// (the names outcome, one round trip): publishing it beside
+    /// still-empty peers would disable every remote member as
+    /// `Not linked` until the fetch lands. The peer outcome then
+    /// publishes suites and peers together, in either arrival
+    /// order.
     fn on_suites_value(&mut self, value: &Value) {
         if let Some(suites) = directory::decode_suites_value(value) {
             self.directory.suites = suites;
             self.suites_seen = true;
-            self.emit_directory();
+            if self.peers_seen {
+                self.emit_directory();
+            }
         }
     }
 
@@ -1058,6 +1132,25 @@ impl Actor {
             ResumeStop::Terminal(error) => self.terminal_shutdown(&error).await,
             ResumeStop::Visible(visible) => self.stop_session(reason, visible).await,
         }
+    }
+
+    /// Resubscribe after a reconnect that may have minted a fresh
+    /// token, stopping visibly instead of letting the timer
+    /// exchange again when that resubscribe fails. A terminal
+    /// failure has already stopped the session inside
+    /// `resubscribe_after_reconnect` (`want_connected` false), so
+    /// it is never stopped twice; an unchanged token keeps the
+    /// ordinary reconnect backoff.
+    async fn resubscribe_exchanged(&mut self, token_changed: bool) -> bool {
+        let resubscribed = self.resubscribe_after_reconnect().await;
+        if !resubscribed && token_changed && self.want_connected {
+            self.stop_session(
+                RESUBSCRIBE_AFTER_EXCHANGE_REASON,
+                RESUBSCRIBE_AFTER_EXCHANGE_REASON.to_string(),
+            )
+            .await;
+        }
+        resubscribed
     }
 
     /// After an authoritative shell list arrives, a selected thread
@@ -1465,6 +1558,7 @@ impl Actor {
                         return match poc::resume_saved(&self.home, &found, &token).await {
                             Ok(client) => {
                                 let new_token = client.token().to_string();
+                                let token_changed = new_token != token;
                                 // Persist before adopting: a session
                                 // whose fresh token cannot be stored
                                 // is closed and failed visibly, never
@@ -1480,7 +1574,7 @@ impl Actor {
                                     Ok(()) => {
                                         self.client = Some(client);
                                         self.endpoint = Some(found);
-                                        self.resubscribe_after_reconnect().await
+                                        self.resubscribe_exchanged(token_changed).await
                                     }
                                     Err(reason) => {
                                         let _ = client.close().await;
@@ -1530,6 +1624,7 @@ impl Actor {
                 match poc::resume_saved(&self.home, &old_endpoint, &token).await {
                     Ok(client) => {
                         let new_token = client.token().to_string();
+                        let token_changed = new_token != token;
                         // Persist before adopting (see the
                         // port-change path): close and stop visibly
                         // on a save failure instead of adopting a
@@ -1545,7 +1640,7 @@ impl Actor {
                             Ok(()) => {
                                 self.client = Some(client);
                                 self.endpoint = Some(old_endpoint);
-                                self.resubscribe_after_reconnect().await
+                                self.resubscribe_exchanged(token_changed).await
                             }
                             Err(reason) => {
                                 let _ = client.close().await;
@@ -2468,6 +2563,7 @@ mod tests {
             directory_generation: 0,
             peers_fetch_seq: 0,
             suites_seen: false,
+            peers_seen: false,
             auto_resume_done: false,
             selected: None,
             shell_threads: Vec::new(),
@@ -2749,6 +2845,8 @@ mod tests {
     fn suites_snapshot_publishes_directory_malformed_keeps_it() {
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let mut actor = test_actor(events.clone());
+        // Peers already resolved this epoch: snapshots publish at once.
+        actor.peers_seen = true;
         actor.on_suites_value(&json!({
             "suites": [{
                 "id": "suite-1",
@@ -2903,6 +3001,119 @@ mod tests {
             &drained[0],
             Event::Directory(directory) if directory.suites.is_empty()
         ));
+    }
+
+    fn suites_snapshot() -> Value {
+        json!({
+            "suites": [{
+                "id": "suite-1",
+                "title": "Alpha",
+                "coordinatorThreadId": "coord-1",
+                "archivedAt": null,
+                "members": [],
+            }],
+        })
+    }
+
+    #[test]
+    fn suites_before_initial_peers_is_held_until_peers_land() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        // The suites stream wins the race: the snapshot is cached
+        // but nothing publishes, so no directory ever shows suites
+        // beside empty peers (every remote member `Not linked`).
+        actor.on_suites_value(&suites_snapshot());
+        assert!(drain_events(&events).is_empty());
+        assert!(actor.suites_seen);
+        assert!(!actor.peers_seen);
+        assert_eq!(actor.directory.suites.len(), 1);
+        // The initial (names) outcome publishes suites and peers
+        // together, coordinator included.
+        actor.on_peers_outcome(peers_outcome(
+            0,
+            0,
+            false,
+            Some(vec![peer("env-b", "Beta", "unknown")]),
+        ));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.suites.len() == 1
+                    && directory.suites[0].coordinator_thread_id == "coord-1"
+                    && directory.peers == vec![peer("env-b", "Beta", "unknown")]
+        ));
+        assert!(actor.peers_seen);
+        // From here snapshots publish immediately again.
+        actor.on_suites_value(&suites_snapshot());
+        assert_eq!(drain_events(&events).len(), 1);
+        // A reset re-arms the hold for the next epoch.
+        actor.reset_directory();
+        assert!(!actor.peers_seen && !actor.suites_seen);
+    }
+
+    #[test]
+    fn initial_names_then_list_outcomes_both_apply_under_one_fetch() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.suites_seen = true;
+        actor.peers_fetch_seq = 3;
+        // Stage one: names (`unknown`) publish at once so linked
+        // members open on the names-only fallback.
+        actor.on_peers_outcome(peers_outcome(
+            0,
+            3,
+            false,
+            Some(vec![peer("env-b", "Beta", "unknown")]),
+        ));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.peers == vec![peer("env-b", "Beta", "unknown")]
+        ));
+        // Stage two: the probed merge under the same fetch id
+        // upgrades the status instead of being dropped as stale.
+        actor.on_peers_outcome(peers_outcome(
+            0,
+            3,
+            false,
+            Some(vec![peer("env-b", "Beta", "unreachable")]),
+        ));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.peers == vec![peer("env-b", "Beta", "unreachable")]
+        ));
+    }
+
+    #[test]
+    fn suites_held_until_initial_peers_fail_then_snapshot_publishes() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.on_suites_value(&suites_snapshot());
+        assert!(drain_events(&events).is_empty(), "held for initial peers");
+        // Both sources fail: the held suites resolve beside the
+        // cached (empty) peers with the visible failure.
+        actor.on_peers_outcome(peers_outcome(0, 0, false, None));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 2, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.suites.len() == 1 && directory.peers.is_empty()
+        ));
+        assert!(matches!(
+            &drained[1],
+            Event::Error(message) if message == PEERS_LOAD_FAILED_REASON
+        ));
+        assert!(actor.peers_seen, "failure resolves the initial hold");
+        actor.on_suites_value(&suites_snapshot());
+        assert_eq!(drain_events(&events).len(), 1);
     }
 
     #[test]
@@ -3126,6 +3337,7 @@ mod tests {
             "could not reach the server",
             "server returned HTTP 503",
             poc::PERMANENT_PAIRING_CODE_REJECTED_MESSAGE,
+            poc::PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE,
             "saved session is not valid",
         ] {
             assert!(matches!(resume_stop(reason, "env-1"), ResumeStop::Visible(message) if message == reason), "{reason}");
@@ -3162,6 +3374,84 @@ mod tests {
             e,
             Event::Error(message) if message.contains("pair again")
         )));
+    }
+
+    #[test]
+    fn exchanged_token_resubscribe_failure_stops_visibly_and_clears_pending() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.want_connected = true;
+        actor.selected = Some("t-1".to_string());
+        actor.directory.peers = vec![peer("env-a", "Alpha", "reachable")];
+        actor.queue.push_back(send_pending("t-1", "never sent", 0));
+        actor.inflight.push(InFlight {
+            seq: 7,
+            pending: send_pending("t-1", "maybe sent", 1),
+        });
+        // No client under the test actor: the shell resubscribe
+        // fails non-terminally (Disconnected), modeling a fresh
+        // token whose resubscribe did not land.
+        assert!(!block_on(actor.resubscribe_exchanged(true)));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 5, "{drained:?}");
+        // The never-dispatched send returns for retry with the
+        // stop reason; the attempted send stays uncertain, never
+        // a retryable Rejected. Disconnected precedes the
+        // visible error exactly once.
+        assert!(matches!(
+            &drained[0],
+            Event::Rejected { text, reason, .. }
+                if text == "never sent" && reason == RESUBSCRIBE_AFTER_EXCHANGE_REASON
+        ));
+        assert!(matches!(
+            &drained[1],
+            Event::Error(message) if message == UNCERTAIN_SEND
+        ));
+        assert!(matches!(drained[2], Event::Disconnected));
+        assert!(matches!(
+            &drained[3],
+            Event::Directory(directory) if *directory == crate::tree::Directory::default()
+        ));
+        assert!(matches!(
+            &drained[4],
+            Event::Error(message) if message == RESUBSCRIBE_AFTER_EXCHANGE_REASON
+        ));
+        assert!(
+            !actor.want_connected,
+            "the timer must not exchange the fresh token again"
+        );
+        assert!(actor.reconnect_due.is_none());
+        assert!(
+            actor.queue.is_empty() && actor.inflight.is_empty(),
+            "pending cleared safely"
+        );
+        assert!(actor.selected.is_none());
+        assert!(actor.directory.peers.is_empty());
+    }
+
+    #[test]
+    fn same_token_failure_keeps_reconnect_and_terminal_stop_is_not_repeated() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.want_connected = true;
+        actor.queue.push_back(send_pending("t-1", "queued", 0));
+        // Unchanged token: no stop and no pending loss, so the
+        // ordinary reconnect backoff in `reconnect_now` applies.
+        assert!(!block_on(actor.resubscribe_exchanged(false)));
+        assert!(drain_events(&events).is_empty());
+        assert!(actor.want_connected);
+        assert_eq!(actor.queue.len(), 1);
+        actor.schedule_retry();
+        assert!(actor.reconnect_due.is_some(), "ordinary backoff preserved");
+        // Already terminal (`want_connected` false): never stop twice.
+        actor.want_connected = false;
+        actor.reconnect_due = None;
+        assert!(!block_on(actor.resubscribe_exchanged(true)));
+        assert!(
+            drain_events(&events).is_empty(),
+            "no duplicate terminal events"
+        );
+        assert_eq!(actor.queue.len(), 1);
     }
 
     #[test]

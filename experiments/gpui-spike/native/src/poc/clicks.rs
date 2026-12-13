@@ -454,13 +454,25 @@ pub fn record_mouse_down(id: &str) {
     });
 }
 
+/// Static classification of a disabled row's short reason:
+/// `(nonempty, genuine_offline, not_linked)`. The reason text
+/// itself is never stored or printed, so it cannot leak into
+/// smoke diagnostics — only these booleans survive.
+fn disabled_flags(reason: &str) -> (bool, bool, bool) {
+    let reason = reason.trim();
+    (
+        !reason.is_empty(),
+        reason == "Offline",
+        reason == "Not linked",
+    )
+}
+
 /// Called by the POC sidebar from a disabled row's canvas prepaint
 /// with the row id (the scoped key for linked rows) and its short
-/// visible reason. Only whether a non-empty reason was recorded is
-/// kept — the reason text itself is never stored or printed, so it
-/// cannot leak into smoke diagnostics. Stored only while tree mode
-/// is active.
+/// visible reason. Only the [`disabled_flags`] booleans are kept —
+/// see there. Stored only while tree mode is active.
 pub fn record_disabled(id: &str, reason: &str) {
+    let (nonempty, offline, not_linked) = disabled_flags(reason);
     with_tree(|t| {
         if !t.active {
             return;
@@ -469,7 +481,9 @@ pub fn record_disabled(id: &str, reason: &str) {
         t.disabled.insert(
             id.to_string(),
             TreeDisabledRec {
-                nonempty: !reason.trim().is_empty(),
+                nonempty,
+                offline,
+                not_linked,
                 seq: t.seq,
             },
         );
@@ -1776,6 +1790,10 @@ struct TreeHeaderRec {
 
 struct TreeDisabledRec {
     nonempty: bool,
+    /// The recorded reason was the genuine `Offline` text.
+    offline: bool,
+    /// The recorded reason was `Not linked` (no peer entry yet).
+    not_linked: bool,
     seq: u64,
 }
 
@@ -1954,6 +1972,20 @@ fn t_disabled_fresh(key: &str, cutoff: u64) -> bool {
     })
 }
 
+/// Whether a disabled reason matching `want` was recorded for
+/// the key after the freshness cutoff.
+fn t_disabled_fresh_where<F: Fn(&TreeDisabledRec) -> bool>(
+    key: &str,
+    cutoff: u64,
+    want: F,
+) -> bool {
+    with_tree(|t| {
+        t.disabled
+            .get(key)
+            .is_some_and(|r| r.seq > cutoff && want(r))
+    })
+}
+
 /// Whether a non-empty disabled reason was ever recorded for the
 /// key (diagnostics only; the reason text is never stored).
 fn t_disabled_any(key: &str) -> bool {
@@ -1968,6 +2000,26 @@ struct RoleDiag {
     fresh: bool,
     thread: bool,
     title_ok: bool,
+}
+
+/// Peer-health booleans for the linked/offline fixture peers.
+/// Static labels only — no peer status text, label, or env id.
+#[derive(Clone, Copy, Default)]
+struct PeerHealth {
+    linked_present: bool,
+    linked_reachable: bool,
+    linked_unreachable: bool,
+    offline_present: bool,
+    offline_reachable: bool,
+    offline_unreachable: bool,
+    linked_row_fresh: bool,
+    linked_disabled_fresh: bool,
+    linked_enabled_fresh: bool,
+    offline_row_fresh: bool,
+    offline_disabled_fresh: bool,
+    offline_receipt_fresh: bool,
+    not_linked_receipt_fresh: bool,
+    eligible: bool,
 }
 
 fn t_down_count(key: &str) -> u64 {
@@ -2161,6 +2213,58 @@ impl PocRoot {
             && t_fresh(&cfg.key_of(TreeTarget::Maestro), snap.fresh_cutoff)
     }
 
+    /// Peer health for the fixture peers. The directory can
+    /// arrive before peer health: until it does, every peer row
+    /// renders briefly `Not linked` and disabled, which must
+    /// never count as the offline member's genuine `Offline`
+    /// nor as the linked member being enabled. `eligible` (the
+    /// gate for the initial disclosure clicks and every
+    /// required-member case) needs the linked peer reachable,
+    /// the offline peer unreachable, a fresh genuine `Offline`
+    /// receipt on an offline row, and the linked row enabled in
+    /// a fresh rendered frame (row fresh, no fresh disabled
+    /// receipt).
+    fn tree_peer_health(&self, snap: &TreeSnap, cfg: &TreeCfg) -> PeerHealth {
+        let linked_peer = self.state.peer_for(&cfg.info.linked_env);
+        let offline_peer = self.state.peer_for(&cfg.info.offline_env);
+        let linked_key = cfg.key_of(TreeTarget::Linked);
+        let linked_row_fresh = t_fresh(&linked_key, snap.fresh_cutoff);
+        let linked_disabled_fresh = t_disabled_fresh(&linked_key, snap.fresh_cutoff);
+        let linked_enabled_fresh = linked_row_fresh && !linked_disabled_fresh;
+        let offline_keys = cfg.offline_candidates();
+        let offline_row_fresh = t_any_fresh(&offline_keys, snap.fresh_cutoff);
+        let offline_disabled_fresh = offline_keys
+            .iter()
+            .any(|k| t_disabled_fresh(k, snap.fresh_cutoff));
+        let offline_receipt_fresh = offline_keys
+            .iter()
+            .any(|k| t_disabled_fresh_where(k, snap.fresh_cutoff, |r| r.offline));
+        let not_linked_receipt_fresh = offline_keys
+            .iter()
+            .any(|k| t_disabled_fresh_where(k, snap.fresh_cutoff, |r| r.not_linked));
+        let linked_reachable = linked_peer.is_some_and(|p| p.status == "reachable");
+        let offline_unreachable = offline_peer.is_some_and(|p| p.status == "unreachable");
+        PeerHealth {
+            linked_present: linked_peer.is_some(),
+            linked_reachable,
+            linked_unreachable: linked_peer.is_some_and(|p| p.status == "unreachable"),
+            offline_present: offline_peer.is_some(),
+            offline_reachable: offline_peer.is_some_and(|p| p.status == "reachable"),
+            offline_unreachable,
+            linked_row_fresh,
+            linked_disabled_fresh,
+            linked_enabled_fresh,
+            offline_row_fresh,
+            offline_disabled_fresh,
+            offline_receipt_fresh,
+            not_linked_receipt_fresh,
+            eligible: linked_reachable
+                && offline_unreachable
+                && offline_receipt_fresh
+                && linked_enabled_fresh,
+        }
+    }
+
     /// True once the live directory carries the harness fixture
     /// suite itself (id, coordinator, and the local/linked/offline/
     /// settled members). Direction decisions wait for this: before
@@ -2290,6 +2394,27 @@ impl PocRoot {
             cfg.offline_candidates().iter().any(|k| t_disabled_any(k)),
             self.show_settled,
             self.state.suite_expanded(&cfg.info.suite_id)
+        );
+        let peer = self.tree_peer_health(snap, cfg);
+        println!(
+            "poc-tree-smoke: peer_linked present={} reachable={} unreachable={} row_fresh={} disabled_fresh={} enabled_fresh={}",
+            peer.linked_present,
+            peer.linked_reachable,
+            peer.linked_unreachable,
+            peer.linked_row_fresh,
+            peer.linked_disabled_fresh,
+            peer.linked_enabled_fresh
+        );
+        println!(
+            "poc-tree-smoke: peer_offline present={} reachable={} unreachable={} row_fresh={} disabled_fresh={} offline_receipt_fresh={} not_linked_receipt_fresh={} eligible={}",
+            peer.offline_present,
+            peer.offline_reachable,
+            peer.offline_unreachable,
+            peer.offline_row_fresh,
+            peer.offline_disabled_fresh,
+            peer.offline_receipt_fresh,
+            peer.not_linked_receipt_fresh,
+            peer.eligible
         );
     }
 
@@ -2421,7 +2546,11 @@ impl PocRoot {
                         None
                     }
                     TreeStep::SuiteReopen => {
-                        if !expanded || !self.tree_core_rows_fresh(snap, cfg) || !offline_fresh {
+                        if !expanded
+                            || !self.tree_core_rows_fresh(snap, cfg)
+                            || !offline_fresh
+                            || !self.tree_peer_health(snap, cfg).eligible
+                        {
                             return None;
                         }
                         println!("poc-tree-smoke: verified phase=suite_expand");
@@ -2440,7 +2569,10 @@ impl PocRoot {
                         // close-and-reopen proof as the initially-open
                         // path so both toggle directions are proven
                         // regardless of the starting state.
-                        if !expanded || !self.tree_core_rows_fresh(snap, cfg) {
+                        if !expanded
+                            || !self.tree_core_rows_fresh(snap, cfg)
+                            || !self.tree_peer_health(snap, cfg).eligible
+                        {
                             return None;
                         }
                         println!("poc-tree-smoke: verified phase=suite_expand");
@@ -2610,6 +2742,10 @@ impl PocRoot {
             t.settled_absent_streak
         });
         let connected = self.tree_connected();
+        // Required-member cases additionally need genuine peer
+        // health: a `Not linked` receipt must never satisfy the
+        // offline member (see `tree_peer_health`).
+        let peer_eligible = self.tree_peer_health(snap, cfg).eligible;
         let pass = match snap.step {
             TreeStep::SuiteAssertHidden => {
                 connected
@@ -2628,6 +2764,7 @@ impl PocRoot {
                     && maestro_fresh
                     && offline_fresh
                     && offline_disabled
+                    && peer_eligible
                     && self.tree_core_rows_fresh(snap, cfg)
             }
             TreeStep::AssertShown => {
@@ -2636,6 +2773,7 @@ impl PocRoot {
                     && maestro_fresh
                     && offline_fresh
                     && offline_disabled
+                    && peer_eligible
                     && self.tree_core_rows_fresh(snap, cfg)
             }
             TreeStep::AssertHiddenAgain => {
@@ -2755,7 +2893,16 @@ impl PocRoot {
                     None
                 } else if self.state.suite_expanded(&cfg.info.suite_id) {
                     let offline_fresh = t_any_fresh(&cfg.offline_candidates(), snap.fresh_cutoff);
-                    if self.tree_core_rows_fresh(&snap, &cfg) && offline_fresh {
+                    // Startup race: the fixture directory can
+                    // arrive before peer health, leaving every
+                    // peer row briefly `Not linked` and disabled.
+                    // Wait (within this stage's initial deadline,
+                    // never reset here) for genuine peer health
+                    // before the first disclosure click.
+                    if self.tree_core_rows_fresh(&snap, &cfg)
+                        && offline_fresh
+                        && self.tree_peer_health(&snap, &cfg).eligible
+                    {
                         // Freshly visible members on an open suite:
                         // prove the toggle both ways (close, hidden,
                         // reopen) before the initial assertions.
@@ -3258,6 +3405,17 @@ mod tests {
         let rendered = format!("{params:?}");
         assert!(!rendered.contains("do-not-print-this"), "{rendered}");
         assert!(rendered.contains("<redacted>"), "{rendered}");
+    }
+
+    #[test]
+    fn disabled_flags_distinguish_offline_from_not_linked() {
+        // The startup `Not linked` race must never read as the
+        // offline member's genuine `Offline` receipt.
+        assert_eq!(disabled_flags("Offline"), (true, true, false));
+        assert_eq!(disabled_flags("Not linked"), (true, false, true));
+        assert_eq!(disabled_flags("Link expired"), (true, false, false));
+        assert_eq!(disabled_flags("  "), (false, false, false));
+        assert_eq!(disabled_flags(" Offline "), (true, true, false));
     }
 
     #[test]

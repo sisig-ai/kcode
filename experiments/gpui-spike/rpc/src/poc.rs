@@ -102,7 +102,11 @@
 //!   origin override). A 401 from that exchange is a permanent
 //!   rejection: only the rejected entry is removed and the error is
 //!   [`PERMANENT_PAIRING_CODE_REJECTED_MESSAGE`] (classifiable as
-//!   [`ErrorKind::PermanentCodeRejected`]). Offline, 5xx, bearer 403,
+//!   [`ErrorKind::PermanentCodeRejected`]); if removing that entry
+//!   fails, the distinct sanitized storage failure
+//!   [`PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE`] advises
+//!   forgetting the saved server to clean the rejected code up
+//!   instead of claiming it was removed. Offline, 5xx, bearer 403,
 //!   protocol and descriptor failures never exchange and never
 //!   delete, and a pairing-storage read failure surfaces as a storage
 //!   error instead of looking like an empty store. `forget` forgets
@@ -185,6 +189,16 @@ fn invalid_address() -> String {
 pub const PERMANENT_PAIRING_CODE_REJECTED_MESSAGE: &str =
     "Permanent pairing code rejected. Pair again.";
 
+/// Exact user-facing message when a remembered permanent pairing
+/// code was rejected by the server during [`resume_saved`] but the
+/// rejected entry could not be removed from pairing storage.
+/// Classifiable as [`ErrorKind::StorageInvalid`]; unlike
+/// [`PERMANENT_PAIRING_CODE_REJECTED_MESSAGE`] it never claims the
+/// code at hand was forgotten, and it advises forgetting the saved
+/// server to clean the rejected code up.
+pub const PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE: &str =
+    "rejected pairing code could not be removed; forget the saved server to clean it up";
+
 /// Stable, safe classification of the `String` errors returned by this
 /// module, for the session actor. Variants carry no server body,
 /// transport detail, pairing code or token text.
@@ -266,7 +280,8 @@ pub fn classify_error(message: &str) -> ErrorKind {
         | "saved session could not be read"
         | "saved session could not be removed"
         | "saved pairing code is not valid"
-        | "pairing code could not be stored" => ErrorKind::StorageInvalid,
+        | "pairing code could not be stored"
+        | PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE => ErrorKind::StorageInvalid,
         _ => match message.strip_prefix("server returned HTTP ") {
             Some(rest) => match rest.trim().parse::<u16>() {
                 Ok(408) | Ok(429) | Ok(500..=599) => ErrorKind::Transient,
@@ -856,8 +871,9 @@ fn remember_pairing_code(
 }
 
 /// Remove exactly the rejected entry (same environment, stored origin
-/// and code); every other entry is preserved. Best-effort by design:
-/// the caller reports the permanent rejection regardless.
+/// and code); every other entry is preserved. A removal failure is
+/// returned for the caller to surface, never swallowed as a
+/// successful removal.
 fn remove_rejected_pairing_code(home: &Path, rejected: &StoredPairing) -> Result<(), String> {
     let mut entries = load_pairing_entries(home)?;
     let before = entries.len();
@@ -998,7 +1014,11 @@ fn find_pairing_entry<'a>(
 /// descriptor failure never trigger an exchange and never remove a
 /// remembered code. If the exchange itself is rejected with a typed
 /// 401, only that rejected entry is removed and the error is
-/// [`PERMANENT_PAIRING_CODE_REJECTED_MESSAGE`]; any other exchange
+/// [`PERMANENT_PAIRING_CODE_REJECTED_MESSAGE`]; if that removal
+/// itself fails, the error is the distinct storage failure
+/// [`PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE`], advising the
+/// saved server be forgotten to clean the rejected code up, never
+/// the removed claim; any other exchange
 /// failure preserves the entry and surfaces its safe description. A
 /// pairing-storage read failure after a bearer 401 surfaces visibly
 /// as a storage error (never as "no remembered code") and neither
@@ -1053,7 +1073,9 @@ pub async fn resume_saved(home: &Path, endpoint: &Endpoint, token: &str) -> Resu
     {
         Ok(token) => token,
         Err(RpcError::Unauthorized { .. }) => {
-            let _ = remove_rejected_pairing_code(home, &rejected_candidate);
+            if remove_rejected_pairing_code(home, &rejected_candidate).is_err() {
+                return Err(PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE.to_string());
+            }
             return Err(PERMANENT_PAIRING_CODE_REJECTED_MESSAGE.to_string());
         }
         Err(error) => return Err(safe(&error)),
@@ -2276,6 +2298,14 @@ mod tests {
             classify_error("saved pairing code is not valid"),
             ErrorKind::StorageInvalid
         );
+        assert_eq!(
+            classify_error(PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE),
+            ErrorKind::StorageInvalid
+        );
+        assert_ne!(
+            PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE,
+            PERMANENT_PAIRING_CODE_REJECTED_MESSAGE
+        );
         assert_eq!(classify_error("something unforeseen"), ErrorKind::Unknown);
     }
 
@@ -2579,6 +2609,7 @@ mod tests {
         accepted_tokens: Arc<StdMutex<Vec<String>>>,
         ws_force_status: Arc<StdMutex<Option<u16>>>,
         permanent_exchange_status: Arc<AtomicU64>,
+        pairing_link_copy: Arc<StdMutex<Option<PathBuf>>>,
     }
 
     struct Fixture {
@@ -2603,6 +2634,9 @@ mod tests {
             self.shared
                 .permanent_exchange_status
                 .store(status, AtomicOrdering::SeqCst);
+        }
+        fn set_pairing_link_copy(&self, copy: PathBuf) {
+            *self.shared.pairing_link_copy.lock().unwrap() = Some(copy);
         }
         fn endpoint(&self) -> Endpoint {
             Endpoint {
@@ -2744,6 +2778,16 @@ mod tests {
                         "{\"access_token\":\"fresh-token\",\"token_type\":\"Bearer\"}".to_string(),
                     )
                 } else if permanent_status == 401 {
+                    // Test hook: break pairing storage at the exact
+                    // moment the rejected exchange lands, so the
+                    // client's removal attempt fails deterministically
+                    // (the hard-linked file is refused).
+                    let copy = shared.pairing_link_copy.lock().unwrap().take();
+                    if let Some(copy) = copy
+                        && let Some(parent) = copy.parent()
+                    {
+                        let _ = std::fs::hard_link(parent.join("pairing.json"), &copy);
+                    }
                     (
                         401,
                         "Unauthorized",
@@ -2787,6 +2831,7 @@ mod tests {
             ])),
             ws_force_status: Arc::new(StdMutex::new(None)),
             permanent_exchange_status: Arc::new(AtomicU64::new(200)),
+            pairing_link_copy: Arc::new(StdMutex::new(None)),
         });
         let env_id = shared.env_id.clone();
         let shared_clone = shared.clone();
@@ -3371,6 +3416,43 @@ mod tests {
         assert_eq!(err, "server rejected the credentials");
         assert_eq!(fx.exchanges(), before);
         assert_eq!(load_pairing_entries(home.path()).unwrap().len(), 1);
+
+        fx.handle.abort();
+    }
+
+    #[tokio::test]
+    async fn resume_saved_rejected_code_removal_failure_surfaces_storage_error() {
+        let fx = start_fixture().await;
+        let home = TempHome::new("resume-rejected-removal-fails");
+        let ep = fx.endpoint();
+        let rejected = stored_pairing(FIXTURE_ENV, &fx.origin, &permanent_compact());
+        let entry_b = stored_pairing("env-b", "https://example.com:8443", OTHER_PERMANENT_COMPACT);
+        save_pairing_entries(home.path(), &[rejected.clone(), entry_b.clone()]).unwrap();
+        // The fixture hard-links pairing.json the moment the
+        // rejected exchange lands, so the removal attempt fails.
+        let copy = store_dir(home.path()).join("pairing-copy.json");
+        fx.set_pairing_link_copy(copy.clone());
+        fx.set_accepted_tokens(&["fresh-token"]);
+        fx.set_permanent_exchange_status(401);
+
+        let before = fx.exchanges();
+        let err = resume_saved(home.path(), &ep, "fixture-token")
+            .await
+            .unwrap_err();
+        assert_eq!(err, PERMANENT_PAIRING_CODE_REMOVAL_FAILED_MESSAGE);
+        assert_eq!(classify_error(&err), ErrorKind::StorageInvalid);
+        assert_ne!(err, PERMANENT_PAIRING_CODE_REJECTED_MESSAGE);
+        assert!(!err.contains(&permanent_compact()), "{err}");
+        assert!(!err.contains("marker-secret"), "{err}");
+        assert!(!err.contains("fixture-token"), "{err}");
+        assert_eq!(fx.exchanges() - before, 1, "exactly one exchange attempt");
+        // Removal was never claimed: once the hard link is gone,
+        // both entries are still stored untouched.
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!(
+            load_pairing_entries(home.path()).unwrap(),
+            vec![rejected, entry_b]
+        );
 
         fx.handle.abort();
     }
