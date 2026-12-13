@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// GPUI spike service harness (PK-008): node service/run.ts coexist | exec <command> | selftest | --help
+// GPUI spike service harness (PK-008): node service/run.ts coexist | exec <command> | poc <binary> | selftest | --help
 // Every run uses a fresh mkdtemp root under os.tmpdir() with HOME, KCODE_HOME and --base-dir inside it, plus a sanitized child env; never the live ~/.kcode/userdata.
 // The server spawns directly on a fresh loopback port with --dev-url for Replay (dev); pid, origin and the environment descriptor are verified before pairing.
-// Credentials are never printed and are scrubbed from logs; cleanup signals only spawned pids (SIGTERM, then SIGKILL) and removes the temp root after every child exits.
+// Credentials are never printed and are scrubbed from logs; cleanup signals only spawned pids and removes the temp root. `poc`/`exec` launch binaries with HOME=<disposable root> so HOME/.kcode resolves exactly; SPIKE_POC_REPLAY=1 is set only in `poc` mode.
 
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -795,6 +796,167 @@ function environmentIdFromSnapshot(value: unknown): string | null {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
+/** FNV-1a 64-bit over UTF-8 bytes, hex. Mirrors poc-contract.rs so the
+ * oracle can match message texts by hash without printing contents. */
+function fnv1a64Hex(text: string): string {
+  let hash = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = (1n << 64n) - 1n;
+  for (const byte of Buffer.from(text, "utf8")) {
+    hash ^= BigInt(byte);
+    hash = (hash * prime) & mask;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+interface PocSnapshotCounts {
+  readonly messages: number;
+  /** User messages whose text hashes to the target, by content. */
+  readonly hashCount: number;
+  /** User turn items linked to a matching user message id (rpc
+   * replay_counts counts by messageId, not by text); -1 when the
+   * snapshot carries no turn items at all (nothing to count against). */
+  readonly turnCount: number;
+  readonly runs: number;
+  /** Runs whose userMessageId names a matching user message. */
+  readonly runsForMessage: number;
+  /** Matching runs the server reports `interrupted` (live-contract terminal). */
+  readonly interruptedRunsForMessage: number;
+  /** Matching runs the server reports `cancelled` (live-contract terminal). */
+  readonly cancelledRunsForMessage: number;
+  /** Matching runs in either terminal interrupt status. */
+  readonly terminalRunsForMessage: number;
+  /** Matching runs in a live-contract nonterminal status. */
+  readonly nonTerminalRunsForMessage: number;
+  readonly textMatches: boolean;
+  readonly hasMore: boolean;
+}
+
+/** Run statuses live-contract treats as still active. */
+const POC_NONTERMINAL_RUN_STATUSES = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/** Interrupt proof from one oracle snapshot: exactly one matching user
+ * message, turn, and run, and that run is server-reported interrupted or
+ * cancelled (never merely inactive, completed, or still running). */
+function pocInterruptOracleOk(counts: PocSnapshotCounts): boolean {
+  return (
+    counts.hashCount === 1 &&
+    counts.turnCount === 1 &&
+    counts.runsForMessage === 1 &&
+    counts.terminalRunsForMessage === 1 &&
+    counts.interruptedRunsForMessage + counts.cancelledRunsForMessage === 1 &&
+    counts.nonTerminalRunsForMessage === 0 &&
+    counts.textMatches
+  );
+}
+
+function asPlainRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** Counts over one snapshot (oracle side), following rpc replay_counts:
+ * user messages matched by text hash, then turns/runs counted by that
+ * message id (a deduped turn item may omit its text). Counts only. */
+function pocSnapshotCounts(value: unknown, textHash: string): PocSnapshotCounts {
+  const root = asPlainRecord(value);
+  const snapshot = root === null ? null : asPlainRecord(root.snapshot);
+  const projection =
+    (root === null ? null : asPlainRecord(root.projection)) ??
+    (snapshot === null ? null : asPlainRecord(snapshot.projection)) ??
+    root;
+  const messagesRaw =
+    projection !== null && Array.isArray(projection.messages) ? projection.messages : [];
+  let hashCount = 0;
+  const matchingMessageIds = new Set<string>();
+  for (const entry of messagesRaw) {
+    const message = asPlainRecord(entry);
+    if (message?.role !== "user") continue;
+    const text = message.text;
+    if (typeof text === "string" && textHash.length > 0 && fnv1a64Hex(text) === textHash) {
+      hashCount += 1;
+      if (typeof message.id === "string" && message.id.length > 0) {
+        matchingMessageIds.add(message.id);
+      }
+    }
+  }
+  let turnCount = -1;
+  const turnItems =
+    projection !== null && Array.isArray(projection.turnItems) ? projection.turnItems : null;
+  const visibleRows =
+    projection !== null && Array.isArray(projection.visibleTurnItems)
+      ? projection.visibleTurnItems
+      : null;
+  const countTurns = (
+    items: ReadonlyArray<unknown>,
+    pickItem: (entry: unknown) => unknown,
+  ): number => {
+    let count = 0;
+    for (const entry of items) {
+      const item = asPlainRecord(pickItem(entry));
+      const messageId = item?.messageId;
+      if (
+        item?.type === "user_message" &&
+        typeof messageId === "string" &&
+        matchingMessageIds.has(messageId)
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+  if (turnItems !== null) {
+    turnCount = countTurns(turnItems, (entry) => entry);
+  } else if (visibleRows !== null) {
+    turnCount = countTurns(visibleRows, (row) => asPlainRecord(row)?.item);
+  }
+  const runsRaw = projection !== null && Array.isArray(projection.runs) ? projection.runs : [];
+  let runsForMessage = 0;
+  let interruptedRunsForMessage = 0;
+  let cancelledRunsForMessage = 0;
+  let nonTerminalRunsForMessage = 0;
+  for (const entry of runsRaw) {
+    const run = asPlainRecord(entry);
+    const userMessageId = run?.userMessageId;
+    if (typeof userMessageId === "string" && matchingMessageIds.has(userMessageId)) {
+      runsForMessage += 1;
+      const status = typeof run?.status === "string" ? run.status : "";
+      if (status === "interrupted") interruptedRunsForMessage += 1;
+      if (status === "cancelled") cancelledRunsForMessage += 1;
+      if (POC_NONTERMINAL_RUN_STATUSES.has(status)) nonTerminalRunsForMessage += 1;
+    }
+  }
+  const hasMore = root?.hasMoreHistory === true || projection?.hasMoreHistory === true;
+  return {
+    messages: messagesRaw.length,
+    hashCount,
+    turnCount,
+    runs: runsRaw.length,
+    runsForMessage,
+    interruptedRunsForMessage,
+    cancelledRunsForMessage,
+    terminalRunsForMessage: interruptedRunsForMessage + cancelledRunsForMessage,
+    nonTerminalRunsForMessage,
+    textMatches: hashCount > 0,
+    hasMore,
+  };
+}
+
+/** Identity of a runtime file for untouched checks: inode, size, mtime,
+ * mode and SHA-256 of the contents. */
+function fingerprintFile(path: string): string {
+  const stat = NodeFS.statSync(path);
+  const digest = NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(path)).digest("hex");
+  return `ino=${stat.ino} size=${stat.size} mtimeMs=${stat.mtimeMs} mode=${(stat.mode & 0o777).toString(8)} sha256=${digest}`;
+}
+
 /** Throws with redacted, truncated output when a captured CLI run failed. */
 function checkCli(result: CaptureResult, what: string): CaptureResult {
   if (result.timedOut) throw new Error(`${what} timed out`);
@@ -1564,9 +1726,12 @@ async function runExec(
   }
   logLine("setup session C revoked via SPIKE_REVOKE helper; grants A/B untouched");
 
-  // Prebuilt binaries only: the sanitized env stands; no parent
-  // RUSTUP_HOME/CARGO_HOME or cargo/bin forwarding reaches the child.
+  // Prebuilt binaries only: sanitized env, no cargo/rustup forwarding.
+  // HOME=<disposable root> so HOME/.kcode resolves exactly to this
+  // server's base-dir; legacy binaries stay isolated in fresh temp
+  // space. SPIKE_POC_REPLAY is only set by `poc` mode, never here.
   const execEnv: NodeJS.ProcessEnv = { ...ctx.env };
+  execEnv.HOME = ctx.root;
   execEnv.SPIKE_ORIGIN = origin;
   execEnv.SPIKE_ENVIRONMENT_ID = server.environmentId;
   execEnv.SPIKE_GRANT = grantA;
@@ -1658,6 +1823,454 @@ async function runExec(
   if (info.code !== null) return info.code;
   const signals: Record<string, number> = { SIGINT: 2, SIGTERM: 15, SIGKILL: 9, SIGHUP: 1 };
   return 128 + (signals[info.signal ?? ""] ?? 1);
+}
+
+// poc: Session contract proof (PK-009). The binary drives the public Session API only;
+// this parent owns server lifecycle, CLI setup, and the independent oracle session (B).
+// At a checkpoint the binary emits a JSON line and blocks on stdin; the parent snapshots
+// the oracle view or restarts the server (captured pid only), then replies.
+const POC_CHILD_TIMEOUT_MS = 900_000;
+
+interface PocChildMessage {
+  readonly type?: unknown;
+  readonly step?: unknown;
+  readonly detail?: unknown;
+  readonly threadId?: unknown;
+  readonly textHash?: unknown;
+}
+
+async function runPoc(ctx: HarnessContext, binaryArg: string | undefined): Promise<number> {
+  if (binaryArg === undefined || binaryArg.length === 0) {
+    console.error("usage: node service/run.ts poc <binary>");
+    return 2;
+  }
+  const binaryPath = NodePath.isAbsolute(binaryArg)
+    ? binaryArg
+    : NodePath.resolve(process.cwd(), binaryArg);
+  let binaryOk = false;
+  try {
+    NodeFS.accessSync(binaryPath, NodeFS.constants.X_OK);
+    binaryOk = NodeFS.statSync(binaryPath).isFile();
+  } catch {
+    binaryOk = false;
+  }
+  if (!binaryOk) {
+    console.error(
+      `poc: binary not found or not executable: ${binaryArg} (build it first; the harness never builds)`,
+    );
+    return 2;
+  }
+
+  const port = await freePort();
+  let server = await ctx.startServer(port);
+  const origin = server.origin;
+  const environmentId = server.environmentId;
+  // HOME for the poc binary is the disposable root: HOME/.kcode is
+  // exactly the server base-dir, so discovery reads the real runtime
+  // file of this disposable server (never a symlink, never live data).
+  const runtimePath = NodePath.join(ctx.root, ".kcode", "userdata", "server-runtime.json");
+  if (runtimePath !== NodePath.join(ctx.baseDir, "userdata", "server-runtime.json")) {
+    throw new Error("poc: internal runtime path mismatch");
+  }
+  const runtimeInfo = JSON.parse(NodeFS.readFileSync(runtimePath, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  if (runtimeInfo.pid !== server.pid || runtimeInfo.origin !== origin) {
+    throw new Error("poc: runtime file does not name the spawned server captured pid/origin");
+  }
+  const fingerprintAtStart = fingerprintFile(runtimePath);
+  let fingerprintAfterRestart: string | null = null;
+  record(
+    "poc server verified before pairing",
+    true,
+    `pid=${server.pid} origin=${origin} environmentId=${environmentId} runtime=<root>/.kcode/userdata/server-runtime.json fingerprintCaptured=1`,
+  );
+
+  const grantA = await ctx.createPairingCredential("gpui-spike-poc-a");
+  const clientB = await connectExchangedClient(
+    origin,
+    await ctx.createPairingCredential("gpui-spike-poc-b"),
+    "poc-oracle-b",
+  );
+  const { projectId, threadId } = await setupProjectAndThread(ctx);
+  const wsB = await connectClient(clientB, origin);
+  await wsB.probe();
+  record(
+    "poc oracle session B connected",
+    true,
+    `b=${clientB.sessionId} (separate session; its grant is never handed to the poc binary)`,
+  );
+  // Fresh third grant for the explicit remote path only. Minted here,
+  // after setup; it reaches the binary solely through its env and is
+  // never logged (rememberSecret scrubs it from every log line).
+  const grantC = await ctx.createPairingCredential("gpui-spike-poc-c-remote");
+  record(
+    "poc remote grant C minted",
+    true,
+    "fresh third grant passed to the poc binary in env only; never logged",
+  );
+
+  const pocEnv: NodeJS.ProcessEnv = { ...ctx.env };
+  pocEnv.HOME = ctx.root;
+  pocEnv.SPIKE_ORIGIN = origin;
+  pocEnv.SPIKE_ENVIRONMENT_ID = environmentId;
+  pocEnv.SPIKE_GRANT = grantA;
+  pocEnv.SPIKE_GRANT_REMOTE = grantC;
+  pocEnv.SPIKE_PROJECT_ID = projectId;
+  pocEnv.SPIKE_THREAD_ID = threadId;
+  pocEnv.SPIKE_CWD = ctx.projectDir;
+  pocEnv.SPIKE_POC_REPLAY = "1";
+  delete pocEnv.SPIKE_GRANT_B;
+
+  const oracleCounts = async (
+    oracleThreadId: string,
+    textHash: string,
+  ): Promise<PocSnapshotCounts> => {
+    const socket = clientB.ws;
+    if (socket === null || !socket.isOpen) {
+      throw new Error("poc oracle: session B socket is not open");
+    }
+    const snapshot = await socket.firstChunk(
+      "orchestration.subscribeThread",
+      { threadId: oracleThreadId, acceptBoundedSnapshot: true },
+      WS_REQUEST_TIMEOUT_MS,
+    );
+    return pocSnapshotCounts(snapshot, textHash);
+  };
+
+  logLine(`poc: spawning ${binaryPath} (HOME=<disposable root>, SPIKE_POC_REPLAY=1)`);
+  const child = NodeChildProcess.spawn(binaryPath, [], {
+    cwd: process.cwd(),
+    env: pocEnv,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const exitPromise = trackChild(child);
+  const writeToChild = (text: string): void => {
+    try {
+      child.stdin?.write(text);
+    } catch {
+      // Child already gone; its exit code below records the failure.
+    }
+  };
+
+  let baselineRuns = -1;
+  let baselineMessages = -1;
+  let handledRestart = false;
+  let pocSecretSeen = false;
+  let stderrStreamError: Error | null = null;
+  // Stderr is buffered whole-line by the streamer, so secrets split
+  // across chunks are still redacted whole; "[redacted]" in an emitted
+  // line means the raw line carried a secret or credential shape.
+  const stderrStreamer = new RedactingLineStreamer((text) => {
+    if (text.includes("[redacted]")) pocSecretSeen = true;
+    const line = text.replace(/\n$/, "");
+    if (line.trim().length > 0) {
+      logLine(`poc-contract stderr: ${line.slice(0, 400)}`);
+    }
+  });
+  let lineQueue: Promise<void> = Promise.resolve();
+  const isCheckpointLine = (rawLine: string): boolean => {
+    try {
+      const parsed = JSON.parse(rawLine) as PocChildMessage;
+      return parsed.type === "checkpoint";
+    } catch {
+      return false;
+    }
+  };
+  const handleLine = (rawLine: string): void => {
+    lineQueue = lineQueue
+      .then(async () => {
+        const line = rawLine.trim();
+        if (line.length === 0) return;
+        if (redact(line) !== line) pocSecretSeen = true;
+        let parsed: PocChildMessage;
+        try {
+          parsed = JSON.parse(line) as PocChildMessage;
+        } catch {
+          record(
+            "poc-contract output shape",
+            false,
+            `non-JSON line from poc binary: ${redact(line.slice(0, 200))}`,
+          );
+          return;
+        }
+        const kind = typeof parsed.type === "string" ? parsed.type : "?";
+        const step = typeof parsed.step === "string" ? parsed.step : "?";
+        const detail = typeof parsed.detail === "string" ? parsed.detail : "";
+        if (kind === "pass") {
+          record(`poc ${step}`, true, detail.length > 0 ? detail : "ok");
+          return;
+        }
+        if (kind === "fail") {
+          record(`poc ${step}`, false, detail.length > 0 ? detail : "reported failure");
+          return;
+        }
+        if (kind === "diagnostics") {
+          logLine(`poc diagnostics ${step}: ${redact(detail.slice(0, 400))}`);
+          return;
+        }
+        if (kind === "done") {
+          logLine(`poc done: ${redact(detail.slice(0, 400))}`);
+          return;
+        }
+        if (kind !== "checkpoint") {
+          record("poc-contract output shape", false, `unknown message type '${kind}'`);
+          return;
+        }
+        const checkpointThread = typeof parsed.threadId === "string" ? parsed.threadId : "";
+        if (step === "pre-ambiguous") {
+          const textHash = typeof parsed.textHash === "string" ? parsed.textHash : "";
+          if (textHash.length === 0) {
+            throw new Error("pre-ambiguous checkpoint carried no first-message textHash");
+          }
+          // Bounded propagation at B: poll fresh snapshots until the
+          // first run is interrupted/cancelled with matching counts.
+          // The deadline only fails closed (abort); it never relaxes.
+          const interruptDeadline = Date.now() + 60_000;
+          let counts = await oracleCounts(checkpointThread, textHash);
+          let polls = 1;
+          while (!pocInterruptOracleOk(counts) && Date.now() < interruptDeadline) {
+            await delay(500);
+            counts = await oracleCounts(checkpointThread, textHash);
+            polls += 1;
+          }
+          const interruptOk = pocInterruptOracleOk(counts);
+          record(
+            "poc oracle interrupt verification (B)",
+            interruptOk,
+            `thread=${checkpointThread} hashCount=${counts.hashCount} turnCount=${counts.turnCount} runsForMessage=${counts.runsForMessage} interrupted=${counts.interruptedRunsForMessage} cancelled=${counts.cancelledRunsForMessage} terminal=${counts.terminalRunsForMessage} nonTerminal=${counts.nonTerminalRunsForMessage} textMatches=${counts.textMatches} polls=${polls}`,
+          );
+          if (!interruptOk) {
+            writeToChild("abort interrupt-oracle-not-terminal\n");
+            return;
+          }
+          baselineRuns = counts.runs;
+          baselineMessages = counts.messages;
+          record(
+            "poc oracle baseline (B)",
+            true,
+            `thread=${checkpointThread} runs=${counts.runs} messages=${counts.messages} hasMore=${counts.hasMore} interruptTerminal=${counts.terminalRunsForMessage}`,
+          );
+          writeToChild(
+            `go runs=${counts.runs} messages=${counts.messages} ${JSON.stringify({
+              hashCount: counts.hashCount,
+              turnCount: counts.turnCount,
+              runsForMessage: counts.runsForMessage,
+              interruptedRunsForMessage: counts.interruptedRunsForMessage,
+              cancelledRunsForMessage: counts.cancelledRunsForMessage,
+              terminalRunsForMessage: counts.terminalRunsForMessage,
+              nonTerminalRunsForMessage: counts.nonTerminalRunsForMessage,
+              textMatches: counts.textMatches,
+            })}\n`,
+          );
+          return;
+        }
+        if (step === "post-ambiguous") {
+          const textHash = typeof parsed.textHash === "string" ? parsed.textHash : "";
+          const counts = await oracleCounts(checkpointThread, textHash);
+          const runsDelta = baselineRuns >= 0 ? counts.runs - baselineRuns : -1;
+          // Exactly-once by message id (rpc replay_counts shape): one
+          // user message, one user turn, one run for that message, and
+          // exactly one new run since the pre-send baseline.
+          const oracleOk =
+            counts.hashCount === 1 &&
+            counts.turnCount === 1 &&
+            counts.runsForMessage === 1 &&
+            runsDelta === 1 &&
+            counts.textMatches;
+          record(
+            "poc oracle after ambiguous disconnect (B)",
+            oracleOk,
+            `thread=${checkpointThread} messages=${counts.messages} hashCount=${counts.hashCount} turnCount=${counts.turnCount} runs=${counts.runs} runsForMessage=${counts.runsForMessage} runsDelta=${runsDelta} textMatches=${counts.textMatches} baselineMessages=${baselineMessages} hasMore=${counts.hasMore}`,
+          );
+          writeToChild(
+            `oracle ${JSON.stringify({
+              hashCount: counts.hashCount,
+              turnCount: counts.turnCount,
+              runsDelta,
+              runsForMessage: counts.runsForMessage,
+              textMatches: counts.textMatches,
+              messages: counts.messages,
+              runs: counts.runs,
+            })}\n`,
+          );
+          return;
+        }
+        if (step === "restart") {
+          const oldPid = server.pid;
+          const oldEnvironmentId = server.environmentId;
+          await ctx.stopServer(server);
+          server = await ctx.startServer(port);
+          handledRestart = true;
+          fingerprintAfterRestart = fingerprintFile(runtimePath);
+          const stable = server.environmentId === oldEnvironmentId && server.origin === origin;
+          record(
+            "poc server restart (same port/environment)",
+            stable && server.pid !== oldPid,
+            `oldPid=${oldPid} newPid=${server.pid} origin=${server.origin} environmentId=${server.environmentId}`,
+          );
+          try {
+            const reconnected = await connectClient(clientB, origin);
+            await reconnected.probe();
+            record("poc oracle B reconnects after restart", true, `b=${clientB.sessionId}`);
+          } catch (error) {
+            record(
+              "poc oracle B reconnects after restart",
+              false,
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+          writeToChild("go\n");
+          return;
+        }
+        if (step === "dropping") {
+          logLine("poc: binary is dropping its session and quitting");
+          return;
+        }
+        record("poc-contract checkpoint", false, `unknown checkpoint step '${step}'`);
+        // The binary blocks on stdin at a checkpoint; an unanswered
+        // unknown step would burn the whole child lifetime budget.
+        writeToChild("abort\n");
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        record("poc harness interaction", false, redact(message).slice(0, 400));
+        // Any checkpoint error answers abort so the binary fails fast
+        // instead of blocking on stdin until the lifetime timeout. The
+        // dropping checkpoint never reads a reply, so answering it too
+        // is harmless buffered input.
+        if (isCheckpointLine(rawLine)) writeToChild("abort\n");
+      });
+  };
+
+  let stdoutBuffer = "";
+  child.stdout?.on("data", (chunk: Buffer) => {
+    stdoutBuffer += chunk.toString();
+    let newlineIndex = stdoutBuffer.indexOf("\n");
+    while (newlineIndex >= 0) {
+      const line = stdoutBuffer.slice(0, newlineIndex);
+      stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+      handleLine(line);
+      newlineIndex = stdoutBuffer.indexOf("\n");
+    }
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    if (stderrStreamError !== null) return;
+    try {
+      stderrStreamer.push(chunk);
+    } catch (error) {
+      stderrStreamError = error instanceof Error ? error : new Error(String(error));
+      record("poc stderr stream", false, redact(stderrStreamError.message).slice(0, 400));
+      void stopChild(child);
+    }
+  });
+  const stderrEnded = new Promise<void>((resolve) => {
+    child.stderr?.once("end", resolve);
+    child.stderr?.once("close", resolve);
+    child.once("close", () => resolve());
+    if (!child.stderr) resolve();
+  });
+
+  const raced = await Promise.race([
+    exitPromise.then((value) => ({ kind: "exit" as const, value })),
+    delay(POC_CHILD_TIMEOUT_MS).then(() => ({ kind: "timeout" as const, value: null })),
+  ]);
+  let info: ExitInfo;
+  if (raced.kind === "timeout") {
+    record(
+      "poc-contract lifetime",
+      false,
+      `exceeded ${POC_CHILD_TIMEOUT_MS}ms; stopping captured pid ${child.pid ?? "?"}`,
+    );
+    info = (await stopChild(child, STOP_GRACE_MS)) ?? { code: null, signal: "SIGKILL" };
+  } else {
+    info = raced.value as ExitInfo;
+  }
+  // Drain buffered stderr bytes through the streamer before judging the
+  // log path: an unterminated final line is redacted whole by flush().
+  await withTimeout(stderrEnded, 5_000);
+  if (stderrStreamError === null) {
+    try {
+      stderrStreamer.flush();
+    } catch (error) {
+      stderrStreamError = error instanceof Error ? error : new Error(String(error));
+      record("poc stderr stream", false, redact(stderrStreamError.message).slice(0, 400));
+    }
+  }
+  if (stdoutBuffer.trim().length > 0) handleLine(stdoutBuffer);
+  await lineQueue;
+  const childOk = info.code === 0;
+  record(
+    "poc-contract exit",
+    childOk,
+    `code=${info.code} signal=${info.signal} timedOut=${raced.kind === "timeout"}`,
+  );
+  record(
+    "poc logs free of secrets",
+    !pocSecretSeen,
+    pocSecretSeen
+      ? "redaction altered poc-contract output; secret-shaped text reached the log path"
+      : "no known secret or credential shape in poc-contract stdout/stderr",
+  );
+
+  // After the binary drops its session and quits, the disposable
+  // server and the oracle socket must both still be alive, and the
+  // runtime file must be untouched since the restart (or start).
+  const descriptor = await fetchJson(`${origin}/.well-known/kcode/environment`, {
+    headers: { accept: "application/json" },
+    timeoutMillis: 5_000,
+  }).catch(() => null);
+  const aliveId =
+    descriptor !== null && typeof descriptor.json === "object" && descriptor.json !== null
+      ? (descriptor.json as Record<string, unknown>).environmentId
+      : null;
+  record(
+    "server alive after poc session drop/quit",
+    aliveId === environmentId,
+    `descriptor environmentId=${String(aliveId)} pid=${server.pid}`,
+  );
+  try {
+    const socket = clientB.ws;
+    if (socket !== null && socket.isOpen) {
+      await socket.probe();
+    } else {
+      const reconnected = await connectClient(clientB, origin);
+      await reconnected.probe();
+    }
+    record("oracle socket alive after poc session drop/quit", true, `b=${clientB.sessionId}`);
+  } catch (error) {
+    record(
+      "oracle socket alive after poc session drop/quit",
+      false,
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  const expectedFingerprint = fingerprintAfterRestart ?? fingerprintAtStart;
+  let fingerprintNow: string | null = null;
+  try {
+    fingerprintNow = fingerprintFile(runtimePath);
+  } catch {
+    fingerprintNow = null;
+  }
+  record(
+    "runtime file untouched after poc exit",
+    fingerprintNow !== null && fingerprintNow === expectedFingerprint,
+    handledRestart ? "unchanged since post-restart capture" : "unchanged since start capture",
+  );
+  const savedDir = NodePath.join(ctx.root, "Library", "Application Support", "KCode GPUI");
+  if (NodeFS.existsSync(savedDir)) {
+    const entries = NodeFS.readdirSync(savedDir);
+    record(
+      "saved store dir empty after forget",
+      entries.length === 0,
+      `${entries.length} entr${entries.length === 1 ? "y" : "ies"} under the GPUI saved-store dir`,
+    );
+  } else {
+    record("saved store dir empty after forget", true, "saved-store dir absent after forget");
+  }
+
+  return failedRequired() === 0 && childOk ? 0 : 1;
 }
 
 // selftest (offline; no server, no network beyond an ephemeral listen)
@@ -1809,6 +2422,128 @@ async function runSelftest(): Promise<number> {
     "object and string-encoded configs both parse",
   );
 
+  // POC oracle helpers: FNV-1a vectors and snapshot counting (offline).
+  check(
+    "fnv1a64 vectors",
+    fnv1a64Hex("") === "cbf29ce484222325" && fnv1a64Hex("a") === "af63dc4c8601ec8c",
+    "empty and single-byte hashes match the reference values",
+  );
+  {
+    const targetHash = fnv1a64Hex("hello poc");
+    const duplicated = pocSnapshotCounts(
+      {
+        kind: "snapshot",
+        projection: {
+          messages: [
+            { id: "m1", role: "user", text: "hello poc" },
+            { id: "m2", role: "assistant", text: "answer" },
+            { id: "m3", role: "user", text: "hello poc" },
+          ],
+          runs: [{ id: "r1", userMessageId: "m1" }, { id: "r2" }],
+          turnItems: [
+            { id: "t1", type: "user_message", messageId: "m1", text: "hello poc" },
+            { id: "t2", type: "assistant_message", text: "answer" },
+          ],
+        },
+      },
+      targetHash,
+    );
+    check(
+      "poc snapshot counts duplicates by hash and message id",
+      duplicated.messages === 3 &&
+        duplicated.hashCount === 2 &&
+        duplicated.turnCount === 1 &&
+        duplicated.runs === 2 &&
+        duplicated.runsForMessage === 1 &&
+        duplicated.textMatches &&
+        duplicated.hasMore === false,
+      "two matching user messages, one turn and one run by message id, without printing texts",
+    );
+    const omittedText = pocSnapshotCounts(
+      {
+        kind: "snapshot",
+        projection: {
+          messages: [{ id: "m9", role: "user", text: "hello poc" }],
+          runs: [{ id: "r9", userMessageId: "m9" }],
+          turnItems: [{ id: "t9", type: "user_message", messageId: "m9" }],
+        },
+      },
+      targetHash,
+    );
+    check(
+      "poc snapshot counts a deduped turn item with omitted text",
+      omittedText.hashCount === 1 &&
+        omittedText.turnCount === 1 &&
+        omittedText.runsForMessage === 1 &&
+        omittedText.textMatches,
+      "turn counted by messageId even though its text is omitted; text matches via the user message",
+    );
+    const noTurns = pocSnapshotCounts(
+      { kind: "snapshot", projection: { messages: [], runs: [] } },
+      targetHash,
+    );
+    const visibleTurns = pocSnapshotCounts(
+      {
+        kind: "snapshot",
+        hasMoreHistory: true,
+        projection: {
+          messages: [{ id: "m9", role: "user", text: "hello poc" }],
+          runs: [],
+          visibleTurnItems: [
+            { item: { type: "user_message", messageId: "m9", text: "hello poc" } },
+          ],
+        },
+      },
+      targetHash,
+    );
+    check(
+      "poc snapshot turn absence and visible rows",
+      noTurns.turnCount === -1 &&
+        noTurns.runsForMessage === 0 &&
+        !noTurns.textMatches &&
+        visibleTurns.turnCount === 1 &&
+        visibleTurns.hashCount === 1 &&
+        visibleTurns.hasMore === true,
+      "absent turn items stay -1; visible row items are counted by messageId",
+    );
+    const runCounts = (status: string): PocSnapshotCounts =>
+      pocSnapshotCounts(
+        {
+          kind: "snapshot",
+          projection: {
+            messages: [{ id: "m9", role: "user", text: "hello poc" }],
+            runs: [{ id: "r9", userMessageId: "m9", status }],
+            turnItems: [{ id: "t9", type: "user_message", messageId: "m9" }],
+          },
+        },
+        targetHash,
+      );
+    const interruptedRun = runCounts("interrupted");
+    const cancelledRun = runCounts("cancelled");
+    check(
+      "poc interrupt oracle accepts interrupted and cancelled runs",
+      interruptedRun.interruptedRunsForMessage === 1 &&
+        interruptedRun.terminalRunsForMessage === 1 &&
+        interruptedRun.nonTerminalRunsForMessage === 0 &&
+        pocInterruptOracleOk(interruptedRun) &&
+        cancelledRun.cancelledRunsForMessage === 1 &&
+        cancelledRun.terminalRunsForMessage === 1 &&
+        pocInterruptOracleOk(cancelledRun),
+      "exactly one matching run in a terminal interrupt status passes",
+    );
+    const completedRun = runCounts("completed");
+    const runningRun = runCounts("running");
+    check(
+      "poc interrupt oracle rejects completed and running runs",
+      completedRun.terminalRunsForMessage === 0 &&
+        !pocInterruptOracleOk(completedRun) &&
+        runningRun.nonTerminalRunsForMessage === 1 &&
+        runningRun.terminalRunsForMessage === 0 &&
+        !pocInterruptOracleOk(runningRun),
+      "inactive is not enough: only interrupted/cancelled passes, never relaxed",
+    );
+  }
+
   // Fake-socket wire test: headers, batched frames, Ack, Interrupt, rejects.
   {
     const globals = globalThis as unknown as Record<string, unknown>;
@@ -1920,12 +2655,22 @@ const USAGE = `usage:
   node service/run.ts coexist          live two-client coexistence proof on a fresh temp server
   node service/run.ts exec <command> [args...]
                                        fresh temp server, then spawn <command> with SPIKE_* env
+  node service/run.ts poc <binary>     Session contract proof: fresh temp server + oracle session,
+                                       spawn <binary> (prebuilt) with HOME=<temp root> and
+                                       SPIKE_POC_REPLAY=1, grants only in env; the binary drives
+                                       the public Session API, this parent owns CLI setup, the
+                                       oracle snapshot, and any server restart (captured pid only)
   node service/run.ts selftest         offline checks only (no server)
   node service/run.ts --help
 
 exec env: SPIKE_ORIGIN SPIKE_ENVIRONMENT_ID SPIKE_GRANT SPIKE_GRANT_B
           SPIKE_CWD SPIKE_THREAD_ID SPIKE_PROJECT_ID SPIKE_REVOKE
-          PATH HOME KCODE_HOME (prebuilt binaries only; no cargo/rustup forwarding)
+          PATH HOME KCODE_HOME (prebuilt binaries only; no cargo/rustup forwarding;
+          HOME is the disposable temp root so HOME/.kcode resolves exactly)
+poc env:  SPIKE_ORIGIN SPIKE_ENVIRONMENT_ID SPIKE_GRANT SPIKE_GRANT_REMOTE
+          SPIKE_PROJECT_ID SPIKE_THREAD_ID SPIKE_CWD SPIKE_POC_REPLAY=1 HOME KCODE_HOME
+          (the oracle grant stays in this parent; never handed to the binary;
+          SPIKE_GRANT_REMOTE is a fresh third grant for the remote path only)
 optional: GPUI_SPIKE_EXEC_TIMEOUT_MS bounds the exec child lifetime`;
 
 let activeContext: HarnessContext | null = null;
@@ -1952,7 +2697,7 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
     return mode === undefined ? 2 : 0;
   }
   if (mode === "selftest") return runSelftest();
-  if (mode !== "coexist" && mode !== "exec") {
+  if (mode !== "coexist" && mode !== "exec" && mode !== "poc") {
     console.error(`unknown mode '${mode}'\n${USAGE}`);
     return 2;
   }
@@ -1968,15 +2713,17 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
     if (mode === "coexist") {
       if (rest.length > 0) logLine(`note: ignoring extra coexist args: ${rest.join(" ")}`);
       exitCode = await runCoexist(ctx);
+    } else if (mode === "poc") {
+      exitCode = await runPoc(ctx, rest[0]);
     } else {
       exitCode = await runExec(ctx, rest);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(redact(`FAILED: ${message}`));
-    if (mode === "coexist") {
+    if (mode === "coexist" || mode === "poc") {
       logLine(
-        `coexist summary: ${checks.length} check(s), ${failedRequired()} required failure(s)`,
+        `${mode} summary: ${checks.length} check(s), ${failedRequired()} required failure(s)`,
       );
       for (const check of checks.filter((entry) => !entry.ok)) {
         logLine(`  ${check.required ? "FAIL" : "WARN"} ${check.name}: ${check.detail}`);
