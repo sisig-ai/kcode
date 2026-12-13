@@ -5,8 +5,13 @@
 //! is the window. `main.rs` is the binary entry point.
 
 pub mod bench;
+pub mod chrome;
+pub mod connect;
 pub mod keyinject;
 pub mod live;
 pub mod markdown;
 pub mod model;
+pub mod poc;
+pub mod session;
+pub mod transcript;
 pub mod view;

@@ -3,3 +3,5 @@ target/
 **/target/
 .DS_Store
 **/*.app/
+native/dist/KCode-GPUI-POC-arm64.zip
+native/dist/KCode-GPUI-POC-arm64.zip.sha256

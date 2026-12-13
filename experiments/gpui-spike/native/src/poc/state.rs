@@ -1,0 +1,769 @@
+//! Pure shell state for the POC root: connection/screen state, per-thread
+//! drafts, failed sends, sidebar grouping/sorting, and per-thread message
+//! bookkeeping (ids and evidence counts only — message text is owned by
+//! the transcript entity, never retained here beyond one event).
+//!
+//! Everything in this module is GPUI-free so the state transitions the
+//! root drives (connect → chat, drafts across switches/disconnect,
+//! rejected sends, shell replacement) are unit-testable without a window.
+
+use crate::model::{Message, Project};
+use crate::session::Thread as SessionThread;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Live,
+    Demo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Connect,
+    Chat,
+}
+
+#[derive(Clone, Debug)]
+pub struct FailedSend {
+    pub text: String,
+    pub reason: String,
+}
+
+/// One sidebar folder: a project and its threads, latest activity first.
+#[derive(Clone, Debug)]
+pub struct ProjectGroup {
+    pub project: Project,
+    pub threads: Vec<SessionThread>,
+}
+
+fn thread_order(a: &SessionThread, b: &SessionThread) -> std::cmp::Ordering {
+    // Latest first. ISO-8601 UTC strings sort lexicographically.
+    b.updated_at
+        .cmp(&a.updated_at)
+        .then_with(|| a.title.cmp(&b.title))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+/// Group threads by project, sorted latest-first at both levels. Projects
+/// are ordered by their most recent thread (empty projects last). Threads
+/// naming an unknown project keep a placeholder group so nothing vanishes.
+pub fn group_threads(projects: &[Project], threads: &[SessionThread]) -> Vec<ProjectGroup> {
+    let mut groups: Vec<ProjectGroup> = projects
+        .iter()
+        .map(|p| ProjectGroup {
+            project: p.clone(),
+            threads: Vec::new(),
+        })
+        .collect();
+    for thread in threads {
+        match groups
+            .iter_mut()
+            .find(|g| g.project.id == thread.project_id)
+        {
+            Some(g) => g.threads.push(thread.clone()),
+            None => {
+                let name = if thread.project_id.is_empty() {
+                    "No project".to_string()
+                } else {
+                    thread.project_id.clone()
+                };
+                groups.push(ProjectGroup {
+                    project: Project {
+                        id: thread.project_id.clone(),
+                        name,
+                    },
+                    threads: vec![thread.clone()],
+                });
+            }
+        }
+    }
+    for g in &mut groups {
+        g.threads.sort_by(thread_order);
+    }
+    groups.sort_by(|a, b| {
+        let latest = |g: &ProjectGroup| {
+            g.threads
+                .iter()
+                .map(|t| t.updated_at.as_str())
+                .max()
+                .unwrap_or("")
+                .to_string()
+        };
+        latest(b)
+            .cmp(&latest(a))
+            .then_with(|| a.project.name.cmp(&b.project.name))
+            .then_with(|| a.project.id.cmp(&b.project.id))
+    });
+    groups
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// `"2026-12-13T14:32:05Z"` → `"Dec 13, 14:32"`. Unparseable input falls
+/// back to its date prefix (or the raw string) so a row never looks broken.
+pub fn format_ts_label(iso: &str) -> String {
+    let bytes = iso.as_bytes();
+    let digits = |range: std::ops::Range<usize>| -> Option<u32> { iso.get(range)?.parse().ok() };
+    if bytes.len() >= 16 && bytes.get(4) == Some(&b'-') && bytes.get(7) == Some(&b'-') {
+        if let (Some(month), Some(day), Some(hour), Some(min)) =
+            (digits(5..7), digits(8..10), digits(11..13), digits(14..16))
+        {
+            if (1..=12).contains(&month) {
+                return format!(
+                    "{} {}, {:02}:{:02}",
+                    MONTHS[(month - 1) as usize],
+                    day,
+                    hour,
+                    min
+                );
+            }
+        }
+        if let Some(date) = iso.get(..10) {
+            return date.to_string();
+        }
+    }
+    iso.chars().take(16).collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct ShellState {
+    pub screen: Screen,
+    pub source: Option<Source>,
+    /// Isolation key for drafts/failed sends: the live
+    /// `environment_id`, or `"demo"` for the offline demo. Drafts and
+    /// failures are stored under `(env_key, thread_id)` so identical
+    /// thread ids on two servers (or in Demo) can never cross, while
+    /// entries survive disconnect and reappear on reconnecting to the
+    /// same environment. `None` only while no connection is active.
+    pub env_key: Option<String>,
+    pub projects: Vec<Project>,
+    pub threads: Vec<SessionThread>,
+    pub selected: Option<String>,
+    pub collapsed: BTreeSet<String>,
+    pub drafts: BTreeMap<(String, String), String>,
+    pub failed: BTreeMap<(String, String), FailedSend>,
+    pub has_more: BTreeMap<String, bool>,
+    pub loading_thread: bool,
+    pub loading_older: bool,
+    pub busy: bool,
+    pub reconnecting: bool,
+    pub error: Option<String>,
+    pub local_origin: Option<String>,
+    pub saved_origin: Option<String>,
+    pub origin: Option<String>,
+    pub environment_id: Option<String>,
+    pub server_version: Option<String>,
+    /// (message id, role label, text char count) of the newest message
+    /// known per thread. Text itself is never stored here.
+    pub msg_evidence: BTreeMap<String, (String, String, usize)>,
+    pub transcript_replaces: u64,
+    pub transcript_upserts: u64,
+    msg_ids: BTreeMap<String, BTreeSet<String>>,
+    history_received: BTreeSet<String>,
+    working_overlay: BTreeMap<String, bool>,
+}
+
+impl Default for ShellState {
+    fn default() -> Self {
+        Self {
+            screen: Screen::Connect,
+            source: None,
+            env_key: None,
+            projects: Vec::new(),
+            threads: Vec::new(),
+            selected: None,
+            collapsed: BTreeSet::new(),
+            drafts: BTreeMap::new(),
+            failed: BTreeMap::new(),
+            has_more: BTreeMap::new(),
+            loading_thread: false,
+            loading_older: false,
+            busy: false,
+            reconnecting: false,
+            error: None,
+            local_origin: None,
+            saved_origin: None,
+            origin: None,
+            environment_id: None,
+            server_version: None,
+            msg_evidence: BTreeMap::new(),
+            transcript_replaces: 0,
+            transcript_upserts: 0,
+            msg_ids: BTreeMap::new(),
+            history_received: BTreeSet::new(),
+            working_overlay: BTreeMap::new(),
+        }
+    }
+}
+
+impl ShellState {
+    pub fn thread_by_id(&self, id: &str) -> Option<&SessionThread> {
+        self.threads.iter().find(|t| t.id == id)
+    }
+
+    pub fn selected_thread(&self) -> Option<&SessionThread> {
+        self.selected
+            .as_deref()
+            .and_then(|id| self.thread_by_id(id))
+    }
+
+    pub fn is_working(&self, thread_id: &str) -> bool {
+        if let Some(active) = self.working_overlay.get(thread_id) {
+            return *active;
+        }
+        self.thread_by_id(thread_id).is_some_and(|t| t.working)
+    }
+
+    pub fn message_count(&self, thread_id: &str) -> usize {
+        self.msg_ids.get(thread_id).map_or(0, BTreeSet::len)
+    }
+
+    pub fn has_messages(&self, thread_id: &str) -> bool {
+        self.message_count(thread_id) > 0
+    }
+
+    pub fn history_seen(&self, thread_id: &str) -> bool {
+        self.history_received.contains(thread_id)
+    }
+
+    /// Replace the full shell. Returns the newly selected thread id when
+    /// the previous selection is gone (or none was selected), so the root
+    /// can issue `Select` for it; `None` when the selection still stands.
+    pub fn apply_shell(
+        &mut self,
+        projects: Vec<Project>,
+        threads: Vec<SessionThread>,
+    ) -> Option<String> {
+        self.projects = projects;
+        self.threads = threads;
+        let still_there = self
+            .selected
+            .as_deref()
+            .is_some_and(|id| self.thread_by_id(id).is_some());
+        if still_there {
+            return None;
+        }
+        self.selected = None;
+        self.loading_thread = false;
+        self.loading_older = false;
+        let mut sorted = self.threads.clone();
+        sorted.sort_by(thread_order);
+        sorted.first().map(|t| {
+            self.selected = Some(t.id.clone());
+            self.loading_thread = !self.history_seen(&t.id);
+            t.id.clone()
+        })
+    }
+
+    /// Select a known thread. Returns true when the selection changed.
+    pub fn select(&mut self, thread_id: &str) -> bool {
+        if self.thread_by_id(thread_id).is_none() {
+            return false;
+        }
+        if self.selected.as_deref() == Some(thread_id) {
+            return false;
+        }
+        self.selected = Some(thread_id.to_string());
+        self.loading_thread = !self.history_seen(thread_id);
+        self.loading_older = false;
+        true
+    }
+
+    /// Record a freshly created thread (session `Created`, or demo) and
+    /// select it. Unknown threads get a placeholder row until the next
+    /// shell snapshot names them properly.
+    pub fn note_created(&mut self, thread_id: &str, project_id: &str, updated_at: &str) {
+        if self.thread_by_id(thread_id).is_none() {
+            self.threads.push(SessionThread {
+                id: thread_id.to_string(),
+                project_id: project_id.to_string(),
+                title: "New thread".to_string(),
+                updated_at: updated_at.to_string(),
+                working: false,
+            });
+        }
+        self.selected = Some(thread_id.to_string());
+        self.msg_ids
+            .entry(thread_id.to_string())
+            .or_default()
+            .clear();
+        self.history_received.insert(thread_id.to_string());
+        self.has_more.insert(thread_id.to_string(), false);
+        self.loading_thread = false;
+        self.loading_older = false;
+    }
+
+    pub fn apply_history(&mut self, thread_id: &str, messages: &[Message], has_more: bool) {
+        let mut ids = BTreeSet::new();
+        for m in messages {
+            ids.insert(m.id.clone());
+        }
+        self.msg_ids.insert(thread_id.to_string(), ids);
+        if let Some(last) = messages.last() {
+            self.msg_evidence.insert(
+                thread_id.to_string(),
+                (
+                    last.id.clone(),
+                    last.role.label().to_string(),
+                    last.text.chars().count(),
+                ),
+            );
+        } else {
+            self.msg_evidence.remove(thread_id);
+        }
+        self.has_more.insert(thread_id.to_string(), has_more);
+        self.history_received.insert(thread_id.to_string());
+        if self.selected.as_deref() == Some(thread_id) {
+            self.loading_thread = false;
+            self.loading_older = false;
+        }
+    }
+
+    /// Returns true when the message id was newly seen.
+    pub fn apply_update(&mut self, thread_id: &str, message: &Message) -> bool {
+        let set = self.msg_ids.entry(thread_id.to_string()).or_default();
+        let is_new = set.insert(message.id.clone());
+        self.msg_evidence.insert(
+            thread_id.to_string(),
+            (
+                message.id.clone(),
+                message.role.label().to_string(),
+                message.text.chars().count(),
+            ),
+        );
+        is_new
+    }
+
+    pub fn apply_working(&mut self, thread_id: &str, active: bool) {
+        self.working_overlay.insert(thread_id.to_string(), active);
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            t.working = active;
+        }
+    }
+
+    fn draft_key(&self, thread_id: &str) -> (String, String) {
+        (
+            self.env_key.clone().unwrap_or_default(),
+            thread_id.to_string(),
+        )
+    }
+
+    pub fn set_draft(&mut self, thread_id: &str, text: &str) {
+        let key = self.draft_key(thread_id);
+        if text.is_empty() {
+            self.drafts.remove(&key);
+        } else {
+            self.drafts.insert(key, text.to_string());
+        }
+    }
+
+    pub fn draft_for(&self, thread_id: &str) -> String {
+        self.drafts
+            .get(&self.draft_key(thread_id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn failed_for(&self, thread_id: &str) -> Option<&FailedSend> {
+        self.failed.get(&self.draft_key(thread_id))
+    }
+
+    /// Record a rejected send. Restores the text as the thread draft when
+    /// the current draft is empty (never clobbers newer typing); returns
+    /// whether it restored, so the root can push it into the composer.
+    pub fn apply_rejected(&mut self, thread_id: &str, text: &str, reason: &str) -> bool {
+        let key = self.draft_key(thread_id);
+        self.failed.insert(
+            key,
+            FailedSend {
+                text: text.to_string(),
+                reason: reason.to_string(),
+            },
+        );
+        if self.draft_for(thread_id).is_empty() {
+            self.set_draft(thread_id, text);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn clear_failed(&mut self, thread_id: &str) {
+        let key = self.draft_key(thread_id);
+        self.failed.remove(&key);
+    }
+
+    pub fn apply_sent(&mut self, thread_id: &str) {
+        let key = self.draft_key(thread_id);
+        self.failed.remove(&key);
+    }
+
+    /// Per-thread bookkeeping tied to one environment's shell. Cleared
+    /// when the environment changes so counts/evidence from server A
+    /// can never describe server B's identically-named thread. Drafts
+    /// and failed sends are deliberately NOT cleared here: they are
+    /// keyed by environment and simply become unreachable elsewhere.
+    fn clear_thread_bookkeeping(&mut self) {
+        self.msg_ids.clear();
+        self.history_received.clear();
+        self.has_more.clear();
+        self.msg_evidence.clear();
+        self.working_overlay.clear();
+        self.projects.clear();
+        self.threads.clear();
+        self.collapsed.clear();
+        self.selected = None;
+        self.loading_thread = false;
+        self.loading_older = false;
+    }
+
+    pub fn toggle_collapsed(&mut self, project_id: &str) -> bool {
+        if self.collapsed.remove(project_id) {
+            false
+        } else {
+            self.collapsed.insert(project_id.to_string());
+            true
+        }
+    }
+
+    pub fn note_transcript_replace(&mut self) {
+        self.transcript_replaces += 1;
+    }
+
+    pub fn note_transcript_upsert(&mut self) {
+        self.transcript_upserts += 1;
+    }
+
+    pub fn apply_discovered(&mut self, origin: Option<String>) {
+        self.local_origin = origin;
+    }
+
+    pub fn apply_saved(&mut self, origin: Option<String>) {
+        self.saved_origin = origin;
+    }
+
+    pub fn mark_connecting(&mut self) {
+        self.busy = true;
+        self.error = None;
+        self.reconnecting = false;
+    }
+
+    pub fn mark_connected(&mut self, origin: String, environment_id: String, version: String) {
+        // Environment identity is the draft-isolation key. A changed
+        // environment clears per-thread bookkeeping (drafts/failed are
+        // keyed and simply become unreachable, preserved verbatim).
+        let new_key = if environment_id.trim().is_empty() {
+            origin.clone()
+        } else {
+            environment_id.clone()
+        };
+        if self.env_key.as_deref() != Some(new_key.as_str()) {
+            self.clear_thread_bookkeeping();
+        }
+        self.env_key = Some(new_key);
+        self.screen = Screen::Chat;
+        self.source = Some(Source::Live);
+        self.busy = false;
+        self.reconnecting = false;
+        self.error = None;
+        self.origin = Some(origin);
+        self.environment_id = Some(environment_id);
+        self.server_version = Some(version);
+    }
+
+    pub fn mark_reconnecting(&mut self) {
+        self.reconnecting = true;
+        self.busy = false;
+    }
+
+    /// Back to the connect screen. Drafts and failed sends survive by
+    /// design; the next shell snapshot re-picks a selection.
+    pub fn mark_disconnected(&mut self) {
+        self.screen = Screen::Connect;
+        self.source = None;
+        // Drafts/failed sends stay keyed by their environment and are
+        // reachable again only on reconnecting to that same environment.
+        // Everything thread-scoped is dropped so no stale project,
+        // thread id, history count, or pending UI can cross into the
+        // next environment (or Demo) after this disconnect.
+        self.clear_thread_bookkeeping();
+        self.env_key = None;
+        self.busy = false;
+        self.reconnecting = false;
+        self.error = None;
+        self.origin = None;
+        self.environment_id = None;
+        self.server_version = None;
+        self.selected = None;
+        self.loading_thread = false;
+        self.loading_older = false;
+    }
+
+    pub fn enter_demo(&mut self) {
+        if self.env_key.as_deref() != Some("demo") {
+            self.clear_thread_bookkeeping();
+        }
+        self.env_key = Some("demo".to_string());
+        self.screen = Screen::Chat;
+        self.source = Some(Source::Demo);
+        self.busy = false;
+        self.reconnecting = false;
+        self.error = None;
+    }
+
+    pub fn mark_error(&mut self, message: String) {
+        self.busy = false;
+        self.reconnecting = false;
+        self.error = Some(message);
+    }
+
+    pub fn dismiss_error(&mut self) {
+        self.error = None;
+    }
+
+    pub fn start_loading_older(&mut self) {
+        self.loading_older = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Role;
+
+    fn thread(id: &str, project: &str, title: &str, updated: &str) -> SessionThread {
+        SessionThread {
+            id: id.to_string(),
+            project_id: project.to_string(),
+            title: title.to_string(),
+            updated_at: updated.to_string(),
+            working: false,
+        }
+    }
+
+    fn project(id: &str, name: &str) -> Project {
+        Project {
+            id: id.to_string(),
+            name: name.to_string(),
+        }
+    }
+
+    #[test]
+    fn groups_sort_latest_first_at_both_levels() {
+        let projects = vec![project("p-old", "Old"), project("p-new", "New")];
+        let threads = vec![
+            thread("t1", "p-old", "alpha", "2026-12-10T10:00:00Z"),
+            thread("t2", "p-old", "beta", "2026-12-12T10:00:00Z"),
+            thread("t3", "p-new", "gamma", "2026-12-11T10:00:00Z"),
+            thread("t4", "ghost", "orphan", "2026-12-13T10:00:00Z"),
+        ];
+        let groups = group_threads(&projects, &threads);
+        // Ghost project has the latest thread, then p-old (Dec 12), then p-new.
+        assert_eq!(groups[0].project.id, "ghost");
+        assert_eq!(groups[1].project.id, "p-old");
+        assert_eq!(groups[2].project.id, "p-new");
+        let old_ids: Vec<&str> = groups[1].threads.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(old_ids, vec!["t2", "t1"], "threads latest first");
+    }
+
+    #[test]
+    fn shell_picks_latest_then_keeps_selection_then_repicks() {
+        let mut s = ShellState::default();
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread("t1", "p1", "a", "2026-12-10T10:00:00Z"),
+                thread("t2", "p1", "b", "2026-12-12T10:00:00Z"),
+            ],
+        );
+        assert_eq!(picked.as_deref(), Some("t2"));
+        assert!(s.loading_thread);
+        s.apply_history("t2", &[Message::new("m1", Role::User, "hi")], false);
+        assert!(!s.loading_thread);
+        // Same selection survives a refreshed shell.
+        assert_eq!(
+            s.apply_shell(
+                vec![project("p1", "P1")],
+                vec![thread("t2", "p1", "b", "2026-12-12T11:00:00Z")],
+            ),
+            None
+        );
+        assert_eq!(s.selected.as_deref(), Some("t2"));
+        // Selected thread vanishes: repick the latest remaining.
+        let picked = s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread("t1", "p1", "a", "2026-12-10T10:00:00Z"),
+                thread("t3", "p1", "c", "2026-12-11T10:00:00Z"),
+            ],
+        );
+        assert_eq!(picked.as_deref(), Some("t3"));
+    }
+
+    #[test]
+    fn drafts_survive_switches_disconnect_and_rejected_sends() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread("t1", "p1", "a", "2026-12-10T10:00:00Z"),
+                thread("t2", "p1", "b", "2026-12-12T10:00:00Z"),
+            ],
+        );
+        s.set_draft("t1", "draft for one");
+        s.set_draft("t2", "draft for two");
+        assert!(s.select("t1"));
+        assert_eq!(s.draft_for("t1"), "draft for one");
+        assert_eq!(s.draft_for("t2"), "draft for two");
+        // Rejected send with a non-empty draft: draft kept, failure recorded.
+        assert!(!s.apply_rejected("t1", "unsent words", "server busy"));
+        assert_eq!(s.draft_for("t1"), "draft for one");
+        assert_eq!(
+            s.failed_for("t1").map(|f| f.text.as_str()),
+            Some("unsent words")
+        );
+        // Empty draft: rejected text becomes the draft again.
+        s.set_draft("t2", "");
+        assert!(s.apply_rejected("t2", "try me again", "offline"));
+        assert_eq!(s.draft_for("t2"), "try me again");
+        s.apply_sent("t2");
+        assert!(s.failed_for("t2").is_none());
+        s.mark_disconnected();
+        assert_eq!(s.screen, Screen::Connect);
+        assert_eq!(
+            s.draft_for("t1"),
+            "draft for one",
+            "drafts kept across disconnect"
+        );
+        assert_eq!(s.draft_for("t2"), "try me again");
+    }
+
+    #[test]
+    fn history_and_updates_track_counts_evidence_and_more() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t1", "p1", "a", "2026-12-10T10:00:00Z")],
+        );
+        s.apply_history(
+            "t1",
+            &[
+                Message::new("m1", Role::User, "hello"),
+                Message::new("m2", Role::Assistant, "answer text"),
+            ],
+            true,
+        );
+        assert_eq!(s.message_count("t1"), 2);
+        assert!(s.has_more["t1"]);
+        assert_eq!(
+            s.msg_evidence["t1"],
+            ("m2".to_string(), "Assistant".to_string(), 11)
+        );
+        assert!(s.apply_update("t1", &Message::new("m3", Role::User, "next")));
+        assert!(!s.apply_update("t1", &Message::new("m3", Role::User, "next edited")));
+        assert_eq!(s.message_count("t1"), 3);
+        assert!(!s.select("t1"), "reselecting current is a no-op");
+    }
+
+    #[test]
+    fn working_overlay_and_collapse_toggle() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t1", "p1", "a", "2026-12-10T10:00:00Z")],
+        );
+        assert!(!s.is_working("t1"));
+        s.apply_working("t1", true);
+        assert!(s.is_working("t1"));
+        s.apply_working("t1", false);
+        assert!(!s.is_working("t1"));
+        assert!(s.toggle_collapsed("p1"));
+        assert!(s.collapsed.contains("p1"));
+        assert!(!s.toggle_collapsed("p1"));
+        assert!(!s.collapsed.contains("p1"));
+    }
+
+    #[test]
+    fn ts_label_formats_iso_and_falls_back() {
+        assert_eq!(format_ts_label("2026-12-13T14:32:05Z"), "Dec 13, 14:32");
+        assert_eq!(format_ts_label("2026-01-02T03:04:05Z"), "Jan 2, 03:04");
+        assert_eq!(format_ts_label("2026-12-13"), "2026-12-13");
+        assert_eq!(format_ts_label(""), "");
+        assert_eq!(format_ts_label("not-a-date"), "not-a-date");
+    }
+
+    #[test]
+    fn created_thread_selects_and_clears_loading() {
+        let mut s = ShellState::default();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![thread("t1", "p1", "a", "2026-12-10T10:00:00Z")],
+        );
+        s.note_created("t-new", "p1", "2026-12-13T15:00:00Z");
+        assert_eq!(s.selected.as_deref(), Some("t-new"));
+        assert!(!s.loading_thread);
+        assert_eq!(s.message_count("t-new"), 0);
+        assert_eq!(s.thread_by_id("t-new").unwrap().title, "New thread");
+    }
+
+    #[test]
+    fn drafts_and_failed_never_cross_environments() {
+        let mut s = ShellState::default();
+        // Environment A: draft + definite rejection on thread "t1".
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-a".to_string(),
+            "1".to_string(),
+        );
+        assert!(s.apply_rejected("t1", "failed in A", "busy"));
+        s.set_draft("t1", "draft in A");
+        s.apply_shell(
+            vec![project("pa", "Project A")],
+            vec![thread("t1", "pa", "Thread in A", "2026-12-13T10:00:00Z")],
+        );
+        s.apply_history(
+            "t1",
+            &[Message::new("ma1", Role::User, "hello from A")],
+            true,
+        );
+        assert_eq!(s.message_count("t1"), 1);
+        // Disconnect, then a different server where "t1" also exists:
+        // nothing from A may appear — shell, ids, or history counts.
+        s.mark_disconnected();
+        assert!(s.projects.is_empty() && s.threads.is_empty());
+        assert_eq!(s.message_count("t1"), 0);
+        assert!(!s.history_seen("t1"));
+        s.mark_connected(
+            "http://127.0.0.1:2222".to_string(),
+            "env-b".to_string(),
+            "1".to_string(),
+        );
+        assert_eq!(s.draft_for("t1"), "", "B must not see A's draft");
+        assert!(s.failed_for("t1").is_none(), "B must not see A's failure");
+        s.set_draft("t1", "draft in B");
+        // Demo is its own environment too.
+        s.mark_disconnected();
+        s.enter_demo();
+        assert_eq!(s.draft_for("t1"), "", "Demo must not see live drafts");
+        s.set_draft("t1", "demo draft");
+        // Back to A: original entries preserved verbatim.
+        s.mark_disconnected();
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-a".to_string(),
+            "1".to_string(),
+        );
+        assert_eq!(s.draft_for("t1"), "draft in A");
+        assert_eq!(s.failed_for("t1").map(|f| f.reason.as_str()), Some("busy"));
+        // And B is still intact under its own key.
+        s.mark_disconnected();
+        s.mark_connected(
+            "http://127.0.0.1:2222".to_string(),
+            "env-b".to_string(),
+            "1".to_string(),
+        );
+        assert_eq!(s.draft_for("t1"), "draft in B");
+    }
+}

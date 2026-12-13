@@ -2551,6 +2551,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -1,0 +1,1459 @@
+//! AppKit side of the transcript: a read-only, selectable
+//! `NSTextView` inside an `NSScrollView`, composited through GPUI's
+//! `NativeView` exactly like the composer.
+//!
+//! TextKit owns glyph layout (CJK, emoji, bidi, long unwrapped lines,
+//! resize rewrapping inside the text container), selection, native
+//! copy, scrolling, and VoiceOver. This module only:
+//!
+//! - builds/batches `NSAttributedString` content from
+//!   [`RenderedSegment`]s (full build on thread switch, single-range
+//!   replacement for a changed message, append for a new one),
+//! - reports clicks on action spans (`Copy`, tool toggles) and link
+//!   clicks back to Rust through a channel — nothing reaches the
+//!   pasteboard or `NSWorkspace` except from those explicit-click
+//!   messages,
+//! - reports scroll-bounds changes so the entity can track whether
+//!   the user is detached from the bottom,
+//! - answers scroll queries (distance from bottom, top character,
+//!   scroll a character index to the top) for smart scrolling.
+//!
+//! Clicks are intercepted in an `NSTextView` subclass `mouseDown:`
+//! override: the clicked glyph is found with
+//! `glyphIndexForPoint:inTextContainer:` and verified against its
+//! `boundingRectForGlyphRange:inTextContainer:` bounds, and when
+//! that character carries our `kcode.action` attribute the click is
+//! consumed and reported; otherwise the event goes to the superclass
+//! untouched (selection, drag, link handling). Links never open from
+//! the subclass: `textView:clickedOnLink:atIndex:` (and the legacy
+//! `textView:clickedOnLink:`) always report handled and forward the
+//! URL to Rust, which re-validates it before opening.
+
+use super::render::{encode_action, render_message, RenderedSegment, Run, Style};
+use crate::model::{Message, Role};
+use objc2::{
+    class,
+    encode::Encoding,
+    msg_send,
+    rc::{Allocated, Retained},
+    runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
+    sel, Encode, RefEncode,
+};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use std::{
+    ffi::{c_char, c_void, CStr},
+    ptr::NonNull,
+    sync::{mpsc, OnceLock},
+};
+
+/// Text-container insets (points). X keeps text off the scroll edge;
+/// Y is accounted for in every document-height computation.
+pub(crate) const INSET_X: f64 = 16.0;
+pub(crate) const INSET_Y: f64 = 10.0;
+
+/// `NSViewWidthSizable`.
+const WIDTH_SIZABLE: usize = 2;
+/// `NSNoBorder`.
+const NO_BORDER: isize = 0;
+const SENDER: &CStr = c"sender";
+/// Attribute key carrying the encoded run action (see
+/// [`super::render::encode_action`]). Plain ASCII key; the value is
+/// the encoded action string.
+const ACTION_KEY: &str = "kcode.action";
+
+/// Local `NSRange` (Foundation's type lives in `objc2-foundation`,
+/// which this crate does not depend on). Layout and encoding mirror
+/// the upstream definition exactly.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NSRange {
+    location: usize,
+    length: usize,
+}
+
+// SAFETY: fields are two `NSUInteger`s in declaration order, matching
+// `@encode(NSRange)` = `{_NSRange=QQ}` on 64-bit platforms.
+unsafe impl Encode for NSRange {
+    const ENCODING: Encoding = Encoding::Struct("_NSRange", &[usize::ENCODING, usize::ENCODING]);
+}
+
+// SAFETY: mirror of the `Encode` impl above.
+unsafe impl RefEncode for NSRange {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
+}
+
+/// Events from AppKit to the transcript entity. `Action` and `Link`
+/// only ever originate from an explicit mouse click.
+#[derive(Debug)]
+pub(crate) enum NativeMsg {
+    /// The clip view bounds changed (user or programmatic scroll).
+    BoundsChanged,
+    /// A run carrying an action attribute was clicked. The string is
+    /// the raw attribute value; the entity decodes it.
+    Action(String),
+    /// A link was clicked. The entity re-validates the scheme before
+    /// opening anything.
+    Link(String),
+}
+
+/// The live AppKit objects: the scroll view handed to GPUI plus its
+/// document text view and the bounds observer.
+pub(crate) struct NativeTranscript {
+    scroll: Retained<AnyObject>,
+    text_view: Retained<AnyObject>,
+    observer: Retained<AnyObject>,
+}
+
+impl NativeTranscript {
+    /// Build the scroll/text views and wire the sender ivars.
+    ///
+    /// # Safety
+    ///
+    /// Must run on the main thread with AppKit available, which holds
+    /// inside GPUI rendering on macOS. Callers gate this to real
+    /// (non-test) apps.
+    pub(crate) unsafe fn new(sender: mpsc::Sender<NativeMsg>) -> Self {
+        // SAFETY: AppKit classes are used as documented and every
+        // pointer passed here is a live object owned by a `Retained`.
+        unsafe {
+            let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(640.0, 400.0));
+            let scroll_alloc: Allocated<AnyObject> = msg_send![class!(NSScrollView), alloc];
+            let scroll: Retained<AnyObject> = msg_send![scroll_alloc, initWithFrame: frame];
+            let _: () = msg_send![&*scroll, setHasVerticalScroller: true];
+            let _: () = msg_send![&*scroll, setHasHorizontalScroller: false];
+            let _: () = msg_send![&*scroll, setBorderType: NO_BORDER];
+            let _: () = msg_send![&*scroll, setDrawsBackground: false];
+
+            let content: CGSize = msg_send![&*scroll, contentSize];
+            let text_frame = CGRect::new(CGPoint::new(0.0, 0.0), content);
+            let view_alloc: Allocated<AnyObject> = msg_send![transcript_text_view_class(), alloc];
+            let text_view: Retained<AnyObject> = msg_send![view_alloc, initWithFrame: text_frame];
+            // Install the sender before any delegate callback can fire.
+            install_sender(&text_view, sender.clone());
+
+            let _: () = msg_send![&*text_view, setEditable: false];
+            let _: () = msg_send![&*text_view, setSelectable: true];
+            let _: () = msg_send![&*text_view, setAllowsUndo: false];
+            let _: () = msg_send![&*text_view, setRichText: true];
+            let _: () = msg_send![&*text_view, setDrawsBackground: false];
+            let _: () =
+                msg_send![&*text_view, setTextContainerInset: CGSize::new(INSET_X, INSET_Y)];
+
+            let container: *mut AnyObject = msg_send![&*text_view, textContainer];
+            if !container.is_null() {
+                let _: () = msg_send![container, setWidthTracksTextView: true];
+                let _: () = msg_send![container, setLineFragmentPadding: 0.0_f64];
+            }
+            let _: () = msg_send![&*text_view, setHorizontallyResizable: false];
+            let _: () = msg_send![&*text_view, setVerticallyResizable: true];
+            let _: () = msg_send![&*text_view, setAutoresizingMask: WIDTH_SIZABLE];
+
+            let _: () = msg_send![&*scroll, setDocumentView: &*text_view];
+            // The text view is its own delegate (weak, so no cycle).
+            let _: () = msg_send![&*text_view, setDelegate: &*text_view];
+            let label = ns_string_from_str("Transcript");
+            let _: () = msg_send![&*text_view, setAccessibilityLabel: &*label];
+
+            // Observe clip-view bounds so scroll-ups are reported.
+            let clip_view: *mut AnyObject = msg_send![&*scroll, contentView];
+            let _: () = msg_send![clip_view, setPostsBoundsChangedNotifications: true];
+            let obs_alloc: Allocated<AnyObject> = msg_send![bounds_observer_class(), alloc];
+            let observer: Retained<AnyObject> = msg_send![obs_alloc, init];
+            install_sender(&observer, sender);
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let name = ns_string_from_str("NSViewBoundsDidChangeNotification");
+            let _: () = msg_send![center, addObserver: &*observer,
+                selector: sel!(boundsChanged:),
+                name: &*name,
+                object: clip_view];
+
+            Self {
+                scroll,
+                text_view,
+                observer,
+            }
+        }
+    }
+
+    /// Pointer for `gpui::NativeView::new`.
+    pub(crate) fn as_void_ptr(&self) -> NonNull<c_void> {
+        NonNull::from(&*self.scroll).cast()
+    }
+
+    fn storage(&self) -> *mut AnyObject {
+        // SAFETY: the text view is live for as long as `self` is.
+        unsafe { msg_send![&*self.text_view, textStorage] }
+    }
+
+    fn storage_len(&self) -> usize {
+        // SAFETY: as above.
+        unsafe { msg_send![self.storage(), length] }
+    }
+
+    /// Replace the whole document with `segments` joined by blank
+    /// lines. Used on thread switches and history replacement only.
+    pub(crate) fn set_all(&self, segments: &[RenderedSegment]) {
+        // SAFETY: the text storage is live for as long as `self` is.
+        unsafe {
+            let storage = self.storage();
+            let ms_alloc: Allocated<AnyObject> =
+                msg_send![class!(NSMutableAttributedString), alloc];
+            let ms: Retained<AnyObject> = msg_send![ms_alloc, init];
+            for (i, seg) in segments.iter().enumerate() {
+                if i > 0 {
+                    let sep = attributed_string(&Run::plain("\n\n", Style::Body), &seg.id);
+                    let _: () = msg_send![&*ms, appendAttributedString: &*sep];
+                }
+                for run in &seg.runs {
+                    let attr = attributed_string(run, &seg.id);
+                    let _: () = msg_send![&*ms, appendAttributedString: &*attr];
+                }
+            }
+            let _: () = msg_send![storage, beginEditing];
+            let len = self.storage_len();
+            let _: () = msg_send![storage,
+                replaceCharactersInRange: NSRange { location: 0, length: len },
+                withAttributedString: &*ms];
+            let _: () = msg_send![storage, endEditing];
+        }
+        self.sync_frame_height();
+    }
+
+    /// Replace one segment's range with its new rendering. Only the
+    /// edited range is invalidated by TextKit; surrounding segments
+    /// keep their layout.
+    pub(crate) fn replace_segment(&self, start: usize, old_len: usize, seg: &RenderedSegment) {
+        // SAFETY: the text storage is live for as long as `self` is.
+        unsafe {
+            let storage = self.storage();
+            let ns = ns_string_from_str(&seg.plain);
+            let _: () = msg_send![storage, beginEditing];
+            let _: () = msg_send![storage,
+                replaceCharactersInRange: NSRange { location: start, length: old_len },
+                withString: &*ns];
+            apply_run_attrs(storage, start, seg);
+            let _: () = msg_send![storage, endEditing];
+        }
+        self.sync_frame_height();
+    }
+
+    /// Append one segment at the end (with the blank-line separator
+    /// when the document is non-empty).
+    pub(crate) fn append_segment(&self, seg: &RenderedSegment) {
+        // SAFETY: as above.
+        unsafe {
+            let storage = self.storage();
+            let len = self.storage_len();
+            let insert = if len == 0 {
+                seg.plain.clone()
+            } else {
+                format!("\n\n{}", seg.plain)
+            };
+            let base = if len == 0 { 0 } else { len + 2 };
+            let ns = ns_string_from_str(&insert);
+            let _: () = msg_send![storage, beginEditing];
+            let _: () = msg_send![storage,
+                replaceCharactersInRange: NSRange { location: len, length: 0 },
+                withString: &*ns];
+            apply_run_attrs(storage, base, seg);
+            let _: () = msg_send![storage, endEditing];
+        }
+        self.sync_frame_height();
+    }
+
+    /// Force layout and size the text view's frame to the laid-out
+    /// content height, so document height is exact before any scroll
+    /// computation reads it.
+    pub(crate) fn sync_frame_height(&self) {
+        // SAFETY: the views are live for as long as `self` is.
+        unsafe {
+            let layout: *mut AnyObject = msg_send![&*self.text_view, layoutManager];
+            let container: *mut AnyObject = msg_send![&*self.text_view, textContainer];
+            if layout.is_null() || container.is_null() {
+                return;
+            }
+            let _: () = msg_send![layout, ensureLayoutForTextContainer: container];
+            let used: CGRect = msg_send![layout, usedRectForTextContainer: container];
+            let frame: CGRect = msg_send![&*self.text_view, frame];
+            let height = used.size.height + INSET_Y * 2.0;
+            if (frame.size.height - height).abs() > 0.5 && frame.size.width > 0.0 {
+                let new_frame = CGRect::new(
+                    CGPoint::new(0.0, 0.0),
+                    CGSize::new(frame.size.width, height),
+                );
+                let _: () = msg_send![&*self.text_view, setFrame: new_frame];
+            }
+        }
+    }
+
+    fn clip_view(&self) -> *mut AnyObject {
+        // SAFETY: the scroll view is live for as long as `self` is.
+        unsafe { msg_send![&*self.scroll, contentView] }
+    }
+
+    /// Current scroll origin Y in points (0 = top; the document view
+    /// is flipped).
+    fn origin_y(&self) -> f64 {
+        // SAFETY: as above.
+        unsafe {
+            let bounds: CGRect = msg_send![self.clip_view(), bounds];
+            bounds.origin.y
+        }
+    }
+
+    fn set_origin_y(&self, y: f64) {
+        self.sync_frame_height();
+        // SAFETY: as above.
+        unsafe {
+            let clip = self.clip_view();
+            let _: () = msg_send![clip, setBoundsOrigin: CGPoint::new(0.0, y.max(0.0))];
+            let _: () = msg_send![&*self.scroll, reflectScrolledClipView: clip];
+        }
+    }
+
+    /// Total document height in points (laid-out text + insets).
+    pub(crate) fn document_height(&self) -> f64 {
+        self.sync_frame_height();
+        // SAFETY: as above.
+        unsafe {
+            let frame: CGRect = msg_send![&*self.text_view, frame];
+            frame.size.height
+        }
+    }
+
+    /// Visible height of the clip view in points.
+    fn viewport_height(&self) -> f64 {
+        // SAFETY: as above.
+        unsafe {
+            let bounds: CGRect = msg_send![self.clip_view(), bounds];
+            bounds.size.height
+        }
+    }
+
+    /// Points between the viewport's bottom edge and the document
+    /// end; 0 when at (or effectively at) the bottom.
+    pub(crate) fn distance_from_bottom(&self) -> f64 {
+        super::distance_from_bottom(
+            self.origin_y(),
+            self.document_height(),
+            self.viewport_height(),
+        )
+    }
+
+    /// Scroll so the document end is visible.
+    pub(crate) fn scroll_to_bottom(&self) {
+        let y = (self.document_height() - self.viewport_height()).max(0.0);
+        self.set_origin_y(y);
+    }
+
+    /// UTF-16 character index at the top of the viewport. This is
+    /// the scroll anchor: mapping it before an edit and restoring
+    /// its glyph position after the edit preserves what the user is
+    /// reading across prepends and range replacements above them.
+    pub(crate) fn top_utf16_index(&self) -> usize {
+        // SAFETY: the views are live for as long as `self` is.
+        unsafe {
+            if self.storage_len() == 0 {
+                return 0;
+            }
+            let y = self.origin_y() + 2.0;
+            let index: usize = msg_send![&*self.text_view,
+                characterIndexForInsertionAtPoint: CGPoint::new(INSET_X, y)];
+            index
+        }
+    }
+
+    /// Scroll so the glyph at UTF-16 `index` sits at the viewport
+    /// top (clamped to the document bounds).
+    pub(crate) fn scroll_top_to_utf16(&self, index: usize) {
+        self.sync_frame_height();
+        // SAFETY: the views are live for as long as `self` is.
+        unsafe {
+            let len = self.storage_len();
+            if len == 0 {
+                self.set_origin_y(0.0);
+                return;
+            }
+            let index = index.min(len - 1);
+            let layout: *mut AnyObject = msg_send![&*self.text_view, layoutManager];
+            let container: *mut AnyObject = msg_send![&*self.text_view, textContainer];
+            if layout.is_null() || container.is_null() {
+                return;
+            }
+            let glyph_range: NSRange = msg_send![layout,
+                glyphRangeForCharacterRange: NSRange { location: index, length: 1 },
+                actualCharacterRange: std::ptr::null_mut::<NSRange>()];
+            let rect: CGRect = msg_send![layout,
+                boundingRectForGlyphRange: glyph_range,
+                inTextContainer: container];
+            let origin: CGPoint = msg_send![&*self.text_view, textContainerOrigin];
+            let y = (origin.y + rect.origin.y).max(0.0);
+            self.set_origin_y(y);
+        }
+    }
+
+    /// Copy `text` to the general pasteboard. Callers must only
+    /// invoke this from an explicit user click.
+    pub(crate) fn copy_to_pasteboard(&self, text: &str) {
+        // SAFETY: AppKit pasteboard calls on the main thread.
+        unsafe {
+            let board: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if board.is_null() {
+                return;
+            }
+            let _: *mut AnyObject = msg_send![board, clearContents];
+            let ns = ns_string_from_str(text);
+            let pboard_type = ns_string_from_str("public.utf8-plain-text");
+            let _: bool = msg_send![board, setString: &*ns, forType: &*pboard_type];
+        }
+    }
+
+    /// Open `url` in the default browser. Callers must validate with
+    /// `super::render::is_http_url` and only call from an explicit
+    /// user click.
+    pub(crate) fn open_url(&self, url: &str) {
+        // SAFETY: AppKit workspace call on the main thread.
+        unsafe {
+            let alloc: Allocated<AnyObject> = msg_send![class!(NSURL), alloc];
+            let ns = ns_string_from_str(url);
+            let ns_url: Retained<AnyObject> = msg_send![alloc, initWithString: &*ns];
+            let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            if workspace.is_null() {
+                return;
+            }
+            let _: bool = msg_send![workspace, openURL: &*ns_url];
+        }
+    }
+}
+
+impl Drop for NativeTranscript {
+    fn drop(&mut self) {
+        // The notification center holds the observer weakly; remove
+        // it before the observer is released. Entity teardown runs
+        // on the main thread, like every other AppKit touch here.
+        // SAFETY: both objects are live until this drop completes.
+        unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            if !center.is_null() {
+                let _: () = msg_send![center, removeObserver: &*self.observer];
+            }
+        }
+    }
+}
+
+/// Style every run of `seg` in `storage`, offset by `base` UTF-16
+/// units. `setAttributes` replaces all attributes in the range, and
+/// runs partition the segment, so the result is exact regardless of
+/// what the inserted text inherited during replacement.
+///
+/// # Safety
+///
+/// `storage` must be a live `NSTextStorage` on the main thread.
+unsafe fn apply_run_attrs(storage: *mut AnyObject, base: usize, seg: &RenderedSegment) {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        for (i, run) in seg.runs.iter().enumerate() {
+            let Some((loc, len)) = seg.run_utf16_range(i) else {
+                continue;
+            };
+            if len == 0 {
+                continue;
+            }
+            let dict = attrs_dict(run, &seg.id);
+            let _: () = msg_send![storage,
+                setAttributes: &*dict,
+                range: NSRange { location: base + loc, length: len }];
+        }
+    }
+}
+
+/// Build one `NSAttributedString` for `run`.
+///
+/// # Safety
+///
+/// AppKit calls on the main thread.
+unsafe fn attributed_string(run: &Run, message_id: &str) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let alloc: Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
+        let ns = ns_string_from_str(&run.text);
+        let dict = attrs_dict(run, message_id);
+        msg_send![alloc, initWithString: &*ns, attributes: &*dict]
+    }
+}
+
+/// The attribute dictionary for one run: font, color, and (only when
+/// the run carries them) link, underline, strikethrough, background,
+/// paragraph indent, and our action key.
+///
+/// # Safety
+///
+/// AppKit calls on the main thread.
+unsafe fn attrs_dict(run: &Run, message_id: &str) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let alloc: Allocated<AnyObject> = msg_send![class!(NSMutableDictionary), alloc];
+        let dict: Retained<AnyObject> = msg_send![alloc, init];
+
+        let set = |key: &str, value: &AnyObject| {
+            let ns_key = ns_string_from_str(key);
+            let _: () = msg_send![&*dict, setObject: value, forKey: &*ns_key];
+        };
+
+        let font = font_for(run);
+        set("NSFont", &font);
+
+        let linked = run.link.is_some();
+        let color = color_for(run, linked);
+        set("NSColor", &color);
+
+        if let Some(bg) = background_for(run) {
+            set("NSBackgroundColor", &bg);
+        }
+        if linked {
+            let url = run.link.as_deref().expect("link checked");
+            let alloc: Allocated<AnyObject> = msg_send![class!(NSURL), alloc];
+            let ns_url_str = ns_string_from_str(url);
+            let url_obj: Retained<AnyObject> = msg_send![alloc, initWithString: &*ns_url_str];
+            set("NSLink", &url_obj);
+            let underline: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithInt: 1_i32];
+            set("NSUnderlineStyle", &underline);
+        }
+        if run.strike {
+            let strike: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithInt: 1_i32];
+            set("NSStrikethroughStyle", &strike);
+        }
+        if run.style == Style::Quote {
+            let style_alloc: Allocated<AnyObject> =
+                msg_send![class!(NSMutableParagraphStyle), alloc];
+            let style: Retained<AnyObject> = msg_send![style_alloc, init];
+            let _: () = msg_send![&*style, setHeadIndent: 14.0_f64];
+            let _: () = msg_send![&*style, setFirstLineHeadIndent: 14.0_f64];
+            set("NSParagraphStyle", &style);
+        }
+        if let Some(action) = run.action {
+            let encoded = encode_action(message_id, action);
+            let ns_value = ns_string_from_str(&encoded);
+            set(ACTION_KEY, &ns_value);
+        }
+        dict
+    }
+}
+
+fn font_size_for(run: &Run) -> f64 {
+    match run.style {
+        Style::Meta | Style::CodeHeader | Style::CodeCopy => 11.0,
+        Style::Heading(level) => match level {
+            1 => 20.0,
+            2 => 17.0,
+            3 => 15.0,
+            4 => 14.0,
+            _ => 13.5,
+        },
+        Style::InlineCode => 12.5,
+        Style::CodeBlock => 12.5,
+        Style::ToolDetail => 12.0,
+        Style::ToolSummary => 13.0,
+        _ => 13.5,
+    }
+}
+
+fn is_mono(run: &Run) -> bool {
+    matches!(
+        run.style,
+        Style::InlineCode | Style::CodeBlock | Style::ToolDetail
+    )
+}
+
+/// # Safety
+///
+/// AppKit calls on the main thread.
+unsafe fn font_for(run: &Run) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let size = font_size_for(run);
+        let bold = run.bold
+            || matches!(run.style, Style::Heading(_))
+            || run.style == Style::Meta
+            || run.style == Style::ToolSummary;
+        let italic = run.italic;
+
+        if is_mono(run) {
+            let name = ns_string_from_str("Menlo");
+            let font: *mut AnyObject = msg_send![class!(NSFont), fontWithName: &*name, size: size];
+            if let Some(font) = retain_raw(font) {
+                return font;
+            }
+            // Fall through to the system font if Menlo is missing.
+        }
+
+        if bold && !italic {
+            return msg_send![class!(NSFont), boldSystemFontOfSize: size];
+        }
+        if bold || italic {
+            // Combine traits through the font descriptor. The
+            // `NSFont` property is `fontDescriptor` (`descriptor`
+            // does not exist on the concrete font class and crashes
+            // on macOS 27), and `NSFontDescriptorSymbolicTraits` is
+            // a `uint32_t`: italic = 1<<0, bold = 1<<1.
+            let base: Retained<AnyObject> = msg_send![class!(NSFont), systemFontOfSize: size];
+            let descriptor: *mut AnyObject = msg_send![&*base, fontDescriptor];
+            if !descriptor.is_null() {
+                let mut traits: u32 = 0;
+                if italic {
+                    traits |= 1; // NSFontDescriptorTraitItalic
+                }
+                if bold {
+                    traits |= 1 << 1; // NSFontDescriptorTraitBold
+                }
+                let styled: *mut AnyObject =
+                    msg_send![descriptor, fontDescriptorWithSymbolicTraits: traits];
+                if !styled.is_null() {
+                    let font: *mut AnyObject =
+                        msg_send![class!(NSFont), fontWithDescriptor: styled, size: size];
+                    if let Some(font) = retain_raw(font) {
+                        return font;
+                    }
+                }
+            }
+        }
+        msg_send![class!(NSFont), systemFontOfSize: size]
+    }
+}
+
+/// # Safety
+///
+/// AppKit calls on the main thread.
+unsafe fn color_for(run: &Run, linked: bool) -> Retained<AnyObject> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let rgb = if linked {
+            0x4055c8 // indigo accent
+        } else {
+            match run.style {
+                Style::Meta | Style::CodeHeader | Style::Quote => 0x637083, // muted slate
+                Style::CodeCopy => 0x4055c8,
+                Style::ToolDetail => 0x3c4756,
+                Style::Heading(_) | Style::ToolSummary => 0x202831, // navy
+                _ => 0x202831,
+            }
+        };
+        let r = ((rgb >> 16) & 0xff) as f64 / 255.0;
+        let g = ((rgb >> 8) & 0xff) as f64 / 255.0;
+        let b = (rgb & 0xff) as f64 / 255.0;
+        msg_send![class!(NSColor), colorWithRed: r, green: g, blue: b, alpha: 1.0_f64]
+    }
+}
+
+/// # Safety
+///
+/// AppKit calls on the main thread.
+unsafe fn background_for(run: &Run) -> Option<Retained<AnyObject>> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let rgb = match run.style {
+            Style::InlineCode => 0xeef0f4,
+            Style::CodeBlock => 0xf5f6f8, // mist
+            Style::ToolDetail => 0xf5f6f8,
+            _ => return None,
+        };
+        let r = ((rgb >> 16) & 0xff) as f64 / 255.0;
+        let g = ((rgb >> 8) & 0xff) as f64 / 255.0;
+        let b = (rgb & 0xff) as f64 / 255.0;
+        Some(msg_send![class!(NSColor), colorWithRed: r, green: g, blue: b, alpha: 1.0_f64])
+    }
+}
+
+/// Copy of the receiver's sender ivar, if installed.
+///
+/// # Safety comments
+///
+/// The ivar holds a leaked `Box<Sender<NativeMsg>>` installed by
+/// [`install_sender`] before the view can receive events, and freed
+/// in `dealloc`. Cloning the sender out is sound for the object's
+/// lifetime.
+fn sender_of(obj: &AnyObject) -> Option<mpsc::Sender<NativeMsg>> {
+    let ivar = obj.class().instance_variable(SENDER)?;
+    // SAFETY: the ivar exists and holds a `*mut c_void` per the class layout.
+    let raw = unsafe { *ivar.load::<*mut c_void>(obj) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: see the note above.
+    Some(unsafe { &*raw.cast::<mpsc::Sender<NativeMsg>>() }.clone())
+}
+
+fn send(obj: &AnyObject, msg: NativeMsg) {
+    if let Some(sender) = sender_of(obj) {
+        sender.send(msg).ok();
+    }
+}
+
+fn install_sender(obj: &AnyObject, sender: mpsc::Sender<NativeMsg>) {
+    if let Some(ivar) = obj.class().instance_variable(SENDER) {
+        // SAFETY: the ivar type is `*mut c_void` and holds the boxed
+        // sender until `dealloc` frees it.
+        unsafe {
+            ivar.load_ptr::<*mut c_void>(obj)
+                .write(Box::into_raw(Box::new(sender)).cast());
+        }
+    }
+}
+
+extern "C" fn mouse_down(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    // SAFETY: AppKit calls this on the main thread with a live event,
+    // and `this` is a live `KCodeTranscriptTextView`.
+    unsafe {
+        let mut handled = false;
+        if let Some(action) = action_at_event_point(this, event) {
+            send(this, NativeMsg::Action(action));
+            handled = true;
+        }
+        if !handled {
+            let _: () = msg_send![super(this, class!(NSTextView)), mouseDown: event];
+        }
+    }
+}
+
+/// The encoded action at the event's point, if any. The window
+/// point is converted into the text view's coordinate system, then
+/// [`action_at_view_point`] does the glyph hit test.
+///
+/// # Safety
+///
+/// `this` must be a live transcript text view and `event` a live
+/// mouse event, on the main thread.
+unsafe fn action_at_event_point(this: &AnyObject, event: *mut AnyObject) -> Option<String> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        if event.is_null() {
+            return None;
+        }
+        let window_point: CGPoint = msg_send![event, locationInWindow];
+        let point: CGPoint =
+            msg_send![this, convertPoint: window_point, fromView: std::ptr::null::<AnyObject>()];
+        action_at_view_point(this, point)
+    }
+}
+
+/// The encoded action whose glyph actually contains `point` (in the
+/// text view's own coordinates), if any.
+///
+/// `characterIndexForInsertionAtPoint:` is not used here: it returns
+/// an insertion index, which rounds to the following character in
+/// the right half of the last glyph of a run — one past the
+/// attributed range — so a click on that half missed the action (or,
+/// at the document end, fell off the end entirely). Instead the
+/// glyph under the point is found with
+/// `glyphIndexForPoint:inTextContainer:`, whose point is in text
+/// container coordinates (view point minus `textContainerOrigin`),
+/// and the point is then verified against that glyph's
+/// `boundingRectForGlyphRange:inTextContainer:` bounds. The bounds
+/// check is required because the glyph lookup returns the nearest
+/// glyph when the point is over no glyph at all; without it, clicks
+/// just past the end of an action span would still trigger it.
+///
+/// # Safety
+///
+/// `this` must be a live transcript text view on the main thread.
+unsafe fn action_at_view_point(this: &AnyObject, point: CGPoint) -> Option<String> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let storage: *mut AnyObject = msg_send![this, textStorage];
+        if storage.is_null() {
+            return None;
+        }
+        let len: usize = msg_send![storage, length];
+        if len == 0 {
+            return None;
+        }
+        let layout: *mut AnyObject = msg_send![this, layoutManager];
+        let container: *mut AnyObject = msg_send![this, textContainer];
+        if layout.is_null() || container.is_null() {
+            return None;
+        }
+        let _: () = msg_send![layout, ensureLayoutForTextContainer: container];
+        let glyph_count: usize = msg_send![layout, numberOfGlyphs];
+        if glyph_count == 0 {
+            return None;
+        }
+        let origin: CGPoint = msg_send![this, textContainerOrigin];
+        let container_point = CGPoint::new(point.x - origin.x, point.y - origin.y);
+        let glyph_index: usize = msg_send![layout,
+            glyphIndexForPoint: container_point,
+            inTextContainer: container];
+        if glyph_index >= glyph_count {
+            return None;
+        }
+        let rect: CGRect = msg_send![layout,
+            boundingRectForGlyphRange: NSRange { location: glyph_index, length: 1 },
+            inTextContainer: container];
+        if rect.size.width <= 0.0 || rect.size.height <= 0.0 {
+            return None;
+        }
+        let inside = container_point.x >= rect.origin.x
+            && container_point.x < rect.origin.x + rect.size.width
+            && container_point.y >= rect.origin.y
+            && container_point.y < rect.origin.y + rect.size.height;
+        if !inside {
+            return None;
+        }
+        let index: usize = msg_send![layout, characterIndexForGlyphAtIndex: glyph_index];
+        if index >= len {
+            return None;
+        }
+        let attrs: *mut AnyObject = msg_send![storage,
+            attributesAtIndex: index,
+            effectiveRange: std::ptr::null_mut::<NSRange>()];
+        if attrs.is_null() {
+            return None;
+        }
+        let key = ns_string_from_str(ACTION_KEY);
+        let value: *mut AnyObject = msg_send![attrs, objectForKey: &*key];
+        if value.is_null() {
+            return None;
+        }
+        let utf8: *const c_char = msg_send![value, UTF8String];
+        if utf8.is_null() {
+            None
+        } else {
+            Some(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+        }
+    }
+}
+
+/// View-space point inside the glyph(s) for `char_index`, at the
+/// given fractions of the glyph bounds. Used by the layout proof to
+/// probe hit testing without synthesising real mouse events.
+///
+/// # Safety
+///
+/// `this` must be a live transcript text view on the main thread and
+/// `char_index` a valid UTF-16 index into its document.
+unsafe fn glyph_view_point(
+    this: &AnyObject,
+    char_index: usize,
+    x_fraction: f64,
+    y_fraction: f64,
+) -> Option<CGPoint> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let layout: *mut AnyObject = msg_send![this, layoutManager];
+        let container: *mut AnyObject = msg_send![this, textContainer];
+        if layout.is_null() || container.is_null() {
+            return None;
+        }
+        let _: () = msg_send![layout, ensureLayoutForTextContainer: container];
+        let glyph_range: NSRange = msg_send![layout,
+            glyphRangeForCharacterRange: NSRange { location: char_index, length: 1 },
+            actualCharacterRange: std::ptr::null_mut::<NSRange>()];
+        let rect: CGRect = msg_send![layout,
+            boundingRectForGlyphRange: glyph_range,
+            inTextContainer: container];
+        let origin: CGPoint = msg_send![this, textContainerOrigin];
+        Some(CGPoint::new(
+            origin.x + rect.origin.x + rect.size.width * x_fraction,
+            origin.y + rect.origin.y + rect.size.height * y_fraction,
+        ))
+    }
+}
+
+/// Forward a clicked link to Rust and report the click handled, so
+/// `NSTextView` never opens the browser itself — the entity
+/// re-validates the scheme and only then opens, and only from this
+/// explicit click.
+///
+/// # Safety
+///
+/// `this` must be a live `KCodeTranscriptTextView` and `link` a live
+/// link object (or null), on the main thread.
+unsafe fn forward_link_click(this: &AnyObject, link: *mut AnyObject) -> Bool {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        if !link.is_null() {
+            let url = link_object_string(link);
+            send(this, NativeMsg::Link(url));
+        }
+        Bool::YES
+    }
+}
+
+/// Modern delegate (`textView:clickedOnLink:atIndex:`, preferred
+/// since macOS 10.7). `atIndex` is an `NSUInteger`, hence `usize`.
+extern "C" fn clicked_on_link_at_index(
+    this: &AnyObject,
+    _sel: Sel,
+    _text_view: *mut AnyObject,
+    link: *mut AnyObject,
+    _char_index: usize,
+) -> Bool {
+    // SAFETY: AppKit calls this on the main thread matching the
+    // selector signature above.
+    unsafe { forward_link_click(this, link) }
+}
+
+/// Legacy delegate (`textView:clickedOnLink:`, deprecated in favour
+/// of the `atIndex:` form; kept so no path lets `NSTextView` open a
+/// link itself).
+extern "C" fn clicked_on_link(
+    this: &AnyObject,
+    _sel: Sel,
+    _text_view: *mut AnyObject,
+    link: *mut AnyObject,
+) -> Bool {
+    // SAFETY: AppKit calls this on the main thread matching the
+    // selector signature above.
+    unsafe { forward_link_click(this, link) }
+}
+
+/// String form of a link attribute value (NSURL or NSString).
+///
+/// # Safety
+///
+/// `link` must be a live `id` responding to `absoluteString` (NSURL)
+/// or `UTF8String` (NSString).
+unsafe fn link_object_string(link: *mut AnyObject) -> String {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let link_ref = &*link;
+        let is_url: bool = msg_send![link_ref, respondsToSelector: sel!(absoluteString)];
+        let target: *mut AnyObject = if is_url {
+            msg_send![link_ref, absoluteString]
+        } else {
+            link
+        };
+        if target.is_null() {
+            return String::new();
+        }
+        let utf8: *const c_char = msg_send![target, UTF8String];
+        if utf8.is_null() {
+            // Last resort: the object's description.
+            let desc: *mut AnyObject = msg_send![target, description];
+            if desc.is_null() {
+                return String::new();
+            }
+            let desc_utf8: *const c_char = msg_send![desc, UTF8String];
+            if desc_utf8.is_null() {
+                String::new()
+            } else {
+                CStr::from_ptr(desc_utf8).to_string_lossy().into_owned()
+            }
+        } else {
+            CStr::from_ptr(utf8).to_string_lossy().into_owned()
+        }
+    }
+}
+
+extern "C" fn bounds_changed(this: &AnyObject, _sel: Sel, _note: *mut AnyObject) {
+    send(this, NativeMsg::BoundsChanged);
+}
+
+/// Retain an autoreleased object into a `Retained`.
+///
+/// # Safety
+///
+/// `raw` must be a live object pointer or null, on the main thread.
+unsafe fn retain_raw(raw: *mut AnyObject) -> Option<Retained<AnyObject>> {
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: the caller upholds the contract above; `retain`
+    // returns a +1 reference suitable for `Retained::from_raw`.
+    unsafe {
+        let retained: *mut AnyObject = msg_send![raw, retain];
+        Retained::from_raw(retained)
+    }
+}
+
+fn free_sender(this: &AnyObject) {
+    if let Some(ivar) = this.class().instance_variable(SENDER) {
+        // SAFETY: the ivar exists and holds a `*mut c_void` per the
+        // class layout.
+        let raw = unsafe { *ivar.load::<*mut c_void>(this) };
+        if !raw.is_null() {
+            // SAFETY: the ivar holds the box from `install_sender`,
+            // and this object is being deallocated exactly once.
+            unsafe {
+                drop(Box::from_raw(raw.cast::<mpsc::Sender<NativeMsg>>()));
+            }
+        }
+    }
+}
+
+extern "C" fn text_view_dealloc(this: &AnyObject, _sel: Sel) {
+    free_sender(this);
+    // SAFETY: chain to the superclass implementation as AppKit expects.
+    unsafe {
+        let _: () = msg_send![super(this, class!(NSTextView)), dealloc];
+    }
+}
+
+extern "C" fn observer_dealloc(this: &AnyObject, _sel: Sel) {
+    free_sender(this);
+    // SAFETY: chain to the superclass implementation as AppKit expects.
+    unsafe {
+        let _: () = msg_send![super(this, class!(NSObject)), dealloc];
+    }
+}
+
+fn transcript_text_view_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let mut builder = ClassBuilder::new(c"KCodeTranscriptTextView", class!(NSTextView))
+            .expect("the class is only registered here");
+        builder.add_ivar::<*mut c_void>(SENDER);
+        // SAFETY: each function matches the signature of the selector
+        // it is registered under (see the GPUI native_view example
+        // and the composer for the pattern).
+        unsafe {
+            builder.add_method(sel!(mouseDown:), mouse_down as extern "C" fn(_, _, _));
+            builder.add_method(
+                sel!(textView:clickedOnLink:atIndex:),
+                clicked_on_link_at_index as extern "C" fn(_, _, _, _, _) -> Bool,
+            );
+            builder.add_method(
+                sel!(textView:clickedOnLink:),
+                clicked_on_link as extern "C" fn(_, _, _, _) -> Bool,
+            );
+            builder.add_method(sel!(dealloc), text_view_dealloc as extern "C" fn(_, _));
+        }
+        builder.register()
+    })
+}
+
+fn bounds_observer_class() -> &'static AnyClass {
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let mut builder = ClassBuilder::new(c"KCodeTranscriptBoundsObserver", class!(NSObject))
+            .expect("the class is only registered here");
+        builder.add_ivar::<*mut c_void>(SENDER);
+        // SAFETY: `bounds_changed` matches `boundsChanged:` and
+        // `dealloc` matches the NSObject dealloc signature.
+        unsafe {
+            builder.add_method(
+                sel!(boundsChanged:),
+                bounds_changed as extern "C" fn(_, _, _),
+            );
+            builder.add_method(sel!(dealloc), observer_dealloc as extern "C" fn(_, _));
+        }
+        builder.register()
+    })
+}
+
+/// # Safety
+///
+/// The returned string is a live `NSString` holding `text` as UTF-8.
+unsafe fn ns_string_from_str(text: &str) -> Retained<AnyObject> {
+    // SAFETY: `initWithBytes:length:encoding:` copies the bytes;
+    // length is the byte count, encoding is `NSUTF8StringEncoding`.
+    unsafe {
+        let allocated: Allocated<AnyObject> = msg_send![class!(NSString), alloc];
+        msg_send![
+            allocated,
+            initWithBytes: text.as_ptr().cast::<c_void>(),
+            length: text.len(),
+            encoding: 4_usize
+        ]
+    }
+}
+
+/// Read an NSString attribute off the real text storage at a UTF-16
+/// index (the link URL via `absoluteString`, or our own action
+/// string). Returns `None` when the attribute is absent.
+///
+/// # Safety
+///
+/// `native`'s views are live and this runs on the main thread.
+unsafe fn storage_attr_string(
+    native: &NativeTranscript,
+    index: usize,
+    key: &str,
+) -> Option<String> {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        let storage = native.storage();
+        let len = native.storage_len();
+        if index >= len {
+            return None;
+        }
+        let attrs: *mut AnyObject = msg_send![storage,
+            attributesAtIndex: index,
+            effectiveRange: std::ptr::null_mut::<NSRange>()];
+        if attrs.is_null() {
+            return None;
+        }
+        let ns_key = ns_string_from_str(key);
+        let value: *mut AnyObject = msg_send![attrs, objectForKey: &*ns_key];
+        if value.is_null() {
+            return None;
+        }
+        let is_url: bool = msg_send![value, respondsToSelector: sel!(absoluteString)];
+        let target: *mut AnyObject = if is_url {
+            msg_send![value, absoluteString]
+        } else {
+            value
+        };
+        if target.is_null() {
+            return None;
+        }
+        let utf8: *const c_char = msg_send![target, UTF8String];
+        if utf8.is_null() {
+            None
+        } else {
+            Some(CStr::from_ptr(utf8).to_string_lossy().into_owned())
+        }
+    }
+}
+
+fn drift_ok(expected: usize, got: usize, tolerance: usize) -> bool {
+    (expected as i64 - got as i64).abs() <= tolerance as i64
+}
+
+/// Self-contained macOS layout proof, exposed to the shell as
+/// `crate::transcript::layout_proof` for AppKit-main-thread harnesses
+/// (e.g. a `--poc-smoke` flag). Builds a real
+/// `NSTextView`/`NSScrollView` at a fixed nonzero viewport (640×400)
+/// offscreen and lays out, through the exact code paths the
+/// transcript uses:
+///
+/// - a CJK paragraph (real glyph wrapping),
+/// - a heading,
+/// - a 400-character unwrapped code line,
+/// - an http link (attribute verified in storage; never clicked),
+/// - italic and bold-italic runs (stored fonts must carry the
+///   requested descriptor traits),
+/// - a collapsed then expanded `Role::System` tool row (action
+///   attribute verified in storage; never clicked).
+///
+/// It then verifies: measured document height, detach at the top,
+/// bottom detection after `scroll_to_bottom`, selection round-trip
+/// (`setSelectedRange` → `selectedRange`), a glyph-anchor round-trip
+/// inside the CJK run, Copy/tool hit testing at the right half of
+/// each span's last glyph (hit) and just past the span (no hit), and
+/// prepend-anchor preservation (scroll to a
+/// marker glyph, prepend a tall segment, scroll to the same marker
+/// at its shifted index, and confirm the top glyph and scroll Y are
+/// consistent with only the prepended height added).
+///
+/// Nothing is displayed, clicked, copied, or opened: no pasteboard
+/// writes and no browser launches occur. Returns a one-line summary
+/// on success, `Err` with a safe description on the first failed
+/// check. Instantiate only on the main thread with AppKit present.
+pub fn layout_proof() -> Result<String, String> {
+    let cjk = "漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字";
+    let long_code = "x".repeat(400);
+    // Tall enough to exceed the fixed 400pt viewport by a wide
+    // margin, so detach, bottom detection, and mid-document anchor
+    // scrolling are genuinely exercised (not clamped at max scroll).
+    let tall_paras = (0..6)
+        .map(|i| {
+            format!("{cjk}段落その{i}です。これは日本語の長い文章で、折り返しを発生させます。")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let text = format!(
+        "# 見出し Heading\n\n{cjk}これは日本語のテキストです。追加の文章で折り返しを発生させます。\n\n{tall_paras}\n\n```\n{long_code}\n```\n\n```rust\n{long_code}\n```\n\nSee [docs](https://example.com/docs) for details. {cjk}末尾の段落です。\n"
+    );
+    let message = Message::new("proof-1", Role::Assistant, &text);
+    let seg = render_message(&message, false);
+
+    let (sender, _receiver) = mpsc::channel::<NativeMsg>();
+    // SAFETY: harnesses call this on the main thread with AppKit
+    // present (see the doc comment); the proof never installs its
+    // views into a window.
+    let native = unsafe { NativeTranscript::new(sender) };
+    native.set_all(std::slice::from_ref(&seg));
+
+    let doc_height = native.document_height();
+    if doc_height < 160.0 {
+        return Err(format!(
+            "proof: document height {doc_height:.1} too small for wrapped CJK + long code line at the fixed viewport"
+        ));
+    }
+
+    // Detached at the top, then bottom detection.
+    let initial_distance = native.distance_from_bottom();
+    if initial_distance < 10.0 {
+        return Err(format!(
+            "proof: expected detached start, distance={initial_distance:.1}"
+        ));
+    }
+    native.scroll_to_bottom();
+    let bottom_distance = native.distance_from_bottom();
+    if bottom_distance > 2.0 {
+        return Err(format!(
+            "proof: expected at bottom after scroll_to_bottom, distance={bottom_distance:.1}"
+        ));
+    }
+
+    // UTF-16 index helpers over the rendered plain text.
+    let utf16_at = |needle: &str| -> Result<usize, String> {
+        seg.plain
+            .find(needle)
+            .map(|b| super::render::utf16_range_for_byte_range(&seg.plain, b, b).0)
+            .ok_or_else(|| format!("proof: {needle:?} missing from plain text"))
+    };
+    let cjk_utf16_start = utf16_at(cjk)?;
+    if cjk_utf16_start == 0 {
+        return Err("proof: CJK anchor at 0".to_string());
+    }
+
+    // Glyph-anchor round-trip inside the CJK run.
+    native.scroll_top_to_utf16(cjk_utf16_start);
+    let top = native.top_utf16_index();
+    if !drift_ok(cjk_utf16_start, top, 4) {
+        return Err(format!(
+            "proof: anchor drift (expected near {cjk_utf16_start}, got top {top})"
+        ));
+    }
+
+    // Selection round-trip on the live text view.
+    // SAFETY: main thread, live views.
+    let selected_ok = unsafe {
+        let wanted = NSRange {
+            location: cjk_utf16_start,
+            length: 4,
+        };
+        let _: () = msg_send![&*native.text_view, setSelectedRange: wanted];
+        let got: NSRange = msg_send![&*native.text_view, selectedRange];
+        got.location == wanted.location && got.length == wanted.length
+    };
+    if !selected_ok {
+        return Err("proof: selection round-trip failed".to_string());
+    }
+
+    // Link attribute present in real storage; not clicked, no open.
+    let link_run = seg
+        .runs
+        .iter()
+        .position(|r| r.link.as_deref() == Some("https://example.com/docs"))
+        .ok_or("proof: https link run missing from render")?;
+    let (link_loc, _) = seg.run_utf16_range(link_run).ok_or("proof: link range")?;
+    // SAFETY: main thread, live views, index inside the document.
+    let stored_link = unsafe { storage_attr_string(&native, link_loc, "NSLink") };
+    if stored_link.as_deref() != Some("https://example.com/docs") {
+        return Err(format!("proof: stored NSLink mismatch: {stored_link:?}"));
+    }
+
+    // Action hit testing without synthesising mouse events, pasteboard
+    // writes, or browser opens: a point in the right half of the last
+    // glyph of the Copy span must hit its action (an insertion-index
+    // lookup rounds that point one past the run and misses), and a
+    // point just past the span must not.
+    let copy_run = seg
+        .runs
+        .iter()
+        .position(|r| r.style == Style::CodeCopy)
+        .ok_or("proof: copy run missing from render")?;
+    let (copy_loc, copy_len) = seg.run_utf16_range(copy_run).ok_or("proof: copy range")?;
+    let copy_last = copy_loc + copy_len - 1;
+    // SAFETY: main thread, live views, index inside the document.
+    let copy_point = unsafe { glyph_view_point(&native.text_view, copy_last, 0.75, 0.5) }
+        .ok_or("proof: copy glyph point")?;
+    // SAFETY: main thread, live views; attribute read only.
+    let copy_hit = unsafe { action_at_view_point(&native.text_view, copy_point) };
+    if copy_hit.as_deref() != Some("kcode-copy:0:proof-1") {
+        return Err(format!("proof: copy right-half hit mismatch: {copy_hit:?}"));
+    }
+    let past_copy = CGPoint::new(copy_point.x + 40.0, copy_point.y);
+    // SAFETY: main thread, live views; attribute read only.
+    let past_copy_hit = unsafe { action_at_view_point(&native.text_view, past_copy) };
+    if past_copy_hit.is_some() {
+        return Err(format!(
+            "proof: point past copy span unexpectedly hit: {past_copy_hit:?}"
+        ));
+    }
+
+    // Italic and bold-italic runs must lay out through the font
+    // descriptor trait path (a wrong selector there crashes), and
+    // the stored fonts must carry the requested symbolic traits
+    // (italic = 1<<0, bold = 1<<1 on NSFontDescriptor).
+    let styled_msg = Message::new(
+        "proof-font",
+        Role::Assistant,
+        "Plain *italic words* and ***bold italic words*** end.\n",
+    );
+    let styled = render_message(&styled_msg, false);
+    let italic_run = styled
+        .runs
+        .iter()
+        .position(|r| r.italic && !r.bold)
+        .ok_or("proof: italic run missing from render")?;
+    let bold_italic_run = styled
+        .runs
+        .iter()
+        .position(|r| r.italic && r.bold)
+        .ok_or("proof: bold italic run missing from render")?;
+    native.set_all(std::slice::from_ref(&styled));
+    let _ = native.document_height();
+    // SAFETY: main thread, live views, indexes inside the document.
+    let font_traits = |run_index: usize| -> Result<u32, String> {
+        unsafe {
+            let (loc, _) = styled
+                .run_utf16_range(run_index)
+                .ok_or("proof: styled run range")?;
+            let storage = native.storage();
+            let attrs: *mut AnyObject = msg_send![storage,
+                attributesAtIndex: loc,
+                effectiveRange: std::ptr::null_mut::<NSRange>()];
+            if attrs.is_null() {
+                return Err("proof: styled attrs null".to_string());
+            }
+            let key = ns_string_from_str("NSFont");
+            let font: *mut AnyObject = msg_send![attrs, objectForKey: &*key];
+            if font.is_null() {
+                return Err("proof: styled NSFont null".to_string());
+            }
+            let descriptor: *mut AnyObject = msg_send![&*font, fontDescriptor];
+            if descriptor.is_null() {
+                return Err("proof: styled fontDescriptor null".to_string());
+            }
+            Ok(msg_send![descriptor, symbolicTraits])
+        }
+    };
+    let italic_traits = font_traits(italic_run)?;
+    let bold_italic_traits = font_traits(bold_italic_run)?;
+    if italic_traits & 1 == 0 {
+        return Err(format!(
+            "proof: italic font lacks italic trait: {italic_traits}"
+        ));
+    }
+    if bold_italic_traits & 3 != 3 {
+        return Err(format!(
+            "proof: bold italic font lacks bold+italic traits: {bold_italic_traits}"
+        ));
+    }
+
+    // Tool toggle wiring: collapsed height < expanded height, and
+    // the summary glyph carries our encoded action attribute.
+    let tool_msg = Message::new(
+        "proof-tool",
+        Role::System,
+        "Ran cargo test\n40 passed\n0 failed\n",
+    );
+    let collapsed = render_message(&tool_msg, false);
+    let expanded = render_message(&tool_msg, true);
+    native.set_all(std::slice::from_ref(&collapsed));
+    let collapsed_height = native.document_height();
+    // SAFETY: index 0 is the toggle glyph; attribute read only.
+    let stored_action = unsafe { storage_attr_string(&native, 0, ACTION_KEY) };
+    if stored_action.as_deref() != Some("kcode-tool:proof-tool") {
+        return Err(format!(
+            "proof: toggle action attribute mismatch: {stored_action:?}"
+        ));
+    }
+    // Same hit test as Copy, on the last glyph of the collapsed tool
+    // summary (the end of the document here): right half hits,
+    // just past the span does not. Attribute reads only; nothing is
+    // clicked, copied, or opened.
+    let tool_last = collapsed.utf16_len() - 1;
+    // SAFETY: main thread, live views, index inside the document.
+    let tool_point = unsafe { glyph_view_point(&native.text_view, tool_last, 0.75, 0.5) }
+        .ok_or("proof: tool glyph point")?;
+    // SAFETY: main thread, live views; attribute read only.
+    let tool_hit = unsafe { action_at_view_point(&native.text_view, tool_point) };
+    if tool_hit.as_deref() != Some("kcode-tool:proof-tool") {
+        return Err(format!("proof: tool right-half hit mismatch: {tool_hit:?}"));
+    }
+    let past_tool = CGPoint::new(tool_point.x + 40.0, tool_point.y);
+    // SAFETY: main thread, live views; attribute read only.
+    let past_tool_hit = unsafe { action_at_view_point(&native.text_view, past_tool) };
+    if past_tool_hit.is_some() {
+        return Err(format!(
+            "proof: point past tool span unexpectedly hit: {past_tool_hit:?}"
+        ));
+    }
+    native.set_all(std::slice::from_ref(&expanded));
+    let expanded_height = native.document_height();
+    if expanded_height <= collapsed_height + 10.0 {
+        return Err(format!(
+            "proof: expanded tool row not taller (collapsed={collapsed_height:.1} expanded={expanded_height:.1})"
+        ));
+    }
+
+    // Prepend-anchor preservation with a unique marker glyph.
+    // Both segments are tall so the marker sits mid-document,
+    // well inside the scrollable range at the fixed viewport.
+    let marker = "ANCHOR-MARKER-42";
+    let filler = |n: usize, tag: &str| -> String {
+        (0..n)
+            .map(|i| {
+                format!(
+                    "Filler paragraph {tag} {i} with enough words to wrap across the available width for sure."
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let seg_a = render_message(
+        &Message::new("proof-a", Role::Assistant, filler(4, "A")),
+        false,
+    );
+    let seg_b = render_message(
+        &Message::new(
+            "proof-b",
+            Role::Assistant,
+            format!(
+                "{}\n\n{marker} marker paragraph target.\n\n{}",
+                filler(6, "B"),
+                // Deep trailing content keeps the marker anchor well
+                // inside the scrollable range at the fixed viewport.
+                filler(30, "C")
+            ),
+        ),
+        false,
+    );
+    let offset_in_b = seg_b
+        .plain
+        .find(marker)
+        .map(|b| super::render::utf16_range_for_byte_range(&seg_b.plain, b, b).0)
+        .ok_or("proof: marker missing in segment B")?;
+    native.set_all(&[seg_a.clone(), seg_b.clone()]);
+    let height_before = native.document_height();
+    let anchor_before = seg_a.utf16_len() + 2 + offset_in_b;
+    native.scroll_top_to_utf16(anchor_before);
+    let y_before = native.origin_y();
+    let top_before = native.top_utf16_index();
+    if !drift_ok(anchor_before, top_before, 4) {
+        return Err(format!(
+            "proof: pre-prepend anchor drift (expected near {anchor_before}, got {top_before})"
+        ));
+    }
+
+    let seg_pre = render_message(
+        &Message::new(
+            "proof-pre",
+            Role::Assistant,
+            format!("# Prepended heading\n\n{}", filler(6, "P")),
+        ),
+        false,
+    );
+    native.set_all(&[seg_pre.clone(), seg_a.clone(), seg_b.clone()]);
+    let height_after = native.document_height();
+    if height_after <= height_before + 40.0 {
+        return Err(format!(
+            "proof: prepend did not grow document (before={height_before:.1} after={height_after:.1})"
+        ));
+    }
+    let anchor_after = seg_pre.utf16_len() + 2 + seg_a.utf16_len() + 2 + offset_in_b;
+    native.scroll_top_to_utf16(anchor_after);
+    let y_after = native.origin_y();
+    let top_after = native.top_utf16_index();
+    if !drift_ok(anchor_after, top_after, 4) {
+        return Err(format!(
+            "proof: prepend anchor drift (expected near {anchor_after}, got {top_after})"
+        ));
+    }
+    if y_after <= y_before + 20.0 {
+        return Err(format!(
+            "proof: prepend anchor Y did not advance (before={y_before:.1} after={y_after:.1})"
+        ));
+    }
+
+    Ok(format!(
+        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={}",
+        height_after - height_before,
+        y_after - y_before,
+        seg.utf16_len()
+    ))
+}
