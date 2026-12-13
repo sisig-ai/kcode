@@ -70,8 +70,8 @@ pub mod theme;
 mod native;
 
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, NativeView, Pixels,
-    Render, Task, Window, div, hsla, prelude::*, px, rgb,
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, NativeView, Pixels, Render,
+    Task, Window, div, prelude::*, px, rgb,
 };
 
 pub use theme::Palette;
@@ -94,33 +94,6 @@ use native::{NativeMsg, NativeText};
 
 /// Placeholder shown while the draft is empty.
 const PLACEHOLDER: &str = "Message";
-
-/// A `0xRRGGBB` palette color as translucent GPUI HSLA (for the placeholder).
-fn soft_color(rgb_value: u32, alpha: f32) -> Hsla {
-    let r = ((rgb_value >> 16) & 0xff) as f32 / 255.0;
-    let g = ((rgb_value >> 8) & 0xff) as f32 / 255.0;
-    let b = (rgb_value & 0xff) as f32 / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let lightness = (max + min) / 2.0;
-    if (max - min).abs() < f32::EPSILON {
-        return hsla(0.0, 0.0, lightness, alpha);
-    }
-    let delta = max - min;
-    let saturation = if lightness > 0.5 {
-        delta / (2.0 - max - min)
-    } else {
-        delta / (max + min)
-    };
-    let hue = if max == r {
-        (((g - b) / delta) % 6.0 + 6.0) % 6.0
-    } else if max == g {
-        (b - r) / delta + 2.0
-    } else {
-        (r - g) / delta + 4.0
-    };
-    hsla(hue / 6.0, saturation, lightness, alpha)
-}
 
 /// Events emitted by [`Composer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -436,7 +409,10 @@ impl Render for Composer {
                     .pl(px(INSET_X))
                     .pt(px(INSET_Y))
                     .text_size(px(FONT_SIZE))
-                    .text_color(soft_color(palette.slate, 0.7))
+                    // Opaque slate token: slate-on-paper is already AA
+                    // (see theme tests); any alpha would blend toward
+                    // paper and drop the placeholder below AA.
+                    .text_color(rgb(palette.slate))
                     .child(PLACEHOLDER),
             );
         }
