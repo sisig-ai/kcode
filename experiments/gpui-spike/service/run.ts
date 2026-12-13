@@ -9,6 +9,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeStringDecoder from "node:string_decoder";
 import * as NodeURL from "node:url";
 
 // constants and small helpers
@@ -73,6 +74,56 @@ function redact(text: string): string {
 
 function logLine(text: string): void {
   console.log(redact(text));
+}
+
+/** Per-line bound for streamed exec output; longer lines fail closed below. */
+const MAX_STREAMED_LINE_CHARS = 1_000_000;
+
+/**
+ * Buffers one child stream only until each newline, then emits the whole
+ * redacted line (JSON lines keep their shape; no prefix is added). The final
+ * unterminated line is flushed by flush(). A line over the bound is refused
+ * outright: it is never emitted, so no unredacted overflow can leak.
+ */
+class RedactingLineStreamer {
+  private buffer = "";
+  private readonly decoder = new NodeStringDecoder.StringDecoder("utf8");
+  private readonly writeLine: (text: string) => void;
+  private failed = false;
+
+  constructor(writeLine: (text: string) => void) {
+    this.writeLine = writeLine;
+  }
+
+  private refuseOverflow(): never {
+    this.failed = true;
+    this.buffer = "";
+    throw new Error(
+      `streamed output line exceeded ${MAX_STREAMED_LINE_CHARS} chars; refusing to emit it`,
+    );
+  }
+
+  push(chunk: Buffer): void {
+    if (this.failed) this.refuseOverflow();
+    this.buffer += this.decoder.write(chunk);
+    let newlineIndex = this.buffer.indexOf("\n");
+    while (newlineIndex >= 0) {
+      const line = this.buffer.slice(0, newlineIndex + 1);
+      this.buffer = this.buffer.slice(newlineIndex + 1);
+      if (line.length > MAX_STREAMED_LINE_CHARS) this.refuseOverflow();
+      this.writeLine(redact(line));
+      newlineIndex = this.buffer.indexOf("\n");
+    }
+    if (this.buffer.length > MAX_STREAMED_LINE_CHARS) this.refuseOverflow();
+  }
+
+  flush(): void {
+    if (this.failed) return;
+    const tail = this.buffer + this.decoder.end();
+    this.buffer = "";
+    if (tail.length > MAX_STREAMED_LINE_CHARS) this.refuseOverflow();
+    if (tail.length > 0) this.writeLine(redact(tail));
+  }
 }
 
 function shellQuote(value: string): string {
@@ -289,18 +340,6 @@ function buildSanitizedEnv(
   env.XDG_DATA_HOME = NodePath.join(home, ".local", "share");
   env.GIT_CONFIG_NOSYSTEM = "1";
   return env;
-}
-
-function originalRustDirs(parent: NodeJS.ProcessEnv): { rustup?: string; cargo?: string } {
-  const parentHome = parent.HOME ?? NodeOS.homedir();
-  const pick = (explicit: string | undefined, fallback: string): string | undefined => {
-    if (explicit !== undefined && explicit.length > 0) return explicit;
-    return NodeFS.existsSync(fallback) ? fallback : undefined;
-  };
-  return {
-    rustup: pick(parent.RUSTUP_HOME, NodePath.join(parentHome, ".rustup")),
-    cargo: pick(parent.CARGO_HOME, NodePath.join(parentHome, ".cargo")),
-  };
 }
 
 // repo discovery and disposable root
@@ -1525,17 +1564,9 @@ async function runExec(
   }
   logLine("setup session C revoked via SPIKE_REVOKE helper; grants A/B untouched");
 
-  const rust = originalRustDirs(process.env);
+  // Prebuilt binaries only: the sanitized env stands; no parent
+  // RUSTUP_HOME/CARGO_HOME or cargo/bin forwarding reaches the child.
   const execEnv: NodeJS.ProcessEnv = { ...ctx.env };
-  if (rust.rustup !== undefined) execEnv.RUSTUP_HOME = rust.rustup;
-  if (rust.cargo !== undefined) {
-    execEnv.CARGO_HOME = rust.cargo;
-    const cargoBin = NodePath.join(rust.cargo, "bin");
-    if (NodeFS.existsSync(cargoBin)) {
-      execEnv.PATH = `${cargoBin}${NodePath.delimiter}${execEnv.PATH ?? ""}`;
-    }
-  }
-  execEnv.CARGO_TARGET_DIR = NodePath.join(ctx.root, "cargo-target");
   execEnv.SPIKE_ORIGIN = origin;
   execEnv.SPIKE_ENVIRONMENT_ID = server.environmentId;
   execEnv.SPIKE_GRANT = grantA;
@@ -1549,9 +1580,57 @@ async function runExec(
   const child = NodeChildProcess.spawn(command, [...args], {
     cwd: process.cwd(),
     env: execEnv,
-    stdio: "inherit",
+    stdio: ["inherit", "pipe", "pipe"],
   });
   const exitPromise = trackChild(child);
+  // Stream child output line-by-line through redaction (known grants/tokens
+  // included) to the matching parent stream; nothing reaches our stdout or
+  // stderr unredacted, and overlarge lines stop the child instead of leaking.
+  let streamError: Error | null = null;
+  const stdoutStreamer = new RedactingLineStreamer((text) => {
+    process.stdout.write(text);
+  });
+  const stderrStreamer = new RedactingLineStreamer((text) => {
+    process.stderr.write(text);
+  });
+  const handleChunk = (streamer: RedactingLineStreamer, chunk: Buffer): void => {
+    if (streamError !== null) return;
+    try {
+      streamer.push(chunk);
+    } catch (error) {
+      streamError = error instanceof Error ? error : new Error(String(error));
+      void stopChild(child);
+    }
+  };
+  child.stdout?.on("data", (chunk: Buffer) => handleChunk(stdoutStreamer, chunk));
+  child.stderr?.on("data", (chunk: Buffer) => handleChunk(stderrStreamer, chunk));
+  const streamsFlushed = new Promise<void>((resolve) => {
+    let settled = false;
+    let endedStreams = 0;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      if (streamError === null) {
+        try {
+          stdoutStreamer.flush();
+          stderrStreamer.flush();
+        } catch (error) {
+          streamError = error instanceof Error ? error : new Error(String(error));
+        }
+      }
+      resolve();
+    };
+    const streamEnded = (): void => {
+      endedStreams += 1;
+      if (endedStreams >= 2) finish();
+    };
+    if (child.stdout) child.stdout.once("end", streamEnded);
+    else endedStreams += 1;
+    if (child.stderr) child.stderr.once("end", streamEnded);
+    else endedStreams += 1;
+    child.once("close", finish);
+    child.once("error", finish);
+  });
   const timeoutText = process.env.GPUI_SPIKE_EXEC_TIMEOUT_MS;
   const timeoutMillis =
     timeoutText !== undefined && Number(timeoutText) > 0 ? Number(timeoutText) : 0;
@@ -1569,6 +1648,11 @@ async function runExec(
     }
   } else {
     info = await exitPromise;
+  }
+  await streamsFlushed;
+  if (streamError !== null) {
+    await stopChild(child);
+    throw streamError;
   }
   logLine(`exec: child exited code=${info.code} signal=${info.signal}`);
   if (info.code !== null) return info.code;
@@ -1596,6 +1680,8 @@ async function runSelftest(): Promise<number> {
     GITHUB_TOKEN: "gh-token-value",
     AWS_SECRET_ACCESS_KEY: "aws-secret-value",
     DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib",
+    RUSTUP_HOME: "/parent-home/.rustup",
+    CARGO_HOME: "/parent-home/.cargo",
   };
   const env = buildSanitizedEnv(
     fakeParent,
@@ -1612,8 +1698,10 @@ async function runSelftest(): Promise<number> {
       env.SSH_AUTH_SOCK === undefined &&
       env.GITHUB_TOKEN === undefined &&
       env.AWS_SECRET_ACCESS_KEY === undefined &&
-      env.DYLD_INSERT_LIBRARIES === undefined,
-    "no parent credentials or injection vars survive",
+      env.DYLD_INSERT_LIBRARIES === undefined &&
+      env.RUSTUP_HOME === undefined &&
+      env.CARGO_HOME === undefined,
+    "no parent credentials, cargo dirs, or injection vars survive",
   );
   check(
     "sanitizer pins HOME/KCODE_HOME/TMPDIR",
@@ -1633,6 +1721,58 @@ async function runSelftest(): Promise<number> {
       scrubbed.includes("[redacted]"),
     "tickets, bearer tokens, and known secrets are scrubbed",
   );
+
+  // Exec streaming: whole-line redaction across chunk splits, JSON kept
+  // parseable, stdout/stderr kept apart, unterminated tail flushed on flush().
+  {
+    rememberSecret("exec-grant-value-123456");
+    const stdoutLines: Array<string> = [];
+    const stderrLines: Array<string> = [];
+    const stdoutStreamer = new RedactingLineStreamer((text) => stdoutLines.push(text));
+    const stderrStreamer = new RedactingLineStreamer((text) => stderrLines.push(text));
+    stdoutStreamer.push(Buffer.from('{"grant":"exec-grant-val'));
+    stdoutStreamer.push(Buffer.from('ue-123456","ok":true}\nplain Bearer abcdef done\n'));
+    stdoutStreamer.push(Buffer.from("tail without newline"));
+    stderrStreamer.push(Buffer.from("err line exec-grant-value-123456\n"));
+    stdoutStreamer.flush();
+    stderrStreamer.flush();
+    let jsonOk = false;
+    try {
+      jsonOk = (JSON.parse(stdoutLines[0] ?? "") as Record<string, unknown>).ok === true;
+    } catch {
+      jsonOk = false;
+    }
+    check(
+      "exec streamer redacts known grants as whole lines, preserves JSON",
+      stdoutLines.length === 3 &&
+        stderrLines.length === 1 &&
+        !stdoutLines.join("").includes("exec-grant-value-123456") &&
+        stdoutLines[0]?.includes("[redacted]") === true &&
+        stdoutLines[1]?.includes("Bearer [redacted]") === true &&
+        jsonOk,
+      "secret split across chunks is scrubbed; JSON line still parses",
+    );
+    check(
+      "exec streamer distinguishes streams and flushes unterminated tail",
+      stdoutLines[2] === "tail without newline" &&
+        stderrLines[0]?.startsWith("err line [redacted]") === true &&
+        !(stdoutLines[0] ?? "").includes("err line"),
+      "stderr never lands on stdout; final partial line is emitted by flush()",
+    );
+    const overflowLines: Array<string> = [];
+    const overflowStreamer = new RedactingLineStreamer((text) => overflowLines.push(text));
+    let overflowRefused = false;
+    try {
+      overflowStreamer.push(Buffer.from("x".repeat(MAX_STREAMED_LINE_CHARS + 1)));
+    } catch {
+      overflowRefused = true;
+    }
+    check(
+      "exec streamer fails closed on overlarge line",
+      overflowRefused && overflowLines.length === 0,
+      "oversized line is refused, not emitted unredacted",
+    );
+  }
 
   let refusedRoot = false;
   try {
@@ -1785,7 +1925,7 @@ const USAGE = `usage:
 
 exec env: SPIKE_ORIGIN SPIKE_ENVIRONMENT_ID SPIKE_GRANT SPIKE_GRANT_B
           SPIKE_CWD SPIKE_THREAD_ID SPIKE_PROJECT_ID SPIKE_REVOKE
-          PATH HOME KCODE_HOME (+ original RUSTUP_HOME/CARGO_HOME for cargo)
+          PATH HOME KCODE_HOME (prebuilt binaries only; no cargo/rustup forwarding)
 optional: GPUI_SPIKE_EXEC_TIMEOUT_MS bounds the exec child lifetime`;
 
 let activeContext: HarnessContext | null = null;
