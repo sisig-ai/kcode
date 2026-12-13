@@ -36,29 +36,93 @@ pub(crate) enum KeyAction {
 /// Decide what a key press means in the composer.
 ///
 /// Rules:
-/// - Return or keypad Enter sends, unless Shift is held (newline) or an IME
-///   composition is marked (the key confirms the composition instead).
+/// - Return or keypad Enter sends, unless Shift is held (newline), an IME
+///   composition is marked (the key confirms the composition instead), or
+///   Command, Control, or Option is held (AppKit and the host keep those).
 /// - Escape cancels, unless a composition is marked: the first Escape then
-///   cancels the composition itself, which is the macOS convention.
+///   cancels the composition itself, which is the macOS convention. Escape
+///   with Command, Control, or Option held also passes through.
 /// - Everything else passes through to AppKit. That covers typing, dead
-///   keys, marked-text edits, and Return with Command or Control held.
-pub(crate) fn decide_key(key_code: u16, shift: bool, composing: bool) -> KeyAction {
+///   keys (a dead key only pends a marked accent, it never submits), and
+///   marked-text edits.
+pub(crate) fn decide_key(
+    key_code: u16,
+    shift: bool,
+    composing: bool,
+    command: bool,
+    control: bool,
+    option: bool,
+) -> KeyAction {
+    let modified = command || control || option;
     match key_code {
         KEY_RETURN | KEY_KEYPAD_ENTER => {
-            if composing || shift {
+            if composing || shift || modified {
                 KeyAction::PassThrough
             } else {
                 KeyAction::Submit
             }
         }
         KEY_ESCAPE => {
-            if composing {
+            if composing || modified {
                 KeyAction::PassThrough
             } else {
                 KeyAction::Cancel
             }
         }
         _ => KeyAction::PassThrough,
+    }
+}
+
+/// What to do with the live text after a Return snapshot was taken.
+///
+/// The snapshot is taken in `keyDown:`; the send is consumed later on the
+/// GPUI thread. The user may have typed on in between, and only the exact
+/// post-return state may be cleared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SubmitOutcome {
+    /// The text is still exactly the snapshot: clear it.
+    Clear,
+    /// The snapshot is a prefix of the live text (the user typed on after
+    /// Return): replace the draft with this suffix.
+    KeepSuffix(String),
+    /// The text diverged from the snapshot (or the snapshot was empty):
+    /// leave the live text alone.
+    LeaveUnchanged,
+}
+
+/// True when a native submit/cancel event must be dropped instead of acted
+/// on. Two independent staleness checks:
+///
+/// - Generation: a programmatic set (draft restore on a thread switch, or
+///   the clear after an earlier send) bumped the generation after this
+///   event was queued. Acting on it would send the previous draft into
+///   whatever thread is current now.
+/// - Sequence: the event sequence is monotonic per text view, so an event
+///   at or below the last handled sequence is a duplicate (Return or
+///   Escape mashed twice before the first message was consumed).
+pub(crate) fn is_stale_event(
+    event_generation: u64,
+    current_generation: u64,
+    sequence: u64,
+    last_sequence: u64,
+) -> bool {
+    event_generation < current_generation || sequence <= last_sequence
+}
+
+/// Reconcile the live text with a submit snapshot. Both sides are cleaned
+/// (line endings normalized) before comparing.
+pub(crate) fn after_submit(current: &str, snapshot: &str) -> SubmitOutcome {
+    let current = clean_text(current);
+    let snapshot = clean_text(snapshot);
+    if snapshot.is_empty() {
+        return SubmitOutcome::LeaveUnchanged;
+    }
+    if current == snapshot {
+        SubmitOutcome::Clear
+    } else if let Some(rest) = current.strip_prefix(&snapshot) {
+        SubmitOutcome::KeepSuffix(rest.to_string())
+    } else {
+        SubmitOutcome::LeaveUnchanged
     }
 }
 
@@ -116,36 +180,137 @@ mod tests {
 
     #[test]
     fn enter_sends() {
-        assert_eq!(decide_key(36, false, false), KeyAction::Submit);
-        assert_eq!(decide_key(76, false, false), KeyAction::Submit);
+        assert_eq!(
+            decide_key(36, false, false, false, false, false),
+            KeyAction::Submit
+        );
+        assert_eq!(
+            decide_key(76, false, false, false, false, false),
+            KeyAction::Submit
+        );
     }
 
     #[test]
     fn shift_enter_is_a_newline() {
-        assert_eq!(decide_key(36, true, false), KeyAction::PassThrough);
-        assert_eq!(decide_key(76, true, false), KeyAction::PassThrough);
+        assert_eq!(
+            decide_key(36, true, false, false, false, false),
+            KeyAction::PassThrough
+        );
+        assert_eq!(
+            decide_key(76, true, false, false, false, false),
+            KeyAction::PassThrough
+        );
     }
 
     #[test]
     fn enter_confirms_a_marked_composition_instead_of_sending() {
-        assert_eq!(decide_key(36, false, true), KeyAction::PassThrough);
-        assert_eq!(decide_key(76, false, true), KeyAction::PassThrough);
-        assert_eq!(decide_key(36, true, true), KeyAction::PassThrough);
+        assert_eq!(
+            decide_key(36, false, true, false, false, false),
+            KeyAction::PassThrough
+        );
+        assert_eq!(
+            decide_key(76, false, true, false, false, false),
+            KeyAction::PassThrough
+        );
+        assert_eq!(
+            decide_key(36, true, true, false, false, false),
+            KeyAction::PassThrough
+        );
+    }
+
+    #[test]
+    fn modified_enter_and_escape_pass_through() {
+        // Command, Control, and Option Return are not sends.
+        for args in [
+            (false, false, true, false, false),
+            (false, false, false, true, false),
+            (false, false, false, false, true),
+            (true, false, true, false, false),
+        ] {
+            assert_eq!(
+                decide_key(36, args.0, args.1, args.2, args.3, args.4),
+                KeyAction::PassThrough
+            );
+            assert_eq!(
+                decide_key(76, args.0, args.1, args.2, args.3, args.4),
+                KeyAction::PassThrough
+            );
+        }
+        // Modified Escape belongs to the system or the host, not the composer.
+        assert_eq!(
+            decide_key(53, false, false, true, false, false),
+            KeyAction::PassThrough
+        );
+        assert_eq!(
+            decide_key(53, false, false, false, true, false),
+            KeyAction::PassThrough
+        );
     }
 
     #[test]
     fn escape_cancels_unless_composing() {
-        assert_eq!(decide_key(53, false, false), KeyAction::Cancel);
-        assert_eq!(decide_key(53, true, false), KeyAction::Cancel);
-        assert_eq!(decide_key(53, false, true), KeyAction::PassThrough);
+        assert_eq!(
+            decide_key(53, false, false, false, false, false),
+            KeyAction::Cancel
+        );
+        assert_eq!(
+            decide_key(53, true, false, false, false, false),
+            KeyAction::Cancel
+        );
+        assert_eq!(
+            decide_key(53, false, true, false, false, false),
+            KeyAction::PassThrough
+        );
     }
 
     #[test]
     fn other_keys_pass_through() {
         for key_code in [0, 8, 49, 51, 123, 124, 125, 126] {
-            assert_eq!(decide_key(key_code, false, false), KeyAction::PassThrough);
-            assert_eq!(decide_key(key_code, true, true), KeyAction::PassThrough);
+            assert_eq!(
+                decide_key(key_code, false, false, false, false, false),
+                KeyAction::PassThrough
+            );
+            assert_eq!(
+                decide_key(key_code, true, true, false, false, false),
+                KeyAction::PassThrough
+            );
         }
+    }
+
+    #[test]
+    fn stale_events_are_generation_or_sequence_superseded() {
+        // Fresh event: current generation, next sequence.
+        assert!(!is_stale_event(3, 3, 1, 0));
+        assert!(!is_stale_event(3, 3, 5, 4));
+        // Programmatic set since the event was queued (thread switch):
+        // drop even with a fresh-looking sequence.
+        assert!(is_stale_event(2, 3, 9, 0));
+        // Duplicate delivery (Return mashed twice): same sequence as the
+        // last handled one, or an older one arriving late.
+        assert!(is_stale_event(3, 3, 4, 4));
+        assert!(is_stale_event(3, 3, 3, 4));
+        // Sequence zero is never fresh (native sequences start at 1).
+        assert!(is_stale_event(0, 0, 0, 0));
+    }
+
+    #[test]
+    fn after_submit_clears_only_the_exact_snapshot() {
+        assert_eq!(after_submit("hi", "hi"), SubmitOutcome::Clear);
+        assert_eq!(after_submit("a\r\nb", "a\nb"), SubmitOutcome::Clear);
+        // Typed on after Return: keep only the post-return suffix.
+        assert_eq!(
+            after_submit("hi!", "hi"),
+            SubmitOutcome::KeepSuffix("!".to_string())
+        );
+        assert_eq!(
+            after_submit("hi\nmore", "hi"),
+            SubmitOutcome::KeepSuffix("\nmore".to_string())
+        );
+        // Diverged (deleted or edited the snapshot): never touch the draft.
+        assert_eq!(after_submit("h!", "hi"), SubmitOutcome::LeaveUnchanged);
+        assert_eq!(after_submit("bye", "hi"), SubmitOutcome::LeaveUnchanged);
+        assert_eq!(after_submit("", "hi"), SubmitOutcome::LeaveUnchanged);
+        assert_eq!(after_submit("hi", ""), SubmitOutcome::LeaveUnchanged);
     }
 
     #[test]

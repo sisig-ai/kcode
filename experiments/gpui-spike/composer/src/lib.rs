@@ -75,7 +75,15 @@ use gpui::{
 #[cfg(target_os = "macos")]
 use futures::StreamExt as _;
 
-use text::{FONT_SIZE, INSET_X, INSET_Y, MIN_HEIGHT_PX, clamp_height, clean_text, send_payload};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+use text::{
+    FONT_SIZE, INSET_X, INSET_Y, MIN_HEIGHT_PX, SubmitOutcome, after_submit, clamp_height,
+    clean_text, is_stale_event, send_payload,
+};
 
 #[cfg(target_os = "macos")]
 use native::{NativeMsg, NativeText};
@@ -106,6 +114,18 @@ pub struct Composer {
     /// Mirror of the native text, line endings normalized. Drives the
     /// placeholder and [`Composer::text`].
     text: String,
+    /// Programmatic generation, shared with the native text view. Every
+    /// programmatic set bumps it; native change callbacks queued before
+    /// the bump are stale and dropped instead of overwriting the mirror.
+    #[allow(dead_code)] // read on macOS only; the mirror is enough elsewhere
+    generation: Arc<AtomicU64>,
+    /// Last handled native submit/cancel sequences, for dropping
+    /// duplicates (Return or Escape mashed twice before the first
+    /// message was consumed).
+    #[allow(dead_code)] // read on macOS only; the mirror is enough elsewhere
+    last_submit_sequence: u64,
+    #[allow(dead_code)]
+    last_cancel_sequence: u64,
     height: Pixels,
     _listener: Option<Task<()>>,
 }
@@ -120,6 +140,9 @@ impl Composer {
             #[cfg(target_os = "macos")]
             native: None,
             text: String::new(),
+            generation: Arc::new(AtomicU64::new(0)),
+            last_submit_sequence: 0,
+            last_cancel_sequence: 0,
             height: px(MIN_HEIGHT_PX),
             _listener: None,
         }
@@ -131,15 +154,30 @@ impl Composer {
         &self.text
     }
 
-    /// Replace the draft. Line endings are normalized to `\n`.
-    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let cleaned = clean_text(text);
+    /// A synchronous snapshot of the draft (normalized line endings).
+    ///
+    /// Unlike [`Composer::text`], which borrows the mirror, this reads the
+    /// native text view directly, so it includes keystrokes whose change
+    /// callbacks are still queued. Marked IME text is included while
+    /// composing; restoring such a snapshot with [`Composer::set_text`]
+    /// keeps the characters but not the live composition. Prefer this
+    /// when saving a draft on a thread switch.
+    pub fn draft(&self) -> String {
         #[cfg(target_os = "macos")]
         if let Some(native) = &self.native {
-            native.set_text(&cleaned);
+            return clean_text(&native.text());
         }
-        self.text = cleaned;
-        self.sync_height();
+        self.text.clone()
+    }
+
+    /// Replace the draft. Line endings are normalized to `\n`.
+    ///
+    /// This is programmatic: the native text view unmarks any IME
+    /// composition, places the selection at the end, and resets its undo
+    /// history, so the new text is the baseline. Change callbacks queued
+    /// before the set are dropped as stale.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.apply_programmatic(&clean_text(text));
         cx.notify();
     }
 
@@ -149,11 +187,20 @@ impl Composer {
         cx.notify();
     }
 
-    fn clear_internal(&mut self) {
+    /// Programmatic set shared by `set_text`, `clear`, and the
+    /// post-submit reconcile. The native side bumps the generation, which
+    /// invalidates callbacks queued before this call.
+    fn apply_programmatic(&mut self, text: &str) {
         #[cfg(target_os = "macos")]
         if let Some(native) = &self.native {
-            native.set_text("");
+            native.set_text(text);
         }
+        self.text = text.to_string();
+        self.sync_height();
+    }
+
+    fn clear_internal(&mut self) {
+        self.apply_programmatic("");
         self.text.clear();
         self.height = px(MIN_HEIGHT_PX);
     }
@@ -182,18 +229,65 @@ impl Composer {
     #[cfg(target_os = "macos")]
     fn handle_native_msg(&mut self, msg: NativeMsg, cx: &mut Context<Self>) {
         match msg {
-            NativeMsg::TextChanged(text) => {
+            NativeMsg::TextChanged { text, generation } => {
+                // A programmatic set happened after this change was
+                // queued: the mirror already holds the set text, and this
+                // older snapshot must not overwrite it.
+                if generation < self.generation.load(Ordering::SeqCst) {
+                    return;
+                }
                 self.text = clean_text(&text);
                 self.sync_height();
             }
-            NativeMsg::Submit => {
-                let raw = self.current_text();
-                if let Some(payload) = send_payload(&raw) {
+            NativeMsg::Submit {
+                text: snapshot,
+                generation,
+                sequence,
+            } => {
+                // Dropped when a programmatic set superseded this Return
+                // (the draft was restored for another thread meanwhile)
+                // or when it duplicates an already-handled Return.
+                if is_stale_event(
+                    generation,
+                    self.generation.load(Ordering::SeqCst),
+                    sequence,
+                    self.last_submit_sequence,
+                ) {
+                    return;
+                }
+                self.last_submit_sequence = sequence;
+                if let Some(payload) = send_payload(&snapshot) {
+                    // Reconcile against the live text first: the user may
+                    // have typed on after Return, or a programmatic set
+                    // may have replaced the draft. Only the exact
+                    // snapshot is cleared. Then emit, so a Send handler
+                    // that restores the draft (`set_text` on failure)
+                    // is not clobbered by the clear.
+                    match after_submit(&self.current_text(), &snapshot) {
+                        SubmitOutcome::Clear => self.clear_internal(),
+                        SubmitOutcome::KeepSuffix(rest) => {
+                            self.apply_programmatic(&rest);
+                        }
+                        SubmitOutcome::LeaveUnchanged => {}
+                    }
                     cx.emit(ComposerEvent::Send(payload));
-                    self.clear_internal();
                 }
             }
-            NativeMsg::Cancel => cx.emit(ComposerEvent::Cancel),
+            NativeMsg::Cancel {
+                generation,
+                sequence,
+            } => {
+                if is_stale_event(
+                    generation,
+                    self.generation.load(Ordering::SeqCst),
+                    sequence,
+                    self.last_cancel_sequence,
+                ) {
+                    return;
+                }
+                self.last_cancel_sequence = sequence;
+                cx.emit(ComposerEvent::Cancel);
+            }
         }
         cx.notify();
     }
@@ -217,7 +311,7 @@ impl Composer {
             let (sender, mut receiver) = futures::channel::mpsc::unbounded();
             // SAFETY: GPUI renders on the main thread, where AppKit objects
             // may be created. The returned views are handed to GPUI below.
-            let native = unsafe { NativeText::new(sender) };
+            let native = unsafe { NativeText::new(sender, Arc::clone(&self.generation)) };
             let ptr = native.as_void_ptr();
             // SAFETY: `ptr` is the live scroll view, which is in no view
             // hierarchy yet, and GPUI retains it until the handle drops.
@@ -270,6 +364,16 @@ impl Focusable for Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_native(window, cx);
+        // A host may focus the fallback handle it read before the native
+        // view attached; that handle tracks nothing once the native view
+        // exists, so hand the focus over on the next render.
+        if self.native_view.is_some()
+            && self.fallback_focus.is_focused(window)
+            && let Some(view) = &self.native_view
+        {
+            let handle = view.focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         self.sync_height();
 
         let mut root = div().relative().w_full().h(self.height).overflow_hidden();
