@@ -26,16 +26,36 @@
 //! publishing [`Event::Directory`] after each change and clearing it
 //! whenever the server switches. Thread keys are scoped
 //! (`crate::tree`): local ids pass through unchanged, linked threads
-//! ride the relay subscription and the independent linked decoder,
-//! and sends/cancels on linked keys are refused without ever
-//! touching the local thread of the same raw id.
+//! ride the relay subscription and the independent linked decoder
+//! for reads. Writes on linked keys (sends, interrupts, runtime
+//! request responses, and runtime/interaction mode sets) never
+//! touch the primary: they ride a verified direct peer client from
+//! `peer` (full-access link pairing through the primary, then a
+//! direct session to that environment), never the relay and never
+//! the primary's own thread of the same raw id. A peer that cannot
+//! be reached before any dispatch refuses the send as restorable
+//! (`Rejected` with its text) instead of leaving delivery
+//! uncertain.
+//!
+//! Selecting a thread live fetches its provider/model catalog
+//! (`catalog`) automatically, and `Command::Catalog` fetches one on
+//! demand (an empty key asks for the primary project/new-thread
+//! catalog); results arrive as [`Event::Catalog`] with the current
+//! model selection. Pending runtime requests for the selected
+//! thread arrive as [`Event::Requests`] from the `requests`
+//! tracker, fed the same stream values as the decoder, and
+//! `Command::Respond` answers one through the routed client.
 
 mod commands;
 mod decode;
 mod directory;
+mod handoff;
 mod metadata;
+mod peer;
+pub mod catalog;
+pub mod requests;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -86,6 +106,36 @@ pub enum Command {
     Select(String),
     NewThread(String),
     Send { thread_id: String, text: String },
+    /// Fetch the provider/model catalog for one scoped thread key
+    /// (the active selection). An empty key asks for the primary
+    /// project/new-thread catalog instead. The result arrives as
+    /// [`Event::Catalog`]; live selects fetch automatically too.
+    Catalog(String),
+    /// Send with composer edits only: the model/runtime/interaction
+    /// edits in `choice` (`None` fields keep the thread's current
+    /// values). Mode edits are dispatched, frozen, before the send;
+    /// a mode failure stops the send before its text goes out.
+    SendWith {
+        thread_id: String,
+        text: String,
+        choice: catalog::Choice,
+    },
+    /// Create a thread in `project_id` with the same edit-only
+    /// choice semantics as [`Command::SendWith`]: an explicit model
+    /// selection creates the thread (`replay=false`), and the
+    /// runtime/interaction edits ride the creation payload itself
+    /// (defaults `approval-required`/`default` when unedited).
+    CreateWith {
+        project_id: String,
+        choice: catalog::Choice,
+    },
+    /// Answer one pending runtime request (`request_id` from the
+    /// latest [`Event::Requests`] for `thread_id`).
+    Respond {
+        thread_id: String,
+        request_id: String,
+        answer: requests::Answer,
+    },
     Cancel(String),
     Older(String),
     Retry,
@@ -155,6 +205,54 @@ pub enum Event {
         text: String,
         reason: String,
     },
+    /// Provider/model catalog for the scoped `thread_id` (the unit
+    /// key it was asked for; empty for the primary project/new
+    /// catalog). `catalog` is `None` when unavailable (offline,
+    /// peer unreachable, stale or invalid key); `current` is the
+    /// thread's current model selection when one is known.
+    Catalog {
+        thread_id: String,
+        catalog: Option<catalog::Catalog>,
+        current: Option<Value>,
+    },
+    /// The selected thread's pending runtime requests, in order.
+    /// Emitted when the visible list changes (an empty list clears
+    /// it). An empty `questions` list on a request is an approval.
+    Requests {
+        thread_id: String,
+        requests: Vec<requests::Request>,
+    },
+    /// Outcome of one [`Command::Respond`]: `error` is `None` for
+    /// success and for an already-resolved request, otherwise a
+    /// fixed safe description (the request stays answerable).
+    Response {
+        thread_id: String,
+        request_id: String,
+        error: Option<String>,
+    },
+    /// A send whose delivery is uncertain: the text may already be
+    /// on the thread, so it is shown for inspection but must never
+    /// be resent as a fresh message.
+    Uncertain {
+        thread_id: String,
+        text: String,
+        reason: String,
+    },
+    /// Handoff policy for the selected thread, from its real
+    /// projection: `started` (the thread has started), `handoff`
+    /// (it supports handoff), and `runtime_instance` (the exact
+    /// provider instance a runtime is locked to, when one
+    /// exists). Emitted on the first snapshot of a selection and
+    /// whenever any field changes. Without handoff support, a
+    /// runtime-locked thread may not change instance at all and
+    /// a merely started thread may not switch provider driver
+    /// (see `Command::SendWith`).
+    Policy {
+        thread_id: String,
+        started: bool,
+        handoff: bool,
+        runtime_instance: Option<String>,
+    },
 }
 
 /// Variant-only Debug: pairing codes, raw URLs, and message text in
@@ -169,6 +267,10 @@ impl std::fmt::Debug for Command {
             Command::Select(_) => "Select",
             Command::NewThread(_) => "NewThread",
             Command::Send { .. } => "Send",
+            Command::Catalog(_) => "Catalog",
+            Command::SendWith { .. } => "SendWith",
+            Command::CreateWith { .. } => "CreateWith",
+            Command::Respond { .. } => "Respond",
             Command::Cancel(_) => "Cancel",
             Command::Older(_) => "Older",
             Command::Retry => "Retry",
@@ -203,6 +305,11 @@ impl std::fmt::Debug for Event {
             Event::ThreadError { .. } => "ThreadError",
             Event::Sent(_) => "Sent",
             Event::Rejected { .. } => "Rejected",
+            Event::Catalog { .. } => "Catalog",
+            Event::Requests { .. } => "Requests",
+            Event::Response { .. } => "Response",
+            Event::Uncertain { .. } => "Uncertain",
+            Event::Policy { .. } => "Policy",
         })
     }
 }
@@ -227,10 +334,36 @@ const THREAD_LOAD_TIMEOUT_REASON: &str = "thread did not load in time; try again
 /// A NUL-prefixed key that is not a valid linked tuple (see
 /// `crate::tree::linked`): a spoofed linked key, never a local id.
 const INVALID_THREAD_KEY_REASON: &str = "thread selection is not valid";
-/// Linked-environment threads are read-only from this app: sends and
-/// cancels are refused before any wire call, with no local fallback
-/// (a linked thread may share its raw id with a local thread).
-const LINKED_THREAD_READONLY_REASON: &str = "linked threads are read-only here";
+/// A linked environment could not be paired or reached before any
+/// dispatch, so the send provably never went out: its text stays
+/// restorable. The wording is fixed and names no server.
+const PEER_UNAVAILABLE_REASON: &str = "linked environment is unavailable";
+/// A runtime/interaction mode edit could not be applied before the
+/// send (the send itself never dispatched), so the text is restored.
+const MODES_FAILED_REASON: &str = "thread settings could not be applied";
+/// A thread was created, but its mode edits after creation could
+/// not be confirmed within the attempt bound.
+const UNCERTAIN_MODES_REASON: &str = "thread created, but its settings were not confirmed";
+/// The respond target is not a pending request of the selection.
+const REQUEST_UNAVAILABLE_REASON: &str = "request is not available";
+/// The answer does not fit the request it targets.
+const RESPONSE_INVALID_REASON: &str = "response is not valid";
+/// A respond dispatch stayed ambiguous past the attempt bound; the
+/// answer may have landed, so it is reported, never resent blindly.
+const UNCERTAIN_RESPOND_REASON: &str =
+    "response delivery uncertain; check this thread before answering again";
+/// The provider of a thread that already has messages cannot change.
+const PROVIDER_LOCKED_REASON: &str = "provider cannot change for this thread";
+/// A create named no usable project.
+const INVALID_PROJECT_REASON: &str = "project is not valid";
+/// A model edit that is not a selection object.
+const INVALID_MODEL_REASON: &str = "model selection is not valid";
+/// A started thread without handoff support may not switch to a
+/// model on another provider driver, and a runtime-locked thread
+/// may not change instance at all (proven same-driver, runtime-
+/// instance, and same-instance switches stay allowed). Compared
+/// against the thread's real current selection.
+const MODEL_SWITCH_FORBIDDEN_REASON: &str = "model provider cannot change for this thread";
 /// Visible resolution when both peer sources fail: the cached
 /// directory is republished (so loading resolves) beside this error.
 const PEERS_LOAD_FAILED_REASON: &str = "peer directory could not be loaded";
@@ -262,6 +395,7 @@ impl Session {
         let (tx, cmd_rx) = mpsc::unbounded_channel::<Command>();
         let (dispatch_tx, dispatch_rx) = mpsc::unbounded_channel::<DispatchOutcome>();
         let (peers_tx, peers_rx) = mpsc::unbounded_channel::<PeersOutcome>();
+        let (catalog_tx, catalog_rx) = mpsc::unbounded_channel::<CatalogOutcome>();
         let queue = events.clone();
         runtime.spawn(async move {
             let actor = Actor {
@@ -272,6 +406,8 @@ impl Session {
                 dispatch_rx,
                 peers_tx,
                 peers_rx,
+                catalog_tx,
+                catalog_rx,
                 client: None,
                 endpoint: None,
                 shell_sub: None,
@@ -298,6 +434,19 @@ impl Session {
                 queue: VecDeque::new(),
                 inflight: Vec::new(),
                 next_seq: 0,
+                peers: peer::Peers::default(),
+                peer_envs: HashSet::new(),
+                catalog_fetch_seq: 0,
+                requests_tracker: requests::Tracker::default(),
+                current_requests: Vec::new(),
+                respond_seen: HashMap::new(),
+                selected_has_messages: false,
+                retained: HashMap::new(),
+                handoff_policy: (false, false, None),
+                handoff_snapshot_seen: false,
+                catalog_drivers: HashMap::new(),
+                catalog_drivers_generation: 0,
+                catalog_drivers_current: None,
             };
             actor.run().await;
         });
@@ -467,6 +616,23 @@ fn failure_action(error: &kcode_rpc::Error, attempts: u32) -> FailureAction {
     FailureAction::RetryPending
 }
 
+/// Classify one direct-peer dispatch failure. A peer's terminal
+/// refusal (its own revoked credential, identity, or protocol) is
+/// a definite pre-commit refusal for this send — it must never
+/// tear down the primary session, which is independent. Definite
+/// refusals and exhausted attempts mirror the primary policy;
+/// everything else replays the identical frozen payload on a
+/// freshly acquired peer client.
+fn peer_failure_action(error: &kcode_rpc::Error, attempts: u32) -> FailureAction {
+    if terminal(error) || commands::definitely_refused(error) {
+        return FailureAction::Definite;
+    }
+    if attempts >= MAX_ATTEMPTS {
+        return FailureAction::Exhausted;
+    }
+    FailureAction::RetryPending
+}
+
 fn is_dev_replay(model: &Value) -> bool {
     ["instanceId", "providerId"]
         .iter()
@@ -495,6 +661,23 @@ enum PendingKind {
         thread_id: String,
         run_id: String,
     },
+    /// An answer to one runtime request, its payload frozen by
+    /// `requests::response` at command time. Rides the send lane
+    /// (serial with sends to the same thread); the request stays
+    /// answerable until the dispatch proves out.
+    Respond {
+        thread_id: String,
+        request_id: String,
+    },
+}
+
+/// Which client a pending chain dispatches on: the connected
+/// primary, or the verified direct peer for one linked
+/// environment. A peer route never falls back to the primary.
+#[derive(Clone, PartialEq, Eq)]
+enum Route {
+    Primary,
+    Peer(String),
 }
 
 #[derive(Clone)]
@@ -503,8 +686,50 @@ struct Pending {
     /// Frozen at build time; replays resend it verbatim (ids are
     /// never regenerated on reconnect).
     payload: Value,
-    /// Dispatches already launched for this payload.
+    /// Dispatches already launched for this payload chain.
     attempts: u32,
+    /// Frozen payloads dispatched before `payload` (mode edits for
+    /// a send). A failure here stops the chain before the main
+    /// payload is ever dispatched.
+    pre: Vec<Value>,
+    /// Frozen payloads dispatched after `payload` (mode edits for
+    /// a create). The main payload has already landed by then.
+    post: Vec<Value>,
+    /// The client route the whole chain dispatches on.
+    route: Route,
+    /// True once a dispatch outcome shows the main payload itself
+    /// was attempted (possibly committed server-side). Distinguishes
+    /// restorable refusals from uncertain delivery on termination.
+    main_attempted: bool,
+    /// The composer choice a `SendWith` was built from, kept so a
+    /// provably-unsent peer failure can retry the identical frozen
+    /// payloads (ids included) instead of building fresh ones.
+    choice: Option<catalog::Choice>,
+}
+
+impl Pending {
+    fn new(kind: PendingKind, payload: Value, route: Route) -> Self {
+        Self {
+            kind,
+            payload,
+            attempts: 0,
+            pre: Vec::new(),
+            post: Vec::new(),
+            route,
+            main_attempted: false,
+            choice: None,
+        }
+    }
+
+    /// The frozen dispatch chain in order: pre payloads, the main
+    /// payload, then post payloads.
+    fn steps(&self) -> Vec<Value> {
+        let mut steps = Vec::with_capacity(self.pre.len() + 1 + self.post.len());
+        steps.extend(self.pre.iter().cloned());
+        steps.push(self.payload.clone());
+        steps.extend(self.post.iter().cloned());
+        steps
+    }
 }
 
 fn is_cancel(kind: &PendingKind) -> bool {
@@ -517,6 +742,7 @@ fn is_cancel(kind: &PendingKind) -> bool {
 fn uncertain_message(kind: &PendingKind) -> &'static str {
     match kind {
         PendingKind::Cancel { .. } => UNCERTAIN_CANCEL,
+        PendingKind::Respond { .. } => UNCERTAIN_RESPOND_REASON,
         PendingKind::Send { .. } | PendingKind::Create { .. } => UNCERTAIN_SEND,
     }
 }
@@ -537,6 +763,8 @@ enum CoalesceKey {
     Working(String),
     Metadata(String),
     Update(String, String),
+    Catalog(String),
+    Requests(String),
 }
 
 fn coalesce_key(event: &Event) -> Option<CoalesceKey> {
@@ -548,6 +776,8 @@ fn coalesce_key(event: &Event) -> Option<CoalesceKey> {
         Event::Update { thread_id, message } => {
             Some(CoalesceKey::Update(thread_id.clone(), message.id.clone()))
         }
+        Event::Catalog { thread_id, .. } => Some(CoalesceKey::Catalog(thread_id.clone())),
+        Event::Requests { thread_id, .. } => Some(CoalesceKey::Requests(thread_id.clone())),
         _ => None,
     }
 }
@@ -631,6 +861,136 @@ fn is_peer_scoped(key: &str, primary: Option<&str>) -> bool {
     }
 }
 
+/// The raw wire thread id behind a scoped key: the tuple member
+/// for a linked key, the key itself for a local one. Wire payloads
+/// (dispatch commands, mode sets, responds) carry this raw id;
+/// every event and command outside the wire carries the scoped key.
+fn raw_thread_id(key: &str) -> String {
+    crate::tree::linked(key).map_or_else(|| key.to_string(), |(_, raw)| raw)
+}
+
+/// Classify a scoped thread key for writing. A valid linked tuple
+/// for another environment routes to that environment's direct peer
+/// client; a plain key routes to the primary. Empty, spoofed, and
+/// escaped-primary keys are refused with the invalid-key reason:
+/// they must never reach either wire, and there is no fallback.
+fn classify_route(key: &str, primary: Option<&str>) -> Result<Route, &'static str> {
+    if key.trim().is_empty() || is_spoofed_key(key) {
+        return Err(INVALID_THREAD_KEY_REASON);
+    }
+    match crate::tree::linked(key) {
+        Some((env, _)) => {
+            if primary == Some(env.as_str()) {
+                Err(INVALID_THREAD_KEY_REASON)
+            } else {
+                Ok(Route::Peer(env))
+            }
+        }
+        None => Ok(Route::Primary),
+    }
+}
+
+/// Whether one thread stream value is a snapshot (an authoritative
+/// projection, in `kind` or bare form — the same shapes the decoder
+/// and the request tracker treat as snapshots).
+fn is_snapshot_value(value: &Value) -> bool {
+    match value.get("kind").and_then(Value::as_str) {
+        Some("snapshot") => true,
+        Some(_) => false,
+        None => ["messages", "turnItems", "visibleTurnItems", "runtimeRequests"]
+            .iter()
+            .any(|key| value.get(*key).is_some()),
+    }
+}
+
+/// Copy a validated choice's mode edits into a `thread.create`
+/// payload's own `runtimeMode`/`interactionMode` fields, so the
+/// picker selection rides the creation atomically instead of as
+/// follow-up mode commands. Absent edits keep the create defaults
+/// (`approval-required` / `default`, as `commands::create` built
+/// them). Callers validate first with `catalog::modes`; the values
+/// copied here are the trimmed, known modes.
+fn apply_choice_modes(payload: &mut Value, choice: &catalog::Choice) {
+    if let Some(runtime) = choice.runtime.as_deref().map(str::trim) {
+        if !runtime.is_empty() {
+            payload["runtimeMode"] = json!(runtime);
+        }
+    }
+    if let Some(interaction) = choice.interaction.as_deref().map(str::trim) {
+        if !interaction.is_empty() {
+            payload["interactionMode"] = json!(interaction);
+        }
+    }
+}
+
+/// The provider instance a model selection names (`instanceId`, or
+/// the older `providerId`), when it names one.
+fn provider_instance(model: &Value) -> Option<&str> {
+    ["instanceId", "providerId"]
+        .iter()
+        .find_map(|key| model.get(*key).and_then(Value::as_str))
+        .filter(|id| !id.trim().is_empty())
+}
+
+/// Why a model edit is forbidden on the selected thread, if it
+/// is, mirroring the Electron picker locks
+/// (`deriveLockedProvider` / `getStartedThreadModelChangeBlockReason`
+/// in `ChatView.logic.ts`, via `useComposerSelection.ts`): with a
+/// runtime (`activeRuntime != null`) and no handoff support, ANY
+/// instance change is blocked — the edit must name the exact
+/// runtime instance, same-driver instances included. Without a
+/// runtime, eligibility is driver-level only: a started or
+/// provider-locked (has messages) thread may switch instance
+/// within its current driver. A handoff-capable thread may
+/// switch anywhere. Compared against the thread's real current
+/// selection (the runtime anchor overrides it when present, as
+/// Electron's `currentProviderInstanceId` does). Same-instance
+/// switches (and edits naming no instance on either side) stay
+/// allowed. When the driver gate applies, missing or unproven
+/// driver evidence (`drivers` is `None`, or either instance is
+/// absent from it, or carries an empty driver) fails closed:
+/// the switch is forbidden until a valid catalog outcome proves
+/// both drivers. The runtime-instance gate never consults
+/// driver evidence.
+fn model_switch_forbidden(
+    current: Option<&Value>,
+    choice_model: &Value,
+    policy: handoff::Policy,
+    has_messages: bool,
+    drivers: Option<&HashMap<String, String>>,
+) -> Option<&'static str> {
+    let current = current?;
+    let before = provider_instance(current)?;
+    let after = provider_instance(choice_model)?;
+    let (started, supports_handoff, runtime_instance) = policy;
+    if supports_handoff {
+        return None;
+    }
+    if let Some(anchor) = &runtime_instance {
+        return (after != anchor.as_str()).then_some(MODEL_SWITCH_FORBIDDEN_REASON);
+    }
+    if before == after {
+        return None;
+    }
+    let locked = started || catalog::provider_locked(Some(current), has_messages);
+    if !locked {
+        return None;
+    }
+    let same_driver = drivers.is_some_and(|map| {
+        matches!(
+            (map.get(before), map.get(after)),
+            (Some(a), Some(b)) if a == b && !a.trim().is_empty()
+        )
+    });
+    if same_driver {
+        return None;
+    }
+    if started {
+        return Some(MODEL_SWITCH_FORBIDDEN_REASON);
+    }
+    Some(PROVIDER_LOCKED_REASON)
+}
+
 /// True for the escaped primary-local form: a valid linked tuple
 /// naming the connected environment itself, which `tree::scoped`
 /// produces for a wire thread id that starts with NUL. Such ids are
@@ -673,9 +1033,50 @@ struct InFlight {
     pending: Pending,
 }
 
+/// One spawned chain dispatch's result. `Failed.index` is the step
+/// that failed (see `Pending::steps`): before the main step the
+/// payload provably never went out; at or after it, the outcome is
+/// ambiguous in the usual way. `PeerUnavailable` means the direct
+/// peer client could not be obtained (including the peer module's
+/// cached-client liveness probe) before any dispatch: provably
+/// unsent, never uncertain.
+enum DispatchResult {
+    Ok,
+    Failed { index: usize, error: kcode_rpc::Error },
+    /// The peer module's fixed safe reason (link access, identity
+    /// mismatch, unreachable, ...), truncated to a bounded length.
+    PeerUnavailable(String),
+}
+
 struct DispatchOutcome {
     seq: u64,
-    result: Result<(), kcode_rpc::Error>,
+    result: DispatchResult,
+}
+
+/// Dispatch one frozen chain step by step on one client. The first
+/// failure stops the chain; identical payloads (ids included) are
+/// what a retry resends.
+async fn run_chain(client: &kcode_rpc::Client, steps: &[Value]) -> DispatchResult {
+    for (index, step) in steps.iter().enumerate() {
+        if let Err(error) = commands::dispatch(client, step).await {
+            return DispatchResult::Failed { index, error };
+        }
+    }
+    DispatchResult::Ok
+}
+
+/// Outcome of one spawned catalog fetch. `generation` is the
+/// connection epoch and `fetch_id` stamps the fetch: an outcome
+/// from a stale epoch, or superseded by a newer fetch, is dropped
+/// instead of publishing another selection's catalog. Automatic
+/// (select) fetches additionally require their thread to still be
+/// selected when they land.
+struct CatalogOutcome {
+    generation: u64,
+    fetch_id: u64,
+    thread_id: String,
+    require_selected: bool,
+    catalog: Option<catalog::Catalog>,
 }
 
 /// Outcome of one spawned peer-directory fetch. `generation` tags the
@@ -718,6 +1119,8 @@ struct Actor {
     dispatch_rx: mpsc::UnboundedReceiver<DispatchOutcome>,
     peers_tx: mpsc::UnboundedSender<PeersOutcome>,
     peers_rx: mpsc::UnboundedReceiver<PeersOutcome>,
+    catalog_tx: mpsc::UnboundedSender<CatalogOutcome>,
+    catalog_rx: mpsc::UnboundedReceiver<CatalogOutcome>,
     client: Option<kcode_rpc::Client>,
     endpoint: Option<Endpoint>,
     shell_sub: Option<kcode_rpc::Subscription>,
@@ -769,6 +1172,62 @@ struct Actor {
     queue: VecDeque<Pending>,
     inflight: Vec<InFlight>,
     next_seq: u64,
+    /// Direct peer clients for linked environments (full-access
+    /// pairing through the primary). Replaced wholesale whenever
+    /// the primary session changes; single environments are
+    /// invalidated on peer failure or unlink.
+    peers: peer::Peers,
+    /// Linked environments a peer client was requested for in this
+    /// epoch, so a wholesale purge can invalidate each one.
+    peer_envs: HashSet<String>,
+    /// Stamp of the most recently spawned catalog fetch.
+    catalog_fetch_seq: u64,
+    /// Pending-request tracker for the current selection, fed the
+    /// same raw stream values as `decode::State::thread`.
+    requests_tracker: requests::Tracker,
+    /// The tracker's latest visible list for the selection: the
+    /// only requests [`Command::Respond`] may answer.
+    current_requests: Vec<requests::Request>,
+    /// Scoped thread key -> request ids already answered (queued,
+    /// in flight, or done) in this epoch, so a duplicate respond
+    /// dedups to the already-resolved outcome instead of
+    /// dispatching twice. Cleared when a respond fails provably
+    /// unsent, so a manual retry goes out again.
+    respond_seen: HashMap<String, HashSet<String>>,
+    /// True once the selected thread's history held a message in
+    /// this selection: its provider is then locked.
+    selected_has_messages: bool,
+    /// Provably-unsent sends retained for an identical retry:
+    /// `(scoped thread key, text)` -> the frozen pending chain
+    /// (payloads, modes, choice) a peer preflight failure stopped
+    /// before any dispatch. A resubmitted send with the same key,
+    /// text, and choice reuses it verbatim — never fresh ids for a
+    /// payload whose ids the peer never saw, and never spent ids
+    /// after an uncertain attempt (those are dropped, not kept).
+    retained: HashMap<(String, String), Pending>,
+    /// `(started, supports_handoff, runtime_instance)` for the
+    /// current selection, folded from every subscribed thread
+    /// value by `handoff`.
+    handoff_policy: handoff::Policy,
+    /// True once the first snapshot of this selection was seen
+    /// (the point a `Policy` event is first emitted).
+    handoff_snapshot_seen: bool,
+    /// Instance -> driver evidence from the last valid catalog
+    /// outcome for the current selection (see `on_catalog_outcome`).
+    /// Empty until such an outcome lands for the selected thread;
+    /// cleared with the other per-selection state, so a gated
+    /// cross-instance switch without proven same-driver evidence
+    /// fails closed.
+    catalog_drivers: HashMap<String, String>,
+    /// Epoch (`directory_generation`) the retained driver map was
+    /// fetched in; a later epoch never trusts it.
+    catalog_drivers_generation: u64,
+    /// Instance the retained outcome's `current` named when it
+    /// landed (`None` when it named none, e.g. the fetch beat the
+    /// first snapshot). Gate use requires this to still equal the
+    /// live current instance: any mismatch fails closed instead
+    /// of unlocking a driver switch on stale evidence.
+    catalog_drivers_current: Option<String>,
 }
 
 impl Actor {
@@ -785,8 +1244,138 @@ impl Actor {
             if let Event::Shell { threads, .. } = &event {
                 self.shell_threads = threads.clone();
             }
+            if let Event::History {
+                thread_id, messages, ..
+            } = &event
+            {
+                if self.selected.as_deref() == Some(thread_id.as_str()) && !messages.is_empty() {
+                    self.selected_has_messages = true;
+                }
+            }
             self.emit(event);
         }
+    }
+
+    /// The cached current model selection for one scoped key, from
+    /// the decoder that owns it (the linked state for peer threads,
+    /// the local state otherwise).
+    fn current_model_for(&self, scoped: &str) -> Option<Value> {
+        if is_peer_scoped(scoped, self.primary_env()) {
+            self.linked_state.model_for_thread(scoped)
+        } else {
+            self.state.model_for_thread(scoped)
+        }
+    }
+
+    /// Retained driver evidence usable against `current`, the
+    /// selected thread's live selection: the map fetched in this
+    /// epoch whose outcome named this same current instance. Any
+    /// mismatch — a newer epoch, or a first snapshot that reached
+    /// the decoder after the fetch landed (the outcome saw no
+    /// current, or a different one) — yields no evidence, so a
+    /// gated cross-instance switch fails closed instead of
+    /// unlocking on stale drivers. Same-instance edits never
+    /// consult this (see `model_switch_forbidden`).
+    fn validated_drivers(
+        &self,
+        current: Option<&Value>,
+    ) -> Option<&HashMap<String, String>> {
+        if self.catalog_drivers_generation != self.directory_generation {
+            return None;
+        }
+        let live = current.and_then(provider_instance);
+        if self.catalog_drivers_current.as_deref() != live {
+            return None;
+        }
+        Some(&self.catalog_drivers)
+    }
+
+    /// A usable model selection for launching in a project: the
+    /// project's default, else its newest thread's cached model.
+    fn project_model(&self, project_id: &str) -> Option<Value> {
+        if let Some(model) = self.state.model_for_project(project_id) {
+            return Some(model);
+        }
+        self.shell_threads
+            .iter()
+            .filter(|thread| thread.project_id == project_id)
+            .filter_map(|thread| self.state.model_for_thread(&thread.id))
+            .next()
+    }
+
+    /// Drop per-selection ephemeral state (request tracker, its
+    /// visible list, answered-request dedup, provider-lock memory)
+    /// when the selection or the session epoch changes.
+    fn clear_ephemeral(&mut self) {
+        self.requests_tracker = requests::Tracker::default();
+        self.current_requests.clear();
+        self.respond_seen.clear();
+        self.selected_has_messages = false;
+        self.retained.clear();
+        self.handoff_policy = (false, false, None);
+        self.handoff_snapshot_seen = false;
+        self.catalog_drivers.clear();
+        self.catalog_drivers_current = None;
+    }
+
+    /// Take back a retained provably-unsent send for an identical
+    /// retry. The resubmission must carry the same scoped key and
+    /// text (the map key) and the same choice it was built from;
+    /// a different choice drops the retained payloads (their ids
+    /// never reached a peer, so a fresh build is safe) and falls
+    /// through to a fresh send.
+    fn take_retained(
+        &mut self,
+        scoped: &str,
+        text: &str,
+        choice: Option<&catalog::Choice>,
+    ) -> Option<Pending> {
+        let key = (scoped.to_string(), text.to_string());
+        let pending = self.retained.remove(&key)?;
+        if pending.choice.as_ref() == choice {
+            Some(pending)
+        } else {
+            None
+        }
+    }
+
+    /// Invalidate one linked environment's cached direct client.
+    fn invalidate_peer(&self, environment: &str) {
+        self.peers.invalidate(environment);
+    }
+
+    /// Purge every cached direct peer client: the link set or the
+    /// primary session changed, so no pairing minted for the old
+    /// primary may be reused. In-flight flights holding the old
+    /// cache discard their results through the peer generation.
+    fn replace_peers(&mut self) {
+        let mut envs: HashSet<String> = std::mem::take(&mut self.peer_envs);
+        envs.extend(self.directory.peers.iter().map(|p| p.environment_id.clone()));
+        if let Some(selected) = &self.selected {
+            if let Some((env, _)) = crate::tree::linked(selected) {
+                envs.insert(env);
+            }
+        }
+        for env in &envs {
+            self.peers.invalidate(env);
+        }
+        self.peers = peer::Peers::default();
+    }
+
+    /// Forget one answered-request dedup entry (a respond that
+    /// provably did not land may be answered again).
+    fn forget_respond_seen(&mut self, thread_id: &str, request_id: &str) {
+        if let Some(seen) = self.respond_seen.get_mut(thread_id) {
+            seen.remove(request_id);
+        }
+    }
+
+    fn emit_response(&self, thread_id: &str, request_id: &str, error: Option<String>) {
+        self.emit(Event::Response {
+            thread_id: thread_id.to_string(),
+            request_id: request_id.to_string(),
+            error,
+        });
     }
 
     fn connected(&self) -> bool {
@@ -889,6 +1478,16 @@ impl Actor {
         }
         match outcome.peers {
             Some(peers) => {
+                // An environment that vanished from the directory
+                // was unlinked on the primary: purge its cached
+                // direct client so no later write can ride a dead
+                // link (reads may still relay only while named).
+                for old in &self.directory.peers {
+                    if !peers.iter().any(|p| p.environment_id == old.environment_id) {
+                        self.invalidate_peer(&old.environment_id);
+                        self.peer_envs.remove(&old.environment_id);
+                    }
+                }
                 self.directory.peers = peers;
                 self.peers_seen = true;
                 // Never publish an empty-suites directory on a peer
@@ -940,6 +1539,127 @@ impl Actor {
     fn on_suites_stream_error(&mut self) {
         self.suites_sub = None;
         self.emit(Event::Error(SUITES_STREAM_LOST_REASON.to_string()));
+    }
+
+    /// Spawn one bounded catalog fetch off the actor. An empty
+    /// `scoped` asks the primary (project/new); a peer-scoped key
+    /// fetches on that environment's verified direct client (never
+    /// the primary, never the relay); a local key on the primary.
+    /// The outcome lands on the catalog channel tagged with the
+    /// epoch and fetch stamp, so a stale fetch cannot publish.
+    /// Callers check `connected()` first; a missing client here
+    /// simply spawns nothing.
+    fn spawn_catalog_fetch(&mut self, scoped: &str, require_selected: bool) {
+        let Some(primary) = self.client.clone() else {
+            return;
+        };
+        let route = if scoped.is_empty() {
+            Route::Primary
+        } else {
+            match classify_route(scoped, self.primary_env()) {
+                Ok(route) => route,
+                Err(_) => return,
+            }
+        };
+        if let Route::Peer(env) = &route {
+            self.peer_envs.insert(env.clone());
+        }
+        self.catalog_fetch_seq = self.catalog_fetch_seq.wrapping_add(1);
+        let generation = self.directory_generation;
+        let fetch_id = self.catalog_fetch_seq;
+        let thread_id = scoped.to_string();
+        let tx = self.catalog_tx.clone();
+        match route {
+            Route::Primary => {
+                tokio::spawn(async move {
+                    let catalog = catalog::fetch(&primary).await.ok();
+                    let _ = tx.send(CatalogOutcome {
+                        generation,
+                        fetch_id,
+                        thread_id,
+                        require_selected,
+                        catalog,
+                    });
+                });
+            }
+            Route::Peer(env) => {
+                let peers = self.peers.clone();
+                tokio::spawn(async move {
+                    let catalog = match peers.client(&primary, &env).await {
+                        Ok(client) => catalog::fetch(&client).await.ok(),
+                        Err(_) => None,
+                    };
+                    let _ = tx.send(CatalogOutcome {
+                        generation,
+                        fetch_id,
+                        thread_id,
+                        require_selected,
+                        catalog,
+                    });
+                });
+            }
+        }
+    }
+
+    fn on_catalog_outcome(&mut self, outcome: CatalogOutcome) {
+        if outcome.generation != self.directory_generation
+            || outcome.fetch_id != self.catalog_fetch_seq
+        {
+            return; // stale epoch or superseded fetch
+        }
+        if outcome.require_selected
+            && self.selected.as_deref() != Some(outcome.thread_id.as_str())
+        {
+            return; // the selection moved on while fetching
+        }
+        let current = if outcome.thread_id.is_empty() {
+            None
+        } else {
+            self.current_model_for(&outcome.thread_id)
+        };
+        // Retain driver evidence only from a valid outcome for the
+        // selected thread: empty-key (project/new) catalogs and
+        // other threads' fetches never populate it. A failed fetch
+        // for the selected thread clears prior evidence so it can
+        // never unlock a switch it did not just prove. The outcome's
+        // `current` is read at land time and may prove stale when
+        // the first snapshot arrives after it (then it names no
+        // instance): `validated_drivers` re-checks it against the
+        // live selection, so that mismatch fails closed.
+        if !outcome.thread_id.is_empty()
+            && self.selected.as_deref() == Some(outcome.thread_id.as_str())
+        {
+            match &outcome.catalog {
+                Some(catalog) => {
+                    self.catalog_drivers = catalog
+                        .providers
+                        .iter()
+                        .filter_map(|provider| {
+                            let driver = provider.driver.trim();
+                            if provider.id.trim().is_empty() || driver.is_empty() {
+                                None
+                            } else {
+                                Some((provider.id.clone(), driver.to_string()))
+                            }
+                        })
+                        .collect();
+                    self.catalog_drivers_generation = outcome.generation;
+                    self.catalog_drivers_current = current
+                        .as_ref()
+                        .and_then(provider_instance)
+                        .map(str::to_string);
+                }
+                None => {
+                    self.catalog_drivers.clear();
+                    self.catalog_drivers_current = None;
+                }
+            }
+        }
+        self.emit(Event::Catalog {
+            thread_id: outcome.thread_id,
+            catalog: outcome.catalog,
+            current,
+        });
     }
 
     fn schedule_retry(&mut self) {
@@ -1113,6 +1833,8 @@ impl Actor {
         self.thread_sub_id.clear();
         self.state = decode::State::default();
         self.linked_state = decode::State::default();
+        self.clear_ephemeral();
+        self.replace_peers();
         self.reset_directory();
         self.emit(Event::Disconnected);
         self.emit_directory();
@@ -1169,27 +1891,90 @@ impl Actor {
         }
     }
 
-    /// Spawn one dispatch of a frozen payload. The pending copy
-    /// stays in `inflight` until the outcome lands, so ambiguous
-    /// loss keeps the identical payload for replay. The dispatch
-    /// itself is time-bounded inside `commands::dispatch`, so a
-    /// stalled send resolves as a transport failure instead of
-    /// hanging the lane forever.
+    /// Spawn one dispatch of a frozen payload chain. The pending
+    /// copy stays in `inflight` until the outcome lands, so
+    /// ambiguous loss keeps the identical payloads for replay. The
+    /// dispatch itself is time-bounded inside `commands::dispatch`,
+    /// so a stalled send resolves as a transport failure instead
+    /// of hanging the lane forever. A peer-routed chain first
+    /// acquires the verified direct client inside the task (the
+    /// peer module probes a cached-but-closed client there); a
+    /// failure to obtain one is `PeerUnavailable` — provably
+    /// unsent, reported restorable, never uncertain.
     fn launch_one(&mut self, mut pending: Pending) {
-        let Some(client) = self.client.clone() else {
+        let Some(primary) = self.client.clone() else {
             self.queue.push_front(pending);
             return;
         };
         pending.attempts = pending.attempts.saturating_add(1);
         self.next_seq = self.next_seq.wrapping_add(1);
         let seq = self.next_seq;
-        let payload = pending.payload.clone();
+        let steps = pending.steps();
+        let route = pending.route.clone();
         self.inflight.push(InFlight { seq, pending });
         let tx = self.dispatch_tx.clone();
-        tokio::spawn(async move {
-            let result = commands::dispatch(&client, &payload).await;
-            let _ = tx.send(DispatchOutcome { seq, result });
-        });
+        match route {
+            Route::Primary => {
+                tokio::spawn(async move {
+                    let result = run_chain(&primary, &steps).await;
+                    let _ = tx.send(DispatchOutcome { seq, result });
+                });
+            }
+            Route::Peer(env) => {
+                let peers = self.peers.clone();
+                tokio::spawn(async move {
+                    let result = match peers.client(&primary, &env).await {
+                        Ok(client) => run_chain(&client, &steps).await,
+                        Err(reason) => {
+                            let bounded: String = reason.chars().take(200).collect();
+                            DispatchResult::PeerUnavailable(
+                                if bounded.trim().is_empty() {
+                                    PEER_UNAVAILABLE_REASON.to_string()
+                                } else {
+                                    bounded
+                                },
+                            )
+                        }
+                    };
+                    let _ = tx.send(DispatchOutcome { seq, result });
+                });
+            }
+        }
+    }
+
+    /// Report a queued item whose attempts are spent without
+    /// dispatching it again, by kind and by whether its main
+    /// payload was ever attempted.
+    fn emit_pending_exhausted(&self, pending: &Pending) {
+        match &pending.kind {
+            PendingKind::Send { thread_id, text } => {
+                if pending.main_attempted {
+                    self.emit(Event::Uncertain {
+                        thread_id: thread_id.clone(),
+                        text: text.clone(),
+                        reason: UNCERTAIN_SEND.to_string(),
+                    });
+                } else {
+                    self.emit(Event::Rejected {
+                        thread_id: thread_id.clone(),
+                        text: text.clone(),
+                        reason: MODES_FAILED_REASON.to_string(),
+                    });
+                }
+            }
+            PendingKind::Create { .. } => {
+                self.emit(Event::Error(uncertain_message(&pending.kind).to_string()));
+            }
+            PendingKind::Cancel { .. } => {
+                self.emit(Event::Error(UNCERTAIN_CANCEL.to_string()));
+            }
+            PendingKind::Respond {
+                thread_id,
+                request_id,
+            } => {
+                self.emit_response(thread_id, request_id, Some(UNCERTAIN_RESPOND_REASON.to_string()));
+            }
+        }
     }
 
     /// Start queued work without blocking the actor. Sends/creates
@@ -1209,7 +1994,7 @@ impl Actor {
         if !cancel_busy {
             if let Some(pending) = take_first(&mut self.queue, is_cancel) {
                 if pending.attempts >= MAX_ATTEMPTS {
-                    self.emit(Event::Error(uncertain_message(&pending.kind).to_string()));
+                    self.emit_pending_exhausted(&pending);
                 } else {
                     self.launch_one(pending);
                 }
@@ -1227,7 +2012,7 @@ impl Actor {
                 return;
             };
             if pending.attempts >= MAX_ATTEMPTS {
-                self.emit(Event::Error(uncertain_message(&pending.kind).to_string()));
+                self.emit_pending_exhausted(&pending);
                 continue;
             }
             self.launch_one(pending);
@@ -1235,13 +2020,22 @@ impl Actor {
         }
     }
 
+    /// Mark one respond done: drop it from the visible list the
+    /// session holds (the tracker stream confirms server-side).
+    fn note_respond_done(&mut self, thread_id: &str, request_id: &str) {
+        if self.selected.as_deref() == Some(thread_id) {
+            self.current_requests.retain(|r| r.id != request_id);
+        }
+    }
+
     async fn handle_outcome(&mut self, outcome: DispatchOutcome) {
         let Some(pos) = self.inflight.iter().position(|i| i.seq == outcome.seq) else {
             return; // stale: already queued, terminated, or superseded
         };
-        let item = self.inflight.remove(pos);
+        let mut item = self.inflight.remove(pos);
+        let main_index = item.pending.pre.len();
         match outcome.result {
-            Ok(()) => {
+            DispatchResult::Ok => {
                 match &item.pending.kind {
                     PendingKind::Send { thread_id, .. } => {
                         self.emit(Event::Sent(thread_id.clone()))
@@ -1250,52 +2044,317 @@ impl Actor {
                         self.emit(Event::Created(thread_id.clone()))
                     }
                     PendingKind::Cancel { .. } => {}
+                    PendingKind::Respond {
+                        thread_id,
+                        request_id,
+                    } => {
+                        let (thread_id, request_id) = (thread_id.clone(), request_id.clone());
+                        self.note_respond_done(&thread_id, &request_id);
+                        self.emit_response(&thread_id, &request_id, None);
+                    }
                 }
                 self.try_launch();
             }
-            Err(error) => match failure_action(&error, item.pending.attempts) {
-                FailureAction::Terminal => {
-                    // Put the item back so termination reports it as
-                    // attempted (uncertain), never as a rejection.
-                    let seq = item.seq;
-                    self.inflight.push(InFlight {
-                        seq,
-                        pending: item.pending,
-                    });
-                    self.terminal_shutdown(&error).await;
-                }
-                FailureAction::Definite => {
-                    let reason = safe_error(&error);
-                    match &item.pending.kind {
-                        PendingKind::Send { thread_id, text } => self.emit(Event::Rejected {
-                            thread_id: thread_id.clone(),
-                            text: text.clone(),
-                            reason,
-                        }),
-                        PendingKind::Create { .. } => {
-                            self.emit(Event::Error(format!("thread creation failed: {reason}")))
+            DispatchResult::PeerUnavailable(reason) => {
+                // The peer could not be obtained before any dispatch
+                // of THIS launch. If an earlier launch already
+                // attempted the main payload, that payload may have
+                // committed: the send is uncertain (shown, never
+                // re-offered for a fresh retry) whatever this
+                // preflight found. Only a chain whose main payload
+                // was never attempted is provably unsent: it refuses
+                // restorably with the peer module's fixed reason,
+                // and a send's frozen pending is retained so the
+                // UI's retry resends the identical ids.
+                let attempted_before = item.pending.main_attempted;
+                item.pending.attempts = item.pending.attempts.saturating_sub(1);
+                let retain_key = match &item.pending.kind {
+                    PendingKind::Send { thread_id, text } if !attempted_before => {
+                        Some((thread_id.clone(), text.clone()))
+                    }
+                    _ => None,
+                };
+                match &item.pending.kind {
+                    PendingKind::Send { thread_id, text } => {
+                        if attempted_before {
+                            self.emit(Event::Uncertain {
+                                thread_id: thread_id.clone(),
+                                text: text.clone(),
+                                reason: UNCERTAIN_SEND.to_string(),
+                            });
+                        } else {
+                            self.emit(Event::Rejected {
+                                thread_id: thread_id.clone(),
+                                text: text.clone(),
+                                reason,
+                            });
                         }
-                        PendingKind::Cancel { .. } => self.emit(Event::Error(reason)),
+                    }
+                    PendingKind::Create { .. } => {
+                        if attempted_before {
+                            self.emit(Event::Error(UNCERTAIN_SEND.to_string()));
+                        } else {
+                            self.emit(Event::Error(format!(
+                                "thread creation failed: {reason}"
+                            )));
+                        }
+                    }
+                    PendingKind::Cancel { .. } => {
+                        if attempted_before {
+                            self.emit(Event::Error(UNCERTAIN_CANCEL.to_string()));
+                        } else {
+                            self.emit(Event::Error(reason));
+                        }
+                    }
+                    PendingKind::Respond {
+                        thread_id,
+                        request_id,
+                    } => {
+                        let (thread_id, request_id) = (thread_id.clone(), request_id.clone());
+                        if attempted_before {
+                            self.emit_response(
+                                &thread_id,
+                                &request_id,
+                                Some(UNCERTAIN_RESPOND_REASON.to_string()),
+                            );
+                        } else {
+                            self.forget_respond_seen(&thread_id, &request_id);
+                            self.emit_response(&thread_id, &request_id, Some(reason));
+                        }
+                    }
+                }
+                if let Some(key) = retain_key {
+                    // Bound the retention: dropping provably-unsent
+                    // payloads is safe (a fresh retry then builds
+                    // fresh ids the peer never saw).
+                    if self.retained.len() >= 32 {
+                        self.retained.clear();
+                    }
+                    let pending = item.pending.clone();
+                    self.retained.insert(key, pending);
+                }
+                self.try_launch();
+            }
+            DispatchResult::Failed { index, error } => {
+                // A main payload attempted by an EARLIER launch may
+                // already be committed: no outcome of this launch —
+                // preflight, pre-mode failure, or refusal — may
+                // restore it as a fresh retry. Only this launch's
+                // own definite refusal (nothing attempted before)
+                // proves the text unsent.
+                let attempted_before = item.pending.main_attempted;
+                if index >= main_index {
+                    item.pending.main_attempted = true;
+                }
+                // An answer to a request another client already
+                // resolved is success-equivalent: no retry, no
+                // visible error, deduped against later answers.
+                if matches!(item.pending.kind, PendingKind::Respond { .. })
+                    && requests::already_resolved(&error)
+                {
+                    if let PendingKind::Respond {
+                        thread_id,
+                        request_id,
+                    } = &item.pending.kind
+                    {
+                        let (thread_id, request_id) = (thread_id.clone(), request_id.clone());
+                        self.note_respond_done(&thread_id, &request_id);
+                        self.emit_response(&thread_id, &request_id, None);
                     }
                     self.try_launch();
+                    return;
                 }
-                FailureAction::Exhausted => {
-                    self.emit(Event::Error(
-                        uncertain_message(&item.pending.kind).to_string(),
-                    ));
-                    self.try_launch();
-                }
-                FailureAction::RetryPending => {
-                    // Identical frozen payload, back at the head so
-                    // nothing queued behind it can overtake it.
-                    let pending = item.pending;
-                    self.queue.push_front(pending);
-                    if ambiguous(&error) && self.want_connected && !self.down {
-                        self.mark_outage();
+                let is_peer = matches!(item.pending.route, Route::Peer(_));
+                if is_peer && (ambiguous(&error) || terminal(&error)) {
+                    if let Route::Peer(env) = &item.pending.route {
+                        self.invalidate_peer(env);
                     }
-                    self.try_launch();
                 }
-            },
+                let action = if is_peer {
+                    peer_failure_action(&error, item.pending.attempts)
+                } else {
+                    failure_action(&error, item.pending.attempts)
+                };
+                // Where in the chain the failure landed: before the
+                // main payload the text provably never went out;
+                // after it (create modes) the main step landed.
+                #[derive(PartialEq)]
+                enum Stage {
+                    Pre,
+                    Main,
+                    Post,
+                }
+                let stage = if index < main_index {
+                    Stage::Pre
+                } else if index == main_index {
+                    Stage::Main
+                } else {
+                    Stage::Post
+                };
+                match action {
+                    FailureAction::Terminal => {
+                        // Primary route only (peer terminals map to
+                        // Definite above). Put the item back so
+                        // termination reports it by its stage, never
+                        // as a fresh rejection when attempted.
+                        let seq = item.seq;
+                        self.inflight.push(InFlight {
+                            seq,
+                            pending: item.pending,
+                        });
+                        self.terminal_shutdown(&error).await;
+                    }
+                    FailureAction::Definite => {
+                        let reason = safe_error(&error);
+                        match (&item.pending.kind, &stage) {
+                            (PendingKind::Send { thread_id, text }, _)
+                                if attempted_before =>
+                            {
+                                self.emit(Event::Uncertain {
+                                    thread_id: thread_id.clone(),
+                                    text: text.clone(),
+                                    reason: UNCERTAIN_SEND.to_string(),
+                                });
+                            }
+                            (PendingKind::Create { thread_id }, Stage::Post)
+                                if attempted_before =>
+                            {
+                                self.emit(Event::Created(thread_id.clone()));
+                                self.emit(Event::Error(UNCERTAIN_MODES_REASON.to_string()));
+                            }
+                            (PendingKind::Create { .. }, _) if attempted_before => {
+                                self.emit(Event::Error(UNCERTAIN_SEND.to_string()));
+                            }
+                            (PendingKind::Cancel { .. }, _) if attempted_before => {
+                                self.emit(Event::Error(UNCERTAIN_CANCEL.to_string()));
+                            }
+                            (
+                                PendingKind::Respond {
+                                    thread_id,
+                                    request_id,
+                                },
+                                _,
+                            ) if attempted_before => {
+                                self.emit_response(
+                                    thread_id,
+                                    request_id,
+                                    Some(UNCERTAIN_RESPOND_REASON.to_string()),
+                                );
+                            }
+                            (PendingKind::Send { thread_id, text }, _) => {
+                                self.emit(Event::Rejected {
+                                    thread_id: thread_id.clone(),
+                                    text: text.clone(),
+                                    reason,
+                                });
+                            }
+                            (PendingKind::Create { thread_id }, Stage::Post) => {
+                                self.emit(Event::Created(thread_id.clone()));
+                                self.emit(Event::Error(reason));
+                            }
+                            (PendingKind::Create { .. }, _) => {
+                                self.emit(Event::Error(format!(
+                                    "thread creation failed: {reason}"
+                                )));
+                            }
+                            (PendingKind::Cancel { .. }, _) => self.emit(Event::Error(reason)),
+                            (
+                                PendingKind::Respond {
+                                    thread_id,
+                                    request_id,
+                                },
+                                _,
+                            ) => {
+                                let (thread_id, request_id) =
+                                    (thread_id.clone(), request_id.clone());
+                                self.forget_respond_seen(&thread_id, &request_id);
+                                self.emit_response(&thread_id, &request_id, Some(reason));
+                            }
+                        }
+                        self.try_launch();
+                    }
+                    FailureAction::Exhausted => {
+                        match (&item.pending.kind, &stage) {
+                            (PendingKind::Send { thread_id, text }, _)
+                                if attempted_before =>
+                            {
+                                self.emit(Event::Uncertain {
+                                    thread_id: thread_id.clone(),
+                                    text: text.clone(),
+                                    reason: UNCERTAIN_SEND.to_string(),
+                                });
+                            }
+                            (
+                                PendingKind::Respond {
+                                    thread_id,
+                                    request_id,
+                                },
+                                _,
+                            ) if attempted_before => {
+                                self.emit_response(
+                                    thread_id,
+                                    request_id,
+                                    Some(UNCERTAIN_RESPOND_REASON.to_string()),
+                                );
+                            }
+                            (PendingKind::Send { thread_id, text }, Stage::Pre) => {
+                                self.emit(Event::Rejected {
+                                    thread_id: thread_id.clone(),
+                                    text: text.clone(),
+                                    reason: MODES_FAILED_REASON.to_string(),
+                                });
+                            }
+                            (PendingKind::Send { thread_id, text }, _) => {
+                                self.emit(Event::Uncertain {
+                                    thread_id: thread_id.clone(),
+                                    text: text.clone(),
+                                    reason: UNCERTAIN_SEND.to_string(),
+                                });
+                            }
+                            (PendingKind::Create { thread_id }, Stage::Post) => {
+                                self.emit(Event::Created(thread_id.clone()));
+                                self.emit(Event::Error(UNCERTAIN_MODES_REASON.to_string()));
+                            }
+                            (
+                                PendingKind::Respond {
+                                    thread_id,
+                                    request_id,
+                                },
+                                _,
+                            ) => {
+                                let (thread_id, request_id) =
+                                    (thread_id.clone(), request_id.clone());
+                                self.forget_respond_seen(&thread_id, &request_id);
+                                self.emit_response(
+                                    &thread_id,
+                                    &request_id,
+                                    Some(UNCERTAIN_RESPOND_REASON.to_string()),
+                                );
+                            }
+                            _ => {
+                                self.emit(Event::Error(
+                                    uncertain_message(&item.pending.kind).to_string(),
+                                ));
+                            }
+                        }
+                        self.try_launch();
+                    }
+                    FailureAction::RetryPending => {
+                        // Identical frozen chain, back at the head so
+                        // nothing queued behind it can overtake it.
+                        // A primary transport loss marks the outage
+                        // (reconnect replays it); a peer loss only
+                        // invalidated that peer above — the primary
+                        // session is untouched either way.
+                        let pending = item.pending;
+                        self.queue.push_front(pending);
+                        if !is_peer && ambiguous(&error) && self.want_connected && !self.down {
+                            self.mark_outage();
+                        }
+                        self.try_launch();
+                    }
+                }
+            }
         }
     }
 
@@ -1317,21 +2376,63 @@ impl Actor {
         }
     }
 
-    fn terminate_pending(&self, item: Pending, reason: &str) {
-        if item.attempts > 0 {
-            self.emit(Event::Error(uncertain_message(&item.kind).to_string()));
-            return;
-        }
+    fn terminate_pending(&mut self, item: Pending, reason: &str) {
+        // `main_attempted` is the line: a main payload that was
+        // dispatched may be committed server-side (uncertain,
+        // never re-offered), while a chain stopped in its pre
+        // payloads (mode edits) provably never sent its text.
         match item.kind {
-            PendingKind::Send { thread_id, text } => self.emit(Event::Rejected {
-                thread_id,
-                text,
-                reason: reason.to_string(),
-            }),
-            PendingKind::Create { .. } => {
-                self.emit(Event::Error(format!("thread creation failed: {reason}")))
+            PendingKind::Send { thread_id, text } => {
+                if item.main_attempted {
+                    self.emit(Event::Uncertain {
+                        thread_id,
+                        text,
+                        reason: UNCERTAIN_SEND.to_string(),
+                    });
+                } else {
+                    self.emit(Event::Rejected {
+                        thread_id,
+                        text,
+                        reason: reason.to_string(),
+                    });
+                }
             }
-            PendingKind::Cancel { .. } => self.emit(Event::Error(reason.to_string())),
+            PendingKind::Create { thread_id } => {
+                if item.main_attempted {
+                    self.emit(Event::Error(UNCERTAIN_SEND.to_string()));
+                } else {
+                    self.emit(Event::Error(format!("thread creation failed: {reason}")));
+                }
+                let _ = thread_id;
+            }
+            PendingKind::Cancel { .. } => {
+                if item.main_attempted || item.attempts > 0 {
+                    self.emit(Event::Error(UNCERTAIN_CANCEL.to_string()));
+                } else {
+                    self.emit(Event::Error(reason.to_string()));
+                }
+            }
+            PendingKind::Respond {
+                thread_id,
+                request_id,
+            } => {
+                // Termination means this answer did not prove out:
+                // forget the dedup entry unless the main payload
+                // may have landed (then a duplicate answer dedups
+                // to already-resolved instead of dispatching).
+                if !item.main_attempted {
+                    self.forget_respond_seen(&thread_id, &request_id);
+                }
+                if item.main_attempted {
+                    self.emit_response(
+                        &thread_id,
+                        &request_id,
+                        Some(UNCERTAIN_RESPOND_REASON.to_string()),
+                    );
+                } else {
+                    self.emit_response(&thread_id, &request_id, Some(reason.to_string()));
+                }
+            }
         }
     }
 
@@ -1420,6 +2521,8 @@ impl Actor {
         self.close_client().await;
         self.state = decode::State::default();
         self.linked_state = decode::State::default();
+        self.clear_ephemeral();
+        self.replace_peers();
         self.reset_directory();
         self.selected = None;
         self.shell_threads.clear();
@@ -1503,7 +2606,11 @@ impl Actor {
                 });
             } else {
                 match self.subscribe_thread(&thread_id).await {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        // Restored selection is live again: refresh
+                        // its catalog like a fresh select.
+                        self.spawn_catalog_fetch(&thread_id, true);
+                    }
                     Err(error) if terminal(&error) => {
                         self.terminal_shutdown(&error).await;
                         return false;
@@ -1806,6 +2913,8 @@ impl Actor {
                     self.close_client().await;
                     self.state = decode::State::default();
                     self.linked_state = decode::State::default();
+                    self.clear_ephemeral();
+                    self.replace_peers();
                     self.reset_directory();
                     self.selected = None;
                     self.shell_threads.clear();
@@ -1901,6 +3010,8 @@ impl Actor {
                 self.selected = None;
                 self.state = decode::State::default();
                 self.linked_state = decode::State::default();
+                self.clear_ephemeral();
+                self.replace_peers();
                 self.shell_threads.clear();
                 self.thread_sub_id.clear();
                 self.reset_directory();
@@ -1946,6 +3057,16 @@ impl Actor {
                     } else {
                         self.state.select(&thread_id);
                     }
+                    // Per-selection request/policy state starts
+                    // fresh: another thread's pending requests and
+                    // handoff flags must never answer or gate here.
+                    self.requests_tracker = requests::Tracker::default();
+                    self.current_requests.clear();
+                    self.selected_has_messages = false;
+                    self.handoff_policy = (false, false, None);
+                    self.handoff_snapshot_seen = false;
+                    self.catalog_drivers.clear();
+                    self.catalog_drivers_current = None;
                     self.selected = Some(thread_id.clone());
                 }
                 if self.client.is_none() {
@@ -1965,19 +3086,30 @@ impl Actor {
                     let _ = old.interrupt().await;
                 }
                 self.thread_sub_id.clear();
-                if let Err(error) = self.subscribe_thread(&thread_id).await {
-                    if terminal(&error) {
-                        self.terminal_shutdown(&error).await;
-                    } else if ambiguous(&error) {
-                        self.mark_outage();
-                    } else {
-                        // RPC refusal: scoped once, no reconnect loop.
-                        // The selection stays so a later Select of
-                        // this same id resubscribes.
-                        self.emit(Event::ThreadError {
-                            thread_id: thread_id.clone(),
-                            reason: safe_error(&error),
-                        });
+                match self.subscribe_thread(&thread_id).await {
+                    Ok(()) => {
+                        // Live selection: fetch its catalog now (the
+                        // raw selection has arrived; the first
+                        // snapshot's current model rides along on
+                        // the outcome). A later snapshot does not
+                        // re-ask — only a newer select or an explicit
+                        // `Catalog` command supersedes this fetch.
+                        self.spawn_catalog_fetch(&thread_id, true);
+                    }
+                    Err(error) => {
+                        if terminal(&error) {
+                            self.terminal_shutdown(&error).await;
+                        } else if ambiguous(&error) {
+                            self.mark_outage();
+                        } else {
+                            // RPC refusal: scoped once, no reconnect loop.
+                            // The selection stays so a later Select of
+                            // this same id resubscribes.
+                            self.emit(Event::ThreadError {
+                                thread_id: thread_id.clone(),
+                                reason: safe_error(&error),
+                            });
+                        }
                     }
                 }
             }
@@ -2007,34 +3139,33 @@ impl Actor {
                 };
                 let replay = replay_opt_in() && is_dev_replay(&model);
                 let (new_thread_id, payload) = commands::create(&project_id, model, replay);
-                let pending = Pending {
-                    kind: PendingKind::Create {
+                let pending = Pending::new(
+                    PendingKind::Create {
                         thread_id: new_thread_id,
                     },
                     payload,
-                    attempts: 0,
-                };
+                    Route::Primary,
+                );
                 self.queue.push_back(pending);
                 self.try_launch();
             }
             Command::Send { thread_id, text } => {
-                // Linked (and spoofed) keys are refused before any
-                // model lookup or queueing: a peer thread sharing a
-                // raw id with a local thread must never mutate the
-                // local one, and there is no local fallback.
-                if crate::tree::linked(&thread_id).is_some() || is_spoofed_key(&thread_id) {
-                    let reason = if crate::tree::linked(&thread_id).is_some() {
-                        LINKED_THREAD_READONLY_REASON
-                    } else {
-                        INVALID_THREAD_KEY_REASON
-                    };
-                    self.emit(Event::Rejected {
-                        thread_id,
-                        text,
-                        reason: reason.to_string(),
-                    });
-                    return;
-                }
+                // Spoofed/escaped/empty keys are refused before any
+                // model lookup or queueing, with no local fallback.
+                // A valid linked key routes to that environment's
+                // direct peer (raw id on the wire, scoped key on
+                // every event); a local key stays on the primary.
+                let route = match classify_route(&thread_id, self.primary_env()) {
+                    Ok(route) => route,
+                    Err(reason) => {
+                        self.emit(Event::Rejected {
+                            thread_id,
+                            text,
+                            reason: reason.to_string(),
+                        });
+                        return;
+                    }
+                };
                 if !self.want_connected || self.client.is_none() {
                     self.emit(Event::Rejected {
                         thread_id,
@@ -2043,37 +3174,356 @@ impl Actor {
                     });
                     return;
                 }
-                let model = self
-                    .state
-                    .model_for_thread(&thread_id)
-                    .unwrap_or(Value::Null);
-                let payload = commands::send(&thread_id, &text, model);
-                let pending = Pending {
-                    kind: PendingKind::Send { thread_id, text },
+                // Identical retry of a provably-unsent peer failure:
+                // reuse the retained frozen chain, never fresh ids.
+                if let Some(pending) = self.take_retained(&thread_id, &text, None) {
+                    self.queue.push_back(pending);
+                    self.try_launch();
+                    return;
+                }
+                if let Route::Peer(env) = &route {
+                    self.peer_envs.insert(env.clone());
+                }
+                let model = self.current_model_for(&thread_id).unwrap_or(Value::Null);
+                let payload = commands::send(&raw_thread_id(&thread_id), &text, model);
+                let pending = Pending::new(
+                    PendingKind::Send { thread_id, text },
                     payload,
-                    attempts: 0,
-                };
+                    route,
+                );
                 self.queue.push_back(pending);
                 self.try_launch();
             }
-            Command::Cancel(thread_id) => {
-                // Same refusal as `Send`, before any active-run
-                // lookup: the local decoder's raw-id cache must
-                // never supply a run for a linked thread.
-                if crate::tree::linked(&thread_id).is_some() || is_spoofed_key(&thread_id) {
-                    let reason = if crate::tree::linked(&thread_id).is_some() {
-                        LINKED_THREAD_READONLY_REASON
-                    } else {
-                        INVALID_THREAD_KEY_REASON
-                    };
-                    self.emit(Event::Error(reason.to_string()));
+            Command::SendWith {
+                thread_id,
+                text,
+                choice,
+            } => {
+                let route = match classify_route(&thread_id, self.primary_env()) {
+                    Ok(route) => route,
+                    Err(reason) => {
+                        self.emit(Event::Rejected {
+                            thread_id,
+                            text,
+                            reason: reason.to_string(),
+                        });
+                        return;
+                    }
+                };
+                if !self.want_connected || self.client.is_none() {
+                    self.emit(Event::Rejected {
+                        thread_id,
+                        text,
+                        reason: "not connected".to_string(),
+                    });
                     return;
                 }
+                // Identical retry (same key, text, and choice) of a
+                // provably-unsent peer failure reuses the retained
+                // frozen chain — modes and send ids included.
+                if let Some(pending) =
+                    self.take_retained(&thread_id, &text, Some(&choice))
+                {
+                    self.queue.push_back(pending);
+                    self.try_launch();
+                    return;
+                }
+                let raw = raw_thread_id(&thread_id);
+                // The choice's model edit, when present, must be a
+                // selection object (the shape `catalog::choose`
+                // builds); anything else is refused restorably.
+                if let Some(model) = &choice.model {
+                    if !model.is_object() {
+                        self.emit(Event::Rejected {
+                            thread_id,
+                            text,
+                            reason: INVALID_MODEL_REASON.to_string(),
+                        });
+                        return;
+                    }
+                }
+                // Provider gates, compared against the thread's
+                // REAL current selection from its decoder (never a
+                // stale project default): a runtime-locked thread
+                // without handoff support rejects any instance
+                // change restorably, and a started or
+                // provider-locked thread rejects a cross-driver
+                // edit. Proven same-driver instances, the exact
+                // runtime instance, and same-instance switches stay
+                // allowed; missing driver evidence fails closed on
+                // the driver gate only.
+                let current = self.current_model_for(&thread_id);
+                // Both gates describe the SELECTED thread (its policy
+                // flags and message history); a send to another
+                // thread carries no local gate evidence.
+                let is_selected = self.selected.as_deref() == Some(thread_id.as_str());
+                if is_selected {
+                    if let Some(choice_model) = &choice.model {
+                        let drivers = self.validated_drivers(current.as_ref());
+                        if let Some(reason) = model_switch_forbidden(
+                            current.as_ref(),
+                            choice_model,
+                            self.handoff_policy.clone(),
+                            self.selected_has_messages,
+                            drivers,
+                        ) {
+                            self.emit(Event::Rejected {
+                                thread_id,
+                                text,
+                                reason: reason.to_string(),
+                            });
+                            return;
+                        }
+                    }
+                }
+                // Mode edits freeze now and dispatch before the
+                // send; a failure to even build them stops the
+                // send restorably, before anything goes out.
+                let pre = match catalog::modes(&raw, &choice) {
+                    Ok(modes) => modes,
+                    Err(_) => {
+                        self.emit(Event::Rejected {
+                            thread_id,
+                            text,
+                            reason: MODES_FAILED_REASON.to_string(),
+                        });
+                        return;
+                    }
+                };
+                if let Route::Peer(env) = &route {
+                    self.peer_envs.insert(env.clone());
+                }
+                let model = choice
+                    .model
+                    .clone()
+                    .filter(|model| model.is_object())
+                    .or_else(|| current.clone())
+                    .unwrap_or(Value::Null);
+                let payload = commands::send(&raw, &text, model);
+                let mut pending = Pending::new(
+                    PendingKind::Send { thread_id, text },
+                    payload,
+                    route,
+                );
+                pending.pre = pre;
+                pending.choice = Some(choice);
+                self.queue.push_back(pending);
+                self.try_launch();
+            }
+            Command::CreateWith {
+                project_id,
+                choice,
+            } => {
+                if !self.want_connected || self.client.is_none() {
+                    self.emit(Event::Error("not connected".to_string()));
+                    return;
+                }
+                if project_id.trim().is_empty() {
+                    self.emit(Event::Error(INVALID_PROJECT_REASON.to_string()));
+                    return;
+                }
+                // An explicit model selection creates the thread
+                // verbatim (replay off); without one, the project's
+                // own selection (and the dev-replay gate) applies.
+                let (model, explicit) = match &choice.model {
+                    Some(model) if model.is_object() => (model.clone(), true),
+                    Some(_) => {
+                        self.emit(Event::Error(INVALID_MODEL_REASON.to_string()));
+                        return;
+                    }
+                    None => match self.project_model(&project_id) {
+                        Some(model) => (model, false),
+                        None => {
+                            self.emit(Event::Error(
+                                "no model available for this project".to_string(),
+                            ));
+                            return;
+                        }
+                    },
+                };
+                let replay = !explicit && replay_opt_in() && is_dev_replay(&model);
+                let (new_thread_id, mut payload) =
+                    commands::create(&project_id, model, replay);
+                // Validate the mode edits, then fold the picker
+                // selection into the creation payload itself
+                // (`runtimeMode`/`interactionMode` ride
+                // `thread.create` atomically — no post-create mode
+                // steps whose failure would hide behind a created
+                // thread). Defaults stay when a mode is unedited.
+                if catalog::modes(&new_thread_id, &choice).is_err() {
+                    self.emit(Event::Error(MODES_FAILED_REASON.to_string()));
+                    return;
+                }
+                apply_choice_modes(&mut payload, &choice);
+                let pending = Pending::new(
+                    PendingKind::Create {
+                        thread_id: new_thread_id,
+                    },
+                    payload,
+                    Route::Primary,
+                );
+                self.queue.push_back(pending);
+                self.try_launch();
+            }
+            Command::Respond {
+                thread_id,
+                request_id,
+                answer,
+            } => {
+                let route = match classify_route(&thread_id, self.primary_env()) {
+                    Ok(route) if !request_id.trim().is_empty() => route,
+                    _ => {
+                        self.emit_response(
+                            &thread_id,
+                            &request_id,
+                            Some(INVALID_THREAD_KEY_REASON.to_string()),
+                        );
+                        return;
+                    }
+                };
+                // Dedup: an answer already queued, in flight, or
+                // landed for this request resolves to the
+                // already-resolved outcome without dispatching.
+                let seen = self
+                    .respond_seen
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .contains(&request_id);
+                if seen {
+                    self.emit_response(&thread_id, &request_id, None);
+                    return;
+                }
+                if !self.want_connected || self.client.is_none() {
+                    self.emit_response(
+                        &thread_id,
+                        &request_id,
+                        Some("not connected".to_string()),
+                    );
+                    return;
+                }
+                // Only a currently visible request of the selected
+                // thread may be answered; unknown/absent ids are
+                // refused without any wire call.
+                let request = if self.selected.as_deref() == Some(thread_id.as_str()) {
+                    self.current_requests
+                        .iter()
+                        .find(|r| r.id == request_id)
+                        .cloned()
+                } else {
+                    None
+                };
+                let Some(request) = request else {
+                    self.emit_response(
+                        &thread_id,
+                        &request_id,
+                        Some(REQUEST_UNAVAILABLE_REASON.to_string()),
+                    );
+                    return;
+                };
+                let payload = match requests::response(&raw_thread_id(&thread_id), &request, &answer)
+                {
+                    Ok(payload) => payload,
+                    Err(_) => {
+                        self.emit_response(
+                            &thread_id,
+                            &request_id,
+                            Some(RESPONSE_INVALID_REASON.to_string()),
+                        );
+                        return;
+                    }
+                };
+                if let Route::Peer(env) = &route {
+                    self.peer_envs.insert(env.clone());
+                }
+                self.respond_seen
+                    .entry(thread_id.clone())
+                    .or_default()
+                    .insert(request_id.clone());
+                let pending = Pending::new(
+                    PendingKind::Respond {
+                        thread_id,
+                        request_id,
+                    },
+                    payload,
+                    route,
+                );
+                self.queue.push_back(pending);
+                self.try_launch();
+            }
+            Command::Catalog(thread_id) => {
+                if thread_id.is_empty() {
+                    // Primary project/new catalog.
+                    if self.connected() {
+                        self.spawn_catalog_fetch("", false);
+                    } else {
+                        self.emit(Event::Catalog {
+                            thread_id: String::new(),
+                            catalog: None,
+                            current: None,
+                        });
+                    }
+                    return;
+                }
+                let known = match classify_route(&thread_id, self.primary_env()) {
+                    Ok(Route::Primary) => {
+                        self.selected.as_deref() == Some(thread_id.as_str())
+                            || self.shell_threads.iter().any(|t| t.id == thread_id)
+                            || self.state.model_for_thread(&thread_id).is_some()
+                    }
+                    Ok(Route::Peer(env)) => {
+                        self.selected.as_deref() == Some(thread_id.as_str())
+                            || self
+                                .directory
+                                .peers
+                                .iter()
+                                .any(|p| p.environment_id == env)
+                    }
+                    Err(_) => false,
+                };
+                if !known {
+                    self.emit(Event::Catalog {
+                        thread_id: thread_id.clone(),
+                        catalog: None,
+                        current: None,
+                    });
+                    return;
+                }
+                if self.connected() {
+                    self.spawn_catalog_fetch(&thread_id, false);
+                } else {
+                    let current = self.current_model_for(&thread_id);
+                    self.emit(Event::Catalog {
+                        thread_id,
+                        catalog: None,
+                        current,
+                    });
+                }
+            }
+            Command::Cancel(thread_id) => {
+                // Invalid keys are refused before any active-run
+                // lookup. A valid linked key takes its run from the
+                // linked decoder (never the local raw-id cache) and
+                // interrupts on the direct peer; a local key keeps
+                // the primary path. The run id freezes now.
+                let route = match classify_route(&thread_id, self.primary_env()) {
+                    Ok(route) => route,
+                    Err(reason) => {
+                        self.emit(Event::Error(reason.to_string()));
+                        return;
+                    }
+                };
                 if !self.connected() {
                     self.emit(Event::Error("not connected".to_string()));
                     return;
                 }
-                let Some(run_id) = self.state.active_run(&thread_id) else {
+                if let Route::Peer(env) = &route {
+                    self.peer_envs.insert(env.clone());
+                }
+                let run_id = match &route {
+                    Route::Peer(_) => self.linked_state.active_run(&thread_id),
+                    Route::Primary => self.state.active_run(&thread_id),
+                };
+                let Some(run_id) = run_id else {
                     self.emit(Event::Error("no active run to cancel".to_string()));
                     return;
                 };
@@ -2083,12 +3533,12 @@ impl Actor {
                 // events keep flowing even if the socket stalls.
                 // Ambiguous failures replay this identical payload
                 // under the same bounded retry policy as sends.
-                let payload = commands::cancel(&thread_id, &run_id);
-                let pending = Pending {
-                    kind: PendingKind::Cancel { thread_id, run_id },
+                let payload = commands::cancel(&raw_thread_id(&thread_id), &run_id);
+                let pending = Pending::new(
+                    PendingKind::Cancel { thread_id, run_id },
                     payload,
-                    attempts: 0,
-                };
+                    route,
+                );
                 self.queue.push_back(pending);
                 self.try_launch();
             }
@@ -2146,6 +3596,8 @@ impl Actor {
                 self.selected = None;
                 self.state = decode::State::default();
                 self.linked_state = decode::State::default();
+                self.clear_ephemeral();
+                self.replace_peers();
                 self.shell_threads.clear();
                 self.thread_sub_id.clear();
                 self.reset_directory();
@@ -2166,8 +3618,22 @@ impl Actor {
                 // payloads for replay ahead of anything queued later.
                 // Their spawned outcomes land stale and are ignored.
                 if !self.inflight.is_empty() {
-                    let mut moved: VecDeque<Pending> =
-                        self.inflight.drain(..).map(|item| item.pending).collect();
+                    // An in-flight chain may have committed its main
+                    // payload before the socket dropped; its outcome
+                    // will land stale and be ignored, so mark it
+                    // attempted now: no later failure of the replay
+                    // may restore it as a fresh retry.
+                    let mut moved: VecDeque<Pending> = self
+                        .inflight
+                        .drain(..)
+                        .map(|item| {
+                            let mut pending = item.pending;
+                            if pending.attempts > 0 {
+                                pending.main_attempted = true;
+                            }
+                            pending
+                        })
+                        .collect();
                     moved.extend(self.queue.drain(..));
                     self.queue = moved;
                 }
@@ -2215,6 +3681,11 @@ impl Actor {
                         self.on_peers_outcome(outcome);
                     }
                 }
+                catalog_outcome = self.catalog_rx.recv() => {
+                    if let Some(outcome) = catalog_outcome {
+                        self.on_catalog_outcome(outcome);
+                    }
+                }
                 shell_value = next_value(&mut self.shell_sub) => {
                     match shell_value {
                         Ok(value) => {
@@ -2241,6 +3712,37 @@ impl Actor {
                     match thread_value {
                         Ok(value) => {
                             let thread_id = self.thread_sub_id.clone();
+                            // The selected thread's raw value feeds
+                            // the request tracker and the handoff
+                            // policy before decoding, so visible
+                            // requests and policy flags describe the
+                            // same projection the decoder renders.
+                            if self.selected.as_deref() == Some(thread_id.as_str()) {
+                                if let Some(requests) = self.requests_tracker.apply(&value) {
+                                    self.current_requests = requests.clone();
+                                    self.emit(Event::Requests {
+                                        thread_id: thread_id.clone(),
+                                        requests,
+                                    });
+                                }
+                                let previous = self.handoff_policy.clone();
+                                let next = handoff::update(&value, previous.clone());
+                                let first_snapshot = !self.handoff_snapshot_seen
+                                    && is_snapshot_value(&value);
+                                let changed = next != previous || first_snapshot;
+                                self.handoff_policy = next.clone();
+                                if first_snapshot {
+                                    self.handoff_snapshot_seen = true;
+                                }
+                                if changed {
+                                    self.emit(Event::Policy {
+                                        thread_id: thread_id.clone(),
+                                        started: next.0,
+                                        handoff: next.1,
+                                        runtime_instance: next.2.clone(),
+                                    });
+                                }
+                            }
                             // Peer-linked subscriptions decode in the
                             // linked state (events remapped to the
                             // scoped key by the decoder); local ones
@@ -2322,25 +3824,31 @@ mod tests {
     }
 
     fn send_pending(thread_id: &str, text: &str, attempts: u32) -> Pending {
-        Pending {
-            kind: PendingKind::Send {
+        let mut pending = Pending::new(
+            PendingKind::Send {
                 thread_id: thread_id.to_string(),
                 text: text.to_string(),
             },
-            payload: commands::send(thread_id, text, Value::Null),
-            attempts,
-        }
+            commands::send(thread_id, text, Value::Null),
+            Route::Primary,
+        );
+        pending.attempts = attempts;
+        pending.main_attempted = attempts > 0;
+        pending
     }
 
     fn cancel_pending(thread_id: &str, run_id: &str) -> Pending {
-        Pending {
-            kind: PendingKind::Cancel {
+        let mut pending = Pending::new(
+            PendingKind::Cancel {
                 thread_id: thread_id.to_string(),
                 run_id: run_id.to_string(),
             },
-            payload: commands::cancel(thread_id, run_id),
-            attempts: 1,
-        }
+            commands::cancel(thread_id, run_id),
+            Route::Primary,
+        );
+        pending.attempts = 1;
+        pending.main_attempted = true;
+        pending
     }
 
     fn rpc_error(tag: &str) -> kcode_rpc::Error {
@@ -2543,6 +4051,7 @@ mod tests {
         let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (dispatch_tx, dispatch_rx) = mpsc::unbounded_channel();
         let (peers_tx, peers_rx) = mpsc::unbounded_channel();
+        let (catalog_tx, catalog_rx) = mpsc::unbounded_channel();
         Actor {
             home: PathBuf::from("/test-home"),
             cmd_rx,
@@ -2551,6 +4060,8 @@ mod tests {
             dispatch_rx,
             peers_tx,
             peers_rx,
+            catalog_tx,
+            catalog_rx,
             client: None,
             endpoint: None,
             shell_sub: None,
@@ -2577,6 +4088,19 @@ mod tests {
             queue: VecDeque::new(),
             inflight: Vec::new(),
             next_seq: 0,
+            peers: peer::Peers::default(),
+            peer_envs: HashSet::new(),
+            catalog_fetch_seq: 0,
+            requests_tracker: requests::Tracker::default(),
+            current_requests: Vec::new(),
+            respond_seen: HashMap::new(),
+            selected_has_messages: false,
+            retained: HashMap::new(),
+            handoff_policy: (false, false, None),
+            handoff_snapshot_seen: false,
+            catalog_drivers: HashMap::new(),
+            catalog_drivers_generation: 0,
+            catalog_drivers_current: None,
         }
     }
 
@@ -2587,14 +4111,19 @@ mod tests {
     #[test]
     fn attempted_sends_terminate_uncertain_never_rejected() {
         let events = Arc::new(Mutex::new(VecDeque::new()));
-        let actor = test_actor(events.clone());
+        let mut actor = test_actor(events.clone());
         // Attempted at least once: possibly committed, so no
         // retryable Rejected may be offered for it on disconnect,
-        // environment change, or expiry.
+        // environment change, or expiry. It surfaces scoped as
+        // Uncertain (visible, not resendable) with its text.
         actor.terminate_pending(send_pending("t-1", "maybe sent", 1), "disconnected");
         let drained = drain_events(&events);
         assert_eq!(drained.len(), 1);
-        assert!(matches!(&drained[0], Event::Error(message) if message == UNCERTAIN_SEND));
+        assert!(matches!(
+            &drained[0],
+            Event::Uncertain { thread_id, text, reason }
+                if thread_id == "t-1" && text == "maybe sent" && reason == UNCERTAIN_SEND
+        ));
         // Never dispatched: provably unsent, text returns for retry.
         actor.terminate_pending(send_pending("t-1", "never sent", 0), "disconnected");
         let drained = drain_events(&events);
@@ -3212,8 +4741,26 @@ mod tests {
     fn linked_and_spoofed_keys_are_refused_without_local_fallback() {
         let events = Arc::new(Mutex::new(VecDeque::new()));
         let mut actor = test_actor(events.clone());
+        actor.endpoint = Some(Endpoint {
+            origin: "http://127.0.0.1:43117".to_string(),
+            environment_id: "env-primary".to_string(),
+            server_version: String::new(),
+            local: true,
+        });
         let linked_key = crate::tree::scoped("env-primary", "env-peer", "t-1");
-        // Send: definite refusal carrying the text, before queueing.
+        // Classification: a valid linked key routes to the peer,
+        // never to the primary's local thread of the same raw id.
+        assert!(matches!(
+            classify_route(&linked_key, Some("env-primary")),
+            Ok(Route::Peer(env)) if env == "env-peer"
+        ));
+        assert!(matches!(
+            classify_route("t-1", Some("env-primary")),
+            Ok(Route::Primary)
+        ));
+        // Offline (test actor has no client): the linked send is
+        // refused restorably BEFORE any dispatch, scoped exactly,
+        // and nothing queues — no local fallback, no fresh ids.
         block_on(actor.handle(Command::Send {
             thread_id: linked_key.clone(),
             text: "hello peer".to_string(),
@@ -3225,16 +4772,16 @@ mod tests {
             Event::Rejected { thread_id, text, reason }
                 if thread_id == &linked_key
                     && text == "hello peer"
-                    && reason == LINKED_THREAD_READONLY_REASON
+                    && reason == "not connected"
         ));
-        assert!(actor.queue.is_empty(), "nothing queued for a linked send");
-        // Cancel: refused before any run lookup.
+        assert!(actor.queue.is_empty(), "nothing queued while offline");
+        // Cancel while offline: refused before any run lookup.
         block_on(actor.handle(Command::Cancel(linked_key.clone())));
         let drained = drain_events(&events);
         assert_eq!(drained.len(), 1);
         assert!(matches!(
             &drained[0],
-            Event::Error(reason) if reason == LINKED_THREAD_READONLY_REASON
+            Event::Error(reason) if reason == "not connected"
         ));
         assert!(actor.queue.is_empty());
         // Spoofed key: Select surfaces a scoped ThreadError and
@@ -3405,7 +4952,8 @@ mod tests {
         ));
         assert!(matches!(
             &drained[1],
-            Event::Error(message) if message == UNCERTAIN_SEND
+            Event::Uncertain { thread_id, text, reason }
+                if thread_id == "t-1" && text == "maybe sent" && reason == UNCERTAIN_SEND
         ));
         assert!(matches!(drained[2], Event::Disconnected));
         assert!(matches!(
@@ -3504,8 +5052,859 @@ mod tests {
             (Command::SwitchServer, "SwitchServer"),
             (Command::AutoResume, "AutoResume"),
             (Command::RefreshDirectory, "RefreshDirectory"),
+            (Command::Catalog("t-1".to_string()), "Catalog"),
+            (
+                Command::SendWith {
+                    thread_id: "sentinel-thread".to_string(),
+                    text: "sentinel-text".to_string(),
+                    choice: catalog::Choice::default(),
+                },
+                "SendWith",
+            ),
+            (
+                Command::CreateWith {
+                    project_id: "sentinel-project".to_string(),
+                    choice: catalog::Choice::default(),
+                },
+                "CreateWith",
+            ),
+            (
+                Command::Respond {
+                    thread_id: "sentinel-thread".to_string(),
+                    request_id: "sentinel-request".to_string(),
+                    answer: requests::Answer::Approve,
+                },
+                "Respond",
+            ),
         ] {
             assert_eq!(format!("{command:?}"), name);
         }
+        for (event, name) in [
+            (
+                Event::Catalog {
+                    thread_id: "sentinel-thread".to_string(),
+                    catalog: None,
+                    current: None,
+                },
+                "Catalog",
+            ),
+            (
+                Event::Requests {
+                    thread_id: "sentinel-thread".to_string(),
+                    requests: Vec::new(),
+                },
+                "Requests",
+            ),
+            (
+                Event::Response {
+                    thread_id: "sentinel-thread".to_string(),
+                    request_id: "sentinel-request".to_string(),
+                    error: Some("sentinel-error".to_string()),
+                },
+                "Response",
+            ),
+            (
+                Event::Uncertain {
+                    thread_id: "sentinel-thread".to_string(),
+                    text: "sentinel-text".to_string(),
+                    reason: "sentinel-reason".to_string(),
+                },
+                "Uncertain",
+            ),
+            (
+                Event::Policy {
+                    thread_id: "sentinel-thread".to_string(),
+                    started: true,
+                    handoff: false,
+                    runtime_instance: Some("sentinel-instance".to_string()),
+                },
+                "Policy",
+            ),
+        ] {
+            let rendered = format!("{event:?}");
+            assert_eq!(rendered, name);
+            assert!(!rendered.contains("sentinel"), "{name}");
+        }
+    }
+
+    fn peer_send_pending(scoped: &str, text: &str, main_attempted: bool) -> Pending {
+        let mut pending = send_pending(scoped, text, 1);
+        pending.route = Route::Peer("env-peer".to_string());
+        pending.main_attempted = main_attempted;
+        pending
+    }
+
+    #[test]
+    fn peer_preflight_failure_rejects_restorable_and_retains_frozen_ids() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let scoped = crate::tree::scoped("env-primary", "env-peer", "t-9");
+        let pending = peer_send_pending(&scoped, "draft text", false);
+        let frozen = pending.payload.clone();
+        actor.inflight.push(InFlight {
+            seq: 3,
+            pending,
+        });
+        // First launch: the peer preflight fails before any
+        // dispatch (its fixed safe reason propagates verbatim).
+        block_on(actor.handle_outcome(DispatchOutcome {
+            seq: 3,
+            result: DispatchResult::PeerUnavailable(
+                "this link cannot pair this client; pair on that machine with a code"
+                    .to_string(),
+            ),
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Rejected { thread_id, text, reason }
+                if thread_id == &scoped
+                    && text == "draft text"
+                    && reason == "this link cannot pair this client; pair on that machine with a code"
+        ));
+        // The frozen pending is retained for an identical retry:
+        // same key/text/choice reuses the same command ids.
+        let reused = actor
+            .take_retained(&scoped, "draft text", None)
+            .expect("retained for identical retry");
+        assert_eq!(reused.payload, frozen);
+        assert_eq!(reused.payload["commandId"], frozen["commandId"]);
+        assert_eq!(reused.payload["messageId"], frozen["messageId"]);
+        // A different choice drops the retained payloads instead.
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let mut pending = peer_send_pending(&scoped, "draft text", false);
+        pending.choice = Some(catalog::Choice {
+            runtime: Some("auto".to_string()),
+            ..catalog::Choice::default()
+        });
+        actor.retained.insert(
+            (scoped.clone(), "draft text".to_string()),
+            pending,
+        );
+        assert!(actor.take_retained(&scoped, "draft text", None).is_none());
+        assert!(actor.retained.is_empty(), "mismatch drops retained");
+    }
+
+    #[test]
+    fn peer_preflight_after_main_attempt_is_uncertain_never_rejected() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let scoped = crate::tree::scoped("env-primary", "env-peer", "t-9");
+        // An earlier launch already attempted the main payload: it
+        // may have committed, so this preflight failure must not
+        // restore the text as a fresh retry.
+        actor.inflight.push(InFlight {
+            seq: 4,
+            pending: peer_send_pending(&scoped, "maybe sent", true),
+        });
+        block_on(actor.handle_outcome(DispatchOutcome {
+            seq: 4,
+            result: DispatchResult::PeerUnavailable("linked environment is unavailable".into()),
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Uncertain { thread_id, text, reason }
+                if thread_id == &scoped && text == "maybe sent" && reason == UNCERTAIN_SEND
+        ));
+        assert!(actor.retained.is_empty(), "spent ids are never retained");
+        assert!(actor.queue.is_empty());
+    }
+
+    #[test]
+    fn prior_main_attempt_makes_later_refusals_uncertain_not_rejected() {
+        // Attempt 1 dispatched the main payload ambiguously; attempt
+        // 2 stops in its pre-mode step with a definite refusal.
+        // The text may already be committed: Uncertain, never a
+        // restorable Rejected.
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let mut pending = send_pending("t-1", "hello", 2);
+        pending.pre = vec![json!({"type": "thread.runtime-mode.set"})];
+        actor.inflight.push(InFlight {
+            seq: 5,
+            pending,
+        });
+        block_on(actor.handle_outcome(DispatchOutcome {
+            seq: 5,
+            result: DispatchResult::Failed {
+                index: 0,
+                error: rpc_error("OrchestratorCommandRejectedError"),
+            },
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Uncertain { thread_id, text, .. }
+                if thread_id == "t-1" && text == "hello"
+        ));
+        assert!(actor.queue.is_empty());
+
+        // The same pre-step refusal on a FIRST attempt (main never
+        // attempted) still restores the text.
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let mut pending = send_pending("t-1", "hello", 1);
+        pending.main_attempted = false;
+        pending.pre = vec![json!({"type": "thread.runtime-mode.set"})];
+        actor.inflight.push(InFlight {
+            seq: 6,
+            pending,
+        });
+        block_on(actor.handle_outcome(DispatchOutcome {
+            seq: 6,
+            result: DispatchResult::Failed {
+                index: 0,
+                error: rpc_error("OrchestratorCommandRejectedError"),
+            },
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Rejected { thread_id, text, .. }
+                if thread_id == "t-1" && text == "hello"
+        ));
+    }
+
+    #[test]
+    fn peer_terminal_failure_never_tears_down_primary() {
+        // A peer's own 401 is a definite refusal for this send, not
+        // a primary terminal shutdown.
+        let error = kcode_rpc::Error::Unauthorized {
+            status: 401,
+            body: "peer-secret".into(),
+        };
+        assert_eq!(peer_failure_action(&error, 1), FailureAction::Definite);
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let scoped = crate::tree::scoped("env-primary", "env-peer", "t-9");
+        actor.inflight.push(InFlight {
+            seq: 7,
+            pending: peer_send_pending(&scoped, "hello peer", false),
+        });
+        block_on(actor.handle_outcome(DispatchOutcome {
+            seq: 7,
+            result: DispatchResult::Failed {
+                index: 0,
+                error,
+            },
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1, "{drained:?}");
+        assert!(matches!(
+            &drained[0],
+            Event::Rejected { thread_id, text, reason }
+                if thread_id == &scoped && text == "hello peer" && !reason.contains("peer-secret")
+        ));
+        assert!(actor.endpoint.is_none());
+    }
+
+    #[test]
+    fn create_payload_carries_picker_modes_atomically() {
+        // Regression: picker runtime/interaction selections ride
+        // the thread.create payload itself, validated through
+        // catalog::modes — not post-create mode commands.
+        let choice = catalog::Choice {
+            model: Some(json!({"instanceId": "devReplay", "model": "bench-stream"})),
+            runtime: Some("auto".to_string()),
+            interaction: Some("plan".to_string()),
+        };
+        assert!(catalog::modes("t-new", &choice).is_ok());
+        let (_id, mut payload) = commands::create(
+            "p-1",
+            choice.model.clone().expect("model"),
+            false,
+        );
+        // create defaults first, then the picker selection folds in.
+        assert_eq!(payload["runtimeMode"], "approval-required");
+        assert_eq!(payload["interactionMode"], "default");
+        apply_choice_modes(&mut payload, &choice);
+        assert_eq!(payload["runtimeMode"], "auto");
+        assert_eq!(payload["interactionMode"], "plan");
+        assert_eq!(payload["type"], "thread.create");
+        // Unknown modes are rejected by validation before queueing.
+        let bad = catalog::Choice {
+            runtime: Some("warp-drive".to_string()),
+            ..catalog::Choice::default()
+        };
+        assert!(catalog::modes("t-new", &bad).is_err());
+        // Unedited modes keep the create defaults untouched.
+        let (_id, mut payload) = commands::create("p-1", json!({"instanceId": "i", "model": "m"}), false);
+        apply_choice_modes(&mut payload, &catalog::Choice::default());
+        assert_eq!(payload["runtimeMode"], "approval-required");
+        assert_eq!(payload["interactionMode"], "default");
+    }
+
+    #[test]
+    fn cross_instance_switch_gates_on_started_and_locked() {
+        let current = json!({"instanceId": "codex", "model": "gpt-x"});
+        let other_instance = json!({"instanceId": "claude", "model": "c-1"});
+        let same_instance = json!({"instanceId": "codex", "model": "gpt-y"});
+        // Started without handoff and no driver evidence: a
+        // cross-instance switch fails closed, same-instance still
+        // allowed (same-provider edits never consult evidence).
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &other_instance, (true, false, None), false, None),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &same_instance, (true, false, None), false, None),
+            None
+        );
+        // Handoff-capable started thread: switch allowed.
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &other_instance, (true, true, None), false, None),
+            None
+        );
+        // Unstarted: allowed. Provider-locked (messages): locked reason.
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &other_instance, (false, false, None), false, None),
+            None
+        );
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &other_instance, (false, false, None), true, None),
+            Some(PROVIDER_LOCKED_REASON)
+        );
+        // No current selection: nothing to compare, allowed.
+        assert_eq!(
+            model_switch_forbidden(None, &other_instance, (true, false, None), true, None),
+            None
+        );
+    }
+
+    #[test]
+    fn driver_level_eligibility_same_driver_and_handoff() {
+        let current = json!({"instanceId": "codex", "model": "gpt-x"});
+        let same_driver = json!({"instanceId": "codex_alt", "model": "gpt-y"});
+        let other_driver = json!({"instanceId": "claude", "model": "c-1"});
+        let drivers: HashMap<String, String> = HashMap::from([
+            ("codex".to_string(), "codex".to_string()),
+            ("codex_alt".to_string(), "codex".to_string()),
+            ("claude".to_string(), "claudeAgent".to_string()),
+        ]);
+        // Same driver, different instance: selectable on a started,
+        // locked thread even without handoff (Electron picker lock).
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_driver,
+                (true, false, None),
+                true,
+                Some(&drivers)
+            ),
+            None
+        );
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_driver,
+                (false, false, None),
+                true,
+                Some(&drivers)
+            ),
+            None
+        );
+        // Different driver without handoff: forbidden under both
+        // gates (started reason wins when both apply).
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &other_driver,
+                (true, false, None),
+                true,
+                Some(&drivers)
+            ),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &other_driver,
+                (false, false, None),
+                true,
+                Some(&drivers)
+            ),
+            Some(PROVIDER_LOCKED_REASON)
+        );
+        // Handoff exempts both gates, different driver included.
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &other_driver,
+                (true, true, None),
+                true,
+                Some(&drivers)
+            ),
+            None
+        );
+        // Missing evidence for either side (or an empty driver)
+        // fails closed when a gate applies.
+        let partial: HashMap<String, String> =
+            HashMap::from([("codex".to_string(), "codex".to_string())]);
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_driver,
+                (true, false, None),
+                false,
+                Some(&partial)
+            ),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        let blank: HashMap<String, String> = HashMap::from([
+            ("codex".to_string(), "codex".to_string()),
+            ("codex_alt".to_string(), String::new()),
+        ]);
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_driver,
+                (false, false, None),
+                true,
+                Some(&blank)
+            ),
+            Some(PROVIDER_LOCKED_REASON)
+        );
+        // Unstarted and unlocked: driver evidence is not consulted.
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &other_driver, (false, false, None), false, None),
+            None
+        );
+    }
+
+    #[test]
+    fn runtime_instance_lock_blocks_any_instance_change_without_handoff() {
+        // Electron `getStartedThreadModelChangeBlockReason`:
+        // with a runtime and no handoff, ANY instance change is
+        // blocked — same-driver included — while same-instance
+        // model/effort edits stay allowed without driver evidence.
+        let current = json!({"instanceId": "codex", "model": "gpt-x"});
+        let same_driver = json!({"instanceId": "codex_alt", "model": "gpt-y"});
+        let other_driver = json!({"instanceId": "claude", "model": "c-1"});
+        let same_instance = json!({"instanceId": "codex", "model": "gpt-y"});
+        let locked: handoff::Policy = (true, false, Some("codex".to_string()));
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &same_driver, locked.clone(), true, None),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &other_driver, locked.clone(), true, None),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        assert_eq!(
+            model_switch_forbidden(Some(&current), &same_instance, locked.clone(), true, None),
+            None
+        );
+        // The anchor overrides the pending selection: picking the
+        // runtime instance is allowed even when the selection has
+        // diverged to another instance; picking the diverged
+        // selection itself is blocked.
+        let diverged_anchor: handoff::Policy = (true, false, Some("codex_alt".to_string()));
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_driver,
+                diverged_anchor.clone(),
+                true,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_instance,
+                diverged_anchor,
+                true,
+                None
+            ),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        // Handoff support lifts the instance lock entirely,
+        // cross-driver included.
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &other_driver,
+                (true, true, Some("codex".to_string())),
+                true,
+                None
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn catalog_command_offline_spoofed_and_unknown_emit_none() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        // Empty key offline: primary catalog unavailable.
+        block_on(actor.handle(Command::Catalog(String::new())));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Catalog { thread_id, catalog: None, current: None }]
+                if thread_id.is_empty()
+        ));
+        // Spoofed key: scoped None, never fetched anywhere.
+        let spoofed = "\0spoof".to_string();
+        block_on(actor.handle(Command::Catalog(spoofed.clone())));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Catalog { thread_id, catalog: None, .. }] if thread_id == &spoofed
+        ));
+        // Unknown local id: not selected, not in shell, no model.
+        block_on(actor.handle(Command::Catalog("no-such-thread".to_string())));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Catalog { thread_id, catalog: None, .. }] if thread_id == "no-such-thread"
+        ));
+    }
+
+    #[test]
+    fn catalog_outcome_drops_stale_epoch_fetch_and_selection() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.catalog_fetch_seq = 5;
+        actor.selected = Some("t-2".to_string());
+        let outcome = |generation, fetch_id, thread_id: &str, require_selected| CatalogOutcome {
+            generation,
+            fetch_id,
+            thread_id: thread_id.to_string(),
+            require_selected,
+            catalog: None,
+        };
+        // Stale fetch stamp: dropped.
+        actor.on_catalog_outcome(outcome(0, 4, "t-2", true));
+        assert!(drain_events(&events).is_empty());
+        // Current fetch, automatic, but selection moved on: dropped.
+        actor.on_catalog_outcome(outcome(0, 5, "t-1", true));
+        assert!(drain_events(&events).is_empty());
+        // Stale epoch: dropped.
+        actor.on_catalog_outcome(outcome(9, 5, "", false));
+        assert!(drain_events(&events).is_empty());
+        // Current selection, automatic: emitted scoped.
+        actor.on_catalog_outcome(outcome(0, 5, "t-2", true));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Catalog { thread_id, catalog: None, .. }] if thread_id == "t-2"
+        ));
+        // Empty-key manual fetch emits even with a selection elsewhere.
+        actor.on_catalog_outcome(outcome(0, 5, "", false));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Catalog { thread_id, catalog: None, current: None }]
+                if thread_id.is_empty()
+        ));
+    }
+
+    #[test]
+    fn catalog_outcome_retains_validated_driver_evidence() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        // Seed the decoder current for t-1 the way a run event
+        // carrying a model selection does.
+        actor.selected = Some("t-1".to_string());
+        actor.state.select("t-1");
+        let run_event = json!({
+            "kind": "event",
+            "event": {"type": "run.updated", "threadId": "t-1",
+                "payload": {"id": "r1", "threadId": "t-1", "status": "running",
+                    "modelSelection": {"instanceId": "codex", "model": "gpt-x"}}},
+        });
+        let _ = actor.state.thread("t-1", &run_event);
+        let current = json!({"instanceId": "codex", "model": "gpt-x"});
+        assert_eq!(actor.current_model_for("t-1"), Some(current.clone()));
+        let provider = |id: &str, driver: &str| catalog::Provider {
+            id: id.to_string(),
+            label: id.to_string(),
+            models: Vec::new(),
+            driver: driver.to_string(),
+            supported_runtime_modes: Vec::new(),
+            max_runtime_mode: None,
+            picker_ready: true,
+        };
+        let catalog = catalog::Catalog {
+            providers: vec![
+                provider("codex", "codex"),
+                provider("codex_alt", "codex"),
+                provider("claude", "claudeAgent"),
+                provider("nodriver", ""),
+            ],
+        };
+        actor.catalog_fetch_seq = 7;
+        let outcome = |thread_id: &str, catalog| CatalogOutcome {
+            generation: 0,
+            fetch_id: 7,
+            thread_id: thread_id.to_string(),
+            require_selected: true,
+            catalog,
+        };
+        // Valid outcome for the selection: drivers retained (the
+        // driverless entry drops), bound to the current instance
+        // the outcome saw.
+        actor.on_catalog_outcome(outcome("t-1", Some(catalog.clone())));
+        let _ = drain_events(&events);
+        assert_eq!(actor.catalog_drivers_current.as_deref(), Some("codex"));
+        assert_eq!(actor.catalog_drivers_generation, 0);
+        assert_eq!(
+            actor.catalog_drivers.get("codex_alt").map(String::as_str),
+            Some("codex")
+        );
+        assert!(!actor.catalog_drivers.contains_key("nodriver"));
+        let drivers = actor
+            .validated_drivers(Some(&current))
+            .expect("evidence valid");
+        let same_driver = json!({"instanceId": "codex_alt", "model": "gpt-y"});
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_driver,
+                (true, false, None),
+                true,
+                Some(drivers)
+            ),
+            None
+        );
+        // Stale outcomes (superseded fetch stamp, stale epoch)
+        // drop before retention and never overwrite it.
+        actor.on_catalog_outcome(CatalogOutcome {
+            generation: 0,
+            fetch_id: 6,
+            thread_id: "t-1".to_string(),
+            require_selected: true,
+            catalog: None,
+        });
+        actor.on_catalog_outcome(CatalogOutcome {
+            generation: 9,
+            fetch_id: 7,
+            thread_id: "t-1".to_string(),
+            require_selected: true,
+            catalog: None,
+        });
+        assert_eq!(actor.catalog_drivers_current.as_deref(), Some("codex"));
+        assert!(actor.validated_drivers(Some(&current)).is_some());
+        // Other threads' and empty-key outcomes emit but never
+        // touch the selected thread's evidence.
+        actor.on_catalog_outcome(CatalogOutcome {
+            generation: 0,
+            fetch_id: 7,
+            thread_id: "t-2".to_string(),
+            require_selected: false,
+            catalog: Some(catalog.clone()),
+        });
+        actor.on_catalog_outcome(CatalogOutcome {
+            generation: 0,
+            fetch_id: 7,
+            thread_id: String::new(),
+            require_selected: false,
+            catalog: Some(catalog),
+        });
+        assert_eq!(actor.catalog_drivers_current.as_deref(), Some("codex"));
+        // An epoch change invalidates retained evidence.
+        actor.directory_generation = 1;
+        assert!(actor.validated_drivers(Some(&current)).is_none());
+        actor.directory_generation = 0;
+        // The live current moved on since the outcome landed: the
+        // mismatch fails closed instead of unlocking same-driver.
+        let moved = json!({"instanceId": "claude", "model": "c-1"});
+        assert!(actor.validated_drivers(Some(&moved)).is_none());
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&moved),
+                &same_driver,
+                (true, false, None),
+                true,
+                actor.validated_drivers(Some(&moved))
+            ),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        // A failed fetch for the selection clears the evidence.
+        actor.on_catalog_outcome(outcome("t-1", None));
+        assert!(actor.catalog_drivers.is_empty());
+        assert_eq!(actor.catalog_drivers_current, None);
+    }
+
+    #[test]
+    fn catalog_landing_before_first_snapshot_fails_closed() {
+        // The fetch can beat the first snapshot: the outcome then
+        // names no current instance (its event current is stale
+        // `None`). Retention binds to that `None`, so once the
+        // snapshot supplies the real current the evidence
+        // mismatches and a gated switch fails closed until a
+        // fresh outcome proves it. Same-instance edits unaffected.
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.selected = Some("t-9".to_string());
+        actor.catalog_fetch_seq = 3;
+        let provider = |id: &str, driver: &str| catalog::Provider {
+            id: id.to_string(),
+            label: id.to_string(),
+            models: Vec::new(),
+            driver: driver.to_string(),
+            supported_runtime_modes: Vec::new(),
+            max_runtime_mode: None,
+            picker_ready: true,
+        };
+        actor.on_catalog_outcome(CatalogOutcome {
+            generation: 0,
+            fetch_id: 3,
+            thread_id: "t-9".to_string(),
+            require_selected: true,
+            catalog: Some(catalog::Catalog {
+                providers: vec![provider("codex", "codex"), provider("codex_alt", "codex")],
+            }),
+        });
+        assert_eq!(actor.catalog_drivers_current, None);
+        assert!(
+            !actor.catalog_drivers.is_empty(),
+            "map retained but unusable until binding matches"
+        );
+        let current = json!({"instanceId": "codex", "model": "gpt-x"});
+        let same_driver = json!({"instanceId": "codex_alt", "model": "gpt-y"});
+        assert!(actor.validated_drivers(Some(&current)).is_none());
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_driver,
+                (true, false, None),
+                true,
+                actor.validated_drivers(Some(&current))
+            ),
+            Some(MODEL_SWITCH_FORBIDDEN_REASON)
+        );
+        let same_instance = json!({"instanceId": "codex", "model": "gpt-y"});
+        assert_eq!(
+            model_switch_forbidden(
+                Some(&current),
+                &same_instance,
+                (true, false, None),
+                true,
+                actor.validated_drivers(Some(&current))
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn selection_change_and_epoch_teardown_clear_retained_drivers() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.selected = Some("t-1".to_string());
+        actor
+            .catalog_drivers
+            .insert("codex".to_string(), "codex".to_string());
+        actor.catalog_drivers_current = Some("codex".to_string());
+        block_on(actor.handle(Command::Select("t-2".to_string())));
+        assert!(actor.catalog_drivers.is_empty());
+        assert_eq!(actor.catalog_drivers_current, None);
+        actor
+            .catalog_drivers
+            .insert("codex".to_string(), "codex".to_string());
+        actor.catalog_drivers_current = Some("codex".to_string());
+        actor.clear_ephemeral();
+        assert!(actor.catalog_drivers.is_empty());
+        assert_eq!(actor.catalog_drivers_current, None);
+        let _ = drain_events(&events);
+    }
+
+    #[test]
+    fn respond_unknown_spoofed_and_duplicate_never_dispatch() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        // Spoofed key: invalid-key Response, exact scoped echo.
+        let spoofed = "\0[\"env-peer\",\"t-1\"]junk".to_string();
+        block_on(actor.handle(Command::Respond {
+            thread_id: spoofed.clone(),
+            request_id: "r-1".to_string(),
+            answer: requests::Answer::Approve,
+        }));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Response { thread_id, request_id, error: Some(_reason) }]
+                if thread_id == &spoofed && request_id == "r-1"
+        ));
+        // Valid local key while offline: refused before any
+        // dispatch (the test actor has no client to look the
+        // request up on either).
+        block_on(actor.handle(Command::Respond {
+            thread_id: "t-1".to_string(),
+            request_id: "r-9".to_string(),
+            answer: requests::Answer::Approve,
+        }));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Response { error: Some(reason), .. }]
+                if reason == "not connected" || reason == REQUEST_UNAVAILABLE_REASON
+        ));
+        assert!(actor.queue.is_empty());
+        // Already answered: deduped to already-resolved (None).
+        actor
+            .respond_seen
+            .entry("t-1".to_string())
+            .or_default()
+            .insert("r-1".to_string());
+        block_on(actor.handle(Command::Respond {
+            thread_id: "t-1".to_string(),
+            request_id: "r-1".to_string(),
+            answer: requests::Answer::Approve,
+        }));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Response { error: None, .. }]
+        ));
+        assert!(actor.queue.is_empty(), "duplicate never dispatches");
+    }
+
+    #[test]
+    fn sendwith_spoofed_and_bad_model_rejected_before_queue() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.want_connected = true;
+        // Spoofed key (classification wins over connectivity/model).
+        let spoofed = "\0spoof".to_string();
+        block_on(actor.handle(Command::SendWith {
+            thread_id: spoofed.clone(),
+            text: "hi".to_string(),
+            choice: catalog::Choice::default(),
+        }));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Rejected { thread_id, reason, .. }]
+                if thread_id == &spoofed && reason == INVALID_THREAD_KEY_REASON
+        ));
+        // Non-object model edit on a valid key: invalid selection.
+        // (The test actor has no client, so reaching the model
+        // check proves ordering only past classification; use a
+        // client-less rejection either way — assert the scoped
+        // Rejected carries the thread and text untouched.)
+        block_on(actor.handle(Command::SendWith {
+            thread_id: "t-1".to_string(),
+            text: "draft".to_string(),
+            choice: catalog::Choice {
+                model: Some(json!("bench-stream")),
+                ..catalog::Choice::default()
+            },
+        }));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[..],
+            [Event::Rejected { thread_id, text, .. }]
+                if thread_id == "t-1" && text == "draft"
+        ));
+        assert!(actor.queue.is_empty());
     }
 }

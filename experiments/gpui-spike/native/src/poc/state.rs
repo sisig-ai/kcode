@@ -8,10 +8,11 @@
 //! rejected sends, shell replacement) are unit-testable without a window.
 
 use crate::model::{Message, Project};
+use crate::session::catalog::Choice;
 use crate::session::{Thread as SessionThread, ThreadMeta};
 use crate::tree::{self, Directory, Member, Peer};
 use jiff::{tz::TimeZone, Timestamp};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The project id Maestro threads live in (`MAESTRO_PROJECT_ID` in
 /// `packages/contracts`). The sidebar always shows a Maestro section
@@ -37,6 +38,21 @@ pub enum Screen {
 
 #[derive(Clone, Debug)]
 pub struct FailedSend {
+    pub text: String,
+    pub reason: String,
+    /// The provider/model choice frozen at the original send, so an
+    /// explicit retry resends with that choice even if the picker
+    /// edits changed afterwards. `None` only for a failure recorded
+    /// without a send-time choice (the caller then falls back to the
+    /// current controls choice).
+    pub choice: Option<Choice>,
+}
+
+/// One send whose delivery could not be confirmed. Shown with its
+/// original text and reason, but never auto-resubmitted and never
+/// offered as a retry (the server may already have accepted it).
+#[derive(Clone, Debug)]
+pub struct UncertainSend {
     pub text: String,
     pub reason: String,
 }
@@ -176,6 +192,16 @@ pub struct ShellState {
     pub collapsed: BTreeSet<String>,
     pub drafts: BTreeMap<(String, String), String>,
     pub failed: BTreeMap<(String, String), FailedSend>,
+    /// Choices frozen at send time for in-flight live sends, in
+    /// send order per thread (the session dispatches sends
+    /// single-flight FIFO, so outcomes land in that order).
+    /// Transferred into [`FailedSend`] when that send is rejected;
+    /// consumed by its own Sent/Uncertain. Transient: cleared with
+    /// the thread bookkeeping.
+    pub send_choice: BTreeMap<(String, String), VecDeque<Choice>>,
+    /// Uncertain deliveries per (env, thread), env-scoped exactly
+    /// like drafts and failed sends so they can never cross servers.
+    pub uncertain: BTreeMap<(String, String), UncertainSend>,
     pub has_more: BTreeMap<String, bool>,
     pub loading_thread: bool,
     pub loading_older: bool,
@@ -231,6 +257,8 @@ impl Default for ShellState {
             collapsed: BTreeSet::new(),
             drafts: BTreeMap::new(),
             failed: BTreeMap::new(),
+            send_choice: BTreeMap::new(),
+            uncertain: BTreeMap::new(),
             has_more: BTreeMap::new(),
             loading_thread: false,
             loading_older: false,
@@ -614,18 +642,82 @@ impl ShellState {
         self.failed.get(&self.draft_key(thread_id))
     }
 
+    /// Freeze the choice for a live send being dispatched now. A
+    /// definite rejection moves it into the [`FailedSend`] so Retry
+    /// resends with the original choice, whatever the pickers say by
+    /// then; a Sent (or an environment change) drops it.
+    pub fn note_send_choice(&mut self, thread_id: &str, choice: Choice) {
+        let key = self.draft_key(thread_id);
+        // Append, never overwrite: a send queued behind an earlier
+        // in-flight send keeps its own frozen choice at the back of
+        // the queue, so the earlier send's outcome cannot inherit it.
+        self.send_choice.entry(key).or_default().push_back(choice);
+    }
+
+    /// Pop the oldest queued send's frozen choice for `thread_id`.
+    /// Outcomes arrive in send order (single-flight FIFO), so the
+    /// front of the queue is always the send this outcome is for.
+    fn pop_send_choice(&mut self, thread_id: &str) -> Option<Choice> {
+        let key = self.draft_key(thread_id);
+        let choice = self.send_choice.get_mut(&key)?.pop_front();
+        if self.send_choice.get(&key).is_some_and(VecDeque::is_empty) {
+            self.send_choice.remove(&key);
+        }
+        choice
+    }
+
+    pub fn uncertain_for(&self, thread_id: &str) -> Option<&UncertainSend> {
+        self.uncertain.get(&self.draft_key(thread_id))
+    }
+
+    /// Record an uncertain delivery. Never touches the draft or a
+    /// recorded failure: the text stays visible in the composer area
+    /// with its reason, and nothing resubmits it.
+    pub fn apply_uncertain(&mut self, thread_id: &str, text: &str, reason: &str) {
+        // This send is resolved (visible, never retried): consume
+        // its frozen choice so a later send's outcome cannot
+        // inherit it.
+        let _ = self.pop_send_choice(thread_id);
+        let key = self.draft_key(thread_id);
+        // Keep the earliest uncertain record: a later queued send's
+        // outcome must not overwrite it (same text refreshes).
+        if self.uncertain.get(&key).is_some_and(|u| u.text != text) {
+            return;
+        }
+        self.uncertain.insert(
+            key,
+            UncertainSend {
+                text: text.to_string(),
+                reason: reason.to_string(),
+            },
+        );
+    }
+
+    pub fn clear_uncertain(&mut self, thread_id: &str) {
+        self.uncertain.remove(&self.draft_key(thread_id));
+    }
+
     /// Record a rejected send. Restores the text as the thread draft when
     /// the current draft is empty (never clobbers newer typing); returns
     /// whether it restored, so the root can push it into the composer.
     pub fn apply_rejected(&mut self, thread_id: &str, text: &str, reason: &str) -> bool {
         let key = self.draft_key(thread_id);
-        self.failed.insert(
-            key,
-            FailedSend {
-                text: text.to_string(),
-                reason: reason.to_string(),
-            },
-        );
+        let choice = self.pop_send_choice(thread_id);
+        // Keep an earlier rejection's record and its frozen choice:
+        // this outcome belongs to a later queued send, and
+        // overwriting would silently lose the earlier lost text.
+        // This send's text still returns to an empty draft below.
+        let keep_earlier = self.failed.get(&key).is_some_and(|f| f.text != text);
+        if !keep_earlier {
+            self.failed.insert(
+                key,
+                FailedSend {
+                    text: text.to_string(),
+                    reason: reason.to_string(),
+                    choice,
+                },
+            );
+        }
         if self.draft_for(thread_id).is_empty() {
             self.set_draft(thread_id, text);
             true
@@ -662,16 +754,24 @@ impl ShellState {
     }
 
     pub fn apply_sent(&mut self, thread_id: &str) {
-        let key = self.draft_key(thread_id);
-        self.failed.remove(&key);
+        // Consume only this send's (the oldest queued send's) frozen
+        // choice. A Sent never clears an earlier rejection's failed
+        // record or the draft restored from it: that send is a
+        // different, unrelated send, and the retried/resubmitted
+        // send that succeeded already took its own record
+        // synchronously at send time.
+        let _ = self.pop_send_choice(thread_id);
     }
 
     /// Per-thread bookkeeping tied to one environment's shell. Cleared
     /// when the environment changes so counts/evidence from server A
-    /// can never describe server B's identically-named thread. Drafts
-    /// and failed sends are deliberately NOT cleared here: they are
-    /// keyed by environment and simply become unreachable elsewhere.
+    /// can never describe server B's identically-named thread. Drafts,
+    /// failed sends, and uncertain deliveries are deliberately NOT
+    /// cleared here: they are keyed by environment and simply become
+    /// unreachable elsewhere. In-flight send choices are transient
+    /// and are cleared.
     fn clear_thread_bookkeeping(&mut self) {
+        self.send_choice.clear();
         self.msg_ids.clear();
         self.history_received.clear();
         self.has_more.clear();
@@ -930,8 +1030,6 @@ mod tests {
         s.set_draft("t2", "");
         assert!(s.apply_rejected("t2", "try me again", "offline"));
         assert_eq!(s.draft_for("t2"), "try me again");
-        s.apply_sent("t2");
-        assert!(s.failed_for("t2").is_none());
         s.mark_disconnected();
         assert_eq!(s.screen, Screen::Connect);
         assert_eq!(
@@ -1626,5 +1724,191 @@ mod tests {
         assert!(s.suite_expanded("suite-2"));
         assert!(s.toggle_suite("suite-1"));
         assert!(s.suite_expanded("suite-1"));
+    }
+
+    fn choice(runtime: &str) -> Choice {
+        Choice {
+            model: Some(serde_json::Value::String("m1".to_string())),
+            runtime: Some(runtime.to_string()),
+            interaction: None,
+        }
+    }
+
+    #[test]
+    fn frozen_choice_moves_into_failed_send_for_retry() {
+        let mut s = ShellState::default();
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-a".to_string(),
+            "1".to_string(),
+        );
+        s.note_send_choice("t1", choice("supervised"));
+        assert!(s.apply_rejected("t1", "unsent words", "server busy"));
+        assert_eq!(
+            s.failed_for("t1").and_then(|f| f.choice.as_ref()),
+            Some(&choice("supervised")),
+            "rejection freezes the send-time choice"
+        );
+        // Retry takes the failure (and its choice) exactly once.
+        let taken = s.take_failed("t1").expect("failed send recorded");
+        assert_eq!(taken.choice, Some(choice("supervised")));
+        assert!(s.take_failed("t1").is_none());
+        assert!(s.send_choice.is_empty(), "choice moved, not copied");
+    }
+
+    #[test]
+    fn sent_and_disconnect_drop_the_frozen_choice() {
+        let mut s = ShellState::default();
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-a".to_string(),
+            "1".to_string(),
+        );
+        s.note_send_choice("t1", choice("supervised"));
+        s.apply_sent("t1");
+        assert!(s.send_choice.is_empty(), "Sent drops the frozen choice");
+        assert!(s.apply_rejected("t1", "later words", "busy"));
+        assert_eq!(
+            s.failed_for("t1").and_then(|f| f.choice.as_ref()),
+            None,
+            "no send-time choice survives a Sent"
+        );
+        // A choice frozen before a disconnect never crosses into the
+        // next environment (transient bookkeeping, unlike drafts).
+        s.note_send_choice("t1", choice("supervised"));
+        s.mark_disconnected();
+        s.mark_connected(
+            "http://127.0.0.1:2222".to_string(),
+            "env-b".to_string(),
+            "1".to_string(),
+        );
+        assert!(s.apply_rejected("t1", "words in b", "busy"));
+        assert_eq!(s.failed_for("t1").and_then(|f| f.choice.as_ref()), None);
+    }
+
+    #[test]
+    fn uncertain_is_env_scoped_and_never_touches_draft_or_failed() {
+        let mut s = ShellState::default();
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-a".to_string(),
+            "1".to_string(),
+        );
+        s.set_draft("t1", "later typing");
+        s.apply_uncertain("t1", "maybe delivered", "delivery uncertain");
+        let shown = s.uncertain_for("t1").expect("uncertain recorded");
+        assert_eq!(shown.text, "maybe delivered");
+        assert_eq!(shown.reason, "delivery uncertain");
+        assert_eq!(
+            s.draft_for("t1"),
+            "later typing",
+            "uncertainty never replaces the draft"
+        );
+        assert!(s.failed_for("t1").is_none(), "uncertain is not a retry");
+        s.mark_disconnected();
+        s.mark_connected(
+            "http://127.0.0.1:2222".to_string(),
+            "env-b".to_string(),
+            "1".to_string(),
+        );
+        assert!(
+            s.uncertain_for("t1").is_none(),
+            "B must not see A's uncertain"
+        );
+        s.mark_disconnected();
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-a".to_string(),
+            "1".to_string(),
+        );
+        assert_eq!(
+            s.uncertain_for("t1").map(|u| u.text.as_str()),
+            Some("maybe delivered"),
+            "same environment sees it again"
+        );
+        s.clear_uncertain("t1");
+        assert!(s.uncertain_for("t1").is_none());
+    }
+
+    #[test]
+    fn queued_sends_keep_their_frozen_choices_in_send_order() {
+        let mut s = connected_state();
+        // Two sends queued on one thread before either resolves:
+        // the second must not overwrite the first's frozen choice.
+        s.note_send_choice("t1", choice("supervised"));
+        s.note_send_choice("t1", choice("auto"));
+        assert!(s.apply_rejected("t1", "first words", "busy"));
+        let failed = s.failed_for("t1").expect("first rejection recorded");
+        assert_eq!(failed.text, "first words");
+        assert_eq!(
+            failed.choice.as_ref(),
+            Some(&choice("supervised")),
+            "first outcome takes the first send's choice"
+        );
+        // The queued second send now succeeds (unrelated send): its
+        // Sent consumes only its own choice and must not clear the
+        // earlier rejection's record or its restored draft.
+        s.apply_sent("t1");
+        let failed = s
+            .failed_for("t1")
+            .expect("unrelated Sent keeps the failure");
+        assert_eq!(failed.text, "first words");
+        assert_eq!(failed.choice.as_ref(), Some(&choice("supervised")));
+        assert_eq!(
+            s.draft_for("t1"),
+            "first words",
+            "lost draft survives an unrelated Sent"
+        );
+        assert!(s.send_choice.is_empty(), "both outcomes consumed a choice");
+    }
+
+    #[test]
+    fn later_rejection_does_not_overwrite_earlier_rejection() {
+        let mut s = connected_state();
+        s.note_send_choice("t1", choice("supervised"));
+        s.note_send_choice("t1", choice("auto"));
+        assert!(s.apply_rejected("t1", "first words", "busy"));
+        // The later queued send is also rejected: the earlier
+        // rejection's record and frozen choice stay intact, and the
+        // restored draft (the earlier text) is not clobbered.
+        assert!(!s.apply_rejected("t1", "second words", "busy"));
+        let failed = s.failed_for("t1").expect("earlier rejection kept");
+        assert_eq!(failed.text, "first words");
+        assert_eq!(failed.choice.as_ref(), Some(&choice("supervised")));
+        assert_eq!(s.draft_for("t1"), "first words");
+    }
+
+    #[test]
+    fn uncertain_consumes_its_choice_and_survives_disconnect() {
+        let mut s = connected_state();
+        s.note_send_choice("t1", choice("supervised"));
+        s.note_send_choice("t1", choice("auto"));
+        // Applied while still connected, as the root now does in
+        // event order before the batch's Disconnected lands.
+        s.apply_uncertain("t1", "maybe delivered", "delivery uncertain");
+        assert!(s.failed_for("t1").is_none(), "uncertain is never a retry");
+        // The next send's rejection inherits only its own choice.
+        assert!(s.apply_rejected("t1", "second words", "busy"));
+        assert_eq!(
+            s.failed_for("t1").and_then(|f| f.choice.as_ref()),
+            Some(&choice("auto"))
+        );
+        // A later queued uncertain must not overwrite the earliest.
+        s.apply_uncertain("t1", "later maybe", "delivery uncertain");
+        assert_eq!(
+            s.uncertain_for("t1").map(|u| u.text.as_str()),
+            Some("maybe delivered")
+        );
+        // Disconnect and reconnect to the same environment: the
+        // uncertain text and reason are still there, never resent.
+        s.mark_disconnected();
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-primary".to_string(),
+            "1".to_string(),
+        );
+        let shown = s.uncertain_for("t1").expect("uncertain retained");
+        assert_eq!(shown.text, "maybe delivered");
+        assert_eq!(shown.reason, "delivery uncertain");
     }
 }

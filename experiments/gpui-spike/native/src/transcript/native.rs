@@ -35,7 +35,10 @@
 //! `textView:clickedOnLink:`) always report handled and forward the
 //! URL to Rust, which re-validates it before opening.
 
-use super::render::{encode_action, render_message, RenderedSegment, Run, Style};
+use super::render::{
+    encode_action, render_message, CellAlignment, CellBg, CellFg, RenderedSegment, Run, Style,
+    TableCellRef,
+};
 use crate::model::{Message, Role};
 use kcode_composer::Palette;
 use objc2::{
@@ -49,6 +52,7 @@ use objc2::{
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use std::{
     cell::Cell,
+    collections::HashMap,
     ffi::{c_char, c_void, CStr},
     ptr::NonNull,
     sync::{mpsc, OnceLock},
@@ -128,6 +132,23 @@ pub(crate) enum NativeMsg {
     /// A link was clicked. The entity re-validates the scheme before
     /// opening anything.
     Link(String),
+}
+
+/// One table cell to verify in [`NativeTranscript::measure_table`]:
+/// where it lives in the joined document, what text the transcript
+/// rendered there, and which palette tokens its run and block
+/// backgrounds must carry. All derived from the transcript's own
+/// rendered cells — never from expected fixture strings.
+pub(crate) struct TableCellCheck {
+    pub range: (usize, usize),
+    pub text: String,
+    pub table: usize,
+    pub row: usize,
+    pub column: usize,
+    pub alignment: CellAlignment,
+    pub fg: u32,
+    pub bg: Option<u32>,
+    pub block_bg: Option<u32>,
 }
 
 /// The live AppKit objects: the scroll view handed to GPUI plus its
@@ -274,6 +295,288 @@ impl NativeTranscript {
         }
     }
 
+    /// Verify captured table cells against the live text view:
+    /// every cell's measured glyph bounds are positive, inside the
+    /// container, pairwise non-overlapping, ordered within rows and
+    /// aligned within columns; at least one cell wraps past one
+    /// line; every cell round-trips through the real selection and
+    /// its stored substring equals the expected cell text; stored
+    /// run colors, cell-block backgrounds, paragraph alignment, and
+    /// column counts match `palette` and the check metadata. With
+    /// `require_attached` the scroll view must also belong to a
+    /// window (the real attached timeline, not an offscreen proof).
+    /// The selection is restored on every path. Errors carry static
+    /// labels only, never document text.
+    pub(crate) fn measure_table(
+        &self,
+        cells: &[TableCellCheck],
+        palette: Palette,
+        require_attached: bool,
+    ) -> Result<(), String> {
+        if cells.is_empty() {
+            return Err("table: no cells to measure".to_string());
+        }
+        // Expected column count per table, derived from the checks.
+        let mut columns_per_table: HashMap<usize, usize> = HashMap::new();
+        for cell in cells {
+            let entry = columns_per_table.entry(cell.table).or_insert(0);
+            *entry = (*entry).max(cell.column + 1);
+        }
+        // SAFETY: the views are live for as long as `self` is; this
+        // runs on the main thread like every other AppKit touch.
+        unsafe {
+            if require_attached {
+                let window: *mut AnyObject = msg_send![&*self.scroll, window];
+                if window.is_null() {
+                    return Err("table: scroll view not attached to a window".to_string());
+                }
+            }
+            let selectable: bool = msg_send![&*self.text_view, isSelectable];
+            let editable: bool = msg_send![&*self.text_view, isEditable];
+            if !selectable || editable {
+                return Err("table: text view is not selectable read-only".to_string());
+            }
+            let want_appearance = if palette.dark {
+                "NSAppearanceNameDarkAqua"
+            } else {
+                "NSAppearanceNameAqua"
+            };
+            if effective_appearance_name(&self.text_view) != want_appearance {
+                return Err("table: effective appearance mismatch".to_string());
+            }
+            let paper_color: *mut AnyObject = msg_send![&*self.scroll, backgroundColor];
+            if !token_matches(srgb_components(paper_color), palette.paper) {
+                return Err("table: paper color mismatch".to_string());
+            }
+            let storage = self.storage();
+            let storage_len = self.storage_len();
+            // `substringWithRange:` is not implemented by
+            // `NSTextStorage`'s concrete class, so take substrings
+            // off the plain `NSString` instead (same read as
+            // `stored_text_contains`).
+            let full_string: *mut AnyObject = msg_send![storage, string];
+            let layout: *mut AnyObject = msg_send![&*self.text_view, layoutManager];
+            let container: *mut AnyObject = msg_send![&*self.text_view, textContainer];
+            if storage.is_null()
+                || full_string.is_null()
+                || layout.is_null()
+                || container.is_null()
+            {
+                return Err("table: storage or layout unavailable".to_string());
+            }
+            let _: () = msg_send![layout, ensureLayoutForTextContainer: container];
+            let container_size: CGSize = msg_send![container, size];
+            let available_width = if container_size.width > 0.0 {
+                container_size.width
+            } else {
+                let frame: CGRect = msg_send![&*self.text_view, frame];
+                (frame.size.width - INSET_X * 2.0).max(0.0)
+            };
+            if available_width <= 0.0 {
+                return Err("table: container has no width".to_string());
+            }
+
+            let saved_selection = self.selected_range();
+            // Measured `rect` + first-glyph height per cell, in
+            // check order. The closure keeps the selection restore
+            // on every exit path.
+            let mut measured: Vec<(usize, usize, usize, CGRect, f64)> = Vec::new();
+            let result: Result<(), String> = (|| {
+                for cell in cells {
+                    let (loc, len) = cell.range;
+                    let end = loc.checked_add(len);
+                    if len == 0 || end.is_none_or(|e| e > storage_len) {
+                        return Err("table: cell range outside document".to_string());
+                    }
+                    let glyph_range: NSRange = msg_send![layout,
+                        glyphRangeForCharacterRange: NSRange { location: loc, length: len },
+                        actualCharacterRange: std::ptr::null_mut::<NSRange>()];
+                    let rect: CGRect = msg_send![layout,
+                        boundingRectForGlyphRange: glyph_range,
+                        inTextContainer: container];
+                    if rect.size.width <= 0.5 || rect.size.height <= 0.5 {
+                        return Err("table: cell has no measured glyph bounds".to_string());
+                    }
+                    if rect.origin.x < -0.5
+                        || rect.origin.x + rect.size.width > available_width + 1.5
+                    {
+                        return Err("table: cell bounds outside container".to_string());
+                    }
+                    let first_range: NSRange = msg_send![layout,
+                        glyphRangeForCharacterRange: NSRange { location: loc, length: 1 },
+                        actualCharacterRange: std::ptr::null_mut::<NSRange>()];
+                    let first_rect: CGRect = msg_send![layout,
+                        boundingRectForGlyphRange: first_range,
+                        inTextContainer: container];
+
+                    let attrs: *mut AnyObject = msg_send![storage,
+                        attributesAtIndex: loc,
+                        effectiveRange: std::ptr::null_mut::<NSRange>()];
+                    if attrs.is_null() {
+                        return Err("table: cell attributes missing".to_string());
+                    }
+                    let style_key = ns_string_from_str("NSParagraphStyle");
+                    let style: *mut AnyObject = msg_send![attrs, objectForKey: &*style_key];
+                    if style.is_null() {
+                        return Err("table: cell paragraph style missing".to_string());
+                    }
+                    let alignment: isize = msg_send![style, alignment];
+                    let want_alignment: isize = match cell.alignment {
+                        CellAlignment::Left => 0,
+                        CellAlignment::Right => 1,
+                        CellAlignment::Center => 2,
+                    };
+                    if alignment != want_alignment {
+                        return Err("table: cell alignment mismatch".to_string());
+                    }
+                    let blocks: *mut AnyObject = msg_send![style, textBlocks];
+                    if blocks.is_null() {
+                        return Err("table: cell text blocks missing".to_string());
+                    }
+                    let block_count: usize = msg_send![blocks, count];
+                    if block_count == 0 {
+                        return Err("table: cell has no text block".to_string());
+                    }
+                    let block: *mut AnyObject = msg_send![blocks, objectAtIndex: 0_usize];
+                    if block.is_null() {
+                        return Err("table: cell text block missing".to_string());
+                    }
+                    let table_obj: *mut AnyObject = msg_send![block, table];
+                    if table_obj.is_null() {
+                        return Err("table: cell block table missing".to_string());
+                    }
+                    let columns: isize = msg_send![table_obj, numberOfColumns];
+                    let want_columns =
+                        columns_per_table.get(&cell.table).copied().unwrap_or(0) as isize;
+                    if columns != want_columns {
+                        return Err("table: column count mismatch".to_string());
+                    }
+                    let block_bg: *mut AnyObject = msg_send![block, backgroundColor];
+                    match cell.block_bg {
+                        Some(token) => {
+                            if !token_matches(srgb_components(block_bg), token) {
+                                return Err("table: header block background mismatch".to_string());
+                            }
+                        }
+                        None => {
+                            if !block_bg.is_null() {
+                                return Err("table: body cell unexpectedly shaded".to_string());
+                            }
+                        }
+                    }
+
+                    let fg_color = storage_color(self, loc, "NSColor");
+                    if !token_matches(srgb_components(fg_color), cell.fg) {
+                        return Err("table: cell text color mismatch".to_string());
+                    }
+                    match cell.bg {
+                        Some(token) => {
+                            let bg_color = storage_color(self, loc, "NSBackgroundColor");
+                            if !token_matches(srgb_components(bg_color), token) {
+                                return Err("table: cell run background mismatch".to_string());
+                            }
+                        }
+                        None => {
+                            let bg_color = storage_color(self, loc, "NSBackgroundColor");
+                            if !bg_color.is_null() {
+                                return Err("table: cell run background unexpected".to_string());
+                            }
+                        }
+                    }
+
+                    // Selectable: the real selection round-trips the
+                    // cell range and the stored substring is the
+                    // cell text the transcript derived from its own
+                    // rendered plain text.
+                    let _: () = msg_send![&*self.text_view,
+                        setSelectedRange: NSRange { location: loc, length: len }];
+                    let got: NSRange = msg_send![&*self.text_view, selectedRange];
+                    if got.location != loc || got.length != len {
+                        return Err("table: selection round-trip failed".to_string());
+                    }
+                    let sub: *mut AnyObject = msg_send![full_string,
+                        substringWithRange: NSRange { location: loc, length: len }];
+                    if sub.is_null() {
+                        return Err("table: cell substring missing".to_string());
+                    }
+                    let utf8: *const c_char = msg_send![sub, UTF8String];
+                    if utf8.is_null() {
+                        return Err("table: cell substring unreadable".to_string());
+                    }
+                    if CStr::from_ptr(utf8).to_string_lossy() != cell.text {
+                        return Err("table: stored cell text mismatch".to_string());
+                    }
+                    measured.push((
+                        cell.table,
+                        cell.row,
+                        cell.column,
+                        rect,
+                        first_rect.size.height,
+                    ));
+                }
+                Ok(())
+            })();
+            self.set_selected_range(saved_selection);
+            result?;
+
+            // Wrapping: at least one cell spans beyond its first
+            // glyph's line height.
+            let any_wrap = measured
+                .iter()
+                .any(|(_, _, _, rect, first_h)| *first_h > 0.0 && rect.size.height > first_h * 1.4);
+            if !any_wrap {
+                return Err("table: no cell wraps to a second line".to_string());
+            }
+
+            let overlaps = |a: &CGRect, b: &CGRect| -> bool {
+                let x_overlap = (a.origin.x + a.size.width).min(b.origin.x + b.size.width)
+                    - a.origin.x.max(b.origin.x);
+                let y_overlap = (a.origin.y + a.size.height).min(b.origin.y + b.size.height)
+                    - a.origin.y.max(b.origin.y);
+                x_overlap > 0.5 && y_overlap > 0.5
+            };
+            for i in 0..measured.len() {
+                for j in (i + 1)..measured.len() {
+                    let (ta, ra, ca, rect_a, _) = &measured[i];
+                    let (tb, rb, cb, rect_b, _) = &measured[j];
+                    if ta != tb {
+                        continue;
+                    }
+                    if overlaps(rect_a, rect_b) {
+                        return Err("table: cell bounds overlap".to_string());
+                    }
+                    // Same row: columns disjoint and left-to-right.
+                    if ra == rb && ca != cb {
+                        let (left, right) = if ca < cb {
+                            (rect_a, rect_b)
+                        } else {
+                            (rect_b, rect_a)
+                        };
+                        if left.origin.x + left.size.width > right.origin.x + 0.5 {
+                            return Err("table: row cells not disjoint in column order".to_string());
+                        }
+                    }
+                    // Same column: x intervals substantially overlap
+                    // (aligned) across rows. Short centered cells
+                    // sit inside wider ones, so interval overlap of
+                    // the narrower cell is the right measure.
+                    if ca == cb && ra != rb {
+                        let overlap_x = (rect_a.origin.x + rect_a.size.width)
+                            .min(rect_b.origin.x + rect_b.size.width)
+                            - rect_a.origin.x.max(rect_b.origin.x);
+                        let narrower = rect_a.size.width.min(rect_b.size.width);
+                        let aligned = (rect_a.origin.x - rect_b.origin.x).abs() <= 2.0
+                            || (narrower > 0.0 && overlap_x / narrower >= 0.4);
+                        if !aligned {
+                            return Err("table: column cells misaligned".to_string());
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
     fn storage(&self) -> *mut AnyObject {
         // SAFETY: the text view is live for as long as `self` is.
         unsafe { msg_send![&*self.text_view, textStorage] }
@@ -295,13 +598,18 @@ impl NativeTranscript {
             let ms: Retained<AnyObject> = msg_send![ms_alloc, init];
             let palette = self.palette.get();
             for (i, seg) in segments.iter().enumerate() {
+                let mut ctx = AttrContext::new(seg);
                 if i > 0 {
-                    let sep =
-                        attributed_string(&Run::plain("\n\n", Style::Body), &seg.id, palette);
+                    let sep = attributed_string(
+                        &Run::plain("\n\n", Style::Body),
+                        &seg.id,
+                        palette,
+                        &mut ctx,
+                    );
                     let _: () = msg_send![&*ms, appendAttributedString: &*sep];
                 }
                 for run in &seg.runs {
-                    let attr = attributed_string(run, &seg.id, palette);
+                    let attr = attributed_string(run, &seg.id, palette, &mut ctx);
                     let _: () = msg_send![&*ms, appendAttributedString: &*attr];
                 }
             }
@@ -571,6 +879,7 @@ unsafe fn apply_run_attrs(
 ) {
     // SAFETY: the caller upholds the contract above.
     unsafe {
+        let mut ctx = AttrContext::new(seg);
         for (i, run) in seg.runs.iter().enumerate() {
             let Some((loc, len)) = seg.run_utf16_range(i) else {
                 continue;
@@ -578,7 +887,7 @@ unsafe fn apply_run_attrs(
             if len == 0 {
                 continue;
             }
-            let dict = attrs_dict(run, &seg.id, palette);
+            let dict = ctx.dict_for(run, &seg.id, palette);
             let _: () = msg_send![storage,
                 setAttributes: &*dict,
                 range: NSRange { location: base + loc, length: len }];
@@ -595,71 +904,198 @@ unsafe fn attributed_string(
     run: &Run,
     message_id: &str,
     palette: Palette,
+    ctx: &mut AttrContext,
 ) -> Retained<AnyObject> {
     // SAFETY: the caller upholds the contract above.
     unsafe {
         let alloc: Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
         let ns = ns_string_from_str(&run.text);
-        let dict = attrs_dict(run, message_id, palette);
+        let dict = ctx.dict_for(run, message_id, palette);
         msg_send![alloc, initWithString: &*ns, attributes: &*dict]
     }
 }
 
-/// The attribute dictionary for one run: font, color, and (only when
-/// the run carries them) link, underline, strikethrough, background,
-/// paragraph indent, and our action key.
+/// Per-segment attribute-building state: the segment's TextKit
+/// tables plus a cache of cell blocks, so every run of one cell
+/// shares a single `NSTextTableBlock` in its paragraph style.
 ///
 /// # Safety
 ///
-/// AppKit calls on the main thread.
-unsafe fn attrs_dict(run: &Run, message_id: &str, palette: Palette) -> Retained<AnyObject> {
-    // SAFETY: the caller upholds the contract above.
-    unsafe {
-        let alloc: Allocated<AnyObject> = msg_send![class!(NSMutableDictionary), alloc];
-        let dict: Retained<AnyObject> = msg_send![alloc, init];
+/// All construction happens on the main thread through
+/// [`AttrContext::new`] and [`AttrContext::dict_for`].
+struct AttrContext {
+    tables: Vec<Retained<AnyObject>>,
+    column_counts: Vec<usize>,
+    blocks: HashMap<(usize, usize, usize), Retained<AnyObject>>,
+}
 
-        let set = |key: &str, value: &AnyObject| {
-            let ns_key = ns_string_from_str(key);
-            let _: () = msg_send![&*dict, setObject: value, forKey: &*ns_key];
-        };
+impl AttrContext {
+    /// Create one `NSTextTable` per table in `seg` (fixed layout,
+    /// collapsed borders, empty cells never hidden).
+    ///
+    /// # Safety
+    ///
+    /// AppKit calls on the main thread.
+    unsafe fn new(seg: &RenderedSegment) -> Self {
+        // SAFETY: the caller upholds the contract above.
+        unsafe {
+            let mut tables = Vec::new();
+            let mut column_counts = Vec::new();
+            for table in &seg.tables {
+                let ncols = table.alignments.len().max(1);
+                column_counts.push(ncols);
+                let alloc: Allocated<AnyObject> = msg_send![class!(NSTextTable), alloc];
+                let obj: Retained<AnyObject> = msg_send![alloc, init];
+                let _: () = msg_send![&*obj, setNumberOfColumns: ncols as isize];
+                // Automatic layout: TextKit fits column widths to
+                // the container from cell contents, so columns stay
+                // aligned and cells rewrap on resize at any width.
+                // (The blocks' percentage content widths below are
+                // the fixed-layout preference, unused here.)
+                let _: () = msg_send![&*obj, setLayoutAlgorithm: 0_isize];
+                let _: () = msg_send![&*obj, setCollapsesBorders: true];
+                let _: () = msg_send![&*obj, setHidesEmptyCells: false];
+                tables.push(obj);
+            }
+            Self {
+                tables,
+                column_counts,
+                blocks: HashMap::new(),
+            }
+        }
+    }
 
-        let font = font_for(run);
-        set("NSFont", &font);
+    /// The cached table block for one cell, built on first use with
+    /// the palette border, padding, equal percentage width, top
+    /// vertical alignment, and (header only) the tint background.
+    ///
+    /// # Safety
+    ///
+    /// AppKit calls on the main thread.
+    unsafe fn block_for(
+        &mut self,
+        cellref: &TableCellRef,
+        palette: Palette,
+    ) -> Option<Retained<AnyObject>> {
+        let key = (cellref.table, cellref.row, cellref.column);
+        if let Some(block) = self.blocks.get(&key) {
+            return Some(block.clone());
+        }
+        let table = self.tables.get(cellref.table)?.clone();
+        let ncols = self
+            .column_counts
+            .get(cellref.table)
+            .copied()
+            .unwrap_or(1)
+            .max(1);
+        // SAFETY: the caller upholds the contract above; `table` is
+        // a live `NSTextTable` owned by this context.
+        unsafe {
+            let alloc: Allocated<AnyObject> = msg_send![class!(NSTextTableBlock), alloc];
+            let block: Retained<AnyObject> = msg_send![alloc,
+                initWithTable: &*table,
+                startingRow: cellref.row as isize,
+                rowSpan: 1_isize,
+                startingColumn: cellref.column as isize,
+                columnSpan: 1_isize];
+            let border = srgb_color(palette.border);
+            let _: () = msg_send![&*block, setBorderColor: &*border];
+            // Border layer (0) 1pt absolute; padding layer (-1) 6pt.
+            let _: () = msg_send![&*block, setWidth: 1.0_f64, type: 0_isize, forLayer: 0_isize];
+            let _: () = msg_send![&*block, setWidth: 6.0_f64, type: 0_isize, forLayer: -1_isize];
+            let pct = 100.0 / ncols as f64;
+            let _: () = msg_send![&*block, setContentWidth: pct, type: 1_isize];
+            let _: () = msg_send![&*block, setVerticalAlignment: 0_isize];
+            if cellref.header {
+                let bg = srgb_color(palette.indigo_tint);
+                let _: () = msg_send![&*block, setBackgroundColor: &*bg];
+            }
+            self.blocks.insert(key, block.clone());
+            Some(block)
+        }
+    }
 
-        let linked = run.link.is_some();
-        let color = color_for(run, linked, palette);
-        set("NSColor", &color);
+    /// The attribute dictionary for one run: font, color, and (only
+    /// when the run carries them) link, underline, strikethrough,
+    /// background, paragraph indent or table block, and our action
+    /// key.
+    ///
+    /// # Safety
+    ///
+    /// AppKit calls on the main thread.
+    unsafe fn dict_for(
+        &mut self,
+        run: &Run,
+        message_id: &str,
+        palette: Palette,
+    ) -> Retained<AnyObject> {
+        // SAFETY: the caller upholds the contract above.
+        unsafe {
+            let alloc: Allocated<AnyObject> = msg_send![class!(NSMutableDictionary), alloc];
+            let dict: Retained<AnyObject> = msg_send![alloc, init];
 
-        if let Some(bg) = background_for(run, palette) {
-            set("NSBackgroundColor", &bg);
+            let set = |key: &str, value: &AnyObject| {
+                let ns_key = ns_string_from_str(key);
+                let _: () = msg_send![&*dict, setObject: value, forKey: &*ns_key];
+            };
+
+            let font = font_for(run);
+            set("NSFont", &font);
+
+            let linked = run.link.is_some();
+            let color = color_for(run, linked, palette);
+            set("NSColor", &color);
+
+            if let Some(bg) = background_for(run, palette) {
+                set("NSBackgroundColor", &bg);
+            }
+            if linked {
+                let url = run.link.as_deref().expect("link checked");
+                let alloc: Allocated<AnyObject> = msg_send![class!(NSURL), alloc];
+                let ns_url_str = ns_string_from_str(url);
+                let url_obj: Retained<AnyObject> = msg_send![alloc, initWithString: &*ns_url_str];
+                set("NSLink", &url_obj);
+                let underline: Retained<AnyObject> =
+                    msg_send![class!(NSNumber), numberWithInt: 1_i32];
+                set("NSUnderlineStyle", &underline);
+            }
+            if run.strike {
+                let strike: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithInt: 1_i32];
+                set("NSStrikethroughStyle", &strike);
+            }
+            if let Some(cellref) = run.table_cell {
+                if let Some(block) = self.block_for(&cellref, palette) {
+                    let style_alloc: Allocated<AnyObject> =
+                        msg_send![class!(NSMutableParagraphStyle), alloc];
+                    let style: Retained<AnyObject> = msg_send![style_alloc, init];
+                    // macOS NSTextAlignment: Left=0, Right=1, Center=2.
+                    let alignment: isize = match cellref.alignment {
+                        CellAlignment::Left => 0,
+                        CellAlignment::Right => 1,
+                        CellAlignment::Center => 2,
+                    };
+                    let _: () = msg_send![&*style, setAlignment: alignment];
+                    let arr_alloc: Allocated<AnyObject> = msg_send![class!(NSMutableArray), alloc];
+                    let arr: Retained<AnyObject> = msg_send![arr_alloc, init];
+                    let _: () = msg_send![&*arr, addObject: &*block];
+                    let _: () = msg_send![&*style, setTextBlocks: &*arr];
+                    set("NSParagraphStyle", &style);
+                }
+            } else if run.style == Style::Quote {
+                let style_alloc: Allocated<AnyObject> =
+                    msg_send![class!(NSMutableParagraphStyle), alloc];
+                let style: Retained<AnyObject> = msg_send![style_alloc, init];
+                let _: () = msg_send![&*style, setHeadIndent: 14.0_f64];
+                let _: () = msg_send![&*style, setFirstLineHeadIndent: 14.0_f64];
+                set("NSParagraphStyle", &style);
+            }
+            if let Some(action) = run.action {
+                let encoded = encode_action(message_id, action);
+                let ns_value = ns_string_from_str(&encoded);
+                set(ACTION_KEY, &ns_value);
+            }
+            dict
         }
-        if linked {
-            let url = run.link.as_deref().expect("link checked");
-            let alloc: Allocated<AnyObject> = msg_send![class!(NSURL), alloc];
-            let ns_url_str = ns_string_from_str(url);
-            let url_obj: Retained<AnyObject> = msg_send![alloc, initWithString: &*ns_url_str];
-            set("NSLink", &url_obj);
-            let underline: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithInt: 1_i32];
-            set("NSUnderlineStyle", &underline);
-        }
-        if run.strike {
-            let strike: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithInt: 1_i32];
-            set("NSStrikethroughStyle", &strike);
-        }
-        if run.style == Style::Quote {
-            let style_alloc: Allocated<AnyObject> =
-                msg_send![class!(NSMutableParagraphStyle), alloc];
-            let style: Retained<AnyObject> = msg_send![style_alloc, init];
-            let _: () = msg_send![&*style, setHeadIndent: 14.0_f64];
-            let _: () = msg_send![&*style, setFirstLineHeadIndent: 14.0_f64];
-            set("NSParagraphStyle", &style);
-        }
-        if let Some(action) = run.action {
-            let encoded = encode_action(message_id, action);
-            let ns_value = ns_string_from_str(&encoded);
-            set(ACTION_KEY, &ns_value);
-        }
-        dict
     }
 }
 
@@ -675,6 +1111,7 @@ fn font_size_for(run: &Run) -> f64 {
         },
         Style::InlineCode => 12.5,
         Style::CodeBlock => 12.5,
+        Style::TableHeader | Style::TableCell => 12.0,
         Style::ToolDetail => 12.0,
         Style::ToolSummary => 13.0,
         _ => 13.5,
@@ -698,6 +1135,7 @@ unsafe fn font_for(run: &Run) -> Retained<AnyObject> {
         let bold = run.bold
             || matches!(run.style, Style::Heading(_))
             || run.style == Style::Meta
+            || run.style == Style::TableHeader
             || run.style == Style::ToolSummary;
         let italic = run.italic;
 
@@ -843,8 +1281,14 @@ unsafe fn color_for(run: &Run, linked: bool, palette: Palette) -> Retained<AnyOb
             palette.indigo
         } else {
             match run.style {
-                // Role label and headings carry the primary text color.
-                Style::Meta | Style::Heading(_) | Style::ToolSummary => palette.navy,
+                // Role label, headings, and table cells carry the
+                // primary text color (AA on paper and on the header
+                // block tint in both palettes).
+                Style::Meta
+                | Style::Heading(_)
+                | Style::ToolSummary
+                | Style::TableHeader
+                | Style::TableCell => palette.navy,
                 Style::CodeHeader | Style::Quote | Style::ToolDetail => palette.slate,
                 Style::CodeCopy => palette.indigo,
                 Style::InlineCode => palette.inline_text,
@@ -868,6 +1312,9 @@ unsafe fn background_for(run: &Run, palette: Palette) -> Option<Retained<AnyObje
             // the whole fenced block reads as one surface.
             Style::CodeBlock | Style::CodeHeader | Style::CodeCopy => palette.code_bg,
             Style::ToolDetail => palette.mist,
+            // Table header shading is the cell block's background
+            // (painted over the whole cell incl. padding), never a
+            // run background; body cells sit on paper.
             _ => return None,
         };
         Some(srgb_color(rgb))
@@ -1491,7 +1938,10 @@ unsafe fn storage_color(native: &NativeTranscript, index: usize, key: &str) -> *
 /// - italic and bold-italic runs (stored fonts must carry the
 ///   requested descriptor traits),
 /// - a collapsed then expanded `Role::System` tool row (action
-///   attribute verified in storage; never clicked).
+///   attribute verified in storage; never clicked),
+/// - a 3-column GFM table with left/center/right alignment, inline
+///   markup, and long wrapping cells (measured bounds, palette
+///   colors in dark and light, and a narrower-resize rewrap).
 ///
 /// It then verifies: measured document height, detach at the top,
 /// bottom detection after `scroll_to_bottom`, selection round-trip
@@ -1950,8 +2400,7 @@ pub fn layout_proof() -> Result<String, String> {
     let (body_loc, _) = run_at(&|r| r.style == Style::Body && r.text.contains("Body"))?;
     let (link_loc2, _) = run_at(&|r| r.link.is_some())?;
     let (inline_loc, inline_len) = run_at(&|r| r.style == Style::InlineCode)?;
-    let (code_loc, _) =
-        run_at(&|r| r.style == Style::CodeBlock && r.text.contains("let proof"))?;
+    let (code_loc, _) = run_at(&|r| r.style == Style::CodeBlock && r.text.contains("let proof"))?;
 
     native.set_all(std::slice::from_ref(&palette_seg));
     native.set_selected_range((inline_loc, inline_len));
@@ -2013,10 +2462,8 @@ pub fn layout_proof() -> Result<String, String> {
             let scroll_bg: *mut AnyObject = msg_send![&*native.scroll, backgroundColor];
             let clip_bg: *mut AnyObject = msg_send![clip_ref, backgroundColor];
             let text_bg: *mut AnyObject = msg_send![&*native.text_view, backgroundColor];
-            let caret_color: *mut AnyObject =
-                msg_send![&*native.text_view, insertionPointColor];
-            let sel_attrs: *mut AnyObject =
-                msg_send![&*native.text_view, selectedTextAttributes];
+            let caret_color: *mut AnyObject = msg_send![&*native.text_view, insertionPointColor];
+            let sel_attrs: *mut AnyObject = msg_send![&*native.text_view, selectedTextAttributes];
             let (sel_fg, sel_bg) = if sel_attrs.is_null() {
                 (std::ptr::null_mut(), std::ptr::null_mut())
             } else {
@@ -2040,9 +2487,9 @@ pub fn layout_proof() -> Result<String, String> {
                 && token_matches(srgb_components(caret_color), palette.caret)
                 && token_matches(srgb_components(sel_bg), palette.selection)
                 && token_matches(srgb_components(sel_fg), palette.selection_text)
-                && views
-                    .iter()
-                    .all(|v| layer_is_opaque(v) && token_matches(layer_bg_components(v), palette.paper))
+                && views.iter().all(|v| {
+                    layer_is_opaque(v) && token_matches(layer_bg_components(v), palette.paper)
+                })
         };
         if !drawing_ok {
             return Err(format!("proof: {theme} drawing tokens mismatch"));
@@ -2051,9 +2498,7 @@ pub fn layout_proof() -> Result<String, String> {
         // Stored run colors in the real text storage.
         let run_color = |loc: usize, key: &str, token: u32| {
             // SAFETY: main thread, live views, indexes in the document.
-            unsafe {
-                token_matches(srgb_components(storage_color(&native, loc, key)), token)
-            }
+            unsafe { token_matches(srgb_components(storage_color(&native, loc, key)), token) }
         };
         let colors_ok = run_color(meta_loc, "NSColor", palette.navy)
             && run_color(heading_loc, "NSColor", palette.navy)
@@ -2091,8 +2536,106 @@ pub fn layout_proof() -> Result<String, String> {
         return Err("proof: stored native text matched an absent marker".to_string());
     }
 
+    // GFM table through the same native paths as a real timeline:
+    // measured cell bounds (non-overlap, alignment, wrapping,
+    // selectable round-trip), stored colors against both palettes,
+    // and a resize narrower that rewraps taller while staying
+    // aligned. Offscreen here, so window attachment is not
+    // required; `Transcript::table_verified` requires it live.
+    // Errors carry static labels and numbers only.
+    let long_cell = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango";
+    let table_text = format!(
+        "| Name | Middle | Right |\n| :--- | :---: | ---: |\n| **bold** `code` [docs](https://example.com/docs) | {long_cell} | {long_cell} |\n| short | {long_cell} | x |\n"
+    );
+    let table_seg = render_message(
+        &Message::new("proof-table", Role::Assistant, &table_text),
+        false,
+    );
+    if table_seg.tables.len() != 1 || table_seg.tables[0].alignments.len() != 3 {
+        return Err("proof: table render shape".to_string());
+    }
+    let build_checks = |palette: Palette| -> Vec<TableCellCheck> {
+        let mut checks = Vec::new();
+        for row in &table_seg.tables[0].rows {
+            for cell in row {
+                let text = super::render::utf16_slice(&table_seg.plain, cell.loc, cell.len)
+                    .unwrap_or("")
+                    .to_string();
+                checks.push(TableCellCheck {
+                    range: (cell.loc, cell.len),
+                    text,
+                    table: cell.table,
+                    row: cell.row,
+                    column: cell.column,
+                    alignment: cell.alignment,
+                    fg: match cell.fg {
+                        CellFg::Text => palette.navy,
+                        CellFg::Link => palette.indigo,
+                        CellFg::InlineCode => palette.inline_text,
+                    },
+                    bg: match cell.bg {
+                        CellBg::None => None,
+                        CellBg::InlineCode => Some(palette.inline_bg),
+                    },
+                    block_bg: if cell.header {
+                        Some(palette.indigo_tint)
+                    } else {
+                        None
+                    },
+                });
+            }
+        }
+        checks
+    };
+    for dark in [true, false] {
+        let palette = Palette::new(dark);
+        let theme = if dark { "dark" } else { "light" };
+        if super::render::contrast_ratio(palette.navy, palette.paper) < 4.5
+            || super::render::contrast_ratio(palette.navy, palette.indigo_tint) < 4.5
+        {
+            return Err(format!("proof: table {theme} text contrast below AA"));
+        }
+        native.apply_palette(palette, std::slice::from_ref(&table_seg));
+        native
+            .measure_table(&build_checks(palette), palette, false)
+            .map_err(|e| format!("proof: table {theme}: {e}"))?;
+    }
+    // Resize narrower: cells rewrap taller and stay aligned.
+    let light = Palette::new(false);
+    let wide_height = native.document_height();
+    // SAFETY: main thread, live views.
+    unsafe {
+        let frame: CGRect = msg_send![&*native.text_view, frame];
+        let narrow = CGRect::new(
+            CGPoint::new(0.0, 0.0),
+            CGSize::new(400.0, frame.size.height),
+        );
+        let _: () = msg_send![&*native.text_view, setFrame: narrow];
+    }
+    native.sync_frame_height();
+    let narrow_height = native.document_height();
+    if narrow_height <= wide_height + 10.0 {
+        return Err(format!(
+            "proof: table resize did not rewrap (wide={wide_height:.1} narrow={narrow_height:.1})"
+        ));
+    }
+    native
+        .measure_table(&build_checks(light), light, false)
+        .map_err(|e| format!("proof: table narrow: {e}"))?;
+    // SAFETY: main thread, live views.
+    unsafe {
+        let frame: CGRect = msg_send![&*native.text_view, frame];
+        let restore = CGRect::new(
+            CGPoint::new(0.0, 0.0),
+            CGSize::new(640.0, frame.size.height),
+        );
+        let _: () = msg_send![&*native.text_view, setFrame: restore];
+    }
+    native.set_all(std::slice::from_ref(&table_seg));
+    let _ = native.document_height();
+
     Ok(format!(
-        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={} palette=ok appearances=ok drawing=ok run_colors=ok anchor_selection=ok bottom_metrics=ok detach=ok stream_detached=ok stream_bottom=ok prepend_detached=ok",
+        "proof ok: viewport=640x400 doc_height={doc_height:.1} initial_distance={initial_distance:.1} bottom_distance={bottom_distance:.1} cjk_anchor={cjk_utf16_start} top={top} selection=ok link=ok fonts=ok hit=ok toggle_collapsed={collapsed_height:.1} toggle_expanded={expanded_height:.1} prepend_height_delta={:.1} prepend_y_delta={:.1} utf16_len={} palette=ok appearances=ok drawing=ok run_colors=ok anchor_selection=ok bottom_metrics=ok detach=ok stream_detached=ok stream_bottom=ok prepend_detached=ok table=ok table_resize=ok",
         height_after - height_before,
         y_after - y_before,
         seg.utf16_len()

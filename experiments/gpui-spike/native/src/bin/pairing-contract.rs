@@ -385,6 +385,11 @@ impl Observed {
             | Event::Metadata { .. }
             | Event::ThreadError { .. }
             | Event::Sent(_)
+            | Event::Catalog { .. }
+            | Event::Requests { .. }
+            | Event::Response { .. }
+            | Event::Uncertain { .. }
+            | Event::Policy { .. }
             | Event::Rejected { .. } => {}
         }
     }

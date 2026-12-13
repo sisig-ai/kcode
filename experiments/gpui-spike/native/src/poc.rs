@@ -8,7 +8,9 @@
 //! shell wins, updates keyed by message id, histories last-per-thread),
 //! and applied with a single notify — an empty drain never redraws.
 
+pub mod actions;
 pub mod clicks;
+pub mod controls;
 pub mod demo;
 pub mod sidebar;
 pub mod smoke;
@@ -16,6 +18,7 @@ pub mod state;
 
 use crate::connect::{ConnectPanel, Intent};
 use crate::model::Message;
+use crate::session::catalog::Choice;
 use crate::session::{Command, Event, Session, ThreadMeta};
 use crate::transcript::Transcript;
 use demo::{demo_reply_text, demo_tool_steps, DemoEngine};
@@ -26,7 +29,7 @@ use gpui::{
 };
 use kcode_composer::{Composer, ComposerEvent, Palette};
 use smoke::{normalize_origin, SmokeKind, SmokeState};
-use state::{group_threads, Screen, ShellState, Source};
+use state::{group_threads, Screen, ShellState, Source, MAESTRO_PROJECT_ID, SUITES_PROJECT_ID};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -227,6 +230,22 @@ pub struct PocRoot {
     /// Per-thread receipt failures (`Event::ThreadError`), scoped to
     /// their thread; only the selected thread's is ever displayed.
     thread_errors: BTreeMap<String, String>,
+    /// Provider/model/runtime/interaction pickers, pending runtime
+    /// requests, and the new-thread confirm flow (see `controls`).
+    /// Reset to default on every server change and disconnect so no
+    /// catalog or request can cross environments.
+    controls: controls::Controls,
+    /// True only under `--poc-tree-smoke` with `SPIKE_ACTIONS=1`:
+    /// gates the real-hit probes (`actions::record` /
+    /// `actions::down`) painted over the send/interrupt/new/retry
+    /// controls. Never set interactively.
+    actions_smoke: bool,
+    /// Project the open new-thread confirm sheet targets, set when
+    /// poc.rs opens the sheet so the composer area can caption the
+    /// project and server openly above the controls. Cleared on
+    /// confirm, server change, and disconnect; the controls owner
+    /// clears its own sheet state on dismiss.
+    new_sheet_project: Option<String>,
 }
 
 impl PocRoot {
@@ -292,6 +311,10 @@ impl PocRoot {
                 .any(|a| matches!(a.to_str(), Some("--poc-click-smoke" | "--poc-tree-smoke"))),
             show_settled: false,
             thread_errors: BTreeMap::new(),
+            controls: controls::Controls::default(),
+            actions_smoke: std::env::args_os().any(|a| a.to_str() == Some("--poc-tree-smoke"))
+                && std::env::var("SPIKE_ACTIONS").ok().as_deref() == Some("1"),
+            new_sheet_project: None,
         };
         let palette = Palette::for_window(window);
         crate::diagnostics::record(if palette.dark { "dark" } else { "light" }, None);
@@ -428,6 +451,8 @@ impl PocRoot {
         self.demo_task = None;
         self.pending_new_project = None;
         self.thread_errors.clear();
+        self.controls = controls::Controls::default();
+        self.new_sheet_project = None;
         if self.demo.is_none() {
             self.demo = Some(DemoEngine::new());
         }
@@ -506,6 +531,22 @@ impl PocRoot {
         // the batch's last connection transition (an error from the
         // previous connection must never surface in the new one).
         let mut deferred_errors: Vec<(usize, String, String)> = Vec::new();
+        // Controls traffic (catalog / requests / response / policy)
+        // is deferred like Metadata: applied once, after the shell,
+        // and only when it postdates this batch's last connection
+        // transition, so nothing from a previous epoch can land in
+        // the new connection's controls. `Uncertain` is NOT deferred
+        // (see the in-order handler below).
+        let mut deferred_catalogs: Vec<(
+            usize,
+            String,
+            Option<crate::session::catalog::Catalog>,
+            Option<serde_json::Value>,
+        )> = Vec::new();
+        let mut deferred_requests: Vec<(usize, String, Vec<crate::session::requests::Request>)> =
+            Vec::new();
+        let mut deferred_responses: Vec<(usize, String, String, Option<String>)> = Vec::new();
+        let mut deferred_policies: Vec<(usize, String, bool, bool, Option<String>)> = Vec::new();
         let mut working: BTreeMap<String, (bool, usize)> = BTreeMap::new();
         let mut updates: Vec<(String, Message, usize)> = Vec::new();
         let mut simple: Vec<Event> = Vec::new();
@@ -544,6 +585,31 @@ impl PocRoot {
                 }
                 Event::Directory(directory) => {
                     last_directory = Some((idx, directory));
+                }
+                Event::Catalog {
+                    thread_id,
+                    catalog,
+                    current,
+                } => {
+                    deferred_catalogs.push((idx, thread_id, catalog, current));
+                }
+                Event::Requests { thread_id, requests } => {
+                    deferred_requests.push((idx, thread_id, requests));
+                }
+                Event::Response {
+                    thread_id,
+                    request_id,
+                    error,
+                } => {
+                    deferred_responses.push((idx, thread_id, request_id, error));
+                }
+                Event::Policy {
+                    thread_id,
+                    started,
+                    handoff,
+                    runtime_instance,
+                } => {
+                    deferred_policies.push((idx, thread_id, started, handoff, runtime_instance));
                 }
                 other => simple.push(other),
             }
@@ -600,6 +666,8 @@ impl PocRoot {
                             // Identical thread ids in another
                             // environment must not inherit failures.
                             self.thread_errors.clear();
+                            self.controls = controls::Controls::default();
+                            self.new_sheet_project = None;
                         }
                         if was_connect {
                             self.pending_focus = true;
@@ -621,6 +689,8 @@ impl PocRoot {
                             self.save_current_draft(cx);
                         }
                         self.thread_errors.clear();
+                        self.controls = controls::Controls::default();
+                        self.new_sheet_project = None;
                         self.state.mark_disconnected();
                     }
                 }
@@ -637,6 +707,23 @@ impl PocRoot {
                 Event::Sent(thread_id) => {
                     if self.state.source == Some(Source::Live) {
                         self.state.apply_sent(&thread_id);
+                    }
+                }
+                // In-order like Rejected, never deferred past a
+                // connection boundary: `stop_session` emits
+                // Uncertain (for attempted pending sends) before
+                // Disconnected in the same batch, so deferring it
+                // dropped it entirely. Applied here it still names
+                // the live scoped environment, is retained under
+                // that environment across the disconnect, and is
+                // display-only (never retried, never resent).
+                Event::Uncertain {
+                    thread_id,
+                    text,
+                    reason,
+                } => {
+                    if self.state.source == Some(Source::Live) {
+                        self.state.apply_uncertain(&thread_id, &text, &reason);
                     }
                 }
                 Event::Rejected {
@@ -661,13 +748,17 @@ impl PocRoot {
                         }
                     }
                 }
-                // Coalesced kinds never reach `simple`.
+                // Coalesced/deferred kinds never reach `simple`.
                 Event::Shell { .. }
                 | Event::History { .. }
                 | Event::Update { .. }
                 | Event::Working { .. }
                 | Event::Metadata { .. }
                 | Event::Directory(_)
+                | Event::Catalog { .. }
+                | Event::Requests { .. }
+                | Event::Response { .. }
+                | Event::Policy { .. }
                 | Event::ThreadError { .. } => {}
             }
         }
@@ -822,6 +913,35 @@ impl PocRoot {
             }
         }
 
+        // Controls events, epoch-guarded like Metadata: only in Live
+        // and only when they postdate this batch's last connection
+        // transition. Catalog/Requests/Response go to the controls
+        // owner keyed by their exact scoped thread key. (Uncertain
+        // is handled in-order above, like Rejected.)
+        if live_now {
+            for (catalog_idx, thread_id, catalog, current) in deferred_catalogs {
+                if !before_boundary(catalog_idx) {
+                    self.controls_catalog(thread_id, catalog, current, cx);
+                }
+            }
+            for (requests_idx, thread_id, requests) in deferred_requests {
+                if !before_boundary(requests_idx) {
+                    self.controls_requests(thread_id, requests, cx);
+                }
+            }
+            for (response_idx, thread_id, request_id, error) in deferred_responses {
+                if !before_boundary(response_idx) {
+                    self.controls_response(thread_id, request_id, error, cx);
+                }
+            }
+            for (policy_idx, thread_id, started, handoff, runtime_instance) in deferred_policies
+            {
+                if !before_boundary(policy_idx) {
+                    self.controls_policy(thread_id, started, handoff, runtime_instance, cx);
+                }
+            }
+        }
+
         self.sync_panel(cx);
         if self.pending_focus && self.state.screen == Screen::Chat {
             self.pending_focus = false;
@@ -960,10 +1080,54 @@ impl PocRoot {
         cx.notify();
     }
 
-    fn new_thread_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_is_linked() {
-            return;
+    /// Projects a new live thread may be created in: the connected
+    /// server's regular projects. The reserved Maestro/Suites
+    /// projects never qualify; empty projects do (their folder
+    /// keeps its + New control).
+    fn eligible_new_project_ids(&self) -> Vec<String> {
+        self.state
+            .projects
+            .iter()
+            .filter(|p| !p.id.is_empty() && p.id != MAESTRO_PROJECT_ID && p.id != SUITES_PROJECT_ID)
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
+    fn project_is_eligible_new_target(&self, project_id: &str) -> bool {
+        !project_id.is_empty()
+            && project_id != MAESTRO_PROJECT_ID
+            && project_id != SUITES_PROJECT_ID
+            && self.state.projects.iter().any(|p| p.id == project_id)
+    }
+
+    /// Caption naming the project and server a new thread will be
+    /// created in, shown openly above the new-thread confirm sheet
+    /// so a Cmd+N fallback can never create in surprise.
+    pub(super) fn new_thread_target_caption(&self, project_id: &str) -> String {
+        let name = self
+            .state
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| project_id.to_string());
+        match self.state.source {
+            Some(Source::Demo) => format!("New thread in {name} (Demo)"),
+            _ => {
+                let server = self
+                    .state
+                    .origin
+                    .clone()
+                    .filter(|origin| !origin.trim().is_empty())
+                    .or_else(|| self.state.environment_id.clone())
+                    .filter(|id| !id.trim().is_empty())
+                    .unwrap_or_else(|| "this server".to_string());
+                format!("New thread in {name} on {server}")
+            }
         }
+    }
+
+    fn new_thread_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.screen != Screen::Chat {
             self.state.mark_error(
                 "Connect to KCode or start the demo before creating a thread.".to_string(),
@@ -972,24 +1136,35 @@ impl PocRoot {
             cx.notify();
             return;
         }
-        let project_id = self
-            .state
-            .selected_thread()
-            .map(|t| t.project_id.clone())
-            .or_else(|| {
-                group_threads(&self.state.projects, &self.state.threads)
-                    .first()
-                    .map(|g| g.project.id.clone())
-            });
-        let project_id: Option<String> = project_id;
-        match project_id {
-            Some(project_id) => self.new_thread_in_project(&project_id, window, cx),
-            None => {
-                self.state
-                    .mark_error("No project is available for a new thread yet.".to_string());
-                cx.notify();
+        // Normal selection: a primary thread in a regular project
+        // keeps its own project.
+        if !self.selected_is_linked() {
+            let own_project = self
+                .state
+                .selected_thread()
+                .map(|t| t.project_id.clone())
+                .filter(|id| self.project_is_eligible_new_target(id));
+            if let Some(project_id) = own_project {
+                self.new_thread_in_project(&project_id, window, cx);
+                return;
             }
         }
+        // Linked, reserved (Maestro/Suites), or no/unknown project:
+        // never create locally by surprise. Open the confirm sheet
+        // only for the one eligible primary project, and only in
+        // Live where the sheet plus the target caption above it
+        // name the project and server before anything dispatches.
+        let eligible = self.eligible_new_project_ids();
+        if self.state.source == Some(Source::Live) {
+            if let [project_id] = eligible.as_slice() {
+                let project_id = project_id.clone();
+                self.new_thread_in_project(&project_id, window, cx);
+                return;
+            }
+        }
+        self.state
+            .mark_error("Click + New in the project where you want the new thread.".to_string());
+        cx.notify();
     }
 
     pub(crate) fn new_thread_in_project(
@@ -1001,14 +1176,23 @@ impl PocRoot {
         if self.state.screen != Screen::Chat {
             return;
         }
+        if !self.project_is_eligible_new_target(project_id) {
+            self.state
+                .mark_error("Choose a local project for the new thread.".to_string());
+            cx.notify();
+            return;
+        }
         self.save_current_draft(cx);
         match self.state.source {
             Some(Source::Live) => {
-                self.pending_new_project = Some(project_id.to_string());
-                self.session
-                    .send(Command::NewThread(project_id.to_string()));
+                // Creation is deferred to the controls confirm step:
+                // open the new-thread controls for this project and
+                // send nothing until `confirm_new`.
+                self.new_sheet_project = Some(project_id.to_string());
+                self.controls_new(project_id.to_string(), cx);
             }
             Some(Source::Demo) => {
+                self.new_sheet_project = None;
                 let now = demo::now_iso_utc();
                 let created = match self.demo.as_mut() {
                     Some(engine) => engine.new_thread(project_id, &now),
@@ -1029,14 +1213,42 @@ impl PocRoot {
         cx.notify();
     }
 
+    /// Controls confirm for a new live thread: create it in the
+    /// explicitly chosen local project with the picked choice. The
+    /// project is never inferred from the current selection (which
+    /// may be a linked, Maestro, or Suites thread), and an unknown
+    /// project is refused visibly instead of guessed.
+    pub(super) fn confirm_new(
+        &mut self,
+        project_id: String,
+        choice: Choice,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.source != Some(Source::Live) || self.state.screen != Screen::Chat {
+            return;
+        }
+        self.new_sheet_project = None;
+        if project_id == MAESTRO_PROJECT_ID || project_id == SUITES_PROJECT_ID {
+            self.state
+                .mark_error("Choose a regular project for the new thread.".to_string());
+            cx.notify();
+            return;
+        }
+        if !self.state.projects.iter().any(|p| p.id == project_id) {
+            self.state
+                .mark_error("Choose a local project for the new thread.".to_string());
+            cx.notify();
+            return;
+        }
+        self.pending_new_project = Some(project_id.clone());
+        self.session
+            .send(Command::CreateWith { project_id, choice });
+        cx.notify();
+    }
+
     // -- Composer send / interrupt / retry --------------------------------
 
     fn handle_composer_send(&mut self, text: String, cx: &mut Context<Self>) {
-        // Linked threads are read-only in 2a: no send ever leaves
-        // this shell for them (the composer is not even rendered).
-        if self.selected_is_linked() {
-            return;
-        }
         let Some(thread_id) = self.state.selected.clone() else {
             return;
         };
@@ -1053,7 +1265,18 @@ impl PocRoot {
         }
         match self.state.source {
             Some(Source::Live) => {
-                self.session.send(Command::Send { thread_id, text });
+                // `thread_id` is the exact scoped key (local plain,
+                // linked NUL tuple). The choice carries only the
+                // pickers' edits for this thread and is frozen into
+                // shell state, so a definite rejection's retry
+                // resends with this same choice.
+                let choice = self.controls_choice(&thread_id);
+                self.state.note_send_choice(&thread_id, choice.clone());
+                self.session.send(Command::SendWith {
+                    thread_id,
+                    text,
+                    choice,
+                });
             }
             Some(Source::Demo) => self.demo_send(&thread_id, text, cx),
             None => {}
@@ -1075,9 +1298,6 @@ impl PocRoot {
         let Some(thread_id) = self.state.selected.clone() else {
             return;
         };
-        if self.selected_is_linked() {
-            return;
-        }
         if !self.state.is_working(&thread_id) {
             // Escape with nothing running keeps the draft (composer rule);
             // there is nothing for the shell to do.
@@ -1128,9 +1348,6 @@ impl PocRoot {
         if !matches!(self.state.source, Some(Source::Live) | Some(Source::Demo)) {
             return;
         }
-        if self.selected_is_linked() {
-            return;
-        }
         // Take the failure synchronously, before enqueue: a fast
         // second click finds nothing and cannot issue a second fresh
         // send while this one awaits Sent. An ambiguous outcome for
@@ -1150,9 +1367,20 @@ impl PocRoot {
         }
         match self.state.source {
             Some(Source::Live) => {
-                self.session.send(Command::Send {
+                // Frozen at the original send: the recorded failure
+                // carries its choice forward, so Retry never silently
+                // swaps provider/model/runtime/interaction. Only a
+                // failure recorded without a send-time choice falls
+                // back to the current controls choice.
+                let choice = failed
+                    .choice
+                    .clone()
+                    .unwrap_or_else(|| self.controls_choice(&thread_id));
+                self.state.note_send_choice(&thread_id, choice.clone());
+                self.session.send(Command::SendWith {
                     thread_id: thread_id.clone(),
                     text: failed.text,
+                    choice,
                 });
             }
             Some(Source::Demo) => {
@@ -1218,6 +1446,8 @@ impl PocRoot {
         self.expecting_connection = false;
         self.pending_new_project = None;
         self.thread_errors.clear();
+        self.controls = controls::Controls::default();
+        self.new_sheet_project = None;
         self.save_current_draft(cx);
         self.demo_gen += 1;
         self.demo_task = None;
@@ -1856,16 +2086,22 @@ impl PocRoot {
             .filter(|t| !self.state.excluded_from_projects(t))
             .collect();
         let mut groups = group_threads(&self.state.projects, &visible);
+        // The reserved suites/maestro projects never render as
+        // regular folders: their dedicated sections own those
+        // threads, and they must not offer new-thread creation.
+        groups.retain(|g| g.project.id != MAESTRO_PROJECT_ID && g.project.id != SUITES_PROJECT_ID);
         if !self.show_settled {
             // Hide groups left empty only because their threads are
             // settled-and-hidden; genuinely empty projects still show.
+            // A normal project whose own threads are all suite
+            // members (filtered above into the Suites section) also
+            // still shows its folder, so its + New affordance stays
+            // reachable for the actions proof's host project.
             groups.retain(|g| {
                 !g.threads.is_empty()
-                    || !self
-                        .state
-                        .threads
-                        .iter()
-                        .any(|t| t.project_id == g.project.id)
+                    || !self.state.threads.iter().any(|t| {
+                        t.project_id == g.project.id && !self.state.excluded_from_projects(t)
+                    })
             });
         }
         let selected = self.state.selected.clone();
@@ -1931,9 +2167,14 @@ impl PocRoot {
                         .text_color(rgb(palette.slate))
                         .child(group.threads.len().to_string()),
                 );
-            let new_id = project_id.clone();
-            let folder = folder.child(
-                div()
+            // Reserved suites/maestro projects never offer
+            // new-thread creation (defense in depth: their groups
+            // are already dropped above).
+            let folder = if project_id == MAESTRO_PROJECT_ID || project_id == SUITES_PROJECT_ID {
+                folder
+            } else {
+                let new_id = project_id.clone();
+                let new_button = div()
                     .id(format!("poc-new-thread:{project_id}"))
                     .flex_none()
                     .flex()
@@ -1950,8 +2191,9 @@ impl PocRoot {
                         cx.stop_propagation();
                         this.new_thread_in_project(&new_id, window, cx);
                     }))
-                    .child("+ New"),
-            );
+                    .child("+ New");
+                folder.child(self.with_action_probe(new_button, "new", cx))
+            };
             list = list.child(folder);
             if !collapsed {
                 for thread in &group.threads {
@@ -2020,30 +2262,8 @@ impl PocRoot {
             );
         }
 
-        // Waiting banner: approval/input is handled in the Electron app.
-        let waiting = selected_id.as_deref().is_some_and(|id| {
-            self.state
-                .thread_by_id(id)
-                .is_some_and(|t| t.meta.waiting)
-        });
-        if waiting {
-            center = center.child(
-                div()
-                    .flex_none()
-                    .px(px(16.))
-                    .py(px(6.))
-                    .bg(rgb(palette.demo_bg))
-                    .border_b_1()
-                    .border_color(rgb(palette.demo_border))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .text_color(rgb(palette.demo_text))
-                            .child("Waiting for approval / input — handle in Electron"),
-                    ),
-            );
-        }
+        // Pending approval/input requests render in the controls area
+        // above the composer, not as a banner here.
 
         // Transcript area with its loading/error/empty states. A thread
         // error or pending load never shows the previous timeline.
@@ -2127,21 +2347,6 @@ impl PocRoot {
                             .child("Retry"),
                     ),
             );
-        } else if self.selected_is_linked() && !has_messages && !loading {
-            // Linked threads are read-only in 2a: with no loaded
-            // history to show, the exact notice is the view (the
-            // composer area shows it too, and blocks all mutations).
-            transcript_area = transcript_area.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .px(px(16.))
-                    .text_sm()
-                    .text_color(rgb(palette.slate))
-                    .child(sidebar::LINKED_READONLY_NOTICE),
-            );
         } else if loading && !has_messages {
             transcript_area = transcript_area.child(
                 div()
@@ -2185,64 +2390,44 @@ impl PocRoot {
         center
     }
 
+    /// Real-hit smoke probe for the actions driver: when
+    /// `actions_smoke` is on, paint a bounds canvas over the element
+    /// and record every real left mouse-down on it under `id` (the
+    /// same paint-canvas + listener pattern as the click smokes).
+    /// Completely inert otherwise — no canvas, no listener.
+    fn with_action_probe(
+        &self,
+        element: gpui::Stateful<gpui::Div>,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if !self.actions_smoke {
+            return element;
+        }
+        element
+            .relative()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_this, _ev, _window, _cx| {
+                    actions::down(id);
+                }),
+            )
+            .child(
+                gpui::canvas(
+                    move |bounds, _window, _cx| {
+                        actions::record(id, bounds);
+                    },
+                    |_bounds, _state, _window, _cx| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+
     fn render_composer_area(&mut self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let selected_id = self.state.selected.clone().unwrap_or_default();
         let working = self.state.is_working(&selected_id);
         let draft_empty = self.composer.read(cx).text().trim().is_empty();
-
-        if self.selected_is_linked() {
-            // Read-only in 2a: no composer entity, no interrupt, no
-            // send affordance — just the exact notice.
-            return div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .border_t_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.paper))
-                .px(px(16.))
-                .py(px(10.))
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(rgb(palette.border))
-                        .bg(rgb(palette.paper))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(palette.slate))
-                                .child(sidebar::LINKED_READONLY_NOTICE),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(rgb(palette.slate))
-                                        .child("Linked threads are read-only here."),
-                                )
-                                .child(
-                                    button_base("poc-send")
-                                        .bg(rgb(palette.hover_bg))
-                                        .text_color(rgb(palette.slate))
-                                        .child("Send"),
-                                ),
-                        ),
-                );
-        }
 
         let mut area = div()
             .flex_none()
@@ -2257,6 +2442,19 @@ impl PocRoot {
 
         if let Some(failed) = self.state.failed_for(&selected_id).cloned() {
             let fid = selected_id.clone();
+            let retry_button = self.with_action_probe(
+                button_base("poc-retry-send")
+                    .h(px(24.))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(palette.demo_text))
+                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                        this.retry_action(cx);
+                    }))
+                    .child("Retry send"),
+                "retry-send",
+                cx,
+            );
             area = area.child(
                 div()
                     .flex()
@@ -2278,17 +2476,7 @@ impl PocRoot {
                             .text_color(rgb(palette.demo_text))
                             .child(format!("Couldn't send that message. {}", failed.reason)),
                     )
-                    .child(
-                        button_base("poc-retry-send")
-                            .h(px(24.))
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.demo_text))
-                            .on_click(cx.listener(|this, _ev, _window, cx| {
-                                this.retry_action(cx);
-                            }))
-                            .child("Retry send"),
-                    )
+                    .child(retry_button)
                     .child(
                         button_base("poc-dismiss-failed")
                             .h(px(24.))
@@ -2299,6 +2487,62 @@ impl PocRoot {
                                 cx.notify();
                             }))
                             .child("Dismiss"),
+                    ),
+            );
+        }
+
+        // Uncertain delivery: the original text stays fully visible
+        // with its reason, but there is deliberately no retry — the
+        // server may already have accepted that exact text.
+        if let Some(uncertain) = self.state.uncertain_for(&selected_id).cloned() {
+            let uid = selected_id.clone();
+            area = area.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded_md()
+                    .bg(rgb(palette.demo_bg))
+                    .border_1()
+                    .border_color(rgb(palette.demo_border))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(palette.demo_text))
+                                    .child(format!(
+                                        "Couldn't confirm that message was sent. {}",
+                                        uncertain.reason
+                                    )),
+                            )
+                            .child(
+                                button_base("poc-dismiss-uncertain")
+                                    .h(px(24.))
+                                    .text_xs()
+                                    .text_color(rgb(palette.demo_text))
+                                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                        this.state.clear_uncertain(&uid);
+                                        cx.notify();
+                                    }))
+                                    .child("Dismiss"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(palette.demo_text))
+                            .child(uncertain.text),
                     ),
             );
         }
@@ -2387,6 +2631,24 @@ impl PocRoot {
             );
         }
 
+        // Provider/model pickers, pending runtime requests, and the
+        // new-thread confirm step (controls owner). Rendered above
+        // the composer even with no thread selected, so creating a
+        // thread works before any selection exists. While the
+        // confirm sheet is open, caption its project and server
+        // openly above it (see `new_thread_target_caption`).
+        if let Some(project_id) = self.new_sheet_project.clone() {
+            area = area.child(
+                div()
+                    .px(px(2.))
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(palette.navy))
+                    .child(self.new_thread_target_caption(&project_id)),
+            );
+        }
+        area = area.child(self.render_controls(palette, cx));
+
         let send_button = if working {
             button_base("poc-interrupt")
                 .bg(rgb(palette.error_bg))
@@ -2414,6 +2676,8 @@ impl PocRoot {
                 }))
                 .child("Send")
         };
+        let send_button =
+            self.with_action_probe(send_button, if working { "interrupt" } else { "send" }, cx);
 
         area.child(
             div()

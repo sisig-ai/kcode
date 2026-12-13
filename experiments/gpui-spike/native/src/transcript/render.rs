@@ -10,8 +10,14 @@
 //! Rendering rules:
 //! - Paragraphs, headings (levels 1–6), lists (ordered counters and
 //!   nesting), block quotes, inline code, fenced/indented code blocks,
-//!   tables, task-list markers, emphasis/strong/strikethrough, and
-//!   links are supported via pulldown-cmark.
+//!   GFM tables, task-list markers, emphasis/strong/strikethrough, and
+//!   links are supported via pulldown-cmark. A table is captured
+//!   structurally ([`RenderedSegment::tables`]): every cell's runs
+//!   carry a [`TableCellRef`] naming its table/row/column/header, so
+//!   the native layer can lay it out as a TextKit `NSTextTable` with
+//!   aligned columns and bordered, wrapping cells. Missing cells are
+//!   padded with a placeholder space; extra cells are truncated to
+//!   the delimiter row's column count.
 //! - Raw HTML is never interpreted: HTML tags are dropped and the text
 //!   between them is kept as plain text.
 //! - Only `http://` / `https://` destinations become links. Every other
@@ -25,7 +31,7 @@
 //!   clickable `▸ summary` line; expanded as `▾ summary` plus details.
 
 use crate::model::{Message, Role};
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 /// Base visual style of a run. Bold/italic/strike are orthogonal flags
 /// on [`Run`]; the native layer combines them into one font.
@@ -48,6 +54,87 @@ pub enum Style {
     ToolSummary,
     /// Expanded tool-row detail lines.
     ToolDetail,
+    /// Table header cell text.
+    TableHeader,
+    /// Table body cell text.
+    TableCell,
+}
+
+/// Column text alignment from a GFM table delimiter row. The parser's
+/// `Alignment::None` (default) maps to `Left`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+impl From<Alignment> for CellAlignment {
+    fn from(alignment: Alignment) -> Self {
+        match alignment {
+            Alignment::Center => CellAlignment::Center,
+            Alignment::Right => CellAlignment::Right,
+            Alignment::None | Alignment::Left => CellAlignment::Left,
+        }
+    }
+}
+
+/// Which cell of which table a run belongs to. The native layer uses
+/// it to build one TextKit table block per cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableCellRef {
+    /// Index into [`RenderedSegment::tables`].
+    pub table: usize,
+    pub row: usize,
+    pub column: usize,
+    pub header: bool,
+    pub alignment: CellAlignment,
+}
+
+/// Foreground kind of a cell's first run, resolved to palette tokens
+/// by the native layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellFg {
+    /// Primary text color.
+    Text,
+    /// Link color.
+    Link,
+    /// Inline-code text color.
+    InlineCode,
+}
+
+/// Run-background kind of a cell's first run. Header shading is a
+/// table-block background, not a run background, so it is not listed
+/// here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellBg {
+    None,
+    InlineCode,
+}
+
+/// Measured location of one table cell inside a segment's plain
+/// text. `len` excludes the cell's terminating newline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableCellData {
+    pub table: usize,
+    pub row: usize,
+    pub column: usize,
+    pub header: bool,
+    pub alignment: CellAlignment,
+    /// UTF-16 location within [`RenderedSegment::plain`].
+    pub loc: usize,
+    /// UTF-16 length within the plain text.
+    pub len: usize,
+    pub fg: CellFg,
+    pub bg: CellBg,
+}
+
+/// One captured GFM table: per-column alignments and row-major
+/// cells (header row first when present).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableData {
+    pub alignments: Vec<CellAlignment>,
+    pub rows: Vec<Vec<TableCellData>>,
 }
 
 /// A click action attached to a run. The native layer encodes it into
@@ -73,6 +160,9 @@ pub struct Run {
     /// Validated http(s) URL when this span is a link.
     pub link: Option<String>,
     pub action: Option<RunAction>,
+    /// Table cell this run belongs to, when it is table content
+    /// (including the newline terminating the cell paragraph).
+    pub table_cell: Option<TableCellRef>,
 }
 
 impl Run {
@@ -85,6 +175,7 @@ impl Run {
             strike: false,
             link: None,
             action: None,
+            table_cell: None,
         }
     }
 }
@@ -99,6 +190,8 @@ pub struct RenderedSegment {
     /// Raw code-block contents, in order; index matches
     /// [`RunAction::CopyCode`].
     pub codes: Vec<String>,
+    /// GFM tables captured in this segment, in order.
+    pub tables: Vec<TableData>,
 }
 
 impl RenderedSegment {
@@ -134,6 +227,57 @@ pub fn utf16_range_for_byte_range(s: &str, start: usize, end: usize) -> (usize, 
     let loc = utf16_len(&s[..start]);
     let len = utf16_len(&s[start..end]);
     (loc, len)
+}
+
+/// Slice `s` by UTF-16 `(loc, len)` (NSString units). Returns
+/// `None` when the range is out of bounds or splits a surrogate
+/// pair; the empty range at the very end yields `Some("")`.
+pub fn utf16_slice(s: &str, loc: usize, len: usize) -> Option<&str> {
+    let end = loc.checked_add(len)?;
+    let mut pos = 0usize;
+    let mut start: Option<usize> = None;
+    let mut stop: Option<usize> = None;
+    for (byte, ch) in s.char_indices() {
+        if pos == loc {
+            start = Some(byte);
+        }
+        if pos == end {
+            stop = Some(byte);
+            break;
+        }
+        pos += ch.len_utf16();
+    }
+    if start.is_none() && pos == loc {
+        start = Some(s.len());
+    }
+    if stop.is_none() && pos == end {
+        stop = Some(s.len());
+    }
+    match (start, stop) {
+        (Some(a), Some(b)) if a <= b => Some(&s[a..b]),
+        _ => None,
+    }
+}
+
+/// WCAG contrast ratio between two `0xRRGGBB` sRGB tokens. Used to
+/// prove table text/background pairs stay legible in both themes.
+pub fn contrast_ratio(a: u32, b: u32) -> f64 {
+    let luminance = |rgb: u32| -> f64 {
+        let linear = |shift: u32| {
+            let c = ((rgb >> shift) & 0xff) as f64 / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+    };
+    let (hi, lo) = (
+        luminance(a).max(luminance(b)),
+        luminance(a).min(luminance(b)),
+    );
+    (hi + 0.05) / (lo + 0.05)
 }
 
 /// `true` when `s` is an http(s) URL safe to hand to the default
@@ -182,6 +326,10 @@ const SEPARATOR: &str = "\n\n";
 struct Builder {
     runs: Vec<Run>,
     codes: Vec<String>,
+    tables: Vec<TableData>,
+    /// UTF-16 length of the runs emitted so far; the cursor table
+    /// cell locations are measured against.
+    plain_utf16: usize,
     /// Runs accumulated for the block currently being built.
     buf: Vec<Run>,
     /// True when `buf` starts with a list-item prefix run that block
@@ -194,6 +342,8 @@ impl Builder {
         Self {
             runs: Vec::new(),
             codes: Vec::new(),
+            tables: Vec::new(),
+            plain_utf16: 0,
             buf: Vec::new(),
             buf_has_list_prefix: false,
         }
@@ -207,6 +357,7 @@ impl Builder {
 
     fn push_run(&mut self, run: Run) {
         if !run.text.is_empty() {
+            self.plain_utf16 += utf16_len(&run.text);
             self.runs.push(run);
         }
     }
@@ -225,7 +376,87 @@ impl Builder {
         if !self.runs.is_empty() {
             self.push_run(Run::plain(SEPARATOR, Style::Body));
         }
-        self.runs.extend(buf);
+        for run in buf {
+            self.push_run(run);
+        }
+    }
+
+    /// Append a captured table as one block: each cell's runs
+    /// followed by a newline that terminates the cell paragraph.
+    /// Rows are padded/truncated to the column count, and empty
+    /// cells get a single-space placeholder so every cell has
+    /// measurable glyphs. Cell locations exclude the terminator.
+    fn emit_table(&mut self, built: BuiltTable) {
+        self.flush_block();
+        let mut alignments = built.alignments;
+        let mut ncols = alignments.len();
+        if ncols == 0 {
+            ncols = built
+                .rows
+                .iter()
+                .map(|row| row.cells.len())
+                .max()
+                .unwrap_or(0);
+        }
+        if ncols == 0 {
+            return;
+        }
+        while alignments.len() < ncols {
+            alignments.push(CellAlignment::Left);
+        }
+        if !self.runs.is_empty() {
+            self.push_run(Run::plain(SEPARATOR, Style::Body));
+        }
+        let table_index = self.tables.len();
+        let mut meta_rows = Vec::new();
+        for (row_index, row) in built.rows.into_iter().enumerate() {
+            let style = if row.header {
+                Style::TableHeader
+            } else {
+                Style::TableCell
+            };
+            let mut meta_row = Vec::new();
+            for (column, &alignment) in alignments.iter().enumerate() {
+                let mut cell_runs: Vec<Run> = row.cells.get(column).cloned().unwrap_or_default();
+                trim_cell_runs(&mut cell_runs);
+                if cell_runs.is_empty() {
+                    cell_runs.push(Run::plain(" ", style));
+                }
+                let reference = TableCellRef {
+                    table: table_index,
+                    row: row_index,
+                    column,
+                    header: row.header,
+                    alignment,
+                };
+                let (fg, bg) = cell_run_kinds(&cell_runs);
+                let loc = self.plain_utf16;
+                for mut run in cell_runs {
+                    run.table_cell = Some(reference);
+                    self.push_run(run);
+                }
+                let len = self.plain_utf16 - loc;
+                meta_row.push(TableCellData {
+                    table: table_index,
+                    row: row_index,
+                    column,
+                    header: row.header,
+                    alignment,
+                    loc,
+                    len,
+                    fg,
+                    bg,
+                });
+                let mut terminator = Run::plain("\n", style);
+                terminator.table_cell = Some(reference);
+                self.push_run(terminator);
+            }
+            meta_rows.push(meta_row);
+        }
+        self.tables.push(TableData {
+            alignments,
+            rows: meta_rows,
+        });
     }
 
     /// Append a finished code block (header + lines) as one block.
@@ -265,8 +496,59 @@ impl Builder {
             plain,
             runs: self.runs,
             codes: self.codes,
+            tables: self.tables,
         }
     }
+}
+
+/// A table row captured from the parser: inline runs per cell, not
+/// yet trimmed or referenced.
+struct BuiltRow {
+    header: bool,
+    cells: Vec<Vec<Run>>,
+}
+
+/// A whole table captured from the parser, ready for
+/// [`Builder::emit_table`].
+struct BuiltTable {
+    alignments: Vec<CellAlignment>,
+    rows: Vec<BuiltRow>,
+}
+
+/// Trim outer whitespace of a cell's runs (inline-code text is
+/// content and never trimmed) and drop runs it empties.
+fn trim_cell_runs(runs: &mut Vec<Run>) {
+    if let Some(first) = runs.first_mut() {
+        if first.style != Style::InlineCode {
+            first.text = first.text.trim_start().to_string();
+        }
+    }
+    if let Some(last) = runs.last_mut() {
+        if last.style != Style::InlineCode {
+            last.text = last.text.trim_end().to_string();
+        }
+    }
+    runs.retain(|run| !run.text.is_empty());
+}
+
+/// Foreground/background kinds from a cell's first run.
+fn cell_run_kinds(runs: &[Run]) -> (CellFg, CellBg) {
+    let Some(first) = runs.first() else {
+        return (CellFg::Text, CellBg::None);
+    };
+    let fg = if first.link.is_some() {
+        CellFg::Link
+    } else if first.style == Style::InlineCode {
+        CellFg::InlineCode
+    } else {
+        CellFg::Text
+    };
+    let bg = if first.style == Style::InlineCode {
+        CellBg::InlineCode
+    } else {
+        CellBg::None
+    };
+    (fg, bg)
 }
 
 fn trim_block(buf: &mut Vec<Run>, protect_prefix: bool) {
@@ -318,8 +600,11 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
     // (ordered, next number) per enclosing list.
     let mut lists: Vec<(bool, u64)> = Vec::new();
     let mut item_open = false;
-    let mut in_table_row = false;
-    let mut table_cell_count = 0usize;
+    // Table capture: parser events fill `table_cell` (the open
+    // cell's runs), then `table_row`, then `table` itself.
+    let mut table: Option<BuiltTable> = None;
+    let mut table_row: Option<BuiltRow> = None;
+    let mut table_cell: Option<Vec<Run>> = None;
     let mut link_url: Option<String> = None;
     let mut in_link = false;
     let mut image_depth = 0usize;
@@ -338,6 +623,16 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
                 Style::Quote
             } else {
                 Style::Body
+            }
+        };
+    }
+
+    macro_rules! cell_style {
+        () => {
+            if table_row.as_ref().is_some_and(|row| row.header) {
+                Style::TableHeader
+            } else {
+                Style::TableCell
             }
         };
     }
@@ -414,16 +709,33 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
                     };
                 }
                 Tag::Image { .. } => image_depth += 1,
-                Tag::TableRow => {
+                Tag::Table(alignments) => {
                     b.flush_block();
-                    in_table_row = true;
-                    table_cell_count = 0;
+                    table = Some(BuiltTable {
+                        alignments: alignments
+                            .iter()
+                            .copied()
+                            .map(CellAlignment::from)
+                            .collect(),
+                        rows: Vec::new(),
+                    });
+                    table_row = None;
+                    table_cell = None;
                 }
-                Tag::TableCell if in_table_row => {
-                    if table_cell_count > 0 {
-                        b.push_buf(Run::plain(" | ", Style::Body));
-                    }
-                    table_cell_count += 1;
+                Tag::TableHead => {
+                    table_row = Some(BuiltRow {
+                        header: true,
+                        cells: Vec::new(),
+                    });
+                }
+                Tag::TableRow => {
+                    table_row = Some(BuiltRow {
+                        header: false,
+                        cells: Vec::new(),
+                    });
+                }
+                Tag::TableCell => {
+                    table_cell = Some(Vec::new());
                 }
                 _ => {}
             },
@@ -464,15 +776,55 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
                     link_url = None;
                 }
                 TagEnd::Image => image_depth = image_depth.saturating_sub(1),
-                TagEnd::TableRow => {
-                    b.flush_block();
-                    in_table_row = false;
+                TagEnd::TableCell => {
+                    if let Some(cell) = table_cell.take() {
+                        if let Some(row) = &mut table_row {
+                            row.cells.push(cell);
+                        }
+                    }
+                }
+                TagEnd::TableHead | TagEnd::TableRow => {
+                    if let Some(row) = table_row.take() {
+                        if let Some(t) = &mut table {
+                            t.rows.push(row);
+                        }
+                    }
+                }
+                TagEnd::Table => {
+                    // Close any dangling cell/row defensively
+                    // (streaming truncation), then emit.
+                    if let Some(cell) = table_cell.take() {
+                        if let Some(row) = &mut table_row {
+                            row.cells.push(cell);
+                        }
+                    }
+                    if let Some(row) = table_row.take() {
+                        if let Some(t) = &mut table {
+                            t.rows.push(row);
+                        }
+                    }
+                    if let Some(t) = table.take() {
+                        b.emit_table(t);
+                    }
                 }
                 _ => {}
             },
             Event::Text(text) => {
                 if in_code {
                     code_buf.push_str(&text);
+                } else if table_cell.is_some() {
+                    let mut run = Run::plain(text.to_string(), cell_style!());
+                    run.bold = bold > 0;
+                    run.italic = italic > 0;
+                    run.strike = strike > 0;
+                    if in_link && image_depth == 0 {
+                        run.link = link_url.clone();
+                    }
+                    if let Some(cell) = &mut table_cell {
+                        if !run.text.is_empty() {
+                            cell.push(run);
+                        }
+                    }
                 } else {
                     let run = text_run!(text.to_string());
                     b.push_buf(run);
@@ -483,11 +835,24 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
                 if in_link && image_depth == 0 {
                     run.link = link_url.clone();
                 }
-                b.push_buf(run);
+                if table_cell.is_some() {
+                    if let Some(cell) = &mut table_cell {
+                        if !run.text.is_empty() {
+                            cell.push(run);
+                        }
+                    }
+                } else {
+                    b.push_buf(run);
+                }
             }
             Event::SoftBreak => {
                 if in_code {
                     code_buf.push('\n');
+                } else if table_cell.is_some() {
+                    let run = Run::plain(" ", cell_style!());
+                    if let Some(cell) = &mut table_cell {
+                        cell.push(run);
+                    }
                 } else {
                     let run = text_run!(" ".to_string());
                     b.push_buf(run);
@@ -496,6 +861,13 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
             Event::HardBreak => {
                 if in_code {
                     code_buf.push('\n');
+                } else if table_cell.is_some() {
+                    // Cells are single-paragraph: a break becomes a
+                    // space and TextKit wraps it inside the cell.
+                    let run = Run::plain(" ", cell_style!());
+                    if let Some(cell) = &mut table_cell {
+                        cell.push(run);
+                    }
                 } else {
                     let run = text_run!("\n".to_string());
                     b.push_buf(run);
@@ -508,11 +880,23 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
             }
             Event::TaskListMarker(checked) => {
                 let marker = if checked { "[x] " } else { "[ ] " };
-                b.push_buf(Run::plain(marker, Style::List));
+                if table_cell.is_some() {
+                    if let Some(cell) = &mut table_cell {
+                        cell.push(Run::plain(marker, cell_style!()));
+                    }
+                } else {
+                    b.push_buf(Run::plain(marker, Style::List));
+                }
             }
             Event::FootnoteReference(name) => {
-                let run = text_run!(format!("[{name}]"));
-                b.push_buf(run);
+                if table_cell.is_some() {
+                    if let Some(cell) = &mut table_cell {
+                        cell.push(Run::plain(format!("[{name}]"), cell_style!()));
+                    }
+                } else {
+                    let run = text_run!(format!("[{name}]"));
+                    b.push_buf(run);
+                }
             }
             // Raw HTML is never interpreted: tags are dropped, their
             // inner text arrives as ordinary Text events.
@@ -520,8 +904,14 @@ pub fn render_message(msg: &Message, tool_expanded: bool) -> RenderedSegment {
             // Math source (options off, so rare): keep it readable
             // as plain styled text rather than dropping it.
             Event::InlineMath(text) | Event::DisplayMath(text) => {
-                let run = text_run!(text.to_string());
-                b.push_buf(run);
+                if table_cell.is_some() {
+                    if let Some(cell) = &mut table_cell {
+                        cell.push(Run::plain(text.to_string(), cell_style!()));
+                    }
+                } else {
+                    let run = text_run!(text.to_string());
+                    b.push_buf(run);
+                }
             }
         }
     }
@@ -571,6 +961,7 @@ fn render_system(msg: &Message, tool_expanded: bool) -> RenderedSegment {
         plain,
         runs,
         codes: Vec::new(),
+        tables: Vec::new(),
     }
 }
 
@@ -825,5 +1216,183 @@ mod tests {
         );
         let alt = find_run(&seg, "diagram").expect("alt run");
         assert_eq!(alt.link, None);
+    }
+
+    fn cell_text(seg: &RenderedSegment, table: usize, row: usize, column: usize) -> &str {
+        let cell = seg.tables[table]
+            .rows
+            .iter()
+            .flatten()
+            .find(|c| c.row == row && c.column == column)
+            .expect("cell");
+        utf16_slice(&seg.plain, cell.loc, cell.len).expect("cell slice")
+    }
+
+    #[test]
+    fn gfm_table_captures_structure_alignments_and_markup() {
+        let long = "alpha bravo charlie delta echo foxtrot golf hotel india juliet";
+        let text = format!(
+            "| Name | Middle | Right |\n| :--- | :---: | ---: |\n| **bold** `code` [docs](https://example.com/docs) | {long} | x |\n| short | y | {long} |\n"
+        );
+        let seg = render_message(&msg(Role::Assistant, &text), false);
+        assert_eq!(seg.tables.len(), 1);
+        let table = &seg.tables[0];
+        assert_eq!(
+            table.alignments,
+            vec![
+                CellAlignment::Left,
+                CellAlignment::Center,
+                CellAlignment::Right
+            ]
+        );
+        assert_eq!(table.rows.len(), 3);
+        assert!(table.rows.iter().all(|row| row.len() == 3));
+        assert!(table.rows[0].iter().all(|cell| cell.header));
+        assert!(table.rows[1].iter().all(|cell| !cell.header));
+        // Cell ranges slice the plain text exactly (terminator excluded).
+        assert_eq!(cell_text(&seg, 0, 0, 0), "Name");
+        assert_eq!(cell_text(&seg, 0, 0, 1), "Middle");
+        assert_eq!(cell_text(&seg, 0, 1, 0), "bold code docs");
+        assert_eq!(cell_text(&seg, 0, 1, 1), long);
+        assert_eq!(cell_text(&seg, 0, 2, 2), long);
+        // Cells are newline-terminated paragraphs in the plain text.
+        assert!(seg.plain.contains("Name\nMiddle\nRight\n"));
+        assert!(seg.plain.contains("bold code docs\n"));
+        // Inline markup survives inside cells with table references.
+        let bold = seg
+            .runs
+            .iter()
+            .find(|r| r.text == "bold" && r.bold)
+            .expect("bold cell run");
+        assert_eq!(bold.style, Style::TableCell);
+        assert_eq!(
+            bold.table_cell,
+            Some(TableCellRef {
+                table: 0,
+                row: 1,
+                column: 0,
+                header: false,
+                alignment: CellAlignment::Left,
+            })
+        );
+        let code = seg
+            .runs
+            .iter()
+            .find(|r| r.text == "code" && r.style == Style::InlineCode)
+            .expect("inline code cell run");
+        assert!(code.table_cell.is_some());
+        let link = seg
+            .runs
+            .iter()
+            .find(|r| r.text == "docs")
+            .expect("link cell run");
+        assert_eq!(link.link.as_deref(), Some("https://example.com/docs"));
+        let header = seg
+            .runs
+            .iter()
+            .find(|r| r.text == "Name")
+            .expect("header run");
+        assert_eq!(header.style, Style::TableHeader);
+        // Kinds resolve from the first run of each cell.
+        let code_cell = table.rows[1][0];
+        assert_eq!(code_cell.fg, CellFg::Text);
+        assert_eq!(code_cell.bg, CellBg::None);
+        let inline_first =
+            render_message(&msg(Role::Assistant, "| `only` |\n| --- |\n| x |\n"), false);
+        assert_eq!(inline_first.tables[0].rows[0][0].fg, CellFg::InlineCode);
+        assert_eq!(inline_first.tables[0].rows[0][0].bg, CellBg::InlineCode);
+    }
+
+    #[test]
+    fn gfm_table_default_alignment_and_missing_cells() {
+        let text = "| a | b |\n| --- | --- |\n| only |\n| 1 | 2 | 3 |\n";
+        let seg = render_message(&msg(Role::Assistant, text), false);
+        let table = &seg.tables[0];
+        assert_eq!(
+            table.alignments,
+            vec![CellAlignment::Left, CellAlignment::Left]
+        );
+        assert_eq!(table.rows.len(), 3);
+        assert!(table.rows.iter().all(|row| row.len() == 2));
+        // Missing cell padded with a measurable placeholder.
+        assert_eq!(cell_text(&seg, 0, 1, 1), " ");
+        // Extra cell truncated away.
+        assert_eq!(cell_text(&seg, 0, 2, 1), "2");
+        assert!(!seg.plain.contains("3\n"));
+    }
+
+    #[test]
+    fn gfm_table_empty_cells_get_placeholders() {
+        let seg = render_message(
+            &msg(Role::Assistant, "| a | b |\n| --- | --- |\n|  | x |\n"),
+            false,
+        );
+        assert_eq!(cell_text(&seg, 0, 1, 0), " ");
+        assert_eq!(cell_text(&seg, 0, 1, 1), "x");
+        for cell in seg.tables[0].rows.iter().flatten() {
+            assert!(cell.len > 0, "cell {:?} must be measurable", cell);
+        }
+    }
+
+    #[test]
+    fn gfm_tables_between_paragraphs_and_multiple_tables() {
+        let text = "Before\n\n| a |\n| --- |\n| 1 |\n\nMiddle\n\n| b |\n| --- |\n| 2 |\n\nAfter\n";
+        let seg = render_message(&msg(Role::Assistant, text), false);
+        assert_eq!(seg.tables.len(), 2);
+        assert!(seg.plain.contains("Before\n\n"));
+        assert!(seg.plain.contains("Middle"));
+        assert!(seg.plain.contains("After"));
+        assert_eq!(cell_text(&seg, 0, 1, 0), "1");
+        assert_eq!(cell_text(&seg, 1, 1, 0), "2");
+        let second = seg
+            .runs
+            .iter()
+            .find(|r| r.table_cell.is_some_and(|c| c.table == 1))
+            .expect("second table run");
+        assert_eq!(second.table_cell.expect("ref").table, 1);
+    }
+
+    #[test]
+    fn incomplete_table_syntax_stays_a_paragraph() {
+        let seg = render_message(
+            &msg(Role::Assistant, "| a | b |\nno delimiter here\n"),
+            false,
+        );
+        assert!(seg.tables.is_empty(), "plain={:?}", seg.plain);
+    }
+
+    #[test]
+    fn utf16_slice_handles_cjk_emoji_and_edges() {
+        let s = "a漢🙂b";
+        assert_eq!(utf16_slice(s, 0, 5), Some(s));
+        assert_eq!(utf16_slice(s, 1, 1), Some("漢"));
+        assert_eq!(utf16_slice(s, 2, 2), Some("🙂"));
+        assert_eq!(utf16_slice(s, 4, 1), Some("b"));
+        assert_eq!(utf16_slice(s, 5, 0), Some(""));
+        assert_eq!(utf16_slice(s, 2, 1), None); // splits surrogate pair
+        assert_eq!(utf16_slice(s, 4, 2), None); // out of bounds
+        assert_eq!(utf16_slice(s, 99, 0), None);
+    }
+
+    #[test]
+    fn table_text_pairs_meet_aa_in_both_palettes() {
+        use kcode_composer::Palette;
+        assert!((contrast_ratio(0x000000, 0xffffff) - 21.0).abs() < 0.01);
+        for palette in [Palette::new(false), Palette::new(true)] {
+            // Body text on paper; header text on the header tint.
+            assert!(
+                contrast_ratio(palette.navy, palette.paper) >= 4.5,
+                "body dark={}",
+                palette.dark
+            );
+            assert!(
+                contrast_ratio(palette.navy, palette.indigo_tint) >= 4.5,
+                "header dark={}",
+                palette.dark
+            );
+            // Link and inline-code pairs used inside cells.
+            assert!(contrast_ratio(palette.indigo, palette.paper) >= 4.5);
+            assert!(contrast_ratio(palette.inline_text, palette.inline_bg) >= 4.5);
+        }
     }
 }

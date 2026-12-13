@@ -22,11 +22,6 @@ use gpui::{
 };
 use kcode_composer::Palette;
 
-/// The exact read-only notice shown for linked threads. The state
-/// owner and the composer block share this one string.
-pub(super) const LINKED_READONLY_NOTICE: &str =
-    "Read-only in Iteration 2a (linked sends coming in 2b)";
-
 /// Stable GPUI element id for a suite member row: suite id plus
 /// the member's environment and thread ids as a JSON tuple (the
 /// same encoding as a linked scoped key, so the id is stable,

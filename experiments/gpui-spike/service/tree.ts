@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// GPUI spike tree harness (PK-011): node service/tree.ts <absolute GPUI executable> --dark|--light | --fixture-only
-// Three disposable servers seed the Suite tree; membership rows land via node:sqlite on the verified disposable DB while the host is stopped.
-// App mode spawns --poc-tree-smoke with click-guard/SPIKE_TREE_JSON env only; at TREE_STREAM_READY it posts the linked followup on the peer.
-// Credentials stay in env only and are scrubbed from logs; cleanup signals captured pids and removes every disposable root.
+// GPUI spike tree harness (PK-011): <exe> --dark|--light [--actions [--effort]] | --fixture-only [--actions [--effort]]
+// Three disposable servers seed the Suite tree; --actions adds full-access links, a table seed, and the actions.ts oracle.
+// --effort seeds gpuiReplay in preflight (dynamic service/effort.ts import) and sends SPIKE_EFFORT=1 to the child.
+// Credentials stay in env only and are scrubbed; cleanup stops captured pids and removes disposable roots.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -37,6 +37,14 @@ import {
   type HarnessContext,
   type ServerHandle,
 } from "./run.ts";
+import {
+  ActionEventQueue,
+  ActionMarkerRelease,
+  parseActionLine,
+  runActionsOracle,
+  ACTION_STAGES,
+  type ActionStage,
+} from "./actions.ts";
 
 // constants
 
@@ -60,12 +68,38 @@ const LOCAL_LONG_LINE_COUNT = 110;
 const NONTERMINAL_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
 const USAGE = `usage:
-  node service/tree.ts <absolute GPUI executable> --dark|--light
+  node service/tree.ts <absolute GPUI executable> --dark|--light [--actions [--effort]]
                                         seed three disposable servers, validate the tree
                                         fixture over WS, then spawn the binary with
-                                        --poc-tree-smoke and that one appearance flag
-  node service/tree.ts --fixture-only   seed and validate only; never launches the app
+                                        --poc-tree-smoke and that one appearance flag;
+                                        --actions swaps the tree steps for the PK-012
+                                        action driver (SPIKE_ACTIONS=1) and its WS oracle;
+                                        --effort requires --actions, seeds gpuiReplay in
+                                        preflight, and sets SPIKE_EFFORT=1 for the child
+  node service/tree.ts --fixture-only [--actions [--effort]]
+                                        seed and validate only; never launches the app
   node service/tree.ts --help`;
+
+/** Standard client scopes, spelled out so an actions app grant always carries access:write. */
+const ACTION_APP_SCOPES = [
+  "orchestration:read",
+  "orchestration:operate",
+  "settings:write",
+  "providers:manage",
+  "environment:maintain",
+  "preview:operate",
+  "diagnostics:read",
+  "terminal:read",
+  "terminal:operate",
+  "source-control:write",
+  "filesystem:read",
+  "filesystem:write",
+  "relay:read",
+  "access:read",
+  "access:write",
+  "relay:write",
+] as const;
+const ACTION_REQUIRED_MODELS = ["approval", "question", "bench-stream", "multi-turn"] as const;
 
 // small helpers
 
@@ -93,16 +127,25 @@ function newId(): string {
   return NodeCrypto.randomUUID();
 }
 
-/** The long local seed: the needle is a short unique first-line prefix and
- * 109 short filler paragraphs push the thread far past any viewport. A blank
- * line between paragraphs is required: a single newline is a SoftBreak the
- * GPUI renderer maps to a space, which collapses the seed into one paragraph. */
-function longLocalMessage(): string {
+/** Long local seed: needle first line, filler paragraphs past any viewport.
+ * Blank lines are required; single newlines are soft breaks that collapse paragraphs.
+ * --actions appends a 3-column GFM table with one long wrappable cell. */
+function longLocalMessage(withTable: boolean): string {
   const lines = [`${LOCAL_NEEDLE} long-scroll seed`];
   for (let index = 2; index <= LOCAL_LONG_LINE_COUNT; index += 1) {
     lines.push(`pk011 local filler line ${String(index).padStart(3, "0")}`);
   }
-  return lines.join("\n\n");
+  const base = lines.join("\n\n");
+  if (!withTable) return base;
+  const cell =
+    `pk012 wrappable table cell ${"that keeps wrapping across the measured transcript width ".repeat(3)}`.trim();
+  return [
+    base,
+    "",
+    "| pk012 column alpha | pk012 column beta | pk012 column gamma |",
+    "| --- | --- | --- |",
+    `| ${cell} | short cell | short cell |`,
+  ].join("\n");
 }
 
 // minimal Effect-RPC-over-WebSocket client (same wire rules as service/run.ts:
@@ -810,6 +853,7 @@ interface TreeFixture {
   readonly peerACtx: HarnessContext;
   readonly peerBCtx: HarnessContext;
   readonly mainPort: number;
+  readonly mainProjectId: string;
   mainHandle: ServerHandle;
   readonly peerAHandle: ServerHandle;
   readonly peerBHandle: ServerHandle;
@@ -859,11 +903,14 @@ async function pollLinkStatus(
   }
 }
 
-async function buildFixture(contexts: {
-  mainCtx: HarnessContext;
-  peerACtx: HarnessContext;
-  peerBCtx: HarnessContext;
-}): Promise<TreeFixture> {
+async function buildFixture(
+  contexts: {
+    mainCtx: HarnessContext;
+    peerACtx: HarnessContext;
+    peerBCtx: HarnessContext;
+  },
+  actions: boolean,
+): Promise<TreeFixture> {
   const { mainCtx, peerACtx, peerBCtx } = contexts;
   const mainPort = await freePort();
   const peerAPort = await freePort();
@@ -905,7 +952,7 @@ async function buildFixture(contexts: {
   const localId = await startReplayThread(
     mainCtx,
     mainProject,
-    longLocalMessage(),
+    longLocalMessage(actions),
     "pk011 local active",
     "seed local active member (long message)",
   );
@@ -982,12 +1029,16 @@ async function buildFixture(contexts: {
       throw new Error(`peer descriptor for ${label} does not match its verified identity`);
     }
     const code = await peerCtx.createPairingCredential(label);
+    // --actions needs full-access links: only a full-access link may hand a
+    // client of the linking environment a pairing credential for the linked
+    // one (peerLinks.pairClient), which the app driver relies on.
+    const linkAccess = actions ? "full-access" : "auto";
     const linked = asRecord(
       await mainClient.ws.request("peerLinks.link", {
         url: peerHandle.origin,
         allowHttp: true,
         pairingCode: code,
-        access: "auto",
+        access: linkAccess,
       }),
     );
     const linkedUrls = listValue(linked, "urls").filter(
@@ -1002,7 +1053,7 @@ async function buildFixture(contexts: {
     record(
       `main linked to ${label}`,
       true,
-      `env=${peerHandle.environmentId} identityConfirmedBeforeLink=1 access=auto`,
+      `env=${peerHandle.environmentId} identityConfirmedBeforeLink=1 access=${linkAccess}`,
     );
   };
   await linkTo(peerACtx, peerAHandle, "tree-link-a");
@@ -1105,6 +1156,7 @@ async function buildFixture(contexts: {
     peerACtx,
     peerBCtx,
     mainPort,
+    mainProjectId: mainProject,
     mainHandle: restartedHandle,
     peerAHandle,
     peerBHandle,
@@ -1336,6 +1388,48 @@ function pumpLines(
   };
 }
 
+/** The app log tail must carry no credential shape (diagnostic record only). */
+function checkGpuiLogCredentialClean(root: string): void {
+  const gpuiLogPath = NodePath.join(
+    root,
+    "Library",
+    "Application Support",
+    "KCode GPUI",
+    "gpui.log",
+  );
+  try {
+    const stat = NodeFS.lstatSync(gpuiLogPath);
+    if (stat.isFile() && !stat.isSymbolicLink()) {
+      const size = stat.size;
+      const start = Math.max(0, size - 1_000_000);
+      const fd = NodeFS.openSync(gpuiLogPath, "r");
+      try {
+        const buffer = Buffer.alloc(size - start);
+        NodeFS.readSync(fd, buffer, 0, buffer.length, start);
+        const text = buffer.toString("utf8");
+        record(
+          "gpui.log credential-clean",
+          redact(text) === text,
+          redact(text) === text
+            ? "no credential shape in app log tail"
+            : "credential shape in app log tail",
+        );
+      } finally {
+        NodeFS.closeSync(fd);
+      }
+    } else {
+      record(
+        "gpui.log credential-clean",
+        false,
+        "gpui.log is not a regular non-symlink file",
+        false,
+      );
+    }
+  } catch {
+    record("gpui.log credential-clean", false, "gpui.log absent (diagnostic only)", false);
+  }
+}
+
 async function runApp(
   fx: TreeFixture,
   binaryPath: string,
@@ -1511,48 +1605,357 @@ async function runApp(
     }
   }
 
-  const gpuiLogPath = NodePath.join(
-    fx.mainCtx.root,
-    "Library",
-    "Application Support",
-    "KCode GPUI",
-    "gpui.log",
-  );
-  try {
-    const stat = NodeFS.lstatSync(gpuiLogPath);
-    if (stat.isFile() && !stat.isSymbolicLink()) {
-      const size = stat.size;
-      const start = Math.max(0, size - 1_000_000);
-      const fd = NodeFS.openSync(gpuiLogPath, "r");
-      try {
-        const buffer = Buffer.alloc(size - start);
-        NodeFS.readSync(fd, buffer, 0, buffer.length, start);
-        const text = buffer.toString("utf8");
-        record(
-          "gpui.log credential-clean",
-          redact(text) === text,
-          redact(text) === text
-            ? "no credential shape in app log tail"
-            : "credential shape in app log tail",
-        );
-      } finally {
-        NodeFS.closeSync(fd);
-      }
-    } else {
-      record(
-        "gpui.log credential-clean",
-        false,
-        "gpui.log is not a regular non-symlink file",
-        false,
-      );
-    }
-  } catch {
-    record("gpui.log credential-clean", false, "gpui.log absent (diagnostic only)", false);
-  }
+  checkGpuiLogCredentialClean(fx.mainCtx.root);
 
   if (followupSkipReason !== null) {
     throw new Error(
       `tree smoke failed promptly: ${followupSkipReason} (ready=${readySeen} posted=${followupPosted})`,
+    );
+  }
+}
+
+// app mode --actions: scoped grant, preflight, and the PK-012 parent oracle
+
+/** Mints a pairing credential carrying the full standard scope set (access:write included). */
+async function mintScopedPairingCredential(ctx: HarnessContext, label: string): Promise<string> {
+  const args = ["auth", "pairing", "create", "--json", "--label", label];
+  for (const scope of ACTION_APP_SCOPES) args.push("--scope", scope);
+  const result = checkCli(await ctx.cli(args), `pairing create ${label}`);
+  const parsed = asRecord(extractJson(result.stdout));
+  return rememberSecret(stringField(parsed, "credential"));
+}
+
+function catalogModels(config: Record<string, unknown>): Array<Record<string, unknown>> {
+  for (const entry of listValue(config, "providers")) {
+    const provider = plainRecord(entry);
+    if (provider?.instanceId !== REPLAY_INSTANCE) continue;
+    return listValue(provider, "models")
+      .map((model) => plainRecord(model))
+      .filter((model): model is Record<string, unknown> => model !== null);
+  }
+  return [];
+}
+
+async function pollCatalog(
+  client: TreeClient,
+  expectedEnvironmentId: string,
+  label: string,
+): Promise<Array<Record<string, unknown>>> {
+  const deadline = Date.now() + 90_000;
+  let lastProblem = "no config yet";
+  for (;;) {
+    try {
+      const config = asRecord(await client.ws.request("server.getConfig", {}));
+      const environment = plainRecord(config.environment);
+      const environmentId =
+        environment === null ? undefined : stringValue(environment, "environmentId");
+      const models = catalogModels(config);
+      const slugs = new Set(
+        models.map((model) => stringValue(model, "slug")).filter((slug) => slug !== undefined),
+      );
+      const identityOk = environmentId === expectedEnvironmentId;
+      const catalogOk = ACTION_REQUIRED_MODELS.every((model) => slugs.has(model));
+      if (identityOk && catalogOk) return models;
+      lastProblem = `identityOk=${identityOk} catalogOk=${catalogOk} models=${models.length}`;
+    } catch (error) {
+      lastProblem = errorText(error);
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`actions preflight ${label}: getConfig never settled (${lastProblem})`);
+    }
+    await delay(POLL_INTERVAL_MS);
+  }
+}
+
+/**
+ * Actions-only preflight (also in --fixture-only mode): verified identity and
+ * Replay catalog, full-access peerLinks.pairClient, access:write probe session.
+ * With effort, also seeds gpuiReplay before any app spawn.
+ */
+async function verifyActionsPreflight(fx: TreeFixture, effort: boolean): Promise<void> {
+  const mainModels = await pollCatalog(fx.mainClient, fx.mainHandle.environmentId, "main");
+  record(
+    "actions preflight: main identity and Replay catalog via server.getConfig",
+    mainModels.length >= ACTION_REQUIRED_MODELS.length,
+    `models=${mainModels
+      .map((model) => stringValue(model, "slug") ?? "?")
+      .sort()
+      .join(",")}`,
+  );
+  const peerModels = await pollCatalog(fx.peerAClient, fx.peerAHandle.environmentId, "peer-a");
+  record(
+    "actions preflight: peer-a identity and Replay catalog via server.getConfig",
+    peerModels.length >= ACTION_REQUIRED_MODELS.length,
+    `models=${peerModels
+      .map((model) => stringValue(model, "slug") ?? "?")
+      .sort()
+      .join(",")}`,
+  );
+
+  // The Replay catalog carries no reasoning/effort option descriptor of its
+  // own; this is diagnostic only. Effort proof needs a separate isolated
+  // catalog fixture — never a paid provider.
+  let effortDescriptors = 0;
+  for (const model of mainModels) {
+    const capabilities = plainRecord(model.capabilities);
+    const descriptors = capabilities === null ? [] : listValue(capabilities, "optionDescriptors");
+    for (const entry of descriptors) {
+      const descriptor = plainRecord(entry);
+      const id = descriptor === null ? undefined : stringValue(descriptor, "id");
+      if (descriptor?.role === "reasoning" || (id !== undefined && /effort|thought/i.test(id))) {
+        effortDescriptors += 1;
+      }
+    }
+  }
+  record(
+    "actions preflight: Replay effort descriptor in catalog (diagnostic)",
+    effortDescriptors > 0,
+    `effortDescriptors=${effortDescriptors} (absent is expected for Replay; separate proof required)`,
+    false,
+  );
+
+  const pairResult = asRecord(
+    await fx.mainClient.ws.request("peerLinks.pairClient", { environmentId: fx.linkedEnv }),
+  );
+  if (typeof pairResult.credential === "string") rememberSecret(pairResult.credential);
+  const pairUrls = listValue(pairResult, "urls").filter(
+    (entry): entry is string => typeof entry === "string",
+  );
+  const pairOk =
+    pairResult.type === "credential" &&
+    pairResult.environmentId === fx.linkedEnv &&
+    pairUrls.includes(fx.peerAHandle.origin);
+  record(
+    "actions preflight: peerLinks.pairClient mints for the linked environment",
+    pairOk,
+    pairOk
+      ? `type=credential urls=${pairUrls.length} identityConfirmed=1`
+      : `type=${String(pairResult.type)} reason=${String(pairResult.reason)}`,
+  );
+  if (!pairOk)
+    throw new Error("peerLinks.pairClient did not mint a credential for the linked peer");
+
+  const probe = await connectExchangedClient(
+    fx.mainHandle.origin,
+    await mintScopedPairingCredential(fx.mainCtx, "gpui-spike-actions-probe"),
+    "gpui-spike-actions-probe",
+  );
+  const session = await fetchJson(`${fx.mainHandle.origin}/api/auth/session`, {
+    headers: bearer(probe.token),
+  });
+  const sessionRecord = asRecord(session.json);
+  const granted = [
+    ...listValue(sessionRecord, "permissions"),
+    ...listValue(sessionRecord, "scopes"),
+  ].filter((entry): entry is string => typeof entry === "string");
+  const scopeOk =
+    session.status === 200 &&
+    sessionRecord.authenticated === true &&
+    granted.includes("access:write") &&
+    granted.includes("orchestration:operate");
+  record(
+    "actions preflight: app scope list exchanges into an access:write session",
+    scopeOk,
+    `authenticated=${String(sessionRecord.authenticated)} granted=${granted.length}`,
+  );
+  if (!scopeOk) throw new Error("app scope list did not yield an access:write session");
+
+  if (effort) {
+    const { seedEffort } = await import("./effort.ts");
+    await seedEffort(fx.mainCtx, fx.mainClient);
+  }
+}
+
+async function runActionsApp(
+  fx: TreeFixture,
+  binaryPath: string,
+  appearance: "--dark" | "--light",
+  effort: boolean,
+): Promise<void> {
+  const grant = rememberSecret(
+    await mintScopedPairingCredential(fx.mainCtx, "gpui-spike-actions-app"),
+  );
+  const childEnv: NodeJS.ProcessEnv = { ...fx.mainCtx.env };
+  childEnv.HOME = fx.mainCtx.root;
+  childEnv.SPIKE_ORIGIN = fx.mainHandle.origin;
+  childEnv.SPIKE_ENVIRONMENT_ID = fx.mainHandle.environmentId;
+  childEnv.SPIKE_GRANT = grant;
+  childEnv.SPIKE_THREAD_ID = fx.localId;
+  childEnv.SPIKE_TREE_JSON = JSON.stringify(fx.treeJson);
+  childEnv.SPIKE_ACTIONS = "1";
+  if (effort) childEnv.SPIKE_EFFORT = "1";
+
+  const child = NodeChildProcess.spawn(binaryPath, ["--poc-tree-smoke", appearance], {
+    cwd: process.cwd(),
+    env: childEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const exitPromise = trackChild(child);
+  const queue = new ActionEventQueue();
+  const markers = new ActionMarkerRelease(fx.mainCtx.root);
+  let secretSeen = false;
+  let streamFailed = false;
+  let malformed = false;
+  let readyCount = 0;
+  let passCount = 0;
+  const seenReady = new Set<ActionStage>();
+
+  const safeStopChild = (): void => {
+    void stopChild(child).catch(() => undefined);
+  };
+
+  const oracleSettled = runActionsOracle({
+    mainClient: fx.mainClient,
+    peerAClient: fx.peerAClient,
+    localThreadId: fx.localId,
+    linkedThreadId: fx.linkedId,
+    mainProjectId: fx.mainProjectId,
+    baselineThreadIds: new Set([
+      fx.coordinatorId,
+      fx.localId,
+      fx.settledId,
+      fx.maestroId,
+      fx.linkedId,
+      fx.offlineId,
+    ]),
+    queue,
+    markers,
+    effort,
+    stopPeerA: async () => {
+      const pid = fx.peerAHandle.pid;
+      await fx.peerACtx.stopServer(fx.peerAHandle);
+      return pid;
+    },
+  }).then(
+    (result) => ({ ok: true as const, result }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+
+  const handleStdoutLine = (line: string): void => {
+    if (redact(line) !== line) secretSeen = true;
+    process.stdout.write(`${redact(line)}\n`);
+    const parsed = parseActionLine(line);
+    if (parsed === "malformed") {
+      malformed = true;
+      record("actions child line shape", false, "ACTION_READY line was not exact");
+      queue.fail(new Error("child printed a malformed ACTION_READY line"));
+      safeStopChild();
+      return;
+    }
+    if (parsed === null) return;
+    if (parsed.kind === "pass") {
+      passCount += 1;
+      queue.push(parsed);
+      return;
+    }
+    readyCount += 1;
+    if (seenReady.has(parsed.stage)) {
+      record("actions child stage uniqueness", false, `stage=${parsed.stage} printed twice`);
+      queue.fail(new Error(`child printed ACTION_READY ${parsed.stage} twice`));
+      safeStopChild();
+      return;
+    }
+    seenReady.add(parsed.stage);
+    queue.push(parsed);
+  };
+  const handleStderrLine = (line: string): void => {
+    if (redact(line) !== line) secretSeen = true;
+    if (line.trim().length > 0) process.stderr.write(`${redact(line)}\n`);
+  };
+
+  const onOverflow = (): void => {
+    streamFailed = true;
+    queue.fail(new Error("child output line exceeded the size bound"));
+    safeStopChild();
+  };
+  const stdoutPump = pumpLines(child.stdout, handleStdoutLine, onOverflow);
+  const stderrPump = pumpLines(child.stderr, handleStderrLine, onOverflow);
+  const streamsClosed = new Promise<void>((resolve) => {
+    let settled = false;
+    let endedStreams = 0;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const streamEnded = (): void => {
+      endedStreams += 1;
+      if (endedStreams >= 2) finish();
+    };
+    if (child.stdout) child.stdout.once("end", streamEnded);
+    else endedStreams += 1;
+    if (child.stderr) child.stderr.once("end", streamEnded);
+    else endedStreams += 1;
+    child.once("close", finish);
+    child.once("error", finish);
+  });
+
+  const raced = await Promise.race([
+    exitPromise.then((value) => ({ kind: "exit" as const, value })),
+    delay(CHILD_TIMEOUT_MS).then(() => ({ kind: "timeout" as const, value: null })),
+    oracleSettled.then((value) => ({ kind: "oracle" as const, value })),
+  ]);
+  let info: Awaited<typeof exitPromise>;
+  if (raced.kind === "timeout") {
+    record(
+      "actions child lifetime",
+      false,
+      `exceeded ${CHILD_TIMEOUT_MS}ms; stopping captured pid ${child.pid ?? "?"}`,
+    );
+    info = (await stopChild(child)) ?? { code: null, signal: "SIGKILL" };
+  } else if (raced.kind === "oracle") {
+    // The oracle failed (or finished) while the child still runs: abort the
+    // child by its tracked pid instead of waiting out the lifetime cap.
+    if (!raced.value.ok) safeStopChild();
+    const exited = await withTimeout(exitPromise, 30_000);
+    info = exited ?? (await stopChild(child)) ?? { code: null, signal: "SIGKILL" };
+  } else {
+    info = raced.value as Awaited<typeof exitPromise>;
+  }
+  if (passCount === 0) {
+    queue.fail(
+      new Error(`child exited (code=${info.code} signal=${info.signal}) before ACTION_PASS`),
+    );
+  }
+  const oracle = await withTimeout(oracleSettled, 90_000);
+  await withTimeout(streamsClosed, 5_000);
+  stdoutPump.flush();
+  stderrPump.flush();
+
+  record(
+    "actions oracle completed",
+    oracle !== null && oracle.ok,
+    oracle === null
+      ? "oracle did not settle within 90s of child exit"
+      : oracle.ok
+        ? `stages=${oracle.result.seenStages.length} pass=${oracle.result.passSeen}`
+        : errorText(oracle.error),
+  );
+  record(
+    "actions child line counts",
+    readyCount === ACTION_STAGES.length && passCount === 1 && !malformed,
+    `ready=${readyCount} pass=${passCount} malformed=${malformed}`,
+  );
+  record("actions child exit", info.code === 0, `code=${info.code} signal=${info.signal}`);
+  record(
+    "actions child output credential-clean",
+    !secretSeen && !streamFailed,
+    secretSeen
+      ? "redaction altered child output"
+      : "no known secret or credential shape in child output",
+  );
+  checkGpuiLogCredentialClean(fx.mainCtx.root);
+
+  if (
+    oracle === null ||
+    !oracle.ok ||
+    info.code !== 0 ||
+    readyCount !== ACTION_STAGES.length ||
+    passCount !== 1 ||
+    malformed
+  ) {
+    throw new Error(
+      `actions smoke failed (ready=${readyCount} pass=${passCount} exit=${info.code} oracleOk=${oracle?.ok === true})`,
     );
   }
 }
@@ -1622,23 +2025,35 @@ async function shutdownFromSignal(signal: string): Promise<void> {
 
 interface TreeArgs {
   readonly fixtureOnly: boolean;
+  readonly actions: boolean;
+  readonly effort: boolean;
   readonly binaryPath?: string | undefined;
   readonly appearance?: "--dark" | "--light" | undefined;
 }
 
 function parseArgs(argv: ReadonlyArray<string>): TreeArgs {
   let fixtureOnly = false;
+  let actions = false;
+  let effort = false;
   let binaryPath: string | undefined;
   let appearance: "--dark" | "--light" | undefined;
   for (const arg of argv) {
     if (arg === "--fixture-only") {
       if (fixtureOnly) throw new Error("duplicate --fixture-only");
       fixtureOnly = true;
+    } else if (arg === "--actions") {
+      if (actions) throw new Error("duplicate --actions");
+      actions = true;
+    } else if (arg === "--effort") {
+      if (effort) throw new Error("duplicate --effort");
+      effort = true;
     } else if (arg === "--dark" || arg === "--light") {
       if (appearance !== undefined) throw new Error("pass only one of --dark/--light");
       appearance = arg;
     } else if (arg.startsWith("-")) {
-      throw new Error("unknown flag (only --dark, --light, --fixture-only are accepted)");
+      throw new Error(
+        "unknown flag (only --dark, --light, --fixture-only, --actions, --effort are accepted)",
+      );
     } else if (binaryPath === undefined) {
       binaryPath = arg;
     } else {
@@ -1648,7 +2063,8 @@ function parseArgs(argv: ReadonlyArray<string>): TreeArgs {
   if (fixtureOnly && appearance !== undefined) {
     throw new Error("--fixture-only takes no appearance flag");
   }
-  return { fixtureOnly, binaryPath, appearance };
+  if (effort && !actions) throw new Error("--effort requires --actions");
+  return { fixtureOnly, actions, effort, binaryPath, appearance };
 }
 
 function requireExecutable(binaryPath: string | undefined): string {
@@ -1705,18 +2121,23 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   const peerBCtx = await createContext();
   activeContexts.push(peerBCtx);
   logLine(
-    `tree fixture: three disposable roots created (removed on exit); fixtureOnly=${args.fixtureOnly}`,
+    `tree fixture: three disposable roots created (removed on exit); fixtureOnly=${args.fixtureOnly} actions=${args.actions} effort=${args.effort}`,
   );
 
   let exitCode = 0;
   try {
-    const fx = await buildFixture({ mainCtx, peerACtx, peerBCtx });
+    const fx = await buildFixture({ mainCtx, peerACtx, peerBCtx }, args.actions);
     await validateFixture(fx);
+    if (args.actions) await verifyActionsPreflight(fx, args.effort);
     if (!args.fixtureOnly) {
       if (binaryPath === undefined || args.appearance === undefined) {
         throw new Error("app mode requires an executable and an appearance flag");
       }
-      await runApp(fx, binaryPath, args.appearance);
+      if (args.actions) {
+        await runActionsApp(fx, binaryPath, args.appearance, args.effort);
+      } else {
+        await runApp(fx, binaryPath, args.appearance);
+      }
     } else {
       logLine("tree fixture-only validation complete; app was not launched");
     }

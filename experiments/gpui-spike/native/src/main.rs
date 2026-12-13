@@ -22,6 +22,12 @@
 //!   verifies start → other → start selection from rendered state.
 //!   `--dark`/`--light` force the window appearance for this guarded
 //!   run only; the normal app always follows the system appearance.
+//! - `--poc-tree-smoke` with `SPIKE_ACTIONS=1`: same guarded tree
+//!   harness, but the PK-012 actions driver runs instead of the tree
+//!   steps (real control clicks + parent file markers). The further
+//!   guarded `SPIKE_EFFORT=1` (actions only) switches its create
+//!   steps to the `gpuiReplay` provider with a mandatory `high`
+//!   effort pick.
 //! - Phase 0 diagnostics (original workload, old `view::KCodeView`,
 //!   not the POC UI): `--benchmark`, `--benchmark-offscreen`,
 //!   `--live-smoke`, and `--synthetic`/`--phase0` keep their original
@@ -77,6 +83,12 @@ fn print_help() {
          \x20                        SPIKE_ENVIRONMENT_ID and SPIKE_TREE_JSON;\n\
          \x20                        SPIKE_THREAD_ID is the local member).\n\
          \x20                        Optional --dark or --light as above.\n\
+         \x20                        With SPIKE_ACTIONS=1 the PK-012\n\
+         \x20                        actions driver runs instead (parent\n\
+         \x20                        file markers); SPIKE_EFFORT=1\n\
+         \x20                        (actions only) adds the gpuiReplay\n\
+         \x20                        provider + mandatory high effort\n\
+         \x20                        create picks.\n\
          \x20 --poc-resume-smoke <workspace|error|connect>\n\
          \x20                        startup auto-resume proof on the normal\n\
          \x20                        root path. Requires a kcode-gpui-spike-\n\
@@ -146,13 +158,30 @@ fn require_click_thread_b(thread_a: &str) -> String {
 /// HOME, loopback origin matching the runtime file, grant, local
 /// thread) plus `SPIKE_ENVIRONMENT_ID` and a valid `SPIKE_TREE_JSON`
 /// fixture. Refusal reasons name the missing piece only — fixture
-/// values and the grant are never printed.
+/// values and the grant are never printed. The optional
+/// `SPIKE_ACTIONS=1` selects the PK-012 actions driver instead of
+/// the tree steps; the optional `SPIKE_EFFORT=1` (actions only)
+/// selects its effort-variant create picks. Any other value, or
+/// effort without actions, is refused with a fixed safe string.
 fn require_tree_smoke_guard(forced_dark: Option<bool>) -> (PathBuf, TreeSmokeParams) {
     let fail = |reason: &str| -> ! {
         println!("poc-tree-smoke: FAIL guard: {reason}");
         flush();
         std::process::exit(2);
     };
+    let actions = match std::env::var("SPIKE_ACTIONS") {
+        Ok(v) if v == "1" => true,
+        Ok(_) => fail("SPIKE_ACTIONS must be 1 when set"),
+        Err(_) => false,
+    };
+    let effort = match std::env::var("SPIKE_EFFORT") {
+        Ok(v) if v == "1" => true,
+        Ok(_) => fail("SPIKE_EFFORT must be 1 when set"),
+        Err(_) => false,
+    };
+    if effort && !actions {
+        fail("SPIKE_EFFORT requires SPIKE_ACTIONS=1");
+    }
     let base = require_live_smoke_guard("poc-tree-smoke");
     let environment_id = match std::env::var("SPIKE_ENVIRONMENT_ID") {
         Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
@@ -172,6 +201,8 @@ fn require_tree_smoke_guard(forced_dark: Option<bool>) -> (PathBuf, TreeSmokePar
         environment_id,
         info,
         forced_dark,
+        actions,
+        effort,
     };
     (base.home, params)
 }
@@ -297,6 +328,11 @@ fn run_poc(
     appearance: Option<WindowAppearance>,
 ) {
     kcode_gpui_spike::diagnostics::init(&home);
+    // Guarded tree runs split into the PK-011 tree proof and the
+    // PK-012 actions variant (`SPIKE_ACTIONS=1`); the latter drives
+    // the five-step sequence across two environments, so it gets
+    // the actions watchdog/driver below instead of the tree ones.
+    let tree_actions = tree.as_ref().is_some_and(|p| p.actions);
     // Watchdog backstop, independent of GPUI callbacks (locked screens
     // still get explicit draws from the driver, so this is only a guard
     // against a wedged step machine).
@@ -308,7 +344,15 @@ fn run_poc(
             // Generous backstops: the tree proof drives many real
             // switches across two environments plus the follow-up
             // round trip; the resume proof waits on cold startup.
-            PocMode::Tree => ("poc-tree-smoke", 300u64),
+            // The actions variant additionally waits on nine parent
+            // marker stages, each with its own ~90s step deadline.
+            PocMode::Tree => {
+                if tree_actions {
+                    ("poc-actions-smoke", 900u64)
+                } else {
+                    ("poc-tree-smoke", 300u64)
+                }
+            }
             PocMode::Resume => ("poc-resume-smoke", 180u64),
             PocMode::Normal => unreachable!("normal mode has no watchdog"),
         };
@@ -400,11 +444,23 @@ fn run_poc(
                     }
                     PocMode::Tree => {
                         let params = tree.clone().expect("tree smoke params");
-                        view.enable_poc_tree_smoke(params, cx);
+                        if params.actions {
+                            // Guarded actions variant: sets
+                            // `actions_smoke` in the enable method
+                            // (tree guard + SPIKE_ACTIONS=1 only).
+                            view.enable_poc_actions_smoke(params, cx);
+                        } else {
+                            view.enable_poc_tree_smoke(params, cx);
+                        }
                         if let Some(number) =
                             kcode_gpui_spike::poc::clicks::ns_window_number(window)
                         {
-                            println!("poc-tree-smoke: window_number={number}");
+                            let label = if tree_actions {
+                                "poc-actions-smoke"
+                            } else {
+                                "poc-tree-smoke"
+                            };
+                            println!("{label}: window_number={number}");
                             flush();
                         }
                     }
@@ -448,6 +504,46 @@ fn run_poc(
                     let done = cx
                         .update(|cx| {
                             driver_window.update(cx, |view, _window, _cx| view.poc_click_post())
+                        })
+                        .ok()
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                })
+                .detach();
+            } else if mode == PocMode::Tree && tree_actions {
+                // Actions driver: same shape as the tree driver —
+                // prepare inside a view update, deliver with no
+                // borrow held, draw one real frame, then verify.
+                // It runs instead of the old tree steps.
+                let executor = cx.background_executor().clone();
+                let driver_window = window;
+                cx.spawn(async move |cx| loop {
+                    executor.timer(Duration::from_millis(2)).await;
+                    let pending = match cx.update(|cx| {
+                        driver_window
+                            .update(cx, |view, window, cx| view.poc_actions_pre(window, cx))
+                    }) {
+                        Ok(pending) => pending,
+                        Err(_) => break,
+                    };
+                    if let Some(pending) = &pending {
+                        kcode_gpui_spike::poc::clicks::deliver_action_pending_click(pending);
+                    }
+                    let any_handle: gpui::AnyWindowHandle = driver_window.into();
+                    let draw_ok = cx.update(|cx| {
+                        any_handle.update(cx, |_view, window, cx| {
+                            PocRoot::draw_window(window, cx);
+                        })
+                    });
+                    if draw_ok.is_err() {
+                        break;
+                    }
+                    executor.timer(Duration::from_millis(2)).await;
+                    let done = cx
+                        .update(|cx| {
+                            driver_window.update(cx, |view, _window, cx| view.poc_actions_post(cx))
                         })
                         .ok()
                         .unwrap_or(true);

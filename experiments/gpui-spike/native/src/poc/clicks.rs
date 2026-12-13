@@ -394,6 +394,9 @@ pub fn record_row(id: &str, title: &str, bounds: Bounds<Pixels>) {
             },
         );
     });
+    // Actions driver (`--poc-tree-smoke` + SPIKE_ACTIONS=1) reuses
+    // these same row receipts; inert while its store is inactive.
+    super::actions::record_row(id, title, bounds);
 }
 
 /// Called by `poc.rs` on every chat header render. Stored only while
@@ -422,6 +425,7 @@ pub fn record_header(id: &str, title: &str) {
             seq: t.header_ctr,
         });
     });
+    super::actions::record_header(id, title);
 }
 
 /// Called by `poc.rs` from the row's real left mouse-down listener
@@ -452,6 +456,7 @@ pub fn record_mouse_down(id: &str) {
         *t.down_counts.entry(id.to_string()).or_insert(0) += 1;
         t.last_down_key = Some(id.to_string());
     });
+    super::actions::record_row_down(id);
 }
 
 /// Static classification of a disabled row's short reason:
@@ -488,6 +493,7 @@ pub fn record_disabled(id: &str, reason: &str) {
             },
         );
     });
+    super::actions::record_row_disabled(id, nonempty);
 }
 
 /// This window's own `NSWindow` number, or `None` off macOS / without
@@ -506,7 +512,7 @@ pub fn ns_window_number(window: &Window) -> Option<i64> {
     }
 }
 
-fn own_ns_view(window: &Window) -> usize {
+pub(super) fn own_ns_view(window: &Window) -> usize {
     #[cfg(target_os = "macos")]
     {
         mac::ns_view_ptr(window)
@@ -1232,11 +1238,136 @@ pub fn deliver_tree_pending_click(pending: &TreePendingClick) {
     }
 }
 
+// -- Actions smoke (`--poc-tree-smoke` + `SPIKE_ACTIONS=1`) -------------
+//
+// Same FIFO AppKit posting and GPUI-host hit-test refusal as the
+// click/tree drivers, generalized to a dynamically identified target
+// (a probe id such as `provider-2`, or a static row label). The
+// driver in `poc/actions.rs` prepares these inside a view update and
+// the binary delivers them after the update returns. Failure lines
+// carry the static stage/target labels, hit class, point
+// coordinates, and window number only.
+
+/// One prepared actions-mode mouse event, delivered outside the view
+/// borrow exactly like [`PendingClick`]. `target_label` is a probe
+/// id (kind + optional option index) or a static row label — never a
+/// thread id or any fixture value.
+pub struct ActionPendingClick {
+    pub kind: ClickKind,
+    pub stage: String,
+    pub target_label: String,
+    pub ns_x: f64,
+    pub ns_y: f64,
+    pub gpui_x: f32,
+    pub gpui_y: f32,
+    pub ns_view: usize,
+    pub window_number: i64,
+}
+
+struct ActionDeliveryRec {
+    last_hit_class: String,
+    last_ns_x: f64,
+    last_ns_y: f64,
+    last_gpui_x: f32,
+    last_gpui_y: f32,
+    last_window_number: i64,
+    ups_posted: u64,
+}
+
+impl Default for ActionDeliveryRec {
+    fn default() -> Self {
+        Self {
+            last_hit_class: "<none>".to_string(),
+            last_ns_x: 0.0,
+            last_ns_y: 0.0,
+            last_gpui_x: 0.0,
+            last_gpui_y: 0.0,
+            last_window_number: 0,
+            ups_posted: 0,
+        }
+    }
+}
+
+thread_local! {
+    static ACTION_DELIVERY: RefCell<ActionDeliveryRec> =
+        RefCell::new(ActionDeliveryRec::default());
+}
+
+fn with_action_delivery<R>(f: impl FnOnce(&mut ActionDeliveryRec) -> R) -> R {
+    ACTION_DELIVERY.with(|d| {
+        let mut d = d.borrow_mut();
+        f(&mut d)
+    })
+}
+
+/// Delivery diagnostics for the actions driver's failure lines:
+/// `(hit_class, ns_x, ns_y, gpui_x, gpui_y, window_number, ups)`.
+pub(super) fn action_delivery_snapshot() -> (String, f64, f64, f32, f32, i64, u64) {
+    with_action_delivery(|d| {
+        (
+            d.last_hit_class.clone(),
+            d.last_ns_x,
+            d.last_ns_y,
+            d.last_gpui_x,
+            d.last_gpui_y,
+            d.last_window_number,
+            d.ups_posted,
+        )
+    })
+}
+
+fn note_action_delivery(pending: &ActionPendingClick, hit_class: &str, window_number: i64) {
+    with_action_delivery(|d| {
+        d.last_hit_class = hit_class.to_string();
+        d.last_ns_x = pending.ns_x;
+        d.last_ns_y = pending.ns_y;
+        d.last_gpui_x = pending.gpui_x;
+        d.last_gpui_y = pending.gpui_y;
+        d.last_window_number = window_number;
+        if pending.kind == ClickKind::Up {
+            d.ups_posted += 1;
+        }
+    });
+}
+
+fn action_deliver_fail(
+    pending: &ActionPendingClick,
+    reason: &str,
+    hit_class: &str,
+    window_number: i64,
+) -> ! {
+    println!(
+        "poc-actions-smoke: FAIL stage={} reason={} kind={} target={}",
+        pending.stage,
+        reason,
+        pending.kind.label(),
+        pending.target_label
+    );
+    println!(
+        "poc-actions-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={}",
+        hit_class, pending.ns_x, pending.ns_y, pending.gpui_x, pending.gpui_y, window_number
+    );
+    flush_stdout();
+    std::process::exit(2);
+}
+
+/// Actions-mode counterpart of [`deliver_pending_click`].
+pub fn deliver_action_pending_click(pending: &ActionPendingClick) {
+    #[cfg(target_os = "macos")]
+    {
+        mac::deliver_action(pending);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        action_deliver_fail(pending, "unsupported_platform", "<none>", 0);
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use super::{
-        deliver_fail, note_delivery, note_tree_delivery, tree_deliver_fail, ClickKind,
-        PendingClick, TreePendingClick,
+        action_deliver_fail, deliver_fail, note_action_delivery, note_delivery, note_tree_delivery,
+        tree_deliver_fail, ActionPendingClick, ClickKind, PendingClick, TreePendingClick,
     };
     use gpui::Window;
     use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
@@ -1293,6 +1424,20 @@ mod mac {
             pending.window_number,
             &|reason, hit, wn| tree_deliver_fail(pending, reason, hit, wn),
             &|hit, wn| note_tree_delivery(pending, hit, wn),
+        );
+    }
+
+    pub fn deliver_action(pending: &ActionPendingClick) {
+        deliver_at(
+            pending.kind,
+            &pending.stage,
+            &pending.target_label,
+            pending.ns_x,
+            pending.ns_y,
+            pending.ns_view,
+            pending.window_number,
+            &|reason, hit, wn| action_deliver_fail(pending, reason, hit, wn),
+            &|hit, wn| note_action_delivery(pending, hit, wn),
         );
     }
 
@@ -1443,6 +1588,13 @@ pub struct TreeInfo {
 }
 
 /// Guarded `--poc-tree-smoke` parameters (grant is never printed).
+/// `actions` is the guarded PK-012 variant (`SPIKE_ACTIONS=1`): the
+/// actions driver in `poc/actions.rs` runs instead of the tree
+/// steps; unset, the PK-011 tree proof is unchanged. `effort` is
+/// the guarded effort variant (`SPIKE_EFFORT=1`, only ever set
+/// together with `actions`): the create steps then pick the
+/// `gpuiReplay` provider and a mandatory `high` effort instead of
+/// the plain Replay picks.
 #[derive(Clone)]
 pub struct TreeSmokeParams {
     pub grant: String,
@@ -1450,6 +1602,8 @@ pub struct TreeSmokeParams {
     pub environment_id: String,
     pub info: TreeInfo,
     pub forced_dark: Option<bool>,
+    pub actions: bool,
+    pub effort: bool,
 }
 
 impl std::fmt::Debug for TreeSmokeParams {
@@ -1459,6 +1613,8 @@ impl std::fmt::Debug for TreeSmokeParams {
             .field("environment_id", &self.environment_id)
             .field("grant", &"<redacted>")
             .field("forced_dark", &self.forced_dark)
+            .field("actions", &self.actions)
+            .field("effort", &self.effort)
             .finish()
     }
 }
@@ -3401,6 +3557,8 @@ mod tests {
             environment_id: "env-a".to_string(),
             info,
             forced_dark: Some(true),
+            actions: false,
+            effort: false,
         };
         let rendered = format!("{params:?}");
         assert!(!rendered.contains("do-not-print-this"), "{rendered}");

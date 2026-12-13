@@ -52,7 +52,14 @@
 //! views pin Aqua/DarkAqua and draw opaque paper surfaces, so stored
 //! sRGB run colors never resolve against the wrong appearance.
 //! [`Transcript::rendered_matches`] verifies a needle against the
-//! string actually stored in the native text view.
+//! string actually stored in the native text view. GFM tables lay
+//! out as TextKit table blocks (aligned columns, bordered rows,
+//! cells wrap inside their column, inline markup kept); they stay
+//! ordinary selectable text, so native copy and resize rewrap come
+//! from the text view itself, and scroll anchoring is unchanged.
+//! [`Transcript::table_verified`] proves a rendered table against
+//! the live attached window (measured cell bounds, wrapping,
+//! selection, palette) for shell inspection harnesses.
 
 mod render;
 
@@ -67,7 +74,10 @@ use gpui::{
     Window,
 };
 use kcode_composer::Palette;
-use render::{decode_action, is_http_url, render_message, RenderedSegment, RunAction};
+use render::{
+    decode_action, is_http_url, render_message, CellBg, CellFg, RenderedSegment, RunAction,
+    TableCellData,
+};
 
 /// Self-contained macOS layout proof for shell harnesses (e.g. a
 /// `--poc-smoke` flag) that can invoke it on the AppKit main thread.
@@ -78,10 +88,12 @@ use render::{decode_action, is_http_url, render_message, RenderedSegment, RunAct
 /// own code paths, then verifies measured height, detach/bottom
 /// detection, selection round-trip, glyph-anchor round-trip,
 /// prepend-anchor preservation, bottom-metrics purity, manual
-/// detachment, streaming while detached and following, and a
-/// prepend restore that stays detached. It never displays views, clicks,
-/// writes the pasteboard, or opens URLs. On non-macOS platforms it
-/// returns `Err` without touching AppKit.
+/// detachment, streaming while detached and following, a prepend
+/// restore that stays detached, and a 3-column GFM table measured
+/// in both palettes (cell bounds, wrapping, selection, stored
+/// colors, contrast) plus a narrower-resize rewrap. It never
+/// displays views, clicks, writes the pasteboard, or opens URLs.
+/// On non-macOS platforms it returns `Err` without touching AppKit.
 pub fn layout_proof() -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
@@ -173,6 +185,23 @@ fn anchor_for_utf16(segments: &[(String, usize)], index: usize) -> Option<(Strin
     Some((id.clone(), *len))
 }
 
+/// Joined-document `(loc, len)` ranges for every table cell of
+/// every segment, in segment order. `segments` yields each
+/// segment's UTF-16 length and its cells' segment-relative ranges.
+fn joined_table_ranges<'a>(
+    segments: impl Iterator<Item = (usize, &'a [(usize, usize)])>,
+) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut base = 0usize;
+    for (len, cells) in segments {
+        for &(loc, cell_len) in cells {
+            ranges.push((base + loc, cell_len));
+        }
+        base += len + SEPARATOR_UTF16;
+    }
+    ranges
+}
+
 /// Inverse of [`anchor_for_utf16`]: joined-document UTF-16 index for
 /// a `(message_id, intra-message offset)` anchor.
 fn utf16_for_anchor(segments: &[(String, usize)], id: &str, intra: usize) -> Option<usize> {
@@ -191,6 +220,8 @@ struct SegState {
     plain: String,
     codes: Vec<String>,
     utf16_len: usize,
+    /// Flattened table cells of this segment, in row-major order.
+    cells: Vec<TableCellData>,
 }
 
 impl SegState {
@@ -199,6 +230,11 @@ impl SegState {
             utf16_len: rendered.utf16_len(),
             plain: rendered.plain.clone(),
             codes: rendered.codes.clone(),
+            cells: rendered
+                .tables
+                .iter()
+                .flat_map(|table| table.rows.iter().flat_map(|row| row.iter().copied()))
+                .collect(),
             message,
         }
     }
@@ -403,6 +439,86 @@ impl Transcript {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (thread_id, needle);
+            false
+        }
+    }
+
+    /// Live table proof for shell harnesses: `true` only when this
+    /// transcript is attached to a real window with a palette
+    /// applied, at least one GFM table is rendered, and every cell
+    /// of every table passes measured inspection in the native
+    /// text view — positive in-container glyph bounds, pairwise
+    /// non-overlap, rows disjoint in column order, columns aligned
+    /// across rows, at least one cell wrapping past its first line,
+    /// a selection/substring round-trip per cell against the text
+    /// this transcript rendered, and stored run/block colors plus
+    /// appearance matching the applied palette. Expectations are
+    /// derived from the rendered cells themselves; no fixture text
+    /// is assumed. Always `false` without an attached native view
+    /// (non-macOS, pre-attach, headless tests, offscreen proofs).
+    /// The user's selection is restored.
+    pub fn table_verified(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let Some(native) = &self.native else {
+                return false;
+            };
+            let Some(palette) = self.applied_palette else {
+                return false;
+            };
+            let range_inputs: Vec<(usize, Vec<(usize, usize)>)> = self
+                .segments
+                .iter()
+                .map(|seg| {
+                    (
+                        seg.utf16_len,
+                        seg.cells.iter().map(|c| (c.loc, c.len)).collect(),
+                    )
+                })
+                .collect();
+            let ranges = joined_table_ranges(
+                range_inputs
+                    .iter()
+                    .map(|(len, cells)| (*len, cells.as_slice())),
+            );
+            let mut checks = Vec::new();
+            let mut range_iter = ranges.iter();
+            for seg in &self.segments {
+                for cell in &seg.cells {
+                    let Some(range) = range_iter.next().copied() else {
+                        return false;
+                    };
+                    let Some(text) = render::utf16_slice(&seg.plain, cell.loc, cell.len) else {
+                        return false;
+                    };
+                    checks.push(native::TableCellCheck {
+                        range,
+                        text: text.to_string(),
+                        table: cell.table,
+                        row: cell.row,
+                        column: cell.column,
+                        alignment: cell.alignment,
+                        fg: match cell.fg {
+                            CellFg::Text => palette.navy,
+                            CellFg::Link => palette.indigo,
+                            CellFg::InlineCode => palette.inline_text,
+                        },
+                        bg: match cell.bg {
+                            CellBg::None => None,
+                            CellBg::InlineCode => Some(palette.inline_bg),
+                        },
+                        block_bg: if cell.header {
+                            Some(palette.indigo_tint)
+                        } else {
+                            None
+                        },
+                    });
+                }
+            }
+            native.measure_table(&checks, palette, true).is_ok()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
             false
         }
     }
@@ -905,6 +1021,23 @@ mod tests {
         assert_eq!(bounds_follow(false, true, 300.0), (false, false));
         // Pure scroll to the bottom: follow, no forced pin needed.
         assert_eq!(bounds_follow(false, false, 0.0), (true, false));
+    }
+
+    #[test]
+    fn joined_table_ranges_offset_by_segment() {
+        let cells_a = [(2usize, 3usize), (6, 1)];
+        let cells_b = [(0usize, 4usize)];
+        let ranges = joined_table_ranges(
+            [(10usize, cells_a.as_slice()), (5, cells_b.as_slice())].into_iter(),
+        );
+        // Segment a at base 0; segment b at 10 + separator 2 = 12.
+        assert_eq!(ranges, vec![(2, 3), (6, 1), (12, 4)]);
+        assert!(joined_table_ranges(std::iter::empty()).is_empty());
+        // A segment without cells still advances the base.
+        let ranges = joined_table_ranges(
+            [(7usize, [].as_slice()), (3, [(1usize, 2usize)].as_slice())].into_iter(),
+        );
+        assert_eq!(ranges, vec![(10, 2)]);
     }
 
     #[test]

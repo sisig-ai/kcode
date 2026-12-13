@@ -419,6 +419,11 @@ impl Observed {
                 text,
                 reason,
             } => self.rejected.push((thread_id, text, reason)),
+            Event::Catalog { .. }
+            | Event::Requests { .. }
+            | Event::Response { .. }
+            | Event::Uncertain { .. }
+            | Event::Policy { .. } => {}
         }
     }
 
