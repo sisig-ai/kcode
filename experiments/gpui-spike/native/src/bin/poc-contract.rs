@@ -366,6 +366,7 @@ impl Observed {
                 self.threads = threads;
                 self.shell_seen = true;
             }
+            Event::Directory(_) => {}
             Event::Created(thread_id) => self.created.push(thread_id),
             Event::History {
                 thread_id,

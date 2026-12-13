@@ -33,12 +33,27 @@
 //! `OrchestrationV2ThreadHistoryPage`), fetched with the client's own
 //! HTTP client and bearer token. Error strings returned to the actor
 //! are fixed safe descriptions; server bodies are never surfaced.
+//!
+//! Thread keys passed to [`State::select`], [`State::thread`], and
+//! [`State::older`] are scoped keys (see `crate::tree`): a raw local
+//! id for the primary environment, or the reserved NUL-prefixed
+//! JSON tuple for a linked one. The actor keeps an independent
+//! `State` for linked threads. Linked keys decode against the raw
+//! peer thread id, and every emitted `History` / `Update` /
+//! `Working` / `Metadata` / `ThreadError` is remapped back to the
+//! scoped key, so nothing bleeds across environments. Linked
+//! older history routes through `peerLinks.threadHistoryPage`
+//! (per `packages/client-runtime/src/state/peerLinks.ts` and the
+//! server `PeerThreadRelay`) instead of the local HTTP contract.
+//! The local shell refuses NUL-prefixed wire ids: they are spoofed
+//! linked keys, never local threads.
 
 use super::metadata::{patch_from_thread_object, waiting_kind, MetaPatch};
 use super::{Event, Thread, ThreadMeta};
 use crate::live::{merge_thread_messages, model_selection_in_value};
 use crate::model::{Message, Project, Role};
-use serde_json::Value;
+use crate::tree;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// Run statuses on a shell thread row that mean the thread is working.
@@ -84,7 +99,13 @@ pub(super) struct State {
     /// runtime requests are absent; resolution still arrives via
     /// runtime-request events or an answered user-input item.
     pending_turns: HashMap<String, HashMap<String, String>>,
+    /// Raw selected thread id (the peer id for a linked selection,
+    /// whose scoped key lives in `selected_key`).
     selected_id: Option<String>,
+    /// Scoped selection key exactly as passed to `select`/`thread`;
+    /// the same raw id scoped to another environment still
+    /// invalidates the cached timeline.
+    selected_key: Option<String>,
     selected_messages: Vec<Message>,
     history_cursor: Option<String>,
     has_more: bool,
@@ -106,12 +127,71 @@ struct ParsedThread {
     pending: Option<Option<(String, String)>>,
 }
 
+/// Raw thread id behind a scoped selection key: the tuple member
+/// for a linked key, the key itself otherwise.
+fn raw_thread_id(key: &str) -> String {
+    tree::linked(key).map_or_else(|| key.to_string(), |(_, raw)| raw)
+}
+
+/// True for a NUL-prefixed key that is not a valid linked tuple:
+/// a spoofed linked key, refused instead of treated as a local id.
+fn is_spoofed_key(key: &str) -> bool {
+    key.starts_with('\0') && tree::linked(key).is_none()
+}
+
+/// Rewrite the thread id of every thread-scoped event to the
+/// scoped selection key the caller passed in.
+fn remap_thread_events(events: &mut [Event], scoped_key: &str) {
+    for event in events {
+        let slot = match event {
+            Event::History { thread_id, .. }
+            | Event::Update { thread_id, .. }
+            | Event::Working { thread_id, .. }
+            | Event::Metadata { thread_id, .. }
+            | Event::ThreadError { thread_id, .. } => thread_id,
+            _ => continue,
+        };
+        *slot = scoped_key.to_string();
+    }
+}
+
+/// `peerLinks.threadHistoryPage` request for one linked thread
+/// page, per `PeerLinkThreadHistoryInput`.
+fn peer_history_request(environment_id: &str, raw_thread_id: &str, cursor: &str) -> Value {
+    json!({
+        "environmentId": environment_id,
+        "threadId": raw_thread_id,
+        "cursor": cursor,
+    })
+}
+
+/// Safe description of a failed linked history call. Raw server
+/// bodies and causes never surface.
+fn safe_peer_history_error(error: &kcode_rpc::Error) -> String {
+    match error.status() {
+        Some(401 | 403) => "session is no longer authorized".to_string(),
+        Some(404) => "thread not found".to_string(),
+        _ => "could not load older history".to_string(),
+    }
+}
+
 impl State {
     fn shell_event(&self) -> Event {
         Event::Shell {
             projects: self.projects.clone(),
             threads: self.threads.clone(),
         }
+    }
+
+    /// Whether `thread_id` (a scoped key) names the current
+    /// selection. Linked keys require an exact scoped-key match:
+    /// the same raw id scoped to another environment is a
+    /// different selection. Local keys match on the raw id.
+    fn selected_for(&self, thread_id: &str) -> bool {
+        if self.selected_id.as_deref() != Some(raw_thread_id(thread_id).as_str()) {
+            return false;
+        }
+        tree::linked(thread_id).is_none() || self.selected_key.as_deref() == Some(thread_id)
     }
 
     /// Merged metadata currently held for one thread (default when a
@@ -307,7 +387,7 @@ impl State {
                 }
             }
             Some("project.removed") => {
-                if let Some(id) = str_field(value, "projectId") {
+                if let Some(id) = str_field(value, "projectId").filter(|id| !id.starts_with('\0')) {
                     if self.remove_project(&id) {
                         events.push(self.shell_event());
                     }
@@ -317,7 +397,8 @@ impl State {
                 let archived = value.get("location").and_then(Value::as_str) == Some("archive");
                 if let Some(thread) = value.get("thread") {
                     if archived {
-                        if let Some(id) = str_field(thread, "id") {
+                        if let Some(id) = str_field(thread, "id").filter(|id| !id.starts_with('\0'))
+                        {
                             self.remove_thread(&id, &mut events);
                         }
                     } else {
@@ -326,7 +407,7 @@ impl State {
                 }
             }
             Some("thread.removed") => {
-                if let Some(id) = str_field(value, "threadId") {
+                if let Some(id) = str_field(value, "threadId").filter(|id| !id.starts_with('\0')) {
                     self.remove_thread(&id, &mut events);
                 }
             }
@@ -388,38 +469,74 @@ impl State {
         events
     }
 
-    /// Select a thread. Switching to a different thread clears the
-    /// selected timeline and history cursor so no stale messages can
-    /// surface under the new thread; re-selecting the same thread
-    /// (resubscribe after reconnect) keeps the cache.
+    /// Select a thread by scoped key. The raw thread id is stored
+    /// (`selected_id`) alongside the scoped key, so a linked
+    /// decoder operates on the peer's own id. Switching to a
+    /// different thread clears the selected timeline and history
+    /// cursor so no stale messages can surface under the new
+    /// thread; re-selecting the same scoped thread (resubscribe
+    /// after reconnect) keeps the cache. The same raw id scoped
+    /// to another environment additionally clears every
+    /// raw-keyed cache entry (metadata, model, active run,
+    /// pending requests): those describe the previous
+    /// environment and must never bleed into the new selection.
     pub(super) fn select(&mut self, thread_id: &str) {
-        if self.selected_id.as_deref() == Some(thread_id) {
-            return;
+        let raw = raw_thread_id(thread_id);
+        if self.selected_id.as_deref() == Some(raw.as_str()) {
+            let prior_key = self.selected_key.clone();
+            match prior_key.as_deref() {
+                None => {
+                    self.selected_key = Some(thread_id.to_string());
+                    return;
+                }
+                Some(key) if key == thread_id => return,
+                Some(_) => {
+                    self.metas.remove(&raw);
+                    self.thread_models.remove(&raw);
+                    self.active_runs.remove(&raw);
+                    self.pending_runtime.remove(&raw);
+                    self.pending_turns.remove(&raw);
+                }
+            }
         }
-        self.selected_id = Some(thread_id.to_string());
+        self.selected_id = Some(raw);
+        self.selected_key = Some(thread_id.to_string());
         self.selected_messages.clear();
         self.history_cursor = None;
         self.has_more = false;
     }
 
-    /// Decode one thread stream value for `thread_id`. Snapshots emit
-    /// `History` with the merged selected timeline; message and
-    /// turn-item events emit one `Update` upsert each; run events emit
-    /// `Working` on transitions. Values for a thread other than the
-    /// selected one only refresh the model/run caches.
+    /// Decode one thread stream value for the scoped key
+    /// `thread_id`. Linked keys decode against the raw peer id
+    /// and every emitted thread-scoped event is remapped back to
+    /// the scoped key. Snapshots emit `History` with the merged
+    /// selected timeline; message and turn-item events emit one
+    /// `Update` upsert each; run events emit `Working` on
+    /// transitions. Values for a thread other than the selected
+    /// one only refresh the model/run caches.
     pub(super) fn thread(&mut self, thread_id: &str, value: &Value) -> Vec<Event> {
+        let raw = raw_thread_id(thread_id);
         if self.selected_id.is_none() {
-            self.selected_id = Some(thread_id.to_string());
+            self.selected_id = Some(raw.clone());
+            self.selected_key = Some(thread_id.to_string());
         }
-        let is_selected = self.selected_id.as_deref() == Some(thread_id);
-        let meta_before = self.meta_for(thread_id);
+        if tree::linked(thread_id).is_some() && self.selected_key.as_deref() != Some(thread_id) {
+            // Linked value for an environment other than the
+            // current scoped selection (stale subscription or
+            // cross-environment traffic): dropped whole, so
+            // neither its events nor its raw-keyed cache updates
+            // can bleed into the selected environment.
+            return Vec::new();
+        }
+        let is_selected = self.selected_for(thread_id);
+        let meta_before = self.meta_for(&raw);
         let mut events = match value.get("kind").and_then(Value::as_str) {
             Some("snapshot") => match projection_of(value) {
-                Some(projection) => self.thread_snapshot(thread_id, is_selected, value, projection),
+                Some(projection) => self.thread_snapshot(&raw, is_selected, value, projection),
                 None => {
                     if is_selected {
                         vec![Event::ThreadError {
-                            thread_id: thread_id.to_string(),
+                            thread_id: raw.clone(),
                             reason: UNSUPPORTED_PROJECTION_REASON.to_string(),
                         }]
                     } else {
@@ -427,12 +544,12 @@ impl State {
                     }
                 }
             },
-            Some("event") => self.thread_event(thread_id, is_selected, value),
+            Some("event") => self.thread_event(&raw, is_selected, value),
             Some("synchronized") | Some("unknown-event") => Vec::new(),
             Some(_) => {
                 if is_selected {
                     vec![Event::ThreadError {
-                        thread_id: thread_id.to_string(),
+                        thread_id: raw.clone(),
                         reason: UNSUPPORTED_PROJECTION_REASON.to_string(),
                     }]
                 } else {
@@ -445,7 +562,7 @@ impl State {
                         || projection.get("turnItems").is_some()
                         || projection.get("visibleTurnItems").is_some() =>
                 {
-                    self.thread_snapshot(thread_id, is_selected, value, projection)
+                    self.thread_snapshot(&raw, is_selected, value, projection)
                 }
                 _ => Vec::new(),
             },
@@ -455,16 +572,19 @@ impl State {
         // update changed any merged field. Other threads only refresh
         // the caches above.
         if is_selected {
-            let now = self.meta_for(thread_id);
+            let now = self.meta_for(&raw);
             let saw_history = events
                 .iter()
                 .any(|event| matches!(event, Event::History { .. }));
             if saw_history || now != meta_before {
                 events.push(Event::Metadata {
-                    thread_id: thread_id.to_string(),
+                    thread_id: raw.clone(),
                     meta: now,
                 });
             }
+        }
+        if raw != thread_id {
+            remap_thread_events(&mut events, thread_id);
         }
         events
     }
@@ -494,37 +614,62 @@ impl State {
         None
     }
 
-    /// The cached model selection for one thread, from shell rows,
-    /// thread projections, and run payloads. `None` when never seen.
+    /// The cached model selection for one thread (by scoped key),
+    /// from shell rows, thread projections, and run payloads.
+    /// `None` when never seen.
     pub(super) fn model_for_thread(&self, thread_id: &str) -> Option<Value> {
-        self.thread_models.get(thread_id).cloned()
+        self.thread_models.get(&raw_thread_id(thread_id)).cloned()
     }
 
-    /// The tracked active run for one thread, if any. Never a
-    /// `latestRunId`: only genuinely non-terminal runs are stored.
+    /// The tracked active run for one thread (by scoped key), if
+    /// any. Never a `latestRunId`: only genuinely non-terminal
+    /// runs are stored.
     pub(super) fn active_run(&self, thread_id: &str) -> Option<String> {
-        self.active_runs.get(thread_id).cloned()
+        self.active_runs.get(&raw_thread_id(thread_id)).cloned()
     }
 
-    /// Fetch the next older history page for the selected thread over
-    /// the real HTTP history contract and emit the merged `History`.
-    /// The request carries the bearer token in the authorization
+    /// Fetch the next older history page for the selected thread
+    /// and emit the merged `History`. A linked scoped key routes
+    /// through `peerLinks.threadHistoryPage` with the raw peer
+    /// thread id and the result is remapped to the scoped key;
+    /// a local key uses the real HTTP history contract. The local
+    /// request carries the bearer token in the authorization
     /// header and the orchestration protocol header, the opaque
-    /// cursor from the last snapshot/page, and no compact-id opt-in,
-    /// so item ids arrive complete. Failures map to fixed safe
-    /// descriptions; the server body is never read into the error.
+    /// cursor from the last snapshot/page, and no compact-id
+    /// opt-in, so item ids arrive complete. Failures map to fixed
+    /// safe descriptions; the server body is never read into the
+    /// error.
     pub(super) async fn older(
         &mut self,
         client: &kcode_rpc::Client,
         thread_id: &str,
     ) -> Result<Event, String> {
-        if self.selected_id.as_deref() != Some(thread_id) {
+        if is_spoofed_key(thread_id) {
+            return Err("older history is not available for this thread".to_string());
+        }
+        let linked = tree::linked(thread_id);
+        let raw = linked
+            .as_ref()
+            .map_or_else(|| thread_id.to_string(), |(_, raw)| raw.clone());
+        if !self.selected_for(thread_id) {
             return Err("older history is not available for this thread".to_string());
         }
         let cursor = match (&self.history_cursor, self.has_more) {
             (Some(cursor), true) => cursor.clone(),
             _ => return Err("no older history is available".to_string()),
         };
+        if let Some((environment_id, _)) = &linked {
+            let page = client
+                .call(
+                    "peerLinks.threadHistoryPage",
+                    peer_history_request(environment_id, &raw, &cursor),
+                )
+                .await
+                .map_err(|error| safe_peer_history_error(&error))?;
+            let mut event = self.apply_history_page(&raw, &page);
+            remap_thread_events(std::slice::from_mut(&mut event), thread_id);
+            return Ok(event);
+        }
         let url = format!(
             "{}/api/orchestration/threads/{}/history?cursor={}",
             client.origin().trim_end_matches('/'),
@@ -1158,7 +1303,7 @@ fn normalize_selection(value: &Value) -> Option<Value> {
 }
 
 fn parse_project(raw: &Value) -> Option<ParsedProject> {
-    let id = str_field(raw, "id").filter(|s| !s.is_empty())?;
+    let id = str_field(raw, "id").filter(|s| !s.is_empty() && !s.starts_with('\0'))?;
     let name = str_field(raw, "title")
         .or_else(|| str_field(raw, "name"))
         .unwrap_or_else(|| id.clone());
@@ -1189,9 +1334,11 @@ fn thread_is_working(raw: &Value) -> bool {
 }
 
 fn parse_thread(raw: &Value) -> Option<ParsedThread> {
+    // NUL-prefixed ids are spoofed linked keys, never local
+    // threads: refused here so no shell path can mint one.
     let id = str_field(raw, "id")
         .or_else(|| str_field(raw, "threadId"))
-        .filter(|s| !s.is_empty())?;
+        .filter(|s| !s.is_empty() && !s.starts_with('\0'))?;
     let model = raw
         .get("modelSelection")
         .filter(|v| v.is_object())
@@ -2681,5 +2828,344 @@ mod tests {
 
         // Unknown future item types are skipped, never half-rendered.
         assert!(activity_message(&json!({"id": "u1", "type": "future_thing"})).is_none());
+    }
+
+    fn linked_key(raw: &str) -> String {
+        tree::scoped("env-primary", "env-peer", raw)
+    }
+
+    #[test]
+    fn linked_snapshot_decodes_raw_and_remaps_to_scoped_key() {
+        let scoped = linked_key("t1");
+        let mut state = State::default();
+        state.select(&scoped);
+        assert_eq!(state.selected_id.as_deref(), Some("t1"), "raw id stored");
+        assert_eq!(state.selected_key.as_deref(), Some(scoped.as_str()));
+        let snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "from peer"}]),
+            json!([]),
+            json!([{"id": "r1", "threadId": "t1", "status": "completed"}]),
+        );
+        let events = state.thread(&scoped, &snap);
+        assert_eq!(events.len(), 2, "History plus Metadata: {events:?}");
+        assert!(matches!(
+            &events[0],
+            Event::History { thread_id, messages, .. }
+                if thread_id == &scoped && messages.len() == 1 && messages[0].text == "from peer"
+        ));
+        assert!(matches!(
+            &events[1],
+            Event::Metadata { thread_id, meta }
+                if thread_id == &scoped && meta.model.as_deref() == Some("showcase")
+        ));
+        assert_eq!(state.selected_messages.len(), 1);
+        assert_eq!(state.selected_messages[0].text, "from peer");
+        // Re-selecting the same scoped key keeps the cache.
+        state.select(&scoped);
+        assert_eq!(state.selected_messages.len(), 1);
+    }
+
+    #[test]
+    fn linked_updates_remap_and_caches_stay_on_raw_id() {
+        let scoped = linked_key("t1");
+        let mut state = State::default();
+        state.select(&scoped);
+        let run_event = json!({
+            "kind": "event", "sequence": 20,
+            "event": {"type": "run.updated", "threadId": "t1",
+                "payload": {"id": "r5", "threadId": "t1", "status": "running",
+                            "modelSelection": {"instanceId": "devReplay", "model": "peer-model"}}}
+        });
+        let events = state.thread(&scoped, &run_event);
+        assert!(
+            events.iter().any(|e| matches!(
+                e, Event::Working { thread_id, active } if thread_id == &scoped && *active
+            )),
+            "{events:?}"
+        );
+        assert!(events.iter().any(|e| matches!(
+            e, Event::Metadata { thread_id, .. } if thread_id == &scoped
+        )));
+        assert_eq!(state.active_run(&scoped).as_deref(), Some("r5"));
+        assert_eq!(
+            state.model_for_thread(&scoped),
+            Some(json!({"instanceId": "devReplay", "model": "peer-model"}))
+        );
+        let msg_event = json!({
+            "kind": "event", "sequence": 21,
+            "event": {"type": "message.updated", "threadId": "t1",
+                "payload": {"id": "m2", "threadId": "t1", "role": "assistant", "text": "peer reply"}}
+        });
+        let events = state.thread(&scoped, &msg_event);
+        assert!(
+            matches!(
+                &events[..],
+                [Event::Update { thread_id, message }]
+                    if thread_id == &scoped && message.text == "peer reply"
+            ),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn linked_and_local_instances_do_not_bleed() {
+        let scoped = linked_key("t1");
+        let mut local = State::default();
+        local.select("t1");
+        let local_snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "local text"}]),
+            json!([]),
+            json!([]),
+        );
+        let events = local.thread("t1", &local_snap);
+        assert!(matches!(
+            &events[0],
+            Event::History { thread_id, .. } if thread_id == "t1"
+        ));
+        // Same raw id in an independent linked decoder: its own
+        // timeline, its own caches, scoped events out.
+        let mut linked_state = State::default();
+        linked_state.select(&scoped);
+        let peer_snap = thread_snapshot(
+            json!([{"id": "m1", "role": "user", "text": "peer text"}]),
+            json!([]),
+            json!([]),
+        );
+        let events = linked_state.thread(&scoped, &peer_snap);
+        assert!(matches!(
+            &events[0],
+            Event::History { thread_id, .. } if thread_id == &scoped
+        ));
+        assert_eq!(local.selected_messages[0].text, "local text");
+        assert_eq!(linked_state.selected_messages[0].text, "peer text");
+        assert_eq!(
+            linked_state.model_for_thread("t1"),
+            local.model_for_thread("t1")
+        );
+        // A linked value reaching the local decoder under the raw
+        // id is just the local thread; no scoped key leaks out.
+        let events = local.thread("t1", &peer_snap);
+        assert!(events.iter().all(
+            |e| !matches!(e, Event::History { thread_id, .. } if tree::linked(thread_id).is_some())
+        ));
+    }
+
+    #[test]
+    fn two_linked_envs_same_raw_id_do_not_bleed() {
+        // One decoder serving two linked environments (the actor's
+        // single linked state): the same raw thread id scoped to
+        // env-b and then env-c must never share caches or events.
+        let key_b = tree::scoped("env-primary", "env-b", "t1");
+        let key_c = tree::scoped("env-primary", "env-c", "t1");
+        let mut snap_b = thread_snapshot(
+            json!([{"id": "mb", "role": "user", "text": "env-b text"}]),
+            json!([]),
+            json!([{"id": "r-b", "threadId": "t1", "status": "running"}]),
+        );
+        snap_b["hasMoreHistory"] = json!(true);
+        snap_b["historyCursor"] = json!("cur-b");
+        snap_b["projection"]["runtimeRequests"] = json!([{
+            "id": "q1", "kind": "user_input", "status": "pending",
+            "createdAt": "2026-12-12T10:00:00Z", "resolvedAt": null
+        }]);
+
+        let mut state = State::default();
+        state.select(&key_b);
+        let events = state.thread(&key_b, &snap_b);
+        assert!(
+            events.iter().any(|e| matches!(
+                e, Event::History { thread_id, messages, .. }
+                    if thread_id == &key_b && messages[0].text == "env-b text"
+            )),
+            "{events:?}"
+        );
+        assert_eq!(state.active_run(&key_b).as_deref(), Some("r-b"));
+        assert!(state.meta_for("t1").waiting, "env-b pending request waits");
+        assert_eq!(state.history_cursor.as_deref(), Some("cur-b"));
+        assert!(state.selected_for(&key_b));
+        assert!(!state.selected_for(&key_c), "exact scoped match required");
+
+        // Switching environment with the same raw id clears every
+        // raw-keyed cache, not just the timeline.
+        state.select(&key_c);
+        assert!(state.selected_messages.is_empty());
+        assert_eq!(state.history_cursor, None);
+        assert!(!state.has_more);
+        assert_eq!(state.meta_for("t1"), ThreadMeta::default());
+        assert_eq!(state.model_for_thread(&key_c), None);
+        assert_eq!(state.active_run(&key_c), None);
+        assert!(!state.metas.contains_key("t1"));
+        assert!(!state.thread_models.contains_key("t1"));
+        assert!(!state.active_runs.contains_key("t1"));
+        assert!(!state.pending_runtime.contains_key("t1"));
+        assert!(!state.pending_turns.contains_key("t1"));
+        assert!(state.selected_for(&key_c));
+        assert!(!state.selected_for(&key_b));
+
+        // A late env-b value is dropped whole: no events, and its
+        // cache updates do not refill env-c's selection.
+        let late = state.thread(&key_b, &snap_b);
+        assert!(late.is_empty(), "{late:?}");
+        assert!(state.selected_messages.is_empty());
+        assert_eq!(state.meta_for("t1"), ThreadMeta::default());
+        assert_eq!(state.model_for_thread(&key_c), None);
+        assert_eq!(state.active_run(&key_c), None);
+        assert_eq!(state.history_cursor, None);
+
+        // env-c values decode under the env-c key only.
+        let snap_c = thread_snapshot(
+            json!([{"id": "mc", "role": "user", "text": "env-c text"}]),
+            json!([]),
+            json!([]),
+        );
+        let events = state.thread(&key_c, &snap_c);
+        assert!(events.iter().any(|e| matches!(
+            e, Event::History { thread_id, messages, .. }
+                if thread_id == &key_c && messages.len() == 1 && messages[0].text == "env-c text"
+        )), "{events:?}");
+        assert_eq!(state.selected_messages.len(), 1);
+        assert_eq!(state.selected_messages[0].text, "env-c text");
+    }
+
+    #[test]
+    fn linked_missing_projection_is_scoped_and_foreign_owner_is_silent() {
+        let scoped = linked_key("t1");
+        let mut state = State::default();
+        state.select(&scoped);
+        let bare = json!({"kind": "snapshot", "snapshotSequence": 1});
+        let events = state.thread(&scoped, &bare);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(matches!(
+            &events[0],
+            Event::ThreadError { thread_id, reason }
+                if thread_id == &scoped
+                    && reason == "thread data format is not supported by this app"
+        ));
+        // A projection owned by another raw thread never surfaces.
+        let foreign = json!({
+            "kind": "snapshot", "snapshotSequence": 2, "hasMoreHistory": false,
+            "historyCursor": null,
+            "projection": {
+                "thread": {"id": "t-other", "title": "Other"},
+                "runs": [],
+                "messages": [{"id": "m9", "role": "user", "text": "not mine"}],
+                "turnItems": []
+            }
+        });
+        let events = state.thread(&scoped, &foreign);
+        assert!(events.is_empty(), "{events:?}");
+        assert!(state.selected_messages.is_empty());
+    }
+
+    #[test]
+    fn shell_refuses_nul_prefixed_wire_ids() {
+        // A linked-shaped key arriving as a wire id in the local
+        // shell must be refused, never treated as a local thread.
+        let spoof_key = "\0[\"env-peer\",\"t1\"]";
+        let snapshot = json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "projects": [
+                    {"id": spoof_key, "title": "Spoofed", "defaultModelSelection": null},
+                    {"id": "p1", "title": "Real", "defaultModelSelection": null}
+                ],
+                "threads": [
+                    {"id": spoof_key, "projectId": "p1", "title": "Spoofed",
+                     "updatedAt": "2026-12-12T10:00:00Z", "activeRunId": null, "status": "idle"},
+                    {"id": "t2", "projectId": "p1", "title": "Real",
+                     "updatedAt": "2026-12-12T10:00:00Z", "activeRunId": null, "status": "idle"}
+                ]
+            }
+        });
+        let mut state = State::default();
+        let events = state.shell(&snapshot);
+        match &events[0] {
+            Event::Shell { projects, threads } => {
+                assert_eq!(projects.len(), 1, "NUL project refused");
+                assert_eq!(threads.len(), 1, "NUL thread refused");
+                assert_eq!(threads[0].id, "t2");
+            }
+            other => panic!("expected Shell, got {other:?}"),
+        }
+        let update = json!({
+            "kind": "thread.updated", "sequence": 4, "location": "active",
+            "thread": {"id": spoof_key, "projectId": "p1", "title": "Spoofed",
+                       "updatedAt": "2026-12-12T11:00:00Z", "activeRunId": null, "status": "idle"}
+        });
+        assert!(state.shell(&update).is_empty(), "spoofed upsert refused");
+        let removed = json!({"kind": "thread.removed", "sequence": 5, "threadId": spoof_key});
+        assert!(state.shell(&removed).is_empty(), "spoofed removal refused");
+        assert_eq!(state.threads.len(), 1);
+        assert_eq!(tree::linked(&state.threads[0].id), None);
+    }
+
+    #[test]
+    fn peer_history_request_and_error_mapping_are_safe() {
+        assert_eq!(
+            peer_history_request("env-peer", "t1:with:colons", "cur-1"),
+            json!({"environmentId": "env-peer", "threadId": "t1:with:colons", "cursor": "cur-1"})
+        );
+        let scoped = linked_key("t1");
+        assert_eq!(raw_thread_id(&scoped), "t1");
+        assert!(!is_spoofed_key(&scoped));
+        assert!(is_spoofed_key("\0garbage"));
+        assert!(!is_spoofed_key("t1"));
+        // Local ids keep their exact form end to end.
+        assert_eq!(raw_thread_id("t1"), "t1");
+        let rpc = safe_peer_history_error(&kcode_rpc::Error::Rpc {
+            request_id: 3,
+            causes: vec![json!({"_tag": "Fail", "error": {"message": "marker-secret-cause"}})],
+        });
+        assert_eq!(rpc, "could not load older history");
+        assert!(!rpc.contains("marker-secret-cause"));
+        let unauthorized = safe_peer_history_error(&kcode_rpc::Error::Unauthorized {
+            status: 401,
+            body: "marker-secret-body".into(),
+        });
+        assert_eq!(unauthorized, "session is no longer authorized");
+        assert!(!unauthorized.contains("marker-secret-body"));
+    }
+
+    #[test]
+    fn linked_older_page_applies_raw_then_remaps() {
+        // `older()` composes apply_history_page(raw) with the
+        // remap (the peerLinks call itself needs a live client);
+        // pin that composition here.
+        let scoped = linked_key("t1");
+        let mut state = State::default();
+        state.select(&scoped);
+        let mut snap = thread_snapshot(
+            json!([{"id": "m3", "role": "user", "text": "three"}]),
+            json!([]),
+            json!([]),
+        );
+        snap["hasMoreHistory"] = json!(true);
+        snap["historyCursor"] = json!("cur-1");
+        let _ = state.thread(&scoped, &snap);
+        let page = json!({
+            "snapshotSequence": 9,
+            "items": [
+                {"position": 0, "visibility": "local", "sourceThreadId": "t1",
+                 "sourceItemId": "ti1",
+                 "item": {"id": "ti1", "type": "user_message", "messageId": "m1", "text": "one"}}
+            ],
+            "nextCursor": null,
+            "hasMoreHistory": false
+        });
+        let mut event = state.apply_history_page("t1", &page);
+        remap_thread_events(std::slice::from_mut(&mut event), &scoped);
+        match event {
+            Event::History {
+                thread_id,
+                messages,
+                has_more,
+            } => {
+                assert_eq!(thread_id, scoped);
+                assert!(!has_more);
+                let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+                assert_eq!(ids, ["m1", "m3"]);
+            }
+            other => panic!("expected History, got {other:?}"),
+        }
     }
 }

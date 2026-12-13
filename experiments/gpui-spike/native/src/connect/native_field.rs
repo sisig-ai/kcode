@@ -20,12 +20,24 @@
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Events from a native field, consumed by the panel that owns the receiver.
-#[derive(Debug)]
+///
+/// `Debug` is variant-only: the changed text is raw field contents —
+/// a pairing code from the secure field, or a pasted URL that may
+/// carry credentials — and must never reach a log line.
 pub(crate) enum FieldMsg {
     /// The field text changed (already read out of AppKit).
     Changed(String),
     /// Enter was pressed in the field (its action fired).
     Submit,
+}
+
+impl std::fmt::Debug for FieldMsg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            FieldMsg::Changed(_) => "Changed",
+            FieldMsg::Submit => "Submit",
+        })
+    }
 }
 
 /// One native text field plus the GPUI `NativeView` handle showing it.
@@ -507,5 +519,26 @@ unsafe fn ns_string(text: &str) -> objc2::rc::Retained<objc2::runtime::AnyObject
             length: text.len(),
             encoding: 4_usize
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FieldMsg;
+
+    #[test]
+    fn field_msg_debug_is_variant_only() {
+        // The changed text may be a pairing code or a pasted URL with
+        // credentials; Debug shows the variant name and nothing else.
+        let changed = format!("{:?}", FieldMsg::Changed("topsecret-marker".into()));
+        assert_eq!(changed, "Changed");
+        assert!(!changed.contains("topsecret-marker"));
+        let url = format!(
+            "{:?}",
+            FieldMsg::Changed("https://user:p4ss@evil.example/#frag".into())
+        );
+        assert_eq!(url, "Changed");
+        assert!(!url.contains("p4ss"));
+        assert_eq!(format!("{:?}", FieldMsg::Submit), "Submit");
     }
 }

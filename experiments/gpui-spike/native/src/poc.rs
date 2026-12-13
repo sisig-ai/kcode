@@ -10,6 +10,7 @@
 
 pub mod clicks;
 pub mod demo;
+pub mod sidebar;
 pub mod smoke;
 pub mod state;
 
@@ -216,6 +217,10 @@ pub struct PocRoot {
     /// True only under `--poc-click-smoke`: gates the one-time legacy
     /// re-borrow probe in the row callback. Never set interactively.
     click_smoke: bool,
+    /// Row-bounds/mouse-down smoke hooks (`clicks::record_row` /
+    /// `record_mouse_down` / `record_disabled`) are enabled under
+    /// `--poc-click-smoke` and `--poc-tree-smoke` only.
+    record_rows: bool,
     /// Sidebar filter: settled threads hidden unless active/working/
     /// waiting. Default false per brief.
     show_settled: bool,
@@ -283,12 +288,36 @@ impl PocRoot {
             pending_new_project: None,
             smoke: None,
             click_smoke: std::env::args_os().any(|a| a.to_str() == Some("--poc-click-smoke")),
+            record_rows: std::env::args_os()
+                .any(|a| matches!(a.to_str(), Some("--poc-click-smoke" | "--poc-tree-smoke"))),
             show_settled: false,
             thread_errors: BTreeMap::new(),
         };
         let palette = Palette::for_window(window);
         crate::diagnostics::record(if palette.dark { "dark" } else { "light" }, None);
-        root.session.send(Command::Discover);
+        // Startup path: the old smoke harnesses pair explicitly
+        // through their enable methods (no auto-resume there, ever);
+        // every other launch — normal app and `--poc-resume-smoke`
+        // alike — takes the one-shot AutoResume path, which falls
+        // back to discovery plus `Saved(None)` when nothing is saved.
+        let old_smoke = std::env::args_os().any(|a| {
+            matches!(
+                a.to_str(),
+                Some("--poc-smoke" | "--poc-live-smoke" | "--poc-click-smoke" | "--poc-tree-smoke")
+            )
+        });
+        if old_smoke {
+            root.session.send(Command::Discover);
+        } else {
+            // The auto-resume is an expected connection: without
+            // this the drain's stale-result guard would drop the
+            // actor's Connected (and the splash would never lift
+            // into the chat). Failure still clears the splash via
+            // Disconnected/Error/Saved handling in the drain.
+            root.expecting_connection = true;
+            root.state.auto_resuming = true;
+            root.session.send(Command::AutoResume);
+        }
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(16))
@@ -379,6 +408,10 @@ impl PocRoot {
                 self.state.mark_connecting();
                 self.session.send(Command::Resume);
             }
+            Intent::Forget => {
+                self.leave_session(cx, true);
+                return;
+            }
             Intent::Demo => {
                 self.enter_demo(cx);
                 return;
@@ -427,6 +460,10 @@ impl PocRoot {
         self.transcript
             .update(cx, |t, cx| t.replace(thread_id, page, cx));
         self.state.note_transcript_replace();
+        // Explicit opens (initial pick, selection, retry) start at
+        // the newest message; the transcript owner applies the
+        // jump after layout. Updates and load-earlier never jump.
+        self.transcript.update(cx, |t, cx| t.jump(cx));
         crate::diagnostics::record("timeline", Some(thread_id));
         self.thread_errors.remove(thread_id);
     }
@@ -459,6 +496,7 @@ impl PocRoot {
             Vec<crate::model::Project>,
             Vec<crate::session::Thread>,
         )> = None;
+        let mut last_directory: Option<(usize, crate::tree::Directory)> = None;
         let mut histories: BTreeMap<String, (usize, Vec<Message>, bool)> = BTreeMap::new();
         // Metadata is deferred past the shell application below: a
         // later-in-batch Metadata must not be overwritten by the
@@ -503,6 +541,9 @@ impl PocRoot {
                 }
                 Event::ThreadError { thread_id, reason } => {
                     deferred_errors.push((idx, thread_id, reason));
+                }
+                Event::Directory(directory) => {
+                    last_directory = Some((idx, directory));
                 }
                 other => simple.push(other),
             }
@@ -626,6 +667,7 @@ impl PocRoot {
                 | Event::Update { .. }
                 | Event::Working { .. }
                 | Event::Metadata { .. }
+                | Event::Directory(_)
                 | Event::ThreadError { .. } => {}
             }
         }
@@ -640,19 +682,21 @@ impl PocRoot {
         if let Some((shell_idx, projects, threads)) = last_shell {
             if live_now && !before_boundary(shell_idx) {
                 // Snapshot the outgoing thread's native draft before
-                // apply_shell repicks (only when it actually replaces
-                // the selection), under the current env key.
-                // `disappeared` includes the empty-shell case, where
-                // there is no replacement thread at all.
-                let disappeared = self
-                    .state
-                    .selected
-                    .as_ref()
-                    .is_some_and(|id| !threads.iter().any(|t| &t.id == id));
-                if disappeared || self.state.selected.is_none() {
-                    self.save_current_draft(cx);
-                }
+                // apply_shell repicks, under the current env key.
+                // Saving is a no-op without a selection, and saving
+                // a surviving selection's draft is harmless (the
+                // composer holds exactly that text).
+                let selected_before = self.state.selected.clone();
+                self.save_current_draft(cx);
                 let picked = self.state.apply_shell(projects, threads);
+                // Disappeared is judged AFTER the join, from the
+                // post-apply selection: a linked (or synthetic)
+                // selection resolves through the rebuilt directory
+                // rows even though it is absent from the local
+                // shell list, and must never blank its timeline on
+                // every snapshot.
+                let disappeared =
+                    selected_before.is_some() && self.state.selected.is_none();
                 match picked {
                     Some(id) => {
                         // Never leave the previous thread's timeline
@@ -665,6 +709,9 @@ impl PocRoot {
                         // apply_shell only picks an id present in
                         // the new shell; never Select a vanished one.
                         self.session.send(Command::Select(id));
+                        // An initial/replacement pick is an explicit
+                        // open: start at the newest message.
+                        self.transcript.update(cx, |t, cx| t.jump(cx));
                         // A reconnect may re-pick a thread whose draft was
                         // preserved under this same environment. This
                         // also replaces the outgoing composer text with
@@ -683,6 +730,16 @@ impl PocRoot {
                     }
                     None => {}
                 }
+            }
+        }
+
+        // Directory joins after the shell so synthetic rows rebuild
+        // against the freshest thread list in this batch; the actor
+        // emits Directory after Connected, so the boundary guard
+        // drops only a previous connection's directory.
+        if let Some((directory_idx, directory)) = last_directory {
+            if live_now && !before_boundary(directory_idx) {
+                self.state.apply_directory(directory);
             }
         }
 
@@ -785,6 +842,9 @@ impl PocRoot {
             .unwrap_or_default();
         self.state
             .note_created(&thread_id, &project_id, &demo::now_iso_utc());
+        // A newly created thread is an explicit open at its newest
+        // (empty) timeline.
+        self.transcript.update(cx, |t, cx| t.jump(cx));
         // A fresh thread starts with an empty composer.
         self.composer.update(cx, |c, cx| c.set_text("", cx));
         if self.state.source == Some(Source::Live) {
@@ -816,7 +876,7 @@ impl PocRoot {
     /// The actor sends fully merged field state, so a `None` can be an
     /// explicit clear (branch/worktree/effort): replace wholesale.
     fn apply_metadata(&mut self, thread_id: &str, meta: ThreadMeta) {
-        if let Some(thread) = self.state.threads.iter_mut().find(|t| t.id == thread_id) {
+        if let Some(thread) = self.state.thread_mut(thread_id) {
             thread.meta = meta;
         }
     }
@@ -854,6 +914,7 @@ impl PocRoot {
                 self.transcript
                     .update(cx, |t, cx| t.replace(thread_id, Vec::new(), cx));
                 self.state.note_transcript_replace();
+                self.transcript.update(cx, |t, cx| t.jump(cx));
                 crate::diagnostics::record("timeline", Some(thread_id));
             }
             Some(Source::Demo) => self.load_demo_thread(thread_id, cx),
@@ -869,6 +930,9 @@ impl PocRoot {
         cx: &mut Context<Self>,
     ) {
         if self.state.selected.as_deref() == Some(thread_id) {
+            // Re-clicking even the selected row is an explicit open:
+            // jump to the newest message (updates never do this).
+            self.transcript.update(cx, |t, cx| t.jump(cx));
             self.focus_composer(window, cx);
             return;
         }
@@ -885,6 +949,7 @@ impl PocRoot {
                 self.transcript
                     .update(cx, |t, cx| t.replace(thread_id, Vec::new(), cx));
                 self.state.note_transcript_replace();
+                self.transcript.update(cx, |t, cx| t.jump(cx));
                 crate::diagnostics::record("timeline", Some(thread_id));
             }
             Some(Source::Demo) => self.load_demo_thread(thread_id, cx),
@@ -896,6 +961,9 @@ impl PocRoot {
     }
 
     fn new_thread_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_is_linked() {
+            return;
+        }
         if self.state.screen != Screen::Chat {
             self.state.mark_error(
                 "Connect to KCode or start the demo before creating a thread.".to_string(),
@@ -951,6 +1019,7 @@ impl PocRoot {
                 self.transcript
                     .update(cx, |t, cx| t.replace(&created.id, Vec::new(), cx));
                 self.state.note_transcript_replace();
+                self.transcript.update(cx, |t, cx| t.jump(cx));
                 crate::diagnostics::record("timeline", Some(&created.id));
                 self.composer.update(cx, |c, cx| c.set_text("", cx));
                 self.focus_composer(window, cx);
@@ -963,6 +1032,11 @@ impl PocRoot {
     // -- Composer send / interrupt / retry --------------------------------
 
     fn handle_composer_send(&mut self, text: String, cx: &mut Context<Self>) {
+        // Linked threads are read-only in 2a: no send ever leaves
+        // this shell for them (the composer is not even rendered).
+        if self.selected_is_linked() {
+            return;
+        }
         let Some(thread_id) = self.state.selected.clone() else {
             return;
         };
@@ -1001,6 +1075,9 @@ impl PocRoot {
         let Some(thread_id) = self.state.selected.clone() else {
             return;
         };
+        if self.selected_is_linked() {
+            return;
+        }
         if !self.state.is_working(&thread_id) {
             // Escape with nothing running keeps the draft (composer rule);
             // there is nothing for the shell to do.
@@ -1049,6 +1126,9 @@ impl PocRoot {
             return;
         };
         if !matches!(self.state.source, Some(Source::Live) | Some(Source::Demo)) {
+            return;
+        }
+        if self.selected_is_linked() {
             return;
         }
         // Take the failure synchronously, before enqueue: a fast
@@ -1124,7 +1204,17 @@ impl PocRoot {
         cx.notify();
     }
 
+    /// Header Disconnect: switch server while retaining the saved
+    /// credentials for a later Resume.
     fn disconnect_action(&mut self, cx: &mut Context<Self>) {
+        self.leave_session(cx, false);
+    }
+
+    /// Leave the current session. `forget` additionally removes the
+    /// saved credentials (`Command::Disconnect`, the panel's Forget
+    /// this server); without it the session switches server and the
+    /// saved entry stays (`Command::SwitchServer`).
+    fn leave_session(&mut self, cx: &mut Context<Self>, forget: bool) {
         self.expecting_connection = false;
         self.pending_new_project = None;
         self.thread_errors.clear();
@@ -1134,8 +1224,15 @@ impl PocRoot {
         let was_demo = self.state.source == Some(Source::Demo);
         let selected = self.state.selected.clone().unwrap_or_default();
         self.state.mark_disconnected();
+        if forget {
+            self.state.apply_saved(None);
+        }
         if !was_demo {
-            self.session.send(Command::Disconnect);
+            if forget {
+                self.session.send(Command::Disconnect);
+            } else {
+                self.session.send(Command::SwitchServer);
+            }
             // Flush anything already queued: it belongs to the
             // connection just closed and must not land afterwards.
             let _ = self.session.drain();
@@ -1639,7 +1736,7 @@ impl PocRoot {
                 MouseButton::Left,
                 cx.listener(move |this, _ev, _window, _cx| {
                     crate::diagnostics::record("mouse-down", Some(&mouse_id));
-                    if this.click_smoke {
+                    if this.record_rows {
                         clicks::record_mouse_down(&mouse_id);
                     }
                 }),
@@ -1730,7 +1827,7 @@ impl PocRoot {
             .child(line1)
             .child(line2);
         let mut row = row.child(inner);
-        if self.click_smoke {
+        if self.record_rows {
             row = row.child(
                 gpui::canvas(
                     move |bounds, _window, _cx| {
@@ -1750,7 +1847,14 @@ impl PocRoot {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let visible = self.visible_threads();
+        // Local suite members render nested under their suite and
+        // Maestro threads under the Maestro section: neither is
+        // duplicated in the projects list.
+        let visible: Vec<crate::session::Thread> = self
+            .visible_threads()
+            .into_iter()
+            .filter(|t| !self.state.excluded_from_projects(t))
+            .collect();
         let mut groups = group_threads(&self.state.projects, &visible);
         if !self.show_settled {
             // Hide groups left empty only because their threads are
@@ -1776,6 +1880,12 @@ impl PocRoot {
             .pb(px(10.))
             .overflow_y_scroll()
             .track_scroll(&self.sidebar_scroll);
+        // Dedicated directory sections first (expanded by default,
+        // so their rows stay in view), then the project folders.
+        if self.state.source == Some(Source::Live) {
+            list = list.child(self.render_suites_section(palette, cx));
+        }
+        list = list.child(self.render_maestro_section(palette, cx));
         for group in &groups {
             let project_id = group.project.id.clone();
             let collapsed = self.state.collapsed.contains(&project_id);
@@ -2017,6 +2127,21 @@ impl PocRoot {
                             .child("Retry"),
                     ),
             );
+        } else if self.selected_is_linked() && !has_messages && !loading {
+            // Linked threads are read-only in 2a: with no loaded
+            // history to show, the exact notice is the view (the
+            // composer area shows it too, and blocks all mutations).
+            transcript_area = transcript_area.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(16.))
+                    .text_sm()
+                    .text_color(rgb(palette.slate))
+                    .child(sidebar::LINKED_READONLY_NOTICE),
+            );
         } else if loading && !has_messages {
             transcript_area = transcript_area.child(
                 div()
@@ -2064,6 +2189,60 @@ impl PocRoot {
         let selected_id = self.state.selected.clone().unwrap_or_default();
         let working = self.state.is_working(&selected_id);
         let draft_empty = self.composer.read(cx).text().trim().is_empty();
+
+        if self.selected_is_linked() {
+            // Read-only in 2a: no composer entity, no interrupt, no
+            // send affordance — just the exact notice.
+            return div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .border_t_1()
+                .border_color(rgb(palette.border))
+                .bg(rgb(palette.paper))
+                .px(px(16.))
+                .py(px(10.))
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .bg(rgb(palette.paper))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(palette.slate))
+                                .child(sidebar::LINKED_READONLY_NOTICE),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(palette.slate))
+                                        .child("Linked threads are read-only here."),
+                                )
+                                .child(
+                                    button_base("poc-send")
+                                        .bg(rgb(palette.hover_bg))
+                                        .text_color(rgb(palette.slate))
+                                        .child("Send"),
+                                ),
+                        ),
+                );
+        }
 
         let mut area = div()
             .flex_none()
@@ -2285,7 +2464,39 @@ impl Render for PocRoot {
             .text_color(rgb(palette.navy));
 
         match self.state.screen {
-            Screen::Connect => root.child(self.panel.clone()),
+            Screen::Connect => {
+                if self.state.auto_resuming {
+                    // Startup auto-resume in flight: progress only,
+                    // until it resolves to Chat or the connect panel
+                    // (with any terminal error visible there).
+                    root.child(
+                        div()
+                            .id("poc-auto-resume-progress")
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .bg(rgb(palette.mist))
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(palette.navy))
+                                    .child("Connecting to your saved server…"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(palette.slate))
+                                    .child("Resuming your saved session."),
+                            ),
+                    )
+                } else {
+                    root.child(self.panel.clone())
+                }
+            }
             Screen::Chat => {
                 let title = self
                     .state
@@ -2415,7 +2626,7 @@ impl Render for PocRoot {
                 };
                 let disconnect_label = match self.state.source {
                     Some(Source::Demo) => "Exit demo",
-                    _ => "Disconnect",
+                    _ => "Switch server",
                 };
                 let footer_text = match self.state.source {
                     Some(Source::Demo) => "Demo data stays on this Mac.".to_string(),
@@ -2505,7 +2716,9 @@ impl Render for PocRoot {
                     .state
                     .threads
                     .iter()
-                    .filter(|t| self.thread_is_visible(t))
+                    .filter(|t| {
+                        self.thread_is_visible(t) && !self.state.excluded_from_projects(t)
+                    })
                     .count();
                 let show_settled = self.show_settled;
                 let sidebar = div()
@@ -2546,8 +2759,9 @@ impl Render for PocRoot {
                             .flex_none()
                             .px(px(14.))
                             .pb(px(6.))
-                            .child(
+                            .child(self.with_row_canvas(
                                 button_base("poc-toggle-settled")
+                                    .relative()
                                     .h(px(24.))
                                     .text_xs()
                                     .font_weight(if show_settled {
@@ -2557,6 +2771,14 @@ impl Render for PocRoot {
                                     })
                                     .text_color(rgb(palette.indigo))
                                     .hover(|s| s.bg(rgb(palette.indigo_tint)))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _ev, _window, _cx| {
+                                            if this.record_rows {
+                                                clicks::record_mouse_down("__settled__");
+                                            }
+                                        }),
+                                    )
                                     .on_click(cx.listener(|this, _ev, _window, cx| {
                                         this.show_settled = !this.show_settled;
                                         cx.notify();
@@ -2566,7 +2788,15 @@ impl Render for PocRoot {
                                     } else {
                                         "Show settled"
                                     }),
+                                "__settled__",
+                                if show_settled {
+                                    "Hide settled"
+                                } else {
+                                    "Show settled"
+                                },
+                                None,
                             ),
+                        ),
                     )
                     .child(
                         div()
@@ -2605,9 +2835,11 @@ impl Render for PocRoot {
                 root.child(
                     div()
                         .id("poc-chat")
-                        .on_action(cx.listener(|this, _: &crate::chrome::NewThread, window, cx| {
-                            this.new_thread_action(window, cx);
-                        }))
+                        .on_action(
+                            cx.listener(|this, _: &crate::chrome::NewThread, window, cx| {
+                                this.new_thread_action(window, cx);
+                            }),
+                        )
                         .flex()
                         .flex_col()
                         .flex_1()

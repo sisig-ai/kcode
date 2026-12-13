@@ -33,8 +33,10 @@ use gpui::{
 };
 use kcode_gpui_spike::live::{LiveConfig, LiveHandle};
 use kcode_gpui_spike::model::synthetic_workspace;
+use kcode_gpui_spike::poc::clicks::{parse_tree_info, ResumeExpect, TreeSmokeParams};
 use kcode_gpui_spike::poc::smoke::{
-    demo_smoke_home, live_smoke_guard_from, verify_live_smoke_runtime, LiveSmokeGuard,
+    demo_smoke_home, is_temp_spike_home, live_smoke_guard_from, verify_live_smoke_runtime,
+    LiveSmokeGuard,
 };
 use kcode_gpui_spike::poc::PocRoot;
 use kcode_gpui_spike::view::KCodeView;
@@ -69,7 +71,18 @@ fn print_help() {
          \x20                        the same guarded harness (also requires\n\
          \x20                        SPIKE_THREAD_ID_B). Optional --dark or\n\
          \x20                        --light forces appearance for this run\n\
-         \x20                        only; never a global setting.\n\n\
+         \x20                        only; never a global setting.\n\
+         \x20 --poc-tree-smoke      real-mouse suite-tree proof against the\n\
+         \x20                        same guarded harness (also requires\n\
+         \x20                        SPIKE_ENVIRONMENT_ID and SPIKE_TREE_JSON;\n\
+         \x20                        SPIKE_THREAD_ID is the local member).\n\
+         \x20                        Optional --dark or --light as above.\n\
+         \x20 --poc-resume-smoke <workspace|error|connect>\n\
+         \x20                        startup auto-resume proof on the normal\n\
+         \x20                        root path. Requires a kcode-gpui-spike-\n\
+         \x20                        temp HOME and KCODE_HOME under it; never\n\
+         \x20                        touches the real home. Emits\n\
+         \x20                        AUTO_RESUME_PASS <mode> on success.\n\n\
          Phase 0 diagnostics (original workload, old spike window — not\n\
          the POC UI):\n\
          \x20 --benchmark           synthetic paint benchmark, prints p50/p95\n\
@@ -129,6 +142,107 @@ fn require_click_thread_b(thread_a: &str) -> String {
     thread_b
 }
 
+/// Guard for `--poc-tree-smoke`: the normal click/live guard (temp
+/// HOME, loopback origin matching the runtime file, grant, local
+/// thread) plus `SPIKE_ENVIRONMENT_ID` and a valid `SPIKE_TREE_JSON`
+/// fixture. Refusal reasons name the missing piece only — fixture
+/// values and the grant are never printed.
+fn require_tree_smoke_guard(forced_dark: Option<bool>) -> (PathBuf, TreeSmokeParams) {
+    let fail = |reason: &str| -> ! {
+        println!("poc-tree-smoke: FAIL guard: {reason}");
+        flush();
+        std::process::exit(2);
+    };
+    let base = require_live_smoke_guard("poc-tree-smoke");
+    let environment_id = match std::env::var("SPIKE_ENVIRONMENT_ID") {
+        Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
+        _ => fail("SPIKE_ENVIRONMENT_ID is unset or empty"),
+    };
+    let raw = match std::env::var("SPIKE_TREE_JSON") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => fail("SPIKE_TREE_JSON is unset or empty"),
+    };
+    let info = match parse_tree_info(&raw, &environment_id, &base.thread_id) {
+        Ok(info) => info,
+        Err(reason) => fail(&reason),
+    };
+    let params = TreeSmokeParams {
+        grant: base.grant,
+        origin: base.origin,
+        environment_id,
+        info,
+        forced_dark,
+    };
+    (base.home, params)
+}
+
+/// Parse `--poc-resume-smoke <workspace|error|connect>` (space or
+/// `=` form). `None` when the flag is absent; refusals are fixed
+/// safe strings.
+fn parse_resume_expect(args: &[String]) -> Option<Result<ResumeExpect, String>> {
+    let mut found: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--poc-resume-smoke" {
+            match args.get(i + 1) {
+                Some(next) if !next.starts_with("--") => found.push(next.clone()),
+                _ => {
+                    return Some(Err(
+                        "--poc-resume-smoke needs one of workspace, error, connect".to_string(),
+                    ));
+                }
+            }
+        } else if let Some(value) = arg.strip_prefix("--poc-resume-smoke=") {
+            found.push(value.to_string());
+        }
+        i += 1;
+    }
+    if found.is_empty() {
+        return None;
+    }
+    if found.len() > 1 {
+        return Some(Err("pass --poc-resume-smoke once".to_string()));
+    }
+    Some(match found[0].as_str() {
+        "workspace" => Ok(ResumeExpect::Workspace),
+        "error" => Ok(ResumeExpect::Error),
+        "connect" => Ok(ResumeExpect::Connect),
+        _ => Err("--poc-resume-smoke needs one of workspace, error, connect".to_string()),
+    })
+}
+
+/// Guard for `--poc-resume-smoke`: `HOME` must be a
+/// `kcode-gpui-spike-` temp home and `KCODE_HOME` must be set
+/// strictly under it, so the startup path can only ever read the
+/// disposable home's saved session and runtime record. No other
+/// environment is required (the saved file, or its absence, is the
+/// fixture). Returns the guarded HOME the session must use.
+fn require_resume_smoke_guard() -> PathBuf {
+    let fail = |reason: &str| -> ! {
+        println!("poc-resume-smoke: FAIL guard: {reason}");
+        flush();
+        std::process::exit(2);
+    };
+    let home_raw = match std::env::var("HOME") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => fail("HOME is unset"),
+    };
+    let home = PathBuf::from(&home_raw);
+    if !is_temp_spike_home(&home) {
+        fail("HOME is not a kcode-gpui-spike- temp home; refusing to use the real home");
+    }
+    let kcode_home_raw = match std::env::var("KCODE_HOME") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => fail("KCODE_HOME is unset"),
+    };
+    let kcode_home = PathBuf::from(&kcode_home_raw);
+    if kcode_home == home || !kcode_home.starts_with(&home) {
+        fail("KCODE_HOME is not under the temp HOME");
+    }
+    home
+}
+
 fn poc_smoke_home() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -156,6 +270,8 @@ enum PocMode {
     Demo,
     Live,
     Click,
+    Tree,
+    Resume,
 }
 
 /// Guarded `--poc-click-smoke` parameters (grant is never printed).
@@ -176,6 +292,8 @@ fn run_poc(
     mode: PocMode,
     live: Option<(String, String, String)>, // (grant, thread_id, origin)
     click: Option<ClickParams>,
+    tree: Option<TreeSmokeParams>,
+    resume: Option<ResumeExpect>,
     appearance: Option<WindowAppearance>,
 ) {
     kcode_gpui_spike::diagnostics::init(&home);
@@ -187,6 +305,11 @@ fn run_poc(
             PocMode::Demo => ("poc-smoke", 45u64),
             PocMode::Live => ("poc-live-smoke", 60u64),
             PocMode::Click => ("poc-click-smoke", 90u64),
+            // Generous backstops: the tree proof drives many real
+            // switches across two environments plus the follow-up
+            // round trip; the resume proof waits on cold startup.
+            PocMode::Tree => ("poc-tree-smoke", 300u64),
+            PocMode::Resume => ("poc-resume-smoke", 180u64),
             PocMode::Normal => unreachable!("normal mode has no watchdog"),
         };
         std::thread::spawn(move || {
@@ -275,6 +398,20 @@ fn run_poc(
                             flush();
                         }
                     }
+                    PocMode::Tree => {
+                        let params = tree.clone().expect("tree smoke params");
+                        view.enable_poc_tree_smoke(params, cx);
+                        if let Some(number) =
+                            kcode_gpui_spike::poc::clicks::ns_window_number(window)
+                        {
+                            println!("poc-tree-smoke: window_number={number}");
+                            flush();
+                        }
+                    }
+                    PocMode::Resume => {
+                        let expect = resume.expect("resume smoke params");
+                        view.enable_poc_resume_smoke(expect, cx);
+                    }
                     PocMode::Normal => view.on_activate(window, cx),
                 })
             })
@@ -311,6 +448,81 @@ fn run_poc(
                     let done = cx
                         .update(|cx| {
                             driver_window.update(cx, |view, _window, _cx| view.poc_click_post())
+                        })
+                        .ok()
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                })
+                .detach();
+            } else if mode == PocMode::Tree {
+                // Tree driver: same shape as the click driver —
+                // prepare inside a view update, deliver with no
+                // borrow held, draw one real frame, then verify.
+                let executor = cx.background_executor().clone();
+                let driver_window = window;
+                cx.spawn(async move |cx| loop {
+                    executor.timer(Duration::from_millis(2)).await;
+                    let pending = match cx.update(|cx| {
+                        driver_window.update(cx, |view, window, cx| view.poc_tree_pre(window, cx))
+                    }) {
+                        Ok(pending) => pending,
+                        Err(_) => break,
+                    };
+                    if let Some(pending) = &pending {
+                        kcode_gpui_spike::poc::clicks::deliver_tree_pending_click(pending);
+                    }
+                    let any_handle: gpui::AnyWindowHandle = driver_window.into();
+                    let draw_ok = cx.update(|cx| {
+                        any_handle.update(cx, |_view, window, cx| {
+                            PocRoot::draw_window(window, cx);
+                        })
+                    });
+                    if draw_ok.is_err() {
+                        break;
+                    }
+                    executor.timer(Duration::from_millis(2)).await;
+                    let done = cx
+                        .update(|cx| {
+                            driver_window.update(cx, |view, _window, _cx| view.poc_tree_post())
+                        })
+                        .ok()
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                })
+                .detach();
+            } else if mode == PocMode::Resume {
+                // Resume observer: step, draw one real frame, then
+                // confirm — the Phase 0 locked-screen pattern. It
+                // never clicks and never sends a session command.
+                let executor = cx.background_executor().clone();
+                let driver_window = window;
+                cx.spawn(async move |cx| loop {
+                    executor.timer(Duration::from_millis(2)).await;
+                    let pre_ok = cx.update(|cx| {
+                        driver_window.update(cx, |view, window, cx| {
+                            view.poc_resume_pre(window, cx);
+                        })
+                    });
+                    if pre_ok.is_err() {
+                        break;
+                    }
+                    let any_handle: gpui::AnyWindowHandle = driver_window.into();
+                    let draw_ok = cx.update(|cx| {
+                        any_handle.update(cx, |_view, window, cx| {
+                            PocRoot::draw_window(window, cx);
+                        })
+                    });
+                    if draw_ok.is_err() {
+                        break;
+                    }
+                    executor.timer(Duration::from_millis(2)).await;
+                    let done = cx
+                        .update(|cx| {
+                            driver_window.update(cx, |view, _window, cx| view.poc_resume_post(cx))
                         })
                         .ok()
                         .unwrap_or(true);
@@ -517,6 +729,9 @@ fn main() {
     }
     let poc_live_smoke = has("--poc-live-smoke");
     let poc_click_smoke = has("--poc-click-smoke");
+    let poc_tree_smoke = has("--poc-tree-smoke");
+    let resume_expect_arg = parse_resume_expect(&args);
+    let poc_resume_smoke = resume_expect_arg.is_some();
     let poc_smoke = has("--poc-smoke");
     let click_dark = has("--dark");
     let click_light = has("--light");
@@ -525,15 +740,19 @@ fn main() {
     let live_smoke = has("--live-smoke");
     let synthetic = has("--synthetic") || has("--phase0");
 
-    // Appearance forcing exists only inside the guarded click run:
-    // never a global/normal-app setting, never both at once.
-    if (click_dark || click_light) && !poc_click_smoke {
-        println!("poc-click-smoke: FAIL guard: --dark/--light require --poc-click-smoke");
+    // Appearance forcing exists only inside the guarded click/tree
+    // runs: never a global/normal-app setting, never both at once.
+    if (click_dark || click_light) && !poc_click_smoke && !poc_tree_smoke {
+        println!("poc-click-smoke: FAIL guard: --dark/--light require --poc-click-smoke or --poc-tree-smoke");
         flush();
         std::process::exit(2);
     }
-    if poc_click_smoke && click_dark && click_light {
-        println!("poc-click-smoke: FAIL guard: pass only one of --dark/--light");
+    if (poc_click_smoke || poc_tree_smoke) && click_dark && click_light {
+        if poc_tree_smoke {
+            println!("poc-tree-smoke: FAIL guard: pass only one of --dark/--light");
+        } else {
+            println!("poc-click-smoke: FAIL guard: pass only one of --dark/--light");
+        }
         flush();
         std::process::exit(2);
     }
@@ -552,6 +771,65 @@ fn main() {
         None
     };
 
+    // The tree and resume modes are standalone guarded runs: never
+    // combined with another poc smoke or a Phase 0 diagnostic.
+    if poc_tree_smoke
+        && (poc_click_smoke
+            || poc_live_smoke
+            || poc_smoke
+            || poc_resume_smoke
+            || benchmark
+            || benchmark_offscreen
+            || live_smoke
+            || synthetic)
+    {
+        println!("poc-tree-smoke: FAIL guard: pass only one poc smoke mode");
+        flush();
+        std::process::exit(2);
+    }
+    if poc_resume_smoke
+        && (poc_click_smoke
+            || poc_live_smoke
+            || poc_smoke
+            || benchmark
+            || benchmark_offscreen
+            || live_smoke
+            || synthetic)
+    {
+        println!("poc-resume-smoke: FAIL guard: pass only one poc smoke mode");
+        flush();
+        std::process::exit(2);
+    }
+
+    if poc_tree_smoke {
+        let (home, params) = require_tree_smoke_guard(click_forced_dark);
+        run_poc(
+            home,
+            PocMode::Tree,
+            None,
+            None,
+            Some(params),
+            None,
+            click_appearance,
+        );
+        return;
+    }
+    if poc_resume_smoke {
+        let result = resume_expect_arg.unwrap_or_else(|| {
+            Err("--poc-resume-smoke needs one of workspace, error, connect".to_string())
+        });
+        let expect = match result {
+            Ok(expect) => expect,
+            Err(reason) => {
+                println!("poc-resume-smoke: FAIL guard: {reason}");
+                flush();
+                std::process::exit(2);
+            }
+        };
+        let home = require_resume_smoke_guard();
+        run_poc(home, PocMode::Resume, None, None, None, Some(expect), None);
+        return;
+    }
     if poc_click_smoke {
         let guard = require_live_smoke_guard("poc-click-smoke");
         let thread_b = require_click_thread_b(&guard.thread_id);
@@ -566,6 +844,8 @@ fn main() {
                 origin: guard.origin,
                 forced_dark: click_forced_dark,
             }),
+            None,
+            None,
             click_appearance,
         );
         return;
@@ -578,16 +858,26 @@ fn main() {
             Some((guard.grant, guard.thread_id, guard.origin)),
             None,
             None,
+            None,
+            None,
         );
         return;
     }
     if poc_smoke {
-        run_poc(poc_smoke_home(), PocMode::Demo, None, None, None);
+        run_poc(
+            poc_smoke_home(),
+            PocMode::Demo,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
         return;
     }
     if benchmark || benchmark_offscreen || live_smoke || synthetic {
         run_phase0(benchmark, benchmark_offscreen, live_smoke, synthetic);
         return;
     }
-    run_poc(normal_home(), PocMode::Normal, None, None, None);
+    run_poc(normal_home(), PocMode::Normal, None, None, None, None, None);
 }

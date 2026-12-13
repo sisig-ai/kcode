@@ -15,6 +15,12 @@
 //!   mirror for validation, and the emitted intent. It is cleared on
 //!   submit and on every mode switch, is never Debug-formatted, defaulted,
 //!   logged, or persisted by this module.
+//! - The code's type (permanent vs one-time) is classified from the
+//!   secure field's mirror and shown as a label only; the contents are
+//!   never rendered as GPUI text, in errors, or in Debug output.
+//! - `Forget` is emitted only when a saved server exists — including
+//!   while a shell error is showing. The root owns the removal; this
+//!   panel only asks.
 //! - Inputs are validated before an intent is emitted; a failed submit
 //!   keeps focus handling in the panel and shows per-field errors.
 //! - Plain HTTP policy: loopback stays quiet (traffic never leaves the
@@ -36,13 +42,14 @@ use tokio::sync::mpsc::unbounded_channel;
 
 pub use model::Intent;
 use model::{
-    ConnectModel, FieldKind, Mode, PlainHttpWarning, PAIRING_CODE_GUIDANCE_LOCAL,
+    CodeKind, ConnectModel, FieldKind, Mode, PlainHttpWarning, PAIRING_CODE_GUIDANCE_LOCAL,
     PAIRING_CODE_GUIDANCE_REMOTE, PLAIN_HTTP_WARNING, PUBLIC_HTTP_BODY, PUBLIC_HTTP_HEADING,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ButtonAction {
     Resume,
+    Forget,
     Primary,
     RetryDiscover,
     TryAgain,
@@ -80,6 +87,7 @@ pub struct ConnectPanel {
     code_fallback_focus: FocusHandle,
     choice_focus: [FocusHandle; 3],
     resume_focus: FocusHandle,
+    forget_focus: FocusHandle,
     primary_focus: FocusHandle,
     retry_focus: FocusHandle,
     try_again_focus: FocusHandle,
@@ -129,6 +137,7 @@ impl ConnectPanel {
             code_fallback_focus: cx.focus_handle(),
             choice_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             resume_focus: cx.focus_handle(),
+            forget_focus: cx.focus_handle(),
             primary_focus: cx.focus_handle(),
             retry_focus: cx.focus_handle(),
             try_again_focus: cx.focus_handle(),
@@ -235,6 +244,12 @@ impl ConnectPanel {
                     cx.emit(intent);
                 }
             }
+            ButtonAction::Forget => {
+                if let Some(intent) = self.model.forget() {
+                    self.code_field.set_text("");
+                    cx.emit(intent);
+                }
+            }
             ButtonAction::Primary => self.submit_current(cx),
             ButtonAction::RetryDiscover => {
                 if let Some(intent) = self.model.discover() {
@@ -334,6 +349,7 @@ impl ConnectPanel {
     ) -> AnyElement {
         let focus = match action {
             ButtonAction::Resume => &self.resume_focus,
+            ButtonAction::Forget => &self.forget_focus,
             ButtonAction::Primary => &self.primary_focus,
             ButtonAction::RetryDiscover => &self.retry_focus,
             ButtonAction::TryAgain => &self.try_again_focus,
@@ -605,6 +621,29 @@ impl ConnectPanel {
         group.into_any_element()
     }
 
+    /// The type of the code currently in the secure field, as a label
+    /// only. Classification reads the mirror synced from the secure
+    /// field; the contents themselves never become GPUI text (the
+    /// native secure view masks them, and the fallback shows bullets).
+    fn code_type_note(&self) -> Option<AnyElement> {
+        let palette = self.palette();
+        let (text, color) = match self.model.code_kind()? {
+            CodeKind::Permanent => (
+                "Permanent code — will be saved automatically.",
+                rgb(palette.navy),
+            ),
+            CodeKind::OneTime => ("One-time code — never saved.", rgb(palette.slate)),
+        };
+        Some(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(text.to_string())
+                .into_any_element(),
+        )
+    }
+
     fn local_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.palette();
         let detected = self.model.local_origin.is_some();
@@ -630,7 +669,7 @@ impl ConnectPanel {
         } else {
             "Connect to local server"
         };
-        div()
+        let mut detail = div()
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -685,7 +724,11 @@ impl ConnectPanel {
                 "Pairing code",
                 PAIRING_CODE_GUIDANCE_LOCAL,
                 self.model.code_error.as_deref(),
-            ))
+            ));
+        if let Some(note) = self.code_type_note() {
+            detail = detail.child(note);
+        }
+        detail
             .child(div().flex().flex_row().justify_end().child(self.button(
                 cx,
                 "connect-primary",
@@ -748,22 +791,24 @@ impl ConnectPanel {
                     ),
             );
         }
-        detail = detail
-            .child(self.field_group(
-                cx,
-                FieldKind::Code,
-                "Pairing code",
-                PAIRING_CODE_GUIDANCE_REMOTE,
-                self.model.code_error.as_deref(),
-            ))
-            .child(div().flex().flex_row().justify_end().child(self.button(
-                cx,
-                "connect-primary",
-                primary_label,
-                ButtonKind::Accent,
-                self.model.can_connect_remote(),
-                ButtonAction::Primary,
-            )));
+        detail = detail.child(self.field_group(
+            cx,
+            FieldKind::Code,
+            "Pairing code",
+            PAIRING_CODE_GUIDANCE_REMOTE,
+            self.model.code_error.as_deref(),
+        ));
+        if let Some(note) = self.code_type_note() {
+            detail = detail.child(note);
+        }
+        detail = detail.child(div().flex().flex_row().justify_end().child(self.button(
+            cx,
+            "connect-primary",
+            primary_label,
+            ButtonKind::Accent,
+            self.model.can_connect_remote(),
+            ButtonAction::Primary,
+        )));
         detail.into_any_element()
     }
 
@@ -884,14 +929,28 @@ impl ConnectPanel {
                             .child(div().truncate().child(origin.to_string())),
                     ),
             )
-            .child(self.button(
-                cx,
-                "connect-resume",
-                label,
-                ButtonKind::Accent,
-                self.model.can_resume(),
-                ButtonAction::Resume,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(self.button(
+                        cx,
+                        "connect-resume",
+                        label,
+                        ButtonKind::Accent,
+                        self.model.can_resume(),
+                        ButtonAction::Resume,
+                    ))
+                    .child(self.button(
+                        cx,
+                        "connect-forget",
+                        "Forget this server",
+                        ButtonKind::Outline,
+                        self.model.can_forget(),
+                        ButtonAction::Forget,
+                    )),
+            )
             .into_any_element()
     }
 

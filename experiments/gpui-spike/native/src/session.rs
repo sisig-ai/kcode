@@ -20,9 +20,19 @@
 //! discovery is unavailable instead of falling back to a saved port;
 //! the reconnect timer retries discovery. Raw server errors never
 //! reach events.
+//!
+//! Alongside the shell, the actor subscribes `suites.subscribe` and
+//! fetches `peerLinks.names`/`peerLinks.list` (see `directory`),
+//! publishing [`Event::Directory`] after each change and clearing it
+//! whenever the server switches. Thread keys are scoped
+//! (`crate::tree`): local ids pass through unchanged, linked threads
+//! ride the relay subscription and the independent linked decoder,
+//! and sends/cancels on linked keys are refused without ever
+//! touching the local thread of the same raw id.
 
 mod commands;
 mod decode;
+mod directory;
 mod metadata;
 
 use std::collections::VecDeque;
@@ -80,6 +90,17 @@ pub enum Command {
     Older(String),
     Retry,
     Disconnect,
+    /// Drop the connection but keep the saved session: a later
+    /// `Resume`/`AutoResume` reconnects it. The directory is cleared
+    /// so nothing from the old server survives the switch.
+    SwitchServer,
+    /// One startup resume from the saved file: resumes when a saved
+    /// session exists, otherwise reports discovery plus `Saved(None)`
+    /// exactly like `Discover`. Later calls are ignored.
+    AutoResume,
+    /// Re-fetch the peer directory (and resubscribe suites when that
+    /// stream died); suites themselves arrive on their stream.
+    RefreshDirectory,
     ForceReconnect,
 }
 
@@ -100,6 +121,12 @@ pub enum Event {
         projects: Vec<Project>,
         threads: Vec<Thread>,
     },
+    /// The suite/peer directory for the connected server, emitted
+    /// after every suites snapshot and peer fetch. Cleared (the
+    /// default, empty directory) when the connection switches,
+    /// disconnects, or terminally fails, so no stale entries from
+    /// another server survive.
+    Directory(crate::tree::Directory),
     Created(String),
     History {
         thread_id: String,
@@ -146,6 +173,9 @@ impl std::fmt::Debug for Command {
             Command::Older(_) => "Older",
             Command::Retry => "Retry",
             Command::Disconnect => "Disconnect",
+            Command::SwitchServer => "SwitchServer",
+            Command::AutoResume => "AutoResume",
+            Command::RefreshDirectory => "RefreshDirectory",
             Command::ForceReconnect => "ForceReconnect",
         })
     }
@@ -164,6 +194,7 @@ impl std::fmt::Debug for Event {
             Event::Disconnected => "Disconnected",
             Event::Error(_) => "Error",
             Event::Shell { .. } => "Shell",
+            Event::Directory(_) => "Directory",
             Event::Created(_) => "Created",
             Event::History { .. } => "History",
             Event::Update { .. } => "Update",
@@ -193,6 +224,19 @@ const UNCERTAIN_CANCEL: &str =
 /// `Select` of the same id) instead of loading forever.
 const THREAD_LOAD_TIMEOUT: Duration = Duration::from_secs(15);
 const THREAD_LOAD_TIMEOUT_REASON: &str = "thread did not load in time; try again";
+/// A NUL-prefixed key that is not a valid linked tuple (see
+/// `crate::tree::linked`): a spoofed linked key, never a local id.
+const INVALID_THREAD_KEY_REASON: &str = "thread selection is not valid";
+/// Linked-environment threads are read-only from this app: sends and
+/// cancels are refused before any wire call, with no local fallback
+/// (a linked thread may share its raw id with a local thread).
+const LINKED_THREAD_READONLY_REASON: &str = "linked threads are read-only here";
+/// Visible resolution when both peer sources fail: the cached
+/// directory is republished (so loading resolves) beside this error.
+const PEERS_LOAD_FAILED_REASON: &str = "peer directory could not be loaded";
+/// Visible signal when the suites stream ends: the cached suites
+/// stay up, and a refresh (which resubscribes) is the retry path.
+const SUITES_STREAM_LOST_REASON: &str = "suites directory stream ended; retry";
 
 /// Handle to the actor. Send commands in, drain events out. Dropping
 /// the handle stops the actor and closes the socket only; saved
@@ -212,6 +256,7 @@ impl Session {
             .expect("tokio runtime for session actor");
         let (tx, cmd_rx) = mpsc::unbounded_channel::<Command>();
         let (dispatch_tx, dispatch_rx) = mpsc::unbounded_channel::<DispatchOutcome>();
+        let (peers_tx, peers_rx) = mpsc::unbounded_channel::<PeersOutcome>();
         let queue = events.clone();
         runtime.spawn(async move {
             let actor = Actor {
@@ -220,12 +265,21 @@ impl Session {
                 events: queue,
                 dispatch_tx,
                 dispatch_rx,
+                peers_tx,
+                peers_rx,
                 client: None,
                 endpoint: None,
                 shell_sub: None,
+                suites_sub: None,
                 thread_sub: None,
                 thread_sub_id: String::new(),
                 state: decode::State::default(),
+                linked_state: decode::State::default(),
+                directory: crate::tree::Directory::default(),
+                directory_generation: 0,
+                peers_fetch_seq: 0,
+                suites_seen: false,
+                auto_resume_done: false,
                 selected: None,
                 shell_threads: Vec::new(),
                 thread_load_due: None,
@@ -315,6 +369,53 @@ fn terminal(error: &kcode_rpc::Error) -> bool {
             | Error::EnvironmentMismatch { .. }
             | Error::IncompatibleProtocol { .. }
     ) || matches!(error.status(), Some(401 | 403 | 426))
+}
+
+/// How a failed `resume_saved` in a reconnect attempt stops the
+/// session: through the typed terminal shutdown (identity and
+/// credential refusals keep their exact re-pair wording) or with
+/// the transport's own safe message.
+enum ResumeStop {
+    Terminal(kcode_rpc::Error),
+    Visible(String),
+}
+
+/// Classify one `resume_saved` failure string (`poc::classify_error`)
+/// into its stop shape. The synthetic typed errors carry no bodies;
+/// only their [`safe_error`]/[`repair_message`] wording is ever
+/// shown. Every non-terminal kind — a transient exchange failure
+/// (remembered code retained), a rejected permanent code, storage
+/// trouble — stops with the message itself.
+fn resume_stop(reason: &str, expected_env: &str) -> ResumeStop {
+    use kcode_rpc::Error;
+    match poc::classify_error(reason) {
+        poc::ErrorKind::EnvironmentMismatch => ResumeStop::Terminal(Error::EnvironmentMismatch {
+            expected: expected_env.to_string(),
+            found: String::new(),
+        }),
+        poc::ErrorKind::CredentialsRejected => {
+            ResumeStop::Terminal(Error::Unauthorized {
+                status: 401,
+                body: String::new(),
+            })
+        }
+        poc::ErrorKind::Forbidden => {
+            ResumeStop::Terminal(Error::Forbidden {
+                status: 403,
+                body: String::new(),
+            })
+        }
+        poc::ErrorKind::UpgradeRequired => {
+            ResumeStop::Terminal(Error::UpgradeRequired {
+                status: 426,
+                body: String::new(),
+            })
+        }
+        poc::ErrorKind::IncompatibleProtocol => {
+            ResumeStop::Terminal(Error::IncompatibleProtocol { found: 0 })
+        }
+        _ => ResumeStop::Visible(reason.to_string()),
+    }
 }
 
 /// Safe re-pair wording for a terminal failure. Never echoes raw
@@ -496,8 +597,69 @@ fn load_settled(events: &[Event], thread_id: &str) -> bool {
 
 /// True when the selected thread is absent from an authoritative
 /// shell list (archived or deleted): its subscription is stale.
+/// Linked selections (and the escaped primary-local form) are never
+/// in the local shell, so a scoped key is never stale this way: its
+/// peer subscription, not the local shell, owns its lifetime.
 fn selection_is_stale(selected: Option<&str>, shell_threads: &[Thread]) -> bool {
-    selected.is_some_and(|id| !shell_threads.iter().any(|t| t.id == id))
+    selected.is_some_and(|id| {
+        crate::tree::linked(id).is_none() && !shell_threads.iter().any(|t| t.id == id)
+    })
+}
+
+/// True for a NUL-prefixed key that is not a valid linked tuple: a
+/// spoofed linked key, refused instead of falling back to a local
+/// thread of the same raw id.
+fn is_spoofed_key(key: &str) -> bool {
+    key.starts_with('\0') && crate::tree::linked(key).is_none()
+}
+
+/// True when `key` scopes a thread on a linked (non-primary)
+/// environment relative to the connected server's environment id.
+/// A linked key naming the primary itself is the escaped form of a
+/// hostile primary-local id and stays on the local route, decoding
+/// against its raw id.
+fn is_peer_scoped(key: &str, primary: Option<&str>) -> bool {
+    match crate::tree::linked(key) {
+        Some((env, _)) => primary.is_none_or(|primary| primary != env),
+        None => false,
+    }
+}
+
+/// True for the escaped primary-local form: a valid linked tuple
+/// naming the connected environment itself, which `tree::scoped`
+/// produces for a wire thread id that starts with NUL. Such ids are
+/// refused by select/older exactly like spoofed keys — subscribing
+/// the raw NUL id locally, or routing it to the peer relay for the
+/// primary environment, would both be wrong.
+fn is_escaped_primary_key(key: &str, primary: Option<&str>) -> bool {
+    match (crate::tree::linked(key), primary) {
+        (Some((env, _)), Some(primary)) => env == primary,
+        _ => false,
+    }
+}
+
+/// The subscription tag and payload for one scoped thread key: local
+/// keys keep the orchestration thread subscription on their raw id;
+/// peer-linked keys route through `peerLinks.subscribeThread` with
+/// the decoded `(environmentId, threadId)` pair (never split on
+/// colons). The peer payload is exactly that pair, per the contract.
+fn thread_subscription(key: &str, primary: Option<&str>) -> (&'static str, Value) {
+    if let Some((env, raw)) = crate::tree::linked(key) {
+        if primary.is_none_or(|primary| primary != env.as_str()) {
+            return (
+                directory::TAG_PEER_SUBSCRIBE_THREAD,
+                json!({ "environmentId": env, "threadId": raw }),
+            );
+        }
+        return (
+            TAG_SUBSCRIBE_THREAD,
+            json!({ "threadId": raw, "acceptBoundedSnapshot": true }),
+        );
+    }
+    (
+        TAG_SUBSCRIBE_THREAD,
+        json!({ "threadId": key, "acceptBoundedSnapshot": true }),
+    )
 }
 
 struct InFlight {
@@ -508,6 +670,21 @@ struct InFlight {
 struct DispatchOutcome {
     seq: u64,
     result: Result<(), kcode_rpc::Error>,
+}
+
+/// Outcome of one spawned peer-directory fetch. `generation` tags the
+/// connection epoch that launched it and `fetch_id` stamps the fetch
+/// itself: a fetch finishing after a switch, disconnect, outage, or
+/// fresh adoption (stale generation), or after a newer fetch was
+/// spawned in the same epoch (stale fetch id), is dropped instead of
+/// publishing another server's — or an older fetch's — peers.
+/// `publish` marks an explicit `RefreshDirectory` fetch, whose
+/// result is published even before the first suites snapshot.
+struct PeersOutcome {
+    generation: u64,
+    fetch_id: u64,
+    publish: bool,
+    peers: Option<Vec<crate::tree::Peer>>,
 }
 
 async fn next_value(sub: &mut Option<kcode_rpc::Subscription>) -> kcode_rpc::Result<Value> {
@@ -530,12 +707,33 @@ struct Actor {
     events: Arc<Mutex<VecDeque<Event>>>,
     dispatch_tx: mpsc::UnboundedSender<DispatchOutcome>,
     dispatch_rx: mpsc::UnboundedReceiver<DispatchOutcome>,
+    peers_tx: mpsc::UnboundedSender<PeersOutcome>,
+    peers_rx: mpsc::UnboundedReceiver<PeersOutcome>,
     client: Option<kcode_rpc::Client>,
     endpoint: Option<Endpoint>,
     shell_sub: Option<kcode_rpc::Subscription>,
+    suites_sub: Option<kcode_rpc::Subscription>,
     thread_sub: Option<kcode_rpc::Subscription>,
     thread_sub_id: String,
     state: decode::State,
+    /// Independent decoder for linked-environment selections, keyed
+    /// by scoped key; the local `state` never sees peer threads.
+    linked_state: decode::State,
+    /// Last published directory for the connected server.
+    directory: crate::tree::Directory,
+    /// Epoch of `directory`: bumped on every adoption, switch,
+    /// disconnect, terminal failure, and outage so a peer fetch
+    /// finishing late cannot publish into the wrong epoch.
+    directory_generation: u64,
+    /// Stamp of the most recently spawned peer fetch: outcomes with
+    /// an older stamp are dropped even within the same epoch.
+    peers_fetch_seq: u64,
+    /// True once a suites snapshot has been decoded in this epoch;
+    /// peer fetches cache silently until then so an empty-suites
+    /// directory is never published on their say-so.
+    suites_seen: bool,
+    /// `AutoResume` is a one-shot startup command.
+    auto_resume_done: bool,
     selected: Option<String>,
     shell_threads: Vec<Thread>,
     /// First-response deadline for the current thread subscription.
@@ -575,6 +773,99 @@ impl Actor {
 
     fn connected(&self) -> bool {
         self.client.is_some() && !self.down
+    }
+
+    /// The connected server's environment id, when one is adopted.
+    fn primary_env(&self) -> Option<&str> {
+        self.endpoint.as_ref().map(|e| e.environment_id.as_str())
+    }
+
+    fn emit_directory(&self) {
+        self.emit(Event::Directory(self.directory.clone()));
+    }
+
+    /// Clear the cached directory and invalidate in-flight peer
+    /// fetches, without emitting: callers that switch servers emit
+    /// the empty directory themselves at the right point.
+    fn reset_directory(&mut self) {
+        self.directory = crate::tree::Directory::default();
+        self.directory_generation = self.directory_generation.wrapping_add(1);
+        self.suites_seen = false;
+    }
+
+    /// Spawn the nonblocking peer fetch for the current connection
+    /// epoch, stamped with the next fetch id so an older fetch
+    /// finishing late is dropped. `publish` marks an explicit
+    /// refresh whose result goes out even before the first suites
+    /// snapshot. A slow or refused call never delays `Connected`
+    /// or shell traffic.
+    fn spawn_peers_fetch(&mut self, publish: bool) {
+        if !self.connected() {
+            return;
+        }
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        self.peers_fetch_seq = self.peers_fetch_seq.wrapping_add(1);
+        let generation = self.directory_generation;
+        let fetch_id = self.peers_fetch_seq;
+        let tx = self.peers_tx.clone();
+        tokio::spawn(async move {
+            let peers = directory::fetch_peers(&client).await;
+            let _ = tx.send(PeersOutcome {
+                generation,
+                fetch_id,
+                publish,
+                peers,
+            });
+        });
+    }
+
+    fn on_peers_outcome(&mut self, outcome: PeersOutcome) {
+        if outcome.generation != self.directory_generation
+            || outcome.fetch_id != self.peers_fetch_seq
+        {
+            return; // stale epoch or superseded fetch: drop older result
+        }
+        match outcome.peers {
+            Some(peers) => {
+                self.directory.peers = peers;
+                // Never publish an empty-suites directory on a peer
+                // fetch's say-so: until the first suites snapshot,
+                // the peers simply ride along with it (an explicit
+                // refresh publishes regardless).
+                if self.suites_seen || outcome.publish {
+                    self.emit_directory();
+                }
+            }
+            None => {
+                // Both sources failed: resolve loading with the
+                // cached directory and a visible failure. The next
+                // refresh retries; the connection itself is fine.
+                self.emit_directory();
+                self.emit(Event::Error(PEERS_LOAD_FAILED_REASON.to_string()));
+            }
+        }
+    }
+
+    /// One suites stream value: a decoded snapshot replaces the
+    /// cached suites and publishes the directory (carrying any
+    /// peers already fetched); a malformed value is an accessory
+    /// failure and keeps everything as it was.
+    fn on_suites_value(&mut self, value: &Value) {
+        if let Some(suites) = directory::decode_suites_value(value) {
+            self.directory.suites = suites;
+            self.suites_seen = true;
+            self.emit_directory();
+        }
+    }
+
+    /// Suites stream loss: the subscription is gone (a refresh or
+    /// reconnect resubscribes), cached suites stay published, and
+    /// the loss is visible with a retry path instead of silent.
+    fn on_suites_stream_error(&mut self) {
+        self.suites_sub = None;
+        self.emit(Event::Error(SUITES_STREAM_LOST_REASON.to_string()));
     }
 
     fn schedule_retry(&mut self) {
@@ -656,7 +947,9 @@ impl Actor {
     /// the UI once, and let the timer drive reconnect attempts.
     fn mark_outage(&mut self) {
         self.shell_sub = None;
+        self.suites_sub = None;
         self.thread_sub = None;
+        self.directory_generation = self.directory_generation.wrapping_add(1);
         self.clear_thread_load();
         if !self.down {
             self.down = true;
@@ -716,11 +1009,25 @@ impl Actor {
     /// re-pair `Error` so the UI lands on the connect screen with
     /// the message visible. No reconnect is scheduled.
     async fn terminal_shutdown(&mut self, error: &kcode_rpc::Error) {
+        let pending_reason = safe_error(error);
+        let visible = repair_message(error);
+        self.stop_session(&pending_reason, visible).await;
+    }
+
+    /// Stop the session with a visible error and the full terminal
+    /// teardown (pending items failed honestly, client closed, all
+    /// selected/shell/directory state cleared, no reconnect timer).
+    /// `pending_reason` words never-dispatched rejections;
+    /// `visible` is the `Error` the user sees. Saved credentials on
+    /// disk are untouched: a later explicit resume may retry, but
+    /// the reconnect timer never repeats a spent exchange.
+    async fn stop_session(&mut self, pending_reason: &str, visible: String) {
         self.want_connected = false;
         self.down = false;
         self.reconnect_due = None;
-        self.terminate_all_pending(&safe_error(error));
+        self.terminate_all_pending(pending_reason);
         self.shell_sub = None;
+        self.suites_sub = None;
         self.thread_sub = None;
         self.clear_thread_load();
         if let Some(client) = self.client.take() {
@@ -731,8 +1038,26 @@ impl Actor {
         self.shell_threads.clear();
         self.thread_sub_id.clear();
         self.state = decode::State::default();
+        self.linked_state = decode::State::default();
+        self.reset_directory();
         self.emit(Event::Disconnected);
-        self.emit(Event::Error(repair_message(error)));
+        self.emit_directory();
+        self.emit(Event::Error(visible));
+    }
+
+    /// Stop after a failed remembered-code resume in a reconnect
+    /// attempt. The one permitted exchange is spent (or no code
+    /// matched): stop visibly instead of letting the reconnect timer
+    /// exchange again. Identity and typed terminal kinds keep the
+    /// exact terminal-shutdown wording; every other classified
+    /// failure (transient exchange failure included, code retained
+    /// by the transport) stops with its own safe message. A manual
+    /// `Retry` is the only way back, through a fresh resume.
+    async fn stop_for_resume_failure(&mut self, reason: &str, expected_env: &str) {
+        match resume_stop(reason, expected_env) {
+            ResumeStop::Terminal(error) => self.terminal_shutdown(&error).await,
+            ResumeStop::Visible(visible) => self.stop_session(reason, visible).await,
+        }
     }
 
     /// After an authoritative shell list arrives, a selected thread
@@ -924,16 +1249,36 @@ impl Actor {
         Ok(())
     }
 
+    /// Subscribe the suites stream beside the shell. Accessory: a
+    /// failure here never drops the connection (the shell path owns
+    /// outage decisions), and `RefreshDirectory` resubscribes later.
+    async fn subscribe_suites(&mut self) -> Result<(), kcode_rpc::Error> {
+        let client = self.client.clone().ok_or(kcode_rpc::Error::Disconnected)?;
+        let sub = client
+            .subscribe(directory::TAG_SUITES_SUBSCRIBE, json!({}))
+            .await?;
+        self.suites_sub = Some(sub);
+        Ok(())
+    }
+
     async fn subscribe_thread(&mut self, thread_id: &str) -> Result<(), kcode_rpc::Error> {
         let client = self.client.clone().ok_or(kcode_rpc::Error::Disconnected)?;
+        // Defense in depth (Select refuses these first): an escaped
+        // primary NUL key never reaches either subscription tag.
+        if is_escaped_primary_key(thread_id, self.primary_env()) {
+            crate::diagnostics::record("subscribe-error", Some(thread_id));
+            return Err(kcode_rpc::Error::Protocol(
+                INVALID_THREAD_KEY_REASON.to_string(),
+            ));
+        }
         crate::diagnostics::record("subscribe", Some(thread_id));
-        let sub = match client
-            .subscribe(
-                TAG_SUBSCRIBE_THREAD,
-                json!({ "threadId": thread_id, "acceptBoundedSnapshot": true }),
-            )
-            .await
-        {
+        // `thread_id` is the scoped key: peer-linked keys subscribe
+        // through the relay tag with the decoded pair, local keys
+        // (and the escaped primary form) on the orchestration tag
+        // with the raw id. The scoped key itself is what the actor
+        // keeps in `thread_sub_id`/`selected` throughout.
+        let (tag, payload) = thread_subscription(thread_id, self.primary_env());
+        let sub = match client.subscribe(tag, payload).await {
             Ok(sub) => sub,
             Err(error) => {
                 crate::diagnostics::record("subscribe-error", Some(thread_id));
@@ -949,6 +1294,7 @@ impl Actor {
 
     async fn drop_subscriptions(&mut self) {
         self.shell_sub = None;
+        self.suites_sub = None;
         self.clear_thread_load();
         if let Some(mut sub) = self.thread_sub.take() {
             let _ = sub.interrupt().await;
@@ -980,6 +1326,8 @@ impl Actor {
         self.terminate_all_pending("connection changed");
         self.close_client().await;
         self.state = decode::State::default();
+        self.linked_state = decode::State::default();
+        self.reset_directory();
         self.selected = None;
         self.shell_threads.clear();
         self.thread_sub_id.clear();
@@ -1000,6 +1348,12 @@ impl Actor {
             }
             self.emit(Event::Error(reason));
         }
+        // Accessory directory: subscribe suites and start the peer
+        // fetch beside the shell. Failures here never outrages the
+        // fresh connection; the snapshot/fetch outcomes publish the
+        // directory when they land, after `Connected`.
+        let _ = self.subscribe_suites().await;
+        self.spawn_peers_fetch(false);
         self.emit(self.connected_event());
     }
 
@@ -1008,7 +1362,9 @@ impl Actor {
     /// announce Connected again, then replay queued sends identically.
     async fn resubscribe_after_reconnect(&mut self) -> bool {
         self.shell_sub = None;
+        self.suites_sub = None;
         self.thread_sub = None;
+        self.directory_generation = self.directory_generation.wrapping_add(1);
         self.clear_thread_load();
         // Refresh endpoint facts from the live descriptor (a local
         // restart on a new port keeps host class and environment).
@@ -1031,29 +1387,47 @@ impl Actor {
             }
             return false;
         }
+        // Accessory, like the shell resubscribe above but never
+        // outage-causing: a suites failure leaves the directory
+        // stream absent until the next reconnect or refresh.
+        let _ = self.subscribe_suites().await;
         // A refused thread resubscribe is held until after the
         // `Connected` announcement: the UI drops same-batch events
         // preceding its epoch boundary, so the scoped error must
         // land after `Connected` to stay visible.
         let mut thread_error: Option<Event> = None;
         if let Some(thread_id) = self.selected.clone() {
-            match self.subscribe_thread(&thread_id).await {
-                Ok(()) => {}
-                Err(error) if terminal(&error) => {
-                    self.terminal_shutdown(&error).await;
-                    return false;
-                }
-                Err(error) if ambiguous(&error) => return false,
-                Err(error) => {
-                    thread_error = Some(Event::ThreadError {
-                        thread_id: thread_id.clone(),
-                        reason: safe_error(&error),
-                    });
+            if is_escaped_primary_key(&thread_id, self.primary_env()) {
+                // Selected while no primary was known, now proven
+                // to be the primary's own NUL form: refuse it like
+                // Select would, clear the selection, subscribe
+                // nowhere (neither tag is correct for this key).
+                self.selected = None;
+                self.thread_sub_id.clear();
+                thread_error = Some(Event::ThreadError {
+                    thread_id,
+                    reason: INVALID_THREAD_KEY_REASON.to_string(),
+                });
+            } else {
+                match self.subscribe_thread(&thread_id).await {
+                    Ok(()) => {}
+                    Err(error) if terminal(&error) => {
+                        self.terminal_shutdown(&error).await;
+                        return false;
+                    }
+                    Err(error) if ambiguous(&error) => return false,
+                    Err(error) => {
+                        thread_error = Some(Event::ThreadError {
+                            thread_id: thread_id.clone(),
+                            reason: safe_error(&error),
+                        });
+                    }
                 }
             }
         }
         self.down = false;
         self.reset_backoff();
+        self.spawn_peers_fetch(false);
         self.emit(self.connected_event());
         self.try_launch();
         if let Some(event) = thread_error {
@@ -1085,20 +1459,48 @@ impl Actor {
                 Ok(found) if found.environment_id == old_endpoint.environment_id => {
                     if found.origin != old_endpoint.origin {
                         let token = old_client.token().to_string();
-                        return match poc::resume(&found, &token).await {
+                        // Remembered-code resume: one bearer-401
+                        // re-exchange at most (inside `resume_saved`),
+                        // and the returned token is always persisted.
+                        return match poc::resume_saved(&self.home, &found, &token).await {
                             Ok(client) => {
-                                self.client = Some(client);
-                                self.endpoint = Some(found.clone());
-                                let _ = poc::save(
+                                let new_token = client.token().to_string();
+                                // Persist before adopting: a session
+                                // whose fresh token cannot be stored
+                                // is closed and failed visibly, never
+                                // adopted on a silent save loss.
+                                let saved = poc::save(
                                     &self.home,
                                     &Saved {
-                                        endpoint: found,
-                                        token,
+                                        endpoint: found.clone(),
+                                        token: new_token,
                                     },
                                 );
-                                self.resubscribe_after_reconnect().await
+                                match saved {
+                                    Ok(()) => {
+                                        self.client = Some(client);
+                                        self.endpoint = Some(found);
+                                        self.resubscribe_after_reconnect().await
+                                    }
+                                    Err(reason) => {
+                                        let _ = client.close().await;
+                                        self.stop_session(&reason, reason.clone()).await;
+                                        false
+                                    }
+                                }
                             }
-                            Err(_) => false,
+                            // Discovery just succeeded on this origin,
+                            // so this failure is past the descriptor
+                            // gate: the one permitted exchange may be
+                            // spent. Stop visibly (classified) instead
+                            // of exchanging again on every timer tick;
+                            // the remembered code is retained on
+                            // transient failures for a manual retry.
+                            Err(reason) => {
+                                let expected = old_endpoint.environment_id.clone();
+                                self.stop_for_resume_failure(&reason, &expected).await;
+                                false
+                            }
                         };
                     }
                 }
@@ -1115,8 +1517,50 @@ impl Actor {
                 Err(_) => return false,
             }
         }
+        let token = old_client.token().to_string();
         match old_client.reconnect().await {
             Ok(()) => self.resubscribe_after_reconnect().await,
+            // Same-port bearer revoked (401): the plain reconnect
+            // can never succeed with this token, but a remembered
+            // permanent code may mint a fresh one. Exactly one
+            // `resume_saved` attempt (bearer first, at most one
+            // exchange inside it); any failure stops visibly and
+            // classified instead of looping on the timer.
+            Err(error) if error.status() == Some(401) => {
+                match poc::resume_saved(&self.home, &old_endpoint, &token).await {
+                    Ok(client) => {
+                        let new_token = client.token().to_string();
+                        // Persist before adopting (see the
+                        // port-change path): close and stop visibly
+                        // on a save failure instead of adopting a
+                        // session whose token would be lost.
+                        let saved = poc::save(
+                            &self.home,
+                            &Saved {
+                                endpoint: old_endpoint.clone(),
+                                token: new_token,
+                            },
+                        );
+                        match saved {
+                            Ok(()) => {
+                                self.client = Some(client);
+                                self.endpoint = Some(old_endpoint);
+                                self.resubscribe_after_reconnect().await
+                            }
+                            Err(reason) => {
+                                let _ = client.close().await;
+                                self.stop_session(&reason, reason.clone()).await;
+                                false
+                            }
+                        }
+                    }
+                    Err(reason) => {
+                        let expected = old_endpoint.environment_id.clone();
+                        self.stop_for_resume_failure(&reason, &expected).await;
+                        false
+                    }
+                }
+            }
             Err(error) => {
                 if terminal(&error) {
                     self.terminal_shutdown(&error).await;
@@ -1161,23 +1605,50 @@ impl Actor {
     }
 
     async fn connect_with(&mut self, endpoint: Endpoint, code: &str) {
-        let client = match poc::pair(&endpoint, code).await {
+        // `pair_remember` pairs as `pair` does and additionally
+        // persists a permanent code for later 401 re-exchanges; the
+        // returned token is saved below exactly as before.
+        let client = match poc::pair_remember(&self.home, &endpoint, code).await {
             Ok(client) => client,
             Err(reason) => {
                 self.emit(Event::Error(reason));
                 return;
             }
         };
-        let save_result = poc::save(
+        // Persist before adopting: on a save failure the fresh
+        // client is closed and the failure shown, never adopted on
+        // a token that would silently vanish on restart.
+        if let Err(reason) = poc::save(
             &self.home,
             &Saved {
                 endpoint: endpoint.clone(),
                 token: client.token().to_string(),
             },
-        );
-        self.adopt_fresh(client, endpoint).await;
-        if let Err(reason) = save_result {
+        ) {
+            let _ = client.close().await;
             self.emit(Event::Error(reason));
+            return;
+        }
+        self.adopt_fresh(client, endpoint).await;
+    }
+
+    /// Discovery plus saved-session report, as `Discover` emits and
+    /// as a saved-less `AutoResume` falls back to.
+    async fn do_discover(&mut self) {
+        match poc::discover(&self.home).await {
+            Ok(endpoint) => self.emit(Event::Discovered(Some(endpoint.origin))),
+            Err(reason) => {
+                self.emit(Event::Discovered(None));
+                self.emit(Event::Error(reason));
+            }
+        }
+        match poc::load(&self.home) {
+            Ok(Some(saved)) => self.emit(Event::Saved(Some(saved.endpoint.origin))),
+            Ok(None) => self.emit(Event::Saved(None)),
+            Err(reason) => {
+                self.emit(Event::Saved(None));
+                self.emit(Event::Error(reason));
+            }
         }
     }
 
@@ -1193,6 +1664,17 @@ impl Actor {
                 return;
             }
         };
+        self.resume_with_saved(saved).await;
+    }
+
+    async fn resume_with_saved(&mut self, saved: Saved) {
+        // Failure paths below re-emit `Saved(Some(origin))` after
+        // their error so the panel can offer Resume/Forget for the
+        // still-saved session (transient and discovery failures
+        // included). Nothing saved-related is emitted before the
+        // outcome is known: on success `Connected` alone lands, so
+        // the connect screen never flashes a stale saved panel.
+        let saved_origin = saved.endpoint.origin.clone();
         self.emit(Event::Connecting);
         // A local server may have restarted on a new port; rediscover
         // and follow it only within the saved environment. Local
@@ -1215,6 +1697,7 @@ impl Actor {
                         found: found.environment_id.clone(),
                     };
                     self.terminal_shutdown(&error).await;
+                    self.emit(Event::Saved(Some(saved_origin.clone())));
                     return;
                 }
                 Err(reason) => {
@@ -1227,6 +1710,8 @@ impl Actor {
                     self.terminate_all_pending(&reason);
                     self.close_client().await;
                     self.state = decode::State::default();
+                    self.linked_state = decode::State::default();
+                    self.reset_directory();
                     self.selected = None;
                     self.shell_threads.clear();
                     self.thread_sub_id.clear();
@@ -1235,53 +1720,103 @@ impl Actor {
                     self.down = false;
                     self.reconnect_due = None;
                     self.emit(Event::Disconnected);
+                    self.emit_directory();
                     self.emit(Event::Error(reason));
+                    self.emit(Event::Saved(Some(saved_origin.clone())));
                     return;
                 }
             }
         }
-        let client = match poc::resume(&endpoint, &saved.token).await {
+        // Cold resume through the remembered-code transport: the
+        // bearer is tried first and exchanged at most once on a 401
+        // (inside `resume_saved`, never a loop here). The returned
+        // client's token is always persisted before adoption, so a
+        // re-exchanged token replaces the rejected one on disk.
+        let client = match poc::resume_saved(&self.home, &endpoint, &saved.token).await {
             Ok(client) => client,
             Err(reason) => {
                 self.emit(Event::Error(reason));
+                self.emit(Event::Saved(Some(saved_origin)));
                 return;
             }
         };
-        let save_result = if endpoint != saved.endpoint {
-            poc::save(
-                &self.home,
-                &Saved {
-                    endpoint: endpoint.clone(),
-                    token: saved.token.clone(),
-                },
-            )
-        } else {
-            Ok(())
-        };
-        self.adopt_fresh(client, endpoint).await;
-        if let Err(reason) = save_result {
+        // Persist before adopting (as on pairing): a save failure
+        // closes the fresh client and fails visibly, with the
+        // saved origin re-reported for Resume/Forget.
+        if let Err(reason) = poc::save(
+            &self.home,
+            &Saved {
+                endpoint: endpoint.clone(),
+                token: client.token().to_string(),
+            },
+        ) {
+            let _ = client.close().await;
             self.emit(Event::Error(reason));
+            self.emit(Event::Saved(Some(saved_origin)));
+            return;
         }
+        self.adopt_fresh(client, endpoint).await;
     }
 
     async fn handle(&mut self, command: Command) {
         match command {
-            Command::Discover => {
-                match poc::discover(&self.home).await {
-                    Ok(endpoint) => self.emit(Event::Discovered(Some(endpoint.origin))),
-                    Err(reason) => {
-                        self.emit(Event::Discovered(None));
-                        self.emit(Event::Error(reason));
-                    }
+            Command::Discover => self.do_discover().await,
+            Command::AutoResume => {
+                // One startup resume per session lifetime: a second
+                // call (or one arriving while already connected or
+                // reconnecting) is ignored rather than re-resuming.
+                if self.auto_resume_done || self.client.is_some() || self.want_connected {
+                    return;
                 }
+                self.auto_resume_done = true;
                 match poc::load(&self.home) {
-                    Ok(Some(saved)) => self.emit(Event::Saved(Some(saved.endpoint.origin))),
-                    Ok(None) => self.emit(Event::Saved(None)),
-                    Err(reason) => {
-                        self.emit(Event::Saved(None));
-                        self.emit(Event::Error(reason));
-                    }
+                    Ok(Some(saved)) => self.resume_with_saved(saved).await,
+                    // No saved session (or an unreadable one): report
+                    // discovery and the saved state, exactly as
+                    // `Discover` does, and connect nothing.
+                    _ => self.do_discover().await,
                 }
+            }
+            Command::RefreshDirectory => {
+                if !self.connected() {
+                    self.emit(Event::Error("not connected".to_string()));
+                    return;
+                }
+                // Suites normally arrive on their stream; resubscribe
+                // only when that stream died, then re-fetch peers.
+                // The fetch outcome publishes the refreshed directory.
+                if self.suites_sub.is_none() {
+                    let _ = self.subscribe_suites().await;
+                }
+                // Explicit refresh publishes even before a suites
+                // snapshot has landed in this epoch.
+                self.spawn_peers_fetch(true);
+            }
+            Command::SwitchServer => {
+                // Disconnect that retains the saved session (unlike
+                // `Disconnect`, which forgets it): pending work ends
+                // here, the directory clears, and a later resume or
+                // fresh pairing adopts the next server cleanly.
+                self.want_connected = false;
+                self.down = false;
+                self.reconnect_due = None;
+                self.terminate_all_pending("connection changed");
+                self.close_client().await;
+                self.endpoint = None;
+                self.selected = None;
+                self.state = decode::State::default();
+                self.linked_state = decode::State::default();
+                self.shell_threads.clear();
+                self.thread_sub_id.clear();
+                self.reset_directory();
+                self.emit(Event::Disconnected);
+                self.emit_directory();
+                // Refresh what the connect panel offers next: local
+                // discovery for the server to switch to, and the
+                // saved-session state re-read from disk (retained
+                // here, so normally `Saved(Some(origin))` for the
+                // Resume/Forget affordances).
+                self.do_discover().await;
             }
             Command::ConnectLocal(code) => self.do_connect_local(code).await,
             Command::ConnectRemote { url, code } => self.do_connect_remote(url, code).await,
@@ -1292,8 +1827,30 @@ impl Actor {
                 // subscription and subscribes again below (the
                 // decode cache is kept for the same thread).
                 crate::diagnostics::record("select", Some(&thread_id));
+                // A spoofed linked key — or the escaped primary
+                // NUL form — is refused outright: never treated as
+                // a local id, never subscribed anywhere.
+                if is_spoofed_key(&thread_id)
+                    || is_escaped_primary_key(&thread_id, self.primary_env())
+                {
+                    self.emit(Event::ThreadError {
+                        thread_id: thread_id.clone(),
+                        reason: INVALID_THREAD_KEY_REASON.to_string(),
+                    });
+                    return;
+                }
                 if self.selected.as_deref() != Some(thread_id.as_str()) {
-                    self.state.select(&thread_id);
+                    // Peer-linked keys decode in the independent
+                    // linked state; local keys (including the escaped
+                    // primary form) in the local one. The scoped key
+                    // itself is kept as the selection either way, so
+                    // timeouts, resubscribes, and older history all
+                    // carry it unchanged.
+                    if is_peer_scoped(&thread_id, self.primary_env()) {
+                        self.linked_state.select(&thread_id);
+                    } else {
+                        self.state.select(&thread_id);
+                    }
                     self.selected = Some(thread_id.clone());
                 }
                 if self.client.is_none() {
@@ -1366,6 +1923,23 @@ impl Actor {
                 self.try_launch();
             }
             Command::Send { thread_id, text } => {
+                // Linked (and spoofed) keys are refused before any
+                // model lookup or queueing: a peer thread sharing a
+                // raw id with a local thread must never mutate the
+                // local one, and there is no local fallback.
+                if crate::tree::linked(&thread_id).is_some() || is_spoofed_key(&thread_id) {
+                    let reason = if crate::tree::linked(&thread_id).is_some() {
+                        LINKED_THREAD_READONLY_REASON
+                    } else {
+                        INVALID_THREAD_KEY_REASON
+                    };
+                    self.emit(Event::Rejected {
+                        thread_id,
+                        text,
+                        reason: reason.to_string(),
+                    });
+                    return;
+                }
                 if !self.want_connected || self.client.is_none() {
                     self.emit(Event::Rejected {
                         thread_id,
@@ -1388,6 +1962,18 @@ impl Actor {
                 self.try_launch();
             }
             Command::Cancel(thread_id) => {
+                // Same refusal as `Send`, before any active-run
+                // lookup: the local decoder's raw-id cache must
+                // never supply a run for a linked thread.
+                if crate::tree::linked(&thread_id).is_some() || is_spoofed_key(&thread_id) {
+                    let reason = if crate::tree::linked(&thread_id).is_some() {
+                        LINKED_THREAD_READONLY_REASON
+                    } else {
+                        INVALID_THREAD_KEY_REASON
+                    };
+                    self.emit(Event::Error(reason.to_string()));
+                    return;
+                }
                 if !self.connected() {
                     self.emit(Event::Error("not connected".to_string()));
                     return;
@@ -1412,6 +1998,15 @@ impl Actor {
                 self.try_launch();
             }
             Command::Older(thread_id) => {
+                // Invalid keys are refused before anything else, so
+                // a primary NUL id can never reach the peer history
+                // route (or the local one) by accident.
+                if is_spoofed_key(&thread_id)
+                    || is_escaped_primary_key(&thread_id, self.primary_env())
+                {
+                    self.emit(Event::Error(INVALID_THREAD_KEY_REASON.to_string()));
+                    return;
+                }
                 if !self.connected() {
                     self.emit(Event::Error("not connected".to_string()));
                     return;
@@ -1420,7 +2015,16 @@ impl Actor {
                     .client
                     .clone()
                     .unwrap_or_else(|| unreachable!("connected() guarantees a client"));
-                match self.state.older(&client, &thread_id).await {
+                // Peer-linked keys page through the linked decoder
+                // (the `peerLinks.threadHistoryPage` route, keyed by
+                // the scoped key it carries); local keys keep the
+                // HTTP history contract in the local decoder.
+                let result = if is_peer_scoped(&thread_id, self.primary_env()) {
+                    self.linked_state.older(&client, &thread_id).await
+                } else {
+                    self.state.older(&client, &thread_id).await
+                };
+                match result {
                     Ok(event) => self.emit_many(vec![event]),
                     Err(reason) => self.emit(Event::Error(reason)),
                 }
@@ -1446,9 +2050,12 @@ impl Actor {
                 self.endpoint = None;
                 self.selected = None;
                 self.state = decode::State::default();
+                self.linked_state = decode::State::default();
                 self.shell_threads.clear();
                 self.thread_sub_id.clear();
+                self.reset_directory();
                 self.emit(Event::Disconnected);
+                self.emit_directory();
                 match forget_result {
                     Ok(()) => self.emit(Event::Saved(None)),
                     Err(reason) => self.emit(Event::Error(reason)),
@@ -1473,7 +2080,9 @@ impl Actor {
                     self.emit(Event::Reconnecting);
                 }
                 self.shell_sub = None;
+                self.suites_sub = None;
                 self.thread_sub = None;
+                self.directory_generation = self.directory_generation.wrapping_add(1);
                 self.clear_thread_load();
                 if let Some(client) = self.client.clone() {
                     let _ = client.force_disconnect().await;
@@ -1506,6 +2115,11 @@ impl Actor {
                         self.handle_outcome(outcome).await;
                     }
                 }
+                peers_outcome = self.peers_rx.recv() => {
+                    if let Some(outcome) = peers_outcome {
+                        self.on_peers_outcome(outcome);
+                    }
+                }
                 shell_value = next_value(&mut self.shell_sub) => {
                     match shell_value {
                         Ok(value) => {
@@ -1519,11 +2133,30 @@ impl Actor {
                         Err(error) => self.on_stream_error(error).await,
                     }
                 }
+                suites_value = next_value(&mut self.suites_sub) => {
+                    match suites_value {
+                        Ok(value) => self.on_suites_value(&value),
+                        // Accessory stream: its loss ends only the
+                        // suites subscription (visible, with the
+                        // refresh retry path), never the connection.
+                        Err(_) => self.on_suites_stream_error(),
+                    }
+                }
                 thread_value = next_value(&mut self.thread_sub) => {
                     match thread_value {
                         Ok(value) => {
                             let thread_id = self.thread_sub_id.clone();
-                            let events = self.state.thread(&thread_id, &value);
+                            // Peer-linked subscriptions decode in the
+                            // linked state (events remapped to the
+                            // scoped key by the decoder); local ones
+                            // in the local state. The load-timeout and
+                            // settle checks below see the scoped key
+                            // either way.
+                            let events = if is_peer_scoped(&thread_id, self.primary_env()) {
+                                self.linked_state.thread(&thread_id, &value)
+                            } else {
+                                self.state.thread(&thread_id, &value)
+                            };
                             if load_settled(&events, &thread_id) {
                                 self.note_thread_response();
                             }
@@ -1814,18 +2447,28 @@ mod tests {
     fn test_actor(events: Arc<Mutex<VecDeque<Event>>>) -> Actor {
         let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (dispatch_tx, dispatch_rx) = mpsc::unbounded_channel();
+        let (peers_tx, peers_rx) = mpsc::unbounded_channel();
         Actor {
             home: PathBuf::from("/test-home"),
             cmd_rx,
             events,
             dispatch_tx,
             dispatch_rx,
+            peers_tx,
+            peers_rx,
             client: None,
             endpoint: None,
             shell_sub: None,
+            suites_sub: None,
             thread_sub: None,
             thread_sub_id: String::new(),
             state: decode::State::default(),
+            linked_state: decode::State::default(),
+            directory: crate::tree::Directory::default(),
+            directory_generation: 0,
+            peers_fetch_seq: 0,
+            suites_seen: false,
+            auto_resume_done: false,
             selected: None,
             shell_threads: Vec::new(),
             thread_load_due: None,
@@ -1888,6 +2531,11 @@ mod tests {
         assert!(selection_is_stale(Some("t-1"), &[]));
         assert!(!selection_is_stale(None, &threads));
         assert!(!selection_is_stale(None, &[]));
+        // A linked selection is never in the local shell, yet it is
+        // not stale: the peer subscription owns its lifetime.
+        let linked_key = crate::tree::scoped("env-primary", "env-peer", "t-3");
+        assert!(!selection_is_stale(Some(&linked_key), &threads));
+        assert!(!selection_is_stale(Some(&linked_key), &[]));
     }
 
     #[test]
@@ -2032,5 +2680,542 @@ mod tests {
             }],
             id
         ));
+    }
+
+    fn peer(env: &str, label: &str, status: &str) -> crate::tree::Peer {
+        crate::tree::Peer {
+            environment_id: env.to_string(),
+            label: label.to_string(),
+            status: status.to_string(),
+        }
+    }
+
+    #[test]
+    fn thread_subscription_routes_local_peer_and_colon_keys() {
+        // Local keys keep the orchestration subscription, raw id and
+        // bounded-snapshot flag untouched.
+        let (tag, payload) = thread_subscription("t-1", Some("env-primary"));
+        assert_eq!(tag, TAG_SUBSCRIBE_THREAD);
+        assert_eq!(
+            payload,
+            json!({ "threadId": "t-1", "acceptBoundedSnapshot": true })
+        );
+        // Colon ids are plain local ids here: never split.
+        let (tag, payload) = thread_subscription("env-b:t-1", Some("env-primary"));
+        assert_eq!(tag, TAG_SUBSCRIBE_THREAD);
+        assert_eq!(payload["threadId"], "env-b:t-1");
+        // Peer keys use the relay tag with exactly the decoded pair,
+        // even when both halves carry colons.
+        let key = crate::tree::scoped("env-primary", "a:b", "c:d");
+        let (tag, payload) = thread_subscription(&key, Some("env-primary"));
+        assert_eq!(tag, directory::TAG_PEER_SUBSCRIBE_THREAD);
+        assert_eq!(payload, json!({ "environmentId": "a:b", "threadId": "c:d" }));
+        // The escaped primary-local form (a hostile NUL id scoped
+        // for the primary itself) stays local, on its raw id.
+        let escaped = crate::tree::scoped("env-primary", "env-primary", "\0spoof");
+        let (tag, payload) = thread_subscription(&escaped, Some("env-primary"));
+        assert_eq!(tag, TAG_SUBSCRIBE_THREAD);
+        assert_eq!(payload["threadId"], "\0spoof");
+    }
+
+    #[test]
+    fn key_classification_separates_peer_local_and_spoofed() {
+        let primary = Some("env-primary");
+        let peer_key = crate::tree::scoped("env-primary", "env-peer", "t-1");
+        assert!(is_peer_scoped(&peer_key, primary));
+        assert!(!is_spoofed_key(&peer_key));
+        assert!(!is_peer_scoped("t-1", primary));
+        assert!(!is_peer_scoped("env-peer:t-1", primary));
+        assert!(!is_spoofed_key("env-peer:t-1"));
+        // The escaped primary form is linked-shaped but not a peer;
+        // it is its own rejected class for select/older.
+        let escaped = crate::tree::scoped("env-primary", "env-primary", "\0spoof");
+        assert!(!is_peer_scoped(&escaped, primary));
+        assert!(!is_spoofed_key(&escaped));
+        assert!(is_escaped_primary_key(&escaped, primary));
+        assert!(!is_escaped_primary_key(&escaped, Some("env-other")));
+        assert!(!is_escaped_primary_key(&peer_key, primary));
+        assert!(!is_escaped_primary_key("t-1", primary));
+        // Malformed NUL keys are spoofs, never local fallbacks.
+        for spoofed in ["\0", "\0not-json", "\0[\"env-peer\"]", "\0[ \"env-peer\" , \"t\" ]"] {
+            assert!(is_spoofed_key(spoofed), "{spoofed:?}");
+            assert!(!is_peer_scoped(spoofed, primary), "{spoofed:?}");
+        }
+        // Interior NULs in a plain id stay local.
+        assert!(!is_spoofed_key("a\0b"));
+    }
+
+    #[test]
+    fn suites_snapshot_publishes_directory_malformed_keeps_it() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.on_suites_value(&json!({
+            "suites": [{
+                "id": "suite-1",
+                "title": "Alpha",
+                "coordinatorThreadId": "coord-1",
+                "archivedAt": null,
+                "members": [],
+            }],
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.suites.len() == 1 && directory.suites[0].id == "suite-1"
+        ));
+        // Malformed snapshot: no emit, cached suites survive.
+        actor.on_suites_value(&json!({ "suites": "nope" }));
+        assert!(drain_events(&events).is_empty());
+        assert_eq!(actor.directory.suites.len(), 1);
+    }
+
+    fn peers_outcome(
+        generation: u64,
+        fetch_id: u64,
+        publish: bool,
+        peers: Option<Vec<crate::tree::Peer>>,
+    ) -> PeersOutcome {
+        PeersOutcome {
+            generation,
+            fetch_id,
+            publish,
+            peers,
+        }
+    }
+
+    #[test]
+    fn peers_outcome_applies_only_for_its_generation_and_fetch() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.directory.peers = vec![peer("env-a", "Alpha", "unknown")];
+        actor.suites_seen = true;
+        // Stale epoch (a switch/outage bumped the generation): the
+        // late fetch is dropped, cached peers and queue untouched.
+        actor.on_peers_outcome(peers_outcome(
+            99,
+            0,
+            false,
+            Some(vec![peer("env-b", "Beta", "reachable")]),
+        ));
+        assert!(drain_events(&events).is_empty());
+        assert_eq!(actor.directory.peers.len(), 1);
+        assert_eq!(actor.directory.peers[0].environment_id, "env-a");
+        // Current epoch and fetch: peers replace and publish.
+        actor.on_peers_outcome(peers_outcome(
+            actor.directory_generation,
+            0,
+            false,
+            Some(vec![peer("env-b", "Beta", "reachable")]),
+        ));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.peers == vec![peer("env-b", "Beta", "reachable")]
+        ));
+        // Resetting invalidates outcomes stamped with the old epoch.
+        let stale_generation = actor.directory_generation;
+        actor.reset_directory();
+        assert!(actor.directory.peers.is_empty());
+        actor.on_peers_outcome(peers_outcome(
+            stale_generation,
+            0,
+            false,
+            Some(vec![peer("env-c", "Gamma", "expired")]),
+        ));
+        assert!(drain_events(&events).is_empty());
+        assert!(actor.directory.peers.is_empty());
+    }
+
+    #[test]
+    fn older_peers_fetch_is_dropped_behind_a_newer_one() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.suites_seen = true;
+        actor.peers_fetch_seq = 2;
+        // The newer fetch lands first and publishes.
+        actor.on_peers_outcome(peers_outcome(
+            0,
+            2,
+            false,
+            Some(vec![peer("env-b", "Beta", "reachable")]),
+        ));
+        assert_eq!(actor.directory.peers[0].environment_id, "env-b");
+        assert_eq!(drain_events(&events).len(), 1);
+        // The older fetch finishing later must not overwrite it.
+        actor.on_peers_outcome(peers_outcome(
+            0,
+            1,
+            false,
+            Some(vec![peer("env-a", "Alpha", "expired")]),
+        ));
+        assert!(drain_events(&events).is_empty());
+        assert_eq!(actor.directory.peers[0].environment_id, "env-b");
+    }
+
+    #[test]
+    fn peers_before_first_suites_snapshot_cache_silently() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        // A routine (non-refresh) fetch before any suites snapshot:
+        // cached, but no empty-suites directory is published.
+        actor.on_peers_outcome(peers_outcome(
+            0,
+            0,
+            false,
+            Some(vec![peer("env-b", "Beta", "reachable")]),
+        ));
+        assert!(drain_events(&events).is_empty());
+        assert_eq!(actor.directory.peers.len(), 1);
+        // The first suites snapshot publishes both together.
+        actor.on_suites_value(&json!({
+            "suites": [{
+                "id": "suite-1",
+                "title": "Alpha",
+                "coordinatorThreadId": "coord-1",
+                "archivedAt": null,
+                "members": [],
+            }],
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.suites.len() == 1
+                    && directory.peers == vec![peer("env-b", "Beta", "reachable")]
+        ));
+        // An explicit refresh publishes even with no snapshot yet.
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.on_peers_outcome(peers_outcome(
+            0,
+            0,
+            true,
+            Some(vec![peer("env-b", "Beta", "reachable")]),
+        ));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory) if directory.suites.is_empty()
+        ));
+    }
+
+    #[test]
+    fn peers_total_failure_resolves_loading_with_cached_directory() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.directory.peers = vec![peer("env-a", "Alpha", "unknown")];
+        actor.on_peers_outcome(peers_outcome(
+            actor.directory_generation,
+            0,
+            false,
+            None,
+        ));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 2, "{drained:?}");
+        // Cached directory first (loading resolves), then the
+        // visible failure; cached peers are not cleared.
+        assert!(matches!(
+            &drained[0],
+            Event::Directory(directory)
+                if directory.peers == vec![peer("env-a", "Alpha", "unknown")]
+        ));
+        assert!(matches!(
+            &drained[1],
+            Event::Error(message) if message == PEERS_LOAD_FAILED_REASON
+        ));
+        assert_eq!(actor.directory.peers.len(), 1);
+    }
+
+    #[test]
+    fn suites_stream_loss_is_visible_with_retry_reason() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.on_suites_stream_error();
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Error(message) if message == SUITES_STREAM_LOST_REASON
+        ));
+        assert!(actor.suites_sub.is_none());
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(future)
+    }
+
+    #[test]
+    fn switch_server_clears_directory_without_forgetting_saved() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.directory.peers = vec![peer("env-a", "Alpha", "reachable")];
+        actor.directory.suites = vec![crate::tree::Suite {
+            id: "suite-1".to_string(),
+            ..crate::tree::Suite::default()
+        }];
+        block_on(actor.handle(Command::SwitchServer));
+        let drained = drain_events(&events);
+        assert!(matches!(drained[0], Event::Disconnected), "{drained:?}");
+        assert!(matches!(
+            &drained[1],
+            Event::Directory(directory) if *directory == crate::tree::Directory::default()
+        ));
+        // SwitchServer then refreshes discovery + saved state like
+        // `Discover`: under the missing test home that is
+        // Discovered(None) (with its error) and Saved(None) re-read
+        // from disk. The saved file itself is never forgotten here.
+        assert!(drained.iter().any(|e| matches!(e, Event::Discovered(None))), "{drained:?}");
+        assert!(matches!(drained.last(), Some(Event::Saved(None))), "{drained:?}");
+        assert!(actor.directory == crate::tree::Directory::default());
+        assert!(!actor.want_connected);
+    }
+
+    #[test]
+    fn auto_resume_is_one_shot_and_reports_discovered_saved_none() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        // No saved file under the missing test home: discovery is
+        // reported (and fails closed locally), then Saved(None).
+        block_on(actor.handle(Command::AutoResume));
+        let drained = drain_events(&events);
+        assert!(actor.auto_resume_done);
+        assert!(drained.iter().any(|e| matches!(e, Event::Discovered(None))), "{drained:?}");
+        assert!(drained.iter().any(|e| matches!(e, Event::Saved(None))), "{drained:?}");
+        assert!(!drained.iter().any(|e| matches!(e, Event::Connecting)));
+        // Second call: ignored entirely (one startup resume).
+        block_on(actor.handle(Command::AutoResume));
+        assert!(drain_events(&events).is_empty());
+    }
+
+    #[test]
+    fn linked_and_spoofed_keys_are_refused_without_local_fallback() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        let linked_key = crate::tree::scoped("env-primary", "env-peer", "t-1");
+        // Send: definite refusal carrying the text, before queueing.
+        block_on(actor.handle(Command::Send {
+            thread_id: linked_key.clone(),
+            text: "hello peer".to_string(),
+        }));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Rejected { thread_id, text, reason }
+                if thread_id == &linked_key
+                    && text == "hello peer"
+                    && reason == LINKED_THREAD_READONLY_REASON
+        ));
+        assert!(actor.queue.is_empty(), "nothing queued for a linked send");
+        // Cancel: refused before any run lookup.
+        block_on(actor.handle(Command::Cancel(linked_key.clone())));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Error(reason) if reason == LINKED_THREAD_READONLY_REASON
+        ));
+        assert!(actor.queue.is_empty());
+        // Spoofed key: Select surfaces a scoped ThreadError and
+        // subscribes nowhere; Send refuses with the invalid reason.
+        let spoofed = "\0[\"env-peer\",\"t-1\"]junk".to_string();
+        block_on(actor.handle(Command::Select(spoofed.clone())));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::ThreadError { thread_id, reason }
+                if thread_id == &spoofed && reason == INVALID_THREAD_KEY_REASON
+        ));
+        assert!(actor.selected.is_none(), "spoofed select never selects");
+        block_on(actor.handle(Command::Send {
+            thread_id: spoofed,
+            text: "hello".to_string(),
+        }));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[0],
+            Event::Rejected { reason, .. } if reason == INVALID_THREAD_KEY_REASON
+        ));
+        assert!(actor.queue.is_empty());
+    }
+
+    #[test]
+    fn escaped_primary_nul_key_is_rejected_for_select_and_older() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.endpoint = Some(Endpoint {
+            origin: "http://127.0.0.1:43117".to_string(),
+            environment_id: "env-primary".to_string(),
+            server_version: String::new(),
+            local: true,
+        });
+        let escaped = crate::tree::scoped("env-primary", "env-primary", "\0spoof");
+        // Select: scoped ThreadError, no selection, no subscription.
+        block_on(actor.handle(Command::Select(escaped.clone())));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::ThreadError { thread_id, reason }
+                if thread_id == &escaped && reason == INVALID_THREAD_KEY_REASON
+        ));
+        assert!(actor.selected.is_none());
+        assert!(actor.thread_sub.is_none());
+        // Older: refused before any history route (never the peer
+        // relay for the primary, never the local HTTP route).
+        block_on(actor.handle(Command::Older(escaped.clone())));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 1);
+        assert!(matches!(
+            &drained[0],
+            Event::Error(reason) if reason == INVALID_THREAD_KEY_REASON
+        ));
+        // Raw NUL wire id behaves identically.
+        block_on(actor.handle(Command::Select("\0spoof".to_string())));
+        let drained = drain_events(&events);
+        assert!(matches!(
+            &drained[0],
+            Event::ThreadError { reason, .. } if reason == INVALID_THREAD_KEY_REASON
+        ));
+        assert!(actor.selected.is_none());
+    }
+
+    #[test]
+    fn resume_stop_maps_typed_kinds_and_passes_other_messages_through() {
+        // Identity keeps the typed terminal shape (wording via
+        // safe_error/repair_message), as do credential refusals.
+        assert!(matches!(
+            resume_stop("server identity does not match the saved server", "env-1"),
+            ResumeStop::Terminal(kcode_rpc::Error::EnvironmentMismatch {
+                expected,
+                ..
+            }) if expected == "env-1"
+        ));
+        assert!(matches!(
+            resume_stop("server rejected the credentials", "env-1"),
+            ResumeStop::Terminal(kcode_rpc::Error::Unauthorized { status: 401, .. })
+        ));
+        assert!(matches!(
+            resume_stop("server forbade the request", "env-1"),
+            ResumeStop::Terminal(kcode_rpc::Error::Forbidden { status: 403, .. })
+        ));
+        assert!(matches!(
+            resume_stop("server protocol is out of date", "env-1"),
+            ResumeStop::Terminal(kcode_rpc::Error::UpgradeRequired { status: 426, .. })
+        ));
+        assert!(matches!(
+            resume_stop("server protocol is not supported by this app", "env-1"),
+            ResumeStop::Terminal(kcode_rpc::Error::IncompatibleProtocol { .. })
+        ));
+        // Transient exchange failure and a rejected permanent code
+        // stop with their exact safe messages (the code is retained
+        // on transient failures by the transport; the timer must
+        // not exchange again either way).
+        for reason in [
+            "could not reach the server",
+            "server returned HTTP 503",
+            poc::PERMANENT_PAIRING_CODE_REJECTED_MESSAGE,
+            "saved session is not valid",
+        ] {
+            assert!(matches!(resume_stop(reason, "env-1"), ResumeStop::Visible(message) if message == reason), "{reason}");
+        }
+    }
+
+    #[test]
+    fn resume_failure_stop_tears_down_visibly_without_reconnect() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        actor.want_connected = true;
+        actor.selected = Some("t-1".to_string());
+        actor.directory.peers = vec![peer("env-a", "Alpha", "reachable")];
+        block_on(actor.stop_for_resume_failure("could not reach the server", "env-1"));
+        let drained = drain_events(&events);
+        assert_eq!(drained.len(), 3, "{drained:?}");
+        assert!(matches!(drained[0], Event::Disconnected));
+        assert!(matches!(
+            &drained[1],
+            Event::Directory(directory) if *directory == crate::tree::Directory::default()
+        ));
+        assert!(matches!(
+            &drained[2],
+            Event::Error(message) if message == "could not reach the server"
+        ));
+        assert!(!actor.want_connected, "no timer retry after a spent exchange");
+        assert!(actor.selected.is_none());
+        assert!(actor.directory.peers.is_empty());
+        // Typed terminal kinds keep the re-pair wording.
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events);
+        block_on(actor.stop_for_resume_failure("server rejected the credentials", "env-1"));
+        assert!(drain_events(&actor.events).iter().any(|e| matches!(
+            e,
+            Event::Error(message) if message.contains("pair again")
+        )));
+    }
+
+    #[test]
+    fn failed_resume_emits_saved_some_only_after_its_error() {
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let mut actor = test_actor(events.clone());
+        // Remote endpoint on a closed loopback port: the descriptor
+        // fetch fails transiently, no exchange is spent, and the
+        // saved origin must be reported for Resume/Forget — after
+        // the error, never before the outcome.
+        let saved = Saved {
+            endpoint: Endpoint {
+                origin: "http://127.0.0.1:1".to_string(),
+                environment_id: "env-1".to_string(),
+                server_version: String::new(),
+                local: false,
+            },
+            token: "saved-token".to_string(),
+        };
+        block_on(actor.resume_with_saved(saved));
+        let drained = drain_events(&events);
+        assert!(matches!(drained.first(), Some(Event::Connecting)), "{drained:?}");
+        assert!(
+            matches!(drained.last(), Some(Event::Saved(Some(origin))) if origin == "http://127.0.0.1:1"),
+            "{drained:?}"
+        );
+        assert_eq!(
+            drained.iter().filter(|e| matches!(e, Event::Saved(_))).count(),
+            1,
+            "exactly one Saved, on failure only: {drained:?}"
+        );
+        assert!(drained.iter().any(|e| matches!(e, Event::Error(_))));
+    }
+
+    #[test]
+    fn new_command_and_event_debug_stays_variant_only() {
+        let directory = crate::tree::Directory {
+            suites: vec![crate::tree::Suite {
+                id: "suite-1".to_string(),
+                title: "sentinel-title".to_string(),
+                coordinator_thread_id: "coord".to_string(),
+                members: Vec::new(),
+            }],
+            peers: vec![peer("env-a", "sentinel-label", "reachable")],
+        };
+        let event_debug = format!("{:?}", Event::Directory(directory));
+        assert_eq!(event_debug, "Directory");
+        assert!(!event_debug.contains("sentinel"));
+        for (command, name) in [
+            (Command::SwitchServer, "SwitchServer"),
+            (Command::AutoResume, "AutoResume"),
+            (Command::RefreshDirectory, "RefreshDirectory"),
+        ] {
+            assert_eq!(format!("{command:?}"), name);
+        }
     }
 }

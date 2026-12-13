@@ -1,6 +1,6 @@
 # KCode GPUI macOS spike — native crate
 
-Disposable spike host for a GPUI macOS client. With no flags it opens the POC UI: a Connect choice screen first, then the chat shell. Demo runs only after an explicit Demo click in that panel (offline). The original Phase 0 window and its diagnostics stay behind explicit flags (below); they are not the POC UI.
+Disposable spike host for a GPUI macOS client. With no flags it opens the POC UI: it first tries one automatic resume from a saved session (`session.json`, below), and otherwise shows the Connect choice screen, then the chat shell. Demo runs only after an explicit Demo click in that panel (offline). The original Phase 0 window and its diagnostics stay behind explicit flags (below); they are not the POC UI.
 
 ## Prerequisites
 
@@ -53,12 +53,35 @@ From `experiments/gpui-spike/native`:
 ./target/debug/kcode-gpui-spike
 ```
 
-This shows the Connect choice screen. Pick Demo for the offline demo, or connect explicitly to a server. Nothing connects silently and Demo is never entered silently.
+On a normal launch the app first makes one automatic resume attempt from the saved session. If `session.json` exists (below), it reconnects that server without asking for a pairing code; a local server restarted on a new port is rediscovered only within the same environment, and a different environment is refused. With no saved session, or after a failed resume, it shows the Connect choice screen: pick Demo for the offline demo, or connect explicitly to a server. Demo is never entered silently.
 
-- Pairing code: used once to pair, and never saved. Only the resulting session token is saved, in a separate file (`session.json`) under `~/Library/Application Support/KCode GPUI/`.
-- Live mode is not read-only: it intentionally creates server sessions and changes conversations.
+### Saved credentials
+
+Both credential files live in the app directory `~/Library/Application Support/KCode GPUI/` (directory mode `0700`, file mode `0600`):
+
+- `session.json`: the endpoint plus the bearer token from the last successful pairing. This is what startup auto-resume uses.
+- `pairing.json`: remembered permanent pairing codes, one entry per server (environment id + origin). An entry is stored only after a pairing fully succeeds (descriptor check, code exchange, and socket connect) and only for a reusable permanent code in canonical form. One-time codes pair normally but are never saved, a code that fails to pair is never saved, and entries for other servers are preserved.
+
+A pairing code otherwise stays transient: it lives only in the secure field and a short-lived in-memory mirror, is cleared on submit or mode switch, and never appears in diagnostics, Debug output, errors, or logs.
+
+On resume the saved bearer is tried first. Only if the server rejects that bearer with a 401 does the app make exactly one OAuth exchange using a remembered permanent code for the same environment and origin (a loopback server that moved ports on the same host and scheme still matches). It never exchanges twice, and other failures — offline, 403, 5xx, protocol or descriptor errors — never trigger an exchange and never remove a remembered code. A successful exchange saves the fresh token to `session.json`; if the remembered code itself is rejected, only that entry is removed.
+
+If the saved bearer is rejected and no permanent code was previously remembered for that server, there is nothing to exchange: enter the permanent code once in the Connect panel. That successful pairing then remembers it for later resumes. To get back to pairing, use Disconnect (switch server) rather than Forget, so the saved session and remembered codes for other servers survive:
+
+- **Disconnect** (chat header; switch server): drops the connection and clears per-server state, but keeps `session.json` and `pairing.json`. A later Resume, or the next startup auto-resume, reconnects the saved server.
+- **Forget this server** (Connect panel, shown only when a server is saved): deletes both `session.json` and `pairing.json` — all remembered codes, for every server. Nothing resumes automatically after Forget until you pair again.
+
+- Live mode is not read-only for the primary server: it intentionally creates server sessions and changes conversations. Linked-environment threads are the exception (below).
 - Local discovery only reads `~/.kcode/userdata/server-runtime.json` as a hint (read-only; discovery does not change that file) and never pairs by itself.
 - Quitting the app never manages the server: quit does not start, stop, or otherwise manage it.
+
+### Sidebar and transcript
+
+- Suites are real and nested. A dedicated Suites section lists each active suite with its coordinator thread row (which opens that thread) and a disclosure toggle. Members nest under the coordinator and hide when the suite is collapsed; members on offline or unknown linked environments stay listed. Archived suites are not shown.
+- The Maestro section is always present, settled threads included, even when Show settled is off elsewhere in the sidebar.
+- Settled leaves are hidden by default. Settled suite members (and settled threads generally) appear only with Show settled on, when selected, or while working. Settlement follows the server's settled override, not its timestamp.
+- Linked-environment threads are read-only here: they open and render, but sends and cancels are refused locally with a notice and never reach the wire.
+- Opening a thread lands on the latest message. While you are at the bottom, new content stays pinned to it; once you scroll up manually, the viewport stays put (Jump to latest returns), and loading older messages preserves both your scroll anchor and the history already loaded.
 
 ## Disposable POC proofs
 

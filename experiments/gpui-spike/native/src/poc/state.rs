@@ -9,8 +9,19 @@
 
 use crate::model::{Message, Project};
 use crate::session::{Thread as SessionThread, ThreadMeta};
+use crate::tree::{self, Directory, Member, Peer};
 use jiff::{tz::TimeZone, Timestamp};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The project id Maestro threads live in (`MAESTRO_PROJECT_ID` in
+/// `packages/contracts`). The sidebar always shows a Maestro section
+/// for it, settled threads included.
+pub const MAESTRO_PROJECT_ID: &str = "maestro";
+
+/// The project id suite coordinator threads live in
+/// (`SUITES_PROJECT_ID` in `packages/contracts`). Coordinators
+/// render in the Suites section, never in the regular groups.
+pub const SUITES_PROJECT_ID: &str = "suites";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -37,7 +48,7 @@ pub struct ProjectGroup {
     pub threads: Vec<SessionThread>,
 }
 
-fn thread_order(a: &SessionThread, b: &SessionThread) -> std::cmp::Ordering {
+pub(crate) fn thread_order(a: &SessionThread, b: &SessionThread) -> std::cmp::Ordering {
     // Latest first. ISO-8601 UTC strings sort lexicographically.
     b.updated_at
         .cmp(&a.updated_at)
@@ -181,6 +192,28 @@ pub struct ShellState {
     pub msg_evidence: BTreeMap<String, (String, String, usize)>,
     pub transcript_replaces: u64,
     pub transcript_upserts: u64,
+    /// Latest decoded suite/peer directory for the connected
+    /// environment, exactly as the session actor sent it. Cleared
+    /// with the per-thread bookkeeping on environment change, so a
+    /// directory can never describe another server.
+    pub directory: Option<Directory>,
+    /// A `RefreshDirectory` request is in flight.
+    pub directory_loading: bool,
+    /// Suites whose member disclosure is collapsed. Parent (suite /
+    /// coordinator) rows render regardless; only member rows hide.
+    pub collapsed_suites: BTreeSet<String>,
+    /// True between the startup `AutoResume` and its resolution
+    /// (connected, disconnected, a saved-session answer, or a
+    /// visible error): the root shows a progress screen instead of
+    /// the connect panel for exactly this window.
+    pub auto_resuming: bool,
+    /// Synthetic rows for directory threads the shell snapshot has
+    /// not named yet (suite coordinators and members), keyed by
+    /// scoped thread key. Rebuilt on every shell/directory join, so
+    /// arrival order never matters: a local row the shell later
+    /// names drops out of this map and the shell row takes over
+    /// under the same scoped key.
+    extra_threads: BTreeMap<String, SessionThread>,
     msg_ids: BTreeMap<String, BTreeSet<String>>,
     history_received: BTreeSet<String>,
     working_overlay: BTreeMap<String, bool>,
@@ -212,6 +245,11 @@ impl Default for ShellState {
             msg_evidence: BTreeMap::new(),
             transcript_replaces: 0,
             transcript_upserts: 0,
+            directory: None,
+            directory_loading: false,
+            collapsed_suites: BTreeSet::new(),
+            auto_resuming: false,
+            extra_threads: BTreeMap::new(),
             msg_ids: BTreeMap::new(),
             history_received: BTreeSet::new(),
             working_overlay: BTreeMap::new(),
@@ -221,7 +259,173 @@ impl Default for ShellState {
 
 impl ShellState {
     pub fn thread_by_id(&self, id: &str) -> Option<&SessionThread> {
-        self.threads.iter().find(|t| t.id == id)
+        self.threads
+            .iter()
+            .find(|t| t.id == id)
+            .or_else(|| self.extra_threads.get(id))
+    }
+
+    /// Mutable row for `id` across the shell list and the synthetic
+    /// directory rows, so metadata/working patches land on whichever
+    /// row the sidebar currently renders for the scoped key.
+    pub fn thread_mut(&mut self, id: &str) -> Option<&mut SessionThread> {
+        if let Some(slot) = self.threads.iter_mut().find(|t| t.id == id) {
+            return Some(slot);
+        }
+        self.extra_threads.get_mut(id)
+    }
+
+    /// The connected environment id used as the `tree::scoped`
+    /// primary. Empty while no live connection names one.
+    pub fn primary_env(&self) -> String {
+        self.environment_id
+            .clone()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| self.env_key.clone().unwrap_or_default())
+    }
+
+    /// Store the latest directory and re-join it against the current
+    /// shell (synthesizing rows for threads the shell has not named).
+    pub fn apply_directory(&mut self, directory: Directory) {
+        self.directory = Some(directory);
+        self.directory_loading = false;
+        self.rebuild_extra_threads();
+    }
+
+    /// Rebuild synthetic rows from the cached directory. A local
+    /// coordinator/member already named by the shell needs no extra
+    /// row (the shell row renders under the same scoped key);
+    /// everything else — linked members always, local threads until
+    /// the shell arrives — gets one row keyed by its scoped key.
+    /// Coordinator rows are parents and are synthesized even though
+    /// their settled state is unknown.
+    fn rebuild_extra_threads(&mut self) {
+        let Some(directory) = self.directory.clone() else {
+            self.extra_threads.clear();
+            return;
+        };
+        let primary = self.primary_env();
+        let in_shell = |id: &str| self.threads.iter().any(|t| t.id == id);
+        // Rows under the same scoped key keep what was learned
+        // about them (metadata patches, titles, timestamps from
+        // either stream); a rebuild must never blank them back to
+        // the directory's stored fields on every shell/directory
+        // snapshot. Only the settled flag merges upward from the
+        // member record.
+        let previous = std::mem::take(&mut self.extra_threads);
+        let mut extras: BTreeMap<String, SessionThread> = BTreeMap::new();
+        for suite in &directory.suites {
+            let coordinator = &suite.coordinator_thread_id;
+            if !coordinator.is_empty() && !in_shell(coordinator) {
+                let key = tree::scoped(&primary, &primary, coordinator);
+                let row = previous.get(&key).cloned().unwrap_or(SessionThread {
+                    id: key.clone(),
+                    project_id: String::new(),
+                    title: suite.title.clone(),
+                    updated_at: String::new(),
+                    working: false,
+                    meta: ThreadMeta::default(),
+                });
+                extras.entry(key).or_insert(row);
+            }
+            for member in &suite.members {
+                let key = tree::scoped(&primary, &member.environment_id, &member.thread_id);
+                // A duplicate row for a thread already listed is
+                // skipped: the shell row (local) is the one row.
+                if member.environment_id == primary && in_shell(&member.thread_id) {
+                    continue;
+                }
+                let row = previous.get(&key).map_or_else(
+                    || SessionThread {
+                        id: key.clone(),
+                        project_id: String::new(),
+                        title: member.title.clone(),
+                        updated_at: member.added_at.clone(),
+                        working: false,
+                        meta: ThreadMeta {
+                            settled: member.settled,
+                            ..ThreadMeta::default()
+                        },
+                    },
+                    |kept| {
+                        let mut kept = kept.clone();
+                        kept.meta.settled = kept.meta.settled || member.settled;
+                        kept
+                    },
+                );
+                extras.entry(key).or_insert(row);
+            }
+        }
+        self.extra_threads = extras;
+    }
+
+    /// True when `thread_id` (a local id) is a suite member on this
+    /// environment: such threads render nested under their suite,
+    /// never duplicated in the projects list.
+    pub fn is_local_suite_member(&self, thread_id: &str) -> bool {
+        let primary = self.primary_env();
+        self.directory.as_ref().is_some_and(|dir| {
+            dir.suites.iter().any(|suite| {
+                suite
+                    .members
+                    .iter()
+                    .any(|member| member.environment_id == primary && member.thread_id == thread_id)
+            })
+        })
+    }
+
+    pub fn peer_for(&self, environment_id: &str) -> Option<&Peer> {
+        self.directory.as_ref().and_then(|dir| {
+            dir.peers
+                .iter()
+                .find(|p| p.environment_id == environment_id)
+        })
+    }
+
+    /// Why a linked member row is disabled, as a short reason for
+    /// the row (never raw peer/server text). `None` — the row
+    /// opens — when the member is local or its peer is reachable
+    /// or merely `unknown`: names-only peers (the common case when
+    /// the status probe is not permitted) open through the linked
+    /// subscription, and any scoped error surfaces in the thread
+    /// view. Only an explicitly unreachable or expired peer, or a
+    /// member whose environment has no peer entry at all, is
+    /// disabled.
+    pub fn linked_disabled_reason(&self, member: &Member) -> Option<&'static str> {
+        if member.environment_id == self.primary_env() {
+            return None;
+        }
+        match self.peer_for(&member.environment_id) {
+            None => Some("Not linked"),
+            Some(peer) => match peer.status.as_str() {
+                "unreachable" => Some("Offline"),
+                "expired" => Some("Link expired"),
+                _ => None,
+            },
+        }
+    }
+
+    /// True when a shell thread belongs to a dedicated sidebar
+    /// section instead of the regular project groups: a local
+    /// suite member (nested under its suite), a Maestro thread, or
+    /// a suite coordinator (project `suites`).
+    pub fn excluded_from_projects(&self, thread: &SessionThread) -> bool {
+        thread.project_id == MAESTRO_PROJECT_ID
+            || thread.project_id == SUITES_PROJECT_ID
+            || self.is_local_suite_member(&thread.id)
+    }
+
+    pub fn toggle_suite(&mut self, suite_id: &str) -> bool {
+        if self.collapsed_suites.remove(suite_id) {
+            true
+        } else {
+            self.collapsed_suites.insert(suite_id.to_string());
+            false
+        }
+    }
+
+    pub fn suite_expanded(&self, suite_id: &str) -> bool {
+        !self.collapsed_suites.contains(suite_id)
     }
 
     pub fn selected_thread(&self) -> Option<&SessionThread> {
@@ -268,6 +472,11 @@ impl ShellState {
     ) -> Option<String> {
         self.projects = projects;
         self.threads = threads;
+        // Join either arrival order: local directory rows the shell
+        // now names are dropped from the synthetic map (the shell
+        // row renders under the same scoped key), and any directory
+        // row still unnamed keeps its synthetic row.
+        self.rebuild_extra_threads();
         let still_there = self
             .selected
             .as_deref()
@@ -373,7 +582,7 @@ impl ShellState {
 
     pub fn apply_working(&mut self, thread_id: &str, active: bool) {
         self.working_overlay.insert(thread_id.to_string(), active);
-        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+        if let Some(t) = self.thread_mut(thread_id) {
             t.working = active;
         }
     }
@@ -471,6 +680,12 @@ impl ShellState {
         self.projects.clear();
         self.threads.clear();
         self.collapsed.clear();
+        // The directory and its synthetic rows describe the previous
+        // environment only; nothing may render against the next one.
+        self.directory = None;
+        self.directory_loading = false;
+        self.collapsed_suites.clear();
+        self.extra_threads.clear();
         self.selected = None;
         self.loading_thread = false;
         self.loading_older = false;
@@ -499,6 +714,10 @@ impl ShellState {
 
     pub fn apply_saved(&mut self, origin: Option<String>) {
         self.saved_origin = origin;
+        // A saved-session answer resolves the startup auto-resume:
+        // `Some` is followed by `Connected`, `None` lands on the
+        // connect panel with discovery already reported.
+        self.auto_resuming = false;
     }
 
     pub fn mark_connecting(&mut self) {
@@ -524,6 +743,7 @@ impl ShellState {
         self.source = Some(Source::Live);
         self.busy = false;
         self.reconnecting = false;
+        self.auto_resuming = false;
         self.error = None;
         self.origin = Some(origin);
         self.environment_id = Some(environment_id);
@@ -549,6 +769,7 @@ impl ShellState {
         self.env_key = None;
         self.busy = false;
         self.reconnecting = false;
+        self.auto_resuming = false;
         self.error = None;
         self.origin = None;
         self.environment_id = None;
@@ -567,12 +788,16 @@ impl ShellState {
         self.source = Some(Source::Demo);
         self.busy = false;
         self.reconnecting = false;
+        self.auto_resuming = false;
         self.error = None;
     }
 
     pub fn mark_error(&mut self, message: String) {
         self.busy = false;
         self.reconnecting = false;
+        // A terminal startup failure is shown on the connect panel,
+        // never hidden behind the auto-resume progress screen.
+        self.auto_resuming = false;
         self.error = Some(message);
     }
 
@@ -1165,5 +1390,241 @@ mod tests {
         assert_eq!(s.selected, None);
         assert_eq!(s.draft_for("t1"), "keep me");
         assert!(!s.loading_thread);
+    }
+
+    fn directory_fixture() -> Directory {
+        use crate::tree::{Member, Peer, Suite};
+        Directory {
+            suites: vec![Suite {
+                id: "suite-1".to_string(),
+                title: "Alpha".to_string(),
+                coordinator_thread_id: "coord-1".to_string(),
+                members: vec![
+                    Member {
+                        environment_id: "env-primary".to_string(),
+                        thread_id: "t-local".to_string(),
+                        title: "Local member".to_string(),
+                        settled: false,
+                        added_at: "2026-12-10T10:00:00Z".to_string(),
+                    },
+                    Member {
+                        environment_id: "env-b".to_string(),
+                        thread_id: "t-remote".to_string(),
+                        title: "Remote member".to_string(),
+                        settled: true,
+                        added_at: "2026-12-11T10:00:00Z".to_string(),
+                    },
+                ],
+            }],
+            peers: vec![Peer {
+                environment_id: "env-b".to_string(),
+                label: "Beta".to_string(),
+                status: "reachable".to_string(),
+            }],
+        }
+    }
+
+    fn connected_state() -> ShellState {
+        let mut s = ShellState::default();
+        s.mark_connected(
+            "http://127.0.0.1:1111".to_string(),
+            "env-primary".to_string(),
+            "1".to_string(),
+        );
+        s
+    }
+
+    #[test]
+    fn directory_before_shell_synthesizes_then_shell_takes_over() {
+        let mut s = connected_state();
+        s.apply_directory(directory_fixture());
+        // No shell yet: coordinator, local member and the linked
+        // member all render from synthetic rows under scoped keys.
+        assert_eq!(s.thread_by_id("coord-1").unwrap().title, "Alpha");
+        assert_eq!(s.thread_by_id("t-local").unwrap().title, "Local member");
+        let linked_key = tree::scoped("env-primary", "env-b", "t-remote");
+        let remote = s.thread_by_id(&linked_key).expect("linked extra row");
+        assert_eq!(remote.title, "Remote member");
+        assert!(remote.meta.settled);
+        assert!(s.select(&linked_key), "linked row is selectable");
+        assert!(s.is_local_suite_member("t-local"));
+        assert!(!s.is_local_suite_member("coord-1"));
+        // The shell arrives naming coordinator + local member with
+        // real titles: synthetic local rows drop, linked row stays,
+        // and the selection (the linked key) survives the join.
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread("coord-1", "p1", "Real coordinator", "2026-12-12T10:00:00Z"),
+                thread("t-local", "p1", "Real local member", "2026-12-12T11:00:00Z"),
+            ],
+        );
+        assert_eq!(s.thread_by_id("coord-1").unwrap().title, "Real coordinator");
+        assert_eq!(
+            s.thread_by_id("t-local").unwrap().title,
+            "Real local member"
+        );
+        assert!(s.thread_by_id(&linked_key).is_some());
+        assert_eq!(s.selected.as_deref(), Some(linked_key.as_str()));
+    }
+
+    #[test]
+    fn shell_before_directory_needs_no_duplicate_local_rows() {
+        let mut s = connected_state();
+        s.apply_shell(
+            vec![project("p1", "P1")],
+            vec![
+                thread("coord-1", "p1", "Real coordinator", "2026-12-12T10:00:00Z"),
+                thread("t-local", "p1", "Real local member", "2026-12-12T11:00:00Z"),
+            ],
+        );
+        s.apply_directory(directory_fixture());
+        // Shell rows are the single local rows; only the linked
+        // member is synthesized.
+        assert_eq!(s.thread_by_id("coord-1").unwrap().title, "Real coordinator");
+        let linked_key = tree::scoped("env-primary", "env-b", "t-remote");
+        assert!(s.thread_by_id(&linked_key).is_some());
+        assert!(s.is_local_suite_member("t-local"));
+    }
+
+    #[test]
+    fn linked_disabled_reasons_follow_peer_status() {
+        let mut s = connected_state();
+        let member = |env: &str| Member {
+            environment_id: env.to_string(),
+            thread_id: "t".to_string(),
+            title: "T".to_string(),
+            settled: false,
+            added_at: String::new(),
+        };
+        // No directory at all: a foreign member is not linked.
+        assert_eq!(
+            s.linked_disabled_reason(&member("env-x")),
+            Some("Not linked")
+        );
+        // Local members are never disabled by peer state.
+        assert_eq!(s.linked_disabled_reason(&member("env-primary")), None);
+        let mut dir = directory_fixture();
+        s.apply_directory(dir.clone());
+        assert_eq!(s.linked_disabled_reason(&member("env-b")), None);
+        for (status, reason) in [
+            ("unreachable", Some("Offline")),
+            ("expired", Some("Link expired")),
+            // Names-only peers read `unknown` (and any foreign
+            // status decodes there too): those OPEN through the
+            // linked subscription, with scoped errors surfacing in
+            // the thread view — never disabled by status.
+            ("unknown", None),
+            ("degraded", None),
+            ("reachable", None),
+        ] {
+            dir.peers[0].status = status.to_string();
+            s.apply_directory(dir.clone());
+            assert_eq!(
+                s.linked_disabled_reason(&member("env-b")),
+                reason,
+                "status {status}"
+            );
+        }
+        assert_eq!(
+            s.linked_disabled_reason(&member("env-gone")),
+            Some("Not linked")
+        );
+    }
+
+    #[test]
+    fn directory_clears_on_environment_change_and_disconnect() {
+        let mut s = connected_state();
+        s.apply_directory(directory_fixture());
+        assert!(s.directory.is_some());
+        s.mark_connected(
+            "http://127.0.0.1:2222".to_string(),
+            "env-other".to_string(),
+            "1".to_string(),
+        );
+        assert!(s.directory.is_none(), "foreign directory must not render");
+        assert!(s.thread_by_id("coord-1").is_none());
+        s.apply_directory(directory_fixture());
+        s.mark_disconnected();
+        assert!(s.directory.is_none());
+        assert!(s.extra_threads.is_empty());
+        assert!(s.collapsed_suites.is_empty());
+    }
+
+    #[test]
+    fn linked_selection_survives_shell_snapshots() {
+        // Regression: the root once compared the selection against
+        // the local shell list alone, so every shell snapshot
+        // treated a linked selection as "disappeared" and blanked
+        // its timeline. The join must keep it: the scoped key
+        // resolves to its synthetic row after every apply_shell.
+        let mut s = connected_state();
+        s.apply_directory(directory_fixture());
+        let linked_key = tree::scoped("env-primary", "env-b", "t-remote");
+        assert!(s.select(&linked_key));
+        for _ in 0..2 {
+            let picked = s.apply_shell(
+                vec![project("p1", "P1")],
+                vec![thread("t-local", "p1", "Local", "2026-12-12T10:00:00Z")],
+            );
+            assert_eq!(picked, None, "linked selection is not repicked");
+            assert_eq!(s.selected.as_deref(), Some(linked_key.as_str()));
+            assert!(s.thread_by_id(&linked_key).is_some());
+        }
+    }
+
+    #[test]
+    fn rebuild_preserves_learned_row_fields() {
+        let mut s = connected_state();
+        s.apply_directory(directory_fixture());
+        let linked_key = tree::scoped("env-primary", "env-b", "t-remote");
+        // Simulate learned state landing on the synthetic row (a
+        // Metadata patch and a fresher title/timestamp).
+        {
+            let row = s.thread_mut(&linked_key).expect("linked extra");
+            row.title = "Learned title".to_string();
+            row.updated_at = "2026-12-13T09:00:00Z".to_string();
+            row.meta.provider = Some("codex".to_string());
+            row.meta.waiting = true;
+        }
+        // A fresh directory (same member, now settled server-side)
+        // and a shell snapshot both rebuild: learned fields stay,
+        // settled only merges upward.
+        let mut dir = directory_fixture();
+        dir.suites[0].members[1].title = "Stored title".to_string();
+        dir.suites[0].members[1].settled = true;
+        s.apply_directory(dir);
+        s.apply_shell(vec![project("p1", "P1")], Vec::new());
+        let row = s.thread_by_id(&linked_key).expect("linked row preserved");
+        assert_eq!(row.title, "Learned title");
+        assert_eq!(row.updated_at, "2026-12-13T09:00:00Z");
+        assert_eq!(row.meta.provider.as_deref(), Some("codex"));
+        assert!(row.meta.waiting);
+        assert!(row.meta.settled, "member settled merges upward");
+    }
+
+    #[test]
+    fn dedicated_section_threads_are_excluded_from_projects() {
+        let mut s = connected_state();
+        s.apply_directory(directory_fixture());
+        let local = thread("t-local", "p1", "Local member", "2026-12-12T10:00:00Z");
+        let plain = thread("t-plain", "p1", "Plain", "2026-12-12T10:00:00Z");
+        let coord = thread("coord-1", SUITES_PROJECT_ID, "Coord", "2026-12-12T10:00:00Z");
+        let maestro = thread("t-maestro", MAESTRO_PROJECT_ID, "Maestro", "2026-12-12T10:00:00Z");
+        assert!(s.excluded_from_projects(&local), "suite member nests under its suite");
+        assert!(!s.excluded_from_projects(&plain));
+        assert!(s.excluded_from_projects(&coord), "coordinator project is dedicated");
+        assert!(s.excluded_from_projects(&maestro), "maestro threads use their section");
+    }
+
+    #[test]
+    fn suite_disclosure_toggles_independently() {
+        let mut s = ShellState::default();
+        assert!(s.suite_expanded("suite-1"), "suites start expanded");
+        assert!(!s.toggle_suite("suite-1"));
+        assert!(!s.suite_expanded("suite-1"));
+        assert!(s.suite_expanded("suite-2"));
+        assert!(s.toggle_suite("suite-1"));
+        assert!(s.suite_expanded("suite-1"));
     }
 }

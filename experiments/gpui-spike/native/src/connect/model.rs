@@ -11,15 +11,17 @@
 //! into [`ConnectModel`]; every intent the shell can act on is produced
 //! here, already validated.
 
-use kcode_rpc::poc::{parse_server_url, HostKind};
+use kcode_rpc::poc::{
+    is_permanent_pairing_code, normalize_permanent_pairing_code, parse_server_url, HostKind,
+};
 
 /// What the user asked the shell to do. The shell maps these to session
 /// commands; the panel never touches the session itself.
 ///
-/// `Debug` is implemented manually so neither a pairing code nor the URL
-/// can ever leak into a log line through derived formatting: a pasted URL
-/// may carry credentials or a pairing fragment, so both URL-bearing
-/// fields are redacted, not just the code.
+/// `Debug` is variant-only, implemented manually so neither a pairing
+/// code nor the URL can ever leak into a log line through derived
+/// formatting: a pasted URL may carry credentials or a pairing
+/// fragment, so no field of any variant is ever shown.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Intent {
     /// (Re)run local-server discovery.
@@ -30,19 +32,23 @@ pub enum Intent {
     Remote { url: String, code: String },
     /// Resume the saved live connection (no code involved).
     Resume,
+    /// Forget the saved server. The root owns removing the saved
+    /// credentials; the panel only emits this when a saved server exists.
+    Forget,
     /// Start the explicitly-labeled demo with synthetic data.
     Demo,
 }
 
 impl std::fmt::Debug for Intent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Intent::Discover => write!(f, "Discover"),
-            Intent::Local(_) => write!(f, "Local(<redacted>)"),
-            Intent::Remote { .. } => write!(f, "Remote {{ url: <redacted>, code: <redacted> }}"),
-            Intent::Resume => write!(f, "Resume"),
-            Intent::Demo => write!(f, "Demo"),
-        }
+        f.write_str(match self {
+            Intent::Discover => "Discover",
+            Intent::Local(_) => "Local",
+            Intent::Remote { .. } => "Remote",
+            Intent::Resume => "Resume",
+            Intent::Forget => "Forget",
+            Intent::Demo => "Demo",
+        })
     }
 }
 
@@ -71,12 +77,48 @@ pub struct RemoteFieldErrors {
     pub code: Option<String>,
 }
 
+/// How a successfully paired code is treated afterwards. Permanent codes
+/// are the exception to the old "used once, never saved" rule: the shell
+/// keeps them so the server can be resumed without re-pairing.
+#[cfg(test)]
+pub const PAIRING_CODE_SAVE_NOTE: &str =
+    "Permanent codes are saved automatically. One-time codes are never saved.";
+
 /// Guidance shown under the local/remote pairing-code field. Pairing codes
 /// are created on the intended host, never invented here.
 pub const PAIRING_CODE_GUIDANCE_LOCAL: &str =
-    "On this Mac, open Settings → Sharing & access and create a pairing code, then paste it here. The code is used once to pair and is never saved.";
+    "On this Mac, open Settings → Sharing & access and create a pairing code, then paste it here. Permanent codes are saved automatically. One-time codes are never saved.";
 pub const PAIRING_CODE_GUIDANCE_REMOTE: &str =
-    "On the server Mac, open Settings → Sharing & access and create a pairing code, then paste it here. The code is used once to pair and is never saved.";
+    "On the server Mac, open Settings → Sharing & access and create a pairing code, then paste it here. Permanent codes are saved automatically. One-time codes are never saved.";
+
+/// Whether a pairing code is a permanent code (saved automatically after
+/// pairing) or a one-time code (never saved). Only the kind is ever
+/// shown; classification reads the secure field's mirror and exposes
+/// nothing about its contents.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CodeKind {
+    Permanent,
+    OneTime,
+}
+
+/// Classify a pairing code with the one shared classifier in the RPC
+/// crate (`is_permanent_pairing_code`, which follows the contracts'
+/// permanent-code normalization: drop whitespace and hyphens,
+/// uppercase, then require the permanent prefix followed by exactly
+/// 32 alphabet characters), so the label shown here and the RPC
+/// persistence decision can never disagree. Anything else non-empty
+/// is a one-time code; input with nothing but whitespace and hyphens
+/// has no kind.
+pub fn classify_pairing_code(raw: &str) -> Option<CodeKind> {
+    if raw.chars().all(|c| c.is_whitespace() || c == '-') {
+        return None;
+    }
+    Some(if is_permanent_pairing_code(raw) {
+        CodeKind::Permanent
+    } else {
+        CodeKind::OneTime
+    })
+}
 
 /// Shown when the entered URL is plain HTTP to a LAN or tailnet host, where
 /// HTTP is permitted but the traffic really is unencrypted.
@@ -111,7 +153,7 @@ pub struct ConnectModel {
     /// Detected local server origin, as reported by the shell (`None` until
     /// discovery succeeds).
     pub local_origin: Option<String>,
-    /// Saved server origin, if the shell has one to resume.
+    /// Saved server origin, if the shell has one to resume or forget.
     pub saved_origin: Option<String>,
     pub busy: bool,
     /// Safe, shell-provided error text shown in the banner.
@@ -211,6 +253,14 @@ impl ConnectModel {
         self.code_text.clear();
     }
 
+    /// The kind of code currently in the secure field, classified from
+    /// its mirror without exposing any of its contents. `None` when the
+    /// field is empty — including right after a mode switch, submit,
+    /// resume, or forget cleared it.
+    pub fn code_kind(&self) -> Option<CodeKind> {
+        classify_pairing_code(&self.code_text)
+    }
+
     /// The plain-HTTP decision for the entered URL, if any.
     pub fn plain_http_warning(&self) -> Option<PlainHttpWarning> {
         plain_http_warning(&self.url_text)
@@ -236,6 +286,14 @@ impl ConnectModel {
     }
 
     pub fn can_resume(&self) -> bool {
+        !self.busy && self.saved_origin.is_some()
+    }
+
+    /// Forget is offered wherever a saved server exists — including
+    /// while a shell error (auth failure, offline server) is showing, so
+    /// a dead saved server can always be removed. Like resume, it is
+    /// unavailable while an operation is in flight.
+    pub fn can_forget(&self) -> bool {
         !self.busy && self.saved_origin.is_some()
     }
 
@@ -301,6 +359,18 @@ impl ConnectModel {
         }
         self.clear_code();
         Some(Intent::Resume)
+    }
+
+    /// Ask the root to forget the saved server. The saved origin itself
+    /// is shell-owned state: it stays until the root syncs the removal
+    /// back through [`Self::set_state`]. The code mirror is cleared
+    /// before the intent is emitted, exactly like every other path.
+    pub fn forget(&mut self) -> Option<Intent> {
+        if !self.can_forget() {
+            return None;
+        }
+        self.clear_code();
+        Some(Intent::Forget)
     }
 
     pub fn discover(&self) -> Option<Intent> {
@@ -392,9 +462,17 @@ pub fn plain_http_warning(raw: &str) -> Option<PlainHttpWarning> {
     }
 }
 
-/// Validate a pairing code. Surrounding whitespace from a paste is trimmed;
-/// interior whitespace is treated as a copy mistake and rejected.
+/// Validate a pairing code. Accepted permanent input is normalized
+/// first (the shared RPC classifier: whitespace and hyphens removed,
+/// uppercase, compact form), so a spaced, lowercase or misgrouped
+/// permanent code validates and submits in compact form. Every other
+/// code keeps the one-time rules below: surrounding whitespace from
+/// a paste is trimmed, and interior whitespace is treated as a copy
+/// mistake and rejected.
 pub fn validate_pairing_code(raw: &str) -> Result<String, String> {
+    if let Some(compact) = normalize_permanent_pairing_code(raw) {
+        return Ok(compact);
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("Enter the pairing code from the server.".to_string());
@@ -787,6 +865,7 @@ mod tests {
         model.set_code_text("abc123");
         assert_eq!(model.submit(), None);
         assert_eq!(model.resume(), None);
+        assert_eq!(model.forget(), None);
         assert_eq!(model.discover(), None);
         assert_eq!(model.retry(), None);
         assert_eq!(
@@ -847,8 +926,9 @@ mod tests {
                 code: "topsecret".into(),
             }
         );
-        assert!(!local.contains("topsecret"));
-        assert!(!remote.contains("topsecret"));
+        // Variant-only: no field of either code-bearing variant shows.
+        assert_eq!(local, "Local");
+        assert_eq!(remote, "Remote");
         let model_debug = format!("{:?}", {
             let mut model = ConnectModel::new();
             model.set_code_text("topsecret");
@@ -893,5 +973,244 @@ mod tests {
         ] {
             assert!(!model_debug.contains(marker), "{model_debug}");
         }
+    }
+
+    /// Test-only copies of the contract alphabet and prefix, used to
+    /// build sample codes. Production classification lives in the RPC
+    /// crate; these never ship in the executable.
+    const PAIRING_CODE_ALPHABET: &str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const PERMANENT_PREFIX: [char; 3] = ['K', 'C', 'P'];
+
+    /// A canonical permanent code built from char pieces, so the
+    /// hyphenated prefix never appears as a literal in this file. The
+    /// alphabet itself is a valid 32-character body.
+    fn permanent_code() -> String {
+        let prefix: String = PERMANENT_PREFIX.iter().collect();
+        format!("{prefix}{PAIRING_CODE_ALPHABET}")
+    }
+
+    /// The display form: groups of four separated by single hyphens.
+    fn formatted_permanent_code() -> String {
+        let canonical = permanent_code();
+        let groups: Vec<String> = canonical.as_bytes()[PERMANENT_PREFIX.len()..]
+            .chunks(4)
+            .map(|chunk| String::from_utf8(chunk.to_vec()).unwrap())
+            .collect();
+        format!(
+            "{}-{}",
+            &canonical[..PERMANENT_PREFIX.len()],
+            groups.join("-")
+        )
+    }
+
+    #[test]
+    fn permanent_code_forms_classify_as_permanent() {
+        assert_eq!(
+            classify_pairing_code(&permanent_code()),
+            Some(CodeKind::Permanent)
+        );
+        assert_eq!(
+            classify_pairing_code(&formatted_permanent_code()),
+            Some(CodeKind::Permanent)
+        );
+        // Case and grouping are cosmetic: normalization drops hyphens
+        // and whitespace and uppercases, exactly like the contracts.
+        assert_eq!(
+            classify_pairing_code(&formatted_permanent_code().to_lowercase()),
+            Some(CodeKind::Permanent)
+        );
+    }
+
+    #[test]
+    fn spaced_permanent_code_classifies_as_permanent() {
+        // The shared classifier strips whitespace like the contracts'
+        // normalization does, and submit validation now normalizes
+        // accepted permanent input the same way (see
+        // `permanent_input_is_normalized_before_validation`) instead
+        // of rejecting its interior spaces.
+        let spaced = formatted_permanent_code().replace('-', " ");
+        assert_eq!(classify_pairing_code(&spaced), Some(CodeKind::Permanent));
+        assert_eq!(
+            classify_pairing_code(&format!(" \t{}\n", permanent_code())),
+            Some(CodeKind::Permanent)
+        );
+    }
+
+    #[test]
+    fn permanent_input_is_normalized_before_validation() {
+        // Lowercase, spaced and misgrouped spellings of a permanent
+        // code validate to the one compact form the RPC layer
+        // persists, in both local and remote submit paths.
+        let compact = permanent_code();
+        for raw in [
+            formatted_permanent_code().to_lowercase(),
+            formatted_permanent_code().replace('-', " "),
+            format!(" \t{}\n", formatted_permanent_code().to_lowercase()),
+            format!("{}-{}", &compact[..4], &compact[4..]),
+            format!("{} {}", compact[..7].to_lowercase(), &compact[7..]),
+        ] {
+            assert_eq!(validate_pairing_code(&raw).unwrap(), compact, "{raw}");
+        }
+
+        let mut model = ConnectModel::new();
+        model.set_state(Some("http://127.0.0.1:3210".into()), None, false, None);
+        model.set_code_text(&formatted_permanent_code().to_lowercase());
+        assert_eq!(model.code_kind(), Some(CodeKind::Permanent));
+        assert_eq!(model.submit(), Some(Intent::Local(compact.clone())));
+
+        let mut model = ConnectModel::new();
+        model.select(Mode::Remote);
+        model.set_url_text("https://example.com:3210");
+        model.set_code_text(&formatted_permanent_code().replace('-', " "));
+        assert_eq!(
+            model.submit(),
+            Some(Intent::Remote {
+                url: "https://example.com:3210".into(),
+                code: compact.clone(),
+            })
+        );
+
+        // One-time validation is unchanged: interior whitespace in a
+        // non-permanent code is still a copy mistake, and a
+        // permanent-shaped code with an off-alphabet character or a
+        // wrong body length is not normalized either.
+        assert!(validate_pairing_code("abc 123").is_err());
+        assert!(validate_pairing_code("abc\t123").is_err());
+        let off_alphabet = format!("{} 0{}", &compact[..3], &compact[4..]);
+        assert!(validate_pairing_code(&off_alphabet).is_err());
+        let short = format!("{} {}", &compact[..10], &compact[10..20]);
+        assert!(validate_pairing_code(&short).is_err());
+    }
+
+    #[test]
+    fn one_time_and_malformed_codes_classify_as_one_time() {
+        assert_eq!(classify_pairing_code(""), None);
+        assert_eq!(classify_pairing_code("  \n\t "), None);
+        assert_eq!(classify_pairing_code("-"), None);
+        // A 12-character one-time code from the same alphabet.
+        assert_eq!(
+            classify_pairing_code("Q8RZ3NWD5KTC"),
+            Some(CodeKind::OneTime)
+        );
+        assert_eq!(classify_pairing_code("abc123"), Some(CodeKind::OneTime));
+        let prefix: String = PERMANENT_PREFIX.iter().collect();
+        // Permanent-shaped but wrong body length.
+        assert_eq!(
+            classify_pairing_code(&format!("{prefix}{}", &PAIRING_CODE_ALPHABET[..31])),
+            Some(CodeKind::OneTime)
+        );
+        assert_eq!(
+            classify_pairing_code(&format!("{prefix}{PAIRING_CODE_ALPHABET}2")),
+            Some(CodeKind::OneTime)
+        );
+        // Permanent-shaped but a body character outside the alphabet.
+        for bad in ['0', '1', 'I', 'O'] {
+            let code = format!("{prefix}{bad}{}", &PAIRING_CODE_ALPHABET[..31]);
+            assert_eq!(
+                classify_pairing_code(&code),
+                Some(CodeKind::OneTime),
+                "body char {bad}"
+            );
+        }
+        // Right body, wrong prefix.
+        assert_eq!(
+            classify_pairing_code(&format!("XXX{PAIRING_CODE_ALPHABET}")),
+            Some(CodeKind::OneTime)
+        );
+    }
+
+    #[test]
+    fn guidance_states_how_codes_are_saved() {
+        assert_eq!(
+            PAIRING_CODE_SAVE_NOTE,
+            "Permanent codes are saved automatically. One-time codes are never saved."
+        );
+        assert!(PAIRING_CODE_GUIDANCE_LOCAL.contains(PAIRING_CODE_SAVE_NOTE));
+        assert!(PAIRING_CODE_GUIDANCE_REMOTE.contains(PAIRING_CODE_SAVE_NOTE));
+    }
+
+    #[test]
+    fn code_kind_tracks_the_secure_field_and_switching() {
+        let mut model = ConnectModel::new();
+        assert_eq!(model.code_kind(), None);
+        model.set_code_text(&formatted_permanent_code());
+        assert_eq!(model.code_kind(), Some(CodeKind::Permanent));
+        // Switching modes clears the code, so the kind resets too.
+        model.select(Mode::Remote);
+        assert_eq!(model.code_kind(), None);
+        model.set_code_text("Q8RZ3NWD5KTC");
+        assert_eq!(model.code_kind(), Some(CodeKind::OneTime));
+        model.select(Mode::Local);
+        assert_eq!(model.code_kind(), None);
+        // Re-selecting the current mode keeps the typed code and kind.
+        model.set_code_text(&permanent_code());
+        model.select(Mode::Local);
+        assert_eq!(model.code_kind(), Some(CodeKind::Permanent));
+    }
+
+    #[test]
+    fn submit_clears_code_kind() {
+        let mut model = ConnectModel::new();
+        model.set_state(Some("http://127.0.0.1:3210".into()), None, false, None);
+        model.set_code_text(&formatted_permanent_code());
+        assert_eq!(model.code_kind(), Some(CodeKind::Permanent));
+        // Submit normalizes the grouped spelling to compact form.
+        assert_eq!(model.submit(), Some(Intent::Local(permanent_code())));
+        assert_eq!(model.code_kind(), None);
+    }
+
+    #[test]
+    fn forget_requires_saved_server_and_clears_code() {
+        let mut model = ConnectModel::new();
+        model.set_code_text("abc123");
+        assert!(!model.can_forget());
+        assert_eq!(model.forget(), None);
+        assert_eq!(
+            model.code_text, "abc123",
+            "a refused forget must not clear the typed code"
+        );
+
+        // A saved server plus a shell error (auth/offline) still offers
+        // forget, and emitting it clears the code mirror like resume.
+        model.set_state(
+            None,
+            Some("https://example.com".into()),
+            false,
+            Some("The server rejected the saved credentials.".into()),
+        );
+        assert!(model.can_forget());
+        assert!(model.can_resume(), "resume is unchanged by forget");
+        assert_eq!(model.forget(), Some(Intent::Forget));
+        assert!(model.code_text.is_empty());
+        assert_eq!(model.code_kind(), None);
+        // The origin is shell-owned: it remains until the root syncs
+        // the removal back through set_state.
+        assert!(model.saved_origin.is_some());
+        model.set_state(None, None, false, None);
+        assert!(!model.can_forget());
+        assert_eq!(model.forget(), None);
+    }
+
+    #[test]
+    fn code_errors_and_debug_never_echo_a_code() {
+        // Validation errors are generic: a rejected code, permanent or
+        // not, never appears in the message shown for it.
+        let spaced = format!("{} MARKERWORD", permanent_code());
+        let error = validate_pairing_code(&spaced).unwrap_err();
+        assert!(!error.contains("MARKERWORD"), "{error}");
+        assert!(!error.contains(&permanent_code()), "{error}");
+        let too_long = format!("{}MARKERWORD", "x".repeat(1024));
+        let error = validate_pairing_code(&too_long).unwrap_err();
+        assert!(!error.contains("MARKERWORD"), "{error}");
+
+        // Debug shows the kind decision, never the classified contents.
+        let model_debug = format!("{:?}", {
+            let mut model = ConnectModel::new();
+            model.set_code_text(&formatted_permanent_code());
+            model
+        });
+        assert!(!model_debug.contains(&formatted_permanent_code()));
+        assert!(!model_debug.contains(PAIRING_CODE_ALPHABET));
+        assert_eq!(format!("{:?}", Intent::Forget), "Forget");
     }
 }

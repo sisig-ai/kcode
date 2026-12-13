@@ -33,14 +33,17 @@ const TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchan
 const ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
 const BOOTSTRAP_TOKEN_TYPE = "urn:kcode:params:oauth:token-type:environment-bootstrap";
 
-const delay = (millis: number): Promise<void> =>
+export const delay = (millis: number): Promise<void> =>
   new Promise((resolve) => {
     const timer = setTimeout(resolve, millis);
     timer.unref();
   });
 
 /** Bounded wait whose timer is always cleared when the wrapped promise wins. */
-async function withTimeout<T>(promise: Promise<T>, timeoutMillis: number): Promise<T | null> {
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMillis: number,
+): Promise<T | null> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), timeoutMillis);
@@ -55,14 +58,15 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMillis: number): Promi
 
 const knownSecrets: Array<string> = [];
 
-function rememberSecret(value: unknown): string {
+export function rememberSecret(value: unknown): string {
   const text = typeof value === "string" ? value : "";
   if (text.length >= 8) knownSecrets.push(text);
   return text;
 }
 
-/** Scrub exact known secrets plus common credential shapes from a log line. */
-function redact(text: string): string {
+/** Scrub known secrets, credential shapes, and permanent pairing codes
+ * (canonical hyphenated and compact `KCP` + 32-char body) from a log line. */
+export function redact(text: string): string {
   let out = text;
   for (const secret of knownSecrets) {
     if (secret.length > 0) out = out.split(secret).join("[redacted]");
@@ -73,10 +77,12 @@ function redact(text: string): string {
     .replace(/(Bearer\s+)\S+/gi, "$1[redacted]")
     .replace(/((?:access_token|subject_token|credential)\s*[:=]\s*)\S+/gi, "$1[redacted]")
     .replace(/((?:Token:|Code:)\s*)\S+/g, "$1[redacted]")
-    .replace(/KCP[0-9A-Z]{20,}/g, "[redacted]");
+    .replace(/\bKCP(?:[-\s][2-9A-HJ-NP-Z]{4}){8}\b/gi, "[redacted]")
+    .replace(/\bKCP[2-9A-HJ-NP-Z]{32}\b/gi, "[redacted]")
+    .replace(/KCP[0-9A-Z]{20,}/gi, "[redacted]");
 }
 
-function logLine(text: string): void {
+export function logLine(text: string): void {
   console.log(redact(text));
 }
 
@@ -143,18 +149,18 @@ interface CheckRecord {
 
 const checks: Array<CheckRecord> = [];
 
-function record(name: string, ok: boolean, detail: string, required = true): boolean {
+export function record(name: string, ok: boolean, detail: string, required = true): boolean {
   checks.push({ name, required, ok, detail });
   const tag = ok ? "PASS" : required ? "FAIL" : "WARN";
   logLine(`${tag} ${name}: ${detail}`);
   return ok;
 }
 
-function failedRequired(): number {
+export function failedRequired(): number {
   return checks.filter((check) => check.required && !check.ok).length;
 }
 
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
   const trimmed = text.trim();
   if (trimmed.length === 0) throw new Error("empty output, expected JSON");
   try {
@@ -184,14 +190,14 @@ function extractJson(text: string): unknown {
   throw new Error("no JSON value found in CLI output");
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
+export function asRecord(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`expected a JSON object, got ${Array.isArray(value) ? "array" : typeof value}`);
   }
   return value as Record<string, unknown>;
 }
 
-function stringField(recordValue: Record<string, unknown>, key: string): string {
+export function stringField(recordValue: Record<string, unknown>, key: string): string {
   const value = recordValue[key];
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`missing or empty string field '${key}'`);
@@ -211,7 +217,7 @@ const tracked = new Map<
   { child: NodeChildProcess.ChildProcess; exit: Promise<ExitInfo> }
 >();
 
-function trackChild(child: NodeChildProcess.ChildProcess): Promise<ExitInfo> {
+export function trackChild(child: NodeChildProcess.ChildProcess): Promise<ExitInfo> {
   const pid = child.pid;
   if (pid === undefined) throw new Error("spawned child has no pid");
   const existing = tracked.get(pid);
@@ -243,7 +249,7 @@ async function waitChildExit(
 }
 
 /** SIGTERM then SIGKILL on the captured child only; null = still alive. */
-async function stopChild(
+export async function stopChild(
   child: NodeChildProcess.ChildProcess,
   graceMillis = STOP_GRACE_MS,
 ): Promise<ExitInfo | null> {
@@ -258,7 +264,7 @@ async function stopChild(
 }
 
 /** Stops every tracked child; throws if any captured pid will not exit. */
-async function stopAllChildren(): Promise<void> {
+export async function stopAllChildren(): Promise<void> {
   const entries = [...tracked.values()].reverse();
   const stillAlive: Array<number> = [];
   for (const entry of entries) {
@@ -270,7 +276,7 @@ async function stopAllChildren(): Promise<void> {
   }
 }
 
-interface CaptureResult {
+export interface CaptureResult {
   readonly code: number;
   readonly signal: string | null;
   readonly stdout: string;
@@ -278,7 +284,7 @@ interface CaptureResult {
   readonly timedOut: boolean;
 }
 
-function runCapture(
+export function runCapture(
   command: string,
   args: ReadonlyArray<string>,
   options: {
@@ -360,7 +366,7 @@ function findRepoRoot(startDir: string): string {
   }
 }
 
-function assertDisposableTempRoot(root: string): void {
+export function assertDisposableTempRoot(root: string): void {
   const tmpReal = NodeFS.realpathSync(NodeOS.tmpdir());
   const rootReal = NodeFS.realpathSync(root);
   if (!rootReal.startsWith(`${tmpReal}${NodePath.sep}`)) {
@@ -376,7 +382,7 @@ function cleanDisposableTempRoot(root: string): void {
   NodeFS.rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
 
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = NodeNet.createServer();
     server.once("error", reject);
@@ -396,7 +402,7 @@ interface HttpResult {
   readonly text: string;
 }
 
-async function fetchJson(
+export async function fetchJson(
   url: string,
   init: {
     readonly method?: string;
@@ -427,11 +433,11 @@ async function fetchJson(
   }
 }
 
-function bearer(token: string): Record<string, string> {
+export function bearer(token: string): Record<string, string> {
   return { authorization: `Bearer ${rememberSecret(token)}` };
 }
 
-async function exchangePairingCredential(
+export async function exchangePairingCredential(
   origin: string,
   credential: string,
   label: string,
@@ -461,7 +467,7 @@ async function exchangePairingCredential(
   return { token, tokenType: typeof parsed.token_type === "string" ? parsed.token_type : "?" };
 }
 
-async function getSessionState(
+export async function getSessionState(
   origin: string,
   token: string,
 ): Promise<{ authenticated: boolean; sessionId: string | null }> {
@@ -987,14 +993,14 @@ function pocSnapshotCounts(value: unknown, textHash: string): PocSnapshotCounts 
 
 /** Identity of a runtime file for untouched checks: inode, size, mtime,
  * mode and SHA-256 of the contents. */
-function fingerprintFile(path: string): string {
+export function fingerprintFile(path: string): string {
   const stat = NodeFS.statSync(path);
   const digest = NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(path)).digest("hex");
   return `ino=${stat.ino} size=${stat.size} mtimeMs=${stat.mtimeMs} mode=${(stat.mode & 0o777).toString(8)} sha256=${digest}`;
 }
 
 /** Throws with redacted, truncated output when a captured CLI run failed. */
-function checkCli(result: CaptureResult, what: string): CaptureResult {
+export function checkCli(result: CaptureResult, what: string): CaptureResult {
   if (result.timedOut) throw new Error(`${what} timed out`);
   if (result.code !== 0) {
     throw new Error(
@@ -1008,7 +1014,7 @@ function checkCli(result: CaptureResult, what: string): CaptureResult {
 
 // harness context: temp layout, envs, tracked server, CLI runner
 
-interface ServerHandle {
+export interface ServerHandle {
   readonly child: NodeChildProcess.ChildProcess;
   readonly pid: number;
   readonly origin: string;
@@ -1016,7 +1022,7 @@ interface ServerHandle {
   readonly environmentId: string;
 }
 
-interface HarnessContext {
+export interface HarnessContext {
   readonly root: string;
   readonly home: string;
   readonly baseDir: string;
@@ -1032,23 +1038,39 @@ interface HarnessContext {
   cleanup(): Promise<void>;
 }
 
-let cleanupInFlight: Promise<void> | null = null;
-
-async function createContext(): Promise<HarnessContext> {
+export async function createContext(): Promise<HarnessContext> {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), TEMP_PREFIX));
   const home = NodePath.join(root, "home");
   const baseDir = NodePath.join(root, ".kcode");
   const projectDir = NodePath.join(root, "project");
   const tmpDir = NodePath.join(root, "tmp");
   const logDir = NodePath.join(root, "logs");
-  for (const dir of [home, baseDir, projectDir, tmpDir, logDir]) {
-    NodeFS.mkdirSync(dir, { recursive: true });
+  let repoRoot: string;
+  let binPath: string;
+  let env: NodeJS.ProcessEnv;
+  try {
+    for (const dir of [home, baseDir, projectDir, tmpDir, logDir]) {
+      NodeFS.mkdirSync(dir, { recursive: true });
+    }
+    repoRoot = findRepoRoot(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
+    binPath = NodePath.join(repoRoot, "apps/server/src/bin.ts");
+    // HOME is the disposable root itself (not ctx.home), so a spawned
+    // child's HOME/.kcode resolves exactly to baseDir. ctx.home remains
+    // available as a plain subdirectory of the root.
+    env = buildSanitizedEnv(process.env, root, baseDir, tmpDir);
+  } catch (error) {
+    // A half-built context must not leak its temp root.
+    try {
+      cleanDisposableTempRoot(root);
+    } catch {
+      // Best effort: the original failure is the one to report.
+    }
+    throw error;
   }
-  const repoRoot = findRepoRoot(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)));
-  const binPath = NodePath.join(repoRoot, "apps/server/src/bin.ts");
-  const env = buildSanitizedEnv(process.env, home, baseDir, tmpDir);
   let serverCounter = 0;
   let cleaned = false;
+  // Per-context, so cleaning one context never joins or blocks another's.
+  let cleanupInFlight: Promise<void> | null = null;
 
   const cli = async (
     args: ReadonlyArray<string>,
@@ -1075,7 +1097,8 @@ async function createContext(): Promise<HarnessContext> {
 
   const startServer = async (port: number): Promise<ServerHandle> => {
     serverCounter += 1;
-    const origin = `http://127.0.0.1:${port}`;
+    let origin = `http://127.0.0.1:${port}`;
+    let boundPort = port;
     const devUrl = `http://127.0.0.1:${await freePort()}`;
     const logPath = NodePath.join(logDir, `server-${serverCounter}.log`);
     const logStream = NodeFS.createWriteStream(logPath, { flags: "a" });
@@ -1123,9 +1146,21 @@ async function createContext(): Promise<HarnessContext> {
       if (runtime !== null) {
         if (runtime.pid !== pid) {
           lastProblem = `runtime pid ${String(runtime.pid)} != spawned pid ${pid}`;
-        } else if (runtime.origin !== origin) {
+        } else if (
+          runtime.origin !== origin &&
+          !(
+            port === 0 &&
+            typeof runtime.origin === "string" &&
+            loopbackOriginPort(runtime.origin) !== null
+          )
+        ) {
           lastProblem = `runtime origin ${String(runtime.origin)} != ${origin}`;
         } else {
+          if (port === 0 && typeof runtime.origin === "string") {
+            // Ephemeral bind: adopt the loopback origin the runtime file verified.
+            origin = runtime.origin;
+            boundPort = loopbackOriginPort(origin) ?? port;
+          }
           try {
             const descriptor = await fetchJson(`${origin}/.well-known/kcode/environment`, {
               headers: { accept: "application/json" },
@@ -1138,7 +1173,7 @@ async function createContext(): Promise<HarnessContext> {
             ) {
               const environmentId = (descriptor.json as Record<string, unknown>).environmentId;
               if (typeof environmentId === "string" && environmentId.length > 0) {
-                const handle: ServerHandle = { child, pid, origin, port, environmentId };
+                const handle: ServerHandle = { child, pid, origin, port: boundPort, environmentId };
                 currentServer = handle;
                 return handle;
               }
@@ -1212,7 +1247,7 @@ async function createContext(): Promise<HarnessContext> {
 
 // shared setup steps
 
-interface ClientHolder {
+export interface ClientHolder {
   readonly label: string;
   readonly token: string;
   readonly sessionId: string;
@@ -1248,7 +1283,7 @@ async function connectClient(holder: ClientHolder, origin: string): Promise<WsRp
   return client;
 }
 
-async function connectExchangedClient(
+export async function connectExchangedClient(
   origin: string,
   credential: string,
   label: string,
@@ -1268,7 +1303,7 @@ interface SetupProjectThreadOptions {
   readonly clickSmoke?: boolean;
 }
 
-async function setupProjectAndThread(
+export async function setupProjectAndThread(
   ctx: HarnessContext,
   options: SetupProjectThreadOptions = {},
 ): Promise<{ projectId: string; threadId: string; threadIdB?: string }> {
@@ -1375,7 +1410,7 @@ async function revokeHelperScript(ctx: HarnessContext): Promise<string> {
   const script = [
     "#!/bin/sh",
     "# GPUI spike: revoke one session id (argv[1]) via the temp KCode CLI.",
-    `HOME=${shellQuote(ctx.home)}`,
+    `HOME=${shellQuote(ctx.root)}`,
     `KCODE_HOME=${shellQuote(ctx.baseDir)}`,
     "export HOME KCODE_HOME",
     'if [ "$#" -ne 1 ]; then echo "usage: spike-revoke <session-id>" >&2; exit 2; fi',
@@ -1932,7 +1967,9 @@ function pocClickSmokeLogIsCredentialClean(text: string, origin: string): boolea
     /(?:wsTicket|token|access_token|subject_token|credential)\s*[:=]\s*\S+/i,
     /"(?:access_token|subject_token|credential)"\s*:/i,
     /(?:Token:|Code:)\s*\S+/,
-    /KCP[0-9A-Z]{20,}/,
+    /KCP(?:[-\s][2-9A-HJ-NP-Z]{4}){8}/i,
+    /KCP[2-9A-HJ-NP-Z]{32}/i,
+    /KCP[0-9A-Z]{20,}/i,
     /https?:\/\//i,
     /wss?:\/\//i,
   ];
@@ -2712,6 +2749,25 @@ async function runSelftest(): Promise<number> {
     "tickets, bearer tokens, and known secrets are scrubbed",
   );
 
+  // Permanent pairing codes: canonical hyphenated and compact spellings,
+  // including lowercase pastes (normalization uppercases before matching).
+  const canonicalCode = "KCP-2345-6789-ABCD-EFGH-JKLM-NPQR-STUV-WXYZ";
+  const compactCode = "KCP23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const scrubbedCanonical = redact(`pairing ${canonicalCode} done`);
+  const scrubbedCompact = redact(`pairing ${compactCode} done`);
+  const scrubbedLower = redact(
+    `pairing ${canonicalCode.toLowerCase()} ${compactCode.toLowerCase()}`,
+  );
+  check(
+    "redaction removes canonical and compact permanent codes",
+    scrubbedCanonical === "pairing [redacted] done" &&
+      scrubbedCompact === "pairing [redacted] done" &&
+      !scrubbedLower.includes("2345") &&
+      !scrubbedLower.includes("6789") &&
+      scrubbedLower.includes("[redacted]"),
+    "hyphenated canonical and compact KCP permanent codes are scrubbed whole",
+  );
+
   // Exec streaming: whole-line redaction across chunk splits, JSON kept
   // parseable, stdout/stderr kept apart, unterminated tail flushed on flush().
   {
@@ -2989,6 +3045,7 @@ async function runSelftest(): Promise<number> {
       "authorization Bearer abcdefghij",
       "origin https://127.0.0.1:4321/ws",
       "pairing KCP1234567890ABCDEFGHIJ",
+      "pairing KCP-2345-6789-ABCD-EFGH-JKLM-NPQR-STUV-WXYZ",
       SPIKE_FIRST_MESSAGE,
       SPIKE_SECOND_MESSAGE,
       "access_token=abcdefghij",
@@ -3211,4 +3268,21 @@ async function main(argv: ReadonlyArray<string>): Promise<number> {
   return exitCode;
 }
 
-process.exitCode = await main(process.argv.slice(2));
+/** True only when this file is the process entry point, never when imported. */
+function isMainModule(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  try {
+    return (
+      NodeFS.realpathSync(entry) === NodeFS.realpathSync(NodeURL.fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Importing this module only defines the harness library: main() and its
+// signal handlers run solely through this entry-point guard.
+if (isMainModule()) {
+  process.exitCode = await main(process.argv.slice(2));
+}

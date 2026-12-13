@@ -34,6 +34,7 @@ use super::state::{Screen, Source};
 use super::PocRoot;
 use crate::poc::smoke::{SmokeKind, SmokeState};
 use crate::session::Command;
+use crate::tree;
 use gpui::{Bounds, Context, Focusable, Pixels, Window, WindowAppearance};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -379,6 +380,20 @@ pub fn record_row(id: &str, title: &str, bounds: Bounds<Pixels>) {
             },
         );
     });
+    with_tree(|t| {
+        if !t.active {
+            return;
+        }
+        t.seq += 1;
+        t.rows.insert(
+            id.to_string(),
+            TreeRowRec {
+                title: title.to_string(),
+                bounds,
+                seq: t.seq,
+            },
+        );
+    });
 }
 
 /// Called by `poc.rs` on every chat header render. Stored only while
@@ -394,6 +409,17 @@ pub fn record_header(id: &str, title: &str) {
             id: id.to_string(),
             title: title.to_string(),
             seq: d.seq,
+        });
+    });
+    with_tree(|t| {
+        if !t.active {
+            return;
+        }
+        t.header_ctr += 1;
+        t.header = Some(TreeHeaderRec {
+            id: id.to_string(),
+            title: title.to_string(),
+            seq: t.header_ctr,
         });
     });
 }
@@ -417,6 +443,36 @@ pub fn record_mouse_down(id: &str) {
         };
         d.down_receipt_seq += 1;
         d.last_down_role = Some(role);
+    });
+    with_tree(|t| {
+        if !t.active {
+            return;
+        }
+        t.down_total += 1;
+        *t.down_counts.entry(id.to_string()).or_insert(0) += 1;
+        t.last_down_key = Some(id.to_string());
+    });
+}
+
+/// Called by the POC sidebar from a disabled row's canvas prepaint
+/// with the row id (the scoped key for linked rows) and its short
+/// visible reason. Only whether a non-empty reason was recorded is
+/// kept — the reason text itself is never stored or printed, so it
+/// cannot leak into smoke diagnostics. Stored only while tree mode
+/// is active.
+pub fn record_disabled(id: &str, reason: &str) {
+    with_tree(|t| {
+        if !t.active {
+            return;
+        }
+        t.seq += 1;
+        t.disabled.insert(
+            id.to_string(),
+            TreeDisabledRec {
+                nonempty: !reason.trim().is_empty(),
+                seq: t.seq,
+            },
+        );
     });
 }
 
@@ -631,8 +687,7 @@ impl PocRoot {
             .selected
             .as_deref()
             .and_then(|id| self.state.thread_by_id(id));
-        let meta_provider_present =
-            selected_thread.is_some_and(|t| nonblank(&t.meta.provider));
+        let meta_provider_present = selected_thread.is_some_and(|t| nonblank(&t.meta.provider));
         let meta_model_present = selected_thread.is_some_and(|t| nonblank(&t.meta.model));
         let meta_runtime_mode_present =
             selected_thread.is_some_and(|t| nonblank(&t.meta.runtime_mode));
@@ -1112,9 +1167,63 @@ fn deliver_fail(pending: &PendingClick, reason: &str, hit_class: &str, window_nu
     std::process::exit(2);
 }
 
+/// Tree-mode delivery failure. Same safe fields as the click driver:
+/// static stage/target labels, hit class, point coordinates, and the
+/// window number only.
+fn tree_deliver_fail(
+    pending: &TreePendingClick,
+    reason: &str,
+    hit_class: &str,
+    window_number: i64,
+) -> ! {
+    println!(
+        "poc-tree-smoke: FAIL stage={} reason={} kind={} target={}",
+        pending.stage,
+        reason,
+        pending.kind.label(),
+        pending.target_label
+    );
+    println!(
+        "poc-tree-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={}",
+        hit_class, pending.ns_x, pending.ns_y, pending.gpui_x, pending.gpui_y, window_number
+    );
+    flush_stdout();
+    std::process::exit(2);
+}
+
+fn note_tree_delivery(pending: &TreePendingClick, hit_class: &str, window_number: i64) {
+    with_tree(|t| {
+        t.last_hit_class = hit_class.to_string();
+        t.last_ns_x = pending.ns_x;
+        t.last_ns_y = pending.ns_y;
+        t.last_gpui_x = pending.gpui_x;
+        t.last_gpui_y = pending.gpui_y;
+        t.last_window_number = window_number;
+        if pending.kind == ClickKind::Up {
+            t.ups_posted += 1;
+        }
+    });
+}
+
+/// Tree-mode counterpart of [`deliver_pending_click`]: same FIFO
+/// AppKit posting, same GPUI-host hit-test refusal, tree labels.
+pub fn deliver_tree_pending_click(pending: &TreePendingClick) {
+    #[cfg(target_os = "macos")]
+    {
+        mac::deliver_tree(pending);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        tree_deliver_fail(pending, "unsupported_platform", "<none>", 0);
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{deliver_fail, note_delivery, ClickKind, PendingClick};
+    use super::{
+        deliver_fail, note_delivery, note_tree_delivery, tree_deliver_fail, ClickKind,
+        PendingClick, TreePendingClick,
+    };
     use gpui::Window;
     use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
     use objc2_core_foundation::CGPoint;
@@ -1146,14 +1255,53 @@ mod mac {
     }
 
     pub fn deliver(pending: &PendingClick) {
+        deliver_at(
+            pending.kind,
+            pending.stage,
+            pending.role.label(),
+            pending.ns_x,
+            pending.ns_y,
+            pending.ns_view,
+            pending.window_number,
+            &|reason, hit, wn| deliver_fail(pending, reason, hit, wn),
+            &|hit, wn| note_delivery(pending, hit, wn),
+        );
+    }
+
+    pub fn deliver_tree(pending: &TreePendingClick) {
+        deliver_at(
+            pending.kind,
+            pending.stage,
+            pending.target_label,
+            pending.ns_x,
+            pending.ns_y,
+            pending.ns_view,
+            pending.window_number,
+            &|reason, hit, wn| tree_deliver_fail(pending, reason, hit, wn),
+            &|hit, wn| note_tree_delivery(pending, hit, wn),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_at(
+        kind: ClickKind,
+        _stage: &str,
+        _tag: &str,
+        ns_x: f64,
+        ns_y: f64,
+        ns_view: usize,
+        wanted_window_number: i64,
+        fail: &dyn Fn(&str, &str, i64) -> !,
+        note: &dyn Fn(&str, i64),
+    ) {
         unsafe {
-            if pending.ns_view == 0 {
-                deliver_fail(pending, "no_ns_view", "<none>", pending.window_number);
+            if ns_view == 0 {
+                fail("no_ns_view", "<none>", wanted_window_number);
             }
-            let view: &AnyObject = &*(pending.ns_view as *mut AnyObject);
+            let view: &AnyObject = &*(ns_view as *mut AnyObject);
             let window: *mut AnyObject = msg_send![view, window];
             if window.is_null() {
-                deliver_fail(pending, "no_window", "<none>", pending.window_number);
+                fail("no_window", "<none>", wanted_window_number);
             }
             let window_number: i64 = msg_send![window, windowNumber];
             // Own window only: make it key so AppKit routes the press
@@ -1167,11 +1315,11 @@ mod mac {
             // text/scroll view covers the row point.
             let content_view: *mut AnyObject = msg_send![view, superview];
             let hit_host: *mut AnyObject = if content_view.is_null() {
-                pending.ns_view as *mut AnyObject
+                ns_view as *mut AnyObject
             } else {
                 content_view
             };
-            let point = CGPoint::new(pending.ns_x, pending.ns_y);
+            let point = CGPoint::new(ns_x, ns_y);
             let hit: *mut AnyObject = msg_send![hit_host, hitTest: point];
             let hit_class = if hit.is_null() {
                 "<null>".to_string()
@@ -1184,9 +1332,9 @@ mod mac {
                     .to_string()
             };
             if hit_class != "GPUIView" {
-                deliver_fail(pending, "hit_not_gpui_host", &hit_class, window_number);
+                fail("hit_not_gpui_host", &hit_class, window_number);
             }
-            note_delivery(pending, &hit_class, window_number);
+            note(&hit_class, window_number);
 
             let date: Retained<AnyObject> = msg_send![class!(NSDate), date];
             let timestamp: f64 = msg_send![&*date, timeIntervalSinceReferenceDate];
@@ -1194,7 +1342,7 @@ mod mac {
                 super::EVENT_NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // `pressure:` is an ObjC `float` ('f'), not `double`:
             // passing f64 panics in msg_send signature checking.
-            let (event_type, pressure) = match pending.kind {
+            let (event_type, pressure) = match kind {
                 ClickKind::Down => (1_usize, 1.0_f32),
                 ClickKind::Up => (2_usize, 0.0_f32),
             };
@@ -1216,5 +1364,1917 @@ mod mac {
             // no GPUI borrow of ours held.
             let _: () = msg_send![&*app, postEvent: &*event, atStart: false];
         }
+    }
+}
+
+// -- Tree smoke (`--poc-tree-smoke`) -------------------------------------
+//
+// Real-mouse proof over the suite directory: same FIFO AppKit
+// posting and down-receipt discipline as `--poc-click-smoke`, but
+// the rows are the directory tree (coordinator, local member,
+// linked member on a peer environment, Maestro) recorded by the
+// sidebar under scoped keys. The driver waits for the live
+// directory to carry the fixture suite, expands it only when the
+// authoritative expanded flag says collapsed (suites start
+// expanded, and unpainted rows prove nothing), and on the
+// initially-open path proves the toggle both ways — fresh member
+// rows visible, close, members hidden across drawn frames via
+// the freshness cutoff, reopen — before the initial assertions.
+// It then clicks each thread row in both settled-filter states,
+// proves the settled member hidden then shown (and Maestro plus
+// the disabled offline member in both), requires the full
+// local-thread opening check including
+// `Transcript::bottom_metrics` (>200pt travel, <=1pt from bottom,
+// printed, never scrolled programmatically) in both states, and
+// prints `TREE_STREAM_READY` the first time the linked thread is
+// rendered so the harness can post a follow-up the live stream
+// must deliver while this window stays open. Logs carry stage
+// labels, booleans, counts, point coordinates, layout metrics,
+// and the window number only — never ids, titles, needles,
+// reasons, origins, or the grant.
+
+const TREE_WAIT_START_SECS: u64 = 90;
+const TREE_ARM_SECS: u64 = 15;
+const TREE_UP_SECS: u64 = 60;
+const TREE_ASSERT_SECS: u64 = 30;
+const TREE_LAYOUT_SECS: u64 = 30;
+const TREE_FOLLOWUP_SECS: u64 = 60;
+const TREE_LAYOUT_MIN_TRAVEL_PT: f64 = 200.0;
+const TREE_LAYOUT_MAX_BOTTOM_PT: f64 = 1.0;
+/// Exact user text the harness posts on the linked peer thread
+/// after `TREE_STREAM_READY`; the driver must observe it in the
+/// native transcript through the live stream.
+const LINKED_FOLLOWUP_TEXT: &str = "pk011-linked-followup";
+/// Sidebar row id the UI records for the Show-settled toggle.
+const SETTLED_TOGGLE_KEY: &str = "__settled__";
+
+/// Harness fixture identity for `--poc-tree-smoke`, parsed from
+/// `SPIKE_TREE_JSON`. Every field is a harness-owned string; none
+/// of them is ever printed by the driver.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TreeInfo {
+    pub suite_id: String,
+    pub coordinator_id: String,
+    pub local_id: String,
+    pub linked_id: String,
+    pub linked_env: String,
+    pub offline_id: String,
+    pub offline_env: String,
+    pub settled_id: String,
+    pub maestro_id: String,
+    pub coordinator_needle: String,
+    pub local_needle: String,
+    pub linked_needle: String,
+    pub maestro_needle: String,
+}
+
+/// Guarded `--poc-tree-smoke` parameters (grant is never printed).
+#[derive(Clone)]
+pub struct TreeSmokeParams {
+    pub grant: String,
+    pub origin: String,
+    pub environment_id: String,
+    pub info: TreeInfo,
+    pub forced_dark: Option<bool>,
+}
+
+impl std::fmt::Debug for TreeSmokeParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TreeSmokeParams")
+            .field("origin", &self.origin)
+            .field("environment_id", &self.environment_id)
+            .field("grant", &"<redacted>")
+            .field("forced_dark", &self.forced_dark)
+            .finish()
+    }
+}
+
+/// Parse and validate `SPIKE_TREE_JSON` against the primary
+/// environment (`SPIKE_ENVIRONMENT_ID`) and the local member id
+/// (`SPIKE_THREAD_ID`). Every refusal is a fixed safe string: no
+/// fixture value (id, env, or needle) ever appears in it.
+pub fn parse_tree_info(raw: &str, primary_env: &str, thread_id: &str) -> Result<TreeInfo, String> {
+    let invalid = "SPIKE_TREE_JSON is not valid JSON".to_string();
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| invalid.clone())?;
+    if !value.is_object() {
+        return Err(invalid);
+    }
+    let field_error = "SPIKE_TREE_JSON field is missing, empty, or not a string".to_string();
+    let req = |key: &str| -> Result<String, String> {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| field_error.clone())
+    };
+    let info = TreeInfo {
+        suite_id: req("suiteId")?,
+        coordinator_id: req("coordinatorId")?,
+        local_id: req("localId")?,
+        linked_id: req("linkedId")?,
+        linked_env: req("linkedEnv")?,
+        offline_id: req("offlineId")?,
+        offline_env: req("offlineEnv")?,
+        settled_id: req("settledId")?,
+        maestro_id: req("maestroId")?,
+        coordinator_needle: req("coordinatorNeedle")?,
+        local_needle: req("localNeedle")?,
+        linked_needle: req("linkedNeedle")?,
+        maestro_needle: req("maestroNeedle")?,
+    };
+    if info.local_id != thread_id {
+        return Err("SPIKE_TREE_JSON localId does not match SPIKE_THREAD_ID".to_string());
+    }
+    if info.linked_env == primary_env {
+        return Err("SPIKE_TREE_JSON linkedEnv must differ from SPIKE_ENVIRONMENT_ID".to_string());
+    }
+    if info.offline_env == primary_env {
+        return Err("SPIKE_TREE_JSON offlineEnv must differ from SPIKE_ENVIRONMENT_ID".to_string());
+    }
+    fn all_distinct(values: &[&str]) -> bool {
+        let mut sorted: Vec<&str> = values.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        sorted.len() == values.len()
+    }
+    if !all_distinct(&[
+        info.coordinator_needle.as_str(),
+        info.local_needle.as_str(),
+        info.linked_needle.as_str(),
+        info.maestro_needle.as_str(),
+    ]) {
+        return Err("SPIKE_TREE_JSON needles must be distinct".to_string());
+    }
+    let thread_ids = [
+        info.coordinator_id.as_str(),
+        info.local_id.as_str(),
+        info.linked_id.as_str(),
+        info.offline_id.as_str(),
+        info.settled_id.as_str(),
+        info.maestro_id.as_str(),
+    ];
+    if !all_distinct(&thread_ids) {
+        return Err("SPIKE_TREE_JSON thread ids must be distinct".to_string());
+    }
+    // Reserved smoke-row keys and NUL-prefixed spoofed linked keys
+    // can never be fixture ids.
+    let reserved =
+        |id: &str| id.starts_with('\0') || id == SETTLED_TOGGLE_KEY || id.starts_with("__expand__");
+    if reserved(&info.suite_id)
+        || thread_ids.iter().any(|id| reserved(id))
+        || info.linked_env.contains('\0')
+        || info.offline_env.contains('\0')
+    {
+        return Err("SPIKE_TREE_JSON ids must not use reserved smoke keys".to_string());
+    }
+    Ok(info)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TreeTarget {
+    Coordinator,
+    Local,
+    Linked,
+    Maestro,
+    SettledToggle,
+    ExpandSuite,
+}
+
+impl TreeTarget {
+    fn label(self) -> &'static str {
+        match self {
+            TreeTarget::Coordinator => "coordinator",
+            TreeTarget::Local => "local",
+            TreeTarget::Linked => "linked",
+            TreeTarget::Maestro => "maestro",
+            TreeTarget::SettledToggle => "settled_toggle",
+            TreeTarget::ExpandSuite => "suite_expand",
+        }
+    }
+
+    fn pending_label(self, kind: ClickKind) -> &'static str {
+        match (self, kind) {
+            (TreeTarget::Coordinator, ClickKind::Down) => "coordinator_down",
+            (TreeTarget::Coordinator, ClickKind::Up) => "coordinator_up",
+            (TreeTarget::Local, ClickKind::Down) => "local_down",
+            (TreeTarget::Local, ClickKind::Up) => "local_up",
+            (TreeTarget::Linked, ClickKind::Down) => "linked_down",
+            (TreeTarget::Linked, ClickKind::Up) => "linked_up",
+            (TreeTarget::Maestro, ClickKind::Down) => "maestro_down",
+            (TreeTarget::Maestro, ClickKind::Up) => "maestro_up",
+            (TreeTarget::SettledToggle, ClickKind::Down) => "settled_toggle_down",
+            (TreeTarget::SettledToggle, ClickKind::Up) => "settled_toggle_up",
+            (TreeTarget::ExpandSuite, ClickKind::Down) => "expand_down",
+            (TreeTarget::ExpandSuite, ClickKind::Up) => "expand_up",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TreeStep {
+    ExpandIfNeeded,
+    SuiteClose,
+    SuiteAssertHidden,
+    SuiteReopen,
+    AssertInitial,
+    ClickCoordinator1,
+    ClickLocal1,
+    ClickLinked1,
+    FollowupWait,
+    ClickMaestro1,
+    ToggleOn,
+    AssertShown,
+    ClickCoordinator2,
+    ClickLocal2,
+    ClickLinked2,
+    ClickMaestro2,
+    ToggleOff,
+    AssertHiddenAgain,
+}
+
+impl TreeStep {
+    fn label(self) -> &'static str {
+        match self {
+            TreeStep::ExpandIfNeeded => "expand_if_needed",
+            TreeStep::SuiteClose => "suite_close",
+            TreeStep::SuiteAssertHidden => "suite_assert_hidden",
+            TreeStep::SuiteReopen => "suite_reopen",
+            TreeStep::AssertInitial => "assert_initial",
+            TreeStep::ClickCoordinator1 => "coordinator_initial",
+            TreeStep::ClickLocal1 => "local_initial",
+            TreeStep::ClickLinked1 => "linked_initial",
+            TreeStep::FollowupWait => "linked_followup",
+            TreeStep::ClickMaestro1 => "maestro_initial",
+            TreeStep::ToggleOn => "settled_on",
+            TreeStep::AssertShown => "assert_shown",
+            TreeStep::ClickCoordinator2 => "coordinator_flipped",
+            TreeStep::ClickLocal2 => "local_flipped",
+            TreeStep::ClickLinked2 => "linked_flipped",
+            TreeStep::ClickMaestro2 => "maestro_flipped",
+            TreeStep::ToggleOff => "settled_off",
+            TreeStep::AssertHiddenAgain => "assert_hidden_again",
+        }
+    }
+
+    fn target(self) -> Option<TreeTarget> {
+        match self {
+            TreeStep::ExpandIfNeeded | TreeStep::SuiteClose | TreeStep::SuiteReopen => {
+                Some(TreeTarget::ExpandSuite)
+            }
+            TreeStep::ClickCoordinator1 | TreeStep::ClickCoordinator2 => {
+                Some(TreeTarget::Coordinator)
+            }
+            TreeStep::ClickLocal1 | TreeStep::ClickLocal2 => Some(TreeTarget::Local),
+            TreeStep::ClickLinked1 | TreeStep::ClickLinked2 => Some(TreeTarget::Linked),
+            TreeStep::ClickMaestro1 | TreeStep::ClickMaestro2 => Some(TreeTarget::Maestro),
+            TreeStep::ToggleOn | TreeStep::ToggleOff => Some(TreeTarget::SettledToggle),
+            TreeStep::SuiteAssertHidden
+            | TreeStep::AssertInitial
+            | TreeStep::FollowupWait
+            | TreeStep::AssertShown
+            | TreeStep::AssertHiddenAgain => None,
+        }
+    }
+}
+
+/// A suite-toggle press is only ever built when the authoritative
+/// expanded flag already matches the direction the step needs:
+/// close presses while expanded, expand/reopen presses while
+/// collapsed. Rows merely not having painted yet (the startup
+/// race that collapsed an already-open suite) never decide
+/// direction, and neither does a stale frame.
+fn suite_toggle_precondition(step: TreeStep, expanded: bool) -> bool {
+    match step {
+        TreeStep::SuiteClose => expanded,
+        TreeStep::ExpandIfNeeded | TreeStep::SuiteReopen => !expanded,
+        _ => true,
+    }
+}
+
+/// Settled-toggle presses likewise require the observed flag to be
+/// the opposite of the wanted end state, so `__settled__` is never
+/// clicked on an assumption about its starting direction.
+fn settled_toggle_precondition(step: TreeStep, show_settled: bool) -> bool {
+    match step {
+        TreeStep::ToggleOn => !show_settled,
+        TreeStep::ToggleOff => show_settled,
+        _ => true,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TreeStage {
+    Waiting,
+    ArmedDown,
+    ArmedUp,
+    UpPosted,
+    LayoutWait,
+    Done,
+}
+
+impl TreeStage {
+    fn label(self) -> &'static str {
+        match self {
+            TreeStage::Waiting => "waiting",
+            TreeStage::ArmedDown => "armed_down",
+            TreeStage::ArmedUp => "armed_up",
+            TreeStage::UpPosted => "wait_target",
+            TreeStage::LayoutWait => "wait_layout",
+            TreeStage::Done => "done",
+        }
+    }
+}
+
+/// Driver configuration: the fixture plus the primary environment
+/// the scoped keys are computed against.
+#[derive(Clone)]
+struct TreeCfg {
+    info: TreeInfo,
+    primary_env: String,
+    forced_dark: Option<bool>,
+    appearance_label: &'static str,
+}
+
+impl TreeCfg {
+    fn key_of(&self, target: TreeTarget) -> String {
+        let primary = self.primary_env.as_str();
+        match target {
+            TreeTarget::Coordinator => tree::scoped(primary, primary, &self.info.coordinator_id),
+            TreeTarget::Local => self.info.local_id.clone(),
+            TreeTarget::Linked => {
+                tree::scoped(primary, &self.info.linked_env, &self.info.linked_id)
+            }
+            TreeTarget::Maestro => self.info.maestro_id.clone(),
+            TreeTarget::SettledToggle => SETTLED_TOGGLE_KEY.to_string(),
+            TreeTarget::ExpandSuite => format!("__expand__{}", self.info.suite_id),
+        }
+    }
+
+    fn needle_of(&self, target: TreeTarget) -> Option<&str> {
+        match target {
+            TreeTarget::Coordinator => Some(self.info.coordinator_needle.as_str()),
+            TreeTarget::Local => Some(self.info.local_needle.as_str()),
+            TreeTarget::Linked => Some(self.info.linked_needle.as_str()),
+            TreeTarget::Maestro => Some(self.info.maestro_needle.as_str()),
+            TreeTarget::SettledToggle | TreeTarget::ExpandSuite => None,
+        }
+    }
+
+    /// Row keys the settled member may be recorded under: its raw
+    /// local id, or its linked scoped key when it lives on the
+    /// linked peer (the fixture carries no settled environment, so
+    /// both spellings are accepted for visibility only).
+    fn settled_candidates(&self) -> [String; 2] {
+        [
+            self.info.settled_id.clone(),
+            tree::scoped(
+                &self.primary_env,
+                &self.info.linked_env,
+                &self.info.settled_id,
+            ),
+        ]
+    }
+
+    fn offline_candidates(&self) -> [String; 2] {
+        [
+            tree::scoped(
+                &self.primary_env,
+                &self.info.offline_env,
+                &self.info.offline_id,
+            ),
+            self.info.offline_id.clone(),
+        ]
+    }
+}
+
+/// One prepared tree-mode mouse event, delivered outside the view
+/// borrow exactly like [`PendingClick`].
+pub struct TreePendingClick {
+    pub kind: ClickKind,
+    pub stage: &'static str,
+    pub target_label: &'static str,
+    pub ns_x: f64,
+    pub ns_y: f64,
+    pub gpui_x: f32,
+    pub gpui_y: f32,
+    pub ns_view: usize,
+    pub window_number: i64,
+}
+
+struct TreeRowRec {
+    title: String,
+    bounds: Bounds<Pixels>,
+    seq: u64,
+}
+
+struct TreeHeaderRec {
+    id: String,
+    title: String,
+    seq: u64,
+}
+
+struct TreeDisabledRec {
+    nonempty: bool,
+    seq: u64,
+}
+
+struct TreeDriver {
+    active: bool,
+    cfg: Option<TreeCfg>,
+    step: TreeStep,
+    stage: TreeStage,
+    deadline: Instant,
+    seq: u64,
+    fresh_cutoff: u64,
+    seq_at_pre: u64,
+    rows: std::collections::BTreeMap<String, TreeRowRec>,
+    header: Option<TreeHeaderRec>,
+    header_ctr: u64,
+    disabled: std::collections::BTreeMap<String, TreeDisabledRec>,
+    down_counts: std::collections::BTreeMap<String, u64>,
+    down_total: u64,
+    last_down_key: Option<String>,
+    await_down_key: String,
+    await_down_expected: u64,
+    header_seq_at_up: u64,
+    stream_ready_printed: bool,
+    settled_absent_streak: u64,
+    suite_hidden_streak: u64,
+    last_metrics: Option<(f64, f64)>,
+    draws: u64,
+    ups_posted: u64,
+    hold_scheduled: bool,
+    last_hit_class: String,
+    last_ns_x: f64,
+    last_ns_y: f64,
+    last_gpui_x: f32,
+    last_gpui_y: f32,
+    last_window_number: i64,
+}
+
+impl TreeDriver {
+    fn inactive() -> Self {
+        Self {
+            active: false,
+            cfg: None,
+            step: TreeStep::ExpandIfNeeded,
+            stage: TreeStage::Done,
+            deadline: Instant::now(),
+            seq: 0,
+            fresh_cutoff: 0,
+            seq_at_pre: 0,
+            rows: std::collections::BTreeMap::new(),
+            header: None,
+            header_ctr: 0,
+            disabled: std::collections::BTreeMap::new(),
+            down_counts: std::collections::BTreeMap::new(),
+            down_total: 0,
+            last_down_key: None,
+            await_down_key: String::new(),
+            await_down_expected: 0,
+            header_seq_at_up: 0,
+            stream_ready_printed: false,
+            settled_absent_streak: 0,
+            suite_hidden_streak: 0,
+            last_metrics: None,
+            draws: 0,
+            ups_posted: 0,
+            hold_scheduled: false,
+            last_hit_class: "<none>".to_string(),
+            last_ns_x: 0.0,
+            last_ns_y: 0.0,
+            last_gpui_x: 0.0,
+            last_gpui_y: 0.0,
+            last_window_number: 0,
+        }
+    }
+
+    fn new(cfg: TreeCfg) -> Self {
+        let mut driver = Self::inactive();
+        driver.active = true;
+        driver.cfg = Some(cfg);
+        driver.step = TreeStep::ExpandIfNeeded;
+        driver.stage = TreeStage::Waiting;
+        driver.deadline = Instant::now() + Duration::from_secs(TREE_WAIT_START_SECS);
+        driver
+    }
+
+    fn enter(&mut self, step: TreeStep, stage: TreeStage, secs: u64) {
+        self.step = step;
+        self.stage = stage;
+        self.deadline = Instant::now() + Duration::from_secs(secs);
+    }
+}
+
+thread_local! {
+    static TREE_DRIVER: RefCell<TreeDriver> = RefCell::new(TreeDriver::inactive());
+}
+
+fn with_tree<R>(f: impl FnOnce(&mut TreeDriver) -> R) -> R {
+    TREE_DRIVER.with(|d| {
+        let mut d = d.borrow_mut();
+        f(&mut d)
+    })
+}
+
+/// Plain-data snapshot of the tree driver for one step, so no store
+/// borrow is held across root/transcript reads.
+struct TreeSnap {
+    active: bool,
+    cfg: Option<TreeCfg>,
+    step: TreeStep,
+    stage: TreeStage,
+    deadline: Instant,
+    fresh_cutoff: u64,
+    header_seq_at_up: u64,
+    await_down_key: String,
+    await_down_expected: u64,
+    stream_ready_printed: bool,
+    last_metrics: Option<(f64, f64)>,
+    down_total: u64,
+    ups_posted: u64,
+    draws: u64,
+    hold_scheduled: bool,
+    last_hit_class: String,
+    last_ns_x: f64,
+    last_ns_y: f64,
+    last_gpui_x: f32,
+    last_gpui_y: f32,
+    last_window_number: i64,
+}
+
+fn tree_view() -> TreeSnap {
+    with_tree(|d| TreeSnap {
+        active: d.active,
+        cfg: d.cfg.clone(),
+        step: d.step,
+        stage: d.stage,
+        deadline: d.deadline,
+        fresh_cutoff: d.fresh_cutoff,
+        header_seq_at_up: d.header_seq_at_up,
+        await_down_key: d.await_down_key.clone(),
+        await_down_expected: d.await_down_expected,
+        stream_ready_printed: d.stream_ready_printed,
+        last_metrics: d.last_metrics,
+        down_total: d.down_total,
+        ups_posted: d.ups_posted,
+        draws: d.draws,
+        hold_scheduled: d.hold_scheduled,
+        last_hit_class: d.last_hit_class.clone(),
+        last_ns_x: d.last_ns_x,
+        last_ns_y: d.last_ns_y,
+        last_gpui_x: d.last_gpui_x,
+        last_gpui_y: d.last_gpui_y,
+        last_window_number: d.last_window_number,
+    })
+}
+
+fn tree_set(step: TreeStep, stage: TreeStage, secs: u64) {
+    with_tree(|d| d.enter(step, stage, secs));
+}
+
+fn t_row(key: &str) -> Option<(String, Bounds<Pixels>, u64)> {
+    with_tree(|t| t.rows.get(key).map(|r| (r.title.clone(), r.bounds, r.seq)))
+}
+
+fn t_fresh(key: &str, cutoff: u64) -> bool {
+    t_row(key).is_some_and(|(_, _, seq)| seq > cutoff)
+}
+
+fn t_any_fresh(keys: &[String], cutoff: u64) -> bool {
+    keys.iter().any(|k| t_fresh(k, cutoff))
+}
+
+fn t_disabled_fresh(key: &str, cutoff: u64) -> bool {
+    with_tree(|t| {
+        t.disabled
+            .get(key)
+            .is_some_and(|r| r.nonempty && r.seq > cutoff)
+    })
+}
+
+/// Whether a non-empty disabled reason was ever recorded for the
+/// key (diagnostics only; the reason text is never stored).
+fn t_disabled_any(key: &str) -> bool {
+    with_tree(|t| t.disabled.get(key).is_some_and(|r| r.nonempty))
+}
+
+/// Per-role row/thread presence for failure diagnostics. Booleans
+/// only: ids, titles, and reasons never appear.
+#[derive(Clone, Copy, Default)]
+struct RoleDiag {
+    present: bool,
+    fresh: bool,
+    thread: bool,
+    title_ok: bool,
+}
+
+fn t_down_count(key: &str) -> u64 {
+    with_tree(|t| t.down_counts.get(key).copied().unwrap_or(0))
+}
+
+fn t_header() -> Option<(String, String, u64)> {
+    with_tree(|t| {
+        t.header
+            .as_ref()
+            .map(|h| (h.id.clone(), h.title.clone(), h.seq))
+    })
+}
+
+/// Boolean/role snapshot for one tree verification moment. Contains
+/// no ids, titles, or text — safe to print whole on failure.
+struct TreeDiag {
+    connected: bool,
+    env_match: bool,
+    selected_is_expect: bool,
+    header_id_match: bool,
+    header_title_match: bool,
+    header_changed: bool,
+    transcript_match: bool,
+    row_ready: bool,
+    thread_error_present: bool,
+    settled_fresh: bool,
+    maestro_fresh: bool,
+    offline_fresh: bool,
+    offline_disabled: bool,
+}
+
+impl TreeDiag {
+    fn thread_verified(&self) -> bool {
+        self.connected
+            && self.selected_is_expect
+            && self.header_id_match
+            && self.header_title_match
+            && self.header_changed
+            && self.transcript_match
+    }
+}
+
+impl PocRoot {
+    /// Arm tree mode and pair live exactly like the click smoke
+    /// (same session/UI path, no demo fallback, no auto-resume).
+    /// Row recording is enabled for the directory rows
+    /// (`record_rows`) and the legacy project rows (`click_smoke`,
+    /// which the Maestro section renders through) alike.
+    pub fn enable_poc_tree_smoke(&mut self, params: TreeSmokeParams, cx: &mut Context<Self>) {
+        self.click_smoke = true;
+        self.record_rows = true;
+        let mut smoke = SmokeState::new(SmokeKind::Live, Duration::from_secs(240));
+        smoke.expected_origin = Some(params.origin.clone());
+        smoke.expected_thread = Some(params.info.local_id.clone());
+        self.smoke = Some(smoke);
+        self.expecting_connection = true;
+        self.state.mark_connecting();
+        self.session
+            .send(Command::ConnectLocal(params.grant.clone()));
+        let cfg = TreeCfg {
+            info: params.info.clone(),
+            primary_env: params.environment_id.clone(),
+            forced_dark: params.forced_dark,
+            appearance_label: match params.forced_dark {
+                Some(true) => "dark",
+                Some(false) => "light",
+                None => "system",
+            },
+        };
+        with_tree(|t| *t = TreeDriver::new(cfg));
+        self.sync_panel(cx);
+        cx.notify();
+    }
+
+    fn tree_connected(&self) -> bool {
+        self.state.screen == Screen::Chat
+            && self.state.source == Some(Source::Live)
+            && !self.state.projects.is_empty()
+    }
+
+    fn tree_row_center(
+        &self,
+        window: &Window,
+        snap: &TreeSnap,
+        cfg: &TreeCfg,
+        key: &str,
+    ) -> Option<(f32, f32, f64, f64)> {
+        let _ = cfg;
+        let (title, bounds, seq) = t_row(key)?;
+        if seq <= snap.fresh_cutoff {
+            return None;
+        }
+        match self.state.thread_by_id(key) {
+            Some(thread) => {
+                if title != thread.title {
+                    return None;
+                }
+            }
+            None => {
+                if title.trim().is_empty() {
+                    return None;
+                }
+            }
+        }
+        let w = f32::from(bounds.size.width);
+        let h = f32::from(bounds.size.height);
+        if !(w > 0.0 && h > 0.0) {
+            return None;
+        }
+        let gx = f32::from(bounds.origin.x) + w / 2.0;
+        let gy = f32::from(bounds.origin.y) + h / 2.0;
+        let vw = f32::from(window.viewport_size().width);
+        let vh = f32::from(window.viewport_size().height);
+        if gx < 0.0 || gy < 0.0 || gx > vw || gy > vh {
+            return None;
+        }
+        Some((gx, gy, f64::from(gx), f64::from(vh - gy)))
+    }
+
+    fn tree_diag(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        snap: &TreeSnap,
+        expect_key: Option<&str>,
+        needle: Option<&str>,
+    ) -> TreeDiag {
+        let cfg = snap.cfg.as_ref();
+        let header = t_header();
+        let (header_id, header_title, header_seq) = match &header {
+            Some((id, title, seq)) => (id.clone(), title.clone(), *seq),
+            None => (String::new(), String::new(), 0),
+        };
+        let header_title_match = match expect_key {
+            Some(key) => {
+                if header.is_none() || header_title.trim().is_empty() {
+                    false
+                } else if let Some(thread) = self.state.thread_by_id(key) {
+                    thread.title == header_title
+                } else {
+                    t_row(key).is_some_and(|(row_title, _, _)| row_title == header_title)
+                }
+            }
+            None => false,
+        };
+        let settled_fresh =
+            cfg.is_some_and(|c| t_any_fresh(&c.settled_candidates(), snap.fresh_cutoff));
+        let maestro_fresh = cfg.is_some_and(|c| t_fresh(&c.info.maestro_id, snap.fresh_cutoff));
+        let offline_fresh =
+            cfg.is_some_and(|c| t_any_fresh(&c.offline_candidates(), snap.fresh_cutoff));
+        let offline_disabled = cfg.is_some_and(|c| {
+            c.offline_candidates()
+                .iter()
+                .any(|k| t_disabled_fresh(k, snap.fresh_cutoff))
+        });
+        TreeDiag {
+            connected: self.tree_connected(),
+            env_match: cfg.is_some_and(|c| {
+                self.state
+                    .environment_id
+                    .as_deref()
+                    .is_some_and(|env| env == c.primary_env.as_str())
+            }),
+            selected_is_expect: expect_key
+                .is_some_and(|key| self.state.selected.as_deref() == Some(key)),
+            header_id_match: header.is_some() && expect_key.is_some_and(|key| header_id == key),
+            header_title_match,
+            header_changed: header.is_some() && header_seq > snap.header_seq_at_up,
+            transcript_match: match (expect_key, needle) {
+                (Some(key), Some(needle)) => self.transcript.read(cx).rendered_matches(key, needle),
+                _ => false,
+            },
+            row_ready: match (expect_key, cfg) {
+                (Some(key), Some(cfg)) => self.tree_row_center(window, snap, cfg, key).is_some(),
+                _ => false,
+            },
+            thread_error_present: expect_key
+                .is_some_and(|key| self.thread_errors.contains_key(key)),
+            settled_fresh,
+            maestro_fresh,
+            offline_fresh,
+            offline_disabled,
+        }
+    }
+
+    fn tree_core_rows_fresh(&self, snap: &TreeSnap, cfg: &TreeCfg) -> bool {
+        t_fresh(&cfg.key_of(TreeTarget::Coordinator), snap.fresh_cutoff)
+            && t_fresh(&cfg.key_of(TreeTarget::Local), snap.fresh_cutoff)
+            && t_fresh(&cfg.key_of(TreeTarget::Linked), snap.fresh_cutoff)
+            && t_fresh(&cfg.key_of(TreeTarget::Maestro), snap.fresh_cutoff)
+    }
+
+    /// True once the live directory carries the harness fixture
+    /// suite itself (id, coordinator, and the local/linked/offline/
+    /// settled members). Direction decisions wait for this: before
+    /// it, `suite_expanded` is only the expanded-by-default start,
+    /// and unpainted member rows prove nothing either way.
+    fn tree_fixture_suite_present(&self, cfg: &TreeCfg) -> bool {
+        let Some(directory) = &self.state.directory else {
+            return false;
+        };
+        let info = &cfg.info;
+        directory.suites.iter().any(|suite| {
+            suite.id == info.suite_id
+                && suite.coordinator_thread_id == info.coordinator_id
+                && suite
+                    .members
+                    .iter()
+                    .any(|m| m.environment_id == cfg.primary_env && m.thread_id == info.local_id)
+                && suite
+                    .members
+                    .iter()
+                    .any(|m| m.environment_id == info.linked_env && m.thread_id == info.linked_id)
+                && suite
+                    .members
+                    .iter()
+                    .any(|m| m.environment_id == info.offline_env && m.thread_id == info.offline_id)
+                && suite.members.iter().any(|m| m.thread_id == info.settled_id)
+        })
+    }
+
+    /// Row/thread presence for one role under one or more candidate
+    /// keys (offline/settled accept two spellings). `thread` is
+    /// shell-state presence independent of painting; `title_ok`
+    /// mirrors the row-center title rule without exposing titles.
+    fn tree_role_diag(&self, snap: &TreeSnap, keys: &[String]) -> RoleDiag {
+        let mut diag = RoleDiag::default();
+        for key in keys {
+            if self.state.thread_by_id(key).is_some() {
+                diag.thread = true;
+            }
+            if let Some((title, _, seq)) = t_row(key) {
+                diag.present = true;
+                if seq > snap.fresh_cutoff {
+                    diag.fresh = true;
+                }
+                let ok = match self.state.thread_by_id(key) {
+                    Some(thread) => title == thread.title,
+                    None => !title.trim().is_empty(),
+                };
+                if ok {
+                    diag.title_ok = true;
+                }
+            }
+        }
+        diag
+    }
+
+    /// Compact per-role failure diagnostics: for each fixture role
+    /// whether its row was ever painted, is fresh in the latest
+    /// frame, has a title-consistent recording, and has shell
+    /// thread state — plus linked selection/error, the recorded
+    /// offline reason, and both toggle flags. Stale-vs-absent and
+    /// unjoined-vs-unpainted are distinguishable at a glance;
+    /// nothing identifying is printed.
+    fn tree_print_role_diags(&self, snap: &TreeSnap) {
+        let Some(cfg) = snap.cfg.as_ref() else {
+            return;
+        };
+        let coordinator = self.tree_role_diag(snap, &[cfg.key_of(TreeTarget::Coordinator)]);
+        let local = self.tree_role_diag(snap, &[cfg.key_of(TreeTarget::Local)]);
+        let linked = self.tree_role_diag(snap, &[cfg.key_of(TreeTarget::Linked)]);
+        let maestro = self.tree_role_diag(snap, std::slice::from_ref(&cfg.info.maestro_id));
+        let offline = self.tree_role_diag(snap, &cfg.offline_candidates());
+        let settled = self.tree_role_diag(snap, &cfg.settled_candidates());
+        let suite_toggle = self.tree_role_diag(snap, &[cfg.key_of(TreeTarget::ExpandSuite)]);
+        let mut settled_toggle = self.tree_role_diag(snap, &[SETTLED_TOGGLE_KEY.to_string()]);
+        let want_label = if self.show_settled {
+            "Hide settled"
+        } else {
+            "Show settled"
+        };
+        settled_toggle.title_ok =
+            t_row(SETTLED_TOGGLE_KEY).is_some_and(|(title, _, _)| title == want_label);
+        println!(
+            "poc-tree-smoke: rows_present coordinator={} local={} linked={} maestro={} offline={} settled={} suite_toggle={} settled_toggle={}",
+            coordinator.present,
+            local.present,
+            linked.present,
+            maestro.present,
+            offline.present,
+            settled.present,
+            suite_toggle.present,
+            settled_toggle.present
+        );
+        println!(
+            "poc-tree-smoke: rows_fresh coordinator={} local={} linked={} maestro={} offline={} settled={} suite_toggle={} settled_toggle={}",
+            coordinator.fresh,
+            local.fresh,
+            linked.fresh,
+            maestro.fresh,
+            offline.fresh,
+            settled.fresh,
+            suite_toggle.fresh,
+            settled_toggle.fresh
+        );
+        println!(
+            "poc-tree-smoke: role_threads coordinator={} local={} linked={} maestro={} offline={} settled={} coordinator_title_ok={} local_title_ok={} linked_title_ok={} maestro_title_ok={} offline_title_ok={} settled_title_ok={} suite_toggle_title_ok={} settled_toggle_title_ok={}",
+            coordinator.thread,
+            local.thread,
+            linked.thread,
+            maestro.thread,
+            offline.thread,
+            settled.thread,
+            coordinator.title_ok,
+            local.title_ok,
+            linked.title_ok,
+            maestro.title_ok,
+            offline.title_ok,
+            settled.title_ok,
+            suite_toggle.title_ok,
+            settled_toggle.title_ok
+        );
+        let linked_key = cfg.key_of(TreeTarget::Linked);
+        println!(
+            "poc-tree-smoke: linked_selected={} linked_error={} offline_reason_recorded={} show_settled={} suite_expanded={}",
+            self.state.selected.as_deref() == Some(linked_key.as_str()),
+            self.thread_errors.contains_key(&linked_key),
+            cfg.offline_candidates().iter().any(|k| t_disabled_any(k)),
+            self.show_settled,
+            self.state.suite_expanded(&cfg.info.suite_id)
+        );
+    }
+
+    fn tree_build_pending(
+        &self,
+        window: &Window,
+        snap: &TreeSnap,
+        cfg: &TreeCfg,
+        target: TreeTarget,
+        kind: ClickKind,
+    ) -> Option<TreePendingClick> {
+        let key = cfg.key_of(target);
+        let (gx, gy, ns_x, ns_y) = self.tree_row_center(window, snap, cfg, &key)?;
+        let ns_view = own_ns_view(window);
+        if ns_view == 0 {
+            self.tree_fail_bare("build_pending", "no_ns_view", snap);
+        }
+        Some(TreePendingClick {
+            kind,
+            stage: target.pending_label(kind),
+            target_label: target.label(),
+            ns_x,
+            ns_y,
+            gpui_x: gx,
+            gpui_y: gy,
+            ns_view,
+            window_number: ns_window_number(window).unwrap_or(0),
+        })
+    }
+
+    fn tree_armed(
+        &mut self,
+        window: &mut Window,
+        snap: &TreeSnap,
+        cfg: &TreeCfg,
+        target: TreeTarget,
+        kind: ClickKind,
+    ) -> Option<TreePendingClick> {
+        let key = cfg.key_of(target);
+        if kind == ClickKind::Up
+            && (snap.await_down_key != key || t_down_count(&key) < snap.await_down_expected)
+        {
+            // Hold the release until the row listener has recorded
+            // this press; the stage deadline fails the run otherwise.
+            return None;
+        }
+        if kind == ClickKind::Down {
+            // Toggle presses are direction-sensitive: only build
+            // one when the observed flag is the side the step
+            // needs to click from. Retrying frames re-check this,
+            // so a toggle is never flipped on a stale assumption.
+            if target == TreeTarget::ExpandSuite
+                && !suite_toggle_precondition(
+                    snap.step,
+                    self.state.suite_expanded(&cfg.info.suite_id),
+                )
+            {
+                return None;
+            }
+            if target == TreeTarget::SettledToggle
+                && !settled_toggle_precondition(snap.step, self.show_settled)
+            {
+                return None;
+            }
+        }
+        let pending = self.tree_build_pending(window, snap, cfg, target, kind)?;
+        match kind {
+            ClickKind::Down => {
+                let expected = t_down_count(&key) + 1;
+                with_tree(|t| {
+                    t.await_down_key = key.clone();
+                    t.await_down_expected = expected;
+                    t.enter(t.step, TreeStage::ArmedUp, TREE_ARM_SECS);
+                });
+            }
+            ClickKind::Up => {
+                let header_seq = t_header().map_or(0, |(_, _, seq)| seq);
+                with_tree(|t| {
+                    t.header_seq_at_up = header_seq;
+                    t.enter(t.step, TreeStage::UpPosted, TREE_UP_SECS);
+                });
+            }
+        }
+        Some(pending)
+    }
+
+    /// Enter a click step and prepare its mouse-down in the same
+    /// step (mirrors the click driver's advance).
+    fn tree_advance_to_click(
+        &mut self,
+        window: &mut Window,
+        step: TreeStep,
+    ) -> Option<TreePendingClick> {
+        tree_set(step, TreeStage::ArmedDown, TREE_ARM_SECS);
+        let snap = tree_view();
+        let cfg = snap.cfg.as_ref()?;
+        let target = step.target()?;
+        self.tree_armed(window, &snap, cfg, target, ClickKind::Down)
+    }
+
+    fn tree_up_posted(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        snap: &TreeSnap,
+        cfg: &TreeCfg,
+        target: TreeTarget,
+    ) -> Option<TreePendingClick> {
+        match target {
+            TreeTarget::ExpandSuite => {
+                let expanded = self.state.suite_expanded(&cfg.info.suite_id);
+                let offline_fresh = t_any_fresh(&cfg.offline_candidates(), snap.fresh_cutoff);
+                match snap.step {
+                    TreeStep::SuiteClose => {
+                        if expanded {
+                            return None;
+                        }
+                        println!("poc-tree-smoke: verified phase=suite_close");
+                        flush_stdout();
+                        with_tree(|t| {
+                            t.suite_hidden_streak = 0;
+                            t.settled_absent_streak = 0;
+                        });
+                        tree_set(
+                            TreeStep::SuiteAssertHidden,
+                            TreeStage::Waiting,
+                            TREE_ASSERT_SECS,
+                        );
+                        None
+                    }
+                    TreeStep::SuiteReopen => {
+                        if !expanded || !self.tree_core_rows_fresh(snap, cfg) || !offline_fresh {
+                            return None;
+                        }
+                        println!("poc-tree-smoke: verified phase=suite_expand");
+                        flush_stdout();
+                        with_tree(|t| t.settled_absent_streak = 0);
+                        tree_set(
+                            TreeStep::AssertInitial,
+                            TreeStage::Waiting,
+                            TREE_ASSERT_SECS,
+                        );
+                        None
+                    }
+                    _ => {
+                        // Initial expand, reached only from the truly
+                        // collapsed branch. Converge on the same
+                        // close-and-reopen proof as the initially-open
+                        // path so both toggle directions are proven
+                        // regardless of the starting state.
+                        if !expanded || !self.tree_core_rows_fresh(snap, cfg) {
+                            return None;
+                        }
+                        println!("poc-tree-smoke: verified phase=suite_expand");
+                        flush_stdout();
+                        self.tree_advance_to_click(window, TreeStep::SuiteClose)
+                    }
+                }
+            }
+            TreeTarget::SettledToggle => {
+                let want_shown = snap.step == TreeStep::ToggleOn;
+                if self.show_settled != want_shown {
+                    return None;
+                }
+                println!(
+                    "poc-tree-smoke: verified phase={}",
+                    if want_shown {
+                        "settled_on"
+                    } else {
+                        "settled_off"
+                    }
+                );
+                flush_stdout();
+                let next = if want_shown {
+                    TreeStep::AssertShown
+                } else {
+                    TreeStep::AssertHiddenAgain
+                };
+                tree_set(next, TreeStage::Waiting, TREE_ASSERT_SECS);
+                None
+            }
+            _ => {
+                let key = cfg.key_of(target);
+                let needle = cfg.needle_of(target).unwrap_or_default();
+                let diag = self.tree_diag(window, cx, snap, Some(&key), Some(needle));
+                if !diag.thread_verified() {
+                    return None;
+                }
+                println!("poc-tree-smoke: verified phase={}", snap.step.label());
+                flush_stdout();
+                match snap.step {
+                    TreeStep::ClickLocal1 | TreeStep::ClickLocal2 => {
+                        tree_set(snap.step, TreeStage::LayoutWait, TREE_LAYOUT_SECS);
+                        None
+                    }
+                    TreeStep::ClickLinked1 => {
+                        if !snap.stream_ready_printed {
+                            with_tree(|t| t.stream_ready_printed = true);
+                            println!("TREE_STREAM_READY");
+                            flush_stdout();
+                        }
+                        tree_set(
+                            TreeStep::FollowupWait,
+                            TreeStage::Waiting,
+                            TREE_FOLLOWUP_SECS,
+                        );
+                        None
+                    }
+                    TreeStep::ClickCoordinator1 => {
+                        self.tree_advance_to_click(window, TreeStep::ClickLocal1)
+                    }
+                    TreeStep::ClickCoordinator2 => {
+                        self.tree_advance_to_click(window, TreeStep::ClickLocal2)
+                    }
+                    TreeStep::ClickLinked2 => {
+                        self.tree_advance_to_click(window, TreeStep::ClickMaestro2)
+                    }
+                    TreeStep::ClickMaestro1 => {
+                        self.tree_advance_to_click(window, TreeStep::ToggleOn)
+                    }
+                    TreeStep::ClickMaestro2 => {
+                        self.tree_advance_to_click(window, TreeStep::ToggleOff)
+                    }
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn tree_click_pre(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        snap: &TreeSnap,
+        cfg: &TreeCfg,
+        target: TreeTarget,
+    ) -> Option<TreePendingClick> {
+        match snap.stage {
+            TreeStage::ArmedDown => self.tree_armed(window, snap, cfg, target, ClickKind::Down),
+            TreeStage::ArmedUp => self.tree_armed(window, snap, cfg, target, ClickKind::Up),
+            TreeStage::UpPosted => self.tree_up_posted(window, cx, snap, cfg, target),
+            _ => None,
+        }
+    }
+
+    fn tree_layout_pre(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        snap: &TreeSnap,
+        cfg: &TreeCfg,
+    ) -> Option<TreePendingClick> {
+        let key = cfg.key_of(TreeTarget::Local);
+        let needle = cfg.info.local_needle.as_str();
+        // Metrics count only against the fully rendered local
+        // timeline; the driver never scrolls (no jump call here).
+        if !self.transcript.read(cx).rendered_matches(&key, needle) {
+            with_tree(|t| t.last_metrics = None);
+            return None;
+        }
+        let metrics = self.transcript.read(cx).bottom_metrics();
+        with_tree(|t| t.last_metrics = metrics);
+        let (distance, travel) = metrics?;
+        if travel <= TREE_LAYOUT_MIN_TRAVEL_PT || distance > TREE_LAYOUT_MAX_BOTTOM_PT {
+            return None;
+        }
+        let phase = if snap.step == TreeStep::ClickLocal1 {
+            "initial"
+        } else {
+            "flipped"
+        };
+        println!(
+            "poc-tree-smoke: layout phase={phase} distance_from_bottom_pt={distance:.2} max_travel_pt={travel:.2}"
+        );
+        flush_stdout();
+        let next = if snap.step == TreeStep::ClickLocal1 {
+            TreeStep::ClickLinked1
+        } else {
+            TreeStep::ClickLinked2
+        };
+        self.tree_advance_to_click(window, next)
+    }
+
+    fn tree_assert_pre(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        snap: &TreeSnap,
+        cfg: &TreeCfg,
+    ) -> Option<TreePendingClick> {
+        let settled_fresh = t_any_fresh(&cfg.settled_candidates(), snap.fresh_cutoff);
+        let maestro_fresh = t_fresh(&cfg.info.maestro_id, snap.fresh_cutoff);
+        let offline_fresh = t_any_fresh(&cfg.offline_candidates(), snap.fresh_cutoff);
+        let offline_disabled = cfg
+            .offline_candidates()
+            .iter()
+            .any(|k| t_disabled_fresh(k, snap.fresh_cutoff));
+        let suite_expanded = self.state.suite_expanded(&cfg.info.suite_id);
+        let local_fresh = t_fresh(&cfg.key_of(TreeTarget::Local), snap.fresh_cutoff);
+        let linked_fresh = t_fresh(&cfg.key_of(TreeTarget::Linked), snap.fresh_cutoff);
+        let coordinator_fresh = t_fresh(&cfg.key_of(TreeTarget::Coordinator), snap.fresh_cutoff);
+        let suite_toggle_fresh = t_fresh(&cfg.key_of(TreeTarget::ExpandSuite), snap.fresh_cutoff);
+        let members_hidden = !local_fresh && !linked_fresh && !offline_fresh && !settled_fresh;
+        let suite_streak = with_tree(|t| {
+            if members_hidden && !suite_expanded {
+                t.suite_hidden_streak += 1;
+            } else {
+                t.suite_hidden_streak = 0;
+            }
+            t.suite_hidden_streak
+        });
+        let streak = with_tree(|t| {
+            if settled_fresh {
+                t.settled_absent_streak = 0;
+            } else {
+                t.settled_absent_streak += 1;
+            }
+            t.settled_absent_streak
+        });
+        let connected = self.tree_connected();
+        let pass = match snap.step {
+            TreeStep::SuiteAssertHidden => {
+                connected
+                    && suite_streak >= 2
+                    && !suite_expanded
+                    && self.tree_fixture_suite_present(cfg)
+                    && suite_toggle_fresh
+                    && coordinator_fresh
+                    && maestro_fresh
+                    && members_hidden
+            }
+            TreeStep::AssertInitial => {
+                connected
+                    && streak >= 2
+                    && !settled_fresh
+                    && maestro_fresh
+                    && offline_fresh
+                    && offline_disabled
+                    && self.tree_core_rows_fresh(snap, cfg)
+            }
+            TreeStep::AssertShown => {
+                connected
+                    && settled_fresh
+                    && maestro_fresh
+                    && offline_fresh
+                    && offline_disabled
+                    && self.tree_core_rows_fresh(snap, cfg)
+            }
+            TreeStep::AssertHiddenAgain => {
+                connected && streak >= 2 && !settled_fresh && maestro_fresh
+            }
+            _ => false,
+        };
+        if !pass {
+            return None;
+        }
+        println!(
+            "poc-tree-smoke: verified phase={} settled_fresh={} maestro_fresh={} offline_fresh={} offline_disabled={} suite_expanded={}",
+            snap.step.label(),
+            settled_fresh,
+            maestro_fresh,
+            offline_fresh,
+            offline_disabled,
+            suite_expanded
+        );
+        flush_stdout();
+        match snap.step {
+            TreeStep::SuiteAssertHidden => {
+                self.tree_advance_to_click(window, TreeStep::SuiteReopen)
+            }
+            TreeStep::AssertInitial => {
+                self.tree_advance_to_click(window, TreeStep::ClickCoordinator1)
+            }
+            TreeStep::AssertShown => {
+                self.tree_advance_to_click(window, TreeStep::ClickCoordinator2)
+            }
+            TreeStep::AssertHiddenAgain => {
+                self.tree_finish(window, &tree_view());
+                None
+            }
+            _ => {
+                let _ = cx;
+                None
+            }
+        }
+    }
+
+    /// One tree-driver step (view borrowed). Returns the next event
+    /// to deliver outside the borrow, or `None` to draw and retry.
+    pub fn poc_tree_pre(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TreePendingClick> {
+        with_tree(|t| {
+            if t.active {
+                t.seq_at_pre = t.seq;
+            }
+        });
+        let snap = tree_view();
+        if !snap.active || snap.stage == TreeStage::Done || snap.hold_scheduled {
+            return None;
+        }
+        let cfg = snap.cfg.clone()?;
+        let step = snap.step;
+        let expect = step.target().map(|target| {
+            (
+                cfg.key_of(target),
+                cfg.needle_of(target).map(str::to_string),
+            )
+        });
+        let (expect_key, expect_needle) = match &expect {
+            Some((key, needle)) => (Some(key.as_str()), needle.as_deref()),
+            None => (None, None),
+        };
+        if self.smoke.as_ref().is_some_and(|s| s.failure.is_some()) {
+            let diag = self.tree_diag(window, cx, &snap, expect_key, expect_needle);
+            self.tree_fail(snap.stage.label(), "origin_mismatch", &diag, &snap);
+        }
+        if self.smoke.as_ref().is_some_and(|s| s.expired()) {
+            let diag = self.tree_diag(window, cx, &snap, expect_key, expect_needle);
+            self.tree_fail(snap.stage.label(), "timeout_overall", &diag, &snap);
+        }
+        if Instant::now() >= snap.deadline {
+            let reason = if snap.stage == TreeStage::LayoutWait {
+                "timeout_layout"
+            } else if step == TreeStep::FollowupWait {
+                "timeout_followup"
+            } else {
+                "timeout_stage"
+            };
+            let diag = self.tree_diag(window, cx, &snap, expect_key, expect_needle);
+            self.tree_fail(snap.stage.label(), reason, &diag, &snap);
+        }
+        if let Some(env) = self.state.environment_id.as_deref() {
+            if env != cfg.primary_env.as_str() {
+                let diag = self.tree_diag(window, cx, &snap, expect_key, expect_needle);
+                self.tree_fail(snap.stage.label(), "env_mismatch", &diag, &snap);
+            }
+        }
+        if let Some(want_dark) = cfg.forced_dark {
+            if self.state.screen == Screen::Chat {
+                let (actual_dark, actual_label) = actual_appearance(window);
+                if actual_dark != want_dark {
+                    println!(
+                        "poc-tree-smoke: appearance_requested={} appearance_actual={}",
+                        cfg.appearance_label, actual_label
+                    );
+                    let diag = self.tree_diag(window, cx, &snap, expect_key, expect_needle);
+                    self.tree_fail(snap.stage.label(), "appearance_mismatch", &diag, &snap);
+                }
+            }
+        }
+        match step {
+            TreeStep::ExpandIfNeeded if snap.stage == TreeStage::Waiting => {
+                // Wait for the fixture directory first. Direction
+                // then comes from the authoritative expanded flag:
+                // (a) truly collapsed rows are absent because the
+                // suite is closed, so expand; but on the normal
+                // initially-open path rows are merely unpainted at
+                // startup and must never be read as "collapsed".
+                if !self.tree_connected() || !self.tree_fixture_suite_present(&cfg) {
+                    None
+                } else if self.state.suite_expanded(&cfg.info.suite_id) {
+                    let offline_fresh = t_any_fresh(&cfg.offline_candidates(), snap.fresh_cutoff);
+                    if self.tree_core_rows_fresh(&snap, &cfg) && offline_fresh {
+                        // Freshly visible members on an open suite:
+                        // prove the toggle both ways (close, hidden,
+                        // reopen) before the initial assertions.
+                        self.tree_advance_to_click(window, TreeStep::SuiteClose)
+                    } else {
+                        None
+                    }
+                } else {
+                    tree_set(
+                        TreeStep::ExpandIfNeeded,
+                        TreeStage::ArmedDown,
+                        TREE_ARM_SECS,
+                    );
+                    let snap2 = tree_view();
+                    self.tree_armed(
+                        window,
+                        &snap2,
+                        &cfg,
+                        TreeTarget::ExpandSuite,
+                        ClickKind::Down,
+                    )
+                }
+            }
+            TreeStep::SuiteAssertHidden
+            | TreeStep::AssertInitial
+            | TreeStep::AssertShown
+            | TreeStep::AssertHiddenAgain => self.tree_assert_pre(window, cx, &snap, &cfg),
+            TreeStep::FollowupWait => {
+                let key = cfg.key_of(TreeTarget::Linked);
+                if self.state.selected.as_deref() == Some(key.as_str())
+                    && self
+                        .transcript
+                        .read(cx)
+                        .rendered_matches(&key, LINKED_FOLLOWUP_TEXT)
+                {
+                    println!("poc-tree-smoke: verified phase=linked_followup");
+                    flush_stdout();
+                    self.tree_advance_to_click(window, TreeStep::ClickMaestro1)
+                } else {
+                    None
+                }
+            }
+            _ => {
+                if snap.stage == TreeStage::LayoutWait {
+                    return self.tree_layout_pre(window, cx, &snap, &cfg);
+                }
+                let target = step.target().unwrap_or(TreeTarget::Local);
+                self.tree_click_pre(window, cx, &snap, &cfg, target)
+            }
+        }
+    }
+
+    /// Count one driver draw and advance the row-freshness cutoff:
+    /// rows recorded after this pre-step's sequence mark belong to
+    /// the frame just drawn, so a row hidden in that frame goes
+    /// stale immediately instead of lingering at its old bounds.
+    pub fn poc_tree_post(&mut self) -> bool {
+        with_tree(|d| {
+            d.draws += 1;
+            d.fresh_cutoff = d.seq_at_pre;
+            d.hold_scheduled
+        })
+    }
+
+    fn tree_finish(&self, window: &Window, snap: &TreeSnap) {
+        let (actual_dark, actual_label) = actual_appearance(window);
+        let cfg = snap.cfg.as_ref();
+        if let Some(want_dark) = cfg.and_then(|c| c.forced_dark) {
+            if actual_dark != want_dark {
+                println!("poc-tree-smoke: FAIL stage=appearance reason=appearance_mismatch");
+                println!(
+                    "poc-tree-smoke: appearance_requested={} appearance_actual={}",
+                    cfg.map_or("system", |c| c.appearance_label),
+                    actual_label
+                );
+                flush_stdout();
+                std::process::exit(2);
+            }
+        }
+        let window_number = if snap.last_window_number != 0 {
+            snap.last_window_number
+        } else {
+            ns_window_number(window).unwrap_or(0)
+        };
+        println!("poc-tree-smoke: PASS");
+        println!("poc-tree-smoke: window_number={window_number}");
+        println!("poc-tree-smoke: mouse_pairs_posted={}", snap.ups_posted);
+        println!("poc-tree-smoke: mouse_downs_received={}", snap.down_total);
+        println!(
+            "poc-tree-smoke: appearance_requested={}",
+            cfg.map_or("system", |c| c.appearance_label)
+        );
+        println!("poc-tree-smoke: appearance_actual={actual_label}");
+        println!("poc-tree-smoke: draws={}", snap.draws);
+        println!("poc-tree-smoke: hit_class={}", snap.last_hit_class);
+        match snap.last_metrics {
+            Some((distance, travel)) => println!(
+                "poc-tree-smoke: layout_last distance_from_bottom_pt={distance:.2} max_travel_pt={travel:.2}"
+            ),
+            None => println!("poc-tree-smoke: layout_last=none"),
+        }
+        flush_stdout();
+        with_tree(|d| {
+            d.hold_scheduled = true;
+            d.stage = TreeStage::Done;
+        });
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(HOLD_SECS));
+            flush_stdout();
+            std::process::exit(0);
+        });
+    }
+
+    fn tree_fail_bare(&self, stage: &str, reason: &str, snap: &TreeSnap) -> ! {
+        println!("poc-tree-smoke: FAIL stage={stage} reason={reason}");
+        println!(
+            "poc-tree-smoke: phase={} stage_state={} target={}",
+            snap.step.label(),
+            snap.stage.label(),
+            snap.step.target().map_or("<none>", |t| t.label())
+        );
+        self.tree_print_role_diags(snap);
+        println!(
+            "poc-tree-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={} draws={} mouse_pairs_posted={} mouse_downs_received={}",
+            snap.last_hit_class,
+            snap.last_ns_x,
+            snap.last_ns_y,
+            snap.last_gpui_x,
+            snap.last_gpui_y,
+            snap.last_window_number,
+            snap.draws,
+            snap.ups_posted,
+            snap.down_total
+        );
+        match snap.last_metrics {
+            Some((distance, travel)) => println!(
+                "poc-tree-smoke: layout_last distance_from_bottom_pt={distance:.2} max_travel_pt={travel:.2}"
+            ),
+            None => println!("poc-tree-smoke: layout_last=none"),
+        }
+        flush_stdout();
+        std::process::exit(2);
+    }
+
+    fn tree_fail(&self, stage: &str, reason: &str, diag: &TreeDiag, snap: &TreeSnap) -> ! {
+        println!("poc-tree-smoke: FAIL stage={stage} reason={reason}");
+        println!(
+            "poc-tree-smoke: phase={} stage_state={} target={}",
+            snap.step.label(),
+            snap.stage.label(),
+            snap.step.target().map_or("<none>", |t| t.label())
+        );
+        println!(
+            "poc-tree-smoke: connected={} env_match={} selected_is_expect={} header_id_match={} header_title_match={} header_changed={} transcript_match={} row_ready={} thread_error_present={}",
+            diag.connected,
+            diag.env_match,
+            diag.selected_is_expect,
+            diag.header_id_match,
+            diag.header_title_match,
+            diag.header_changed,
+            diag.transcript_match,
+            diag.row_ready,
+            diag.thread_error_present
+        );
+        println!(
+            "poc-tree-smoke: settled_fresh={} maestro_fresh={} offline_fresh={} offline_disabled={} stream_ready_printed={}",
+            diag.settled_fresh,
+            diag.maestro_fresh,
+            diag.offline_fresh,
+            diag.offline_disabled,
+            snap.stream_ready_printed
+        );
+        self.tree_print_role_diags(snap);
+        match snap.last_metrics {
+            Some((distance, travel)) => println!(
+                "poc-tree-smoke: layout_last distance_from_bottom_pt={distance:.2} max_travel_pt={travel:.2}"
+            ),
+            None => println!("poc-tree-smoke: layout_last=none"),
+        }
+        println!(
+            "poc-tree-smoke: hit_class={} point_ns_x={:.1} point_ns_y={:.1} point_gpui_x={:.1} point_gpui_y={:.1} window_number={} draws={} mouse_pairs_posted={} mouse_downs_received={}",
+            snap.last_hit_class,
+            snap.last_ns_x,
+            snap.last_ns_y,
+            snap.last_gpui_x,
+            snap.last_gpui_y,
+            snap.last_window_number,
+            snap.draws,
+            snap.ups_posted,
+            snap.down_total
+        );
+        flush_stdout();
+        std::process::exit(2);
+    }
+}
+
+// -- Resume smoke (`--poc-resume-smoke`) ---------------------------------
+//
+// Startup proof over the normal root path: `PocRoot::new` already
+// sent the one-shot `AutoResume` for this launch (the resume flag
+// is not one of the old explicit-pairing smokes), so this driver
+// sends nothing — no manual Discover, no manual Resume — and only
+// observes the shell state the auto-resume path settles into.
+// Success emits the exact line `AUTO_RESUME_PASS <mode>` after one
+// more drawn frame proves the settled state; failure diagnostics
+// carry booleans and counts only.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumeExpect {
+    Workspace,
+    Error,
+    Connect,
+}
+
+impl ResumeExpect {
+    pub fn label(self) -> &'static str {
+        match self {
+            ResumeExpect::Workspace => "workspace",
+            ResumeExpect::Error => "error",
+            ResumeExpect::Connect => "connect",
+        }
+    }
+}
+
+struct ResumeDriverT {
+    active: bool,
+    expect: ResumeExpect,
+    started: Instant,
+    deadline: Instant,
+    draws: u64,
+    candidate: bool,
+}
+
+impl ResumeDriverT {
+    fn inactive() -> Self {
+        Self {
+            active: false,
+            expect: ResumeExpect::Connect,
+            started: Instant::now(),
+            deadline: Instant::now(),
+            draws: 0,
+            candidate: false,
+        }
+    }
+
+    fn new(expect: ResumeExpect) -> Self {
+        let started = Instant::now();
+        Self {
+            active: true,
+            expect,
+            started,
+            deadline: started + Duration::from_secs(90),
+            draws: 0,
+            candidate: false,
+        }
+    }
+}
+
+thread_local! {
+    static RESUME_DRIVER: RefCell<ResumeDriverT> = RefCell::new(ResumeDriverT::inactive());
+}
+
+fn with_resume<R>(f: impl FnOnce(&mut ResumeDriverT) -> R) -> R {
+    RESUME_DRIVER.with(|d| {
+        let mut d = d.borrow_mut();
+        f(&mut d)
+    })
+}
+
+impl PocRoot {
+    /// Arm the resume observer. The startup AutoResume was already
+    /// sent by `PocRoot::new` on the normal path (which also marks
+    /// the connection expected); this observer alters no control
+    /// flow and sends no session command — it only watches the
+    /// state the normal startup path settles into.
+    pub fn enable_poc_resume_smoke(&mut self, expect: ResumeExpect, cx: &mut Context<Self>) {
+        with_resume(|r| *r = ResumeDriverT::new(expect));
+        cx.notify();
+    }
+
+    fn resume_pass(&self, expect: ResumeExpect, started: Instant) -> bool {
+        let elapsed = started.elapsed();
+        match expect {
+            ResumeExpect::Workspace => {
+                // Reached the workspace *and* received a thread
+                // history result for the selected thread — a bare
+                // shell snapshot alone does not pass.
+                self.state.screen == Screen::Chat
+                    && self.state.source == Some(Source::Live)
+                    && !self.state.projects.is_empty()
+                    && self
+                        .state
+                        .selected
+                        .as_deref()
+                        .is_some_and(|id| self.state.history_seen(id))
+            }
+            ResumeExpect::Error => {
+                // Explicit auth error on the connect screen, with
+                // the saved origin re-reported after it (the
+                // session re-emits `Saved(Some(origin))` following
+                // a rejection, which also proves the still-saved
+                // session was retained rather than forgotten).
+                self.state.screen == Screen::Connect
+                    && !self.state.auto_resuming
+                    && self.state.saved_origin.is_some()
+                    && self
+                        .state
+                        .error
+                        .as_deref()
+                        .is_some_and(|e| !e.trim().is_empty())
+            }
+            ResumeExpect::Connect => {
+                self.state.screen == Screen::Connect
+                    && !self.state.auto_resuming
+                    && !self.state.busy
+                    && self.state.saved_origin.is_none()
+                    && self
+                        .state
+                        .error
+                        .as_deref()
+                        .is_none_or(|e| e.trim().is_empty())
+                    && (self.state.local_origin.is_some() || elapsed >= Duration::from_secs(5))
+            }
+        }
+    }
+
+    /// One resume-observer step (view borrowed): record a pass
+    /// candidate once the settled state matches the expectation.
+    /// The following drawn frame confirms it in `poc_resume_post`.
+    pub fn poc_resume_pre(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        let (active, expect, started, deadline, draws) =
+            with_resume(|r| (r.active, r.expect, r.started, r.deadline, r.draws));
+        if !active {
+            return;
+        }
+        if Instant::now() >= deadline {
+            println!(
+                "poc-resume-smoke: FAIL stage=wait_result reason=timeout expect={}",
+                expect.label()
+            );
+            println!(
+                "poc-resume-smoke: screen_chat={} source_live={} projects_nonempty={} selected_history_seen={} error_present={} auto_resuming={} busy={} saved_present={} local_present={} elapsed_secs={} draws={}",
+                self.state.screen == Screen::Chat,
+                self.state.source == Some(Source::Live),
+                !self.state.projects.is_empty(),
+                self.state
+                    .selected
+                    .as_deref()
+                    .is_some_and(|id| self.state.history_seen(id)),
+                self.state
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| !e.trim().is_empty()),
+                self.state.auto_resuming,
+                self.state.busy,
+                self.state.saved_origin.is_some(),
+                self.state.local_origin.is_some(),
+                started.elapsed().as_secs(),
+                draws
+            );
+            flush_stdout();
+            std::process::exit(2);
+        }
+        if self.resume_pass(expect, started) {
+            with_resume(|r| r.candidate = true);
+        }
+    }
+
+    /// After one explicit draw: count it, confirm a recorded pass
+    /// candidate against the still-settled state, then emit the
+    /// exact pass line and exit. Returns true when finished
+    /// (process exits, so this is only defensive).
+    pub fn poc_resume_post(&mut self, _cx: &mut Context<Self>) -> bool {
+        let (active, expect, started, candidate) = with_resume(|r| {
+            r.draws += 1;
+            (r.active, r.expect, r.started, r.candidate)
+        });
+        if !active {
+            return true;
+        }
+        if candidate && self.resume_pass(expect, started) {
+            let draws = with_resume(|r| r.draws);
+            println!(
+                "poc-resume-smoke: draws={} elapsed_secs={}",
+                draws,
+                started.elapsed().as_secs()
+            );
+            println!("AUTO_RESUME_PASS {}", expect.label());
+            flush_stdout();
+            std::process::exit(0);
+        }
+        if candidate {
+            with_resume(|r| r.candidate = false);
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree_json(overrides: &[(&str, &str)]) -> String {
+        let mut map = serde_json::json!({
+            "suiteId": "suite-1",
+            "coordinatorId": "thread:coord",
+            "localId": "thread:local",
+            "linkedId": "thread:linked",
+            "linkedEnv": "env-b",
+            "offlineId": "thread:offline",
+            "offlineEnv": "env-c",
+            "settledId": "thread:settled",
+            "maestroId": "thread:maestro",
+            "coordinatorNeedle": "coord needle",
+            "localNeedle": "local needle",
+            "linkedNeedle": "linked needle",
+            "maestroNeedle": "maestro needle",
+        });
+        for (key, value) in overrides {
+            map[*key] = serde_json::Value::String((*value).to_string());
+        }
+        map.to_string()
+    }
+
+    #[test]
+    fn tree_info_parses_the_fixture_shape() {
+        let info = parse_tree_info(&tree_json(&[]), "env-a", "thread:local")
+            .expect("fixture shape parses");
+        assert_eq!(info.suite_id, "suite-1");
+        assert_eq!(info.local_id, "thread:local");
+        assert_eq!(info.linked_env, "env-b");
+        assert_eq!(info.maestro_needle, "maestro needle");
+    }
+
+    #[test]
+    fn tree_info_refusals_never_echo_fixture_values() {
+        let marker = "marker-secret-needle";
+        for (raw, primary, thread_id) in [
+            ("not json".to_string(), "env-a", "thread:local"),
+            (
+                tree_json(&[("localId", "thread:other")]),
+                "env-a",
+                "thread:local",
+            ),
+            (
+                tree_json(&[("linkedEnv", "env-a")]),
+                "env-a",
+                "thread:local",
+            ),
+            (
+                tree_json(&[("offlineEnv", "env-a")]),
+                "env-a",
+                "thread:local",
+            ),
+            (
+                tree_json(&[("localNeedle", marker), ("linkedNeedle", marker)]),
+                "env-a",
+                "thread:local",
+            ),
+            (
+                tree_json(&[("settledId", "thread:local")]),
+                "env-a",
+                "thread:local",
+            ),
+            (
+                tree_json(&[("coordinatorId", "\u{0}[\"env-b\",\"thread:x\"]")]),
+                "env-a",
+                "thread:local",
+            ),
+            (
+                tree_json(&[("maestroId", "__settled__")]),
+                "env-a",
+                "thread:local",
+            ),
+            (
+                tree_json(&[("coordinatorNeedle", marker), ("suiteId", "")]),
+                "env-a",
+                "thread:local",
+            ),
+        ] {
+            let error = match parse_tree_info(&raw, primary, thread_id) {
+                Ok(_) => panic!("malformed fixture refused"),
+                Err(error) => error,
+            };
+            assert!(!error.contains(marker), "{error}");
+            assert!(!error.contains("thread:local"), "{error}");
+        }
+    }
+
+    #[test]
+    fn tree_params_debug_redacts_the_grant() {
+        let info = parse_tree_info(&tree_json(&[]), "env-a", "thread:local").expect("parses");
+        let params = TreeSmokeParams {
+            grant: "do-not-print-this".to_string(),
+            origin: "http://127.0.0.1:56707".to_string(),
+            environment_id: "env-a".to_string(),
+            info,
+            forced_dark: Some(true),
+        };
+        let rendered = format!("{params:?}");
+        assert!(!rendered.contains("do-not-print-this"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+    }
+
+    #[test]
+    fn toggle_preconditions_never_click_the_wrong_direction() {
+        // Suite toggle: close only while expanded, expand/reopen
+        // only while collapsed (the startup race clicked close on
+        // an expanded suite whose rows had not painted yet).
+        assert!(suite_toggle_precondition(TreeStep::SuiteClose, true));
+        assert!(!suite_toggle_precondition(TreeStep::SuiteClose, false));
+        assert!(suite_toggle_precondition(TreeStep::ExpandIfNeeded, false));
+        assert!(!suite_toggle_precondition(TreeStep::ExpandIfNeeded, true));
+        assert!(suite_toggle_precondition(TreeStep::SuiteReopen, false));
+        assert!(!suite_toggle_precondition(TreeStep::SuiteReopen, true));
+        // Settled toggle: on only while hidden, off only while shown.
+        assert!(settled_toggle_precondition(TreeStep::ToggleOn, false));
+        assert!(!settled_toggle_precondition(TreeStep::ToggleOn, true));
+        assert!(settled_toggle_precondition(TreeStep::ToggleOff, true));
+        assert!(!settled_toggle_precondition(TreeStep::ToggleOff, false));
     }
 }
