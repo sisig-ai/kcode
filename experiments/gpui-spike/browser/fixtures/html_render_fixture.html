@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gate 5 fixture</title>
+    <style id="kcode-theme">
+      :root {
+        color-scheme: light;
+        --background: rgb(255, 255, 255);
+        --foreground: rgb(17, 17, 17);
+        --border: rgb(210, 210, 210);
+        --ring: rgb(0, 95, 204);
+        --radius: 0.625rem;
+        --font-sans: -apple-system, system-ui, sans-serif;
+      }
+      html {
+        box-sizing: border-box;
+        padding: 8px;
+        background: var(--background);
+        color: var(--foreground);
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      body {
+        margin: 0;
+      }
+      :where(:focus-visible) {
+        outline: 2px solid var(--ring);
+      }
+      .card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+      button {
+        padding: 6px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+      }
+      input,
+      select {
+        padding: 6px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        color: inherit;
+        background: transparent;
+      }
+    </style>
+    <style>
+      html[data-theme="dark"] {
+        color-scheme: dark;
+        --background: rgb(16, 20, 24);
+        --foreground: rgb(232, 232, 232);
+      }
+      .fixed {
+        height: 120px;
+      }
+    </style>
+    <script>
+      window.__popupResult = "not-attempted";
+      window.__probe = function () {
+        var storage = "ok";
+        try {
+          localStorage.setItem("kcode-probe", "1");
+          storage = localStorage.getItem("kcode-probe");
+        } catch (e) {
+          storage = "throws:" + e.name;
+        }
+        return JSON.stringify({
+          title: document.title,
+          origin: location.origin,
+          href: location.href,
+          readyState: document.readyState,
+          storage: storage,
+          cookie: document.cookie,
+          activeElement: document.activeElement
+            ? document.activeElement.id || document.activeElement.tagName
+            : null,
+          scrollHeight: document.documentElement.scrollHeight,
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          backgroundVar: getComputedStyle(document.documentElement)
+            .getPropertyValue("--background")
+            .trim(),
+          htmlBackground: getComputedStyle(document.documentElement).backgroundColor,
+          bodyBackground: getComputedStyle(document.body).backgroundColor,
+          colorScheme: getComputedStyle(document.documentElement).colorScheme,
+          count: document.getElementById("count").textContent,
+          formState: document.getElementById("form-state").textContent,
+          nameValue: document.getElementById("name").value,
+          agreeChecked: document.getElementById("agree").checked,
+          choiceValue: document.getElementById("choice").value,
+          popupResult: window.__popupResult,
+        });
+      };
+    </script>
+  </head>
+  <body>
+    <h1 id="heading">Gate 5 fixture</h1>
+    <div class="card">
+      <button id="theme-btn" type="button">Toggle theme</button>
+      <span id="theme-state">light</span>
+    </div>
+    <div class="card">
+      <button id="count-btn" type="button">Count</button>
+      <span id="count">0</span>
+    </div>
+    <form id="fixture-form" class="card">
+      <label>Name <input id="name" type="text" /></label>
+      <label><input id="agree" type="checkbox" /> Agree</label>
+      <label
+        >Choice
+        <select id="choice">
+          <option value="a">Alpha</option>
+          <option value="b">Beta</option>
+        </select>
+      </label>
+      <div id="form-state">untouched</div>
+    </form>
+    <div class="card">
+      <button id="popup-btn" type="button">Open popup</button>
+      <a id="popup-link" href="https://example.com/" target="_blank" rel="noopener">Popup link</a>
+    </div>
+    <div class="card">
+      <a id="deny-link" href="https://example.com/navigate">Denied navigation link</a>
+      <iframe id="deny-frame" title="Denied subframe" src="https://example.com/subframe"></iframe>
+      <form id="deny-form" action="https://example.com/submit" method="get">
+        <button id="deny-submit" type="submit">Submit denied form</button>
+      </form>
+    </div>
+    <div class="card fixed" id="spacer">Spacer</div>
+    <script>
+      (function () {
+        var themeBtn = document.getElementById("theme-btn");
+        var themeState = document.getElementById("theme-state");
+        themeBtn.addEventListener("click", function () {
+          var dark = document.documentElement.getAttribute("data-theme") !== "dark";
+          if (dark) document.documentElement.setAttribute("data-theme", "dark");
+          else document.documentElement.removeAttribute("data-theme");
+          themeState.textContent = dark ? "dark" : "light";
+        });
+        var clicks = 0;
+        document.getElementById("count-btn").addEventListener("click", function () {
+          clicks += 1;
+          document.getElementById("count").textContent = String(clicks);
+        });
+        function report() {
+          document.getElementById("form-state").textContent =
+            " name=" +
+            document.getElementById("name").value +
+            " agree=" +
+            String(document.getElementById("agree").checked) +
+            " choice=" +
+            document.getElementById("choice").value;
+        }
+        document.getElementById("name").addEventListener("input", report);
+        document.getElementById("agree").addEventListener("change", report);
+        document.getElementById("choice").addEventListener("change", report);
+        document.getElementById("popup-btn").addEventListener("click", function () {
+          var opened = window.open("https://example.com/", "_blank");
+          window.__popupResult = opened === null ? "null" : "opened";
+          if (opened) opened.close();
+        });
+      })();
+    </script>
+  </body>
+</html>
