@@ -132,8 +132,8 @@ use crate::session::requests::{Answer, Question, Request};
 use crate::session::Command;
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, FontWeight, InteractiveElement,
-    KeyDownEvent, MouseButton, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled,
-    Subscription,
+    KeyDownEvent, MouseButton, ParentElement, Role, ScrollHandle, StatefulInteractiveElement,
+    Styled, Subscription,
 };
 use kcode_composer::{Composer, ComposerEvent, Palette};
 use serde_json::Value;
@@ -150,6 +150,10 @@ const DEFAULT_INTERACTION: &str = "default";
 /// The web popup caps at 23rem with 28px rows; the inline bound
 /// stays smaller so the composer stays reachable at 820×560.
 const MENU_MAX_H: f32 = 176.;
+/// Menu bound while the pending strip is visible: both together
+/// stay inside the 560px-high window (the strip shrinks too, below);
+/// the menu still scrolls within this bound.
+const MENU_MAX_H_WITH_PENDING: f32 = 80.;
 /// Height bound for a request card's questions region. The submit
 /// row sits outside the scroll so submission stays reachable.
 const QUESTIONS_MAX_H: f32 = 128.;
@@ -159,6 +163,10 @@ const QUESTIONS_MAX_H: f32 = 128.;
 /// cards) scrolls inside the strip instead of squeezing the
 /// transcript viewport away at 820×560.
 const PENDING_MAX_H: f32 = 256.;
+/// Pending-strip bound while a picker menu is open: both shrink
+/// together so strip + menu fit the 560px-high window; the strip
+/// still scrolls within this bound.
+const PENDING_MAX_H_WITH_MENU: f32 = 112.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum MenuKind {
@@ -1798,16 +1806,20 @@ impl PocRoot {
 
     /// Picker trigger as a web `ComposerControl` (size xs at
     /// desktop width): 24px tall, transparent with no border,
-    /// 8px horizontal padding, radius 8px. The kind prefix reads
-    /// muted (`--muted-foreground` → `slate`) and the value reads
-    /// as foreground (`navy`, medium), so the full
-    /// "Provider: <value>" meaning stays in the text. Hover and
-    /// the open state fill with `--accent` (`hover_bg`); the
-    /// chevron is small and muted. Disabled matches the web's
-    /// `opacity-64` and never hovers. Long values truncate at
-    /// `max_value_w` (web caps the model label at `max-w-56`,
-    /// the compact trigger at `max-w-42`); the row wraps at
-    /// narrower widths.
+    /// 8px horizontal padding, radius 8px. Only the value is
+    /// painted (foreground `navy`, medium), as on the web where
+    /// the trigger shows the model name alone; the kind prefix
+    /// stays in the accessible label (and the tooltip below), so
+    /// "Provider: <value>" meaning survives without the width.
+    /// Hover and the open state fill with `--accent`
+    /// (`hover_bg`); the chevron is small and muted. Disabled
+    /// matches the web's `opacity-64` and never hovers. Long
+    /// values truncate at `max_value_w` (web caps the compact
+    /// model trigger at `max-w-42`, 168px) and carry the full
+    /// "Kind: <value>" tooltip. The trigger may shrink
+    /// (`flex_initial`, zero minimum) so the nowrap row stays on
+    /// one line at lane width and truncates instead of wrapping
+    /// at narrower widths.
     fn ghost_trigger(&self, trigger_spec: GhostTrigger) -> gpui::Stateful<gpui::Div> {
         let GhostTrigger {
             id,
@@ -1820,6 +1832,14 @@ impl PocRoot {
             max_value_w,
             palette,
         } = trigger_spec;
+        let accessible = if suffix.is_empty() {
+            format!("{prefix}: {value}")
+        } else {
+            format!("{prefix}: {value} {suffix}")
+        };
+        // Rough 12px-medium advance estimate: past the cap the
+        // painted value truncates, so offer the full text.
+        let show_tooltip = value.chars().count() as f32 * 7. > max_value_w;
         let mut trigger = div()
             .id(id)
             .flex()
@@ -1829,7 +1849,8 @@ impl PocRoot {
             .px(px(8.))
             .rounded_md()
             .text_xs()
-            .flex_none();
+            .min_w(px(0.))
+            .flex_initial();
         if enabled {
             trigger = trigger
                 .text_color(rgb(palette.navy))
@@ -1845,19 +1866,28 @@ impl PocRoot {
                 .opacity(0.64);
         }
         trigger = trigger
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(palette.slate))
-                    .child(format!("{prefix}:")),
-            )
+            .aria_label(accessible.clone())
             .child(
                 div()
                     .min_w(px(0.))
+                    .flex_shrink_1()
                     .max_w(px(max_value_w))
                     .truncate()
                     .child(value),
             );
+        if enabled {
+            trigger = trigger.role(Role::Button);
+        }
+        if show_tooltip {
+            let bg = Self::popover_bg(palette);
+            let border = palette.border;
+            let fg = palette.navy;
+            trigger = trigger.tooltip(move |_window, cx| {
+                let text = accessible.clone();
+                cx.new(move |_cx| super::MetaTooltip { text, bg, border, fg })
+                    .into()
+            });
+        }
         if !suffix.is_empty() {
             trigger = trigger.child(
                 div()
@@ -2016,6 +2046,14 @@ impl PocRoot {
         for request in &requests {
             column = column.child(self.render_request_card(&key, request, palette, cx));
         }
+        // Strip and open menu shrink together: at 820×560 both must
+        // fit the window, so each keeps its own scroll inside the
+        // smaller bound instead of pushing the composer offscreen.
+        let menu_open = self
+            .controls
+            .catalogs
+            .get(&key)
+            .is_some_and(|kc| kc.open.is_some());
         div()
             .flex_none()
             .w_full()
@@ -2028,7 +2066,11 @@ impl PocRoot {
                 div()
                     .id("poc-pending-rows")
                     .w_full()
-                    .max_h(px(PENDING_MAX_H))
+                    .max_h(px(if menu_open {
+                        PENDING_MAX_H_WITH_MENU
+                    } else {
+                        PENDING_MAX_H
+                    }))
                     .overflow_y_scroll()
                     .track_scroll(&self.controls.pending_scroll)
                     .child(column),
@@ -2412,7 +2454,10 @@ impl PocRoot {
                 .driver_lock(key, kc.current.as_ref(), Some(has_messages), catalog)
                 .is_some()
         });
-        let mut row = div().flex().flex_wrap().items_center().gap(px(4.)).w_full();
+        // One nowrap line: at the 736px lane (minus composer
+        // padding and Send) the value-only chips fit outright;
+        // below it they shrink and truncate instead of wrapping.
+        let mut row = div().flex().items_center().gap(px(4.)).w_full().min_w(px(0.));
         for kind in [
             MenuKind::Provider,
             MenuKind::Model,
@@ -2423,40 +2468,44 @@ impl PocRoot {
             let enabled = self.controls_menu_enabled(key, kind);
             let open = kc.open == Some(kind);
             // (kind prefix, real selected value, muted suffix,
-            // value truncation bound). The prefix stays in the
-            // text so each control keeps its accessible meaning
-            // ("Provider: …", "Model: …") at xs size.
+            // value truncation bound). The prefix is not painted;
+            // `ghost_trigger` carries it in the accessible label
+            // ("Provider: …", "Model: …") and any long-value
+            // tooltip. Caps fit the five value-only chips on one
+            // line at lane width beside Send (model at the web
+            // compact trigger's `max-w-42`); the shrinkable row
+            // absorbs anything still longer.
             let (prefix, value, suffix, max_value_w): (&'static str, String, &'static str, f32) =
                 match kind {
                     MenuKind::Provider => (
                         "Provider",
                         kc.provider_label(m_provider.as_deref()),
                         if driver_locked { "· locked" } else { "" },
-                        160.,
+                        144.,
                     ),
                     MenuKind::Model => (
                         "Model",
                         kc.model_label(m_model.as_deref()),
                         "",
-                        192.,
+                        168.,
                     ),
                     MenuKind::Effort => (
                         "Effort",
                         kc.effort_label(m_effort.as_deref()),
                         "",
-                        120.,
+                        96.,
                     ),
                     MenuKind::Runtime => (
                         "Runtime",
                         kc.runtime_label(m_runtime.as_deref()),
                         "",
-                        144.,
+                        120.,
                     ),
                     MenuKind::Interaction => (
                         "Interaction",
                         kc.interaction_label(m_interaction.as_deref()),
                         "",
-                        144.,
+                        112.,
                     ),
                 };
             let key_clone = key.to_string();
@@ -2477,8 +2526,10 @@ impl PocRoot {
                 }));
             row = row.child(self.with_probe(selector, kind.probe(), cx));
         }
-        let mut column = div().flex().flex_col().gap(px(6.)).child(row);
-        // Open menu: inline in flow (never clipped, options stay
+        let mut column = div().flex().flex_col().gap(px(6.)).w_full();
+        // Open menu first, above the trigger row (like the web
+        // popups, which open upward from the composer footer):
+        // inline in flow (never clipped, options stay
         // clickable at their painted center), styled as the web
         // popover: a rounded, bordered `--popover` surface capped
         // at the web picker's `max-w-90` (360px) with a muted
@@ -2548,15 +2599,22 @@ impl PocRoot {
             };
             // Height-bounded scroll region inside the surface:
             // fixture menus fit outright; huge catalogs scroll
-            // here instead of pushing the composer offscreen.
+            // here instead of pushing the composer offscreen. The
+            // bound shrinks while the pending strip is visible
+            // (that strip shrinks too) so both fit 820×560.
             let scroll_handle = self.menu_scroll_handle(key, kind);
+            let menu_max_h = if self.controls.pending_visible(key) {
+                MENU_MAX_H_WITH_PENDING
+            } else {
+                MENU_MAX_H
+            };
             let mut rows = div()
                 .id(format!("poc-controls-menu-{base}"))
                 .flex()
                 .flex_col()
                 .gap(px(1.))
                 .w_full()
-                .max_h(px(MENU_MAX_H))
+                .max_h(px(menu_max_h))
                 .overflow_y_scroll()
                 .track_scroll(&scroll_handle);
             for (i, (value, label, selected)) in options.iter().enumerate() {
@@ -2594,7 +2652,7 @@ impl PocRoot {
                     .child(rows),
             );
         }
-        column
+        column.child(row)
     }
 
     /// Harness hook for actions.rs: 0-based index of `value` (by wire

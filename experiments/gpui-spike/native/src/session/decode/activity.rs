@@ -1148,7 +1148,7 @@ pub(super) fn activity_message(item: &Value, attempts: &AttemptIndex) -> Option<
             let input = field_str(item, "input").unwrap_or_default();
             details.push_field(Some(input), 4000);
             if item.get("outputOmitted").and_then(Value::as_bool) == Some(true) {
-                details.push_line("Output withheld by provider.".to_string());
+                details.push_line("Output not included in this response.".to_string());
             } else {
                 details.push_field(field_str(item, "output"), 4000);
             }
@@ -1242,7 +1242,7 @@ pub(super) fn activity_message(item: &Value, attempts: &AttemptIndex) -> Option<
         "checkpoint" => {
             details.push_field(field_str(item, "checkpointId"), 200);
             if item.get("filesOmitted").and_then(Value::as_bool) == Some(true) {
-                details.push_line("Files withheld by provider.".to_string());
+                details.push_line("Files not included in this response.".to_string());
             } else if let Some(files) = item.get("files").and_then(Value::as_array) {
                 details.push_line(format!("Files: {}", files.len()));
                 for file in files {
@@ -1436,7 +1436,7 @@ pub(super) fn activity_message(item: &Value, attempts: &AttemptIndex) -> Option<
                 }
             }
             if item.get("outputOmitted").and_then(Value::as_bool) == Some(true) {
-                details.push_line("Output withheld by provider.".to_string());
+                details.push_line("Output not included in this response.".to_string());
             } else if let Some(output) = item.get("output") {
                 let (rendered, cut) = render_bounded(output, 4000);
                 truncated |= cut;
@@ -1772,7 +1772,7 @@ mod tests {
             "input": "ls", "output": marker, "outputOmitted": true
         }));
         assert!(!command.text.contains(marker));
-        assert!(command.text.contains("Output withheld by provider."));
+        assert!(command.text.contains("Output not included in this response."));
 
         let subagent = act(&json!({
             "id": "d", "type": "subagent", "status": "running",

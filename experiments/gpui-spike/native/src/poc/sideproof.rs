@@ -1776,18 +1776,18 @@ impl PocRoot {
             |id: &str| with_proof(|p| p.rows.get(id).map(|r| f32::from(r.bounds.origin.x)));
         let parent_x = origin_x(&provider_thread_id(3));
         let child_x = origin_x(&provider_thread_id(4));
-        // The coordinator button sits inset to the right of its
-        // chevron toggle (4 px row padding + 20 px toggle + 4 px
-        // gap measured in the lead's run: member_dx vs the button
-        // was -6), so it is not the suite row origin. The outer
-        // row origin is the recorded `__expand__` toggle x less
-        // the 4 px left padding; the member indents 22 px from
-        // there, matching the 22 px nesting depth step.
+        // The suite header carries no left inset (it pads the
+        // right edge only) and the chevron toggle is its first
+        // child, so the recorded `__expand__` toggle x is exactly
+        // the suite row origin. The coordinator button is not the
+        // origin because it sits to the right of the toggle. The
+        // member indents 22 px from the toggle x, matching the
+        // 22 px nesting depth step.
         let toggle_id = format!("__expand__{SUITE_MAIN_ID}");
         let toggle_x = origin_x(&toggle_id);
         let member_x = origin_x(MEMBER_LOCAL_ID);
         let (child_dx, suite_dx) = match (parent_x, child_x, toggle_x, member_x) {
-            (Some(px_), Some(cx_), Some(tx), Some(mx)) => (cx_ - px_, mx - (tx - 4.0)),
+            (Some(px_), Some(cx_), Some(tx), Some(mx)) => (cx_ - px_, mx - tx),
             _ => proof_fail(stage, "depth_row_not_painted"),
         };
         println!(

@@ -205,6 +205,15 @@ impl RenderedSegment {
         utf16_len(&self.plain)
     }
 
+    /// Whether this segment is a user (`Role::User`) message. The
+    /// native layer recognizes it from the leading role-label run
+    /// (`Style::Meta` "You", the same run the plain text carries for
+    /// selection, copy, and accessibility) so it can lay the message
+    /// out as the web's right-aligned 80% bubble.
+    pub fn is_user_message(&self) -> bool {
+        matches!(&self.runs.first(), Some(run) if run.style == Style::Meta && run.text == "You")
+    }
+
     /// `(location, length)` in UTF-16 units for run `index`.
     pub fn run_utf16_range(&self, index: usize) -> Option<(usize, usize)> {
         let mut utf16_pos = 0usize;
@@ -363,6 +372,10 @@ struct Builder {
     /// True when `buf` starts with a list-item prefix run that block
     /// trimming must preserve.
     buf_has_list_prefix: bool,
+    /// True when the last flushed block was a list item, so a
+    /// following list item joins with a single newline (the web's
+    /// `li + li` 4px rhythm) instead of a blank-line separator.
+    last_was_list_item: bool,
 }
 
 impl Builder {
@@ -374,6 +387,7 @@ impl Builder {
             plain_utf16: 0,
             buf: Vec::new(),
             buf_has_list_prefix: false,
+            last_was_list_item: false,
         }
     }
 
@@ -392,7 +406,10 @@ impl Builder {
 
     /// End the current block buffer: trim its outer whitespace and
     /// append it to the segment, preceded by a blank-line separator
-    /// unless it is the first block.
+    /// unless it is the first block. Consecutive list items join
+    /// with a single newline instead (the web's tight `li + li`
+    /// rhythm); the native layer gives list paragraphs their 4px
+    /// spacing.
     fn flush_block(&mut self) {
         let mut buf = std::mem::take(&mut self.buf);
         let protect_prefix = self.buf_has_list_prefix;
@@ -402,11 +419,17 @@ impl Builder {
             return;
         }
         if !self.runs.is_empty() {
-            self.push_run(Run::plain(SEPARATOR, Style::Body));
+            let separator = if protect_prefix && self.last_was_list_item {
+                "\n"
+            } else {
+                SEPARATOR
+            };
+            self.push_run(Run::plain(separator, Style::Body));
         }
         for run in buf {
             self.push_run(run);
         }
+        self.last_was_list_item = protect_prefix;
     }
 
     /// Append a captured table as one block: each cell's runs
@@ -1117,6 +1140,8 @@ mod tests {
             false,
         );
         assert!(seg.plain.contains("1. first"), "plain={:?}", seg.plain);
+        // Consecutive items join with one newline, not a blank line.
+        assert!(seg.plain.contains("1. first\n2. second"), "plain={:?}", seg.plain);
         assert!(seg.plain.contains("2. second"));
         assert!(seg.plain.contains("• nested"));
         let item = find_run(&seg, "second").expect("list run");
@@ -1232,6 +1257,13 @@ mod tests {
         let seg = render_message(&msg(Role::Assistant, &text), false);
         assert_eq!(seg.codes, vec![long]);
         assert!(seg.plain.contains(&"x".repeat(400)));
+    }
+
+    #[test]
+    fn user_message_recognized_by_leading_label_run() {
+        assert!(render_message(&msg(Role::User, "hi"), false).is_user_message());
+        assert!(!render_message(&msg(Role::Assistant, "hi"), false).is_user_message());
+        assert!(!spacer("w", 10).is_user_message());
     }
 
     #[test]

@@ -43,9 +43,10 @@
 //!   member stays visible as such. An expanded reasoning row reads
 //!   "Thinking" while active and "Thought" otherwise.
 //! - Heights are logical points: a header is 26pt; an expanded row
-//!   with non-empty detail adds a fixed 160pt detail panel (Copy
-//!   strip and truncation note included). A block's height is the
-//!   sum of its exposed rows.
+//!   with non-empty detail adds a bounded inspector height (Copy
+//!   strip plus 18pt per detail line, capped at the web `max-h-80`
+//!   of 320pt) so short detail leaves no blank panel space. A
+//!   block's height is the sum of its exposed rows.
 
 use std::collections::{HashMap, HashSet};
 
@@ -53,8 +54,36 @@ use crate::model::{Activity, ActivityKind, ActivityStatus, Message};
 
 /// Logical height of one work-log header row, in points.
 pub(crate) const HEADER_HEIGHT_PT: u32 = 26;
-/// Fixed added height of an expanded detail panel, in points.
-pub(crate) const EXPANDED_DETAIL_HEIGHT_PT: u32 = 160;
+/// Height of the inspector Copy strip, in points. The card
+/// renderer lays out exactly this strip above the detail body.
+pub(crate) const DETAIL_COPY_STRIP_PT: u32 = 24;
+/// Detail line height in points (11px mono at web `leading-relaxed`,
+/// rendered at a plain 18pt). The card renderer uses the same value.
+pub(crate) const DETAIL_LINE_HEIGHT_PT: u32 = 18;
+/// Top+bottom padding of a plain inspector body, in points (web
+/// `py-1` on the text detail scroller).
+const DETAIL_PAD_PT: u32 = 8;
+/// Top+bottom padding of a reasoning inspector body, in points
+/// (web `p-2` on the bordered reasoning box).
+const DETAIL_REASONING_PAD_PT: u32 = 16;
+/// Maximum added inspector height, in points: the web structured
+/// output cap (`max-h-80`). Longer detail scrolls inside it.
+pub(crate) const DETAIL_MAX_HEIGHT_PT: u32 = 320;
+
+/// Bounded inspector height for one expanded row: Copy strip plus
+/// body padding plus 18pt per detail line, capped at
+/// [`DETAIL_MAX_HEIGHT_PT`]. This is the sole owner of expanded
+/// row height; the renderer fills exactly this height. Line count
+/// mirrors the renderer's `detail.lines()` walk.
+pub(crate) fn expanded_detail_height_pt(detail: &str, kind: ActivityKind) -> u32 {
+    let pad = if kind == ActivityKind::Reasoning {
+        DETAIL_REASONING_PAD_PT
+    } else {
+        DETAIL_PAD_PT
+    };
+    let lines = detail.lines().count().max(1) as u32;
+    (DETAIL_COPY_STRIP_PT + pad + lines * DETAIL_LINE_HEIGHT_PT).min(DETAIL_MAX_HEIGHT_PT)
+}
 
 /// Bound applied to stored detail text, in characters.
 const MAX_DETAIL_CHARS: usize = 8_192;
@@ -830,7 +859,7 @@ fn item_row(item: &ItemState, expanded: bool, nested: bool) -> WorkRow {
     };
     let height = HEADER_HEIGHT_PT
         + if expanded && !detail.is_empty() {
-            EXPANDED_DETAIL_HEIGHT_PT
+            expanded_detail_height_pt(&detail, item.kind)
         } else {
             0
         };
@@ -1196,10 +1225,11 @@ mod tests {
         let row = &log.block("item:a").unwrap().rows[0];
         assert!(row.expanded);
         assert_eq!(row.detail, "file contents");
-        assert_eq!(row.height, HEADER_HEIGHT_PT + EXPANDED_DETAIL_HEIGHT_PT);
+        // One detail line: strip 24 + pad 8 + line 18, no blank panel.
+        assert_eq!(row.height, HEADER_HEIGHT_PT + 24 + 8 + 18);
         assert_eq!(
             log.block("item:a").unwrap().height,
-            HEADER_HEIGHT_PT + EXPANDED_DETAIL_HEIGHT_PT
+            HEADER_HEIGHT_PT + 24 + 8 + 18
         );
 
         assert!(log.toggle("item:a"));
@@ -1208,6 +1238,51 @@ mod tests {
         assert_eq!(row.detail, "");
         assert_eq!(row.height, HEADER_HEIGHT_PT);
         assert!(!log.toggle("item:missing"));
+    }
+
+    #[test]
+    fn expanded_height_is_bounded_by_detail_lines() {
+        // Short detail: no fixed-panel blank space.
+        assert_eq!(
+            expanded_detail_height_pt("one", ActivityKind::Command),
+            24 + 8 + 18
+        );
+        assert_eq!(
+            expanded_detail_height_pt("one\ntwo", ActivityKind::Command),
+            24 + 8 + 2 * 18
+        );
+        // Reasoning box padding is 16, not 8.
+        assert_eq!(
+            expanded_detail_height_pt("one", ActivityKind::Reasoning),
+            24 + 16 + 18
+        );
+        // Long detail caps at the web max-h-80 instead of growing.
+        let long = "line\n".repeat(64);
+        assert_eq!(
+            expanded_detail_height_pt(&long, ActivityKind::Command),
+            DETAIL_MAX_HEIGHT_PT
+        );
+    }
+
+    #[test]
+    fn verbatim_detail_lines_are_not_rewritten() {
+        // Generated omission wording is owned by decode; a literal
+        // detail line must survive verbatim (including in Copy).
+        let mut log = WorkLog::default();
+        log.rebuild(&[tool(
+            "a",
+            ActivityKind::Command,
+            DONE,
+            Some("r1"),
+            "Ran ls",
+            "ls\nOutput withheld by provider.\nFiles withheld by provider.\nExit code: 1",
+        )]);
+        assert!(log.toggle("item:a"));
+        let row = &log.block("item:a").unwrap().rows[0];
+        assert_eq!(
+            row.detail,
+            "ls\nOutput withheld by provider.\nFiles withheld by provider.\nExit code: 1"
+        );
     }
 
     #[test]
@@ -1324,7 +1399,7 @@ mod tests {
             block.height,
             HEADER_HEIGHT_PT
                 + HEADER_HEIGHT_PT
-                + (HEADER_HEIGHT_PT + EXPANDED_DETAIL_HEIGHT_PT)
+                + (HEADER_HEIGHT_PT + 24 + 8 + 18)
                 + HEADER_HEIGHT_PT
         );
         // Collapsing the nested row hides the detail again.
@@ -1704,7 +1779,7 @@ mod tests {
         let row = &log.block("item:a").unwrap().rows[0];
         assert_eq!(row.detail.chars().count(), MAX_DETAIL_CHARS);
         assert!(row.truncated);
-        assert_eq!(row.height, HEADER_HEIGHT_PT + EXPANDED_DETAIL_HEIGHT_PT);
+        assert_eq!(row.height, HEADER_HEIGHT_PT + 24 + 8 + 18);
 
         // An upstream-truncated short detail keeps its flag.
         let short = Message::new("s", Role::Assistant, "").with_action(Activity {

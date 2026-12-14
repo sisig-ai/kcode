@@ -419,15 +419,15 @@ impl PocRoot {
             .and_then(|t| t.meta.driver.clone().or_else(|| t.meta.provider.clone()))
             .filter(|p| !p.trim().is_empty());
         let has_error = reason.is_none() && self.thread_errors.contains_key(&key);
-        // Settled leaves recede to the secondary label at 70%;
-        // the row's hover restores the ink (the static title
-        // inherits the row color). Disabled rows sit at the
-        // muted label.
+        // Settled leaves recede to ink at 75%, like a folder
+        // row's receded title; the row's hover restores the ink
+        // (the static title inherits the row color). Disabled
+        // rows sit at the muted label.
         let receding = settled && !selected && reason.is_none();
         let title_color = if reason.is_some() {
             colors.muted
         } else if receding {
-            mix(colors.muted, colors.surface, 0.7)
+            mix(colors.ink, colors.surface, 0.75)
         } else {
             colors.ink
         };
@@ -559,7 +559,7 @@ impl PocRoot {
             .min_w(px(0.))
             .child(super::shimmer::title(
                 title.clone(),
-                colors.ink,
+                title_color,
                 colors.sweep_muted,
                 working && reason.is_none(),
                 &self.shimmer,
@@ -634,7 +634,7 @@ impl PocRoot {
             .relative()
             .flex_none()
             .w(px(20.))
-            .h(px(28.))
+            .h(px(20.))
             .flex()
             .items_center()
             .justify_center()
@@ -771,9 +771,9 @@ impl PocRoot {
             .flex_none()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(2.))
             .h(px(32.))
-            .px(px(4.))
+            .pr(px(4.))
             .rounded_md()
             .child(toggle)
             .child(coord);
@@ -837,7 +837,7 @@ impl PocRoot {
             .flex()
             .items_center()
             .gap_1()
-            .h(px(28.))
+            .h(px(32.))
             .cursor_pointer()
             .on_click(cx.listener(|this, _ev, _window, cx| {
                 this.state.toggle_collapsed(SUITES_SECTION_KEY);
@@ -868,11 +868,12 @@ impl PocRoot {
                     .child("Suites"),
             );
         let mut header = div()
+            .id("poc-suites-header")
             .flex_none()
             .flex()
             .items_center()
             .gap_1()
-            .h(px(28.))
+            .h(px(32.))
             .px(px(4.))
             .child(header_toggle);
         if self.state.directory_loading {
@@ -884,28 +885,27 @@ impl PocRoot {
                     .child("Loading…"),
             );
         } else {
-            header = header.child(
-                button_base(if self.state.directory.is_none() {
-                    "poc-suites-retry"
-                } else {
-                    "poc-suites-refresh"
-                })
-                .flex_none()
-                .h(px(22.))
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(colors.muted))
-                .hover(|s| s.bg(rgb(colors.selected)).text_color(rgb(colors.ink)))
-                .on_click(cx.listener(|this, _ev, _window, cx| {
-                    cx.stop_propagation();
-                    this.refresh_directory_action(cx);
-                }))
-                .child(if self.state.directory.is_none() {
-                    "Retry"
-                } else {
-                    "Refresh"
-                }),
-            );
+            let action = button_base(if self.state.directory.is_none() {
+                "poc-suites-retry"
+            } else {
+                "poc-suites-refresh"
+            })
+            .flex_none()
+            .h(px(22.))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(colors.muted))
+            .hover(|s| s.bg(rgb(colors.selected)).text_color(rgb(colors.ink)))
+            .on_click(cx.listener(|this, _ev, _window, cx| {
+                cx.stop_propagation();
+                this.refresh_directory_action(cx);
+            }))
+            .child(if self.state.directory.is_none() {
+                "Retry"
+            } else {
+                "Refresh"
+            });
+            header = header.child(action);
         }
         let header = self.with_row_canvas(header, "__suites-section__", "Suites", None);
         section = section.child(header);

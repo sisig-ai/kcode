@@ -2148,10 +2148,10 @@ impl PocRoot {
             .or_else(|| thread.meta.provider.clone())
             .filter(|p| !p.trim().is_empty());
         let receding = thread.meta.settled && !selected;
-        let title_color = if receding && has_children {
+        // Electron folder title: receding rows read ink at 75%
+        // (parents included), restored to full ink on hover.
+        let title_color = if receding {
             sidebar::mix(colors.ink, colors.surface, 0.75)
-        } else if receding {
-            sidebar::mix(colors.muted, colors.surface, 0.7)
         } else {
             colors.ink
         };
@@ -2200,7 +2200,7 @@ impl PocRoot {
             .cursor_pointer()
             .text_sm()
             .text_color(rgb(title_color))
-            .font_weight(if receding && !has_children {
+            .font_weight(if receding {
                 FontWeight::NORMAL
             } else {
                 FontWeight::MEDIUM
@@ -2272,7 +2272,7 @@ impl PocRoot {
                 .relative()
                 .flex_none()
                 .w(px(20.))
-                .h(px(28.))
+                .h(px(20.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2372,7 +2372,7 @@ impl PocRoot {
             .min_w(px(0.))
             .child(shimmer::title(
                 title.clone(),
-                colors.ink,
+                title_color,
                 colors.sweep_muted,
                 working,
                 &self.shimmer,
@@ -2494,6 +2494,56 @@ impl PocRoot {
             list = list.child(self.render_suites_section(palette, cx));
         }
         list = list.child(self.render_maestro_section(palette, cx));
+        // Threads section heading (Electron `sidebar-threads-header`):
+        // 12px medium muted label under a 12px chevron. Static in
+        // the POC: it never folds the project folders below it.
+        let threads_toggle = div()
+            .id("poc-threads-section-toggle")
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(32.))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(colors.muted))
+                            .child("▾".to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(colors.muted))
+                    .child("Threads"),
+            );
+        let threads_header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(32.))
+            .px(px(4.))
+            .mt(px(8.))
+            .child(threads_toggle);
+        let threads_header = self.with_row_canvas(
+            threads_header,
+            "__threads-section__",
+            "Threads",
+            None,
+        );
+        list = list.child(threads_header);
         for (group, rows) in &entries {
             let project_id = group.project.id.clone();
             let collapsed = self.state.collapsed.contains(&project_id);
@@ -2513,32 +2563,49 @@ impl PocRoot {
             } else {
                 None
             };
+            // Reserved suites/maestro projects never offer
+            // new-thread creation (defense in depth: their groups
+            // are already dropped above), and the trailing
+            // No-project group has no + New either.
+            let known_project = !project_id.is_empty()
+                && project_id != MAESTRO_PROJECT_ID
+                && project_id != SUITES_PROJECT_ID
+                && self.state.projects.iter().any(|p| p.id == project_id);
+            // Electron folder header: the chevron and the name are
+            // separate toggle targets (20px chevron button, 28px
+            // name button at 8px gap); known projects reserve 28px
+            // of trailing padding for the absolute new-thread
+            // button, keeping the status dot and hidden count clear
+            // of it.
             let toggle_id = project_id.clone();
+            let name_toggle_id = project_id.clone();
             let mut folder = div()
                 .id(format!("poc-folder:{project_id}"))
                 .relative()
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(2.))
                 .h(px(32.))
-                .px(px(4.))
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(colors.hover)))
-                .on_click(cx.listener(move |this, _ev, _window, cx| {
-                    cx.stop_propagation();
-                    this.state.toggle_collapsed(&toggle_id);
-                    this.save_folds();
-                    cx.notify();
-                }))
+                .pr(px(if known_project { 28. } else { 4. }))
                 .child(
                     div()
+                        .id(format!("poc-folder-toggle:{project_id}"))
                         .flex_none()
                         .w(px(20.))
+                        .h(px(20.))
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.hover)))
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            cx.stop_propagation();
+                            this.state.toggle_collapsed(&toggle_id);
+                            this.save_folds();
+                            cx.notify();
+                        }))
                         .child(
                             div()
                                 .text_sm()
@@ -2546,57 +2613,81 @@ impl PocRoot {
                                 .child(chevron.to_string()),
                         ),
                 )
-                .child(sidebar::folder_glyph(colors.muted, colors.surface))
                 .child(
                     div()
+                        .id(format!("poc-folder-name:{project_id}"))
                         .flex_1()
                         .min_w(px(0.))
-                        .truncate()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(colors.ink))
-                        .child(group.project.name.clone()),
+                        .h(px(28.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .pl(px(4.))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors.hover)))
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            cx.stop_propagation();
+                            this.state.toggle_collapsed(&name_toggle_id);
+                            this.save_folds();
+                            cx.notify();
+                        }))
+                        .child(sidebar::folder_glyph(colors.muted, colors.surface))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(colors.ink))
+                                .child(group.project.name.clone()),
+                        ),
                 );
-            if let Some(dot) = dot_color {
-                folder = folder.child(
-                    div()
-                        .flex_none()
-                        .w(px(6.))
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(rgb(dot)),
-                );
+            let show_count = collapsed && !group.threads.is_empty();
+            if dot_color.is_some() || show_count {
+                let mut trailing = div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .pr(px(4.));
+                if let Some(dot) = dot_color {
+                    trailing = trailing.child(
+                        div()
+                            .flex_none()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(rgb(dot)),
+                    );
+                }
+                if show_count {
+                    trailing = trailing.child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(rgb(colors.muted))
+                            .child(group.threads.len().to_string()),
+                    );
+                }
+                folder = folder.child(trailing);
             }
-            if collapsed && !group.threads.is_empty() {
-                folder = folder.child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(rgb(colors.muted))
-                        .child(group.threads.len().to_string()),
-                );
-            }
-            // Reserved suites/maestro projects never offer
-            // new-thread creation (defense in depth: their groups
-            // are already dropped above), and the trailing
-            // No-project group has no + New either. Real projects
-            // keep a permanent, hittable + New hitbox.
-            let known_project = !project_id.is_empty()
-                && project_id != MAESTRO_PROJECT_ID
-                && project_id != SUITES_PROJECT_ID
-                && self.state.projects.iter().any(|p| p.id == project_id);
             let folder = if known_project {
                 let new_id = project_id.clone();
                 let new_button = div()
                     .id(format!("poc-new-thread:{project_id}"))
+                    .absolute()
+                    .right(px(4.))
+                    .top(px(6.))
                     .flex_none()
+                    .w(px(20.))
+                    .h(px(20.))
                     .flex()
                     .items_center()
-                    .h(px(20.))
-                    .px(px(6.))
+                    .justify_center()
                     .rounded_md()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_sm()
                     .text_color(rgb(colors.muted))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(colors.selected)).text_color(rgb(colors.ink)))
@@ -2610,7 +2701,7 @@ impl PocRoot {
                         cx.stop_propagation();
                         this.new_thread_in_project(&new_id, window, cx);
                     }))
-                    .child("+ New");
+                    .child("+");
                 folder.child(self.with_action_probe(new_button, "new", cx))
             } else {
                 folder

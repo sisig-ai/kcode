@@ -989,7 +989,8 @@ impl NativeTranscript {
                     );
                     let _: () = msg_send![&*ms, appendAttributedString: &*sep];
                 }
-                for run in &seg.runs {
+                for (run_index, run) in seg.runs.iter().enumerate() {
+                    ctx.current = run_index;
                     let attr = attributed_string(run, &seg.id, palette, &mut ctx);
                     let _: () = msg_send![&*ms, appendAttributedString: &*attr];
                 }
@@ -1357,6 +1358,7 @@ unsafe fn apply_run_attrs(
             if len == 0 {
                 continue;
             }
+            ctx.current = i;
             let dict = ctx.dict_for(run, &seg.id, palette);
             let _: () = msg_send![storage,
                 setAttributes: &*dict,
@@ -1397,6 +1399,26 @@ struct AttrContext {
     tables: Vec<Retained<AnyObject>>,
     column_counts: Vec<usize>,
     blocks: HashMap<(usize, usize, usize), Retained<AnyObject>>,
+    /// Segment is a user message (see
+    /// [`RenderedSegment::is_user_message`]): content paragraphs get
+    /// the right-aligned 80% bubble block.
+    is_user: bool,
+    /// First run is the role label (`Style::Meta`): it stays in the
+    /// text for selection/copy/accessibility but collapses to zero
+    /// height in the label's paper color, mirroring the web's
+    /// screen-reader-only author heading.
+    has_label: bool,
+    /// Index of the first run after the label (or 0 without one);
+    /// `usize::MAX` when the segment has no content run.
+    first_content: usize,
+    /// Index of the run currently being built; loops set it before
+    /// each `dict_for` call. `usize::MAX` for segment-join separator
+    /// runs, which never carry the bubble.
+    current: usize,
+    /// Cached bubble text blocks (content padding 12, separator
+    /// padding 0), built on first use.
+    bubble_block: Option<Retained<AnyObject>>,
+    bubble_sep_block: Option<Retained<AnyObject>>,
 }
 
 impl AttrContext {
@@ -1427,10 +1449,28 @@ impl AttrContext {
                 let _: () = msg_send![&*obj, setHidesEmptyCells: false];
                 tables.push(obj);
             }
+            let has_label = matches!(&seg.runs.first(), Some(run) if run.style == Style::Meta);
+            let first_content = if has_label {
+                if seg.runs.len() > 1 {
+                    1
+                } else {
+                    usize::MAX
+                }
+            } else if seg.runs.is_empty() {
+                usize::MAX
+            } else {
+                0
+            };
             Self {
                 tables,
                 column_counts,
                 blocks: HashMap::new(),
+                is_user: seg.is_user_message(),
+                has_label,
+                first_content,
+                current: usize::MAX,
+                bubble_block: None,
+                bubble_sep_block: None,
             }
         }
     }
@@ -1470,9 +1510,14 @@ impl AttrContext {
                 columnSpan: 1_isize];
             let border = srgb_color(palette.border);
             let _: () = msg_send![&*block, setBorderColor: &*border];
-            // Border layer (0) 1pt absolute; padding layer (-1) 6pt.
+            // Border layer (0) 1pt absolute. Padding layer (-1) is
+            // uniform in TextKit, so it carries the web's vertical
+            // cell padding: header 0.55rem (8.8pt), body 0.45rem
+            // (7.2pt); the web's 0.75rem horizontal padding has no
+            // TextKit equivalent and stays at the same value.
             let _: () = msg_send![&*block, setWidth: 1.0_f64, type: 0_isize, forLayer: 0_isize];
-            let _: () = msg_send![&*block, setWidth: 6.0_f64, type: 0_isize, forLayer: -1_isize];
+            let pad = if cellref.header { 8.8 } else { 7.2 };
+            let _: () = msg_send![&*block, setWidth: pad, type: 0_isize, forLayer: -1_isize];
             let pct = 100.0 / ncols as f64;
             let _: () = msg_send![&*block, setContentWidth: pct, type: 1_isize];
             let _: () = msg_send![&*block, setVerticalAlignment: 0_isize];
@@ -1481,6 +1526,54 @@ impl AttrContext {
                 let _: () = msg_send![&*block, setBackgroundColor: &*bg];
             }
             self.blocks.insert(key, block.clone());
+            Some(block)
+        }
+    }
+
+    /// The cached user-bubble text block: the web message surface
+    /// (`--message-surface`, which `hover_bg` equals in both
+    /// appearances) with 12pt padding (`p-3`) for content
+    /// paragraphs, or zero padding for the blank separator
+    /// paragraphs inside the bubble so the surface stays continuous.
+    /// Border width is zero, so stacked blocks show no seam.
+    ///
+    /// # Safety
+    ///
+    /// AppKit calls on the main thread.
+    unsafe fn bubble_block(
+        &mut self,
+        palette: Palette,
+        separator: bool,
+    ) -> Option<Retained<AnyObject>> {
+        let cached = if separator {
+            &mut self.bubble_sep_block
+        } else {
+            &mut self.bubble_block
+        };
+        if let Some(block) = cached {
+            return Some(block.clone());
+        }
+        // SAFETY: the caller upholds the contract above.
+        unsafe {
+            let alloc: Allocated<AnyObject> = msg_send![class!(NSTextBlock), alloc];
+            let block: Retained<AnyObject> = msg_send![alloc, init];
+            let bg = srgb_color(palette.hover_bg);
+            let _: () = msg_send![&*block, setBackgroundColor: &*bg];
+            let _: () = msg_send![&*block, setBorderColor: &*bg];
+            let _: () = msg_send![&*block, setWidth: 0.0_f64, type: 0_isize, forLayer: 0_isize];
+            let pad = if separator { 0.0 } else { 12.0 };
+            let _: () = msg_send![&*block, setWidth: pad, type: 0_isize, forLayer: -1_isize];
+            // Right-aligned 80% bubble: a 20% percentage margin on
+            // the min-X edge (layer 1 = margin, type 1 = percentage,
+            // edge 0 = NSRectEdgeMinX). TextKit re-evaluates the
+            // percentage at every layout, so the bubble tracks
+            // container resizes — including documents first built
+            // before the viewport was sized — unlike a head indent
+            // measured once at build time.
+            let _: () = msg_send![&*block,
+                setWidth: 20.0_f64, type: 1_isize, forLayer: 1_isize, edge: 0_usize];
+            let _: () = msg_send![&*block, setVerticalAlignment: 0_isize];
+            *cached = Some(block.clone());
             Some(block)
         }
     }
@@ -1513,7 +1606,8 @@ impl AttrContext {
             set("NSFont", &font);
 
             let linked = run.link.is_some();
-            let color = color_for(run, linked, palette);
+            let is_label = self.has_label && self.current == 0;
+            let color = color_for(run, linked, palette, is_label);
             set("NSColor", &color);
 
             if let Some(bg) = background_for(run, palette) {
@@ -1525,9 +1619,8 @@ impl AttrContext {
                 let ns_url_str = ns_string_from_str(url);
                 let url_obj: Retained<AnyObject> = msg_send![alloc, initWithString: &*ns_url_str];
                 set("NSLink", &url_obj);
-                let underline: Retained<AnyObject> =
-                    msg_send![class!(NSNumber), numberWithInt: 1_i32];
-                set("NSUnderlineStyle", &underline);
+                // No underline: the web chat sets `text-decoration:
+                // none` on markdown links (color alone carries them).
             }
             if run.strike {
                 let strike: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithInt: 1_i32];
@@ -1545,19 +1638,16 @@ impl AttrContext {
                         CellAlignment::Center => 2,
                     };
                     let _: () = msg_send![&*style, setAlignment: alignment];
+                    // Web table text inherits the prose leading:
+                    // 14pt at 1.625 = 22.75pt lines.
+                    let _: () = msg_send![&*style, setMinimumLineHeight: 22.75_f64];
+                    let _: () = msg_send![&*style, setMaximumLineHeight: 22.75_f64];
                     let arr_alloc: Allocated<AnyObject> = msg_send![class!(NSMutableArray), alloc];
                     let arr: Retained<AnyObject> = msg_send![arr_alloc, init];
                     let _: () = msg_send![&*arr, addObject: &*block];
                     let _: () = msg_send![&*style, setTextBlocks: &*arr];
                     set("NSParagraphStyle", &style);
                 }
-            } else if run.style == Style::Quote {
-                let style_alloc: Allocated<AnyObject> =
-                    msg_send![class!(NSMutableParagraphStyle), alloc];
-                let style: Retained<AnyObject> = msg_send![style_alloc, init];
-                let _: () = msg_send![&*style, setHeadIndent: 14.0_f64];
-                let _: () = msg_send![&*style, setFirstLineHeadIndent: 14.0_f64];
-                set("NSParagraphStyle", &style);
             } else if let Some(height) = run.spacer_height {
                 // Spacer paragraph: clamp the line to exactly the
                 // reserved height. Only the spacer run carries this
@@ -1570,6 +1660,94 @@ impl AttrContext {
                 let _: () = msg_send![&*style, setMinimumLineHeight: exact];
                 let _: () = msg_send![&*style, setMaximumLineHeight: exact];
                 set("NSParagraphStyle", &style);
+            } else {
+                // Ordinary paragraph metrics, mirroring the web chat
+                // markdown (root 16px): prose is 14px at 1.625
+                // (22.75pt lines), headings at 1.3, code blocks at
+                // 13px snug (1.375). Block margins collapse to one
+                // 0.65rem (10.4pt) gap, which the blank separator
+                // paragraph carries as its own collapsed line
+                // height; headings add their extra top margin
+                // (1.25rem - 0.65rem = 9.6pt) above it. The label
+                // paragraph and the separator right after it both
+                // collapse to zero, so the first content line (the
+                // web's `> :first-child` margin reset) starts the
+                // segment. Only the first character's style lays a
+                // paragraph out, so mid-paragraph runs may carry the
+                // same metrics harmlessly.
+                let is_separator = run.style == Style::Body && run.text == "\n\n";
+                let prev_is_label = self.has_label && self.current == 1;
+                let mut line_height = match run.style {
+                    Style::Heading(1) => 26.0,
+                    Style::Heading(2) => 23.4,
+                    Style::Heading(3) => 20.8,
+                    Style::Heading(_) => 18.2,
+                    Style::CodeHeader | Style::CodeCopy => 15.125,
+                    Style::CodeBlock => 17.875,
+                    _ => 22.75,
+                };
+                let mut spacing_before = match run.style {
+                    Style::Heading(_) if self.current != self.first_content => 9.6,
+                    _ => 0.0,
+                };
+                if is_label {
+                    line_height = 0.0;
+                }
+                if is_separator {
+                    line_height = if prev_is_label { 0.0 } else { 10.4 };
+                    spacing_before = 0.0;
+                }
+                // List-item prefix runs carry the hanging indent:
+                // wrapped lines align under the item text at
+                // (depth + 1) x 1.25rem (20pt), the marker line
+                // starts at depth x 20pt. Items after the first
+                // also carry the web's 4pt `li + li` spacing.
+                let list_prefix = if run.style == Style::List {
+                    list_prefix_indent(&run.text)
+                } else {
+                    None
+                };
+                if list_prefix.is_some() && self.current != self.first_content {
+                    spacing_before = 4.0;
+                }
+                let (head_indent, first_indent, tail_indent) = match run.style {
+                    Style::Quote => (12.8, 12.8, 0.0),
+                    Style::CodeHeader | Style::CodeCopy | Style::CodeBlock => {
+                        // NSParagraphStyle tailIndent is negative for a
+                        // trailing inset, so -14.4 mirrors the 14.4 left
+                        // padding on the right.
+                        (14.4, 14.4, -14.4)
+                    }
+                    _ => match list_prefix {
+                        Some((first, head)) => (head, first, 0.0),
+                        None => (0.0, 0.0, 0.0),
+                    },
+                };
+                // The bubble block's own percentage margin places
+                // it at 80%; category indents above stay relative
+                // to the block content.
+                let in_bubble = self.is_user
+                    && !is_label
+                    && self.current != usize::MAX;
+                let style_alloc: Allocated<AnyObject> =
+                    msg_send![class!(NSMutableParagraphStyle), alloc];
+                let style: Retained<AnyObject> = msg_send![style_alloc, init];
+                let _: () = msg_send![&*style, setMinimumLineHeight: line_height];
+                let _: () = msg_send![&*style, setMaximumLineHeight: line_height];
+                let _: () = msg_send![&*style, setParagraphSpacingBefore: spacing_before];
+                let _: () = msg_send![&*style, setHeadIndent: head_indent];
+                let _: () = msg_send![&*style, setFirstLineHeadIndent: first_indent];
+                let _: () = msg_send![&*style, setTailIndent: tail_indent];
+                if in_bubble {
+                    if let Some(block) = self.bubble_block(palette, is_separator) {
+                        let arr_alloc: Allocated<AnyObject> =
+                            msg_send![class!(NSMutableArray), alloc];
+                        let arr: Retained<AnyObject> = msg_send![arr_alloc, init];
+                        let _: () = msg_send![&*arr, addObject: &*block];
+                        let _: () = msg_send![&*style, setTextBlocks: &*arr];
+                    }
+                }
+                set("NSParagraphStyle", &style);
             }
             if let Some(action) = run.action {
                 let encoded = encode_action(message_id, action);
@@ -1581,29 +1759,58 @@ impl AttrContext {
     }
 }
 
+/// `(first-line, wrapped-line)` indents for a list-item prefix run
+/// (`"• "`, `"N. "`, or a task marker, each preceded by two spaces
+/// per nesting depth), or `None` for ordinary list text runs. The
+/// web gutter is 1.25rem (20pt) per level: the marker line starts
+/// at the depth indent, wrapped lines align under the item text
+/// one gutter deeper.
+fn list_prefix_indent(text: &str) -> Option<(f64, f64)> {
+    let spaces = text.chars().take_while(|c| *c == ' ').count();
+    let rest = &text[spaces..];
+    let bytes = rest.as_bytes();
+    let ordered = !bytes.is_empty()
+        && bytes[0].is_ascii_digit()
+        && rest[1..].starts_with(". ");
+    let marker = rest.starts_with("• ")
+        || rest.starts_with("[x] ")
+        || rest.starts_with("[ ] ")
+        || ordered;
+    if !marker {
+        return None;
+    }
+    let depth = (spaces / 2) as f64;
+    Some((20.0 * depth, 20.0 * (depth + 1.0)))
+}
+
 fn font_size_for(run: &Run) -> f64 {
+    // Sizes mirror the web chat markdown at a 16px root: prose
+    // `text-sm` 14px, headings 1.25/1.125/1/0.875rem, inline code
+    // 0.85em of prose, fenced code 13px (the default code size),
+    // code-block header `text-2xs` 11px, tables 0.875rem.
     match run.style {
         Style::Meta | Style::CodeHeader | Style::CodeCopy => 11.0,
         Style::Heading(level) => match level {
             1 => 20.0,
-            2 => 17.0,
-            3 => 15.0,
-            4 => 14.0,
-            _ => 13.5,
+            2 => 18.0,
+            3 => 16.0,
+            _ => 14.0,
         },
-        Style::InlineCode => 12.5,
-        Style::CodeBlock => 12.5,
-        Style::TableHeader | Style::TableCell => 12.0,
-        Style::ToolDetail => 12.0,
-        Style::ToolSummary => 13.0,
-        _ => 13.5,
+        Style::InlineCode => 11.9,
+        Style::CodeBlock => 13.0,
+        Style::TableHeader | Style::TableCell => 14.0,
+        Style::ToolDetail => 13.0,
+        Style::ToolSummary => 14.0,
+        _ => 14.0,
     }
 }
 
 fn is_mono(run: &Run) -> bool {
+    // The web code-block header language label is mono (`text-2xs`
+    // in the mono stack); the Copy label stays proportional.
     matches!(
         run.style,
-        Style::InlineCode | Style::CodeBlock | Style::ToolDetail
+        Style::InlineCode | Style::CodeBlock | Style::CodeHeader | Style::ToolDetail
     )
 }
 
@@ -1613,12 +1820,17 @@ fn is_mono(run: &Run) -> bool {
 unsafe fn font_for(run: &Run) -> Retained<AnyObject> {
     // SAFETY: the caller upholds the contract above.
     unsafe {
-        let size = font_size_for(run);
-        let bold = run.bold
-            || matches!(run.style, Style::Heading(_))
-            || run.style == Style::Meta
-            || run.style == Style::TableHeader
-            || run.style == Style::ToolSummary;
+        // Horizontal-rule runs share `Style::Meta` with the role
+        // label (the renderer emits exactly `"---"`); they take
+        // prose size and regular weight instead of the label's.
+        let rule = run.style == Style::Meta && run.text == "---";
+        let size = if rule { 14.0 } else { font_size_for(run) };
+        let bold = !rule
+            && (run.bold
+                || matches!(run.style, Style::Heading(_))
+                || run.style == Style::Meta
+                || run.style == Style::TableHeader
+                || run.style == Style::ToolSummary);
         let italic = run.italic;
 
         if is_mono(run) {
@@ -1756,18 +1968,36 @@ unsafe fn apply_view_style(
 /// # Safety
 ///
 /// AppKit calls on the main thread.
-unsafe fn color_for(run: &Run, linked: bool, palette: Palette) -> Retained<AnyObject> {
+unsafe fn color_for(
+    run: &Run,
+    linked: bool,
+    palette: Palette,
+    is_label: bool,
+) -> Retained<AnyObject> {
     // SAFETY: the caller upholds the contract above.
     unsafe {
-        let rgb = if linked {
+        let rgb = if is_label {
+            // The role label stays in the stored text (selection,
+            // copy, VoiceOver) but paints in the paper color: the
+            // web shows no visible author label (its heading is
+            // screen-reader only, `sr-only`).
+            palette.paper
+        } else if linked {
             palette.indigo
         } else {
             match run.style {
-                // Role label, headings, and table cells carry the
-                // primary text color (AA on paper and on the header
-                // block tint in both palettes).
-                Style::Meta
-                | Style::Heading(_)
+                // Headings and table cells carry the primary text
+                // color (AA on paper and on the header block tint
+                // in both palettes). A `Meta` run that is not the
+                // label is a horizontal rule: understated slate.
+                Style::Meta => {
+                    if run.text == "---" {
+                        palette.slate
+                    } else {
+                        palette.navy
+                    }
+                }
+                Style::Heading(_)
                 | Style::ToolSummary
                 | Style::TableHeader
                 | Style::TableCell => palette.navy,
@@ -3030,7 +3260,9 @@ pub fn layout_proof() -> Result<String, String> {
             // SAFETY: main thread, live views, indexes in the document.
             unsafe { token_matches(srgb_components(storage_color(&native, loc, key)), token) }
         };
-        let colors_ok = run_color(meta_loc, "NSColor", palette.navy)
+        // The role label paints in the paper color (invisible but
+        // still stored text, like the web's screen-reader heading).
+        let colors_ok = run_color(meta_loc, "NSColor", palette.paper)
             && run_color(heading_loc, "NSColor", palette.navy)
             && run_color(body_loc, "NSColor", palette.navy)
             && run_color(link_loc2, "NSColor", palette.indigo)
