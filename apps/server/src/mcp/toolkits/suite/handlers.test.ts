@@ -1306,6 +1306,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        settledThreadIds: [],
         kanbanRevision: null,
       });
 
@@ -1317,6 +1318,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        settledThreadIds: [],
         kanbanRevision: null,
       });
       // Its acknowledgement deletes nothing of the first link's copy.
@@ -1333,6 +1335,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        settledThreadIds: [],
         kanbanRevision: null,
       });
       // And what it pushes lands in its own copy too.
@@ -1348,6 +1351,7 @@ it.effect("a mirrored Suite belongs to the link that synced it, not to one namin
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        settledThreadIds: [],
         kanbanRevision: null,
       });
 
@@ -1528,6 +1532,7 @@ it.effect("kcode_suite_sync is only for a linked environment", () => {
         memoryRefusals: true,
         memoryOrigins: true,
         wikiStamp: null,
+        settledThreadIds: [],
         kanbanRevision: null,
       });
     }),
