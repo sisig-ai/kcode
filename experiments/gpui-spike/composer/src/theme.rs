@@ -1,10 +1,16 @@
 //! Shared color palette for the spike UI.
 //!
-//! One semantic token set for both appearances. Light values are the
-//! existing PK-009 palette; dark values are refined charcoal/slate layers
-//! (never black) with high-contrast primary/secondary text, a periwinkle
-//! accent, a blue call-to-action, and warm amber and red pairs.
-//! All colors are `0xRRGGBB` sRGB values.
+//! One semantic token set for both appearances, aligned to the web
+//! default theme (`apps/web/src/index.css` `:root`, measured in
+//! `styles-dark.json`/`styles-light.json`): neutral warm-gray surfaces,
+//! never blue-gray and never pure black in dark. Translucent web tokens
+//! are flattened over `paper`: demo/error surfaces and borders are the
+//! amber/red mixes at 8%/16% (surfaces) and 35% (borders), inline code is
+//! foreground at 10%, dark code is `--input` at 32%, and button hover is
+//! primary at 90% (the web `--message-action-hover` mix). Light `slate`
+//! is the web sidebar-muted value darkened slightly: the web value sits
+//! at 4.49:1 on the light sidebar surface, under AA. All colors are
+//! `0xRRGGBB` sRGB values.
 
 use gpui::{Window, WindowAppearance};
 
@@ -23,7 +29,7 @@ pub struct Palette {
     pub navy: u32,
     /// Secondary/muted text.
     pub slate: u32,
-    /// Accent (links, highlights, caret in dark).
+    /// Accent/link text (web `--info-foreground`).
     pub indigo: u32,
     /// Accent tint background (badges, selected rows).
     pub indigo_tint: u32,
@@ -73,60 +79,60 @@ impl Palette {
         if dark {
             Self {
                 dark: true,
-                paper: 0x1c222c,
-                mist: 0x232b37,
-                navy: 0xe8edf5,
-                slate: 0xa7b3c6,
-                indigo: 0x93a5ff,
-                indigo_tint: 0x2b3654,
-                border: 0x39465c,
-                demo_bg: 0x3a2d12,
-                demo_text: 0xf5cf7a,
-                demo_border: 0x6e5720,
-                error_bg: 0x3d2226,
-                error_text: 0xffa79e,
-                error_border: 0x714046,
-                hover_bg: 0x2a3344,
-                button: 0x3d6fe0,
-                button_hover: 0x3562c9,
+                paper: 0x191919,
+                mist: 0x202020,
+                navy: 0xe6e6e4,
+                slate: 0x9b9b9b,
+                indigo: 0x60a5fa,
+                indigo_tint: 0x313131,
+                border: 0x2f2f2f,
+                demo_bg: 0x3c2e17,
+                demo_text: 0xfbbf24,
+                demo_border: 0x664814,
+                error_bg: 0x3b2323,
+                error_text: 0xf87171,
+                error_border: 0x642f2f,
+                hover_bg: 0x2c2c2c,
+                button: 0x346bf1,
+                button_hover: 0x3163db,
                 on_button: 0xffffff,
-                code_bg: 0x151a22,
-                code_text: 0xe8edf5,
-                inline_bg: 0x2a3344,
-                inline_text: 0xe8edf5,
-                selection: 0x4055c8,
+                code_bg: 0x232323,
+                code_text: 0xe6e6e4,
+                inline_bg: 0x2e2e2d,
+                inline_text: 0xe6e6e4,
+                selection: 0x346bf1,
                 selection_text: 0xffffff,
-                caret: 0x93a5ff,
-                success: 0x5ccf8f,
+                caret: 0xb4cbff,
+                success: 0x34d399,
             }
         } else {
             Self {
                 dark: false,
                 paper: 0xffffff,
-                mist: 0xf5f6f8,
-                navy: 0x202831,
-                slate: 0x637083,
-                indigo: 0x4055c8,
-                indigo_tint: 0xe9ecfb,
-                border: 0xe2e6ee,
-                demo_bg: 0xfdf0d5,
-                demo_text: 0x8a5a12,
-                demo_border: 0xf0dcae,
-                error_bg: 0xfdecec,
-                error_text: 0x8c2b23,
-                error_border: 0xf3c2c2,
-                hover_bg: 0xeceff5,
-                button: 0x4055c8,
-                button_hover: 0x35479e,
+                mist: 0xf7f7f5,
+                navy: 0x37352f,
+                slate: 0x696862,
+                indigo: 0x1d4ed8,
+                indigo_tint: 0xe9e9e7,
+                border: 0xe9e9e7,
+                demo_bg: 0xfef7eb,
+                demo_text: 0xb45309,
+                demo_border: 0xfcddaa,
+                error_bg: 0xfef0f0,
+                error_text: 0xb91c1c,
+                error_border: 0xf9bebe,
+                hover_bg: 0xf1f1ef,
+                button: 0x1b4ed8,
+                button_hover: 0x3260dc,
                 on_button: 0xffffff,
-                code_bg: 0xf5f6f8,
-                code_text: 0x202831,
-                inline_bg: 0xeef0f4,
-                inline_text: 0x202831,
-                selection: 0x4055c8,
+                code_bg: 0xf7f7f5,
+                code_text: 0x37352f,
+                inline_bg: 0xebebea,
+                inline_text: 0x37352f,
+                selection: 0x1b4ed8,
                 selection_text: 0xffffff,
-                caret: 0x4055c8,
-                success: 0x177245,
+                caret: 0x26384e,
+                success: 0x047857,
             }
         }
     }
@@ -180,37 +186,49 @@ mod tests {
     }
 
     #[test]
-    fn light_is_the_existing_palette() {
+    fn light_matches_web_default_tokens() {
         let p = Palette::new(false);
         assert_eq!(p.paper, 0xffffff);
-        assert_eq!(p.mist, 0xf5f6f8);
-        assert_eq!(p.navy, 0x202831);
-        assert_eq!(p.slate, 0x637083);
-        assert_eq!(p.indigo, 0x4055c8);
-        assert_eq!(p.indigo_tint, 0xe9ecfb);
-        assert_eq!(p.border, 0xe2e6ee);
-        assert_eq!(p.demo_bg, 0xfdf0d5);
-        assert_eq!(p.demo_text, 0x8a5a12);
-        assert_eq!(p.demo_border, 0xf0dcae);
-        assert_eq!(p.error_bg, 0xfdecec);
-        assert_eq!(p.error_text, 0x8c2b23);
-        assert_eq!(p.error_border, 0xf3c2c2);
-        assert_eq!(p.hover_bg, 0xeceff5);
+        assert_eq!(p.mist, 0xf7f7f5);
+        assert_eq!(p.navy, 0x37352f);
+        assert_eq!(p.slate, 0x696862);
+        assert_eq!(p.indigo, 0x1d4ed8);
+        assert_eq!(p.indigo_tint, 0xe9e9e7);
+        assert_eq!(p.border, 0xe9e9e7);
+        assert_eq!(p.demo_bg, 0xfef7eb);
+        assert_eq!(p.demo_text, 0xb45309);
+        assert_eq!(p.demo_border, 0xfcddaa);
+        assert_eq!(p.error_bg, 0xfef0f0);
+        assert_eq!(p.error_text, 0xb91c1c);
+        assert_eq!(p.error_border, 0xf9bebe);
+        assert_eq!(p.hover_bg, 0xf1f1ef);
+        assert_eq!(p.button, 0x1b4ed8);
+        assert_eq!(p.button_hover, 0x3260dc);
+        assert_eq!(p.code_bg, 0xf7f7f5);
+        assert_eq!(p.inline_bg, 0xebebea);
+        assert_eq!(p.selection, 0x1b4ed8);
+        assert_eq!(p.caret, 0x26384e);
+        assert_eq!(p.success, 0x047857);
     }
 
     #[test]
-    fn dark_layers_are_charcoal_not_black() {
+    fn dark_layers_are_web_charcoal_not_black() {
         let p = Palette::new(true);
-        // Not black, and the three surfaces are distinct layers.
+        // Web `--background`/`--sidebar`/`--accent`/`--sidebar-row-selected`:
+        // neutral charcoal layers, none black, no blue-gray cast.
+        assert_eq!(p.paper, 0x191919);
+        assert_eq!(p.mist, 0x202020);
+        assert_eq!(p.hover_bg, 0x2c2c2c);
+        assert_eq!(p.indigo_tint, 0x313131);
+        assert_eq!(p.code_bg, 0x232323);
         assert_ne!(p.paper, 0x000000);
         assert_ne!(p.paper, p.mist);
         assert_ne!(p.paper, p.code_bg);
         assert_ne!(p.mist, p.code_bg);
-        for layer in [p.paper, p.mist, p.code_bg] {
+        for layer in [p.paper, p.mist, p.code_bg, p.hover_bg, p.indigo_tint, p.border] {
             let (r, g, b) = ((layer >> 16) & 0xff, (layer >> 8) & 0xff, layer & 0xff);
-            // Raised charcoal/slate: every channel present, none near white.
-            assert!(r >= 0x14 && g >= 0x19 && b >= 0x21, "{layer:06x}");
-            assert!(r <= 0x40 && g <= 0x45 && b <= 0x55, "{layer:06x}");
+            assert!(r <= 0x40 && g <= 0x45 && b <= 0x40, "{layer:06x}");
+            assert!(r.abs_diff(b) <= 2 && g.abs_diff(b) <= 2, "{layer:06x}");
         }
     }
 
@@ -223,7 +241,9 @@ mod tests {
                 ("navy/mist", p.navy, p.mist),
                 ("slate/mist", p.slate, p.mist),
                 ("navy/hover_bg", p.navy, p.hover_bg),
+                ("slate/hover_bg", p.slate, p.hover_bg),
                 ("navy/indigo_tint", p.navy, p.indigo_tint),
+                ("slate/indigo_tint", p.slate, p.indigo_tint),
                 ("indigo/paper", p.indigo, p.paper),
                 ("indigo/indigo_tint", p.indigo, p.indigo_tint),
                 ("demo_text/demo_bg", p.demo_text, p.demo_bg),

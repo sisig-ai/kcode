@@ -3,16 +3,18 @@
 //! Everything here is free of AppKit and GPUI types so the rules that decide
 //! "does Enter send?" can be unit tested without a window.
 
-/// Font size, in points, of the native text view.
-pub(crate) const FONT_SIZE: f32 = 15.0;
+/// Font size, in points, of the native text view. Matches the web
+/// composer's measured 14px editor text.
+pub(crate) const FONT_SIZE: f32 = 14.0;
 /// Horizontal text-container inset of the native text view, in points.
 /// The GPUI placeholder uses the same value so it lines up with typed text.
 pub(crate) const INSET_X: f32 = 10.0;
 /// Vertical text-container inset of the native text view, in points.
 pub(crate) const INSET_Y: f32 = 7.0;
 
-/// Smallest height the composer draws, in pixels: one line of text.
-pub(crate) const MIN_HEIGHT_PX: f32 = 36.0;
+/// Smallest height the composer draws, in pixels: the idle height of
+/// the web editor (measured editor height 53.5 in styles-dark.json).
+pub(crate) const MIN_HEIGHT_PX: f32 = 53.5;
 /// Largest height the composer draws, in pixels. Past this the native text
 /// view scrolls instead of the composer growing.
 pub(crate) const MAX_HEIGHT_PX: f32 = 140.0;
@@ -348,6 +350,11 @@ mod tests {
         assert_eq!(clamp_height(f32::NAN), MIN_HEIGHT_PX);
         assert_eq!(clamp_height(f32::INFINITY), MIN_HEIGHT_PX);
         assert_eq!(clamp_height(20.0), MIN_HEIGHT_PX);
+        // Web parity pins: idle height is the measured 53.5pt editor and
+        // the text size is the web editor's 14px.
+        assert_eq!(clamp_height(20.0), 53.5);
+        assert_eq!(clamp_height(53.5), 53.5);
+        assert_eq!(FONT_SIZE, 14.0);
         assert_eq!(clamp_height(80.0), 80.0);
         assert_eq!(clamp_height(10_000.0), MAX_HEIGHT_PX);
     }

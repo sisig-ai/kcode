@@ -92,8 +92,15 @@ use text::{
 #[cfg(target_os = "macos")]
 use native::{NativeMsg, NativeText};
 
-/// Placeholder shown while the draft is empty.
+/// Placeholder shown while the draft is empty by default.
 const PLACEHOLDER: &str = "Message";
+
+/// The web chat composer's default placeholder text
+/// (`DEFAULT_COMPOSER_PLACEHOLDER` in apps/web). Opt in for the main
+/// prompt editor with [`Composer::set_placeholder`]; other composers
+/// keep the default. The placeholder is paint-only: it never enters
+/// the draft text.
+pub const CHAT_COMPOSER_PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands";
 
 /// Events emitted by [`Composer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +125,10 @@ pub struct Composer {
     /// Mirror of the native text, line endings normalized. Drives the
     /// placeholder and [`Composer::text`].
     text: String,
+    /// Opt-in placeholder shown while the draft is empty (`None` keeps
+    /// the legacy default). Forwarded to the native text view, which
+    /// paints it itself; never part of the draft.
+    placeholder: Option<String>,
     /// Programmatic generation, shared with the native text view. Every
     /// programmatic set bumps it; native change callbacks queued before
     /// the bump are stale and dropped instead of overwriting the mirror.
@@ -144,6 +155,7 @@ impl Composer {
             #[cfg(target_os = "macos")]
             native: None,
             text: String::new(),
+            placeholder: None,
             generation: Arc::new(AtomicU64::new(0)),
             last_submit_sequence: 0,
             last_cancel_sequence: 0,
@@ -182,6 +194,25 @@ impl Composer {
     /// before the set are dropped as stale.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.apply_programmatic(&clean_text(text));
+        cx.notify();
+    }
+
+    /// Set the placeholder shown while the draft is empty. An empty
+    /// string restores the legacy default ([`PLACEHOLDER`]).
+    ///
+    /// Paint-only: the text never enters the draft, the mirror, or a
+    /// send. On macOS the native text view draws it at its text
+    /// container origin (the same inset as typed text) in the palette
+    /// slate color, so it stays visible above the opaque native view;
+    /// the fallback renderer shows it as plain text. Safe to call
+    /// before the first render (applied when the native view attaches)
+    /// or any time after.
+    pub fn set_placeholder(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.placeholder = (!text.is_empty()).then(|| text.to_string());
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            native.set_placeholder(text);
+        }
         cx.notify();
     }
 
@@ -331,6 +362,11 @@ impl Composer {
             };
             self.native_view = Some(view);
             self.native = Some(native);
+            if let Some(placeholder) = &self.placeholder
+                && let Some(native) = &self.native
+            {
+                native.set_placeholder(placeholder);
+            }
             // A draft set before the first render exists only in the mirror.
             if !self.text.is_empty() {
                 let pending = self.text.clone();
@@ -394,34 +430,24 @@ impl Render for Composer {
             native.apply_palette(palette);
         }
 
-        let mut root = div()
+        let root = div()
             .relative()
             .w_full()
             .h(self.height)
             .overflow_hidden()
             .bg(rgb(palette.paper));
 
-        if self.text.is_empty() {
-            root = root.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .pl(px(INSET_X))
-                    .pt(px(INSET_Y))
-                    .text_size(px(FONT_SIZE))
-                    // Opaque slate token: slate-on-paper is already AA
-                    // (see theme tests); any alpha would blend toward
-                    // paper and drop the placeholder below AA.
-                    .text_color(rgb(palette.slate))
-                    .child(PLACEHOLDER),
-            );
-        }
-
+        // No GPUI placeholder overlay: the opaque native view covers
+        // anything painted under it. The native text view paints an
+        // opt-in placeholder itself (see `set_placeholder`); without
+        // one the empty view shows only the caret, as before.
         if let Some(view) = self.native_view.clone() {
             root.child(view)
         } else {
             let shown = if self.text.is_empty() {
-                PLACEHOLDER.to_string()
+                self.placeholder
+                    .clone()
+                    .unwrap_or_else(|| PLACEHOLDER.to_string())
             } else {
                 self.text.clone()
             };

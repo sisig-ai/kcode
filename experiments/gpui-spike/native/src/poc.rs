@@ -37,7 +37,7 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, Render, ScrollHandle, StatefulInteractiveElement,
     Styled, Subscription, Task, Window, WindowVisibility,
 };
-use kcode_composer::{Composer, ComposerEvent, Palette};
+use kcode_composer::{Composer, ComposerEvent, Palette, CHAT_COMPOSER_PLACEHOLDER};
 use smoke::{normalize_origin, SmokeKind, SmokeState};
 use state::{group_threads, Screen, ShellState, Source, MAESTRO_PROJECT_ID, SUITES_PROJECT_ID};
 use std::collections::BTreeMap;
@@ -103,9 +103,11 @@ struct MetaTooltip {
 
 impl Render for MetaTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(480.))
-            .px(px(8.))
+        let mut body = div().flex().flex_col().max_w(px(480.));
+        for line in self.text.lines() {
+            body = body.child(div().child(line.to_string()));
+        }
+        body.px(px(8.))
             .py(px(4.))
             .rounded_md()
             .bg(rgb(self.bg))
@@ -113,7 +115,6 @@ impl Render for MetaTooltip {
             .border_color(rgb(self.border))
             .text_xs()
             .text_color(rgb(self.fg))
-            .child(self.text.clone())
     }
 }
 
@@ -191,6 +192,52 @@ fn meta_badge(
             })
             .into()
         })
+}
+
+/// Read-only thread info for the wide right gutter (the web's
+/// `--thread-details-panel-width` 17.5rem column): the selected
+/// thread's actual metadata fields, nothing else. Branch/worktree
+/// reuse `meta_badge` (basename shown, full value on hover); the
+/// rest render as labeled values.
+fn thread_info_column(fields: &[(&'static str, String)], palette: Palette) -> gpui::Div {
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .w(px(280.))
+        .flex_none()
+        .px(px(12.))
+        .pt(px(12.));
+    for (label, value) in fields {
+        if *label == "Branch" {
+            col = col.child(meta_badge(
+                "Branch",
+                value.clone(),
+                value.clone(),
+                palette.mist,
+                palette.border,
+                palette.navy,
+            ));
+        } else if *label == "Worktree" {
+            // Basename in the badge; the full path stays on hover.
+            let display = std::path::Path::new(value)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| value.clone());
+            col = col.child(meta_badge(
+                "Worktree",
+                display,
+                value.clone(),
+                palette.indigo_tint,
+                palette.indigo,
+                palette.indigo,
+            ));
+        } else {
+            col = col.child(labeled_value(label, value.clone(), palette));
+        }
+    }
+    col
 }
 
 pub struct PocRoot {
@@ -272,6 +319,11 @@ impl PocRoot {
         let panel = cx.new(ConnectPanel::new);
         let transcript = cx.new(Transcript::new);
         let composer = cx.new(Composer::new);
+        // Main chat composer only: the web prompt placeholder, drawn
+        // by the native editor over its empty draft.
+        composer.update(cx, |editor, cx| {
+            editor.set_placeholder(CHAT_COMPOSER_PLACEHOLDER, cx)
+        });
 
         let _panel_sub = cx.subscribe(
             &panel,
@@ -2744,7 +2796,7 @@ impl PocRoot {
                     .justify_center()
                     .text_sm()
                     .text_color(rgb(palette.slate))
-                    .child("No messages yet — send the first one below."),
+                    .child("Send a message to start the conversation."),
             );
         } else {
             transcript_area = transcript_area.child(self.transcript.clone());
@@ -2811,15 +2863,14 @@ impl PocRoot {
         let working = self.state.is_working(&selected_id);
         let draft_empty = self.composer.read(cx).text().trim().is_empty();
 
+        // Lane-constrained by the caller: no full-width top border or
+        // padding here. The single rounded composer surface below is
+        // the only border in this area; banners keep their own.
         let mut area = div()
             .flex_none()
             .flex()
             .flex_col()
-            .border_t_1()
-            .border_color(rgb(palette.border))
-            .bg(rgb(palette.paper))
-            .px(px(16.))
-            .py(px(10.))
+            .py(px(8.))
             .gap_2();
 
         if let Some(failed) = self.state.failed_for(&selected_id).cloned() {
@@ -3031,7 +3082,11 @@ impl PocRoot {
                     .child(self.new_thread_target_caption(&project_id)),
             );
         }
-        area = area.child(self.render_controls(palette, cx));
+        // One controls render, placed after its own stale-sheet drop:
+        // the confirm sheet stays above the surface at lane width;
+        // the pickers sit inside the surface, below the input.
+        let controls = self.render_controls(palette, cx);
+        let sheet_open = self.new_sheet_project.is_some();
 
         let send_button = if working {
             button_base("poc-interrupt")
@@ -3063,6 +3118,19 @@ impl PocRoot {
         let send_button =
             self.with_action_probe(send_button, if working { "interrupt" } else { "send" }, cx);
 
+        let mut controls = Some(controls);
+        if sheet_open {
+            area = area.child(controls.take().expect("controls render"));
+        }
+        // The one composer surface (web `ComposerSurface`): a single
+        // 16px-rounded thin border, input first, controls below with
+        // Send/interrupt pinned right. The composer entity draws no
+        // border of its own, so nothing nests a second one. No
+        // keyboard-hint line: the native editor keeps its keys.
+        let footer_controls = match controls.take() {
+            Some(controls) => div().flex_1().min_w(px(0.)).child(controls),
+            None => div().flex_1().min_w(px(0.)),
+        };
         area.child(
             div()
                 .flex()
@@ -3070,7 +3138,7 @@ impl PocRoot {
                 .gap_2()
                 .px(px(12.))
                 .py(px(8.))
-                .rounded_lg()
+                .rounded_2xl()
                 .border_1()
                 .border_color(rgb(palette.border))
                 .bg(rgb(palette.paper))
@@ -3079,18 +3147,8 @@ impl PocRoot {
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .truncate()
-                                .text_xs()
-                                .text_color(rgb(palette.slate))
-                                .child(
-                                    "Return to send · Shift+Return for a new line · Esc interrupts a running reply",
-                                ),
-                        )
+                        .gap_2()
+                        .child(footer_controls)
                         .child(send_button),
                 ),
         )
@@ -3160,118 +3218,51 @@ impl Render for PocRoot {
                 if let Some(t) = self.state.selected_thread() {
                     clicks::record_header(&t.id, &t.title);
                 }
-                // Header metadata row: provider and model stay prominent,
-                // effort/runtime/interaction carry short labels, and
-                // branch/worktree render as badges when present. The
-                // row wraps (see below) so every field stays visible
-                // at narrow widths instead of truncating away.
+                // No persistent metadata bar: the selected thread's
+                // fields live in the wide right gutter (below) and,
+                // at every width, on the breadcrumb hover. Provider/
+                // model are also the PK-012 composer pickers.
                 let cleaned = |v: &Option<String>| {
                     v.as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
                 };
-                let meta_row = self.state.selected_thread().and_then(|t| {
-                    let provider = cleaned(&t.meta.provider);
-                    let model = cleaned(&t.meta.model);
-                    let effort = cleaned(&t.meta.effort);
-                    let runtime = cleaned(&t.meta.runtime_mode);
-                    let interaction = cleaned(&t.meta.interaction_mode);
-                    let branch = cleaned(&t.meta.branch);
-                    let worktree = cleaned(&t.meta.worktree);
-                    let mut row = div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .min_w(px(0.));
-                    let mut any = false;
-                    if provider.is_some() || model.is_some() {
-                        any = true;
-                        let mut segment = div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .min_w(px(0.));
-                        let mut has_provider = false;
-                        if let Some(provider) = provider {
-                            has_provider = true;
-                            segment = segment.child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(palette.navy))
-                                    .child(provider),
-                            );
-                        }
-                        if let Some(model) = model {
-                            if has_provider {
-                                segment = segment.child(
-                                    div()
-                                        .flex_none()
-                                        .text_xs()
-                                        .text_color(rgb(palette.slate))
-                                        .child("·"),
-                                );
+                let meta_fields: Vec<(&'static str, String)> =
+                    self.state
+                        .selected_thread()
+                        .map(|t| {
+                            let mut fields = Vec::new();
+                            for (label, value) in [
+                                ("Provider", &t.meta.provider),
+                                ("Model", &t.meta.model),
+                                ("Effort", &t.meta.effort),
+                                ("Runtime", &t.meta.runtime_mode),
+                                ("Interaction", &t.meta.interaction_mode),
+                                ("Branch", &t.meta.branch),
+                                ("Worktree", &t.meta.worktree),
+                            ] {
+                                if let Some(value) = cleaned(value) {
+                                    fields.push((label, value));
+                                }
                             }
-                            segment = segment.child(
-                                div()
-                                    .min_w(px(0.))
-                                    .max_w(px(240.))
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(palette.navy))
-                                    .child(model),
-                            );
-                        }
-                        row = row.child(segment);
-                    }
-                    if let Some(effort) = effort {
-                        any = true;
-                        row = row.child(labeled_value("Effort", effort, palette));
-                    }
-                    if let Some(runtime) = runtime {
-                        any = true;
-                        row = row.child(labeled_value("Runtime", runtime, palette));
-                    }
-                    if let Some(interaction) = interaction {
-                        any = true;
-                        row = row.child(labeled_value("Interaction", interaction, palette));
-                    }
-                    if let Some(branch) = branch {
-                        any = true;
-                        row = row.child(meta_badge(
-                            "Branch",
-                            branch.clone(),
-                            branch,
-                            palette.mist,
-                            palette.border,
-                            palette.navy,
-                        ));
-                    }
-                    if let Some(worktree) = worktree {
-                        any = true;
-                        // Show the basename in the badge; the full path
-                        // stays one hover away in the tooltip, and the
-                        // badge width clamps long names either way.
-                        let display = std::path::Path::new(&worktree)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .filter(|name| !name.is_empty())
-                            .unwrap_or_else(|| worktree.clone());
-                        row = row.child(meta_badge(
-                            "Worktree",
-                            display,
-                            worktree,
-                            palette.indigo_tint,
-                            palette.indigo,
-                            palette.indigo,
-                        ));
-                    }
-                    any.then_some(row)
+                            fields
+                        })
+                        .unwrap_or_default();
+                let meta_tooltip = (!meta_fields.is_empty()).then(|| {
+                    meta_fields
+                        .iter()
+                        .map(|(label, value)| format!("{label}: {value}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
+                let project_name = self.state.selected_thread().and_then(|t| {
+                    self.state
+                        .projects
+                        .iter()
+                        .find(|p| p.id == t.project_id)
+                        .map(|p| p.name.clone())
+                        .filter(|name| !name.trim().is_empty())
                 });
                 let working_selected = self
                     .state
@@ -3300,80 +3291,99 @@ impl Render for PocRoot {
                         .unwrap_or_else(|| "Live connection".to_string()),
                 };
 
-                let mut header = div()
+                // Compact 52px header over the right pane only (web
+                // `--workspace-topbar-height`): project / thread
+                // breadcrumb left, connection badge + status +
+                // switch-server right. The breadcrumb carries the
+                // full thread metadata on hover.
+                let mut breadcrumb = div()
+                    .id("poc-breadcrumb")
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .flex_1()
+                    .min_w(px(0.));
+                if let Some(project_name) = project_name {
+                    breadcrumb = breadcrumb
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w(px(220.))
+                                .min_w(px(0.))
+                                .truncate()
+                                .text_sm()
+                                .text_color(rgb(palette.slate))
+                                .child(project_name),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_sm()
+                                .text_color(rgb(palette.slate))
+                                .child("/"),
+                        );
+                }
+                breadcrumb = breadcrumb.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(palette.navy))
+                        .child(title),
+                );
+                if let Some(text) = meta_tooltip {
+                    breadcrumb = breadcrumb.tooltip(move |_window, cx| {
+                        let text = text.clone();
+                        cx.new(move |_cx| MetaTooltip {
+                            text,
+                            bg: palette.mist,
+                            border: palette.border,
+                            fg: palette.navy,
+                        })
+                        .into()
+                    });
+                }
+                let header = div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
                     .flex_none()
-                    .gap_1()
-                    .px(px(16.))
-                    .py(px(8.))
+                    .h(px(52.))
+                    .px(px(20.))
                     .border_b_1()
                     .border_color(rgb(palette.border))
                     .bg(rgb(palette.paper))
+                    .child(breadcrumb)
                     .child(
                         div()
+                            .flex_none()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(palette.navy))
-                                            .child("KCode"),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.))
-                                            .truncate()
-                                            .text_base()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rgb(palette.navy))
-                                            .child(title),
-                                    )
-                                    .child(badge(self.state.source, palette)),
-                            )
+                            .gap_2()
+                            .child(badge(self.state.source, palette))
                             .child(
                                 div()
                                     .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(palette.slate))
-                                            .child(status.to_string()),
-                                    )
-                                    .child(
-                                        button_base("poc-disconnect")
-                                            .border_1()
-                                            .border_color(rgb(palette.border))
-                                            .text_color(rgb(palette.indigo))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .hover(|s| s.bg(rgb(palette.indigo_tint)))
-                                            .on_click(cx.listener(|this, _ev, _window, cx| {
-                                                this.disconnect_action(cx);
-                                            }))
-                                            .child(disconnect_label),
-                                    ),
+                                    .text_xs()
+                                    .text_color(rgb(palette.slate))
+                                    .child(status.to_string()),
+                            )
+                            .child(
+                                button_base("poc-disconnect")
+                                    .border_1()
+                                    .border_color(rgb(palette.border))
+                                    .text_color(rgb(palette.indigo))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .hover(|s| s.bg(rgb(palette.indigo_tint)))
+                                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                                        this.disconnect_action(cx);
+                                    }))
+                                    .child(disconnect_label),
                             ),
                     );
-                if let Some(meta_row) = meta_row {
-                    // Wraps instead of truncating: every set field stays
-                    // visible at common widths; the header grows to fit.
-                    header = header.child(meta_row);
-                }
 
                 let side = sidebar::SideColors::new(palette.dark);
                 let show_settled = self.show_settled;
@@ -3387,6 +3397,23 @@ impl Render for PocRoot {
                     .border_r_1()
                     .border_color(rgb(side.border))
                     .bg(rgb(side.surface))
+                    .child(
+                        // Full-height sidebar: the KCode wordmark owns
+                        // the top 52px, level with the right header.
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .h(px(52.))
+                            .px(px(16.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(side.ink))
+                                    .child("KCode"),
+                            ),
+                    )
                     .child(
                         div()
                             .flex()
@@ -3458,14 +3485,63 @@ impl Render for PocRoot {
                             ),
                     );
 
-                let center_column = div()
+                // One centered 46rem (736px) lane for timeline AND
+                // composer (web `--chat-content-max-width`, canvas
+                // store padding 48 at sm+, min width 40rem). When the
+                // pane fits the thread-info gutter beside it (280px
+                // panel + 12 gap + 32 clearance, per
+                // `threadDetailsCardLayout`), the lane shifts left
+                // clear of the actual metadata column — at 1440 wide
+                // that is the web's x380 lane. The transcript's own
+                // 16pt text inset sits inside the lane.
+                let total_w = f32::from(window.viewport_size().width);
+                let main_w = (total_w - 256.).max(0.);
+                let pad = if total_w >= 640. { 48. } else { 12. };
+                let show_info = !meta_fields.is_empty()
+                    && main_w - 280. - 12. - 32. - pad >= 640.;
+                let lane_right = if show_info {
+                    main_w - 280. - 12. - 32.
+                } else {
+                    main_w - pad
+                };
+                let lane_w = (main_w - 2. * pad)
+                    .clamp(0., 736.)
+                    .min((lane_right - pad).max(0.))
+                    .max(0.);
+                let lane_left = (((main_w - lane_w) / 2.).min((lane_right - lane_w).max(0.)))
+                    .max(pad)
+                    .min(main_w);
+                let lane_column = div()
+                    .w(px(lane_w))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .child(self.render_chat_center(palette, cx))
+                    .child(self.render_composer_area(palette, cx));
+                let mut main_row = div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .overflow_hidden()
+                    .child(div().w(px(lane_left)).flex_none())
+                    .child(lane_column)
+                    .child(div().flex_1().min_w(px(0.)));
+                if show_info {
+                    main_row = main_row
+                        .child(thread_info_column(&meta_fields, palette))
+                        .child(div().w(px(12.)).flex_none());
+                }
+                let right_column = div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w(px(0.))
                     .min_h(px(0.))
-                    .child(self.render_chat_center(palette, cx))
-                    .child(self.render_composer_area(palette, cx));
+                    .child(header)
+                    .child(main_row);
 
                 root.child(
                     div()
@@ -3476,20 +3552,11 @@ impl Render for PocRoot {
                             }),
                         )
                         .flex()
-                        .flex_col()
                         .flex_1()
                         .min_w(px(0.))
                         .min_h(px(0.))
-                        .child(header)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_h(px(0.))
-                                .overflow_hidden()
-                                .child(sidebar)
-                                .child(center_column),
-                        ),
+                        .child(sidebar)
+                        .child(right_column),
                 )
             }
         }

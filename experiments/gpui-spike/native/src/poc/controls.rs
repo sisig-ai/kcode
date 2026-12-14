@@ -45,8 +45,8 @@
 //!   listener, mirroring `clicks.rs`.
 //! - Menus expand inline in the layout flow (no absolute overlay), so
 //!   options stay clickable at the painted center; the open-menu
-//!   chips and the questions region are height-bounded scroll areas
-//!   (120px / 128px) so very large catalogs or multi-question cards
+//!   rows and the questions region are height-bounded scroll areas
+//!   (176px / 128px) so very large catalogs or multi-question cards
 //!   cannot push the composer offscreen at 820×560 (the submit row
 //!   sits outside the questions scroll, inside the card). The
 //!   pending strip itself is also height-bounded (256px scroll), so
@@ -144,10 +144,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `full-access` (the widest mode) as the default.
 const DEFAULT_RUNTIME: &str = "approval-required";
 const DEFAULT_INTERACTION: &str = "default";
-/// Height bound for an open picker's chip rows: fixture menus
+/// Height bound for an open picker's rows: fixture menus
 /// (devReplay, bench-stream, runtime modes) fit outright; very
 /// large catalogs scroll inside this instead of growing the page.
-const MENU_MAX_H: f32 = 120.;
+/// The web popup caps at 23rem with 28px rows; the inline bound
+/// stays smaller so the composer stays reachable at 820×560.
+const MENU_MAX_H: f32 = 176.;
 /// Height bound for a request card's questions region. The submit
 /// row sits outside the scroll so submission stays reachable.
 const QUESTIONS_MAX_H: f32 = 128.;
@@ -177,6 +179,20 @@ impl MenuKind {
             MenuKind::Interaction => "interaction",
         }
     }
+}
+
+/// Everything one ghost picker trigger needs, so
+/// [`PocRoot::ghost_trigger`] stays a two-argument call.
+struct GhostTrigger {
+    id: String,
+    prefix: &'static str,
+    value: String,
+    suffix: &'static str,
+    chevron: bool,
+    open: bool,
+    enabled: bool,
+    max_value_w: f32,
+    palette: Palette,
 }
 
 /// Electron's provider locks: with a runtime, only the exact
@@ -1588,7 +1604,7 @@ impl PocRoot {
     /// A picker is enabled only when it has options to offer. With
     /// no catalog (unavailable, still loading, or demo) every menu
     /// is disabled and the row shows read-only current labels; the
-    /// open-menu chips, the pick guard, the choice, and
+    /// open-menu rows, the pick guard, the choice, and
     /// `action_index` all read the same option lists.
     fn controls_menu_enabled(&self, key: &str, kind: MenuKind) -> bool {
         let Some(kc) = self.controls.catalogs.get(key) else {
@@ -1767,6 +1783,147 @@ impl PocRoot {
                 .hover(|s| s.bg(rgb(palette.hover_bg)));
         }
         pill.child(label)
+    }
+
+    /// Web `--popover` on the shared palette: white in light
+    /// (`paper`), the raised charcoal layer in dark (`mist`,
+    /// #232b37 against the web's #252525).
+    fn popover_bg(palette: Palette) -> u32 {
+        if palette.dark {
+            palette.mist
+        } else {
+            palette.paper
+        }
+    }
+
+    /// Picker trigger as a web `ComposerControl` (size xs at
+    /// desktop width): 24px tall, transparent with no border,
+    /// 8px horizontal padding, radius 8px. The kind prefix reads
+    /// muted (`--muted-foreground` → `slate`) and the value reads
+    /// as foreground (`navy`, medium), so the full
+    /// "Provider: <value>" meaning stays in the text. Hover and
+    /// the open state fill with `--accent` (`hover_bg`); the
+    /// chevron is small and muted. Disabled matches the web's
+    /// `opacity-64` and never hovers. Long values truncate at
+    /// `max_value_w` (web caps the model label at `max-w-56`,
+    /// the compact trigger at `max-w-42`); the row wraps at
+    /// narrower widths.
+    fn ghost_trigger(&self, trigger_spec: GhostTrigger) -> gpui::Stateful<gpui::Div> {
+        let GhostTrigger {
+            id,
+            prefix,
+            value,
+            suffix,
+            chevron,
+            open,
+            enabled,
+            max_value_w,
+            palette,
+        } = trigger_spec;
+        let mut trigger = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .h(px(24.))
+            .px(px(8.))
+            .rounded_md()
+            .text_xs()
+            .flex_none();
+        if enabled {
+            trigger = trigger
+                .text_color(rgb(palette.navy))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(palette.hover_bg)));
+            if open {
+                trigger = trigger.bg(rgb(palette.hover_bg));
+            }
+        } else {
+            trigger = trigger
+                .text_color(rgb(palette.slate))
+                .opacity(0.64);
+        }
+        trigger = trigger
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(palette.slate))
+                    .child(format!("{prefix}:")),
+            )
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .max_w(px(max_value_w))
+                    .truncate()
+                    .child(value),
+            );
+        if !suffix.is_empty() {
+            trigger = trigger.child(
+                div()
+                    .flex_none()
+                    .text_color(rgb(palette.slate))
+                    .child(suffix.to_string()),
+            );
+        }
+        if chevron {
+            trigger = trigger.child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(rgb(palette.slate))
+                    .child(if open { "▴" } else { "▾" }),
+            );
+        }
+        trigger
+    }
+
+    /// One expanded-picker option as a web combobox row:
+    /// 28px tall (`min-h-7` at `sm`), 8px padding, label left
+    /// truncated, a muted check at the right on the effective
+    /// value. Selected fills with `--accent` (`hover_bg`, the
+    /// web's `data-selected`/`data-highlighted` fill); hover
+    /// fills the same way.
+    fn menu_row(
+        &self,
+        id: String,
+        label: String,
+        selected: bool,
+        palette: Palette,
+    ) -> gpui::Stateful<gpui::Div> {
+        let mut row = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(28.))
+            .px(px(8.))
+            .w_full()
+            .rounded_md()
+            .text_sm()
+            .text_color(rgb(palette.navy))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(palette.hover_bg)));
+        if selected {
+            row = row.bg(rgb(palette.hover_bg));
+        }
+        row = row.child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .child(label),
+        );
+        if selected {
+            row = row.child(
+                div()
+                    .flex_none()
+                    .text_sm()
+                    .text_color(rgb(palette.slate))
+                    .child("✓"),
+            );
+        }
+        row
     }
 
     // -- Render ---------------------------------------------------------------
@@ -2255,7 +2412,7 @@ impl PocRoot {
                 .driver_lock(key, kc.current.as_ref(), Some(has_messages), catalog)
                 .is_some()
         });
-        let mut row = div().flex().flex_wrap().items_center().gap_2();
+        let mut row = div().flex().flex_wrap().items_center().gap(px(4.)).w_full();
         for kind in [
             MenuKind::Provider,
             MenuKind::Model,
@@ -2265,89 +2422,139 @@ impl PocRoot {
         ] {
             let enabled = self.controls_menu_enabled(key, kind);
             let open = kc.open == Some(kind);
-            let label = match kind {
-                MenuKind::Provider => {
-                    let mut text =
-                        format!("Provider: {}", kc.provider_label(m_provider.as_deref()));
-                    if driver_locked {
-                        text.push_str(" · locked");
-                    }
-                    text
-                }
-                MenuKind::Model => format!("Model: {}", kc.model_label(m_model.as_deref())),
-                MenuKind::Effort => {
-                    format!("Effort: {}", kc.effort_label(m_effort.as_deref()))
-                }
-                MenuKind::Runtime => {
-                    format!("Runtime: {}", kc.runtime_label(m_runtime.as_deref()))
-                }
-                MenuKind::Interaction => format!(
-                    "Interaction: {}",
-                    kc.interaction_label(m_interaction.as_deref())
-                ),
-            };
-            let label = if enabled {
-                if open {
-                    format!("{label} ▴")
-                } else {
-                    format!("{label} ▾")
-                }
-            } else {
-                label
-            };
+            // (kind prefix, real selected value, muted suffix,
+            // value truncation bound). The prefix stays in the
+            // text so each control keeps its accessible meaning
+            // ("Provider: …", "Model: …") at xs size.
+            let (prefix, value, suffix, max_value_w): (&'static str, String, &'static str, f32) =
+                match kind {
+                    MenuKind::Provider => (
+                        "Provider",
+                        kc.provider_label(m_provider.as_deref()),
+                        if driver_locked { "· locked" } else { "" },
+                        160.,
+                    ),
+                    MenuKind::Model => (
+                        "Model",
+                        kc.model_label(m_model.as_deref()),
+                        "",
+                        192.,
+                    ),
+                    MenuKind::Effort => (
+                        "Effort",
+                        kc.effort_label(m_effort.as_deref()),
+                        "",
+                        120.,
+                    ),
+                    MenuKind::Runtime => (
+                        "Runtime",
+                        kc.runtime_label(m_runtime.as_deref()),
+                        "",
+                        144.,
+                    ),
+                    MenuKind::Interaction => (
+                        "Interaction",
+                        kc.interaction_label(m_interaction.as_deref()),
+                        "",
+                        144.,
+                    ),
+                };
             let key_clone = key.to_string();
             let selector = self
-                .pill(kind.probe().to_string(), label, open, !enabled, palette)
+                .ghost_trigger(GhostTrigger {
+                    id: kind.probe().to_string(),
+                    prefix,
+                    value,
+                    suffix,
+                    chevron: enabled,
+                    open,
+                    enabled,
+                    max_value_w,
+                    palette,
+                })
                 .on_click(cx.listener(move |this, _ev, _window, cx| {
                     this.controls_toggle_menu(&key_clone, kind, cx);
                 }));
             row = row.child(self.with_probe(selector, kind.probe(), cx));
         }
         let mut column = div().flex().flex_col().gap(px(6.)).child(row);
-        // Open menu: inline chips in flow, never clipped.
+        // Open menu: inline in flow (never clipped, options stay
+        // clickable at their painted center), styled as the web
+        // popover: a rounded, bordered `--popover` surface capped
+        // at the web picker's `max-w-90` (360px) with a muted
+        // kind heading and vertical 28px rows. The selected row
+        // is the effective displayed value (pick, else current,
+        // else metadata), marked with a check — an untouched
+        // picker still shows what is in effect.
         if let Some(kind) = kc.open {
             let base = kind.probe();
-            // (wire value, label, is the stored pick)
-            let options: Vec<(String, String, bool)> = match kind {
-                MenuKind::Provider => self
-                    .controls
-                    .provider_options_for(key, has_messages)
-                    .iter()
-                    .map(|(id, label)| {
-                        (id.clone(), label.clone(), kc.provider.as_ref() == Some(id))
-                    })
-                    .collect(),
-                MenuKind::Model => kc
-                    .model_options()
-                    .iter()
-                    .map(|(id, label)| (id.clone(), label.clone(), kc.model.as_ref() == Some(id)))
-                    .collect(),
-                MenuKind::Effort => kc
-                    .effort_options()
-                    .iter()
-                    .map(|e| (e.clone(), e.clone(), kc.effort.as_ref() == Some(e)))
-                    .collect(),
-                MenuKind::Runtime => self
-                    .controls
-                    .runtime_options_for(key)
-                    .iter()
-                    .map(|m| (m.clone(), m.clone(), kc.runtime.as_ref() == Some(m)))
-                    .collect(),
-                MenuKind::Interaction => catalog::interaction_modes()
-                    .iter()
-                    .map(|m| (m.clone(), m.clone(), kc.interaction.as_ref() == Some(m)))
-                    .collect(),
+            let (heading, options): (&'static str, Vec<(String, String, bool)>) = match kind {
+                MenuKind::Provider => {
+                    let effective = kc.display_provider_id();
+                    (
+                        "Provider",
+                        self.controls
+                            .provider_options_for(key, has_messages)
+                            .iter()
+                            .map(|(id, label)| {
+                                (id.clone(), label.clone(), effective.as_ref() == Some(id))
+                            })
+                            .collect(),
+                    )
+                }
+                MenuKind::Model => {
+                    let effective = kc.display_model_id();
+                    (
+                        "Model",
+                        kc.model_options()
+                            .iter()
+                            .map(|(id, label)| {
+                                (id.clone(), label.clone(), effective.as_ref() == Some(id))
+                            })
+                            .collect(),
+                    )
+                }
+                MenuKind::Effort => {
+                    let effective = kc.effort_label(m_effort.as_deref());
+                    (
+                        "Effort",
+                        kc.effort_options()
+                            .iter()
+                            .map(|e| (e.clone(), e.clone(), &effective == e))
+                            .collect(),
+                    )
+                }
+                MenuKind::Runtime => {
+                    let effective = kc.runtime_label(m_runtime.as_deref());
+                    (
+                        "Runtime",
+                        self.controls
+                            .runtime_options_for(key)
+                            .iter()
+                            .map(|m| (m.clone(), m.clone(), &effective == m))
+                            .collect(),
+                    )
+                }
+                MenuKind::Interaction => {
+                    let effective = kc.interaction_label(m_interaction.as_deref());
+                    (
+                        "Interaction",
+                        catalog::interaction_modes()
+                            .iter()
+                            .map(|m| (m.clone(), m.clone(), &effective == m))
+                            .collect(),
+                    )
+                }
             };
-            // Height-bounded scroll region: fixture menus fit
-            // outright; huge catalogs scroll here instead of
-            // pushing the composer offscreen.
+            // Height-bounded scroll region inside the surface:
+            // fixture menus fit outright; huge catalogs scroll
+            // here instead of pushing the composer offscreen.
             let scroll_handle = self.menu_scroll_handle(key, kind);
-            let mut chips = div()
+            let mut rows = div()
                 .id(format!("poc-controls-menu-{base}"))
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
+                .flex_col()
+                .gap(px(1.))
                 .w_full()
                 .max_h(px(MENU_MAX_H))
                 .overflow_y_scroll()
@@ -2356,14 +2563,36 @@ impl PocRoot {
                 let probe = format!("{base}-{i}");
                 let pick_key = key.to_string();
                 let pick_value = value.clone();
-                let chip = self
-                    .pill(probe.clone(), label.clone(), *selected, false, palette)
+                let option = self
+                    .menu_row(probe.clone(), label.clone(), *selected, palette)
                     .on_click(cx.listener(move |this, _ev, _window, cx| {
                         this.controls_pick(&pick_key, kind, pick_value.clone(), cx);
                     }));
-                chips = chips.child(self.with_probe(chip, &probe, cx));
+                rows = rows.child(self.with_probe(option, &probe, cx));
             }
-            column = column.child(chips);
+            column = column.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .w_full()
+                    .max_w(px(360.))
+                    .p(px(4.))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(Self::popover_bg(palette)))
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .py(px(2.))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.slate))
+                            .child(heading),
+                    )
+                    .child(rows),
+            );
         }
         column
     }

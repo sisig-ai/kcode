@@ -12,7 +12,7 @@
 //! stored in an ivar, following the pattern of GPUI's own `native_view`
 //! example. The sender box is freed in `dealloc`.
 
-use crate::text::{FONT_SIZE, INSET_X, INSET_Y, KeyAction, decide_key};
+use crate::text::{FONT_SIZE, INSET_X, INSET_Y, MIN_HEIGHT_PX, KeyAction, decide_key};
 use crate::theme::Palette;
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
@@ -98,6 +98,8 @@ const SENDER: &CStr = c"sender";
 const GENERATION: &CStr = c"generation";
 const SEQUENCE: &CStr = c"sequence";
 const UNDO_MANAGER_BOX: &CStr = c"undoManagerBox";
+const PLACEHOLDER_BOX: &CStr = c"placeholderBox";
+const PLACEHOLDER_RGB_BOX: &CStr = c"placeholderRgbBox";
 
 /// Events from the native text view, consumed by `crate::Composer`.
 ///
@@ -197,7 +199,10 @@ impl NativeText {
         // SAFETY: AppKit classes are used as documented and every pointer
         // passed here is a live object owned by a `Retained` below.
         unsafe {
-            let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(320.0, 36.0));
+            let frame = CGRect::new(
+                CGPoint::new(0.0, 0.0),
+                CGSize::new(320.0, f64::from(MIN_HEIGHT_PX)),
+            );
             let scroll_alloc: Allocated<AnyObject> = msg_send![class!(NSScrollView), alloc];
             let scroll: Retained<AnyObject> = msg_send![scroll_alloc, initWithFrame: frame];
             let _: () = msg_send![&*scroll, setHasVerticalScroller: true];
@@ -264,7 +269,30 @@ impl NativeText {
         }
         self.palette.set(Some(palette));
         // SAFETY: the views are live for as long as `self` is.
-        unsafe { apply_palette_to_views(&self.scroll, &self.text_view, palette) };
+        unsafe {
+            apply_palette_to_views(&self.scroll, &self.text_view, palette);
+            // The placeholder paints in the palette slate; refresh its
+            // color and repaint so a theme flip recolors it.
+            install_placeholder_rgb(&self.text_view, palette.slate);
+            let _: () = msg_send![&*self.text_view, setNeedsDisplay: true];
+        }
+    }
+
+    /// Set the paint-only placeholder drawn while the text is empty.
+    /// An empty string clears it. The string lives outside the text
+    /// storage, so it can never enter the draft; `draw_rect` paints it
+    /// at the text container origin in the current palette slate.
+    pub(crate) fn set_placeholder(&self, text: &str) {
+        // SAFETY: the text view is live for as long as `self` is.
+        unsafe {
+            install_placeholder(&self.text_view, text.to_string());
+            if let Some(palette) = self.palette.get() {
+                install_placeholder_rgb(&self.text_view, palette.slate);
+            }
+            let label = ns_string_from_str(if text.is_empty() { "Message" } else { text });
+            let _: () = msg_send![&*self.text_view, setAccessibilityLabel: &*label];
+            let _: () = msg_send![&*self.text_view, setNeedsDisplay: true];
+        }
     }
 
     /// The last palette applied, if any.
@@ -793,6 +821,103 @@ fn install_sequence(obj: &AnyObject, sequence: Arc<AtomicU64>) {
     }
 }
 
+/// Copy of the receiver's placeholder string, if installed. Same
+/// lifetime contract as `sender_of`.
+fn placeholder_of(obj: &AnyObject) -> Option<String> {
+    let ivar = obj.class().instance_variable(PLACEHOLDER_BOX)?;
+    // SAFETY: the ivar exists and holds a `*mut c_void` per the class layout.
+    let raw = unsafe { *ivar.load::<*mut c_void>(obj) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: see `sender_of`.
+    Some(unsafe { &*raw.cast::<String>() }.clone())
+}
+
+fn install_placeholder(obj: &AnyObject, text: String) {
+    if let Some(ivar) = obj.class().instance_variable(PLACEHOLDER_BOX) {
+        // SAFETY: replace any previous box so re-setting cannot leak it.
+        unsafe {
+            let slot = ivar.load_ptr::<*mut c_void>(obj);
+            let old = *slot;
+            if !old.is_null() {
+                drop(Box::from_raw(old.cast::<String>()));
+            }
+            slot.write(Box::into_raw(Box::new(text)).cast());
+        }
+    }
+}
+
+/// Placeholder foreground as `0xRRGGBB`, if installed.
+fn placeholder_rgb_of(obj: &AnyObject) -> Option<u32> {
+    let ivar = obj.class().instance_variable(PLACEHOLDER_RGB_BOX)?;
+    // SAFETY: the ivar exists and holds a `*mut c_void` per the class layout.
+    let raw = unsafe { *ivar.load::<*mut c_void>(obj) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: see `sender_of`.
+    Some(*unsafe { &*raw.cast::<u32>() })
+}
+
+fn install_placeholder_rgb(obj: &AnyObject, rgb: u32) {
+    if let Some(ivar) = obj.class().instance_variable(PLACEHOLDER_RGB_BOX) {
+        // SAFETY: replace any previous box so re-applying cannot leak it.
+        unsafe {
+            let slot = ivar.load_ptr::<*mut c_void>(obj);
+            let old = *slot;
+            if !old.is_null() {
+                drop(Box::from_raw(old.cast::<u32>()));
+            }
+            slot.write(Box::into_raw(Box::new(rgb)).cast());
+        }
+    }
+}
+
+/// Paint the opt-in placeholder over the superclass drawing when the
+/// text storage is empty. Runs after `super` so the opaque paper
+/// background cannot cover it; the string sits outside the storage,
+/// so it never enters the draft, edits, or undo. Position is the
+/// text container origin: the same inset typed text starts at.
+extern "C" fn draw_rect(this: &AnyObject, _sel: Sel, rect: CGRect) {
+    // SAFETY: AppKit calls this on the main thread with a live view.
+    unsafe {
+        let _: () = msg_send![super(this, class!(NSTextView)), drawRect: rect];
+        let string: *mut AnyObject = msg_send![this, string];
+        if string.is_null() {
+            return;
+        }
+        let length: usize = msg_send![&*string, length];
+        if length != 0 {
+            return;
+        }
+        let Some(text) = placeholder_of(this) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        let Some(rgb) = placeholder_rgb_of(this) else {
+            return;
+        };
+        let origin: CGPoint = msg_send![this, textContainerOrigin];
+        let font: Retained<AnyObject> =
+            msg_send![class!(NSFont), systemFontOfSize: f64::from(FONT_SIZE)];
+        let color = ns_color(rgb);
+        let font_key = ns_string_from_str("NSFont");
+        let fg_key = ns_string_from_str(FOREGROUND_COLOR_ATTRIBUTE_NAME);
+        let allocated: Allocated<AnyObject> = msg_send![class!(NSMutableDictionary), alloc];
+        let attrs: Retained<AnyObject> = msg_send![allocated, init];
+        let _: () = msg_send![&*attrs, setObject: &*font, forKey: &*font_key];
+        let _: () = msg_send![&*attrs, setObject: &*color, forKey: &*fg_key];
+        let ns_text = ns_string_from_str(&text);
+        let alloc_str: Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
+        let attr_string: Retained<AnyObject> =
+            msg_send![alloc_str, initWithString: &*ns_text, attributes: &*attrs];
+        let _: () = msg_send![&*attr_string, drawAtPoint: origin];
+    }
+}
+
 /// The next submit/cancel sequence for this text view (1-based), and the
 /// generation current at the same moment.
 fn next_event_stamp(obj: &AnyObject) -> (u64, u64) {
@@ -897,6 +1022,26 @@ extern "C" fn dealloc(this: &AnyObject, _sel: Sel) {
             }
         }
     }
+    if let Some(ivar) = this.class().instance_variable(PLACEHOLDER_BOX) {
+        // SAFETY: the ivar exists and holds a `*mut c_void` per the class layout.
+        let raw = unsafe { *ivar.load::<*mut c_void>(this) };
+        if !raw.is_null() {
+            // SAFETY: the ivar holds the box from `install_placeholder`.
+            unsafe {
+                drop(Box::from_raw(raw.cast::<String>()));
+            }
+        }
+    }
+    if let Some(ivar) = this.class().instance_variable(PLACEHOLDER_RGB_BOX) {
+        // SAFETY: the ivar exists and holds a `*mut c_void` per the class layout.
+        let raw = unsafe { *ivar.load::<*mut c_void>(this) };
+        if !raw.is_null() {
+            // SAFETY: the ivar holds the box from `install_placeholder_rgb`.
+            unsafe {
+                drop(Box::from_raw(raw.cast::<u32>()));
+            }
+        }
+    }
     // The undo manager ivar is non-owning (owned by `NativeText`, which
     // drops it before the text view); there is nothing to free here.
     // SAFETY: chain to the superclass implementation as AppKit expects.
@@ -914,6 +1059,8 @@ fn composer_text_view_class() -> &'static AnyClass {
         builder.add_ivar::<*mut c_void>(GENERATION);
         builder.add_ivar::<*mut c_void>(SEQUENCE);
         builder.add_ivar::<*mut c_void>(UNDO_MANAGER_BOX);
+        builder.add_ivar::<*mut c_void>(PLACEHOLDER_BOX);
+        builder.add_ivar::<*mut c_void>(PLACEHOLDER_RGB_BOX);
         // SAFETY: each function matches the signature of the selector it is
         // registered under (see the GPUI native_view example for the pattern).
         unsafe {
@@ -927,6 +1074,10 @@ fn composer_text_view_class() -> &'static AnyClass {
                 undo_manager_method as extern "C" fn(_, _) -> *mut AnyObject,
             );
             builder.add_method(sel!(dealloc), dealloc as extern "C" fn(_, _));
+            builder.add_method(
+                sel!(drawRect:),
+                draw_rect as extern "C" fn(_, _, _) -> (),
+            );
         }
         builder.register()
     })
