@@ -38,6 +38,7 @@ import {
   mcpServerVariableRecord,
   type RuntimeRequestId,
   type ThreadId,
+  isCoordinatorRole,
   settingsSecretLiteral,
 } from "@kcode/contracts";
 import { OpenCodeSettings } from "../settings.ts";
@@ -71,6 +72,7 @@ import {
 import { mergeProviderInstanceEnvironment } from "@kcode/provider-core/server/instanceEnvironment";
 import { kcodeOrchestrationSystemPrompt } from "@kcode/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@kcode/provider-core/server/runtimeInstructions";
+import { openCodeParallelToolInstructions } from "./parallelToolInstructions.ts";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
@@ -3861,6 +3863,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 agentFeedback: hasKCodeMcp ? turn.agentFeedback : "off",
                 runtimePolicy: turn.runtimePolicy,
               }),
+              isCoordinatorRole(turn.runtimePolicy.agentRole)
+                ? undefined
+                : openCodeParallelToolInstructions("v1"),
             ]
               .filter(Boolean)
               .join("\n\n"),

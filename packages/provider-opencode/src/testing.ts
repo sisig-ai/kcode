@@ -4,3 +4,4 @@ export {
   OPENCODE_SDK_PROTOCOL,
 } from "./server/adapter.ts";
 export { OPENCODE_2_STILL_STOPPING, kcodeMcpServerName } from "./server/v2/adapter.ts";
+export { openCodeParallelToolInstructions } from "./server/parallelToolInstructions.ts";

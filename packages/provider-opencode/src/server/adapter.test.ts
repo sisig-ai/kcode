@@ -5280,6 +5280,30 @@ describe("OpenCodeAdapterV2", () => {
     });
   });
 
+  it("fails closed for an unknown permission a parallel step might use", () => {
+    const unknownPermissionAction = (
+      rules: ReturnType<typeof openCodePermissionRules>,
+      permission: string,
+    ) =>
+      rules.findLast(
+        (rule) =>
+          (rule.permission === permission || rule.permission === "*") && rule.pattern === "*",
+      )?.action;
+
+    const restricted = openCodePermissionRules(
+      runtimePolicy("approval-required", { approvalPolicy: "never" }),
+    );
+    assert.equal(unknownPermissionAction(restricted, "batch"), "deny");
+    assert.equal(
+      unknownPermissionAction(openCodePermissionRules(runtimePolicy("approval-required")), "batch"),
+      "ask",
+    );
+    assert.equal(
+      unknownPermissionAction(openCodePermissionRules(runtimePolicy("full-access")), "batch"),
+      "allow",
+    );
+  });
+
   it("preserves OpenCode's recursion guard on task-created child sessions", () => {
     const childRules = openCodeChildPermissionRules(
       openCodePermissionRules(runtimePolicy("full-access")),

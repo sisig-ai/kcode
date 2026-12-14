@@ -75,6 +75,7 @@ import * as McpProviderSession from "@kcode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@kcode/provider-core/server/runtimeInstructions";
 import { kcodeOrchestrationSystemPrompt } from "@kcode/provider-core/server/orchestrationInstructions";
+import { openCodeParallelToolInstructions } from "../parallelToolInstructions.ts";
 import { splitsSurrogatePair } from "@kcode/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@kcode/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@kcode/shared/htmlRender";
@@ -524,7 +525,7 @@ interface UserToolRules {
   readonly disabledSkills: ReadonlyArray<string>;
 }
 
-const sessionRules = (
+export const sessionRules = (
   policy: RulesPolicy,
   paths: ReadonlyArray<Rule>,
   grants: ReadonlyArray<Rule>,
@@ -4859,6 +4860,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
         }),
+        isCoordinatorRole(turnInput.runtimePolicy.agentRole)
+          ? undefined
+          : openCodeParallelToolInstructions("v2"),
         kcodeOrchestrationSystemPrompt(
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,

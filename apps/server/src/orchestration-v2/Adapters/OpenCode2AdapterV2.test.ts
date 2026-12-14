@@ -51,6 +51,7 @@ import {
   OPENCODE_2_STILL_STOPPING,
   OPENCODE_PROVIDER,
   kcodeMcpServerName,
+  openCodeParallelToolInstructions,
 } from "@kcode/provider-opencode/testing";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { openCode2ReplayRuntime } from "./OpenCode2AdapterV2.testkit.ts";
@@ -2222,6 +2223,98 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
+  it.effect("asks each restricted call of a parallel step separately", () =>
+    Effect.gen(function* () {
+      const editAsk = {
+        ...shellAsk.data,
+        id: "per_0eb7c4d7e001ParallelEdit",
+        action: "edit",
+        resources: ["src/a.ts"],
+        save: [],
+      };
+      const nextShellAsk = {
+        ...shellAsk.data,
+        id: "per_0eb7c4d7e001ParallelShell",
+        resources: ["echo A"],
+        save: [],
+      };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("permission.asked", editAsk),
+          event("permission.asked", nextShellAsk),
+          out("permission.reply", {
+            sessionID: SESSION,
+            requestID: editAsk.id,
+            decision: "once",
+          }),
+          reply("permission.reply", null),
+          event("permission.replied", {
+            sessionID: SESSION,
+            requestID: editAsk.id,
+            reply: "once",
+          }),
+          out("session.synthetic", {
+            sessionID: SESSION,
+            text: "<any>",
+            delivery: "steer",
+            resume: false,
+          }),
+          reply("session.synthetic", {
+            data: {
+              id: "msg_0eb7c4da0001ParallelNote",
+              sessionID: SESSION,
+              time: { created: 1 },
+              type: "synthetic",
+              payload: { text: "note" },
+              delivery: "steer",
+            },
+          }),
+          out("permission.reply", {
+            sessionID: SESSION,
+            requestID: nextShellAsk.id,
+            decision: "reject",
+            message: "<any>",
+          }),
+          reply("permission.reply", null),
+          event("permission.replied", {
+            sessionID: SESSION,
+            requestID: nextShellAsk.id,
+            reply: "reject",
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { supervised: true },
+      );
+      const nextPendingRequest = () =>
+        runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.filter(
+            (
+              event,
+            ): event is Extract<
+              ProviderAdapter.ProviderAdapterV2Event,
+              { type: "runtime_request.updated" }
+            > =>
+              event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+          ),
+          Stream.map((event) => event.runtimeRequest),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+        );
+      yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
+      const first = (yield* nextPendingRequest())!;
+      const second = (yield* nextPendingRequest())!;
+      assert.notEqual(first.id, second.id);
+      assert.equal(first.nativeRequestRef?.nativeId, editAsk.id);
+      assert.equal(second.nativeRequestRef?.nativeId, nextShellAsk.id);
+      yield* runtime.respondToRuntimeRequest({ requestId: first.id, decision: "accept" });
+      yield* runtime.respondToRuntimeRequest({ requestId: second.id, decision: "decline" });
+      assert.equal((yield* terminalOf(runtime))?.status, "completed");
+    }),
+  );
+
   it.effect("keeps 'allow this session' in the session's rules, not OpenCode's saved grants", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed(
@@ -3533,6 +3626,86 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
+  it.effect("shows each call of a parallel tool step as its own item", () =>
+    Effect.gen(function* () {
+      const tool = (id: string) => ({
+        sessionID: SESSION,
+        assistantMessageID: "msg_assistant",
+        id,
+      });
+      const success = (
+        id: string,
+        text: string,
+        metadata: Record<string, unknown> = { status: "completed", truncated: false },
+      ) =>
+        event(
+          "session.tool.success",
+          { ...tool(id), content: [{ type: "text", text }], metadata, executed: false },
+          undefined,
+          2,
+        );
+      const { runtime, thread } = yield* resumed([
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.tool.input.started", { ...tool("call-read"), name: "read" }),
+        event("session.tool.input.started", { ...tool("call-grep"), name: "grep" }),
+        event("session.tool.input.started", { ...tool("call-shell"), name: "shell" }),
+        event("session.tool.called", {
+          ...tool("call-read"),
+          input: { filePath: "src/a.ts" },
+          executed: false,
+        }),
+        event("session.tool.called", {
+          ...tool("call-grep"),
+          input: { pattern: "needle", path: "src" },
+          executed: false,
+        }),
+        event("session.tool.called", {
+          ...tool("call-shell"),
+          input: { command: "exit 2" },
+          executed: false,
+        }),
+        success("call-grep", "src/a.ts:1:needle"),
+        event(
+          "session.tool.failed",
+          {
+            ...tool("call-shell"),
+            error: { type: "tool.execution", message: "exit 2" },
+            executed: false,
+          },
+          undefined,
+          2,
+        ),
+        success("call-read", "const a = 1;"),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ]);
+      const events = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const collected = yield* Fiber.join(events);
+      const items = collected.flatMap((event) =>
+        event.type === "turn_item.updated" ? [event.turnItem] : [],
+      );
+      const last = (id: string) =>
+        items.findLast((item) => item.nativeItemRef?.nativeId?.endsWith(id));
+      const read = last("call-read");
+      const grep = last("call-grep");
+      const shell = last("call-shell");
+      assert.equal(read?.type, "dynamic_tool");
+      assert.equal(read?.status, "completed");
+      assert.equal(read?.type === "dynamic_tool" ? read.output : null, "const a = 1;");
+      assert.equal(grep?.type, "file_search");
+      assert.equal(grep?.status, "completed");
+      assert.equal(shell?.type, "command_execution");
+      assert.equal(shell?.status, "failed");
+      assert.equal(shell?.type === "command_execution" ? shell.output : null, "exit 2");
+      assert.equal(new Set([read?.id, grep?.id, shell?.id]).size, 3);
+    }),
+  );
+
   // regression: #37816
   it.effect("keeps the answer and shows a shell report delivered into the turn after it", () =>
     Effect.gen(function* () {
@@ -3627,7 +3800,10 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
           out("session.instructions.entry.put", {
             sessionID: SESSION,
             key: "kcode",
-            value: buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+            value: [
+              buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+              openCodeParallelToolInstructions("v2"),
+            ].join("\n\n"),
           }),
           reply("session.instructions.entry.put", null),
           ...turn,
