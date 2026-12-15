@@ -10,7 +10,7 @@ import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Identify from "./Identify.ts";
@@ -78,6 +78,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("telemetry identi
         ),
         { distinctId: installId, installId },
       );
-    }).pipe(Effect.provide(layerIdentity("t3-telemetry-identify-install-"))),
+    }).pipe(Effect.provide(layerIdentity("kcode-telemetry-identify-install-"))),
   );
 });

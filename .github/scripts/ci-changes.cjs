@@ -21,26 +21,26 @@ const RUNS_EVERYTHING = [
 // Includes cross-package reads absent from package.json dependencies.
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
-  [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/mobile", "@t3tools/web", "t3"]],
+  [/^scripts\/lib\//, ["@kcode/desktop", "@kcode/mobile", "@kcode/web", "kcode"]],
   // scripts/build-desktop-artifact.ts reads the GNOME extension manifest.
-  [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
-  [/^native\/browser-secret\//, ["@t3tools/desktop"]],
-  [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
-  [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
+  [/^apps\/desktop\/gnome-extension\//, ["@kcode/scripts"]],
+  [/^native\/browser-secret\//, ["@kcode/desktop"]],
+  [/^native\/kde-snap-shot\//, ["@kcode/desktop"]],
+  [/^native\/libghostty-vt\//, ["@kcode/web", "@kcode/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
-  [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
+  [/^docs\/user\/kcode-connect-troubleshooting\.md$/, ["kcode"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
-  [/^apps\/mobile\/gt\.config\.json$/, ["@t3tools/mobile-nitro"]],
-  [/^apps\/mobile\/src\/i18n\/translations\//, ["@t3tools/mobile-nitro"]],
-  [/^apps\/mobile\/assets\//, ["@t3tools/mobile-nitro"]],
+  [/^apps\/mobile\/gt\.config\.json$/, ["@kcode/mobile-nitro"]],
+  [/^apps\/mobile\/src\/i18n\/translations\//, ["@kcode/mobile-nitro"]],
+  [/^apps\/mobile\/assets\//, ["@kcode/mobile-nitro"]],
   [
     /^apps\/mobile\/src\/features\/(browser\/preview-stream|devices\/device-stream)\.browser\.ts$/,
-    ["@t3tools/mobile-nitro"],
+    ["@kcode/mobile-nitro"],
   ],
-  [/^apps\/mobile\/modules\/(t3-highlights|t3-terminal)\//, ["@t3tools/mobile-nitro"]],
+  [/^apps\/mobile\/modules\/(kcode-highlights|kcode-terminal)\//, ["@kcode/mobile-nitro"]],
   [
-    /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
-    ["@t3tools/mobile-nitro"],
+    /^apps\/mobile\/modules\/kcode-preview-tunnel\/ios\/KCodeSocksListener\.swift$/,
+    ["@kcode/mobile-nitro"],
   ],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
@@ -48,18 +48,18 @@ const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
   // Evals import the server's source to test its real model-facing text.
-  "@t3tools/evals": ["t3"],
-  "@t3tools/provider-pi": ["@t3tools/client-runtime"],
-  "@t3tools/scripts": [
-    "@t3tools/desktop",
-    "@t3tools/mobile",
-    "@t3tools/web",
-    "t3",
-    "@t3tools/provider-cursor",
+  "@kcode/evals": ["kcode"],
+  "@kcode/provider-pi": ["@kcode/client-runtime"],
+  "@kcode/scripts": [
+    "@kcode/desktop",
+    "@kcode/mobile",
+    "@kcode/web",
+    "kcode",
+    "@kcode/provider-cursor",
   ],
 };
 // The server bundles the web build without importing it.
-const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
+const BUILD_ONLY_DEPS = { kcode: ["@kcode/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
@@ -79,7 +79,7 @@ const DESKTOP_LAUNCH = [
   /^scripts\/(smoke-desktop-app\.ts|fixtures\/desktop-launch\/)/,
 ];
 
-const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+const OWN_TEST_JOB = new Set(["kcode", "@kcode/web", "@kcode/monorepo"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -128,7 +128,7 @@ function ownersOf(file, packages) {
   if (path.posix.basename(file) === "package.json") return null;
   if (RUNS_EVERYTHING.some((pattern) => pattern.test(file))) return null;
   // scripts/build-desktop-artifact.test.ts reads the crates' sources.
-  if (RUST.test(file)) return ["@t3tools/scripts", ...extra];
+  if (RUST.test(file)) return ["@kcode/scripts", ...extra];
 
   const owner = packages
     .filter((pkg) => file.startsWith(`${pkg.dir}/`))
@@ -169,7 +169,7 @@ function decide(files, packages, full) {
         }
       }
     }
-    scriptsChanged = affected.has("@t3tools/scripts");
+    scriptsChanged = affected.has("@kcode/scripts");
     for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
       if (deps.some((dep) => affected.has(dep))) affected.add(name);
     }
@@ -189,13 +189,13 @@ function decide(files, packages, full) {
     affected: [...affected].sort(),
     outputs: {
       typecheck: affected.size > 0,
-      build: has("@t3tools/desktop") || has("t3") || has("@t3tools/web") || desktopLaunch,
+      build: has("@kcode/desktop") || has("kcode") || has("@kcode/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,
       // Empty means every package the Test job covers.
       test_packages: everything ? "" : tested.map((pkg) => pkg.name).join(" "),
-      test_web: has("@t3tools/web"),
-      test_server: has("t3"),
+      test_web: has("@kcode/web"),
+      test_server: has("kcode"),
       rust: everything || rust,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),

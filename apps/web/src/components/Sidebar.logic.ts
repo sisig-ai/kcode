@@ -1,56 +1,56 @@
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
+import { scopeThreadRef, scopedThreadKey } from "@kcode/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
-} from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+} from "@kcode/client-runtime/state/models";
+import { isShownUnderParent } from "@kcode/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
   type ThreadListSection,
-} from "@t3tools/client-runtime/state/thread-list";
+} from "@kcode/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
-} from "@t3tools/client-runtime/state/thread-status";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
+} from "@kcode/client-runtime/state/thread-status";
+import { backgroundWorkHoldsCompletion } from "@kcode/shared/orchestrationV2PendingBackgroundWork";
+import { threadPullRequestSearchTerms } from "@kcode/shared/threadPullRequests";
 import * as React from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/runtime";
 import { defaultAnimateLayoutChanges, type AnimateLayoutChanges } from "@dnd-kit/sortable";
 import {
   type ContextMenuItem,
   type EnvironmentId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
-import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+} from "@kcode/contracts";
+import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@kcode/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
   type ThreadSnoozeShell,
-} from "@t3tools/client-runtime/state/thread-settled";
+} from "@kcode/client-runtime/state/thread-settled";
 import {
   getThreadSortTimestamp,
   planPinnedReorder,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
-} from "@t3tools/client-runtime/state/thread-sort";
+} from "@kcode/client-runtime/state/thread-sort";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
-import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { THREAD_STATUS_TEXT } from "@kcode/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
-import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
+import { deadlineAfter, deadlineStore, type ClockStore } from "@kcode/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
@@ -983,10 +983,10 @@ export type SidebarV2TopStatusKind =
   | "woke"
   | "working";
 
-export { sortInboxThreadsByReturn } from "@t3tools/client-runtime/state/thread-inbox";
+export { sortInboxThreadsByReturn } from "@kcode/client-runtime/state/thread-inbox";
 
-export { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
-export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
+export { pinOrderKeyBetween } from "@kcode/client-runtime/state/thread-sort";
+export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@kcode/client-runtime/state/thread-sort";
 
 export function pullRequestMatchesSearchQuery(
   pullRequest: Parameters<typeof threadPullRequestSearchTerms>[0],

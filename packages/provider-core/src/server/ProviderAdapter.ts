@@ -1,4 +1,4 @@
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type { OrchestrationV2HistoricalMessage } from "@kcode/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -36,7 +36,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
@@ -70,7 +70,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   sandboxPolicy: Schema.optional(Schema.Unknown),
   /**
    * The administrator's ceiling, when a managed policy sets one. `runtimeMode` is already under
-   * it; adapters use it to refuse native mode choices a user makes beside T3 Code's own.
+   * it; adapters use it to refuse native mode choices a user makes beside KCode's own.
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
@@ -499,10 +499,10 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
   {
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
-    /** Set when T3 closed the session because this thread detached from it, not the provider. */
+    /** Set when KCode closed the session because this thread detached from it, not the provider. */
     detachedThreadId: Schema.optional(ThreadId),
-    /** Set when T3 raised this itself; unset when the adapter reported its runtime failing. */
-    raisedByT3: Schema.optional(Schema.Boolean),
+    /** Set when KCode raised this itself; unset when the adapter reported its runtime failing. */
+    raisedByKCode: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -764,7 +764,7 @@ export interface ProviderAdapterV2McpSignIn {
     readonly callbackUrl: string;
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterV2Error>;
   /**
-   * Connects a server again in the live session, after T3 signed it in for the gateway. A
+   * Connects a server again in the live session, after KCode signed it in for the gateway. A
    * provider without it reopens the session instead.
    */
   readonly reconnect?: (input: {
@@ -940,4 +940,4 @@ export class ProviderAdapterV2 extends Context.Service<
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;
   }
->()("@t3tools/provider-core/server/ProviderAdapter/ProviderAdapterV2") {}
+>()("@kcode/provider-core/server/ProviderAdapter/ProviderAdapterV2") {}

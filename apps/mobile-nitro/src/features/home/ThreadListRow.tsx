@@ -1,16 +1,16 @@
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { toServerClock } from "@kcode/client-runtime/clock";
+import { offersLinkedEnvironments } from "@kcode/client-runtime/link-request";
+import { canShareWithGuest } from "@kcode/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
-} from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+} from "@kcode/client-runtime/state/models";
+import { threadCanStartHandoff } from "@kcode/client-runtime/state/peerLinks";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@kcode/client-runtime/state/shell";
 import {
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2ProviderDrivers,
@@ -26,23 +26,23 @@ import {
   type ThreadListMenuGroup,
   type ThreadListV2Status,
   type ThreadListV2ThreadListItem,
-} from "@t3tools/client-runtime/state/thread-list";
-import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
+} from "@kcode/client-runtime/state/thread-list";
+import type { ThreadListProvider } from "@kcode/client-runtime/state/thread-list-environments";
 import {
   providerInstanceNameLabel,
   type ThreadRowProviderInstance,
-} from "@t3tools/client-runtime/state/thread-provider-instance";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+} from "@kcode/client-runtime/state/thread-provider-instance";
+import type { EnvironmentThreadSearchMatch } from "@kcode/client-runtime/state/thread-search";
+import { canSnooze } from "@kcode/client-runtime/state/thread-settled";
+import { threadChipCopyTarget } from "@kcode/client-runtime/thread-reference";
 import {
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
-} from "@t3tools/client-runtime/thread-row-layout";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
+} from "@kcode/client-runtime/thread-row-layout";
+import { type EnvironmentId, type EnvironmentMachineKind } from "@kcode/contracts";
+import type { SnoozePresetSetting } from "@kcode/contracts/settings";
+import { findSearchTokenRanges, splitSearchText } from "@kcode/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
 import { memo } from "react";
 import { useNavigation } from "nitro-ui-navigation";

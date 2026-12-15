@@ -10,7 +10,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { afterEach, beforeEach, vi } from "vite-plus/test";
 
@@ -230,7 +230,7 @@ describe("thread outbox attachment preparation", () => {
       const message = queuedMessage({
         messageId: "message-new-upload-revision",
         text: "upload this file",
-        fileUri: "file:///documents/t3-composer-attachments/new.pdf",
+        fileUri: "file:///documents/kcode-composer-attachments/new.pdf",
       });
       const uploadedAttachments = message.attachments.map((attachment) =>
         attachment.type === "file"
@@ -324,7 +324,7 @@ describe("thread outbox drain delivery cleanup", () => {
         const message = queuedMessage({
           messageId: "message-edited",
           text: "original",
-          fileUri: "file:///documents/t3-composer-attachments/report.pdf",
+          fileUri: "file:///documents/kcode-composer-attachments/report.pdf",
         });
         yield* Effect.promise(() => harness.manager.enqueue(message));
         const deliveryRevision = harness.manager.revisionOf(message.messageId);

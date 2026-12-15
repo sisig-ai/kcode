@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@kcode/contracts";
 import { createContext, useContext } from "react";
 
 export type ThreadInspectorPreviewTarget =

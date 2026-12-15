@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
@@ -9,8 +9,8 @@ import {
   threadListInboxReturns,
   threadListV2LayoutTime,
   type ThreadListV2ThreadListItem,
-} from "@t3tools/client-runtime/state/thread-list";
-import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
+} from "@kcode/client-runtime/state/thread-list";
+import { computeThreadMoveAvailability } from "@kcode/client-runtime/state/thread-order";
 import {
   groupProjectIdsByEnvironment,
   nextShownOrder,
@@ -18,29 +18,29 @@ import {
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
-} from "@t3tools/client-runtime/state/thread-search";
+} from "@kcode/client-runtime/state/thread-search";
 import {
   deriveHomeEmptyState,
   workspaceConnectionStatusPresentation,
-} from "@t3tools/client-runtime/state/workspace";
+} from "@kcode/client-runtime/state/workspace";
 import {
   buildHomeProjectScopes,
   resolveHomeProjectFilterScope,
   sortHomeProjectScopes,
-} from "@t3tools/client-runtime/state/home-project-scopes";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
+} from "@kcode/client-runtime/state/home-project-scopes";
+import { pickableProjectGroups } from "@kcode/client-runtime/state/project-grouping";
+import { createThreadRowProviderInstanceResolver } from "@kcode/client-runtime/state/thread-provider-instance";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
   withoutSidebarRowItem,
-} from "@t3tools/client-runtime/thread-row-layout";
+} from "@kcode/client-runtime/thread-row-layout";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
-import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+} from "@kcode/contracts";
+import { foldSearchQuery, rankMessageMatches } from "@kcode/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -876,7 +876,7 @@ function ChatsContent() {
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       <NavigationBar
         title={{
-          text: "T3 Code",
+          text: "KCode",
           brand: true,
           ...(connectionStatus === null
             ? {}

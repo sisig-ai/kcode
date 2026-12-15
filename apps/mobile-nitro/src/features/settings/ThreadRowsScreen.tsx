@@ -16,8 +16,8 @@ import {
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
-} from "@t3tools/client-runtime/thread-row-layout";
-import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+} from "@kcode/client-runtime/thread-row-layout";
+import { EnvironmentId, ProviderDriverKind } from "@kcode/contracts";
 import { msg } from "gt-i18n";
 import { Fragment } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -194,12 +194,12 @@ export function ThreadRowsScreen() {
     title: m(msg({ context: "sample thread title" })`Add dynamic workflows to mobile`),
     recede: true,
     project: {
-      title: "t3code",
-      projectIcon: { kind: "monogram", text: "T3", color: "blue" },
+      title: "kcode",
+      projectIcon: { kind: "monogram", text: "KCode", color: "blue" },
       workspaceRoot: null,
       faviconPath: null,
     },
-    branch: "t3/mobile-workflows",
+    branch: "kcode/mobile-workflows",
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
     pr: {
       icon: "arrow.triangle.merge",

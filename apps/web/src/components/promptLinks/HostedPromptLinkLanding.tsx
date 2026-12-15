@@ -2,8 +2,8 @@ import {
   type LinkedPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
-} from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink, parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+} from "@kcode/shared/promptLinks";
+import { parseNewThreadLink, parseThreadLinkPrompt } from "@kcode/shared/promptLinksCopy";
 import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -21,7 +21,7 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 
-const OPENER_STORAGE_KEY = "t3code:prompt-link-opener";
+const OPENER_STORAGE_KEY = "kcode:prompt-link-opener";
 const Opener = Schema.NullOr(Schema.Literals(["app", "browser"]));
 
 interface LinkSummary {
@@ -50,7 +50,7 @@ function summarize(
           ? {
               title: resolve(msg("Open this thread")),
               description: resolve(
-                msg("It opens in T3 Code if you're connected to the machine it runs on."),
+                msg("It opens in KCode if you're connected to the machine it runs on."),
               ),
               prompt: null,
               details: [],
@@ -140,7 +140,7 @@ function HostedPromptLinkLanding({
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects window.location to the app deep link once when the user chose to always open in the app
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- redirects window.location to the app deep link once when the user chose to always open in the app
   useEffect(() => {
     if (!openInAppRemembered || !summary.ok || autoOpenedRef.current) return;
     autoOpenedRef.current = true;
@@ -168,8 +168,8 @@ function HostedPromptLinkLanding({
             {gt`${plural(
               { count: prompt.hiddenCharacters },
               {
-                one: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden character. Read the prompt before you send it.`,
-                other: part`T3 Code removed ${{ count: prompt.hiddenCharacters }} hidden characters. Read the prompt before you send it.`,
+                one: part`KCode removed ${{ count: prompt.hiddenCharacters }} hidden character. Read the prompt before you send it.`,
+                other: part`KCode removed ${{ count: prompt.hiddenCharacters }} hidden characters. Read the prompt before you send it.`,
               },
             )}`}
           </AlertDescription>
@@ -193,7 +193,7 @@ function HostedPromptLinkLanding({
           </Button>
         ) : null}
         <Button variant="ghost" render={<a href={DESKTOP_DOWNLOAD_URL} />}>
-          <T>Get T3 Code</T>
+          <T>Get KCode</T>
         </Button>
       </div>
       <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">

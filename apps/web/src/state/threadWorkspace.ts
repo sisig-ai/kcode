@@ -1,9 +1,9 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@kcode/client-runtime/environment";
 import type {
   EnvironmentId,
   ScopedThreadRef,
   ThreadWorkspaceDestination,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { Atom } from "effect/reactivity";
 
 import {

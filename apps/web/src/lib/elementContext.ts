@@ -6,8 +6,8 @@ import {
   type PickedElementPayload,
   type PickedElementStackFrame,
   type PreviewAnnotationPayload,
-} from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+} from "@kcode/contracts";
+import { splitsSurrogatePair } from "@kcode/shared/assistantCitations";
 
 const ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT = 4000;
 const ELEMENT_CONTEXT_STYLES_LIMIT = 4000;

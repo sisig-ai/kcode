@@ -1,24 +1,24 @@
 import { msg } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
   CommandId,
   type ModelSelection,
   type RuntimeMode,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+} from "@kcode/contracts";
+import { scopeThreadRef } from "@kcode/client-runtime/environment";
+import type { StartThreadTurnInput } from "@kcode/client-runtime/operations";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/runtime";
 import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
-} from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+} from "@kcode/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -91,7 +91,7 @@ export function useSideChat(input: {
         commandId,
         sourceThreadId: threadRef.threadId,
         targetThreadId,
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+        // oxlint-disable-next-line kcode/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
         title: "Side chat",
       },
     });

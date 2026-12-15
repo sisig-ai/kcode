@@ -1,4 +1,4 @@
-import { KeyboardInsetView } from "app-t3uikit";
+import { KeyboardInsetView } from "app-kcodeuikit";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 declare module "nitro-ui-renderer" {

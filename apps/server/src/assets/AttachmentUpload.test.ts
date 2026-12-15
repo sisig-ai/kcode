@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId } from "@t3tools/contracts";
+import { ChatAttachmentId } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -30,7 +30,7 @@ import {
 
 const layerTest = AssetSigner.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-attachment-upload-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "kcode-attachment-upload-" })),
   Layer.provideMerge(
     DocumentText.layer.pipe(
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

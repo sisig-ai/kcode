@@ -3,8 +3,8 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowRunState,
-} from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
+} from "@kcode/client-runtime/workflows";
+import type { EnvironmentId, WorkflowRunsAboutInput } from "@kcode/contracts";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -69,7 +69,7 @@ export function WorkflowRunsAbout(props: {
                 </Text>
               )}
             </View>
-            <Text className={cn("font-t3-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
+            <Text className={cn("font-kcode-medium text-xs", WORKFLOW_TONE_CLASS[state.tone])}>
               {state.word}
             </Text>
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />

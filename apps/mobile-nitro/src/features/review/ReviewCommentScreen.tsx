@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
-} from "@t3tools/shared/reviewCommentFormat";
+} from "@kcode/shared/reviewCommentFormat";
 import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";

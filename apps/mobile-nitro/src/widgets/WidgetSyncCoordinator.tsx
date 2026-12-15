@@ -1,7 +1,7 @@
 // @effect-diagnostics globalTimers:off - Widget sync intentionally debounces outside Effect.
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentId } from "@kcode/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useEffect, useRef } from "react";
@@ -9,7 +9,7 @@ import { Platform } from "nitro-ui-core";
 
 import { useLocale, useMessages, type MessageResolver } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
-import { t3Platform } from "../platform/native.ts";
+import { kcodePlatform } from "../platform/native.ts";
 import {
   environmentCatalog,
   environmentPresentations,
@@ -39,7 +39,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
   return Atom.make((get) =>
     buildSubscriptionUsageSnapshot(
       get(environmentPresentations.presentationsWithProvidersAtom),
-      "t3nitro://settings/usage?tab=limits",
+      "kcodenitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,
     ),
@@ -141,7 +141,7 @@ export function WidgetSyncCoordinator() {
           theme: createWidgetTheme(preferences.theme, { light, dark }),
         };
         const deadlines = subscriptionUsageDeadlines(snapshot, Date.now());
-        t3Platform().setWidgetSnapshot("SubscriptionUsage", JSON.stringify(payload), deadlines);
+        kcodePlatform().setWidgetSnapshot("SubscriptionUsage", JSON.stringify(payload), deadlines);
       } catch {
         // Non-fatal if widget host is unavailable.
       }

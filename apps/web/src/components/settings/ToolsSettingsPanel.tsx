@@ -6,8 +6,8 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
-} from "@t3tools/contracts";
-import { AuthSettingsWriteScope, isManagedSettingPath } from "@t3tools/contracts";
+} from "@kcode/contracts";
+import { AuthSettingsWriteScope, isManagedSettingPath } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
@@ -42,7 +42,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
  * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
- * T3 holds for them, and the servers agents load from their own configs, ready to add.
+ * KCode holds for them, and the servers agents load from their own configs, ready to add.
  */
 export function ToolsSettingsPanel() {
   const gt = useGT();
@@ -301,7 +301,7 @@ function McpGatewayServerRow({
   };
 
   const offersSignIn = server.signIn === "signed-out" && server.unavailable === undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
   useEffect(() => {
     if (!signInNext) return;
     onSignInNextHandled();
@@ -405,9 +405,9 @@ function McpGatewayServerRow({
             <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
             <AlertDialogDescription>
               {server.signIn === "signed-in" ? (
-                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+                <T>Agents stop getting it from KCode, and KCode signs out of it.</T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>Agents stop getting it from KCode.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -449,14 +449,14 @@ function McpGatewayServerStatus({
   switch (unavailable) {
     case "turned-off":
       return server.signIn === "signed-in" ? (
-        <T>Turned off in settings. T3 Code still holds its sign-in.</T>
+        <T>Turned off in settings. KCode still holds its sign-in.</T>
       ) : (
         <T>Turned off in settings.</T>
       );
     case "runs-locally":
       return <T>Runs on this machine; agents start it themselves.</T>;
     case "insecure-address":
-      return <T>Plain HTTP to another machine; T3 Code won't send it a sign-in.</T>;
+      return <T>Plain HTTP to another machine; KCode won't send it a sign-in.</T>;
     case "labs-off":
       return server.signIn === "signed-in" ? (
         <T>Signed in. Turn on Labs → MCP gateway for agents to use it.</T>
@@ -466,7 +466,7 @@ function McpGatewayServerStatus({
     case undefined:
       switch (server.signIn) {
         case "signed-in":
-          return <T>Signed in. Every agent reaches it through T3 Code.</T>;
+          return <T>Signed in. Every agent reaches it through KCode.</T>;
         case "signed-out":
           return <T>Signs in with OAuth. Sign in once and every agent can use it.</T>;
         case "unreachable":
@@ -506,8 +506,8 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers your agents load from their own configs. Add one to T3 Code and every agent gets
-          it, with one sign-in kept by T3 Code. The agent's own config stays as it is.
+          Servers your agents load from their own configs. Add one to KCode and every agent gets
+          it, with one sign-in kept by KCode. The agent's own config stays as it is.
         </T>
       }
       headerAction={filter}
@@ -538,9 +538,9 @@ function AgentMcpServerRows({
     );
   }
   const names = new Set(Object.keys(configs));
-  // Added when T3 has it at the same address under the agent's name, or the suffixed name an
+  // Added when KCode has it at the same address under the agent's name, or the suffixed name an
   // import picks when that one is taken; another server sharing the name is offered.
-  const inT3 = (server: AgentMcpServer) => {
+  const inKCode = (server: AgentMcpServer) => {
     if (server.transport === undefined) return false;
     const base = suggestMcpServerName(server.name, new Set());
     const summary = mcpServerTransportSummary(server.transport);
@@ -562,7 +562,7 @@ function AgentMcpServerRows({
   const shown = agents.some((source) => source.driver === agentFilter) ? agentFilter : "all";
   const servers = query.data.servers
     .filter((server) => shown === "all" || server.sources.some((source) => source.driver === shown))
-    .toSorted((left, right) => Number(inT3(left)) - Number(inT3(right)));
+    .toSorted((left, right) => Number(inKCode(left)) - Number(inKCode(right)));
   if (servers.length === 0) {
     return section(
       <SettingsRow
@@ -608,7 +608,7 @@ function AgentMcpServerRows({
         source.project === undefined ? source.agent : `${source.agent} · ${source.project}`,
       )
       .join(", ");
-    const added = inT3(server);
+    const added = inKCode(server);
     return (
       <SettingsRow
         key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
@@ -626,9 +626,9 @@ function AgentMcpServerRows({
           <span className="inline-flex flex-wrap items-center gap-1.5">
             <AgentIcons sources={server.sources} />
             {added
-              ? gt`Already in T3 Code. From ${{ agents: sources }}.`
+              ? gt`Already in KCode. From ${{ agents: sources }}.`
               : server.unsupported === "sse"
-                ? gt`Uses SSE, which T3 Code doesn't support. From ${{ agents: sources }}.`
+                ? gt`Uses SSE, which KCode doesn't support. From ${{ agents: sources }}.`
                 : gt`From ${{ agents: sources }}.`}
           </span>
         }
@@ -638,11 +638,11 @@ function AgentMcpServerRows({
               <Button
                 size="sm"
                 variant="outline"
-                aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                aria-label={gt`Add ${{ server: server.name }} to KCode`}
                 disabled={!canAdd}
                 onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
               >
-                <T>Add to T3 Code</T>
+                <T>Add to KCode</T>
               </Button>
             </ManagedControl>
           )

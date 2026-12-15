@@ -1,4 +1,4 @@
-import type { McpServerConfig } from "@t3tools/contracts";
+import type { McpServerConfig } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
@@ -9,7 +9,7 @@ const saved: McpServerConfig = {
     type: "http",
     url: "https://tracker.example/mcp",
     headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
-    oauth: { clientId: "t3" },
+    oauth: { clientId: "kcode" },
   },
 };
 

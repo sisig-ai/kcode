@@ -1,23 +1,23 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@kcode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+} from "@kcode/client-runtime/state/runtime";
+import { formatMessageTimestamp } from "@kcode/shared/messageTimestamp";
 import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+} from "@kcode/client-runtime/state/subagent-display";
+import { isActiveSubagentStatus } from "@kcode/client-runtime/state/subagentRuntime";
+import { resolveUserMessagePresentation } from "@kcode/client-runtime/user-message";
 import {
   isJsonToolText,
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
-} from "@t3tools/client-runtime/work-log/item-detail";
+} from "@kcode/client-runtime/work-log/item-detail";
 import {
   formatItemFullDetail,
   isContextCompactionActivityGroup,
@@ -25,12 +25,12 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   workEntryRowLabel,
-} from "@t3tools/client-runtime/work-log/thread-feed";
+} from "@kcode/client-runtime/work-log/thread-feed";
 import {
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
-} from "@t3tools/client-runtime/work-log/presentation";
+} from "@kcode/client-runtime/work-log/presentation";
 import {
   type AssistantCitation,
   type ChatAttachment,
@@ -40,15 +40,15 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
-} from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+} from "@kcode/shared/assistantCitations";
+import { replaceComposerContextReferences } from "@kcode/shared/composerContextReferences";
+import { formatDuration } from "@kcode/shared/orchestrationTimingCopy";
+import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@kcode/shared/proposedPlanText";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useRef, useState } from "react";
@@ -57,7 +57,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { kcodePlatform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -165,7 +165,7 @@ const SUMMARY_TOOL_SYMBOL = {
   browser: "safari",
   device: "iphone",
   "pull-request": "arrow.triangle.pull",
-  "t3-code": "sparkles",
+  "kcode": "sparkles",
 } as const;
 
 // apps/mobile's toolGroupSummarySymbolName.
@@ -334,7 +334,7 @@ export const CopyButton = memo(function CopyButton(props: {
       onPress={() => {
         const text = props.text;
         if (text.length === 0) return;
-        t3Platform().copyText(text);
+        kcodePlatform().copyText(text);
         setCopiedText(text);
         setTimeout(
           () => setCopiedText((current) => (current === text ? null : current)),
@@ -470,14 +470,14 @@ const UserMessage = memo(function UserMessage(props: {
         />
       ) : null}
       <View layout={USER_OUTER_LAYOUT}>
-        {presentation.attribution === "t3code" ? (
+        {presentation.attribution === "kcode" ? (
           <Text
             fontSize={11}
             fontWeight="medium"
             color={theme.muted}
             layout={USER_ATTRIBUTION_LAYOUT}
           >
-            {m(msg("Sent by T3 Code"))}
+            {m(msg("Sent by KCode"))}
           </Text>
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
@@ -892,7 +892,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   return (
     <Pressable
       onPress={() => {}}
-      onLongPress={() => t3Platform().copyText(props.row.getCopyText())}
+      onLongPress={() => kcodePlatform().copyText(props.row.getCopyText())}
       layout={{ paddingTop: 4, paddingBottom: 4, gap: 2 }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -952,7 +952,7 @@ const WorkRow = memo(function WorkRow(props: {
         }}
         onLongPress={() => {
           const id = row.id;
-          t3Platform().copyText(row.getCopyText());
+          kcodePlatform().copyText(row.getCopyText());
           setCopiedRowId(id);
           setTimeout(
             () => setCopiedRowId((current) => (current === id ? null : current)),

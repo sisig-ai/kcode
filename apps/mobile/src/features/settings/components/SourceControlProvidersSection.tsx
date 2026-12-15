@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isSourceControlProviderOffered } from "@kcode/client-runtime/operations/projects";
+import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import {
   readHostCredentialSettings,
   sourceControlClients,
@@ -10,8 +10,8 @@ import {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
-} from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId, SettingsSecretValue } from "@t3tools/contracts";
+} from "@kcode/client-runtime/source-control-clients";
+import type { EnvironmentId, SettingsSecretValue } from "@kcode/contracts";
 import * as Option from "effect/Option";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
@@ -324,7 +324,7 @@ export function SourceControlHostFieldsForm(props: {
         <View key={field.key} className="gap-1.5">
           {field.secret ? (
             <>
-              <Text className="text-2xs font-t3-bold tracking-[0.8px] uppercase text-foreground-muted">
+              <Text className="text-2xs font-kcode-bold tracking-[0.8px] uppercase text-foreground-muted">
                 {field.label}
               </Text>
               <SecretTextInput

@@ -1,8 +1,8 @@
-import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
-import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, type IssueRef } from "@t3tools/contracts";
+import { parsePullRequestAnchor } from "@kcode/shared/pullRequestAnchor";
+import { resolveChangeRequestLinkTarget } from "@kcode/client-runtime/change-request-links";
+import { sourceControlClients } from "@kcode/client-runtime/source-control-clients";
+import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, type IssueRef } from "@kcode/contracts";
 
 /** The PullRequest route for a change request link from a project, or null for the browser. */
 export function nativePullRequestDestination(

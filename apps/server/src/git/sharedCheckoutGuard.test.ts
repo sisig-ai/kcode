@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@kcode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -246,7 +246,7 @@ describe("assertCheckoutIdle", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-shared-guard-test-",
+        prefix: "kcode-shared-guard-test-",
       });
       const workspace = path.join(tempRoot, "workspace");
       const otherWorkspace = path.join(tempRoot, "other-workspace");
@@ -262,7 +262,7 @@ describe("assertCheckoutIdle", () => {
         yield* fileSystem.makeDirectory(dir, { recursive: true });
       }
       yield* fileSystem.writeFileString(
-        path.join(workspace, "t3.json"),
+        path.join(workspace, "kcode.json"),
         JSON.stringify({ ignoreRepositories: ["ignored-repo"] }),
       );
 

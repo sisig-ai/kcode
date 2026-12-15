@@ -2,22 +2,22 @@ import {
   hasRelayRoute,
   RelayConnectionRegistration,
   RelayConnectionTarget,
-} from "@t3tools/client-runtime/connection";
+} from "@kcode/client-runtime/connection";
 import {
   createManagedRelayQueryManager,
   deregisterManagedRelayEnvironment,
   ManagedRelay,
   managedRelaySessionAtom,
   setManagedRelaySession,
-} from "@t3tools/client-runtime/relay";
-import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
+} from "@kcode/client-runtime/relay";
+import { createRelayEnvironmentDiscoveryAtoms } from "@kcode/client-runtime/state/relay";
 import {
   createRuntimeCommand,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { T3Clerk } from "app-t3clerk";
+} from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentId } from "@kcode/contracts";
+import { KCodeClerk } from "app-kcodeclerk";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import type { ViewController } from "nitro-ui-renderer";
@@ -38,7 +38,7 @@ export interface CloudAccount {
   readonly email: string | null;
 }
 
-/** The signed-in T3 Connect account, or `null`. Read with `useAtomValue`. */
+/** The signed-in KCode Connect account, or `null`. Read with `useAtomValue`. */
 export const cloudAccountAtom = Atom.make<CloudAccount | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:cloud-account"),
@@ -66,7 +66,7 @@ export const cloudAccountLoadedAtom = Atom.make(false).pipe(
   Atom.withLabel("nitro:cloud-account-loaded"),
 );
 
-/** The account's registered servers, for the T3 Connect profile page. */
+/** The account's registered servers, for the KCode Connect profile page. */
 export const managedRelayQueries = createManagedRelayQueryManager(relayAtomRuntime);
 
 export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRuntime, {
@@ -79,8 +79,8 @@ export const deregisterRelayEnvironment = createRuntimeCommand(connectionAtomRun
   execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
 });
 
-let clerk: T3Clerk | undefined;
-const nativeClerk = () => (clerk ??= new T3Clerk());
+let clerk: KCodeClerk | undefined;
+const nativeClerk = () => (clerk ??= new KCodeClerk());
 
 let started: Promise<void> | undefined;
 let retryOnActiveInstalled = false;
@@ -153,8 +153,8 @@ export function startCloudAccount(): Promise<void> {
 }
 
 /**
- * Presents the T3 Account sheet (Clerk's sign-in, then its profile with `connectPage` as the
- * "T3 Connect" page). Signing out from the profile drops this device's relay state too.
+ * Presents the KCode Account sheet (Clerk's sign-in, then its profile with `connectPage` as the
+ * "KCode Connect" page). Signing out from the profile drops this device's relay state too.
  * `onAccountSignedIn` runs once the sheet closes on an account that signed in while it was open.
  */
 export async function presentCloudAccount(

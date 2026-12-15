@@ -1,0 +1,17 @@
+{
+  "name": "@kcode/mobile-review-diff-native",
+  "version": "0.0.0",
+  "private": true,
+  "expo-module": {
+    "ios": {
+      "modules": [
+        "KCodeReviewDiffModule"
+      ]
+    },
+    "android": {
+      "modules": [
+        "expo.modules.kcodereviewdiff.KCodeReviewDiffModule"
+      ]
+    }
+  }
+}

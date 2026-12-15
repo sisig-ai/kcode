@@ -3,9 +3,9 @@ import {
   deviceToolUpdateOwnership,
   deviceToolUpdatePolicy,
   deviceToolVersionLabels,
-} from "@t3tools/client-runtime/state/device";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+} from "@kcode/client-runtime/state/device";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@kcode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -15,7 +15,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { kcodePlatform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -92,7 +92,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   useEffect(() => {
     if (!focused || !foreground) return;
     const shaken = createShakeDetector();
-    const platform = t3Platform();
+    const platform = kcodePlatform();
     platform.setAccelerometerListener((x, y, z, timestamp) => {
       if (!shaken({ x, y, z, timestamp })) return;
       impactHaptic();

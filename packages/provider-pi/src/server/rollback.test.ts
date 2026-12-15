@@ -8,11 +8,11 @@ import {
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+} from "@kcode/contracts";
+import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@kcode/provider-testing/TestProviderHost";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,5 @@
-import { AgentFeedbackKind, AgentFeedbackTrace } from "@t3tools/contracts";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { AgentFeedbackKind, AgentFeedbackTrace } from "@kcode/contracts";
+import { resolveKCodeMcpToolId } from "@kcode/shared/kcodeMcpToolPresentation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -12,7 +12,7 @@ export const FEEDBACK_TRACE_TURNS = 5;
 
 const reportFields = {
   kind: AgentFeedbackKind,
-  subject: Schema.String.annotate({ description: "T3 tool name, `t3` command, or `general`." }),
+  subject: Schema.String.annotate({ description: "KCode tool name, `kcode` command, or `general`." }),
   expected: FeedbackText,
   actual: FeedbackText,
   workaround: FeedbackText.annotate({ description: "What you did instead, or empty." }),
@@ -48,7 +48,7 @@ export const FeedbackReport = Schema.Struct({
   trace: Schema.NullOr(FeedbackTrace),
 });
 
-/** What `t3_feedback` answers: the report, with only the size of what its trace attached. */
+/** What `kcode_feedback` answers: the report, with only the size of what its trace attached. */
 export const FeedbackSubmitResult = Schema.Struct({
   ...reportFields,
   ...storedFields,
@@ -58,7 +58,7 @@ export const FeedbackSubmitResult = Schema.Struct({
 export const FEEDBACK_AWAITING_APPROVAL_NOTE =
   "The user sees this report in a card and chooses there whether to send it and whether to include the conversation. Nothing is sent until they do, and you will not learn their choice. Do not wait for it or send it another way. Call again only if the user asks to change it; that shows a new card.";
 
-/** What `t3_feedback` answers for a requested report: shown to the user, not yet sent. */
+/** What `kcode_feedback` answers for a requested report: shown to the user, not yet sent. */
 export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
   note: Schema.String,
@@ -66,7 +66,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
-  "Agent feedback is off. Turn it on in T3 Code under Settings > Labs, then try again.";
+  "Agent feedback is off. Turn it on in KCode under Settings > Labs, then try again.";
 
 export class FeedbackOffError extends Schema.TaggedError<FeedbackOffError>()(
   "FeedbackOffError",
@@ -81,7 +81,7 @@ export type FeedbackSource = "mcp" | "cli";
 
 // Requested reports count when their card is shown, unprompted ones when stored.
 export const MAX_REPORTS_PER_TURN = 3;
-// Reports from no turn, such as `t3 feedback`, have no turn to count in.
+// Reports from no turn, such as `kcode feedback`, have no turn to count in.
 export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 
 // One machine sends a problem (a subject and the failed call it follows) once in this long, so a
@@ -124,118 +124,118 @@ export class FeedbackStorageError extends Schema.TaggedError<FeedbackStorageErro
   }
 }
 
-/** The MCP client label `t3 feedback` signs in with, so its reports count as `cli`. */
-export const FEEDBACK_CLI_CLIENT_LABEL = "t3 feedback cli";
+/** The MCP client label `kcode feedback` signs in with, so its reports count as `cli`. */
+export const FEEDBACK_CLI_CLIENT_LABEL = "kcode feedback cli";
 
-/** Listed `t3` command paths a report may name. */
-const T3_CLI_COMMANDS: ReadonlyArray<string> = [
-  "t3",
-  "t3 help",
-  "t3 serve",
-  "t3 app",
-  "t3 pair",
-  "t3 auth",
-  "t3 auth connect-device",
-  "t3 auth connect-device approve",
-  "t3 auth connect-device list",
-  "t3 auth connect-device revoke",
-  "t3 auth pairing",
-  "t3 auth pairing create",
-  "t3 auth pairing list",
-  "t3 auth pairing revoke",
-  "t3 auth session",
-  "t3 auth session issue",
-  "t3 auth session list",
-  "t3 auth session revoke",
-  "t3 environment",
-  "t3 environment link",
-  "t3 environment list",
-  "t3 environment unlink",
-  "t3 browser",
-  "t3 browser setup",
-  "t3 project",
-  "t3 project add",
-  "t3 project remove",
-  "t3 project rename",
-  "t3 thread",
-  "t3 thread list",
-  "t3 thread start",
-  "t3 thread send",
-  "t3 thread show",
-  "t3 feedback",
-  "t3 feedback list",
-  "t3 workflow",
-  "t3 workflow start",
-  "t3 workflow list",
-  "t3 workflow show",
-  "t3 workflow resume",
-  "t3 workflow cancel",
-  "t3 workflow signal",
-  "t3 workflow withdraw",
-  "t3 workflow questions",
-  "t3 workflow hooks",
-  "t3 workflow store",
-  "t3 workflow store list",
-  "t3 workflow store set",
-  "t3 workflow store delete",
-  "t3 up",
-  "t3 status",
-  "t3 service",
-  "t3 service install",
-  "t3 service restart",
-  "t3 service uninstall",
-  "t3 service status",
-  "t3 service protect",
-  "t3 update",
-  "t3 install",
-  "t3 uninstall",
-  "t3 theme",
-  "t3 theme set",
-  "t3 theme clear",
-  "t3 theme show",
-  "t3 trace",
-  "t3 trace summary",
-  "t3 doctor",
-  "t3 policy",
-  "t3 policy show",
-  "t3 policy check",
-  "t3 policy templates",
-  "t3 policy settings",
-  "t3 triage",
-  "t3 connect",
-  "t3 connect link",
-  "t3 connect login",
-  "t3 connect logout",
-  "t3 connect publish",
-  "t3 connect status",
-  "t3 connect unlink",
+/** Listed `kcode` command paths a report may name. */
+const KCODE_CLI_COMMANDS: ReadonlyArray<string> = [
+  "kcode",
+  "kcode help",
+  "kcode serve",
+  "kcode app",
+  "kcode pair",
+  "kcode auth",
+  "kcode auth connect-device",
+  "kcode auth connect-device approve",
+  "kcode auth connect-device list",
+  "kcode auth connect-device revoke",
+  "kcode auth pairing",
+  "kcode auth pairing create",
+  "kcode auth pairing list",
+  "kcode auth pairing revoke",
+  "kcode auth session",
+  "kcode auth session issue",
+  "kcode auth session list",
+  "kcode auth session revoke",
+  "kcode environment",
+  "kcode environment link",
+  "kcode environment list",
+  "kcode environment unlink",
+  "kcode browser",
+  "kcode browser setup",
+  "kcode project",
+  "kcode project add",
+  "kcode project remove",
+  "kcode project rename",
+  "kcode thread",
+  "kcode thread list",
+  "kcode thread start",
+  "kcode thread send",
+  "kcode thread show",
+  "kcode feedback",
+  "kcode feedback list",
+  "kcode workflow",
+  "kcode workflow start",
+  "kcode workflow list",
+  "kcode workflow show",
+  "kcode workflow resume",
+  "kcode workflow cancel",
+  "kcode workflow signal",
+  "kcode workflow withdraw",
+  "kcode workflow questions",
+  "kcode workflow hooks",
+  "kcode workflow store",
+  "kcode workflow store list",
+  "kcode workflow store set",
+  "kcode workflow store delete",
+  "kcode up",
+  "kcode status",
+  "kcode service",
+  "kcode service install",
+  "kcode service restart",
+  "kcode service uninstall",
+  "kcode service status",
+  "kcode service protect",
+  "kcode update",
+  "kcode install",
+  "kcode uninstall",
+  "kcode theme",
+  "kcode theme set",
+  "kcode theme clear",
+  "kcode theme show",
+  "kcode trace",
+  "kcode trace summary",
+  "kcode doctor",
+  "kcode policy",
+  "kcode policy show",
+  "kcode policy check",
+  "kcode policy templates",
+  "kcode policy settings",
+  "kcode triage",
+  "kcode connect",
+  "kcode connect link",
+  "kcode connect login",
+  "kcode connect logout",
+  "kcode connect publish",
+  "kcode connect status",
+  "kcode connect unlink",
 ];
 
 export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `t3-code-direct` for T3 tools it keeps out of Code Mode.
-const T3_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|t3[-_]?code(?:[-_]direct)?[.:/])/iu;
+// Codex also registers `kcode-direct` for KCode tools it keeps out of Code Mode.
+const KCODE_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|kcode[-_]?code(?:[-_]direct)?[.:/])/iu;
 
-/** The bare name of a registered T3 tool however a provider prefixed it, else undefined. */
-export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
-  const tool = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
+/** The bare name of a registered KCode tool however a provider prefixed it, else undefined. */
+export const resolveKCodeToolName = (name: string, toolNames: ReadonlyArray<string>) => {
+  const tool = resolveKCodeMcpToolId(name) ?? name.replace(KCODE_PREFIX, "");
   if (toolNames.includes(tool)) return tool;
-  // OpenCode 2 prefixes tools with `t3-code-<thread>_`, underscores and all: the longest name wins.
-  if (!/^t3-code-/iu.test(name)) return undefined;
+  // OpenCode 2 prefixes tools with `kcode-<thread>_`, underscores and all: the longest name wins.
+  if (!/^kcode-/iu.test(name)) return undefined;
   return toolNames
     .filter((candidate) => name.endsWith(`_${candidate}`))
     .toSorted((a, b) => b.length - a.length)[0];
 };
 
 /**
- * The stored subject: a T3 tool, a `t3` command, or `general` for anything else. An agent names
+ * The stored subject: a KCode tool, a `kcode` command, or `general` for anything else. An agent names
  * what it had trouble with, such as a bundled CLI; refusing that loses the report, and storing it
  * would send its free text.
  */
 export const resolveFeedbackSubject = (value: string, toolNames: ReadonlyArray<string>) => {
   const subject = value.trim();
-  if (T3_CLI_COMMANDS.includes(subject)) return subject;
-  return resolveT3ToolName(subject, toolNames) ?? "general";
+  if (KCODE_CLI_COMMANDS.includes(subject)) return subject;
+  return resolveKCodeToolName(subject, toolNames) ?? "general";
 };

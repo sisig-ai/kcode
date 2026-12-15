@@ -1,4 +1,4 @@
-import type { ProjectIconOverride } from "@t3tools/contracts";
+import type { ProjectIconOverride } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveProjectChipIcon } from "./projectIcon";
@@ -15,13 +15,13 @@ describe("resolveProjectChipIcon", () => {
   it("prefers a custom icon over the favicon", () => {
     expect(
       resolveProjectChipIcon(
-        project("t3code", { kind: "monogram", text: "Q7", color: "violet" }),
+        project("kcode", { kind: "monogram", text: "Q7", color: "violet" }),
         null,
         favicon,
       ),
     ).toEqual({ kind: "monogram", text: "Q7", color: "violet" });
     expect(
-      resolveProjectChipIcon(project("t3code", { kind: "emoji", emoji: "🚀" }), null, favicon),
+      resolveProjectChipIcon(project("kcode", { kind: "emoji", emoji: "🚀" }), null, favicon),
     ).toEqual({ kind: "emoji", emoji: "🚀" });
     expect(
       resolveProjectChipIcon(

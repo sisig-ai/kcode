@@ -3,12 +3,12 @@ import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   OrchestrationMessageContext,
-} from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+} from "@kcode/contracts";
+import { formatComposerContextReference } from "@kcode/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { t3Platform } from "../platform/native.ts";
+import { kcodePlatform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /**
@@ -46,7 +46,7 @@ let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function load() {
-  loading ??= t3Platform()
+  loading ??= kcodePlatform()
     .readCacheFile(DRAFTS_FILE)
     .catch(() => undefined)
     .then((raw) => {
@@ -88,7 +88,7 @@ function scheduleSave() {
                 ],
           ),
         );
-        return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+        return kcodePlatform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
       })
       // A failed write leaves the draft in memory; the next edit writes again.
       .catch(() => undefined);

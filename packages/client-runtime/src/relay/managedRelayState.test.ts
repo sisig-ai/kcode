@@ -1,8 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@kcode/contracts";
 import {
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
-} from "@t3tools/contracts/relay";
+} from "@kcode/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -64,9 +64,9 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
     createEnvironmentLinkChallenge: () => Effect.die("unused"),
     linkEnvironment: () => Effect.die("unused"),
     unlinkEnvironment: () => Effect.die("unused"),
-    getT3ChatLink: () => Effect.die("unused"),
-    createT3ChatLinkRequest: () => Effect.die("unused"),
-    unlinkT3Chat: () => Effect.die("unused"),
+    getKCodeChatLink: () => Effect.die("unused"),
+    createKCodeChatLinkRequest: () => Effect.die("unused"),
+    unlinkKCodeChat: () => Effect.die("unused"),
     getEnvironmentStatus: () =>
       Effect.succeed({
         environmentId: environment.environmentId,

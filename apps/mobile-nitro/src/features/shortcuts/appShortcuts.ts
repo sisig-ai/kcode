@@ -1,5 +1,5 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { AppShortcutItem } from "app-t3platform";
+import type { EnvironmentId, ThreadId } from "@kcode/contracts";
+import type { AppShortcutItem } from "app-kcodeplatform";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";

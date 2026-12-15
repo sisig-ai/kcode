@@ -2,8 +2,8 @@ import {
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
   type ComposerContextRecord,
-} from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+} from "@kcode/contracts";
+import { formatComposerContextReference } from "@kcode/shared/composerContextReferences";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -45,10 +45,10 @@ export function TerminalOutputScreen() {
       version: 1,
       kind: "terminal",
       contextId: ComposerContextId.make(randomUUID()),
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- context label sent to the agent with the terminal text
+      // oxlint-disable-next-line kcode/no-untranslated-copy -- context label sent to the agent with the terminal text
       label: `${params.terminalLabel} · visible lines ${range.start + 1}–${range.end + 1}`,
       terminalId: params.terminalId,
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- context label sent to the agent with the terminal text
+      // oxlint-disable-next-line kcode/no-untranslated-copy -- context label sent to the agent with the terminal text
       terminalLabel: `${params.terminalLabel} (visible output)`,
       lineStart: range.start + 1,
       lineEnd: range.end + 1,

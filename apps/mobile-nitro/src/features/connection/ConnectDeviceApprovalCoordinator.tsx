@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { unseenConnectDevices } from "@t3tools/client-runtime/connect-device-notices";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { unseenConnectDevices } from "@kcode/client-runtime/connect-device-notices";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
   type AuthPairingLink,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
 import { Fragment, useEffect, useRef } from "react";
@@ -26,7 +26,7 @@ import {
 } from "./connectDeviceApproval.ts";
 
 /**
- * apps/mobile's ConnectDeviceApprovalCoordinator: asks to approve T3 Connect devices waiting on
+ * apps/mobile's ConnectDeviceApprovalCoordinator: asks to approve KCode Connect devices waiting on
  * hosts that require it and this phone manages, and alerts on devices that got in on hosts that
  * do not.
  */
@@ -124,7 +124,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
       m(msg`New device signed in to ${{ environment: current.label }}`),
       unseen.length === 1
         ? m(
-            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
+            msg`${{ device: firstDevice }} connected through ${{ product: "KCode Connect" }}. If this was not you, remove it in Settings → Access in KCode on that computer.`,
           )
         : m(
             msg`${plural(
@@ -133,7 +133,7 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
                 one: part`${{ count: unseen.length }} device`,
                 other: part`${{ count: unseen.length }} devices`,
               },
-            )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
+            )} connected through ${{ product: "KCode Connect" }}. If this was not you, remove them in Settings → Access in KCode on that computer.`,
           ),
       [{ title: m(msg("OK")), style: "default" }],
     );

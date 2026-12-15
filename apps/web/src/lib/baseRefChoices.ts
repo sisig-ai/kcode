@@ -1,5 +1,5 @@
-import type { VcsRef } from "@t3tools/contracts";
-import { foldRefSearchText } from "@t3tools/shared/git";
+import type { VcsRef } from "@kcode/contracts";
+import { foldRefSearchText } from "@kcode/shared/git";
 
 export interface BaseRefChoice {
   readonly id: string;

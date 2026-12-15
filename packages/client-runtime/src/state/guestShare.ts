@@ -1,9 +1,9 @@
-import { managedCapabilityDenial, type ServerConfig } from "@t3tools/contracts";
+import { managedCapabilityDenial, type ServerConfig } from "@kcode/contracts";
 
 /**
  * Whether an environment offers "Share with guest": the user may create links there, and its
  * Guest links beta is on (Settings > Labs). The server refuses links while the beta is off.
- * Guests arrive through T3 Connect, so a policy that turns Connect off hides sharing too.
+ * Guests arrive through KCode Connect, so a policy that turns Connect off hides sharing too.
  */
 export function canShareWithGuest(
   permitted: boolean,

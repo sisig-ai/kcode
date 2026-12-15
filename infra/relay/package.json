@@ -1,5 +1,5 @@
 {
-  "name": "t3code-relay",
+  "name": "kcode-relay",
   "private": true,
   "type": "module",
   "scripts": {
@@ -22,9 +22,9 @@
     "@effect/sql-sqlite-do": "catalog:",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t3tools/client-runtime": "workspace:*",
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/shared": "workspace:*",
+    "@kcode/client-runtime": "workspace:*",
+    "@kcode/contracts": "workspace:*",
+    "@kcode/shared": "workspace:*",
     "alchemy": "catalog:",
     "drizzle-orm": "1.0.0-rc.5",
     "effect": "catalog:"

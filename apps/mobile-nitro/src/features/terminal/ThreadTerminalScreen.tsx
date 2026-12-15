@@ -1,6 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
+import type { KnownTerminalSession } from "@kcode/client-runtime/state/terminal";
 import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
@@ -9,7 +9,7 @@ import {
   sessionGrantsScope,
   type TerminalWriteInput,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { randomUUID, t3Platform } from "../../platform/native.ts";
+import { randomUUID, kcodePlatform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import {
@@ -453,7 +453,7 @@ function ThreadTerminal(props: {
         );
       },
     });
-  const readClipboard = async () => (await t3Platform().pastedText()) ?? "";
+  const readClipboard = async () => (await kcodePlatform().pastedText()) ?? "";
 
   const writeModifiedInput = (data: string) => {
     if (pendingModifier === null) {

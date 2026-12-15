@@ -1,7 +1,7 @@
 // @effect-diagnostics globalDate:off -- list rows read the wall clock for labels and snooze menus.
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@kcode/contracts";
+import type { SnoozePresetSetting } from "@kcode/contracts/settings";
+import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@kcode/shared/paletteSearch";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import {

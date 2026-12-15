@@ -3,7 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { PreparedConnection } from "@kcode/client-runtime/connection";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
@@ -13,7 +13,7 @@ import {
   type SpeechCustomWords,
   type SpeechPostProcessingOptions,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -118,8 +118,8 @@ vi.mock("../hooks/useSettings", () => ({
 }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
-vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
+vi.mock("@kcode/client-runtime/voice-input", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@kcode/client-runtime/voice-input")>()),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
     Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);
@@ -226,7 +226,7 @@ const THREAD_ENV = "thread-env";
 function setup(options: { readonly destination?: string | null } = {}) {
   mocks.settings = {};
   setDestination(options.destination ?? null);
-  if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
+  if (!options.destination) localStorage.removeItem("kcode:voice-audio-grant:v1");
   chooseTranscriptCleanup(false);
   mocks.primaryEnvironmentId = "primary-env";
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
@@ -335,7 +335,7 @@ it.each([["nothing is configured", {}]])(
     expect(mocks.committed).not.toHaveBeenCalled();
     expect(mocks.voice.state.phase).toBe("idle");
     expect(mocks.voice.transcriptionEnvironmentId).toBeNull();
-    expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
+    expect(localStorage.getItem("kcode:voice-audio-grant:v1")).toBeNull();
   },
 );
 
@@ -564,7 +564,7 @@ it("revokes across windows even before the storage event and survives stale pref
   document.body.append(other);
   try {
     const storage = other.contentWindow!.localStorage;
-    const key = "t3code:voice-audio-grant:v1";
+    const key = "kcode:voice-audio-grant:v1";
     const grant = JSON.parse(storage.getItem(key)!) as { id: string };
     const canSend = bindAudioGrant(grant.id);
     expect(canSend()).toBe(true);
@@ -593,7 +593,7 @@ it("revokes across windows even before the storage event and survives stale pref
 it("sends audio to OpenRouter only under a device grant naming the exact model", async () => {
   setup();
   mocks.cloudVoiceCapable.add("env-b");
-  const key = "t3code:voice-audio-grant:v1";
+  const key = "kcode:voice-audio-grant:v1";
   const destination = { kind: "cloud", environmentId: "env-b", provider: "openrouter" };
   window.localStorage.setItem(key, JSON.stringify({ id: "no-model", destination }));
   {

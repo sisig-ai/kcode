@@ -3,7 +3,7 @@ import {
   type ComposerContextClipboardFragment,
   type ComposerContextId,
   EnvironmentId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 
 const fragment: ComposerContextClipboardFragment = {
@@ -27,9 +27,9 @@ describe("writeCopiedSelectionComposerContext", () => {
   it("attaches context metadata and canonicalizes matched record labels for plain and markdown copies", () => {
     const attach = vi.fn().mockResolvedValue(undefined);
     const copied =
-      "Check [short](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
+      "Check [short](kcode-context://v1/file/file_1) and [other](kcode-context://v1/file/unknown_id)";
     const canonical =
-      "Check [index.ts](t3-context://v1/file/file_1) and [other](t3-context://v1/file/unknown_id)";
+      "Check [index.ts](kcode-context://v1/file/file_1) and [other](kcode-context://v1/file/unknown_id)";
 
     expect(
       writeCopiedSelectionComposerContext({ format: "plain", text: copied }, fragment, attach),

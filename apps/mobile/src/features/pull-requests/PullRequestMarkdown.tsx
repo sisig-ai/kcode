@@ -1,8 +1,8 @@
 import {
   splitPullRequestBody,
   type PullRequestBodySegment,
-} from "@t3tools/client-runtime/pull-request-markdown";
-import { markdownTaskMarkerOffset } from "@t3tools/shared/markdownTaskList";
+} from "@kcode/client-runtime/pull-request-markdown";
+import { markdownTaskMarkerOffset } from "@kcode/shared/markdownTaskList";
 import type { ReactNode } from "react";
 import { View } from "react-native";
 import { useProject } from "../../state/entities";
@@ -12,16 +12,16 @@ import {
   PullRequestMediaContext,
   usePullRequestMediaUrl,
 } from "./PullRequestMedia";
-import { videoMimeType } from "@t3tools/shared/video";
+import { videoMimeType } from "@kcode/shared/video";
 import { createContext, useContext, useMemo, useState } from "react";
 import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
-} from "@t3tools/client-runtime/pull-request-references";
+} from "@kcode/client-runtime/pull-request-references";
 import {
   sourceControlClients,
   type ReferenceAutolink,
-} from "@t3tools/client-runtime/source-control-clients";
+} from "@kcode/client-runtime/source-control-clients";
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";

@@ -9,7 +9,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 describe("starred", () => {
   it.effect("checks and stars only a valid repository, true only on 204", () => {
     const paths: Array<string> = [];
-    const starred = new Set(["user/starred/pingdotgg/t3code"]);
+    const starred = new Set(["user/starred/kcode/kcode"]);
     const api = Layer.mock(GitHubRest.GitHubRest)({
       rest: (input) => {
         paths.push(`${input.method ?? "GET"} ${input.path}`);
@@ -32,19 +32,19 @@ describe("starred", () => {
     return Effect.gen(function* () {
       const isStarred = yield* makeIsRepositoryStarred;
       const star = yield* makeStarRepository;
-      assert.isTrue(yield* isStarred("github.com", "pingdotgg/t3code"));
-      assert.isFalse(yield* isStarred("github.com", "pingdotgg/uploadthing"));
-      assert.isFalse(yield* isStarred("github.com", "pingdotgg/t3code/../../user"));
+      assert.isTrue(yield* isStarred("github.com", "kcode/kcode"));
+      assert.isFalse(yield* isStarred("github.com", "kcode/uploadthing"));
+      assert.isFalse(yield* isStarred("github.com", "kcode/kcode/../../user"));
       assert.isFalse(yield* isStarred("github.com", "../repos"));
-      assert.isTrue(yield* star("github.com", "pingdotgg/t3code"));
-      assert.isFalse(yield* star("github.com", "pingdotgg/uploadthing"));
-      assert.isFalse(yield* star("github.com", "pingdotgg/t3code/../../user"));
+      assert.isTrue(yield* star("github.com", "kcode/kcode"));
+      assert.isFalse(yield* star("github.com", "kcode/uploadthing"));
+      assert.isFalse(yield* star("github.com", "kcode/kcode/../../user"));
       assert.isFalse(yield* star("github.com", "../repos"));
       assert.deepStrictEqual(paths, [
-        "GET user/starred/pingdotgg/t3code",
-        "GET user/starred/pingdotgg/uploadthing",
-        "PUT user/starred/pingdotgg/t3code",
-        "PUT user/starred/pingdotgg/uploadthing",
+        "GET user/starred/kcode/kcode",
+        "GET user/starred/kcode/uploadthing",
+        "PUT user/starred/kcode/kcode",
+        "PUT user/starred/kcode/uploadthing",
       ]);
     }).pipe(Effect.provide(api));
   });

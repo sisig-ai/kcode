@@ -1,4 +1,4 @@
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@kcode/contracts";
 import { mFallback } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 

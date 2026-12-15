@@ -1,13 +1,13 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./kcode.ts";
 
 test(
   "Branch picker shortcut closes open popups before opening",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
-    await t3.open("/");
+  async ({ kcode, app, browser, screen }) => {
+    await kcode.project("demo");
+    await kcode.open("/");
 
     const branchTrigger = browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')

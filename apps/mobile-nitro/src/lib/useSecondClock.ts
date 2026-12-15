@@ -1,4 +1,4 @@
-import { secondTick } from "@t3tools/client-runtime/clock";
+import { secondTick } from "@kcode/client-runtime/clock";
 import { useSyncExternalStore } from "react";
 
 const subscribeInactive = () => () => {};

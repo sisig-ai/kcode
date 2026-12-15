@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "kcodeterminal"],
+  "apple": {
+    "moduleName": "KCodeTerminal"
+  },
+  "android": {
+    "namespace": ["app", "kcodeterminal"],
+    "cxxLibName": "KCodeTerminal"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/Vendor"]
+}

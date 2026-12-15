@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "kcodeplatform"],
+  "apple": {
+    "moduleName": "KCodePlatform"
+  },
+  "android": {
+    "namespace": ["app", "kcodeplatform"],
+    "cxxLibName": "KCodePlatform"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

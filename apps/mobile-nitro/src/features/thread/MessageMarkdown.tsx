@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@kcode/contracts";
+import { renderCodexInlineDirectivesAsMarkdown } from "@kcode/shared/codexMarkdownDirectives";
+import { resolvePathLinkTarget } from "@kcode/shared/fileLinks";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
-} from "@t3tools/shared/markdownLinks";
-import { resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+} from "@kcode/shared/markdownLinks";
+import { resolveWorkspaceFilePath, workspaceRelativeFilePath } from "@kcode/shared/path";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -189,7 +189,7 @@ function openImageInPreview(
   }
 }
 
-/** Resolves one inline/nested host image URL inside a list, blockquote, or table for T3MarkdownView. */
+/** Resolves one inline/nested host image URL inside a list, blockquote, or table for KCodeMarkdownView. */
 function InlineImageAssetResolver(props: {
   readonly environmentId: EnvironmentId;
   readonly href: string;

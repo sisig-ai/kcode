@@ -1,6 +1,6 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { imageMimeType } from "@t3tools/shared/image";
-import { videoMimeType } from "@t3tools/shared/video";
+import type { AssetResource, EnvironmentId } from "@kcode/contracts";
+import { imageMimeType } from "@kcode/shared/image";
+import { videoMimeType } from "@kcode/shared/video";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -121,7 +121,7 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
               libraryKind === "video" ? resolve(msg("Save video")) : resolve(msg("Save image")),
             icon: "tray.and.arrow.down",
             onPress: () => {
-              const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
+              const folder = libraryKind === "video" ? "Movies/KCode" : "Pictures/KCode";
               const toastMessage =
                 Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
               void saveToMediaLibrary(url, mimeType, media.name, toastMessage).then(

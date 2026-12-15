@@ -1,18 +1,18 @@
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import { providerClients } from "@kcode/client-runtime/provider-clients";
+import { normalizeProviderAccentColor } from "@kcode/client-runtime/state/provider-instance-display";
 import type {
   EnvironmentId,
   ServerProviderUsageWindow,
   ThreadId,
   UsageLimitsReport,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   collectProviderUsageLimits,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
-} from "@t3tools/shared/usageLimits";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+} from "@kcode/shared/usageLimits";
+import { limitsNotice } from "@kcode/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";

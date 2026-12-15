@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["KCodeComposerEditorModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.kcodecomposereditor.KCodeComposerEditorModule"]
+  }
+}

@@ -6,12 +6,12 @@ import {
   finishImageCompression,
   holdImageCompression,
 } from "./image-compression-hold.ts";
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./kcode.ts";
 
 test(
   "An image chosen in the previous thread leaves focus where it is in the current thread",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ kcode, app, browser, screen }) => {
     await browser.addInitScript(() => {
       const WorkerConstructor = window.Worker;
       window.Worker = class extends WorkerConstructor {
@@ -24,18 +24,18 @@ test(
       };
     });
     await holdImageCompression(browser);
-    const project = await t3.project("demo");
-    await t3.open();
+    const project = await kcode.project("demo");
+    await kcode.open();
     await browser.locator("[data-chat-provider-model-picker-label]").first().tap();
     await screen.getByRole("option", /Multi turn/).waitFor();
     await browser.keyboard.press("Escape");
-    const source = await t3.thread({
+    const source = await kcode.thread({
       project,
       title: "Image work",
       messages: ["First thread prompt"],
     });
-    await t3.thread({ project, title: "Other work", messages: ["Second thread prompt"] });
-    await t3.open(source);
+    await kcode.thread({ project, title: "Other work", messages: ["Second thread prompt"] });
+    await kcode.open(source);
 
     const input = '[data-chat-composer-form] input[type="file"]';
     await browser.locator(input).waitFor({ state: "attached" });

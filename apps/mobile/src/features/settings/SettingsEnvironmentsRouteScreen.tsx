@@ -2,8 +2,8 @@ import { useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
-import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { managedRelaySessionAtom } from "@kcode/client-runtime/relay";
+import type { EnvironmentId } from "@kcode/contracts";
 import { useRef, useState } from "react";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -130,7 +130,7 @@ export function SettingsEnvironmentsRouteScreen() {
           ) : undefined
         }
       >
-        {/* Its empty state would claim nothing is connected while saved T3 Connect rows are listed below. */}
+        {/* Its empty state would claim nothing is connected while saved KCode Connect rows are listed below. */}
         {localEnvironments.length > 0 || connectedCloudEnvironments.length === 0 ? (
           <LocalEnvironmentList
             environments={localEnvironments}

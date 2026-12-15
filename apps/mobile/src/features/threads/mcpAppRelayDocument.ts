@@ -1,9 +1,9 @@
-import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/shared/mcpApp";
+import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@kcode/shared/mcpApp";
 
 // Android exposes ReactNativeWebView to every frame. Only the relay knows the secret and can attest activation.
 export function mcpAppRelayDocument(src: string, allow: string, secret: string, proof: string) {
   const scriptValue = (value: string) => JSON.stringify(value).replace(/</g, "\\u003c");
-  // oxlint-disable-next-line t3code/no-untranslated-copy -- The relay contains only HTML and JavaScript.
+  // oxlint-disable-next-line kcode/no-untranslated-copy -- The relay contains only HTML and JavaScript.
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;display:block;width:100%;height:100%}</style></head>
 <body><script>(function(){
@@ -16,7 +16,7 @@ var dispose=function(){
   if(port){port.onmessage=null;port.close();port=undefined;}
   unconfirmed.clear();
 };
-var stop=function(reason){dispose();send({t3:reason});};
+var stop=function(reason){dispose();send({kcode:reason});};
 window.addEventListener("pagehide",function(e){if(e.isTrusted&&live)stop(port?"navigated":"unlinked");});
 frame.addEventListener("load",function(){
   if(!live)return;
@@ -27,7 +27,7 @@ frame.addEventListener("load",function(){
 window.addEventListener("message",function(e){
   if(!live||e.source!==frame.contentWindow)return;
   if(!port){
-    if(!e.data||e.data.t3!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
+    if(!e.data||e.data.kcode!==${scriptValue(MCP_APP_DOCUMENT_MESSAGE)}||e.data.proof!==proof||e.ports.length!==1){
       for(var candidate of e.ports)candidate.close();
       stop("unlinked");
       return;
@@ -49,7 +49,7 @@ window.addEventListener("message",function(e){
   unconfirmed.set(probe,e.data);
   port.postMessage({alive:probe++});
 });
-window.__t3McpAppReceive=function(m){if(live&&port)port.postMessage({message:m,origin:location.origin});};
+window.__kcodeMcpAppReceive=function(m){if(live&&port)port.postMessage({message:m,origin:location.origin});};
 frame.setAttribute("sandbox","allow-scripts allow-forms");
 frame.setAttribute("allow",${scriptValue(allow)});
 frame.setAttribute("referrerpolicy","no-referrer");

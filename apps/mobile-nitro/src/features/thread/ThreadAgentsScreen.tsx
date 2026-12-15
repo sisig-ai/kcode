@@ -1,31 +1,31 @@
 import { useAtomValue } from "@effect/atom-react";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { offersLinkedEnvironments } from "@kcode/client-runtime/link-request";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import {
   formatSubagentDisplayTitle,
   subagentDetailPreview,
   summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
+} from "@kcode/client-runtime/state/subagent-display";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
   projectedSubagentsToRuntime,
   promptTitle,
-} from "@t3tools/client-runtime/state/subagentRuntime";
+} from "@kcode/client-runtime/state/subagentRuntime";
 import {
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
   type SubagentThreadTarget,
   subagentThreadTarget,
-} from "@t3tools/client-runtime/state/thread-subagents";
+} from "@kcode/client-runtime/state/thread-subagents";
 import type {
   EnvironmentId,
   OrchestrationV2Subagent,
   ScopedThreadRef,
   ThreadId,
-} from "@t3tools/contracts";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+} from "@kcode/contracts";
+import { deriveSubagentElapsedMs } from "@kcode/shared/orchestrationTiming";
+import { formatDuration } from "@kcode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

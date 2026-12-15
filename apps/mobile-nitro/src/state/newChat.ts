@@ -1,6 +1,6 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
+import { managedRuntimeModeDenial } from "@kcode/client-runtime/contract-labels";
+import { deriveThreadTitleSeed } from "@kcode/client-runtime/operations";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -13,9 +13,9 @@ import {
   type RuntimeMode,
   type ServerConfig,
   ThreadId,
-} from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+} from "@kcode/contracts";
+import { resolveProjectSettings } from "@kcode/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@kcode/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -24,7 +24,7 @@ import { armLiveActivityForLocalWork } from "../features/notifications/pushRegis
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isScratchProject } from "@kcode/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
@@ -131,7 +131,7 @@ export function projectSettingsOf(config: ServerConfig | null, project: Environm
 /**
  * The model a new thread starts on when the composer has no pick, as apps/mobile resolves it:
  * the project's default, else the provider default, swapped for the fallback while its limit is
- * spent. The t3.json project file's overrides are not read.
+ * spent. The kcode.json project file's overrides are not read.
  */
 export function defaultNewThreadModel(
   config: ServerConfig | null,

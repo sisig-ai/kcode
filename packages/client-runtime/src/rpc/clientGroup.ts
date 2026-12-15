@@ -5,7 +5,7 @@ import {
   RpcScopeAuthorization,
   WsOrchestrationV2SubscribeShellRpc,
   WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { RpcSchema } from "effect/rpc";

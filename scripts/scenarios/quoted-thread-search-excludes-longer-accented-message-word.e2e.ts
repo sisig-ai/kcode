@@ -2,17 +2,17 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { KCODE_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./kcode.ts";
 
 test(
   "Quoted single-word search excludes longer message words after an accent",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
+  async ({ kcode, app, screen }) => {
+    const project = await kcode.project("demo");
     await runPromise(
       Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(KCODE_HOME, app.baseUrl);
         yield* client.subscribeServerConfig({}).pipe(
           Stream.filter((event) => {
             const providers =
@@ -36,8 +36,8 @@ test(
       ["Lunch notes", "Cafe\u0301teria"],
       ["Break notes", "Cafe today"],
     ] as const) {
-      const thread = await t3.thread({ project, title, messages: ["Start"] });
-      await t3.open(thread);
+      const thread = await kcode.thread({ project, title, messages: ["Start"] });
+      await kcode.open(thread);
       await screen.getByText("first fixture turn complete").waitFor();
       const composer = screen.getByRole("textbox");
       await composer.fill(message);

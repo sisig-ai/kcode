@@ -7,7 +7,7 @@ import {
   ProjectId,
   type ServerConfig,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 import {
   clampAutoSettleDays,
@@ -45,7 +45,7 @@ describe("scopedServerSettings", () => {
         label: "Studio",
         serverConfig: makeConfig({
           branchNamingMode: "static",
-          branchNamePrefix: "t3/",
+          branchNamePrefix: "kcode/",
           projectSettingsOverrides: {
             [proj1]: { branchNamePrefix: "feat/" },
           },

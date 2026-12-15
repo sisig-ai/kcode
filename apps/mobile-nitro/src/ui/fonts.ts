@@ -7,7 +7,7 @@ import dmSansRegular from "../assets/fonts/DMSans_400Regular.ttf";
 import dmSansMedium from "../assets/fonts/DMSans_500Medium.ttf";
 import dmSansBold from "../assets/fonts/DMSans_700Bold.ttf";
 import mesloRegular from "../assets/fonts/MesloLGS-NF-Regular.ttf";
-import { t3Platform } from "../platform/native.ts";
+import { kcodePlatform } from "../platform/native.ts";
 import { preferencesAtom } from "../state/preferences.ts";
 import {
   resolveAppearance,
@@ -62,7 +62,7 @@ function registerAssetOnce(asset: FontAsset | undefined): void {
   if (asset === undefined || registeredAssets.has(asset)) return;
   registeredAssets.add(asset);
   try {
-    t3Platform().registerFontAsset(asset);
+    kcodePlatform().registerFontAsset(asset);
   } catch {
     // Non-fatal: system font fallback remains available.
   }

@@ -1,20 +1,20 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@kcode/client-runtime/errors";
+import { runAtomCommand, squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
+import { limitRecoveryOwnsSnooze } from "@kcode/client-runtime/state/thread-execution";
+import type { EnvironmentId } from "@kcode/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
-} from "@t3tools/shared/usageLimits";
+} from "@kcode/shared/usageLimits";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { kcodePlatform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed } from "../../state/threadList.ts";
 import { threadEnvironment } from "../../state/threads.ts";
@@ -123,7 +123,7 @@ export function UsageLimitRecoveryCard(props: {
         label: m(msg("Copy request for admin")),
         run: () => {
           setError(null);
-          t3Platform().copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST);
+          kcodePlatform().copyText(CHATGPT_WORKSPACE_ADMIN_REQUEST);
           setCopied(true);
         },
       }
@@ -132,7 +132,7 @@ export function UsageLimitRecoveryCard(props: {
         run: () => {
           setError(null);
           setActionPending(true);
-          void t3Platform()
+          void kcodePlatform()
             .openURL(CHATGPT_USAGE_URL)
             .then((opened) => {
               if (!opened)

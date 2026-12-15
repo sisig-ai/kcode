@@ -3,14 +3,14 @@ import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
   matchComposerThreadItems,
-} from "@t3tools/client-runtime/composerThreadItems";
-import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
-import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+} from "@kcode/client-runtime/composerThreadItems";
+import { offersLinkedEnvironments } from "@kcode/client-runtime/link-request";
+import { pullRequestComposerContext } from "@kcode/client-runtime/pull-request-agent-tasks";
+import { threadPullRequestKeyOf } from "@kcode/client-runtime/thread-pull-requests";
 import {
   formatComposerModelMention,
   rankComposerModelMentions,
-} from "@t3tools/client-runtime/composer-model-mentions";
+} from "@kcode/client-runtime/composer-model-mentions";
 import {
   dedupeProviderSkillsByName,
   getProviderSkillsForSlashMenu,
@@ -20,7 +20,7 @@ import {
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
+} from "@kcode/client-runtime/providerSkills";
 import {
   AuthFilesystemReadScope,
   type ComposerContextRecord,
@@ -36,29 +36,29 @@ import {
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
   type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
-} from "@t3tools/shared/composerPullRequestMatches";
+} from "@kcode/shared/composerPullRequestMatches";
 import {
   formatComposerContextReference,
   threadContextRecord,
-} from "@t3tools/shared/composerContextReferences";
+} from "@kcode/shared/composerContextReferences";
 import {
   type ComposerTrigger,
   type ComposerTriggerKind,
   serializeComposerFileLink,
-} from "@t3tools/shared/composerTrigger";
-import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+} from "@kcode/shared/composerTrigger";
+import { sanitizeComposerContextLabel } from "@kcode/shared/composerContextReferences";
+import { formatProviderSkillDisplayName } from "@kcode/shared/inlineSkills";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
   scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
-import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+} from "@kcode/shared/searchRanking";
+import { USAGE_LIMITS_COMMAND } from "@kcode/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
@@ -107,7 +107,7 @@ type CommandItem =
     }
   | {
       readonly id: string;
-      /** T3's own commands, which the composer runs rather than sends. */
+      /** KCode's own commands, which the composer runs rather than sends. */
       readonly type: "command";
       readonly command: "side" | "btw" | "clear" | "usage";
       readonly label: string;
@@ -246,7 +246,7 @@ const PULL_REQUEST_STATE_LABELS = {
   merged: msg({ context: "pull request state" })`merged`,
 } as const;
 
-/** `/`: apps/mobile's T3 and provider commands, then skills. */
+/** `/`: apps/mobile's KCode and provider commands, then skills. */
 function slashItems(input: {
   readonly trigger: ComposerTrigger;
   readonly provider: ServerProvider | null;
@@ -280,7 +280,7 @@ function slashItems(input: {
       });
     }
   };
-  // Providers expand commands only at the start of a message, and T3's own run only there too.
+  // Providers expand commands only at the start of a message, and KCode's own run only there too.
   if (input.trigger.rangeStart === 0 && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));

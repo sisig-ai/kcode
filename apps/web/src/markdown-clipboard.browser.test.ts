@@ -25,10 +25,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "bare web addresses that URL normalization rewrites",
       plain:
-        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
-      html: '<p>See <a href="https://t3.codes/">https://t3.codes</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://t3.codes/docs">https://T3.CODES/docs</a>, <a href="https://t3.codes/docs">https://t3.codes:443/docs</a>, <a href="http://t3.codes/docs">http://t3.codes:80/docs</a>, <a href="https://t3.codes/?q=1">https://t3.codes?q=1</a>, and <a href="https://t3.codes/#top">https://t3.codes#top</a>.</p>',
+        "See https://kcode.local, https://de.wikipedia.org/wiki/Straße, https://KCode.CODES/docs, https://kcode.local:443/docs, http://kcode.local:80/docs, https://kcode.local?q=1, and https://kcode.local#top.",
+      html: '<p>See <a href="https://kcode.local/">https://kcode.local</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://kcode.local/docs">https://KCode.CODES/docs</a>, <a href="https://kcode.local/docs">https://kcode.local:443/docs</a>, <a href="http://kcode.local/docs">http://kcode.local:80/docs</a>, <a href="https://kcode.local/?q=1">https://kcode.local?q=1</a>, and <a href="https://kcode.local/#top">https://kcode.local#top</a>.</p>',
       expected:
-        "See https://t3.codes, https://de.wikipedia.org/wiki/Straße, https://T3.CODES/docs, https://t3.codes:443/docs, http://t3.codes:80/docs, https://t3.codes?q=1, and https://t3.codes#top.",
+        "See https://kcode.local, https://de.wikipedia.org/wiki/Straße, https://KCode.CODES/docs, https://kcode.local:443/docs, http://kcode.local:80/docs, https://kcode.local?q=1, and https://kcode.local#top.",
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);

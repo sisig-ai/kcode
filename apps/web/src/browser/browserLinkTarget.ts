@@ -2,7 +2,7 @@ import {
   AuthPreviewOperateScope,
   type BrowserLinkTarget,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
 import { readEnvironmentScope } from "~/state/session";

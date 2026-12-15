@@ -1,11 +1,11 @@
-import { TokenStore } from "@t3tools/client-runtime/authorization";
+import { TokenStore } from "@kcode/client-runtime/authorization";
 import {
   ConnectionTransientError,
   CredentialStore,
   makePullRequestRoutingPermissions,
   ProfileStore,
   PullRequestRoutingPermissions,
-} from "@t3tools/client-runtime/connection";
+} from "@kcode/client-runtime/connection";
 import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
@@ -17,7 +17,7 @@ import {
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
   setRoutesInCatalog,
-} from "@t3tools/client-runtime/platform";
+} from "@kcode/client-runtime/platform";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,10 +28,10 @@ import * as Semaphore from "effect/Semaphore";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
-import { t3Platform } from "../platform/native.ts";
+import { kcodePlatform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
 
-const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
+const CONNECTION_CATALOG_KEY = "kcode.connection-catalog.v1";
 
 const CatalogJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeCatalog = Schema.decodeEffect(CatalogJson);
@@ -61,7 +61,7 @@ const makeCatalog = Effect.gen(function* () {
     const raw = yield* Effect.try({
       try: () => {
         markStartupPhase("Connection catalog read started");
-        const item = t3Platform().getSecureItem(CONNECTION_CATALOG_KEY);
+        const item = kcodePlatform().getSecureItem(CONNECTION_CATALOG_KEY);
         markStartupPhase("Connection catalog read finished");
         return item;
       },
@@ -83,7 +83,7 @@ const makeCatalog = Effect.gen(function* () {
         const next = transform(yield* load);
         const raw = yield* encodeCatalog(next).pipe(Effect.mapError(catalogError("encode")));
         yield* Effect.try({
-          try: () => t3Platform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
+          try: () => kcodePlatform().setSecureItem(CONNECTION_CATALOG_KEY, raw),
           catch: catalogError("save"),
         });
         yield* Ref.set(cached, Option.some(next));

@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - Stands in for an Electron debugger.
 import { describe, expect, it } from "@effect/vitest";
-import { DesktopBrowserEvent } from "@t3tools/contracts";
+import { DesktopBrowserEvent } from "@kcode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -52,7 +52,7 @@ const command = (
     encodeJson({
       type: "cdp",
       ...key,
-      message: encodeJson({ id, method, params: { id }, sessionId: "t3-preview-page" }),
+      message: encodeJson({ id, method, params: { id }, sessionId: "kcode-preview-page" }),
     }),
   );
 
@@ -159,7 +159,7 @@ const makeDebuggee = (
 };
 
 /** Commands wait behind a focus emulation change; it settles within a macrotask. */
-// oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
+// oxlint-disable-next-line kcode/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
 const settle = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
 
 const takeEvents = (host: DesktopBrowserHost.DesktopBrowserHost["Service"], count: number) =>
@@ -336,7 +336,7 @@ describe("DesktopBrowserHost", () => {
           encodeJson({
             type: "cdp",
             ...key,
-            message: encodeJson({ id, method, sessionId: "t3-preview-page" }),
+            message: encodeJson({ id, method, sessionId: "kcode-preview-page" }),
           }),
         );
       yield* command(1, "Page.captureScreenshot");
@@ -377,7 +377,7 @@ describe("DesktopBrowserHost", () => {
               id,
               method: "Page.captureScreenshot",
               params,
-              sessionId: "t3-preview-page",
+              sessionId: "kcode-preview-page",
             }),
           }),
         );
@@ -749,9 +749,9 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
-      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "t3-preview-page-1" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "kcode-preview-page-1" });
+      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "kcode-preview-page-2" });
+      yield* raw({ id: 5, method: "Page.stopScreencast", sessionId: "kcode-preview-page-1" });
       yield* settle;
       debuggee.release();
       yield* settle;
@@ -760,7 +760,7 @@ describe("DesktopBrowserHost", () => {
       yield* raw({
         id: 6,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-2" },
+        params: { sessionId: "kcode-preview-page-2" },
       });
       yield* settle;
       expect(painting).toEqual([true, false]);
@@ -781,22 +781,22 @@ describe("DesktopBrowserHost", () => {
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       yield* raw({ id: 2, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect([yield* Queue.take(replies), yield* Queue.take(replies)]).toEqual([1, 2]);
-      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "t3-preview-page-1" });
-      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "t3-preview-page-2" });
+      yield* raw({ id: 3, method: "Page.startScreencast", sessionId: "kcode-preview-page-1" });
+      yield* raw({ id: 4, method: "Page.startScreencast", sessionId: "kcode-preview-page-2" });
       yield* settle;
       debuggee.release();
       // Streamers go without stopping, such as viewers that closed.
       yield* raw({
         id: 5,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-1" },
+        params: { sessionId: "kcode-preview-page-1" },
       });
       yield* settle;
       expect(nativeStops(), "stopped the screencast another session still streams").toBe(0);
       yield* raw({
         id: 6,
         method: "Target.detachFromTarget",
-        params: { sessionId: "t3-preview-page-2" },
+        params: { sessionId: "kcode-preview-page-2" },
       });
       const answered = [];
       for (let reply = 0; reply < 4; reply++) answered.push(yield* Queue.take(replies));
@@ -958,7 +958,7 @@ describe("DesktopBrowserHost", () => {
         id: 10,
         method: "Input.dispatchKeyEvent",
         params: { id: 10, type: "rawKeyDown" },
-        sessionId: "t3-preview-page-1",
+        sessionId: "kcode-preview-page-1",
       });
       yield* command(host, 11, "Input.insertText");
       yield* command(host, 12, "Input.dispatchKeyEvent");

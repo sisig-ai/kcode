@@ -1,9 +1,9 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { EnvironmentId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as NetService from "@t3tools/shared/Net";
+import { EnvironmentId } from "@kcode/contracts";
+import * as HostProcess from "@kcode/shared/HostProcess";
+import * as NetService from "@kcode/shared/Net";
 import { expect, it } from "@effect/vitest";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
@@ -594,7 +594,7 @@ it.effect.each([{ case: "the environment reports nothing on the probe port", ref
   ({ refused }) =>
     Effect.gen(function* () {
       const endpoint = yield* listenRefusingEndpoint(
-        refused ? { "x-t3-tunnel-port-refused": "1" } : {},
+        refused ? { "x-kcode-tunnel-port-refused": "1" } : {},
       );
       const remotePort = yield* unusedPort;
       const tunnel = yield* makeTunnel(

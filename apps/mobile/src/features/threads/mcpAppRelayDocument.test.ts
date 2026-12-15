@@ -1,4 +1,4 @@
-import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/shared/mcpApp";
+import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@kcode/shared/mcpApp";
 import { expect, it, vi } from "vite-plus/test";
 
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument";
@@ -39,7 +39,7 @@ function runRelay() {
     addEventListener: (type: string, listener: Listener) => {
       listeners.set(type, listener);
     },
-    __t3McpAppReceive: undefined as ((message: unknown) => void) | undefined,
+    __kcodeMcpAppReceive: undefined as ((message: unknown) => void) | undefined,
   };
   // The relay exists only as page source; this runs that source.
   new Function("window", "document", "navigator", "location", script)(
@@ -54,22 +54,22 @@ function runRelay() {
     fromFrame: (data: unknown, ports: ReadonlyArray<unknown> = []) =>
       listeners.get("message")!({ source: frameWindow, data, ports }),
     frameLoaded: () => listeners.get("frame:load")!({}),
-    toApp: (message: unknown) => page.__t3McpAppReceive!(message),
+    toApp: (message: unknown) => page.__kcodeMcpAppReceive!(message),
   };
 }
 
 it("relays nothing for a frame whose document did not hand over a port", () => {
   const relay = runRelay();
   relay.fromFrame(REQUEST);
-  expect(relay.relayed).toEqual([{ t3: "unlinked" }]);
+  expect(relay.relayed).toEqual([{ kcode: "unlinked" }]);
 
   // The frame's next page gets the same window, and nothing more.
   relay.frameLoaded();
   relay.fromFrame({ ...REQUEST, id: 2 });
-  relay.fromFrame({ t3: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [makePort()]);
+  relay.fromFrame({ kcode: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [makePort()]);
   relay.fromFrame({ ...REQUEST, id: 3 });
   relay.toApp({ jsonrpc: "2.0", id: 1, result: {} });
-  expect(relay.relayed).toEqual([{ t3: "unlinked" }]);
+  expect(relay.relayed).toEqual([{ kcode: "unlinked" }]);
   expect(relay.toFrameWindow).toEqual([]);
 });
 
@@ -86,9 +86,9 @@ function makePort(toPort: Array<unknown> = []) {
 it("closes an unverified port and does not establish a bridge", () => {
   const relay = runRelay();
   const port = makePort();
-  relay.fromFrame({ t3: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" }, [port]);
+  relay.fromFrame({ kcode: MCP_APP_DOCUMENT_MESSAGE, proof: "other-document" }, [port]);
   expect(port.close).toHaveBeenCalledOnce();
-  expect(relay.relayed).toEqual([{ t3: "unlinked" }]);
+  expect(relay.relayed).toEqual([{ kcode: "unlinked" }]);
 });
 
 it("reports a loaded document that sends no bootstrap", () => {
@@ -97,7 +97,7 @@ it("reports a loaded document that sends no bootstrap", () => {
     const relay = runRelay();
     relay.frameLoaded();
     vi.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);
-    expect(relay.relayed).toEqual([{ t3: "unlinked" }]);
+    expect(relay.relayed).toEqual([{ kcode: "unlinked" }]);
   } finally {
     vi.useRealTimers();
   }
@@ -107,7 +107,7 @@ it("relays confirmed messages only while the document is live", () => {
   const relay = runRelay();
   const toPort: Array<unknown> = [];
   const port = makePort(toPort);
-  relay.fromFrame({ t3: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [port]);
+  relay.fromFrame({ kcode: MCP_APP_DOCUMENT_MESSAGE, proof: PROOF }, [port]);
   relay.fromFrame(REQUEST);
   expect(relay.relayed).toEqual([]);
   expect(toPort).toEqual([{ alive: 0 }]);
@@ -124,7 +124,7 @@ it("relays confirmed messages only while the document is live", () => {
   fromPort({ data: { alive: 1 } });
   relay.toApp({ jsonrpc: "2.0", id: 1, result: {} });
   expect(port.close).toHaveBeenCalledOnce();
-  expect(relay.relayed).toEqual([REQUEST, { t3: "navigated" }]);
+  expect(relay.relayed).toEqual([REQUEST, { kcode: "navigated" }]);
   expect(toPort).toHaveLength(3);
   expect(relay.toFrameWindow).toEqual([]);
 });

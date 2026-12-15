@@ -1,21 +1,21 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@kcode/contracts";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { MOBILE, MOBILE_T3_HOME } from "../e2e.config.ts";
-import { IOS, test } from "./t3-mobile.ts";
-import { rpcClient, runPromise } from "./t3.ts";
+import { MOBILE, MOBILE_KCODE_HOME } from "../e2e.config.ts";
+import { IOS, test } from "./kcode-mobile.ts";
+import { rpcClient, runPromise } from "./kcode.ts";
 
-test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, device }) => {
-  const project = await t3.project("demo");
+test("Mobile Usage formats costs in German", IOS, async ({ kcode, app, screen, device }) => {
+  const project = await kcode.project("demo");
   await runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const sessionDir = path.join(MOBILE_T3_HOME, "pi-history");
+      const sessionDir = path.join(MOBILE_KCODE_HOME, "pi-history");
       const timestamp = DateTime.formatIso(yield* DateTime.now);
       yield* fs.makeDirectory(sessionDir, { recursive: true });
       yield* fs.writeFileString(
@@ -38,7 +38,7 @@ test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, devi
           .map((entry) => JSON.stringify(entry))
           .join("\n") + "\n",
       );
-      const client = yield* rpcClient(MOBILE_T3_HOME, `http://127.0.0.1:${MOBILE.serverPort}`);
+      const client = yield* rpcClient(MOBILE_KCODE_HOME, `http://127.0.0.1:${MOBILE.serverPort}`);
       yield* client["server.updateSettings"]({
         patch: {},
         providerInstanceMutation: {
@@ -48,7 +48,7 @@ test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, devi
             driver: ProviderDriverKind.make("pi"),
             enabled: true,
             usageAccess: "allowed",
-            config: { binaryPath: path.join(MOBILE_T3_HOME, "bin", "no-model") },
+            config: { binaryPath: path.join(MOBILE_KCODE_HOME, "bin", "no-model") },
             environment: [
               { name: "PI_CODING_AGENT_SESSION_DIR", value: sessionDir, sensitive: false },
             ],
@@ -59,13 +59,13 @@ test("Mobile Usage formats costs in German", IOS, async ({ t3, app, screen, devi
   );
 
   await app.clearState().catch(() => {});
-  await t3.open();
+  await kcode.open();
   await screen.getByText("demo", { exact: false }).first().waitFor({ timeout: 120_000 });
-  await device.openLink("t3code-dev://settings/language", { app: "com.t3tools.t3code.dev" });
+  await device.openLink("kcode-dev://settings/language", { app: "com.kcode.kcode.dev" });
   await device.alert("accept").catch(() => {});
   await screen.getByLabel("Deutsch", { exact: true }).tap();
   await screen.getByText("Sprache", { exact: true }).first().waitFor();
-  await device.openLink("t3code-dev://settings/usage?tab=usage", { app: "com.t3tools.t3code.dev" });
+  await device.openLink("kcode-dev://settings/usage?tab=usage", { app: "com.kcode.kcode.dev" });
   await device.alert("accept").catch(() => {});
   const cost = screen.getByText(/^(?:\$0\.02|0,02\s?\$)\*$/);
   await cost.waitFor();

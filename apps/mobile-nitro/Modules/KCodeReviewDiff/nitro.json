@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "kcodereviewdiff"],
+  "apple": {
+    "moduleName": "KCodeReviewDiff"
+  },
+  "android": {
+    "namespace": ["app", "kcodereviewdiff"],
+    "cxxLibName": "KCodeReviewDiff"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

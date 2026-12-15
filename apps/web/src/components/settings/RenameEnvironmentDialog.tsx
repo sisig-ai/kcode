@@ -1,9 +1,9 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+} from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentId } from "@kcode/contracts";
 import { useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 

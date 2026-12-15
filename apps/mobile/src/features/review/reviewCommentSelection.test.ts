@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import { upgradeLegacyContextMessage } from "@kcode/shared/composerContextLegacy";
 
 import {
   formatReviewCommentContext,

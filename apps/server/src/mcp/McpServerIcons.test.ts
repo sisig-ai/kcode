@@ -54,7 +54,7 @@ const iconServer = Effect.acquireRelease(
               response.writeHead(200, { "content-type": "image/x-icon" });
               return response.end("ico");
             }
-            if (request.headers.authorization !== "Bearer t3-token") {
+            if (request.headers.authorization !== "Bearer kcode-token") {
               response.writeHead(401);
               return response.end();
             }
@@ -94,7 +94,7 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
   Effect.gen(function* () {
     const { url } = yield* iconServer;
     const icons = yield* McpServerIcons.McpServerIcons;
-    assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer t3-token" }), PIXEL);
+    assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer kcode-token" }), PIXEL);
     assert.strictEqual(
       yield* icons.iconFor(url),
       `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,

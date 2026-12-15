@@ -7,11 +7,11 @@ import {
   type McpAppCallToolResult,
   type McpAppHost,
   type McpAppHostContext,
-} from "@t3tools/client-runtime/mcp-apps";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { type EnvironmentId, ThreadId, type TurnItemId } from "@t3tools/contracts";
+} from "@kcode/client-runtime/mcp-apps";
+import { runAtomCommand, squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
+import { turnItemDetailRevision } from "@kcode/client-runtime/work-log/item-detail";
+import { type EnvironmentId, ThreadId, type TurnItemId } from "@kcode/contracts";
 import {
   clampMcpAppHeight,
   MCP_APP_DOCUMENT_MESSAGE,
@@ -19,8 +19,8 @@ import {
   mcpAppFileName,
   mcpAppReferencesEqual,
   type McpAppReference,
-} from "@t3tools/shared/mcpApp";
-import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
+} from "@kcode/shared/mcpApp";
+import { mcpAppFromToolItem } from "@kcode/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
 import { AsyncResult } from "effect/reactivity";
@@ -29,7 +29,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { randomUUID, t3Platform } from "../../platform/native.ts";
+import { randomUUID, kcodePlatform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { mcpAppEnvironment } from "../../state/mcpApps.ts";
@@ -46,7 +46,7 @@ import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
-const PRODUCT_NAME = "T3 Code";
+const PRODUCT_NAME = "KCode";
 const INLINE_MAX_HEIGHT = 420;
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
@@ -58,7 +58,7 @@ function inlineHeight(height: number | undefined): number | undefined {
 /**
  * apps/mobile's mcpAppRelayDocument: the sandboxed app frame talks to the host only through this
  * page, which wraps what it relays with a secret and attests activation. Host messages arrive as
- * `{t3Host}` events the native view posts to this window, which no frame can forge.
+ * `{kcodeHost}` events the native view posts to this window, which no frame can forge.
  */
 function relayDocument(src: string, allow: string, secret: string) {
   const attribute = (value: string) =>
@@ -68,12 +68,12 @@ function relayDocument(src: string, allow: string, secret: string) {
 <body><iframe id="app" sandbox="allow-scripts allow-forms" allow="${attribute(allow)}"></iframe>
 <script>(function(){var frame=document.getElementById("app"),secret=${JSON.stringify(secret)},loads=0,live=true;
 var send=function(m){var u=navigator.userActivation;window.ReactNativeWebView.postMessage(JSON.stringify({secret:secret,active:!!(u&&u.isActive)&&document.activeElement===frame,message:m}));};
-frame.addEventListener("load",function(){loads+=1;if(loads>1&&live){live=false;send({t3:"navigated"});}});
+frame.addEventListener("load",function(){loads+=1;if(loads>1&&live){live=false;send({kcode:"navigated"});}});
 var port=null,unconfirmed=Object.create(null),waiting=0,probe=0;
-window.addEventListener("message",function(e){if(e.source===window){if(live&&port&&e.data&&typeof e.data==="object"&&"t3Host" in e.data)port.postMessage({message:e.data.t3Host,origin:location.origin});return;}
+window.addEventListener("message",function(e){if(e.source===window){if(live&&port&&e.data&&typeof e.data==="object"&&"kcodeHost" in e.data)port.postMessage({message:e.data.kcodeHost,origin:location.origin});return;}
 if(!live||e.source!==frame.contentWindow)return;
-if(!port){if(e.data&&e.data.t3===${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)}&&e.ports[0]){port=e.ports[0];
-port.onmessage=function(r){var k=r.data&&r.data.alive;if(live&&k in unconfirmed){var m=unconfirmed[k];delete unconfirmed[k];waiting-=1;send(m);}};}else{live=false;send({t3:"unlinked"});}return;}
+if(!port){if(e.data&&e.data.kcode===${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)}&&e.ports[0]){port=e.ports[0];
+port.onmessage=function(r){var k=r.data&&r.data.alive;if(live&&k in unconfirmed){var m=unconfirmed[k];delete unconfirmed[k];waiting-=1;send(m);}};}else{live=false;send({kcode:"unlinked"});}return;}
 if(waiting<256){unconfirmed[probe]=e.data;waiting+=1;port.postMessage({alive:probe++});}});
 frame.src=${JSON.stringify(src).replace(/</g, "\\u003c")};})();</script></body></html>`;
 }
@@ -106,7 +106,7 @@ function storedToolCall(
 }
 
 function hostVersion(): string {
-  return t3Platform().getAppBuild().version || "0.0.0";
+  return kcodePlatform().getAppBuild().version || "0.0.0";
 }
 
 function CenteredNote(props: { readonly text: string; readonly bordered?: boolean }) {
@@ -305,7 +305,7 @@ export function McpAppFrame(props: {
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        userAgent: `t3-code/${hostVersion()}`,
+        userAgent: `kcode/${hostVersion()}`,
         deviceCapabilities: { touch: true, hover: false },
         safeAreaInsets: isFullscreen
           ? { top: 0, right: insets.right, bottom: 0, left: insets.left }
@@ -318,7 +318,7 @@ export function McpAppFrame(props: {
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: hostVersion(),
-      post: (message) => post({ t3Host: message }),
+      post: (message) => post({ kcodeHost: message }),
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
@@ -352,7 +352,7 @@ export function McpAppFrame(props: {
         });
       },
       openLink: async (url) => {
-        // WebViews cannot prove user activation; confirm links so a timer cannot leave T3.
+        // WebViews cannot prove user activation; confirm links so a timer cannot leave KCode.
         if (
           !(await confirm(
             mNow(msg`Open a link from ${{ server: app.server }}?`),
@@ -362,7 +362,7 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
-        if (!(await t3Platform().openURL(url))) {
+        if (!(await kcodePlatform().openURL(url))) {
           throw new McpAppHostRefusal({ message: "The link could not be opened." });
         }
       },
@@ -567,12 +567,12 @@ export function McpAppFrame(props: {
             }
             if (!Predicate.isObject(envelope) || envelope.secret !== secret) return;
             const message = envelope.message;
-            if (Predicate.isObject(message) && message.t3 === "navigated") {
+            if (Predicate.isObject(message) && message.kcode === "navigated") {
               host?.dispose();
               setNavigatedAway(true);
               return;
             }
-            if (Predicate.isObject(message) && message.t3 === "unlinked") {
+            if (Predicate.isObject(message) && message.kcode === "unlinked") {
               host?.dispose();
               setBridgeMissing(true);
               return;

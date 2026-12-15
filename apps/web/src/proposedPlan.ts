@@ -1,4 +1,4 @@
-import { displayedPlanMarkdown, proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
+import { displayedPlanMarkdown, proposedPlanTitle } from "@kcode/shared/proposedPlanText";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";

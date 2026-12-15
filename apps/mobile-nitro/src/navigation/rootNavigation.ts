@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
@@ -22,7 +22,7 @@ import {
   resolvePendingThreadPromptLink,
   takeThreadPromptLink,
 } from "../features/prompt-links/threadPromptLink.ts";
-import { t3Platform } from "../platform/native.ts";
+import { kcodePlatform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
 import { environmentPresentations } from "../state/environments.ts";
@@ -660,7 +660,7 @@ export function recordRootNavigationState(): void {
     route?.name === "Thread" && threadRef !== null
       ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
       : undefined;
-  t3Platform().setForegroundSuppressedDeepLink(onScreen);
+  kcodePlatform().setForegroundSuppressedDeepLink(onScreen);
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);
@@ -672,7 +672,7 @@ let installed = false;
 export function installAppLinks(): void {
   if (installed) return;
   installed = true;
-  const platform = t3Platform();
+  const platform = kcodePlatform();
   platform.setOpenURLListener((url) => {
     const link = parseAppLink(url);
     if (link !== null) openAppLink(link);

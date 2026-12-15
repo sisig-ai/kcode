@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
-import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import { mediaReferenceFileName } from "@kcode/client-runtime/media-reference";
+import { makePullRequestMediaKindAtom } from "@kcode/client-runtime/pull-request-markdown";
 import { fetch } from "expo/fetch";
 import { useGT } from "gt-react-native";
 import { createContext, useContext, useState } from "react";
@@ -11,7 +11,7 @@ import {
   type PullRequestMediaLocation,
 } from "./pullRequestMediaSource";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
-import { videoMimeType } from "@t3tools/shared/video";
+import { videoMimeType } from "@kcode/shared/video";
 import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";

@@ -1,5 +1,5 @@
-import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+import { NodeId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@kcode/contracts";
+import { toolOutputImages } from "@kcode/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -78,7 +78,7 @@ describe("stripUnservedToolOutputImageBytes", () => {
     const mcpImage = { type: "image", data: PADDED_BASE64, mimeType: "image/jpeg" };
     const item = toolItem(
       { content: [{ type: "text", text: "captured" }, claudeImage, mcpImage] },
-      "mcp__t3-code__device_screenshot",
+      "mcp__kcode__device_screenshot",
     );
 
     const stripped = stripUnservedToolOutputImageBytes(item);

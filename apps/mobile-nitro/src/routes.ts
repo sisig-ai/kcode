@@ -1,5 +1,5 @@
-import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
-import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
+import type { IssueCandidatesTarget } from "@kcode/client-runtime/state/issues";
+import type { DefaultBranchConfirmableAction } from "@kcode/client-runtime/state/vcs";
 import type {
   AssetResource,
   EnvironmentId,
@@ -11,7 +11,7 @@ import type {
   SourceControlProviderKind,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 /** The root stack: just the tabs. `Tabs` params open a screen in a tab's stack. */
 export type RootRoutes = {
@@ -347,7 +347,7 @@ export type SettingsRoutes = {
   Legal: undefined;
   Labs: undefined;
   Archive: undefined;
-  /** apps/mobile's ConnectOnboarding: the account's environments, after a T3 Connect sign-in. */
+  /** apps/mobile's ConnectOnboarding: the account's environments, after a KCode Connect sign-in. */
   ConnectOnboarding: undefined;
   /** Overflow navigation tabs opened from the top of Settings when not pinned to the tab bar. */
   OverflowChats: undefined;

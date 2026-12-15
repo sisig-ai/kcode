@@ -2,21 +2,21 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
-} from "@t3tools/client-runtime/state/models";
+} from "@kcode/client-runtime/state/models";
 import {
   threadCanStartHandoff,
   threadHandoffClosesComposer,
-} from "@t3tools/client-runtime/state/peerLinks";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/peerLinks";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
-import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+} from "@kcode/client-runtime/state/thread-execution";
+import { threadErrorText } from "@kcode/client-runtime/state/threads";
+import { workspacePreparationRetryRunIds } from "@kcode/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -25,15 +25,15 @@ import {
   isContextCompactionActivityGroup,
   type ThreadFeedEntry,
   threadFeedRunIsUnsettled,
-} from "@t3tools/client-runtime/work-log/thread-feed";
+} from "@kcode/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
   isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
   type ThreadGuestMessage,
-} from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
+} from "@kcode/contracts";
+import { formatModelSlugName } from "@kcode/shared/model";
 import * as DateTime from "effect/DateTime";
 import { msg, part, plural } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -61,7 +61,7 @@ import { useThreadDevicePreviewCount } from "../../state/device.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { isScratchProject } from "@kcode/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";

@@ -5,7 +5,7 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
   ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   fileReadExcerpt,
   fileSearchFailureText,
@@ -16,8 +16,8 @@ import {
   turnItemNeedsDetailFetch,
   turnItemOutputImages,
   turnItemOutputText,
-} from "@t3tools/client-runtime/work-log/item-detail";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+} from "@kcode/client-runtime/work-log/item-detail";
+import { formatDiffCount } from "@kcode/client-runtime/diff-count";
 import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
 

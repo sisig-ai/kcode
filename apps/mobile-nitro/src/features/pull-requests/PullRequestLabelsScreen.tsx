@@ -5,9 +5,9 @@ import {
   isSelected,
   selectionChanges,
   toggleSelection,
-} from "@t3tools/client-runtime/pull-request-selection";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestLabelCandidate } from "@t3tools/contracts";
+} from "@kcode/client-runtime/pull-request-selection";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
+import type { PullRequestLabelCandidate } from "@kcode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";

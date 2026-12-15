@@ -1,4 +1,4 @@
-import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import type { EnvironmentIssueEntry } from "@kcode/client-runtime/issue-list";
 import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
@@ -90,7 +90,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
             </Text>
           </View>
           <Text
-            className={cn("text-base leading-5 font-t3-medium", foreground)}
+            className={cn("text-base leading-5 font-kcode-medium", foreground)}
             numberOfLines={2}
             ellipsizeMode="tail"
           >

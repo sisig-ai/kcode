@@ -1,15 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type EasDeviceHostConfig, SecretProviderId, ThreadId } from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { type EasDeviceHostConfig, SecretProviderId, ThreadId } from "@kcode/contracts";
+import * as SecretResolver from "@kcode/secret-provider-core/server/SecretResolver";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@kcode/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -112,7 +112,7 @@ const fakeExpo = (
       expect(request.headers.authorization).toBe("Bearer expo-token");
       const operation = /(?:query|mutation) (\w+)/.exec(body.query)?.[1] ?? "unknown";
       calls.push({ operation, variables: body.variables });
-      if (operation === "T3CreateEasSimulatorSession") {
+      if (operation === "KCodeCreateEasSimulatorSession") {
         createdName = body.variables.input?.name ?? "";
         if (options.createGate) {
           yield* Deferred.succeed(options.createGate.requested, undefined);
@@ -134,10 +134,10 @@ const fakeExpo = (
             }),
           );
       }
-      if (operation === "T3StopEasSimulatorSession" && options.failStop?.()) {
+      if (operation === "KCodeStopEasSimulatorSession" && options.failStop?.()) {
         return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
       }
-      if (operation === "T3ActiveEasSimulatorSessions" && options.failList?.()) {
+      if (operation === "KCodeActiveEasSimulatorSessions" && options.failList?.()) {
         return HttpClientResponse.fromWeb(request, new Response("bad gateway", { status: 502 }));
       }
       // The account's feature gate is off, as for an Expo admin whom the create still admits.
@@ -149,7 +149,7 @@ const fakeExpo = (
               app: {
                 byId: {
                   ownerAccount: {
-                    name: "pingdotgg",
+                    name: "kcode",
                     accountFeatureGates: { "device-run-sessions": false },
                   },
                 },
@@ -159,16 +159,16 @@ const fakeExpo = (
         );
       }
       const sessionGate =
-        operation === "T3EasSimulatorSession" ? options.sessionGate?.() : undefined;
+        operation === "KCodeEasSimulatorSession" ? options.sessionGate?.() : undefined;
       if (sessionGate && !sessionGated) {
         sessionGated = true;
         yield* Deferred.succeed(sessionGate.requested, undefined);
         yield* Deferred.await(sessionGate.release);
       }
       const data =
-        operation === "T3CreateEasSimulatorSession"
+        operation === "KCodeCreateEasSimulatorSession"
           ? { deviceRunSession: { createDeviceRunSession: { id: `session-${++created}` } } }
-          : operation === "T3ActiveEasSimulatorSessions"
+          : operation === "KCodeActiveEasSimulatorSessions"
             ? {
                 app: {
                   byId: {
@@ -181,7 +181,7 @@ const fakeExpo = (
                           node: {
                             id: "someone-else",
                             status: "IN_PROGRESS",
-                            name: "T3 Code · Expo Simulators · 000000",
+                            name: "KCode · Expo Simulators · 000000",
                           },
                         },
                         ...(options.active ?? []).map((node) => ({ node })),
@@ -201,7 +201,7 @@ const fakeExpo = (
                   },
                 },
               }
-            : operation === "T3EasSimulatorSession"
+            : operation === "KCodeEasSimulatorSession"
               ? {
                   deviceRunSessions: {
                     byId: {
@@ -226,7 +226,7 @@ const fakeExpo = (
     }),
   );
   const named = (operation: string) => calls.filter((call) => call.operation === operation);
-  const stopped = () => named("T3StopEasSimulatorSession").map((call) => call.variables.id);
+  const stopped = () => named("KCodeStopEasSimulatorSession").map((call) => call.variables.id);
   const allowPreview = () => {
     previewFails = false;
   };
@@ -247,13 +247,13 @@ const makeSecretResolver = (values: Record<string, string> = {}) =>
 const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
   Layer.mergeAll(
     ProcessRunner.layer,
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-eas-host-" }),
+    ServerConfig.layerTest(process.cwd(), { prefix: "kcode-eas-host-" }),
     secrets,
   ).pipe(Layer.provideMerge(NodeServices.layer));
 
 const layer = Layer.mergeAll(
   ProcessRunner.layer,
-  ServerConfig.layerTest(process.cwd(), { prefix: "t3-eas-host-" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "kcode-eas-host-" }),
   makeSecretResolver(),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -281,7 +281,7 @@ describe("Expo Simulators host", () => {
       ]);
 
       expect(yield* ready.devices.boot(catalog[0]!)).toBe("session-1");
-      expect(expo.named("T3CreateEasSimulatorSession")[0]?.variables.input).toMatchObject({
+      expect(expo.named("KCodeCreateEasSimulatorSession")[0]?.variables.input).toMatchObject({
         appId: APP_ID,
         platform: "IOS",
         type: "AGENT_DEVICE",
@@ -317,7 +317,7 @@ describe("Expo Simulators host", () => {
       ).toBeNull();
 
       yield* Scope.close(scope, Exit.void);
-      expect(expo.named("T3StopEasSimulatorSession").map((call) => call.variables.id)).toEqual([
+      expect(expo.named("KCodeStopEasSimulatorSession").map((call) => call.variables.id)).toEqual([
         "session-1",
       ]);
     }).pipe(Effect.scoped, Effect.provide(layer)),
@@ -348,7 +348,7 @@ describe("Expo Simulators host", () => {
       const [catalogDevice] = (yield* ready.devices.list).devices;
       const failure = yield* ready.devices.boot(catalogDevice!).pipe(Effect.flip);
       expect(failure.message).toContain('secret provider "homelab"');
-      expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(0);
+      expect(expo.named("KCodeCreateEasSimulatorSession")).toHaveLength(0);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
@@ -365,7 +365,7 @@ describe("Expo Simulators host", () => {
       const [ios, android] = (yield* ready.devices.list).devices;
       expect(yield* ready.devices.boot(ios!)).toBe("session-1");
       expect(yield* ready.devices.boot(android!)).toBe("session-2");
-      expect(expo.named("T3CreateEasSimulatorSession")[1]?.variables.input).toMatchObject({
+      expect(expo.named("KCodeCreateEasSimulatorSession")[1]?.variables.input).toMatchObject({
         platform: "ANDROID",
       });
       const running = (yield* ready.devices.list).devices.find(
@@ -412,7 +412,7 @@ describe("Expo Simulators host", () => {
       expect(refused.message).toBe(
         "Expo Simulators is unavailable: Expo Simulators is limited to 1 running session. Close one in the Device panel first.",
       );
-      expect(expo.named("T3CreateEasSimulatorSession")).toHaveLength(1);
+      expect(expo.named("KCodeCreateEasSimulatorSession")).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 

@@ -3,7 +3,7 @@ import {
   RunId,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   resolveModelSwitchChange,

@@ -1,18 +1,18 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@kcode/client-runtime/errors";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   OrchestrationV2TurnItem,
   ProviderThreadId,
   ThreadId,
-} from "@t3tools/contracts";
-import { T3UIKit } from "app-t3uikit";
+} from "@kcode/contracts";
+import { KCodeUIKit } from "app-kcodeuikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { Atom } from "effect/reactivity";
@@ -20,7 +20,7 @@ import { useRef, useState } from "react";
 import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { kcodePlatform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -71,9 +71,9 @@ const sheetTargetAtom = Atom.make<(SheetTarget & { readonly session: number }) |
   Atom.keepAlive,
 );
 let sheet: ViewController | undefined;
-let native: T3UIKit | undefined;
+let native: KCodeUIKit | undefined;
 let sessions = 0;
-const uikit = () => (native ??= new T3UIKit());
+const uikit = () => (native ??= new KCodeUIKit());
 
 function openMcpSignInSheet(target: SheetTarget) {
   const session = ++sessions;
@@ -175,7 +175,7 @@ function McpSignIn(props: {
       setUrl(page);
     }
     setBusy(false);
-    if (!(await t3Platform().openURL(page)))
+    if (!(await kcodePlatform().openURL(page)))
       setError(mNow(msg("Could not open the sign-in page.")));
   };
   const finish = async () => {

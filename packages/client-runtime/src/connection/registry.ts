@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@kcode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -217,7 +217,7 @@ export class EnvironmentRegistry extends Context.Service<
       stream: Stream.Stream<A, E, R>,
     ) => Stream.Stream<A, E, Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>>;
   }
->()("@t3tools/client-runtime/connection/registry/EnvironmentRegistry") {}
+>()("@kcode/client-runtime/connection/registry/EnvironmentRegistry") {}
 
 interface EnvironmentServiceScope {
   readonly entry: ConnectionCatalogEntry;
@@ -599,7 +599,7 @@ export const make = Effect.gen(function* () {
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         let entry = registered;
         if (previous !== undefined) {
-          // Keep the saved label (a local rename) unless T3 Connect, which owns relay labels, sent it.
+          // Keep the saved label (a local rename) unless KCode Connect, which owns relay labels, sent it.
           const route =
             incoming.target._tag === "RelayConnectionTarget" ||
             options?.useRegistrationLabel === true
@@ -1078,11 +1078,11 @@ export const make = Effect.gen(function* () {
       environmentId,
       Effect.gen(function* () {
         const entry = yield* userEntry(environmentId);
-        // T3 Connect owns the label of relay environments and would overwrite a local rename.
+        // KCode Connect owns the label of relay environments and would overwrite a local rename.
         if (hasRelayRoute(entry)) {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
-            ...translatableDetail(msg("T3 Connect environments cannot be renamed here.")),
+            ...translatableDetail(msg("KCode Connect environments cannot be renamed here.")),
           });
         }
         const routes = connectionRoutes(entry);

@@ -4,7 +4,7 @@ import remarkParse from "remark-parse";
 
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 
-it.each([[String.raw`C:\R&D folder\.t3\shot.png`, String.raw`C:\R&D folder\.t3\shot.png`]])(
+it.each([[String.raw`C:\R&D folder\.kcode\shot.png`, String.raw`C:\R&D folder\.kcode\shot.png`]])(
   "preserves separators and decodes references once in %s",
   (authored, expected) => {
     const parser = unified().use(remarkParse).use(remarkKeepWindowsPaths);

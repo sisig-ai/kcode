@@ -192,7 +192,7 @@ describe("serializeRenderedMarkdownFragment", () => {
   });
 
   it.each([
-    String.raw`see C:\me\.t3\shot.png`,
+    String.raw`see C:\me\.kcode\shot.png`,
     "a*word*b and a_word_b; ~~literal~~ and ~single~",
     "- item\n+ item\n* item",
     "a | b\n---|---",

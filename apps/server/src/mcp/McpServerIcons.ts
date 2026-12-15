@@ -1,6 +1,6 @@
 /**
  * MCP server icons for Settings → Tools, sent as data URLs so clients load no arbitrary hosts. A
- * server T3 is signed in to is asked for the icon it advertises (`serverInfo.icons`, over
+ * server KCode is signed in to is asked for the icon it advertises (`serverInfo.icons`, over
  * `effect/ai`'s McpClient); otherwise, or failing that, the configured address's favicon.
  */
 import * as Clock from "effect/Clock";
@@ -73,7 +73,7 @@ export class McpServerIcons extends Context.Service<
   {
     /**
      * A data URL for the server at this address, or undefined when it shows none. `headers` are
-     * the ones an MCP request to it carries once signed in, T3's token included: with them, the
+     * the ones an MCP request to it carries once signed in, KCode's token included: with them, the
      * icon it advertises comes first.
      */
     readonly iconFor: (
@@ -81,7 +81,7 @@ export class McpServerIcons extends Context.Service<
       headers?: Readonly<Record<string, string>>,
     ) => Effect.Effect<string | undefined>;
   }
->()("t3/mcp/McpServerIcons") {}
+>()("kcode/mcp/McpServerIcons") {}
 
 const make = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient;
@@ -134,7 +134,7 @@ const make = Effect.gen(function* () {
   /** The first icon `initialize` advertises, from a session that closes as soon as it's read. */
   const advertised = Effect.fn("McpServerIcons.advertised")(
     function* (url: URL, headers: Readonly<Record<string, string>>) {
-      const client = yield* McpClient.make({ name: "t3-code", version: "1.0.0" }).pipe(
+      const client = yield* McpClient.make({ name: "kcode", version: "1.0.0" }).pipe(
         Effect.provideServiceEffect(
           McpClient.Transport,
           McpClient.http({ url, protocol: McpProtocol.v2025_11_25, headers }),
@@ -151,7 +151,7 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * An advertised icon T3 may fetch: inline data, or an address on the server's own origin. One
+   * An advertised icon KCode may fetch: inline data, or an address on the server's own origin. One
    * elsewhere could name a private address behind a public host, so it isn't followed.
    */
   const advertisedImage = (
@@ -201,7 +201,7 @@ const make = Effect.gen(function* () {
     ) {
       return cached.icon;
     }
-    // Only addresses T3 would contact for the server itself.
+    // Only addresses KCode would contact for the server itself.
     const destination = parseCredentialDestination(url);
     if (destination === undefined) return undefined;
     const icon = yield* lookUp(destination, headers);

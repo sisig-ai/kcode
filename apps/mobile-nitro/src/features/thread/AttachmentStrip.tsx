@@ -1,11 +1,11 @@
-import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
-import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import { wholeUploadPercent } from "@kcode/client-runtime/upload-progress";
+import type { ChatAttachment, EnvironmentId } from "@kcode/contracts";
 import { msg } from "gt-i18n";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { kcodePlatform } from "../../platform/native.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import {
   type DraftAttachment,
@@ -72,7 +72,7 @@ function localImageLoader(path: string): ImageLoader {
   const cached = localLoaders.get(path);
   if (cached !== undefined) return cached;
   if (localLoaders.size >= 200) localLoaders.delete(localLoaders.keys().next().value!);
-  const loader = new ImageLoader(() => t3Platform().readCacheFileBytes(path), {
+  const loader = new ImageLoader(() => kcodePlatform().readCacheFileBytes(path), {
     allowCaching: true,
   });
   localLoaders.set(path, loader);

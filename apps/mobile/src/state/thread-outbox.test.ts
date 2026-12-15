@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentNotRegisteredError } from "@t3tools/client-runtime/connection";
-import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
-import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import { EnvironmentNotRegisteredError } from "@kcode/client-runtime/connection";
+import { isTransportConnectionErrorMessage } from "@kcode/client-runtime/errors";
+import { EnvironmentRpcUnavailableError } from "@kcode/client-runtime/rpc";
 import {
   CommandId,
   EnvironmentAuthorizationError,
@@ -11,7 +11,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
@@ -620,8 +620,8 @@ describe("thread outbox", () => {
             name: "photo.png",
             mimeType: "image/png",
             sizeBytes: 3,
-            fileUri: "file:///documents/t3-composer-attachments/photo.png",
-            previewUri: "file:///documents/t3-composer-attachments/photo.png",
+            fileUri: "file:///documents/kcode-composer-attachments/photo.png",
+            previewUri: "file:///documents/kcode-composer-attachments/photo.png",
             uploadedAttachmentId: "pending-photo-png",
             uploadEnvironmentId: EnvironmentId.make("environment-1"),
           },

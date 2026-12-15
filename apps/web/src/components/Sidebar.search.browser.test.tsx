@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS } from "@kcode/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -89,7 +89,7 @@ it("keeps the search query and results after opening a result", async () => {
   await userEvent.keyboard("{Escape}");
   await expect.element(recent).not.toBeInTheDocument();
 
-  const storageKey = "t3code:thread-search-history:v1";
+  const storageKey = "kcode:thread-search-history:v1";
   localStorage.setItem(
     storageKey,
     JSON.stringify({ state: { queries: ["other tab"] }, version: 0 }),

@@ -1,16 +1,16 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import { errorDisplayMessage } from "@kcode/client-runtime/errors";
+import { resolveProviderInstanceDisplayName } from "@kcode/client-runtime/state/provider-instance-display";
+import { usageAccessReadsLabel } from "@kcode/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/runtime";
 import {
   withProviderUsageAccess,
   type EnvironmentId,
   type ProviderUsageAccess,
   type UsageAccessRequest,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -36,7 +36,7 @@ export interface UsageAccessPrompt extends UsageAccessRequest {
 
 const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
 
-/** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
+/** Asks before KCode reads an agent's usage files or sign-in. It stays until every agent is answered. */
 export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
   const gt = useGT();
   const messages = useMessages();
@@ -102,7 +102,7 @@ export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageA
       <EmptyState
         variant="plain"
         title={gt`Show agent usage?`}
-        detail={gt`T3 Code reads these from each agent, system-wide. Pick which agents to allow.`}
+        detail={gt`KCode reads these from each agent, system-wide. Pick which agents to allow.`}
       />
       <View className="gap-5">
         <SettingsSection

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { reviewGuideState } from "@t3tools/client-runtime/review-guide-tour";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
+import { reviewGuideState } from "@kcode/client-runtime/review-guide-tour";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
+import type { PullRequestReviewGuideResult } from "@kcode/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

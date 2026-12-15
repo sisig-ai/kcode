@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { rankModelPickerSearch } from "@kcode/client-runtime/model-search";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import {
   DEFAULT_SERVER_SETTINGS,
   managedRuntimeModeDenial,
@@ -10,11 +10,11 @@ import {
   type ProviderOptionDescriptor,
   type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
-import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
-import { T3UIKit } from "app-t3uikit";
+} from "@kcode/contracts";
+import { getProviderOptionCurrentValue } from "@kcode/shared/model";
+import { themeColorWithAlpha } from "@kcode/shared/mobileTheme";
+import { resolveModelPreferences } from "@kcode/shared/serverSettings";
+import { KCodeUIKit } from "app-kcodeuikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
@@ -1022,8 +1022,8 @@ function ModelPickerContent() {
   );
 }
 
-let native: T3UIKit | undefined;
-const uikit = () => (native ??= new T3UIKit());
+let native: KCodeUIKit | undefined;
+const uikit = () => (native ??= new KCodeUIKit());
 let sheet: ViewController | undefined;
 
 function presentModelSheet(target: PickerTarget): void {

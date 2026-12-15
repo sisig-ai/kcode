@@ -4,36 +4,36 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { KCODE_HOME } from "../e2e.config.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./kcode.ts";
 
-const DEFINITION = `export default T3.workflow("panel-demo", {
+const DEFINITION = `export default KCode.workflow("panel-demo", {
   version: 1, payload: Schema.Struct({}),
 }, Effect.fn(function* () {
-  yield* T3.title("Nightly check");
+  yield* KCode.title("Nightly check");
 }));`;
 
 test(
   "The right-panel shortcuts leave the run open while its tab menu has focus",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    await t3.project("demo");
+  async ({ kcode, app, browser, screen }) => {
+    await kcode.project("demo");
     await runPromise(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const directory = path.join(T3_HOME, "workflows");
+        const directory = path.join(KCODE_HOME, "workflows");
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(path.join(directory, "panel-demo.ts"), DEFINITION);
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        const client = yield* rpcClient(KCODE_HOME, app.baseUrl);
         yield* client["server.updateSettings"]({ patch: { workflowsEnabled: true } });
         yield* client["server.upsertKeybinding"]({ key: "alt+w", command: "rightPanel.close" });
       }).pipe(Effect.scoped),
     );
     await runPromise(
-      makeState(T3_HOME).cli(["workflow", "start", "panel-demo", "--key", "nightly"]),
+      makeState(KCODE_HOME).cli(["workflow", "start", "panel-demo", "--key", "nightly"]),
     );
-    await t3.open("/workflows");
+    await kcode.open("/workflows");
 
     const run = screen.getByRole("heading", "Nightly check");
     await run.waitFor({ timeout: 30_000 });

@@ -1,18 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { createOrchestrationEnvironmentAtoms } from "@kcode/client-runtime/state/orchestration";
+import { runAtomCommand, squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import {
   scopeProject,
   scopeThreadShell,
   type EnvironmentProject,
   type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
+} from "@kcode/client-runtime/state/shell";
 import {
   type ArchivedSnapshotEntry,
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
-} from "@t3tools/client-runtime/state/threads";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+} from "@kcode/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@kcode/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";

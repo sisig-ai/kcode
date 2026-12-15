@@ -1,8 +1,8 @@
-import type { NetworkPath } from "app-t3platform";
+import type { NetworkPath } from "app-kcodeplatform";
 
-import { t3Platform } from "./native.ts";
+import { kcodePlatform } from "./native.ts";
 
-// T3Platform takes one native listener per signal; these fan each out to every subscriber.
+// KCodePlatform takes one native listener per signal; these fan each out to every subscriber.
 
 type Listener<A> = (value: A) => void;
 
@@ -10,41 +10,41 @@ const appStateListeners = new Set<Listener<string>>();
 const networkPathListeners = new Set<Listener<NetworkPath>>();
 
 export function currentAppState(): string {
-  return t3Platform().getAppState();
+  return kcodePlatform().getAppState();
 }
 
 export function lastBackgroundDurationMs(): number | undefined {
-  return t3Platform().getLastBackgroundDurationMs();
+  return kcodePlatform().getLastBackgroundDurationMs();
 }
 
 export function currentNetworkPath(): NetworkPath {
-  return t3Platform().getNetworkPath();
+  return kcodePlatform().getNetworkPath();
 }
 
 /** Calls `listener` with each new app state (`active`, `inactive`, `background`). */
 export function onAppStateChange(listener: Listener<string>): () => void {
   if (appStateListeners.size === 0) {
-    t3Platform().setAppStateListener((state) => {
+    kcodePlatform().setAppStateListener((state) => {
       for (const each of appStateListeners) each(state);
     });
   }
   appStateListeners.add(listener);
   return () => {
     appStateListeners.delete(listener);
-    if (appStateListeners.size === 0) t3Platform().setAppStateListener(undefined);
+    if (appStateListeners.size === 0) kcodePlatform().setAppStateListener(undefined);
   };
 }
 
 /** Calls `listener` with each network path change, including moves between interfaces. */
 export function onNetworkPathChange(listener: Listener<NetworkPath>): () => void {
   if (networkPathListeners.size === 0) {
-    t3Platform().setNetworkPathListener((path) => {
+    kcodePlatform().setNetworkPathListener((path) => {
       for (const each of networkPathListeners) each(path);
     });
   }
   networkPathListeners.add(listener);
   return () => {
     networkPathListeners.delete(listener);
-    if (networkPathListeners.size === 0) t3Platform().setNetworkPathListener(undefined);
+    if (networkPathListeners.size === 0) kcodePlatform().setNetworkPathListener(undefined);
   };
 }

@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { IMAGE_ATTACHMENT_MAX_EDGE } from "@t3tools/client-runtime/image-attachment-size";
+import { IMAGE_ATTACHMENT_MAX_EDGE } from "@kcode/client-runtime/image-attachment-size";
 import {
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
-} from "@t3tools/client-runtime/state/attachment-uploads";
+} from "@kcode/client-runtime/state/attachment-uploads";
 import {
   clampFileAttachmentUploadBytes,
   createAttachmentEnvironmentAtoms,
@@ -12,10 +12,10 @@ import {
   fileAttachmentTooLargeMessage,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
-} from "@t3tools/client-runtime/state/attachments";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
+} from "@kcode/client-runtime/state/attachments";
+import { resolveAssetUrl } from "@kcode/client-runtime/state/assets";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
+import { nextPastedTextFileName } from "@kcode/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
@@ -26,8 +26,8 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
   type ServerConfig,
-} from "@t3tools/contracts";
-import { T3UIKit, type PickedAttachment } from "app-t3uikit";
+} from "@kcode/contracts";
+import { KCodeUIKit, type PickedAttachment } from "app-kcodeuikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -35,7 +35,7 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
-import { randomUUID, t3Platform } from "../platform/native.ts";
+import { randomUUID, kcodePlatform } from "../platform/native.ts";
 import { showAlert } from "../ui/uikit.ts";
 import { assetEnvironment } from "./assets.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -138,7 +138,7 @@ async function transfer(
   onTransportFailure: () => void,
 ): Promise<void> {
   const id = randomUUID();
-  const cancel = () => t3Platform().cancelUpload(id);
+  const cancel = () => kcodePlatform().cancelUpload(id);
   signal.addEventListener("abort", cancel);
   // Native uploads to an origin that stopped accepting connections can hang without rejecting.
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
@@ -152,7 +152,7 @@ async function transfer(
   armStallCheck();
   let status: number;
   try {
-    status = await t3Platform().uploadCacheFile(
+    status = await kcodePlatform().uploadCacheFile(
       id,
       url,
       attachment.path,
@@ -294,11 +294,11 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
 /** Deletes the attachments' cached copies. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<DraftAttachment>): void {
   for (const attachment of attachments) {
-    void t3Platform()
+    void kcodePlatform()
       .removeCacheFiles(attachment.path)
       .catch(() => undefined);
     if (attachment.thumbnailPath !== "") {
-      void t3Platform()
+      void kcodePlatform()
         .removeCacheFiles(attachment.thumbnailPath)
         .catch(() => undefined);
     }
@@ -437,7 +437,7 @@ export async function uploadAttachmentsForSend(
   );
 }
 
-let picker: T3UIKit | undefined;
+let picker: KCodeUIKit | undefined;
 
 function pickerOptions(selectionLimit: number, includeVideos: boolean) {
   return {
@@ -463,8 +463,8 @@ export async function addPastedImages(input: {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
-  picker ??= new T3UIKit();
-  let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
+  picker ??= new KCodeUIKit();
+  let result: Awaited<ReturnType<KCodeUIKit["importAttachmentFiles"]>>;
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
@@ -517,7 +517,7 @@ export async function addPastedTextAttachment(input: {
   const id = randomUUID();
   const path = `composer-attachments/${id}-${name}`;
   try {
-    await t3Platform().writeCacheFile(path, input.text);
+    await kcodePlatform().writeCacheFile(path, input.text);
   } catch {
     void showAlert(title, mNow(msg("Try again.")));
     return true;
@@ -544,7 +544,7 @@ export function previewDraftAttachments(
   attachments: ReadonlyArray<DraftAttachment>,
   id: string,
 ): void {
-  picker ??= new T3UIKit();
+  picker ??= new KCodeUIKit();
   picker.previewCacheFiles(
     attachments.map((attachment) => attachment.path),
     attachments.map((attachment) => attachment.name),
@@ -580,9 +580,9 @@ export async function pickDraftAttachments(input: {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
-  picker ??= new T3UIKit();
+  picker ??= new KCodeUIKit();
   const options = pickerOptions(remaining, maxUploadBytes !== undefined);
-  let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
+  let result: Awaited<ReturnType<KCodeUIKit["pickMedia"]>>;
   try {
     result =
       source === "media" ? await picker.pickMedia(options) : await picker.pickDocuments(options);
@@ -648,8 +648,8 @@ export async function addSharedAttachmentFiles(input: {
   if (input.fileURLs.length > remaining) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
   }
-  picker ??= new T3UIKit();
-  let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
+  picker ??= new KCodeUIKit();
+  let result: Awaited<ReturnType<KCodeUIKit["importAttachmentFiles"]>>;
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),

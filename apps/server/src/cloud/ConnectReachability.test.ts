@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - reads the user guide to check its anchors.
 import * as NodeNet from "node:net";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
+import * as HostProcess from "@kcode/shared/HostProcess";
+import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@kcode/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

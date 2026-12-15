@@ -1,0 +1,20 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "cxxNamespace": ["kcodehighlights"],
+  "ios": {
+    "iosModuleName": "KCodeHighlightsNative"
+  },
+  "android": {
+    "androidNamespace": ["kcodehighlights"],
+    "androidCxxLibName": "kcodehighlights"
+  },
+  "autolinking": {
+    "KCodeHighlights": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "HybridKCodeHighlights"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules", "Vendor"]
+}

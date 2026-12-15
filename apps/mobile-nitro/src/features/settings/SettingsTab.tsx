@@ -1,4 +1,4 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@kcode/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
 import type { ComponentType } from "react";
 import { Platform } from "nitro-ui-core";
@@ -274,7 +274,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="ConnectOnboarding"
         component={ConnectOnboardingScreen}
-        options={{ title: m(msg`Set up ${{ product: "T3 Connect" }}`) }}
+        options={{ title: m(msg`Set up ${{ product: "KCode Connect" }}`) }}
       />
       <SettingsStack.Screen
         name="Labs"

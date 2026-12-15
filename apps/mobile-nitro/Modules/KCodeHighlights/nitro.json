@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "kcodehighlights"],
+  "apple": {
+    "moduleName": "KCodeHighlights"
+  },
+  "android": {
+    "namespace": ["app", "kcodehighlights"],
+    "cxxLibName": "KCodeHighlights"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/lexer"]
+}

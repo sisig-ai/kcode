@@ -3,7 +3,7 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
-import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import type { ActivityFilter } from "@kcode/client-runtime/pull-request-activity-filter";
 
 export function PullRequestActivityFilters({
   value,
@@ -35,7 +35,7 @@ export function PullRequestActivityFilters({
           accessibilityLabel={gt`Activity type, ${{ kind: kinds.find((kind) => kind.id === value.kind)?.title ?? "" }}`}
           className="min-h-11 flex-row items-center gap-2 active:opacity-60"
         >
-          <Text className="text-sm font-t3-semibold">
+          <Text className="text-sm font-kcode-semibold">
             {kinds.find((kind) => kind.id === value.kind)?.title}
           </Text>
           <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />

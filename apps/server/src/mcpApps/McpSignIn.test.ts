@@ -8,8 +8,8 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@kcode/contracts";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -30,9 +30,9 @@ const input = { threadId, providerThreadId, server: McpServerName.make("logs") }
 
 const harness = (options: {
   readonly enabled: boolean;
-  /** T3's discovery finds no OAuth sign-in for the server. */
-  readonly t3CantSignIn?: boolean;
-  /** T3 refused where the server sends its sign-in. */
+  /** KCode's discovery finds no OAuth sign-in for the server. */
+  readonly kcodeCantSignIn?: boolean;
+  /** KCode refused where the server sends its sign-in. */
   readonly untrusted?: boolean;
   /** Settings no longer have the server the route was recorded for. */
   readonly removed?: boolean;
@@ -47,7 +47,7 @@ const harness = (options: {
   readonly othersWorking?: boolean;
 }) => {
   const calls = {
-    t3Completed: [] as Array<string>,
+    kcodeCompleted: [] as Array<string>,
     native: [] as Array<string>,
     released: 0,
     reconnected: [] as Array<string>,
@@ -71,7 +71,7 @@ const harness = (options: {
     Layer.provide(
       Layer.mock(McpClientOAuth.McpClientOAuth)({
         start: (server) =>
-          options.t3CantSignIn || options.untrusted
+          options.kcodeCantSignIn || options.untrusted
             ? Effect.fail(
                 new McpClientOAuth.McpClientOAuthError({
                   server: server.name,
@@ -83,7 +83,7 @@ const harness = (options: {
               )
             : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
         complete: (_server, callbackUrl) =>
-          Effect.sync(() => void calls.t3Completed.push(callbackUrl)),
+          Effect.sync(() => void calls.kcodeCompleted.push(callbackUrl)),
       }),
     ),
     Layer.provide(
@@ -155,7 +155,7 @@ const harness = (options: {
 
 const callbackUrl = "http://127.0.0.1:4000/callback?code=c";
 
-it.effect("signs a gateway server in through T3, then reopens the idle agent through it", () =>
+it.effect("signs a gateway server in through KCode, then reopens the idle agent through it", () =>
   Effect.gen(function* () {
     // Routed when the session started, or added after it and so not routed yet.
     for (const unrouted of [false, true]) {
@@ -164,23 +164,23 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
       const started = yield* service.start(input);
       assert.strictEqual(started.authorizationUrl, "https://logs.example/authorize");
       yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+      assert.deepStrictEqual(calls.kcodeCompleted, [callbackUrl]);
       assert.deepStrictEqual(calls.native, []);
       assert.strictEqual(calls.released, 1);
     }
   }),
 );
 
-it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the server in", () =>
+it.effect("keeps the agent's own sign-in when Labs is off or KCode can't sign the server in", () =>
   Effect.gen(function* () {
-    for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
+    for (const options of [{ enabled: false }, { enabled: true, kcodeCantSignIn: true }]) {
       const { calls, signIn } = harness(options);
       const service = yield* signIn;
       const started = yield* service.start(input);
       assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
       yield* service.complete({ ...input, callbackUrl });
       assert.deepStrictEqual(calls.native, ["start", "complete"]);
-      assert.deepStrictEqual(calls.t3Completed, []);
+      assert.deepStrictEqual(calls.kcodeCompleted, []);
       assert.strictEqual(calls.released, 0);
     }
   }),
@@ -188,15 +188,15 @@ it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the s
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
   Effect.gen(function* () {
-    // Without a T3 start, a pasted address goes to the agent, never to T3's OAuth.
+    // Without a KCode start, a pasted address goes to the agent, never to KCode's OAuth.
     const unstarted = harness({ enabled: true });
     yield* (yield* unstarted.signIn).complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(unstarted.calls.t3Completed, []);
+    assert.deepStrictEqual(unstarted.calls.kcodeCompleted, []);
     assert.deepStrictEqual(unstarted.calls.native, ["complete"]);
   }),
 );
 
-it.effect("never falls back to the agent when T3 refused to trust the sign-in server", () =>
+it.effect("never falls back to the agent when KCode refused to trust the sign-in server", () =>
   Effect.gen(function* () {
     const { calls, signIn } = harness({ enabled: true, untrusted: true });
     const error = yield* Effect.flip((yield* signIn).start(input));
@@ -207,7 +207,7 @@ it.effect("never falls back to the agent when T3 refused to trust the sign-in se
 
 it.effect("checks the server against current settings, and spares a session already routed", () =>
   Effect.gen(function* () {
-    // Removed since the route was recorded: T3 no longer signs it in; the agent's own card does.
+    // Removed since the route was recorded: KCode no longer signs it in; the agent's own card does.
     const removed = harness({ enabled: true, removed: true });
     const started = yield* (yield* removed.signIn).start(input);
     assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
@@ -217,7 +217,7 @@ it.effect("checks the server against current settings, and spares a session alre
     const service = yield* routed.signIn;
     yield* service.start(input);
     yield* service.complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(routed.calls.t3Completed, [callbackUrl]);
+    assert.deepStrictEqual(routed.calls.kcodeCompleted, [callbackUrl]);
     assert.deepStrictEqual(routed.calls.reconnected, ["logs"]);
     assert.strictEqual(routed.calls.released, 0);
 
@@ -236,7 +236,7 @@ it.effect("keeps a provider session another thread still works on", () =>
     const service = yield* signIn;
     yield* service.start(input);
     yield* service.complete({ ...input, callbackUrl });
-    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+    assert.deepStrictEqual(calls.kcodeCompleted, [callbackUrl]);
     assert.strictEqual(calls.released, 0);
   }),
 );
@@ -252,7 +252,7 @@ const toolsHarness = (
     >["projectSettingsOverrides"];
   } = {},
 ) => {
-  // `old` is switched off in settings but still holds T3's sign-in.
+  // `old` is switched off in settings but still holds KCode's sign-in.
   // Grants by server name and configured client, as the real store matches them.
   const grantOf = (server: ResolvedMcpServer) =>
     `${server.name}\n${server.transport.type === "http" ? (server.transport.oauth?.clientId ?? "") : ""}`;
@@ -394,7 +394,7 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
   }),
 );
 
-it.effect("signs a server in and out from Settings, and only while T3 can serve it", () =>
+it.effect("signs a server in and out from Settings, and only while KCode can serve it", () =>
   Effect.gen(function* () {
     const { calls, signIn } = toolsHarness(true);
     const service = yield* signIn;
@@ -482,17 +482,17 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
           enabled: true,
           transport: {
             type: "http",
-            url: "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}",
+            url: "https://keyed.example/mcp?key=${KCODE_TEST_MCP_KEY}",
             headers: [],
           },
         },
       },
     }).signIn;
     const listed = yield* service.gatewayServers.pipe(
-      Effect.provideService(HostProcess.Environment, { T3_TEST_MCP_KEY: "key-secret" }),
+      Effect.provideService(HostProcess.Environment, { KCODE_TEST_MCP_KEY: "key-secret" }),
     );
     const keyed = listed.servers.find((server) => server.name === "keyed");
-    assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${T3_TEST_MCP_KEY}");
+    assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${KCODE_TEST_MCP_KEY}");
     assert.notInclude(JSON.stringify(listed), "key-secret");
   }),
 );
@@ -531,7 +531,7 @@ it.effect(
             mcpServers: {
               shared: {
                 enabled: true,
-                transport: { type: "http", url: "${T3_TEST_SHARED_URL}", headers: [] },
+                transport: { type: "http", url: "${KCODE_TEST_SHARED_URL}", headers: [] },
               },
             },
           },
@@ -545,7 +545,7 @@ it.effect(
         yield* service.saveServer({ threadId: undefined, name, config: shared });
         const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
         assert.strictEqual(listed?.signIn, "signed-in");
-      }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_SHARED_URL: url }));
+      }).pipe(Effect.provideService(HostProcess.Environment, { KCODE_TEST_SHARED_URL: url }));
     }),
 );
 
@@ -563,12 +563,12 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
         name,
         config: {
           enabled: true,
-          transport: { type: "http", url: "${T3_TEST_NAMED_URL}", headers: [] },
+          transport: { type: "http", url: "${KCODE_TEST_NAMED_URL}", headers: [] },
         },
       });
       const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "named");
       assert.strictEqual(listed?.signIn, "signed-in");
-    }).pipe(Effect.provideService(HostProcess.Environment, { T3_TEST_NAMED_URL: url }));
+    }).pipe(Effect.provideService(HostProcess.Environment, { KCODE_TEST_NAMED_URL: url }));
   }),
 );
 
