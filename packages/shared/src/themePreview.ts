@@ -2,7 +2,7 @@ import {
   KCODE_DARK_THEME_COLORS,
   KCODE_LIGHT_THEME_COLORS,
   type ThemeAppearance,
-} from "./themePalettes.js";
+} from "./themePalettes.ts";
 
 export type ThemePreviewColors = Readonly<{
   canvas: string;
