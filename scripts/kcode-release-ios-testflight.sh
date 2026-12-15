@@ -6,8 +6,7 @@ MOBILE_DIR="$REPO_ROOT/apps/mobile"
 IOS_DIR="$MOBILE_DIR/ios"
 TEAM_ID="534334XM9P"
 BUNDLE_ID="com.kixpanganiban.kcode"
-ASC_KEY_ID="9KJZ5D6494"
-ASC_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+ASC_KEY_ID="${ASC_KEY_ID:-9KJZ5D6494}"
 ASC_ISSUER_FILE="$HOME/.appstoreconnect/issuer_id"
 
 export APP_VARIANT=production
@@ -27,6 +26,9 @@ Usage:
 
   --upload                  upload the newly built and verified archive
   --upload-archive <path>   verify and upload an existing KCode.xcarchive
+
+Environment:
+  ASC_KEY_ID                App Store Connect key id, 10 uppercase alphanumeric characters (default: 9KJZ5D6494)
 EOF
 }
 
@@ -34,6 +36,9 @@ fail() {
   echo "error: $*" >&2
   exit 1
 }
+
+[[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || fail "ASC_KEY_ID must be 10 uppercase alphanumeric characters"
+ASC_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
 
 cleanup() {
   if [[ -n "$EXPORT_DIR" && -d "$EXPORT_DIR" ]]; then
