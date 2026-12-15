@@ -1470,9 +1470,12 @@ export const CloudSpeechCredentials = Schema.Struct({
 /**
  * Settings that decide which devices may link to an environment, which only the user may change:
  * another machine or app holding an environment's credential must never widen or weaken its own
- * reach.
+ * reach. KCode also keeps thread groups dormant, so Maestro cannot turn them on.
  */
-export const MAESTRO_SETTINGS_EXCLUDED_KEYS = ["requireConnectDeviceApproval"] as const;
+export const MAESTRO_SETTINGS_EXCLUDED_KEYS = [
+  "requireConnectDeviceApproval",
+  "threadGroupsEnabled",
+] as const;
 export type MaestroSettingsExcludedKey = (typeof MAESTRO_SETTINGS_EXCLUDED_KEYS)[number];
 
 /** Per-device web and desktop settings Maestro set here. Each client adopts an entry once, when its `setAt` is new to it. */

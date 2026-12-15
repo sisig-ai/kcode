@@ -67,6 +67,8 @@ const PROTECT = [
   // clips from the real upstream release repository, so this prefix stays
   // verbatim.
   "https://github.com/pingdotgg/audio.cpp",
+  // Vendored Ghostty write-PTY wasm binary imports this name from `env`.
+  "t3_write_pty",
 ];
 
 // [pattern, replacement] pairs. JS regex, applied with the `g` flag.

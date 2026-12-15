@@ -1,5 +1,6 @@
-extern "env" fn kcode_write_pty(terminal: u32, userdata: u32, data: u32, len: u32) void;
+// The import name must match apps/web/src/terminal/ghostty/runtime.ts and the vendored binary.
+extern "env" fn t3_write_pty(terminal: u32, userdata: u32, data: u32, len: u32) void;
 
 export fn ghostty_write_pty(terminal: u32, userdata: u32, data: u32, len: u32) void {
-    kcode_write_pty(terminal, userdata, data, len);
+    t3_write_pty(terminal, userdata, data, len);
 }

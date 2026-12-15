@@ -138,12 +138,17 @@ const settingsView = Effect.fn("MaestroSettingsToolkit.view")(function* (
   return view;
 });
 
+const excludedKeyMessage = (key: string) =>
+  key === "threadGroupsEnabled"
+    ? "KCode keeps thread groups off: threadGroupsEnabled cannot be changed."
+    : `Linking environments stays with the user: ${key} can only be changed in Settings by the user.`;
+
 /** A patch key a client may write, or the reason Maestro's tool will not take it. */
 function patchKeyRefusal(key: string): OrchestratorMcpFailure | undefined {
   if ((MAESTRO_SETTINGS_EXCLUDED_KEYS as ReadonlyArray<string>).includes(key)) {
     return new OrchestratorMcpFailure({
       code: "capability_denied",
-      message: `Linking environments stays with the user: ${key} can only be changed in Settings by the user.`,
+      message: excludedKeyMessage(key),
     });
   }
   if (Object.hasOwn(ClientServerSettingsPatch.fields, key)) return undefined;
@@ -374,7 +379,7 @@ export const layer = McpToolAccess.toLayer(MaestroSettingsToolkit, {
       if (excludedRequested !== undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: `Linking environments stays with the user: ${excludedRequested} can only be changed in Settings by the user.`,
+          message: excludedKeyMessage(excludedRequested),
         });
       }
       const keys = input.keys ?? [...MaestroSettingsServerKeys, "providers"];

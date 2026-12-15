@@ -210,6 +210,7 @@ it.effect("reads every server setting except the linking switch by default", () 
       expect(settings).not.toHaveProperty("keybindings");
       expect(settings).not.toHaveProperty("clientSettings");
       expect(settings).not.toHaveProperty("requireConnectDeviceApproval");
+      expect(settings).not.toHaveProperty("threadGroupsEnabled");
       expect(settings.wiki).toEqual({
         synthesisModel: { mode: "chat" },
         enableForNewSuites: false,
@@ -406,6 +407,29 @@ it.effect("refuses to change how environments link", () =>
       });
       const saved = yield* harness.settings.getSettings;
       expect(saved.requireConnectDeviceApproval).toBe(false);
+      const refusedRead = yield* harness.call("maestro_settings_read", {
+        keys: [key],
+      });
+      expect(refusedRead).toMatchObject({
+        module: "Toolkit",
+        reason: { _tag: "ToolParameterValidationError" },
+      });
+    }),
+  ),
+);
+
+it.effect("refuses to turn on dormant thread groups", () =>
+  withHarness({}, (harness) =>
+    Effect.gen(function* () {
+      const key = "threadGroupsEnabled" as const;
+      expect(
+        yield* harness.call("maestro_settings_update", { patch: { [key]: true } }),
+      ).toMatchObject({
+        code: "capability_denied",
+        message: "KCode keeps thread groups off: threadGroupsEnabled cannot be changed.",
+      });
+      const saved = yield* harness.settings.getSettings;
+      expect(saved.threadGroupsEnabled).toBe(false);
       const refusedRead = yield* harness.call("maestro_settings_read", {
         keys: [key],
       });
