@@ -3,7 +3,7 @@
  * already on this machine. The server is the real stack from `apps/server`; nothing here
  * reimplements it.
  */
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Child processes and ports use Node's clocks.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Child processes and ports use Node's clocks.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -84,14 +84,10 @@ export async function makeBaseDirectory(): Promise<string> {
   return base;
 }
 
-export async function writeSettings(
-  base: string,
-  model: ModelSelection,
-  settings: { readonly linkedEnvironmentsEnabled?: boolean } = {},
-): Promise<void> {
+export async function writeSettings(base: string, model: ModelSelection): Promise<void> {
   await NodeFS.promises.writeFile(
     NodePath.join(base, "userdata", "settings.json"),
-    JSON.stringify({ defaultModelSelection: model, ...settings }, null, 2),
+    JSON.stringify({ defaultModelSelection: model }, null, 2),
   );
 }
 

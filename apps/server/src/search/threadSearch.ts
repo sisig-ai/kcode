@@ -12,10 +12,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
-  MARKDOWN_LINK,
-  messageSearchText,
   nonPlaceholderMessageCondition,
-  readableSearchText,
+  plainSearchText,
   searchableThreadCondition,
 } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
@@ -444,7 +442,7 @@ const rehydrateMessages = Effect.fnUntraced(function* (
       threads.project_id AS "projectId",
       json_extract(threads.payload_json, '$.title') AS title,
       messages.role AS source,
-      ${messageSearchText(sql)} AS text,
+      json_extract(messages.payload_json, '$.text') AS text,
       messages.created_at AS "messageCreatedAt"
     FROM orchestration_v2_projection_messages AS messages
     INNER JOIN orchestration_v2_projection_threads AS threads
@@ -620,9 +618,7 @@ export const searchThreadsForCaller = Effect.fn("search.searchThreadsForCaller")
       if (row === undefined || row.threadId !== hit.id) continue;
       if (row.source !== "user" && row.source !== "assistant") continue;
       const body = row.text ?? "";
-      const text = withoutWebhookUrlToken(
-        (readableSearchText(body) ?? body).replace(MARKDOWN_LINK, "$2"),
-      );
+      const text = withoutWebhookUrlToken(plainSearchText(body));
       const offset = Math.max(0, Math.min(semanticHit.offset, text.length));
       results.push({
         ...common,

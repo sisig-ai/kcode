@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  KCODE_BROWSER_TOOL_INSTRUCTIONS,
   KCODE_DEVICE_TOOL_INSTRUCTIONS,
   KCODE_ORCHESTRATION_INSTRUCTIONS,
   KCodeOrchestrationSections,
@@ -37,6 +38,7 @@ describe("KCode parallel-work guidance", () => {
         interactionMode: "default",
         hasKCodeMcp: true,
         hasDeviceTools: false,
+        hasBrowserTools: false,
         toolExposure: "deferred-proxy",
       },
     });
@@ -46,42 +48,64 @@ describe("KCode parallel-work guidance", () => {
 });
 
 describe("KCode device instructions", () => {
-  it("reach OpenCode and Cursor only when the session holds device access", () => {
-    assert.include(kcodeOrchestrationSystemPrompt(true, true), KCODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(kcodeOrchestrationSystemPrompt(true, false), "## KCode devices");
-    assert.isUndefined(kcodeOrchestrationSystemPrompt(false, true));
+  it.each([
+    ["device", "## KCode devices"],
+    ["browser", "## KCode browser"],
+  ] as const)(
+    "reach OpenCode and Cursor only when the session holds %s access",
+    (tool, heading) => {
+      const prompt = (input: {
+        readonly granted: boolean;
+        readonly orchestrationDelivered: boolean;
+        readonly delivered: boolean;
+      }) =>
+        kcodeOrchestrationPrompt({
+          prompt: "Check the login screen.",
+          hasKCodeMcp: true,
+          hasDeviceTools: tool === "device" && input.granted,
+          hasBrowserTools: tool === "browser" && input.granted,
+          orchestrationDelivered: input.orchestrationDelivered,
+          deviceInstructionsDelivered: tool === "device" && input.delivered,
+          browserInstructionsDelivered: tool === "browser" && input.delivered,
+        });
+      const block =
+        tool === "device" ? KCODE_DEVICE_TOOL_INSTRUCTIONS : KCODE_BROWSER_TOOL_INSTRUCTIONS.trim();
+      assert.include(
+        kcodeOrchestrationSystemPrompt(true, tool === "device", tool === "browser"),
+        block,
+      );
+      assert.notInclude(kcodeOrchestrationSystemPrompt(true, false, false), heading);
+      assert.isUndefined(kcodeOrchestrationSystemPrompt(false, true, true));
 
-    const firstRun = (hasDeviceTools: boolean) =>
-      kcodeOrchestrationPrompt({
-        prompt: "Check the login screen.",
-        hasKCodeMcp: true,
-        hasDeviceTools,
-        orchestrationDelivered: false,
-        deviceInstructionsDelivered: false,
-      });
-    assert.include(firstRun(true), KCODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(firstRun(false), "## KCode devices");
+      assert.include(
+        prompt({ granted: true, orchestrationDelivered: false, delivered: false }),
+        block,
+      );
+      assert.notInclude(
+        prompt({ granted: false, orchestrationDelivered: false, delivered: false }),
+        heading,
+      );
 
-    const laterRun = (deviceInstructionsDelivered: boolean) =>
-      kcodeOrchestrationPrompt({
-        prompt: "Check the login screen.",
-        hasKCodeMcp: true,
-        hasDeviceTools: true,
-        orchestrationDelivered: true,
-        deviceInstructionsDelivered,
-      });
-    assert.include(laterRun(false), KCODE_DEVICE_TOOL_INSTRUCTIONS);
-    assert.notInclude(laterRun(false), KCODE_ORCHESTRATION_INSTRUCTIONS.trim());
-    assert.equal(laterRun(true), "Check the login screen.");
+      const late = prompt({ granted: true, orchestrationDelivered: true, delivered: false });
+      assert.include(late, block);
+      assert.notInclude(late, KCODE_ORCHESTRATION_INSTRUCTIONS.trim());
+      assert.equal(
+        prompt({ granted: true, orchestrationDelivered: true, delivered: true }),
+        "Check the login screen.",
+      );
+    },
+  );
 
-    // A provider's own guidance reaches a conversation that already had the rest.
+  it("send a provider's own guidance to a conversation that already had the rest", () => {
     const providerRun = (providerInstructionsDelivered: boolean) =>
       kcodeOrchestrationPrompt({
         prompt: "Check the login screen.",
         hasKCodeMcp: true,
         hasDeviceTools: false,
+        hasBrowserTools: false,
         orchestrationDelivered: true,
         deviceInstructionsDelivered: false,
+        browserInstructionsDelivered: false,
         providerInstructions: "Mark awaited shells.",
         providerInstructionsDelivered,
       });
@@ -91,12 +115,38 @@ describe("KCode device instructions", () => {
   });
 
   it("reach ACP agents again when device access changes mid-thread", () => {
-    const state = { interactionMode: "default", hasKCodeMcp: true, hasDeviceTools: false } as const;
+    const state = {
+      interactionMode: "default",
+      hasKCodeMcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+    } as const;
     const withDevices = kcodeAcpPromptWithInstructions({
       prompt: "Check the login screen.",
       state: { ...state, hasDeviceTools: true },
       previousState: state,
     });
+    for (const hasBrowserTools of [false, true]) {
+      const next = { ...state, hasBrowserTools };
+      const text = kcodeAcpPromptWithInstructions({
+        prompt: "Hi.",
+        state: next,
+        previousState: state,
+      });
+      assert.equal(text.includes("## KCode browser"), hasBrowserTools);
+      assert.equal(
+        kcodeAcpPromptWithInstructions({ prompt: "Again.", state: next, previousState: next }),
+        "Again.",
+      );
+      assert.notInclude(
+        kcodeAcpPromptWithInstructions({
+          prompt: "No browser.",
+          state,
+          previousState: { ...state, hasBrowserTools: true },
+        }),
+        "## KCode browser",
+      );
+    }
     assert.include(withDevices, KCODE_DEVICE_TOOL_INSTRUCTIONS);
     assert.equal(
       kcodeAcpPromptWithInstructions({ prompt: "Again.", state, previousState: state }),

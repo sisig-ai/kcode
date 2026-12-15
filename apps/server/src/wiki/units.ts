@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- sha256 hashing is a pure local operation; Effect's crypto service would add a runtime dependency for no gain.
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 hashing is a pure local operation; Effect's crypto service would add a runtime dependency for no gain.
 import * as NodeCrypto from "node:crypto";
 
 import { UNIT_MAX_CHARS, type Unit, type UnitMeta } from "./types.ts";

@@ -8,6 +8,7 @@ import { memo } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useUiStateStore } from "../../uiStateStore";
@@ -121,7 +122,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           ) : (
             <FolderIcon aria-hidden className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
           )}
-          <span className="min-w-0 truncate">{displayName}</span>
+          <span className="min-w-0 truncate" dir={textDirection(displayName)}>
+            {displayName}
+          </span>
         </button>
         {dot || hasCount ? (
           <span

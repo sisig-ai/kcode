@@ -8,6 +8,7 @@ import {
   PI_KCODE_MCP_EXTENSION_FILENAME,
   PI_KCODE_MCP_EXTENSION_SOURCE,
   KCODE_MCP_BEARER_ENV,
+  KCODE_MCP_BROWSER_TOOLS_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
   KCODE_PI_AGENT_INSTRUCTIONS_ENV,
@@ -308,6 +309,7 @@ export function buildPiRpcLaunch(input: {
   // MCP credentials belong to this KCode session; discard inherited server/parent credentials.
   delete environment[KCODE_MCP_URL_ENV];
   delete environment[KCODE_MCP_BEARER_ENV];
+  delete environment[KCODE_MCP_BROWSER_TOOLS_ENV];
   delete environment[KCODE_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[KCODE_PI_AGENT_ROLE_ENV];
   delete environment[KCODE_PI_MAESTRO_INSTRUCTIONS_ENV];
@@ -343,6 +345,8 @@ export function buildPiRpcLaunch(input: {
       ...(hasKCodeMcp && input.mcpSession !== undefined
         ? {
             [KCODE_MCP_URL_ENV]: input.mcpSession.endpoint,
+            [KCODE_MCP_BROWSER_TOOLS_ENV]:
+              input.mcpSession.capabilities?.has("preview") === true ? "1" : "0",
             [KCODE_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),

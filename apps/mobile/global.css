@@ -20,6 +20,7 @@
   /* Defaults only: the font preference swaps these at runtime (src/lib/fontFamilies.ts). */
   --font-sans: "DMSans-Regular";
   --font-medium: "DMSans-Medium";
+  --kcode-font-semibold: "DMSans-Bold";
   --font-bold: "DMSans-Bold";
 
   /* Keep this scale aligned with src/lib/typography.ts for native style props. */
@@ -44,9 +45,19 @@
 }
 
 /* ─── Custom utilities ──────────────────────────────────────────────── */
+@utility font-kcode-regular {
+  font-family: var(--font-sans);
+  font-weight: 400;
+}
+
 @utility font-kcode-medium {
   font-family: var(--font-medium);
   font-weight: 500;
+}
+
+@utility font-kcode-semibold {
+  font-family: var(--kcode-font-semibold);
+  font-weight: 600;
 }
 
 @utility font-kcode-bold {

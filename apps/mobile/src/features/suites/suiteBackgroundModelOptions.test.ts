@@ -13,6 +13,7 @@ const OTHER_INSTANCE = ProviderInstanceId.make("claude");
 function modelOption(instanceId: typeof INSTANCE, model: string): ModelOption {
   return {
     key: `${instanceId}:${model}`,
+    slug: model,
     label: model,
     subtitle: "",
     providerKey: instanceId,

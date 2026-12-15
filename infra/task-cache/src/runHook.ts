@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs inside Vite+ before project services start.
 import { remoteCacheUrl } from "./remoteCache.ts";
 
 export default function start({ root }: { readonly root: string }) {

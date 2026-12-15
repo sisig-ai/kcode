@@ -547,7 +547,7 @@ export function composeMaestroSteerMessage(input: {
   readonly message: string;
 }): string {
   const title = input.title?.trim();
-  const target = title && title.length > 0 ? `${input.threadId} ("${title}")` : `${input.threadId}`;
+  const target = title && title.length > 0 ? `${input.threadId} ("${title}")` : input.threadId;
   // oxlint-disable-next-line kcode/no-untranslated-copy -- agent prompt stays English by design
   return `Steer thread ${target}: ${input.message.trim()}`;
 }

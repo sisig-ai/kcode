@@ -1,5 +1,4 @@
-// @effect-diagnostics globalDate:off -- pure comparison of caller-supplied instants; no Effect clock is read.
-// @effect-diagnostics nodeBuiltinImport:off -- a string sha256 is pure; Effect's crypto needs a running service.
+// oxlint-disable effecttsgo/node-builtin-import -- a string sha256 is pure; Effect's crypto needs a running service.
 import type { ConsolidationOp, MaestroMemoryKind, MemoryConsolidationMode } from "@kcode/contracts";
 import { ConsolidationOp as ConsolidationOpSchema } from "@kcode/contracts";
 import * as Result from "effect/Result";

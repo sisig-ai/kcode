@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- run timestamps are caller-supplied ISO strings; the lint compares them as dates.
 /**
  * The Suite wiki: extracts claims from a Suite's memory, artifacts, done Kanban cards and finished reports, weaves
  * them into reviewable page plans, and keeps every write behind the Suite's lease.

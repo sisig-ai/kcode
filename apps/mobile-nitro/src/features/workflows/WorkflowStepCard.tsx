@@ -11,6 +11,7 @@ import { relativeTime } from "@kcode/client-runtime/state/thread-list";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   isOwnWorkflowAnswer,
   workflowAgentSummary,
   workflowAnswer,
@@ -20,7 +21,12 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@kcode/client-runtime/workflows";
-import { EnvironmentId, ThreadId, type ScopedThreadRef, type WorkflowStep } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type ScopedThreadRef,
+  type WorkflowRunDetail,
+} from "@kcode/contracts";
 import { themeColorWithAlpha } from "@kcode/shared/mobileTheme";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -311,12 +317,15 @@ export function BeatCard(props: {
  * A run's steps in the order they are read. The clock is the run's own: a finished step's times
  * are fixed, and one under way ends at the run's last change, which is exact enough for an order.
  */
-export const workflowRunFeedOf = (node: WorkflowRunNode, steps: ReadonlyArray<WorkflowStep>) =>
+export const workflowRunFeedOf = (
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "steps" | "children">,
+) =>
   buildWorkflowFeed(
     buildWorkflowTimeline({
       run: node.run,
-      steps,
-      children: node.children.map((child) => child.run),
+      steps: detail.steps,
+      children: workflowRunChildren(node, detail),
       nowMs: Date.parse(node.run.updatedAt),
     }),
   );

@@ -117,7 +117,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("153 Semantic Search"
         SELECT migration_id AS "id", name FROM effect_sql_migrations ORDER BY migration_id
       `;
 
-      const executed = yield* runMigrations();
+      const executed = yield* runMigrations({ toMigrationInclusive: 153 });
       assert.deepStrictEqual(executed, [[153, "SemanticSearch"]]);
 
       for (const table of tables) {
@@ -308,7 +308,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("153 Semantic Search"
       yield* sql`UPDATE projection_projects SET deleted_at = NULL WHERE project_id = 'project-1'`;
       assert.deepStrictEqual(yield* pendingItems(), ["thread:thread-1", "thread:thread-2"]);
       yield* clearPending();
-      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 153 }), []);
     }),
   );
 });

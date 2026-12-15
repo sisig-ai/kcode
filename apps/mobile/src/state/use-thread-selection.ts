@@ -210,6 +210,8 @@ function useResolvedThreadSelection(
   return {
     selectedThreadRef,
     selectedThread,
+    /** Whether the shell rows hold the thread; `selectedThread` can also come from its detail. */
+    selectedThreadListed: selectedThreadShell !== null,
     selectedThreadCreation,
     selectedThreadDetailRef,
     selectedThreadDetailState,

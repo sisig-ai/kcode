@@ -81,6 +81,8 @@ vi.mock("./acknowledged-thread-messages", () => ({
 vi.mock("./threads", () => ({
   threadEnvironment: { uploadFeedback: { label: "upload-feedback" } },
 }));
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: () => async () => undefined }));
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: async () => undefined }));
 vi.mock("./use-thread-outbox", () => ({
@@ -105,7 +107,11 @@ vi.mock("../lib/composerContext", () => ({
   composerContextSendBlockReason: () => null,
   reidentifyComposerContext: () => ({}),
 }));
-vi.mock("../lib/modelOptions", () => ({ isModelSelectionUnavailable: () => false }));
+vi.mock("../lib/modelOptions", () => ({
+  isModelSelectionUnavailable: () => false,
+  resolveThreadModelSelection: (_config: unknown, thread: { readonly modelSelection: unknown }) =>
+    thread.modelSelection,
+}));
 vi.mock("../lib/commandMetadata", () => ({
   makeQueuedMessageMetadata: () => ({ messageId: "m", commandId: "c", createdAt: "now" }),
 }));

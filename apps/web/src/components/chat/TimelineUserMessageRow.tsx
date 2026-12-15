@@ -3,7 +3,7 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@kcode/shared/filePreview";
 import { isSuiteWakeMessageId } from "@kcode/shared/suiteWakeMessage";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
@@ -15,7 +15,10 @@ import {
   ThreadId,
 } from "@kcode/contracts";
 import { scopeThreadRef } from "@kcode/client-runtime/environment";
-import { resolveUserMessagePresentation } from "@kcode/client-runtime/user-message";
+import {
+  resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
+} from "@kcode/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
@@ -116,9 +119,11 @@ const BUBBLE_CHIP_CLASS_NAME =
 function UserFileCard({
   file,
   copyMarkdown,
+  className,
 }: {
   readonly file: ChatFileAttachment;
   readonly copyMarkdown: string | undefined;
+  readonly className?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -153,7 +158,10 @@ function UserFileCard({
   return (
     <div
       data-markdown-copy={copyMarkdown}
-      className="flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground"
+      className={cn(
+        "flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground",
+        className,
+      )}
     >
       {file.downloadable === false ? (
         <>
@@ -194,6 +202,57 @@ function UserFileCard({
         </>
       )}
     </div>
+  );
+}
+
+// Past this many, a message shows one fewer and folds the rest behind a toggle.
+const USER_FILE_CARDS_FOLD_AT = 4;
+
+function UserFileCards({
+  files,
+  copyMarkdownFor,
+  lastCardClassName,
+}: {
+  readonly files: ReadonlyArray<ChatFileAttachment>;
+  readonly copyMarkdownFor: (file: ChatFileAttachment) => string | undefined;
+  readonly lastCardClassName?: string | undefined;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const foldable = files.length > USER_FILE_CARDS_FOLD_AT;
+  const shown = foldable && !expanded ? files.slice(0, USER_FILE_CARDS_FOLD_AT - 1) : files;
+  const hiddenCount = files.length - shown.length;
+  return (
+    <>
+      {shown.map((file, index) => (
+        <UserFileCard
+          key={file.id}
+          file={file}
+          copyMarkdown={copyMarkdownFor(file)}
+          className={index === shown.length - 1 && !foldable ? lastCardClassName : undefined}
+        />
+      ))}
+      {foldable ? (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          data-scroll-anchor-ignore
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded
+            ? gt`Show less`
+            : gt`${plural(
+                { count: hiddenCount },
+                {
+                  one: part`Show ${{ count: hiddenCount }} more`,
+                  other: part`Show ${{ count: hiddenCount }} more`,
+                },
+              )}`}
+        </Button>
+      ) : null}
+    </>
   );
 }
 
@@ -612,6 +671,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     senderRef !== null &&
     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
@@ -709,6 +769,15 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
+  // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
+  const filesAboveText =
+    !folded &&
+    userMessage.attribution !== "guest" &&
+    !fileCardsOnly &&
+    !audioOnly &&
+    otherUserFiles.length > 0;
+  const fileCopyMarkdown = (file: ChatFileAttachment) =>
+    attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
@@ -1051,11 +1120,28 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           {mediaBlock}
         </div>
       ) : null}
+      {filesAboveText ? (
+        <div
+          className="flex max-w-[80%] flex-col items-end gap-1"
+          onCopyCapture={onBodyCopyCapture}
+        >
+          {mediaAboveText ? null : (
+            <MessageAuthorHeading>
+              {gt({ context: "author of the user's own message" })`You`}
+            </MessageAuthorHeading>
+          )}
+          <UserFileCards
+            files={otherUserFiles}
+            copyMarkdownFor={fileCopyMarkdown}
+            lastCardClassName="rounded-br-md"
+          />
+        </div>
+      ) : null}
       <div
         className={cn(
           "relative min-w-0 rounded-2xl text-message-foreground",
           compactPanel ? "max-w-[85%]" : "max-w-[80%]",
-          (mediaAboveText || row.groupedWithPrevious) && "rounded-tr-md",
+          (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
@@ -1067,7 +1153,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         data-user-message-bubble=""
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
-        {mediaAboveText ? null : (
+        {mediaAboveText || filesAboveText ? null : (
           <MessageAuthorHeading>
             {folded
               ? senderLabel
@@ -1121,21 +1207,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             ) : null}
             {fileCardsOnly ? (
               <div className="flex flex-col items-end gap-1" onCopyCapture={onBodyCopyCapture}>
-                {otherUserFiles.map((file) => (
-                  <UserFileCard
-                    key={file.id}
-                    file={file}
-                    copyMarkdown={
-                      attachmentReferences.find((reference) => reference.attachmentId === file.id)
-                        ?.source
-                    }
-                  />
-                ))}
+                <UserFileCards files={otherUserFiles} copyMarkdownFor={fileCopyMarkdown} />
               </div>
             ) : null}
-            {!fileCardsOnly && (unchippedFiles.length > 0 || unknownAttachments.length > 0) ? (
+            {!fileCardsOnly &&
+            ((!filesAboveText && unchippedFiles.length > 0) || unknownAttachments.length > 0) ? (
               <div className="mb-2 flex flex-col gap-1">
-                {unchippedFiles.map((file) => {
+                {(filesAboveText ? [] : unchippedFiles).map((file) => {
                   const pastedText = file.source?._tag === "pasted-text";
                   const label = userMessageFileLabel(file, m);
                   const fileIdentity = (
@@ -1215,7 +1293,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
                 <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
+                  text={body.text}
+                  quotes={body.quotes}
                   renderContextReference={renderContextReference}
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}
@@ -1328,6 +1407,7 @@ const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(
 
 const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
   text: string;
+  quotes: ReturnType<typeof splitUserMessageFileQuotes>["quotes"];
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ServerProviderSkill>;
   markdownCwd: string | undefined;
@@ -1336,7 +1416,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
-  const hasVisibleBody = props.text.trim().length > 0;
+  const hasVisibleBody = props.text.trim().length > 0 || props.quotes.length > 0;
   const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
     props.collapsible !== false && hasVisibleBody,
   );
@@ -1364,13 +1444,21 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               : undefined
           }
         >
-          <div ref={contentRef}>
+          <div
+            ref={contentRef}
+            className={props.quotes.length ? "flex min-w-0 flex-col gap-2.5" : undefined}
+          >
             <UserMessageBody
               text={props.text}
               renderContextReference={props.renderContextReference}
               skills={props.skills}
               markdownCwd={props.markdownCwd}
             />
+            {props.quotes.map(({ record, start }) => (
+              <div key={start} className="min-w-0">
+                {props.renderContextReference(record)}
+              </div>
+            ))}
           </div>
         </div>
       ) : null}

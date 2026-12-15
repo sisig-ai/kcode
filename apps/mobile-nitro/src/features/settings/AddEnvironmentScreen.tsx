@@ -49,8 +49,8 @@ export function AddEnvironmentScreen() {
     };
   }, []);
   // A pairing link (`kcodenitro://connections/new?pairingUrl=…`) fills the form; it never connects.
-  const linkedPairingUrl =
-    (useRoute().params as SettingsRoutes["AddEnvironment"])?.pairingUrl ?? "";
+  const params = useRoute().params as SettingsRoutes["AddEnvironment"];
+  const linkedPairingUrl = params?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
@@ -59,8 +59,8 @@ export function AddEnvironmentScreen() {
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cameraGranted, setCameraGranted] = useState(() => cameraPermission() === "granted");
-  // A good scan parks the camera so it can't re-read the code over later edits.
-  const [scanComplete, setScanComplete] = useState(false);
+  // Park the camera after a good scan so it can't re-read the code over later edits.
+  const [scannerPaused, setScannerPaused] = useState(false);
   const connectDisabled = connecting || host.trim() === "";
 
   const fill = (next: { readonly host: string; readonly code: string }) => {
@@ -89,7 +89,7 @@ export function AddEnvironmentScreen() {
   const scanPress = async () => {
     if (await requestCameraPermission()) {
       setCameraGranted(true);
-      setScanComplete(false);
+      setScannerPaused(false);
       return;
     }
     if (cameraPermission() === "undetermined") return;
@@ -102,19 +102,19 @@ export function AddEnvironmentScreen() {
   };
 
   const onScan = (data: string) => {
-    if (scanComplete) return;
+    if (scannerPaused) return;
     try {
       fill(parsePairingUrl(extractPairingUrlFromQrPayload(data)));
-      setScanComplete(true);
+      setScannerPaused(true);
       setError(null);
     } catch (scanError) {
-      setScanComplete(true);
+      setScannerPaused(true);
       void showAlert(
         mNow(msg("Invalid QR code")),
         scanError instanceof Error
           ? scanError.message
           : mNow(msg("Scanned QR code was not recognized.")),
-      ).then(() => setScanComplete(false));
+      ).then(() => setScannerPaused(false));
     }
   };
 
@@ -137,7 +137,7 @@ export function AddEnvironmentScreen() {
     );
   };
 
-  const cameraActive = cameraGranted && !scanComplete;
+  const cameraActive = cameraGranted && !scannerPaused;
   const light = theme.appearance === "light";
   const overlay = light ? "rgba(0, 0, 0, 0.7)" : "rgba(255, 255, 255, 0.8)";
 
@@ -223,7 +223,7 @@ export function AddEnvironmentScreen() {
             color={theme.secondary}
             layout={{ paddingLeft: 16 }}
           >
-            {m(msg("Or enter it"))}
+            {m(msg("Or enter the address and code"))}
           </Text>
           <View
             layout={{ overflow: "hidden", borderWidth: 1 }}

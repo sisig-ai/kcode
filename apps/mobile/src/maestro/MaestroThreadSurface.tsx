@@ -79,20 +79,28 @@ export function MaestroThreadSurface(props: {
   const threadShellWorktreePath = selectedThread?.worktreePath ?? null;
   const threadDetailWorktreePath = selectedThreadDetail?.thread.worktreePath ?? null;
   const projectWorkspaceRoot = selection.selectedThreadProject?.workspaceRoot ?? null;
-  const threadCwd = useMemo(
-    () =>
-      resolvePreferredThreadWorktreePath({
-        threadShellWorktreePath,
-        threadDetailWorktreePath,
-      }) ?? projectWorkspaceRoot,
-    [projectWorkspaceRoot, threadDetailWorktreePath, threadShellWorktreePath],
-  );
+  const threadCwd =
+    resolvePreferredThreadWorktreePath({
+      threadShellWorktreePath,
+      threadDetailWorktreePath,
+    }) ?? projectWorkspaceRoot;
 
-  const historyControls = useMemo(() => {
-    if (selectedThread === null) return undefined;
+  const hasDeferredTurnWork =
+    selectedThreadDetail?.visibleTurnItems.some(
+      (row) => row.item.deferredWork?.deferredTurn === true,
+    ) === true;
+  const historyControls = (() => {
     const history = detailState.history;
+    if (!selectedThread) {
+      return undefined;
+    }
     const gaps = history.gaps ?? [];
-    if (!history.hasMoreHistory && history.error === null && gaps.length === 0) {
+    if (
+      !history.hasMoreHistory &&
+      history.error === null &&
+      gaps.length === 0 &&
+      !hasDeferredTurnWork
+    ) {
       return undefined;
     }
     return {
@@ -100,6 +108,7 @@ export function MaestroThreadSurface(props: {
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, messages),
       gaps,
+      hasDeferredTurnWork,
       onLoadGap: (gapSeamItemId: string) =>
         loadEarlierHistory({
           environmentId: selectedThread.environmentId,
@@ -114,11 +123,12 @@ export function MaestroThreadSurface(props: {
       onLoadThrough: (throughEntryId: string) => {
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
+          // The feed draws gaps, so a message far back loads as the page around it.
           input: { threadId: selectedThread.id, throughEntryId, detach: true },
         });
       },
     };
-  }, [detailState.history, loadEarlierHistory, messages, selectedThread]);
+  })();
 
   const onStopThread = useCallback(() => {
     if (selectedThread === null || composer.interruptibleRunId === null) return;

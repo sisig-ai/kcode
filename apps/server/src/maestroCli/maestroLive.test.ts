@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- opt-in live test drives real subprocesses and a PTY
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- opt-in live test drives real subprocesses and a PTY
 // Live end-to-end for `kcode maestro` against an isolated server and the free Replay (dev)
 // provider. Opt-in only: MAESTRO_CLI_LIVE_TEST=1 vp test run src/maestroCli/maestroLive.test.ts
 // (from apps/server; the name avoids the test runner's KCODE_* env scrubbing). It spawns its

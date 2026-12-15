@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- pure formatting and comparison of caller-supplied instants; no Effect clock is needed.
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 

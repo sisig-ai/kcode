@@ -1,5 +1,6 @@
 import { projectComposerContextForProvider } from "@kcode/shared/composerContextReferences";
 import { parseGlobalSkillCommand } from "@kcode/shared/globalSkillCommand";
+import { Quiescence } from "@kcode/shared/Quiescence";
 import {
   MessageId,
   type ModelSelection,
@@ -26,16 +27,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { localSenderRole } from "./senderRole.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
-const yieldToRuntime = Effect.yieldNow.pipe(
-  Effect.andThen(
-    Effect.promise(
-      () =>
-        new Promise<void>((resolve) => {
-          setImmediate(resolve);
-        }),
-    ),
-  ),
-);
+const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
 export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnControlError>()(
   "ProviderTurnControlError",
@@ -219,6 +211,8 @@ export const layer: Layer.Layer<
       return { context, providerThread: interruptProviderThread, providerTurn, session };
     });
 
+    const quiescence = yield* Quiescence;
+
     const awaitSettled = Effect.fn("ProviderTurnControlService.awaitSettled")(function* (
       threadId: ThreadId,
       target: ProjectionStore.ProjectionProviderControlTarget,
@@ -233,14 +227,16 @@ export const layer: Layer.Layer<
         );
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       if (yield* isSettled) return;
-      yield* eventSink.stream({ threadId, afterSequence }).pipe(
-        Stream.filter(
-          ({ event }) =>
-            event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+      yield* quiescence.waiting(
+        eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" || event.type === "run-attempt.updated",
+          ),
+          Stream.mapEffect(() => isSettled),
+          Stream.takeUntil((settled) => settled),
+          Stream.runDrain,
         ),
-        Stream.mapEffect(() => isSettled),
-        Stream.takeUntil((settled) => settled),
-        Stream.runDrain,
       );
     });
 
@@ -339,7 +335,7 @@ export const layer: Layer.Layer<
               providerThreadId: input.providerThreadId,
               providerTurnId: input.providerTurnId,
               ...(runAttemptId === null ? {} : { attemptId: runAttemptId }),
-            }).pipe(Effect.timeoutOption("2 seconds"));
+            }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
           }
         },
         (effect, input) =>
@@ -379,26 +375,12 @@ export const layer: Layer.Layer<
             providerTurnId: loaded.providerTurn.id,
           });
 
-          for (let remaining = 1_000; remaining > 0; remaining -= 1) {
-            const { providerTurn, attempt } = yield* projections.getProviderControlContext(
-              input.threadId,
-              {
-                providerThreadId: input.providerThreadId,
-                providerTurnId: input.providerTurnId,
-                attemptId: input.interruptedAttemptId,
-              },
-            );
-            if (
-              providerTurn !== undefined &&
-              providerTurn.status !== "running" &&
-              attempt !== undefined &&
-              attempt.status !== "running"
-            ) {
-              return;
-            }
-            // Yield through Node's event loop; detached ingestion cannot advance a deterministic Effect clock.
-            yield* yieldToRuntime;
-          }
+          const settled = yield* awaitSettled(input.threadId, {
+            providerThreadId: input.providerThreadId,
+            providerTurnId: input.providerTurnId,
+            attemptId: input.interruptedAttemptId,
+          }).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT));
+          if (Option.isSome(settled)) return;
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
             operation: "restart",

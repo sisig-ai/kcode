@@ -28,7 +28,7 @@ import {
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@kcode/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -86,7 +86,7 @@ export interface ContextHandoffServiceV2Shape {
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
     /** Text that precedes the rendered history and shares its budget, such as a day checkpoint. */
     readonly preface?: string;
     readonly createdAt: DateTime.Utc;
@@ -527,7 +527,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
-      readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
       readonly preface?: string;
       readonly createdAt: DateTime.Utc;
     }) {
@@ -559,6 +559,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const prefaceBytes = preface === "" ? 0 : Buffer.byteLength(preface) + 2;
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
+          if ("skipped" in item) return [];
           const message = historicalMessage(limitCommandOutput(item));
           return message === null
             ? []

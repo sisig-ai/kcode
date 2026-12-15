@@ -4,7 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   indexedMessageCondition,
-  messageSearchText,
+  plainSearchText,
   searchableThreadCondition,
 } from "../orchestration-v2/messageSearchIndex.ts";
 import { passagesOf, type DesiredPassage, type Domain } from "./indexText.ts";
@@ -194,9 +194,9 @@ export const threadMessagePage = Effect.fn("SemanticIndex.threadMessagePage")(fu
   afterMessageId: string,
   limit: number,
 ) {
-  return yield* sql<ThreadMessageRow>`
+  const rows = yield* sql<ThreadMessageRow>`
     SELECT messages.message_id AS "messageId", messages.created_at AS "createdAt",
-      ${messageSearchText(sql)} AS text
+      json_extract(messages.payload_json, '$.text') AS text
     FROM orchestration_v2_projection_messages AS messages
     INNER JOIN orchestration_v2_projection_threads AS threads
       ON threads.thread_id = messages.thread_id
@@ -213,4 +213,8 @@ export const threadMessagePage = Effect.fn("SemanticIndex.threadMessagePage")(fu
     ORDER BY messages.created_at ASC, messages.message_id ASC
     LIMIT ${limit}
   `;
+  return rows.map((row) => ({
+    ...row,
+    text: row.text === null ? null : plainSearchText(row.text),
+  }));
 });

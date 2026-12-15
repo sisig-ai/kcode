@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- row timestamps are caller-supplied ISO strings; this store only does arithmetic on them.
+// oxlint-disable effecttsgo/global-date -- row timestamps are caller-supplied ISO strings; this store only does arithmetic on them.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

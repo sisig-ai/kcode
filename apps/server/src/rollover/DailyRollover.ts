@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- day boundaries and quiet windows compare caller-supplied instants; no Effect clock is read here.
 import {
   ControlPlaneScopeId,
   type DailyRolloverServerSettings,

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off -- the default scheduler and clock are the platform ones at this TTY boundary; tests inject fakes.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- the default scheduler and clock are the platform ones at this TTY boundary; tests inject fakes.
 // Interactive Maestro controller: editor, transcript and prompts in, terminal frames out.
 // The controller talks to a promise facade over the Effect session and an injectable
 // terminal and scheduler, so tests drive it with fakes and no real TTY or timers.

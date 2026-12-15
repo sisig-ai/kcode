@@ -13,7 +13,12 @@ import { resolveOfficialAcpRegistryIconUrl } from "@kcode/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
-import { getProviderClient, openRouterIcon, xaiIcon } from "@kcode/client-runtime/provider-clients";
+import {
+  elevenLabsIcon,
+  getProviderClient,
+  openRouterIcon,
+  xaiIcon,
+} from "@kcode/client-runtime/provider-clients";
 
 type ProviderIconProps = {
   readonly provider: string | null | undefined;
@@ -104,9 +109,11 @@ export function ProviderIcon(props: ProviderIconProps) {
   const packageIcon =
     props.provider === "openrouter"
       ? openRouterIcon
-      : props.provider === "xai"
+      : props.provider === "xai" || props.provider === "grok"
         ? xaiIcon
-        : getProviderClient(props.provider)?.icon;
+        : props.provider === "elevenlabs"
+          ? elevenLabsIcon
+          : getProviderClient(props.provider)?.icon;
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;

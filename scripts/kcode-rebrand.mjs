@@ -63,6 +63,10 @@ const PROTECT = [
   // `t3code`, and third-party-licenses.config.json (never rebranded) plus the
   // test pinning it must keep pointing at the real branch.
   "https://github.com/Yash-Singh1/ghostty/tree/t3code/custom-io-ordered-feed",
+  // Read-aloud runtime downloads its native audio.cpp libraries and voice
+  // clips from the real upstream release repository, so this prefix stays
+  // verbatim.
+  "https://github.com/pingdotgg/audio.cpp",
 ];
 
 // [pattern, replacement] pairs. JS regex, applied with the `g` flag.
@@ -161,6 +165,8 @@ const RULES = [
   // member fixtures).
   [/\\nt3\b/g, "\\nkcode"],
   [/%st3\b/g, "%skcode"],
+  // Lowercase `t3` directly after a written ANSI CSI escape has no word boundary (the escape letter precedes it).
+  [/((?:\\x1b|\\u001b|\\033)\[[0-9;]*[A-Za-z])t3(?![A-Za-z0-9_])/g, "$1kcode"],
 
   // 13. Data directory `.t3` in path contexts.
   [/\.t3(?=[/"')\s`]|$)/gm, ".kcode"],
@@ -197,11 +203,30 @@ function rebrandText(text) {
     keep.push(literal);
     out = out.replaceAll(literal, `\u0003${keep.length - 1}\u0004`);
   }
+  // C fixed-width integer tokens (`UINT32_MAX`, `INT32_MIN`,
+  // `SIMDE_FLOAT32_C`) and Ghostty VT device names (`VT320`): the
+  // uppercase-token rule would match their `[A-Z]T3[0-9]` run and rewrite
+  // them.
+  const tokens = [];
+  out = out.replace(/[A-Z][A-Z0-9_]*T3[0-9][A-Z0-9_]*/g, (m) => {
+    tokens.push(m);
+    return `\u0007${tokens.length - 1}\u0008`;
+  });
+  // An escaped tab followed by the digit 3 (`"\t3"`) looks like a bare `t3`
+  // to the lowercase rule; protect it unless the backslash is itself escaped
+  // (a Windows path such as `C:\\t3\\...` must still rewrite).
+  out = out.replace(/(?<!\\)\\t3\b/g, (m) => {
+    tokens.push(m);
+    return `\u0007${tokens.length - 1}\u0008`;
+  });
   for (const [pattern, replacement] of RULES) {
     out = out.replace(pattern, replacement);
   }
   for (let i = keep.length - 1; i >= 0; i--) {
     out = out.replaceAll(`\u0003${i}\u0004`, keep[i]);
+  }
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    out = out.replaceAll(`\u0007${i}\u0008`, tokens[i]);
   }
   out = out.replace(/\u0001(\d+)\u0002/g, (_, i) => blobs[Number(i)]);
   out = out.replace(/\u0005(\d+)\u0006/g, (_, i) => dataUris[Number(i)]);

@@ -206,9 +206,13 @@ export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThr
   );
 }
 
-/** Every thread shell, held through streaming ticks; see quietThreadShellAtom. */
-export function useQuietThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+/** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
+export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(
+    live
+      ? environmentThreadShells.visibleThreadShellsAtom
+      : environmentThreadShells.quietThreadShellsAtom,
+  );
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef | null) {
@@ -391,6 +395,10 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
   );
 }
 
+export function readThreadCheckpointSummaries(ref: ScopedThreadRef) {
+  return appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref));
+}
+
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
@@ -440,6 +448,14 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .threadAutoSettleOptOut === true
+  );
+}
+
+/** Whether the environment's Labs → Thread groups setting is on. */
+export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings
+      .threadGroupsEnabled === true
   );
 }
 
@@ -523,6 +539,22 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
+const EMPTY_SUBAGENT_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+const EMPTY_SUBAGENT_SHELLS_ATOM = Atom.make(EMPTY_SUBAGENT_SHELLS);
+
+export function useDescendantSubagentShells(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_SUBAGENT_SHELLS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(ref),
+  );
+}
+
+const EMPTY_NODE_ID_SET: ReadonlySet<NodeId> = new Set();
+const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
+
 const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {
@@ -543,13 +575,15 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
         reopened.add(task.id);
       }
     }
-    return reopened;
+    return reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
   }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
 });
 
 /** Remote tasks that finished but whose thread on a connected environment is at work again. */
-export function useReopenedRemoteTasks(ref: ScopedThreadRef): ReadonlySet<NodeId> {
-  return useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(ref)));
+export function useReopenedRemoteTasks(ref: ScopedThreadRef | null): ReadonlySet<NodeId> {
+  return useAtomValue(
+    ref === null ? EMPTY_NODE_ID_SET_ATOM : reopenedRemoteTasksAtomFamily(threadKey(ref)),
+  );
 }
 
 interface SubagentChild {

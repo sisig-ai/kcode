@@ -17,7 +17,7 @@ import {
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of file text already in hand.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of file text already in hand.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

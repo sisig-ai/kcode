@@ -71,30 +71,55 @@ records what was removed at fork time so future upstream merges can re-check it
   model-manifest JSON (sends nothing, no identifier); it keeps the fork's model
   catalogs fresh between code merges.
 
-## Re-applied at the v0.1.14 merge
+## Voice outbound origins (adopted at v0.1.16)
 
-Upstream 0.1.14 reintroduced telemetry and added new surfaces. Removed again:
+Voice input, local dictation cleanup, and read-aloud contact these origins only
+after the user turns the matching feature on, and they send no analytics. Model
+downloads and the read-aloud runtime are sha256-pinned where the code pins them.
+
+- `https://github.com/pingdotgg/audio.cpp` releases for the read-aloud runtime,
+  eSpeak data, and voice clips.
+- `https://github.com/anomalyco/hex` releases for the local dictation cleanup model.
+- `https://huggingface.co` for local synthesis voice models.
+- `https://api.elevenlabs.io`, `https://api.x.ai`, `https://api.openai.com`, and
+  `https://openrouter.ai` (including its sign-in endpoints) for hosted
+  transcription and read-aloud with the user's own key.
+
+## Re-applied at the v0.1.14 and v0.1.16 merges
+
+Upstream 0.1.14 reintroduced telemetry and added new surfaces; upstream 0.1.15
+and 0.1.16 brought back more around the earlier removals. Removed again:
 
 - `apps/server/src/telemetry/**` (`AnalyticsService`, `Identify`,
   `ProviderUsageAnalytics`, `ProviderDimensions`, `FeatureUsage`,
   `DelegatedTaskAnalytics`) plus every call site (ws, startup heartbeat,
-  provider turns, MCP tools, feedback, guest shares, ChatGPT auth).
+  provider turns including `ProviderTurnStartService`, MCP tools, feedback,
+  guest shares, ChatGPT auth). `wireTransferBenchmark.integration.test.ts`
+  mocks of `AnalyticsService` and `OtlpEndpointCheck` are gone too.
 - OTLP everywhere: `apps/server/src/observability/{OtlpEndpointCheck,
-  OtlpExportFailures,BrowserTraceCollector}.ts`, the `/api/observability/v1/traces`
-  proxy, `server.observability` OTLP fields and the `checkOtlpEndpoint` RPC,
-  `packages/shared/{otelEnvironment,observability}.ts` OTLP exports,
-  `KCODE_OTLP_*` / `OTEL_*` env plumbing on server, CLI, desktop and mobile,
-  the desktop Telemetry Export settings UI, and browser tracing.
+  OtlpExportFailures,BrowserTraceCollector.test}.ts`, the
+  `/api/observability/v1/traces` proxy, `server.observability` OTLP fields and
+  the `checkOtlpEndpoint` RPC, `packages/shared/{otelEnvironment,observability}.ts`
+  OTLP exports, `KCODE_OTLP_*` / `OTEL_*` env plumbing on server, CLI, desktop
+  and mobile, the desktop Telemetry Export settings UI, and browser tracing.
+  v0.1.16 re-added the browser side: `apps/web/src/observability/
+  browserTraceExporter*`, `apps/web/src/state/browserTraceUpload.ts`, the
+  `ChatView` trace-upload hold, OTLP fields in `server.test.ts` and
+  `wireEfficiency.test.ts`, and `"observability"` in the sparse settings keys
+  are removed again.
 - Agent feedback delivery: reports are stored locally only (`FeedbackStore.deliver`
   never leaves the machine); no `agent.feedback` analytics event.
 - Cloud relay tracing (`packages/shared/relayTracing.ts`,
   `apps/server/src/cloud/{relayTracing,traceRelayRequest}.ts`), the desktop
   relay-tracing IPC bridge, the web/mobile client tracers, and the relay's
   Axiom stack (`infra/relay/src/observability.ts`, `monitoring.ts`,
-  `mobileTelemetry/**`).
+  `mobileTelemetry/**`). v0.1.16 re-added `withRelayClientTracing` in
+  `HostEnrollment.ts` (unwrapped) and `infra/relay/src/databaseHealth.ts` +
+  test, which read Hyperdrive analytics and had no caller (deleted).
 - Mobile crash reporting (`expo-observe`) and connection traces.
 - Build-cache telemetry (`infra/task-cache/src/{telemetry,telemetryAuth,
-  observability}.ts` and its client reporters). The cache protocol itself stays.
+  observability}.ts` and its client reporters). The cache protocol itself stays;
+  v0.1.16's `telemetry.test.ts` is deleted again.
 - `packages/shared/telemetryId.ts` hashing for analytics is gone; the FCM
   push-dedupe hash moved to `packages/shared/userHash.ts` (`hashUserId`).
 - Docs: `docs/user/telemetry.md`, `docs/internals/08_product-analytics.md`,

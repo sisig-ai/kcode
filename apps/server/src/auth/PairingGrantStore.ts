@@ -21,7 +21,7 @@ import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
   isValidDesktopBootstrapToken,
 } from "@kcode/shared/desktopBootstrapToken";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the permanent code hash stays a plain function.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the permanent code hash stays a plain function.
 import * as NodeCrypto from "node:crypto";
 
 import * as Context from "effect/Context";
@@ -956,23 +956,12 @@ const make = Effect.gen(function* () {
     "PairingGrantStore.approveConnectRequest",
   )(function* (pairingLinkId) {
     const now = yield* DateTime.now;
-    const row = yield* pairingLinks
-      .getActiveById({ id: pairingLinkId, now })
-      .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
-    if (
-      Option.isNone(row) ||
-      row.value.requiresConnectApproval !== 1 ||
-      row.value.proofKeyThumbprint === null
-    ) {
+    const approved = yield* connectDevices
+      .trustFromActiveConnectRequest({ pairingLinkId, approvedAt: now })
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
+    if (!approved) {
       return false;
     }
-    yield* connectDevices
-      .trust({
-        proofKeyThumbprint: row.value.proofKeyThumbprint,
-        client: row.value.requestedClient,
-        approvedAt: now,
-      })
-      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "trust", cause })));
     yield* emitRemoved(pairingLinkId);
     yield* emitConnectDevicesChanged;
     return true;

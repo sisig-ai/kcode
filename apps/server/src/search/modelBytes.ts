@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This module reads and resolves the bundled model file through Node's fs and module loader.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 

@@ -1,10 +1,10 @@
+import { promptLinkRepositoryName } from "@kcode/shared/promptLinks";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
   latestThreadEnvironmentIds,
   linkedThreadDraftAction,
   promptLinkNotice,
-  promptLinkRepositoryName,
   promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
   promptLinkSearchFromQuery,
@@ -39,9 +39,11 @@ describe("prompt-link-model", () => {
   });
 
   it("decides whether to fill, keep, or ask before replacing a thread draft", () => {
-    expect(linkedThreadDraftAction("   ", "Hello")).toBe("fill");
-    expect(linkedThreadDraftAction("Hello", "Hello")).toBe("keep");
-    expect(linkedThreadDraftAction("Existing draft", "Hello")).toBe("ask");
+    expect(linkedThreadDraftAction("   ", "Hello", false)).toBe("fill");
+    expect(linkedThreadDraftAction("Hello", "Hello", false)).toBe("keep");
+    expect(linkedThreadDraftAction("Existing draft", "Hello", false)).toBe("ask");
+    expect(linkedThreadDraftAction("", "Hello", true)).toBe("ask");
+    expect(linkedThreadDraftAction("Hello", "Hello", true)).toBe("ask");
   });
 
   it("orders scratch environments by most recent thread activity", () => {
@@ -53,7 +55,13 @@ describe("prompt-link-model", () => {
     expect(order).toEqual(["env-b", "env-a"]);
     expect(promptLinkScratchEnvironmentId(order, ["env-a", "env-c"])).toBe("env-a");
     expect(promptLinkScratchEnvironmentId([], ["env-c"])).toBe("env-c");
-    expect(promptLinkRepositoryName({ owner: "kcode", name: "kcode" })).toBe("kcode/kcode");
+    expect(
+      promptLinkRepositoryName({
+        host: "github.com",
+        path: "kcode/kcode",
+        url: "https://github.com/kcode/kcode",
+      }),
+    ).toBe("kcode/kcode");
   });
 
   it("advances pending prompt links only while the target screen stays on stack", () => {

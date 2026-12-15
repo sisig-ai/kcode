@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- fixed instants and ISO fixtures; stored strings are compared.
+// oxlint-disable effecttsgo/global-date -- fixed instants and ISO fixtures; stored strings are compared.
 import {
   type ModelSelection,
   EnvironmentId,

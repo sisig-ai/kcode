@@ -274,8 +274,7 @@ const make = Effect.gen(function* () {
 
   const peers = Effect.fnUntraced(function* () {
     if (Option.isNone(links)) return [] as ReadonlyArray<EnvironmentId>;
-    const enabled = yield* links.value.enabled.pipe(Effect.orElseSucceed(() => false));
-    if (!enabled) return [] as ReadonlyArray<EnvironmentId>;
+    if (links.value.disabled !== undefined) return [] as ReadonlyArray<EnvironmentId>;
     const listed = yield* links.value.list.pipe(Effect.orElseSucceed(() => []));
     return listed.filter((link) => link.status !== "expired").map((link) => link.environmentId);
   });

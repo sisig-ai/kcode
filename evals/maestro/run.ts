@@ -4,7 +4,7 @@
  * on an isolated base directory, ensures the reserved Maestro project and conversation or creates a
  * Suite, seeds the case's fixtures, sends the prompt, and grades the recorded tool calls and reply.
  */
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Durations are measured around real child processes.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Durations are measured around real child processes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -156,7 +156,6 @@ if (values["dry-run"]) {
       messages: [{ role: "user", content: fixture.prompt }],
       projects: (fixture.projects ?? []).map((title) => MAESTRO_PROJECTS[title]),
       threads: fixture.threads ?? [],
-      linkedEnvironmentsEnabled: fixture.linkedEnvironments === true,
       linkedMachine: fixture.linkedMachine ?? null,
       ...(isSuiteCase(fixture)
         ? { suite: { title: fixture.suiteTitle, goal: fixture.suiteGoal } }
@@ -234,7 +233,7 @@ async function startLinkedMachine(machine: MaestroLinkedMachine): Promise<Runnin
   activeBases.add(base);
   let server: Awaited<ReturnType<typeof startServer>> | undefined;
   try {
-    await writeSettings(base, model, { linkedEnvironmentsEnabled: true });
+    await writeSettings(base, model);
     server = await startServer({ base, env, label: machine.label });
     activeServers.add(server);
     const token = await issueToken(base, env);
@@ -276,13 +275,7 @@ async function runSample(fixture: EvalCase, sample: number): Promise<SampleRow> 
   try {
     base = await makeBaseDirectory();
     activeBases.add(base);
-    await writeSettings(
-      base,
-      model,
-      fixture.linkedEnvironments === undefined
-        ? {}
-        : { linkedEnvironmentsEnabled: fixture.linkedEnvironments },
-    );
+    await writeSettings(base, model);
     server = await startServer({ base, env });
     activeServers.add(server);
     const token = await issueToken(base, env);

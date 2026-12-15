@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of file text already in hand.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of file text already in hand.
 import * as NodeCrypto from "node:crypto";
 
 import {

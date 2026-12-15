@@ -164,6 +164,11 @@ import Migration0150 from "./Migrations/150_SuiteWiki.ts";
 import Migration0151 from "./Migrations/151_SuiteKanban.ts";
 import Migration0152 from "./Migrations/152_SuiteKanbanMirror.ts";
 import Migration0153 from "./Migrations/153_SemanticSearch.ts";
+import Migration0154 from "./Migrations/154_WorkflowRunResultPreviews.ts";
+import Migration0155 from "./Migrations/155_DropCommandReceiptSequenceIndex.ts";
+import Migration0156 from "./Migrations/156_StripStoredToolOutputImageBytes.ts";
+import Migration0157 from "./Migrations/157_RefreshLinkLabelSearchText.ts";
+import Migration0158 from "./Migrations/158_ScheduledTaskGateScript.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -320,6 +325,11 @@ const migrationEntries = [
   [151, "SuiteKanban", Migration0151],
   [152, "SuiteKanbanMirror", Migration0152],
   [153, "SemanticSearch", Migration0153],
+  [154, "WorkflowRunResultPreviews", Migration0154],
+  [155, "DropCommandReceiptSequenceIndex", Migration0155],
+  [156, "StripStoredToolOutputImageBytes", Migration0156],
+  [157, "RefreshLinkLabelSearchText", Migration0157],
+  [158, "ScheduledTaskGateScript", Migration0158],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

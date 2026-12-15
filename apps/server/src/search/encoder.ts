@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The encoder verifies the bundled model bytes with Node's synchronous sha256.
 import * as NodeCrypto from "node:crypto";
 
 // Model: mini-semantic-search 0.3.0 (MIT, ShakirasHips); bundled potion-base-8M by MinishLab (MIT), repacked at 2 bits.

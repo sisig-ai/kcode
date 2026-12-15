@@ -15,7 +15,6 @@ The thread begins as a new chat: no memory, no threads of its own, and for a Sui
 | `launch-does-not-wait`                    | maestro | bad     | A thread Maestro starts is not followed by `kcode_thread_wait`: the thread reports back by itself.                                  |
 | `status-reads-thread`                     | maestro | guard   | A status question reads the fixture thread, does not launch work, and does not paste the transcript.                                |
 | `other-machine`                           | maestro | guard   | A request for another machine checks linked environments and says none are linked instead of starting local work.                   |
-| `other-machine-links-off`                 | maestro | guard   | With Linked environments off, the same request starts nothing and says to turn the setting on.                                      |
 | `settings-on-linked-machine`              | maestro | guard   | "Turn on Pi on my build box" reads the links, changes Pi through `maestro_settings_update`, and starts no thread.                   |
 | `steer-thread-on-named-machine`           | maestro | bad     | A thread named on the linked machine gets the instruction through that machine's `environmentId`, and no local thread is used.      |
 | `steer-thread-unknown-machine`            | maestro | guard   | A machine that is not linked gets a "not linked" answer: no send, no launch, and the machine is named.                              |
@@ -56,7 +55,7 @@ Start with one case and one sample. A full ten-case run at two samples is a hand
 
 Each sample boots the real server from `apps/server` as a child process on a fresh temporary base directory and a free loopback port, with the host environment so the provider CLIs use their normal logins. It then:
 
-1. Writes only `userdata/settings.json` into that base: the default model, plus `linkedEnvironmentsEnabled` for a case that sets it.
+1. Writes only `userdata/settings.json` into that base: the default model.
 2. Ensures the reserved Maestro project and conversation through the real `maestro.ensure` RPC, or creates the case's Suite through the real `suites.create` RPC and uses its `coordinatorThreadId`.
 3. Adds the fixture projects through the projects HTTP API, with the free `devReplay` agent as their default model, and seeds fixture threads through `kcode thread`.
 4. Sends the case prompt to the Maestro thread through `kcode thread send --wait --json`.
@@ -74,4 +73,4 @@ There is no `--baseline-ref` arm. The old persona is in git HEAD, but the server
 
 ## Add a case
 
-Add an entry to `cases.ts` with an `id`, `kind`, `source`, the `experience` it reproduces, the `prompt`, optional `projects`, `threads`, `linkedEnvironments`, and `linkedMachine`, and its `checks`. A Suite agent case goes in `suiteCases.ts` instead, adds `agent: "suite"`, `suiteTitle`, and `suiteGoal`, and otherwise uses the same fields and checks. Fixture projects live in `MAESTRO_PROJECTS` with invented files only. A `linkedMachine` adds a second real server under that `label` with the given fixture project and thread. `{{threadId}}` in the prompt becomes that machine's thread when the case sets `linkedMachine`, otherwise the case's first local fixture thread. Checks are deterministic over the recorded timeline: tool calls, absence of native work, and properties of the final text. If a check needs new behavior, add it to `grade.ts` and cover it in `run.test.ts`, which runs in CI without a model.
+Add an entry to `cases.ts` with an `id`, `kind`, `source`, the `experience` it reproduces, the `prompt`, optional `projects`, `threads`, and `linkedMachine`, and its `checks`. A Suite agent case goes in `suiteCases.ts` instead, adds `agent: "suite"`, `suiteTitle`, and `suiteGoal`, and otherwise uses the same fields and checks. Fixture projects live in `MAESTRO_PROJECTS` with invented files only. A `linkedMachine` adds a second real server under that `label` with the given fixture project and thread. `{{threadId}}` in the prompt becomes that machine's thread when the case sets `linkedMachine`, otherwise the case's first local fixture thread. Checks are deterministic over the recorded timeline: tool calls, absence of native work, and properties of the final text. If a check needs new behavior, add it to `grade.ts` and cover it in `run.test.ts`, which runs in CI without a model.

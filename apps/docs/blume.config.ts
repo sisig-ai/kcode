@@ -40,7 +40,30 @@ export default defineConfig({
   navigation: {
     sidebar: sidebarFromReadme(),
     actions: [{ href: "https://kcode.local/download", label: "Download" }],
+    // The footer lists GitHub as a text link, like kcode.local.
+    repo: false,
   },
+  // Mirrors the kcode.local footer in apps/marketing/src/layouts/Layout.astro.
+  footer: {
+    copyright: `© ${new Date().getFullYear()} KCode Tools Inc · MIT licensed`,
+    links: [
+      { label: "GitHub", href: "https://github.com/kcode/kcode" },
+      { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
+      { label: "Download", href: "https://kcode.local/download" },
+      {
+        label: "iOS app",
+        href: "https://apps.apple.com/us/app/kcode-remote-claude-more/id6787819824",
+      },
+      {
+        label: "Android app",
+        href: "https://play.google.com/store/apps/details?id=com.kcode.kcode",
+      },
+      { label: "Terms", href: "https://kcode.local/terms-of-service" },
+      { label: "Privacy", href: "https://kcode.local/privacy-policy" },
+      { label: "Security", href: "https://kcode.local/security-policy" },
+    ],
+  },
+  ai: { openInChat: false },
   feedback: false,
   // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },

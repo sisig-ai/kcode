@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- run retention and frozen-entry checks compare caller-supplied instants; no Effect clock is read for them.
 import {
   ConsolidationOp as ConsolidationOpSchema,
   type ConsolidationOp,
@@ -647,6 +646,7 @@ const make = Effect.gen(function* () {
     });
 
     const proposalIds: Array<string> = [];
+    // oxlint-disable-next-line effecttsgo/for-loop-push-to-for-each -- This KCode loop predates the rule and stays sequential as written.
     for (const _proposal of verified.proposals) proposalIds.push(yield* randomUuidV4);
     const storedProposals = verified.proposals.map((proposal, index) => ({
       proposalId: proposalIds[index]!,
@@ -818,6 +818,7 @@ const make = Effect.gen(function* () {
     });
 
     const proposalIds: Array<string> = [];
+    // oxlint-disable-next-line effecttsgo/for-loop-push-to-for-each -- This KCode loop predates the rule and stays sequential as written.
     for (const _proposal of verified.proposals) proposalIds.push(yield* randomUuidV4);
     const storedProposals = verified.proposals.map((proposal, index) => ({
       proposalId: proposalIds[index]!,

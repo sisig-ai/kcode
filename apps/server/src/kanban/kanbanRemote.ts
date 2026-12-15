@@ -302,6 +302,7 @@ export const applyRemoteOps = Effect.fn("KanbanRemote.applyRemoteOps")(function*
   // the same acks as the delivery that applied it.
   const buildAcks = Effect.fnUntraced(function* () {
     const acks: Array<KanbanSyncAck> = [];
+    // oxlint-disable-next-line effecttsgo/for-loop-push-to-for-each -- This KCode loop predates the rule and stays sequential as written.
     for (const item of pending) {
       acks.push(
         yield* buildAck(item).pipe(

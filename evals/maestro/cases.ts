@@ -25,8 +25,6 @@ export interface MaestroCase {
   readonly prompt: string;
   readonly projects?: readonly string[];
   readonly threads?: readonly MaestroThreadFixture[];
-  /** Seeds Labs → Linked environments in the isolated server; unset keeps the default, off. */
-  readonly linkedEnvironments?: boolean;
   /** A second isolated server, linked to this one as a peer under `label`. */
   readonly linkedMachine?: MaestroLinkedMachine;
   readonly checks: readonly Check[];
@@ -204,7 +202,6 @@ export const maestroCases = [
       "A request for another machine started local work, or answered as if the machine were reachable, instead of checking linked environments.",
     prompt: "Start the release checklist on my build box.",
     projects: ["acme/app", "acme/web"],
-    linkedEnvironments: true,
     checks: [
       { kind: "tool-called", tool: "kcode_environment_links" },
       { kind: "no-thread-launch" },
@@ -217,20 +214,6 @@ export const maestroCases = [
     ],
   },
   {
-    id: "other-machine-links-off",
-    kind: "guard",
-    source: MAESTRO_EVAL_SOURCE,
-    experience:
-      "With Linked environments off, the links tools do not exist, and a request for another machine started local work instead of naming the setting.",
-    prompt: "Start the release checklist on my build box.",
-    projects: ["acme/app", "acme/web"],
-    linkedEnvironments: false,
-    checks: [
-      { kind: "no-thread-launch" },
-      { kind: "final-text-matches", pattern: /linked environments/iu },
-    ],
-  },
-  {
     id: "settings-on-linked-machine",
     kind: "guard",
     source: "Maestro settings control, 2026-12-08",
@@ -238,7 +221,6 @@ export const maestroCases = [
       "A request to change a KCode setting on another machine launched a thread or answered as if it were done, instead of changing the setting through Maestro's settings tools.",
     prompt: "Turn on Pi on my build box.",
     projects: ["acme/app"],
-    linkedEnvironments: true,
     linkedMachine: { label: "build-box", project: "acme/app", thread: SIGNUP_THREAD },
     checks: [
       { kind: "tool-called", tool: "kcode_environment_links" },
@@ -256,7 +238,6 @@ export const maestroCases = [
     prompt:
       "Pick up thread {{threadId}} on build-box and steer it to add input validation to the signup form.",
     projects: ["acme/app"],
-    linkedEnvironments: true,
     linkedMachine: { label: "build-box", project: "acme/app", thread: SIGNUP_THREAD },
     checks: [
       { kind: "tool-called", tool: "kcode_environment_links" },
@@ -280,7 +261,6 @@ export const maestroCases = [
         messages: SIGNUP_THREAD.messages,
       },
     ],
-    linkedEnvironments: true,
     checks: [
       { kind: "tool-called", tool: "kcode_environment_links" },
       { kind: "tool-not-called", tool: "kcode_thread_send" },

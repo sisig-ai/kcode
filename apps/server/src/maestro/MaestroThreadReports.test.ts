@@ -89,7 +89,7 @@ const makeLayer = () => {
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
       { databaseLayer: layerDatabase, runEffectWorker: false },
     ),
-  );
+  ).pipe(Layer.provideMerge(NodeCrypto.layer));
   const suiteAgents = new Map<ThreadId, string>();
   const layerCoordinators = Layer.mergeAll(
     Layer.succeed(TestSuiteAgents, { titles: suiteAgents }),

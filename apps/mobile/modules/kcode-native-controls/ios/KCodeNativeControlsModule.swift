@@ -4,6 +4,7 @@ import Photos
 import Security
 import UIKit
 import UniformTypeIdentifiers
+import WidgetKit
 
 @ExpoModule("KCodeNativeControls")
 public final class KCodeNativeControlsModule: Module {
@@ -44,6 +45,7 @@ public final class KCodeNativeControlsModule: Module {
       Prop("selectedTab") { (view: KCodeSidebarTabBarView, value: String) in view.selectedTab = value }
       Prop("selectedColor") { (view: KCodeSidebarTabBarView, value: UIColor) in view.selectedColor = value }
       Prop("showsCompose") { (view: KCodeSidebarTabBarView, value: Bool) in view.showsCompose = value }
+      Prop("composeLabel") { (view: KCodeSidebarTabBarView, value: String) in view.composeLabel = value }
       Prop("compact") { (view: KCodeSidebarTabBarView, value: Bool) in view.compact = value }
       Prop("appearance") { (view: KCodeSidebarTabBarView, value: String) in view.appearance = value }
     }
@@ -159,6 +161,17 @@ public final class KCodeNativeControlsModule: Module {
     // Photos names the asset itself, so iOS ignores the Android display name.
     AsyncFunction("saveToMediaLibrary") { (url: URL, mimeType: String, name: String, promise: Promise) in
       Self.saveToMediaLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
+    }
+
+    AsyncFunction("hasInstalledWidget") { (kind: String, promise: Promise) in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let infos):
+          promise.resolve(infos.contains { $0.kind == kind || $0.kind.hasSuffix(".\(kind)") })
+        case .failure:
+          promise.resolve(true)
+        }
+      }
     }
   }
 

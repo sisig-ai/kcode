@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- lintWiki takes a plain Date in its contract, so the tests build one.
+// oxlint-disable effecttsgo/global-date -- lintWiki takes a plain Date in its contract, so the tests build one.
 import { assert, it } from "@effect/vitest";
 
 import { lintWiki, type LintAppliedClaim, type LintPage } from "./lint.ts";

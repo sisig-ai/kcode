@@ -20,6 +20,7 @@ import {
 } from "@kcode/contracts";
 import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
@@ -54,6 +55,7 @@ import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
+import * as ToolFailures from "../ToolFailures.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import { dispatchFailure } from "../threadAccess.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
@@ -88,7 +90,7 @@ const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
   Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
   Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-  // Tool analytics read the registry whenever one is present.
+  // Tool handlers read the registry whenever one is present.
   Layer.provide(
     Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   ),
@@ -825,9 +827,13 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
   } as never;
 }
 
-it.effect.each(["kcode_thread_interrupt", "kcode_workflow_stop"])(
-  "a caller cannot use %s on a thread that runs above its own modes",
-  (toolName) =>
+it.effect.each([
+  { toolName: "kcode_thread_interrupt", args: {} },
+  { toolName: "kcode_thread_force_stop", args: { runId: "run:active" } },
+  { toolName: "kcode_workflow_stop", args: { subagentId: "workflow-coordinator" } },
+])(
+  "a caller cannot use $toolName on a thread that runs above its own modes",
+  ({ toolName, args }) =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const result = yield* server
@@ -835,7 +841,7 @@ it.effect.each(["kcode_thread_interrupt", "kcode_workflow_stop"])(
           name: toolName,
           arguments: {
             threadId: "full-access-thread",
-            ...(toolName === "kcode_workflow_stop" ? { subagentId: "workflow-coordinator" } : {}),
+            ...args,
           },
         })
         .pipe(
@@ -870,6 +876,7 @@ it.effect.each(["kcode_thread_interrupt", "kcode_workflow_stop"])(
                 } as never),
               stopWorkflow: () => Effect.die("workflow stop must not dispatch above the ceiling"),
               interruptThread: () => Effect.die("interrupt must not dispatch above the ceiling"),
+              forceStopThread: () => Effect.die("force stop must not dispatch above the ceiling"),
             }),
           ),
           Layer.provide(ServerSettings.layerTest()),
@@ -897,6 +904,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
+      const failures = yield* ToolFailures.ToolFailures;
       const callWait = (taskIds: ReadonlyArray<string>) =>
         server.callTool({ name: "kcode_background_wait", arguments: { taskIds } }).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, {
@@ -908,10 +916,18 @@ it.effect(
           }),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
+      const failureCode = Effect.map(Clock.currentTimeMillis, (now) =>
+        failures.latest(threadId, "kcode_background_wait", now),
+      );
       const result = yield* callWait(["checks"]);
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
       const missing = yield* callWait(["missing"]);
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
+      expect(yield* failureCode).toBe("task_not_found");
+      const finished = yield* callWait(["finished"]);
+      // The agent reads the same failure either way; only the local failure code tells the two apart.
+      expect(declaredFailure(finished)).toEqual(declaredFailure(missing));
+      expect(yield* failureCode).toBe("task_not_found_finished");
     }).pipe(
       Effect.provide(
         layerOrchestratorToolkit.pipe(
@@ -928,6 +944,9 @@ it.effect(
                       new ThreadManagement.ThreadManagementBackgroundWaitError({
                         threadId,
                         reason: "unmatched",
+                        ...(taskIds.includes("finished")
+                          ? { unmatchedKind: "finished" as const }
+                          : {}),
                       }),
                     ),
             }),
@@ -947,6 +966,7 @@ it.effect(
           Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
           Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
           Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+          Layer.provideMerge(ToolFailures.layer),
         ),
       ),
     ),

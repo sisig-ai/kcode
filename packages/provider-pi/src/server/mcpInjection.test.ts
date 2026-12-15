@@ -3,6 +3,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@kcode/contracts";
 
 import {
   KCODE_MCP_BEARER_ENV,
+  KCODE_MCP_BROWSER_TOOLS_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
   KCODE_PI_AGENT_INSTRUCTIONS_ENV,
@@ -70,6 +71,15 @@ describe("pi KCode MCP injection", () => {
     assert.notInclude(launch.args, "--no-extensions");
     assert.equal(launch.env[KCODE_MCP_URL_ENV], "http://127.0.0.1:43123/mcp");
     assert.equal(launch.env[KCODE_MCP_BEARER_ENV], "secret-pi-token");
+    for (const preview of [false, true]) {
+      const gated = buildPiRpcLaunch({
+        launchArgs: [],
+        environment: {},
+        extensionPath: "/tmp/extension.ts",
+        mcpSession: { ...mcpSession, capabilities: new Set(preview ? ["preview" as const] : []) },
+      });
+      assert.equal(gated.env[KCODE_MCP_BROWSER_TOOLS_ENV], preview ? "1" : "0");
+    }
     assert.equal(launch.env[KCODE_PI_RUNTIME_MODE_ENV], "approval-required");
     assert.equal(
       launch.env[KCODE_PI_MCP_EXTENSION_PATH_ENV],
@@ -81,6 +91,7 @@ describe("pi KCode MCP injection", () => {
       environment: {
         [KCODE_MCP_URL_ENV]: "http://127.0.0.1:9999/stale",
         [KCODE_MCP_BEARER_ENV]: "stale-token",
+        [KCODE_MCP_BROWSER_TOOLS_ENV]: "1",
         [KCODE_PI_MCP_EXTENSION_PATH_ENV]: "/stale/extension.ts",
       },
       mcpSession: undefined,
@@ -95,6 +106,7 @@ describe("pi KCode MCP injection", () => {
     ]);
     assert.isUndefined(permissionOnly.env[KCODE_MCP_URL_ENV]);
     assert.isUndefined(permissionOnly.env[KCODE_MCP_BEARER_ENV]);
+    assert.isUndefined(permissionOnly.env[KCODE_MCP_BROWSER_TOOLS_ENV]);
     assert.equal(permissionOnly.env[KCODE_PI_RUNTIME_MODE_ENV], "auto-accept-edits");
     assert.equal(
       permissionOnly.env[KCODE_PI_MCP_EXTENSION_PATH_ENV],

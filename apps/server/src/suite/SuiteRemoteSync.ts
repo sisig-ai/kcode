@@ -13,7 +13,7 @@ import {
   type SuitesSnapshot,
   suiteScopeId,
 } from "@kcode/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the memory already in hand.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of the memory already in hand.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -697,6 +697,12 @@ const make = Effect.gen(function* () {
       sharesWikiBefore !== "unknown" &&
       sharesKanbanBefore !== "unknown" &&
       kanbanNow !== undefined;
+    // A Suite change between exchanges can move the wiki stamp while a snapshot from the previous
+    // one is waiting to go; send the snapshot for the current state instead of the stale one.
+    const pushForCall =
+      push.wiki !== undefined && push.wiki.stamp !== wikiStamp
+        ? { ...push, wiki: { stamp: wikiStamp, snapshot: yield* boundedWikiSnapshot(suite.id) } }
+        : push;
     const call = () =>
       callPeer(
         suite.id,
@@ -704,7 +710,7 @@ const make = Effect.gen(function* () {
         inputFor(
           suite,
           target,
-          push,
+          pushForCall,
           holding ? SYNC_WAIT_MS : 0,
           stamp,
           shares === "yes",

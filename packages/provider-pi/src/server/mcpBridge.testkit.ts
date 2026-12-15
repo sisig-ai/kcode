@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Executes the shipped Pi extension at its native JavaScript boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Executes the shipped Pi extension at its native JavaScript boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -68,6 +68,7 @@ export const TOOL_BATCH_FIXTURE_SCHEMA = {
 export async function loadMcpBridge(
   options: {
     readonly modern?: boolean;
+    readonly browserToolsAvailable?: boolean;
     readonly result?: unknown;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
@@ -127,6 +128,7 @@ export async function loadMcpBridge(
   await NodeVM.runInNewContext(`${source}\nkcodeMcpExtension(pi)`, {
     process: {
       env: {
+        KCODE_MCP_BROWSER_TOOLS: options.browserToolsAvailable ? "1" : "0",
         KCODE_MCP_URL: "http://fixture.invalid/mcp",
         KCODE_MCP_BEARER_TOKEN: "fixture-token",
         KCODE_PI_MCP_EXTENSION_PATH: "/fixture/pi-kcode-extension.ts",

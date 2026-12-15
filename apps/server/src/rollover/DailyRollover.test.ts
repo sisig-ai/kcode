@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- fixed test instants and ISO fixtures; the assertions compare stored strings, not elapsed time.
+// oxlint-disable effecttsgo/global-date -- fixed test instants and ISO fixtures; the assertions compare stored strings, not elapsed time.
 import {
   type DailyRolloverServerSettings,
   EnvironmentId,

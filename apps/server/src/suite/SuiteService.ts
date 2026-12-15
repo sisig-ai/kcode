@@ -69,7 +69,7 @@ import {
   slugifySuiteTitle,
   uniqueSuiteSlug,
 } from "@kcode/shared/suiteSlug";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of text already in hand.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of text already in hand.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

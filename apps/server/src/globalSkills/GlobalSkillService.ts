@@ -20,7 +20,7 @@ import {
   type ThreadId,
   ThreadId as ThreadIdSchema,
 } from "@kcode/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest over records already in hand.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest over records already in hand.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

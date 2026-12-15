@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a directory junction needs no privilege on Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
@@ -79,6 +79,7 @@ const clientLaunchHarness = (input: {
     }>;
   };
   readonly overrideScripts?: readonly ProjectScript[];
+  readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   /** The member a linked launch registers on this machine, in the order it is recorded. */
   readonly mirrorMembers?: Array<{
@@ -131,6 +132,7 @@ const clientLaunchHarness = (input: {
       ...(input.suiteLaunchModel === undefined
         ? {}
         : { suiteLaunchModelSelection: input.suiteLaunchModel }),
+      ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -1801,3 +1803,35 @@ it.effect("kcode_project_list hides Maestro and Suites from an outside control c
     ]);
   });
 });
+
+it.effect("a project read reports the automatic pull that Settings applies", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      defaultAutoPull: true,
+      launched: [],
+    });
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mock(Project.ProjectService)({
+        // The record keeps its legacy `autoPull: false`; Settings decides whether pulls run.
+        getById: (id) =>
+          Effect.succeedSome({
+            ...deletedProject(id),
+            deletedAt: null,
+          } as unknown as ProjectRecord),
+      }),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+
+    const result = yield* toolkit
+      .handle("kcode_project_read", { projectId: harness.projectId })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(result.at(-1)?.result).toMatchObject({ id: harness.projectId, autoPull: true });
+  }),
+);

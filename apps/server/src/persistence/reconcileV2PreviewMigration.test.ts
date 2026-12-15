@@ -129,6 +129,14 @@ describe("V2 preview upgrade", () => {
         [148, "CoordinatorRollovers"],
         [149, "MemoryConsolidation"],
         [150, "SuiteWiki"],
+        [151, "SuiteKanban"],
+        [152, "SuiteKanbanMirror"],
+        [153, "SemanticSearch"],
+        [154, "WorkflowRunResultPreviews"],
+        [155, "DropCommandReceiptSequenceIndex"],
+        [156, "StripStoredToolOutputImageBytes"],
+        [157, "RefreshLinkLabelSearchText"],
+        [158, "ScheduledTaskGateScript"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

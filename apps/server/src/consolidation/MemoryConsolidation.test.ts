@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- fixed test instants and ISO fixtures; assertions compare stored strings.
 import {
   type DailyRolloverServerSettings,
   EnvironmentId,

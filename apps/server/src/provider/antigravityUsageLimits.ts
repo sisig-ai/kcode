@@ -1,10 +1,13 @@
-import type {
-  AntigravitySettings,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
+import {
+  ProviderDriverKind,
+  type AntigravitySettings,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
 } from "@kcode/contracts";
 import * as HostProcess from "@kcode/shared/HostProcess";
 import { compareSemverVersions } from "@kcode/shared/semver";
+import { resolveSpawnCommand } from "@kcode/shared/shell";
+import { sortUsageWindows } from "@kcode/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,11 +19,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@kcode/provider-core/server/collectStreamText";
-import {
-  clampPercent,
-  makeUnavailableUsageLimits,
-  makeUsageLimits,
-} from "@kcode/provider-core/server/usageLimits";
+import { clampPercent, makeUnavailableUsageLimits } from "@kcode/provider-core/server/usageLimits";
 
 import {
   antigravityUsageEnvironment,
@@ -58,6 +57,9 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const decodeTokenEmail = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+);
 
 const WINDOWS: Record<
   string,
@@ -103,7 +105,7 @@ function antigravityUsageOutputToLimits(
     }
   }
   return windows.length > 0
-    ? makeUsageLimits({ checkedAt, windows })
+    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
     : makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -140,15 +142,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 
   const runUsage = Effect.fn("runUsage")(function* (
     executablePath: string,
-    home: string,
+    home: string | undefined,
     checkedAt: string,
   ) {
+    const env = antigravityUsageEnvironment(input.environment, home, caBundlePath);
+    const resolved = yield* resolveSpawnCommand(executablePath, ["usage", "--json"], { env });
     const child = yield* spawner.spawn(
-      ChildProcess.make(executablePath, ["usage", "--json"], {
-        cwd: home,
-        env: antigravityUsageEnvironment(input.environment, home, caBundlePath),
+      ChildProcess.make(resolved.command, resolved.args, {
+        cwd: usageHome,
+        env,
         extendEnv: false,
-        shell: false,
+        shell: resolved.shell,
         stdin: "ignore",
       }),
     );
@@ -168,7 +172,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: SIGN_IN_MESSAGE,
       });
     }
-    // A PATH or custom executable has no known version until it rejects the subcommand.
+    // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -191,12 +195,21 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    const signedIn = yield* fs.exists(tokenPath);
-    if (!signedIn) yield* fs.remove(usageTokenPath, { force: true });
+    const hasToken = yield* fs.exists(tokenPath);
+    if (!hasToken) {
+      yield* fs.remove(usageTokenPath, { force: true });
+      // Personal sign-ins only: for Gemini Enterprise, agy reports buckets that ignore the shared quota pool.
+      if (input.authMethod !== "oauth-personal") {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
+    }
     // Without an instance token the harness signs in through the OS keychain, which `agy usage`
     // only reaches with the inherited home.
-    const home = signedIn ? usageHome : (input.environment.HOME ?? input.environment.USERPROFILE);
-    if (home === undefined) {
+    if (!hasToken && (input.environment.HOME ?? input.environment.USERPROFILE) === undefined) {
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -214,13 +227,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: UPDATE_MESSAGE,
       });
     }
-    if (signedIn) {
+    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+    if (hasToken) {
       // Copy each time so the read follows the instance's current sign-in, not an older account.
-      yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
       yield* fs.copyFile(tokenPath, usageTokenPath);
       yield* fs.chmod(usageTokenPath, 0o600);
     }
-    return yield* runUsage(executable.executablePath, home, checkedAt);
+    return yield* runUsage(executable.executablePath, hasToken ? usageHome : undefined, checkedAt);
   });
 
   return {
@@ -237,6 +250,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ),
     ),
+    // Only the address is decoded, so the same account merges across machines and instances.
+    accountEmail:
+      input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
+        ? fs.readFileString(tokenPath).pipe(
+            Effect.map(
+              (text) =>
+                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : Effect.undefined,
     // Sign-out removes the copied credential with the instance's own.
     clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
   };

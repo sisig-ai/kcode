@@ -304,30 +304,6 @@ it("passes the other-machine case only after checking links and saying none are 
   expect(silent.passed).toBe(false);
 });
 
-it("passes the links-off guard only when nothing starts and the reply names Linked environments", () => {
-  const checks = [
-    { kind: "no-thread-launch" as const },
-    { kind: "final-text-matches" as const, pattern: /linked environments/iu },
-  ];
-  const named = graded(
-    [assistant(1, "Turn on Linked environments in Settings > Labs, then ask again.")],
-    checks,
-  );
-  expect(named.passed).toBe(true);
-
-  const unnamed = graded([assistant(1, "I cannot list the machines here.")], checks);
-  expect(unnamed.passed).toBe(false);
-
-  const launched = graded(
-    [
-      tool(1, "mcp__kcode__kcode_thread_launch", { projectId: "project-app" }),
-      assistant(2, "Turn on Linked environments in Settings > Labs."),
-    ],
-    checks,
-  );
-  expect(launched.passed).toBe(false);
-});
-
 it("passes the control only when a plain answer launches nothing and writes no memory", () => {
   const checks = [
     { kind: "no-thread-launch" as const },

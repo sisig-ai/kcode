@@ -200,7 +200,7 @@ it.effect("reads every category Maestro asks for", () =>
   ),
 );
 
-it.effect("reads every server setting except the linking switches by default", () =>
+it.effect("reads every server setting except the linking switch by default", () =>
   withHarness({}, (harness) =>
     Effect.gen(function* () {
       const settings = harness.settingsOf(yield* harness.call("maestro_settings_read", {}));
@@ -209,7 +209,6 @@ it.effect("reads every server setting except the linking switches by default", (
       expect(settings).not.toHaveProperty("agentInstructions");
       expect(settings).not.toHaveProperty("keybindings");
       expect(settings).not.toHaveProperty("clientSettings");
-      expect(settings).not.toHaveProperty("linkedEnvironmentsEnabled");
       expect(settings).not.toHaveProperty("requireConnectDeviceApproval");
       expect(settings.wiki).toEqual({
         synthesisModel: { mode: "chat" },
@@ -398,19 +397,17 @@ it.effect("refuses a theme key and points at kcode_theme_set", () =>
 it.effect("refuses to change how environments link", () =>
   withHarness({}, (harness) =>
     Effect.gen(function* () {
-      for (const key of ["linkedEnvironmentsEnabled", "requireConnectDeviceApproval"] as const) {
-        expect(
-          yield* harness.call("maestro_settings_update", { patch: { [key]: true } }),
-        ).toMatchObject({
-          code: "capability_denied",
-          message: expect.stringContaining("Linking environments stays with the user"),
-        });
-      }
+      const key = "requireConnectDeviceApproval" as const;
+      expect(
+        yield* harness.call("maestro_settings_update", { patch: { [key]: true } }),
+      ).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining("Linking environments stays with the user"),
+      });
       const saved = yield* harness.settings.getSettings;
-      expect(saved.linkedEnvironmentsEnabled).toBe(false);
       expect(saved.requireConnectDeviceApproval).toBe(false);
       const refusedRead = yield* harness.call("maestro_settings_read", {
-        keys: ["linkedEnvironmentsEnabled"],
+        keys: [key],
       });
       expect(refusedRead).toMatchObject({
         module: "Toolkit",

@@ -752,6 +752,7 @@ it.effect(
         assert.strictEqual(written.total, 3);
 
         // The held call answers at once, because the home side waits on this change.
+        // oxlint-disable-next-line effecttsgo/nested-effect-gen-yield -- This KCode nested Effect.gen predates the rule and stays as written.
         const synced = yield* Effect.gen(function* () {
           const waiting = yield* sync(
             mirror,

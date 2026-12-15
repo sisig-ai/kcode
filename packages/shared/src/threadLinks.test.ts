@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@kcode/contracts";
 import { mFallback } from "gt-i18n";
+import type { Nodes } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import type { M } from "gt-i18n";
 
 import {
@@ -10,8 +13,10 @@ import {
   parseThreadLinkHref,
   replaceThreadLinks,
   threadLinkCandidates,
+  threadLinkLabelText,
   threadLinkRefs,
 } from "./threadLinks.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
 
 const ref = (environmentId: string, threadId = "chat-1") => ({
@@ -95,6 +100,23 @@ describe("thread links", () => {
     ).toBe("See スレッドは利用できなくなりました");
   });
 
+  it("shows a title with square brackets as written", () => {
+    const relabeled = relabelThreadLinks(
+      "See <kcode-thread://v2/local/t1>",
+      local,
+      () => "[Project] Set up API key",
+    );
+    const text = (node: Nodes): string =>
+      "value" in node ? node.value : "children" in node ? node.children.map(text).join("") : "";
+    const links: string[] = [];
+    const visit = (node: Nodes) => {
+      if (node.type === "link") links.push(text(node));
+      else if ("children" in node) node.children.forEach(visit);
+    };
+    visit(unified().use(remarkParse).parse(relabeled));
+    expect(links).toEqual(["[Project] Set up API key"]);
+  });
+
   it("leaves links inside code spans and fences as written", () => {
     const markdown = [
       "Live [old](kcode-thread://v1/t1), literal `[old](kcode-thread://v1/t1)`.",
@@ -149,6 +171,20 @@ describe("thread links", () => {
     expect(
       relabelThreadLinks("Intro\n    <kcode-thread://v2/local/prose>", local, () => "New"),
     ).toBe("Intro\n    [New](kcode-thread://v2/local/prose)");
+    // Code spans and autolinks bind tighter than link brackets.
+    for (const literal of [
+      "See [label `](kcode-thread://v2/local/t1)`",
+      "[see <https://example.com/a](kcode-thread://v2/local/t1)>",
+    ]) {
+      expect(relabelThreadLinks(literal, local, () => "New")).toBe(literal);
+    }
+    expect(
+      relabelThreadLinks(
+        "Note [x `a](b)` see <kcode-thread://v2/local/t1> in `src/app.ts`",
+        local,
+        () => "New",
+      ),
+    ).toBe("Note [x `a](b)` see [New](kcode-thread://v2/local/t1) in `src/app.ts`");
   });
 
   it("lists the threads a message's links can name, outside code", () => {
@@ -176,6 +212,65 @@ describe("thread links", () => {
     ).toEqual([ref("local", "t1"), ref("there", "t2")]);
   });
 
+  it("keeps a title's backslashes and markup characters as written", () => {
+    const title = String.raw`C:\*draft [x] snake\_case *em* C:\draft*notes*&copy;[x]`;
+    const link = String.raw`[C:&#92;&#42;draft \[x\] snake\\\_case \*em\* C:&#92;draft&#42;notes&#42;&#38;copy;&#91;x&#93;](kcode-thread://v2/there/t1)`;
+    expect(formatThreadLink(ref("there", "t1"), title)).toBe(link);
+    expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
+    expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
+    expect(relabelThreadLinks("<kcode-thread://v2/there/t1>", local, () => title)).toBe(link);
+    expect(relabelThreadLinks(link, local, () => title)).toBe(link);
+  });
+
+  it("keeps a title's pipes and dollar signs literal in a table cell with math on", () => {
+    const title = "Audit | Fix $x + 1$ bug";
+    const link = formatThreadLink(ref("there", "t1"), title);
+    const table = parseMarkdownWithMath(`| Thread | Status |\n| --- | --- |\n| ${link} | done |`);
+    expect(table.children[0]).toMatchObject({
+      type: "table",
+      children: [
+        {},
+        {
+          children: [
+            { children: [{ type: "link", children: [{ type: "text", value: title }] }] },
+            { children: [{ type: "text", value: "done" }] },
+          ],
+        },
+      ],
+    });
+    expect(threadLinkLabelText(link.slice(1, link.indexOf("](")))).toBe(title);
+  });
+
+  it("keeps a link whose title ends a drive path with a backslash", () => {
+    for (const title of ["C:\\draft\\", "C:\\", "C:\\*draft\\"]) {
+      const link = relabelThreadLinks("<kcode-thread://v2/there/t1>", local, () => title);
+      expect(threadLinkRefs(link, local)).toEqual([ref("there", "t1")]);
+      expect(threadLinkLabelText(link.slice(1, link.lastIndexOf("](")))).toBe(title);
+    }
+  });
+
+  it("escapes a written label once when it stands in for the title", () => {
+    const written = String.raw`[\*draft\* \[Data\] back\\slash](kcode-thread://v2/there/t1)`;
+    expect(relabelThreadLinks(written, local, (_ref, label) => label)).toBe(written);
+    expect(relabelThreadLinks(written, local, () => "")).toBe(written);
+  });
+
+  it("reads a written label as the text it shows when it stands in for the title", () => {
+    const title = (_ref: ScopedThreadRef, label: string | undefined) => label;
+    expect(
+      relabelThreadLinks("[R&amp;D *notes* `v2`](kcode-thread://v2/there/t1)", local, title),
+    ).toBe("[R\\&D notes v2](kcode-thread://v2/there/t1)");
+    expect(relabelThreadLinks("[# Plan](kcode-thread://v2/there/t1)", local, title)).toBe(
+      "[# Plan](kcode-thread://v2/there/t1)",
+    );
+    expect(relabelThreadLinks("[first\\\nsecond](kcode-thread://v2/there/t1)", local, title)).toBe(
+      "[first second](kcode-thread://v2/there/t1)",
+    );
+    expect(
+      relabelThreadLinks("[![Logo](logo.png)](kcode-thread://v2/there/t1)", local, title),
+    ).toBe("[Logo](kcode-thread://v2/there/t1)");
+  });
+
   it("writes a titleless autolink that opens that exact thread", () => {
     const link = formatThreadLink(ref("env-1", "thread:delegated-task:mcp%3A1"));
     expect(link).toBe("<kcode-thread://v2/env-1/thread:delegated-task:mcp%3A1>");
@@ -186,6 +281,20 @@ describe("thread links", () => {
 });
 
 describe("hosted thread links", () => {
+  it("reads either thread route on an app origin, and nothing else there", () => {
+    const origins = ["https://kcode.example.com:8443"];
+    const thread = { environmentId: "env-1", threadId: "thread-1", hosted: true };
+    for (const path of ["/threads/env-1/thread-1", "/env-1/thread-1"]) {
+      expect(parseThreadLinkHref(`https://kcode.example.com:8443${path}`, origins)).toEqual(thread);
+      expect(parseThreadLinkHref(`https://kcode.example.com:8443${path}`)).toBeNull();
+      expect(parseThreadLinkHref(`https://kcode.example.com:9443${path}`, origins)).toBeNull();
+      expect(parseThreadLinkHref(`https://kcode.example.com:8443${path}?x=1`, origins)).toBeNull();
+    }
+    for (const path of ["/api/environment", "/settings/about", "/draft/draft-1", "/a/b/c"]) {
+      expect(parseThreadLinkHref(`https://kcode.example.com:8443${path}`, origins)).toBeNull();
+    }
+  });
+
   it("escapes every id character a sentence or path could claim, and reads it back", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
     const link = hostedThreadLink(thread);
@@ -238,12 +347,21 @@ describe("hosted thread links", () => {
         [
           "See https://app.kcode.local/threads/there/t1.",
           "See https://app.kcode.local/threads/local/task.foo.",
+          "Did you check https://app.kcode.local/threads/there/t1?",
+          "(https://app.kcode.local/threads/there/t1?)",
+          "https://app.kcode.local/threads/there/t1?.x",
           "[old](https://app.kcode.local/threads/there/t1)",
           "<https://app.kcode.local/threads/there/t1>",
           "`https://app.kcode.local/threads/there/t1`",
           "https://app.kcode.local/threads/there/t1?prompt=go",
           "https://app.kcode.local/threads/local/task.foo?prompt=go",
           "https://app.kcode.local/threads/local/task.foo/extra",
+          "https://app.kcode.local/threads/local/mcp:launch:1234",
+          "https://app.kcode.local/threads/there/t1+extra https://app.kcode.local/threads/there/t1&a=1",
+          "https://app.kcode.local/threads/there/t1;v=2 https://app.kcode.local/threads/there/t1!v2",
+          "[https://app.kcode.local/threads/there/t1] https://app.kcode.local/threads/there/t1。",
+          'https://app.kcode.local/threads/there/t1&amp; https://app.kcode.local/threads/there/t1<a title="https://app.kcode.local/threads/there/t1">x</a>',
+          "“https://app.kcode.local/threads/there/t1” https://app.kcode.local/threads/there/t1’s https://app.kcode.local/threads/there/t1… https://app.kcode.local/threads/there/t1🎉",
         ].join("\n"),
         local,
         title,
@@ -252,12 +370,21 @@ describe("hosted thread links", () => {
       [
         "See [There](kcode-thread://v2/there/t1).",
         "See [Dotted](kcode-thread://v2/local/task.foo).",
+        "Did you check [There](kcode-thread://v2/there/t1)?",
+        "([There](kcode-thread://v2/there/t1)?)",
+        "https://app.kcode.local/threads/there/t1?.x",
         "[There](kcode-thread://v2/there/t1)",
         "[There](kcode-thread://v2/there/t1)",
         "`https://app.kcode.local/threads/there/t1`",
         "https://app.kcode.local/threads/there/t1?prompt=go",
         "https://app.kcode.local/threads/local/task.foo?prompt=go",
         "https://app.kcode.local/threads/local/task.foo/extra",
+        "https://app.kcode.local/threads/local/mcp:launch:1234",
+        "https://app.kcode.local/threads/there/t1+extra https://app.kcode.local/threads/there/t1&a=1",
+        "https://app.kcode.local/threads/there/t1;v=2 https://app.kcode.local/threads/there/t1!v2",
+        "[[There](kcode-thread://v2/there/t1)] [There](kcode-thread://v2/there/t1)。",
+        '[There](kcode-thread://v2/there/t1)&amp; [There](kcode-thread://v2/there/t1)<a title="https://app.kcode.local/threads/there/t1">x</a>',
+        "“[There](kcode-thread://v2/there/t1)” [There](kcode-thread://v2/there/t1)’s [There](kcode-thread://v2/there/t1)… [There](kcode-thread://v2/there/t1)🎉",
       ].join("\n"),
     );
     expect(
@@ -268,6 +395,9 @@ describe("hosted thread links", () => {
     ]);
     expect(threadLinkRefs("https://app.kcode.local/threads/local/task.foo", local)).toEqual([
       ref("local", "task.foo"),
+    ]);
+    expect(threadLinkRefs("|a|\n|-|\n|https://app.kcode.local/threads/local/t1|", local)).toEqual([
+      ref("local", "t1"),
     ]);
     expect(
       threadLinkRefs("https://app.kcode.local/threads/local/task.foo?prompt=go", local),

@@ -25,8 +25,8 @@ interface Machine {
 interface HarnessOptions {
   /** A peer that answers every call the way an older build answers an unknown tool. */
   readonly missingTool?: boolean;
-  /** A machine whose Linked environments beta is off, so it runs no loops at all. */
-  readonly linksOff?: boolean;
+  /** A machine whose links a managed policy disables, so it runs no loops at all. */
+  readonly linksDisabled?: boolean;
   /** A peer that predates Agent Instructions: it drops the new fields and holds by skills only. */
   readonly oldInstructionsFields?: boolean;
 }
@@ -95,7 +95,8 @@ const forwardingTo = (peer: Machine, calls: Array<GlobalSkillSyncInput>, options
 
 const linksTo = (peerId: EnvironmentId, options: HarnessOptions) =>
   PeerLinks.PeerLinks.of({
-    enabled: Effect.succeed(options.linksOff !== true),
+    disabled:
+      options.linksDisabled === true ? "Linked environments is off on this machine." : undefined,
     list: Effect.succeed([{ environmentId: peerId, label: "Peer", status: "reachable" }]),
   } as never);
 
@@ -286,9 +287,9 @@ it.effect(
     }),
 );
 
-it.effect("a machine whose links are off runs no loop", () =>
+it.effect("a machine whose links a managed policy disables runs no loop", () =>
   Effect.gen(function* () {
-    const harness = yield* makeHarness({ linksOff: true });
+    const harness = yield* makeHarness({ linksDisabled: true });
     yield* harness.start(harness.a, harness.b);
     yield* drain();
     assert.strictEqual(harness.calls.length, 0);

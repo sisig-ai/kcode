@@ -188,7 +188,6 @@ function decide(files, packages, full) {
   return {
     affected: [...affected].sort(),
     outputs: {
-      typecheck: affected.size > 0,
       build: has("@kcode/desktop") || has("kcode") || has("@kcode/web") || desktopLaunch,
       desktop_launch: desktopLaunch,
       test: tested.length > 0,

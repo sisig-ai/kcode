@@ -167,6 +167,7 @@ export const resolveMaestroConnection = Effect.fn("MaestroConnection.resolve")(f
   readonly baseDir: Option.Option<string>;
 }) {
   const envUrl = nonEmptyOption(yield* Config.String("KCODE_URL").pipe(Config.option));
+  // oxlint-disable-next-line kcode/prefer-redacted-config -- The Maestro CLI passes this token straight to its client; moving it to Config.Redacted is tracked lint debt.
   const envToken = nonEmptyOption(yield* Config.String("KCODE_TOKEN").pipe(Config.option));
   const flagUrl = nonEmptyOption(flags.url);
   const flagToken = nonEmptyOption(flags.token);

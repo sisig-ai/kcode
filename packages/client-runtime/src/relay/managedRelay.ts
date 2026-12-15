@@ -28,8 +28,11 @@ import {
   RelayAgentActivitySnapshotEndpoint,
   RelayRegisterLiveActivityEndpoint,
   RelayProtectedError,
+  RelayMobileDeviceNotRegisteredError,
   type RelayProtectedError as RelayProtectedErrorType,
   RelayUnregisterDeviceEndpoint,
+  type RelayHostRequest,
+  type RelayHostRequestId,
 } from "@kcode/contracts/relay";
 import { encodeOAuthScope, oauthScopeSetEquals } from "@kcode/shared/oauthScope";
 import { decodeRelayJwt } from "@kcode/shared/relayJwt";
@@ -107,6 +110,9 @@ export const ManagedRelayRequestAction = Schema.Literals([
   "read linked KCode Chat account",
   "start KCode Chat linking",
   "unlink KCode Chat account",
+  "list relay host requests",
+  "approve relay host request",
+  "reject relay host request",
 ]);
 export type ManagedRelayRequestAction = typeof ManagedRelayRequestAction.Type;
 
@@ -126,6 +132,9 @@ export const ManagedRelayRequestActivity = Schema.Literals([
   "Relay KCode Chat link lookup",
   "Relay KCode Chat link request",
   "Relay KCode Chat unlinking",
+  "Relay host request listing",
+  "Relay host request approval",
+  "Relay host request rejection",
 ]);
 export type ManagedRelayRequestActivity = typeof ManagedRelayRequestActivity.Type;
 
@@ -145,6 +154,9 @@ const REQUEST_TIMED_OUT_TEXT: Record<ManagedRelayRequestActivity, string> = {
   "Relay KCode Chat link lookup": msg("Relay KCode Chat link lookup timed out."),
   "Relay KCode Chat link request": msg("Relay KCode Chat link request timed out."),
   "Relay KCode Chat unlinking": msg("Relay KCode Chat unlinking timed out."),
+  "Relay host request listing": msg("Loading machine requests timed out."),
+  "Relay host request approval": msg("Adding the machine timed out."),
+  "Relay host request rejection": msg("Rejecting the machine timed out."),
 };
 
 export class ManagedRelayRequestTimeoutError extends Schema.TaggedError<ManagedRelayRequestTimeoutError>()(
@@ -243,6 +255,18 @@ const REQUEST_FAILED_TEXT: Record<
     failed: msg("Could not unlink KCode Chat account."),
     failedWithDetail: msg("Could not unlink KCode Chat account:"),
   },
+  "list relay host requests": {
+    failed: msg("Could not load machine requests."),
+    failedWithDetail: msg("Could not load machine requests:"),
+  },
+  "approve relay host request": {
+    failed: msg("Could not add the machine."),
+    failedWithDetail: msg("Could not add the machine:"),
+  },
+  "reject relay host request": {
+    failed: msg("Could not reject the machine."),
+    failedWithDetail: msg("Could not reject the machine:"),
+  },
 };
 
 export class ManagedRelayRequestFailedError extends Schema.TaggedError<ManagedRelayRequestFailedError>()(
@@ -331,6 +355,7 @@ export type ManagedRelayClientError = typeof ManagedRelayClientError.Type;
 
 type RelayHttpRequestError =
   | RelayProtectedErrorType
+  | RelayMobileDeviceNotRegisteredError
   | HttpClientError.HttpClientError
   | Schema.SchemaError;
 
@@ -399,6 +424,20 @@ export class ManagedRelayClient extends Context.Service<
     readonly getKCodeChatLink: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayKCodeChatLinkResponse, ManagedRelayClientError>;
+    /** Pending and approved requests addressed to the signed-in account. */
+    readonly listHostRequests: (input: {
+      readonly clerkToken: string;
+    }) => Effect.Effect<ReadonlyArray<RelayHostRequest>, ManagedRelayClientError>;
+    /** Approves only while pending and only for the key the approver was shown. */
+    readonly approveHostRequest: (input: {
+      readonly clerkToken: string;
+      readonly requestId: RelayHostRequestId;
+      readonly hostKeyThumbprint: string;
+    }) => Effect.Effect<RelayHostRequest, ManagedRelayClientError>;
+    readonly rejectHostRequest: (input: {
+      readonly clerkToken: string;
+      readonly requestId: RelayHostRequestId;
+    }) => Effect.Effect<RelayHostRequest, ManagedRelayClientError>;
     readonly createKCodeChatLinkRequest: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayKCodeChatLinkRequestResponse, ManagedRelayClientError>;
@@ -436,6 +475,12 @@ export class ManagedRelayClient extends Context.Service<
 >()("@kcode/client-runtime/relay/managedRelay/ManagedRelayClient") {}
 
 const isRelayProtectedError = Schema.is(RelayProtectedError);
+const isRequestFailure = Schema.is(ManagedRelayRequestFailedError);
+const isMissingDevice = Schema.is(RelayMobileDeviceNotRegisteredError);
+
+export function isDeviceNotRegisteredError(error: unknown): boolean {
+  return isRequestFailure(error) && isMissingDevice(error.cause);
+}
 
 const TRACEPARENT_TRACE_ID = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/i;
 
@@ -558,6 +603,9 @@ function disabledManagedRelayClient(relayUrl: string): ManagedRelayClient["Servi
     linkEnvironment: unavailable("clientRuntime.managedRelay.linkEnvironment"),
     unlinkEnvironment: unavailable("clientRuntime.managedRelay.unlinkEnvironment"),
     getKCodeChatLink: unavailable("clientRuntime.managedRelay.getKCodeChatLink"),
+    listHostRequests: unavailable("clientRuntime.managedRelay.listHostRequests"),
+    approveHostRequest: unavailable("clientRuntime.managedRelay.approveHostRequest"),
+    rejectHostRequest: unavailable("clientRuntime.managedRelay.rejectHostRequest"),
     createKCodeChatLinkRequest: unavailable(
       "clientRuntime.managedRelay.createKCodeChatLinkRequest",
     ),
@@ -907,6 +955,38 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           timeoutRelayRequest("Relay environment unlinking"),
         );
     }, Effect.withSpan("clientRuntime.managedRelay.unlinkEnvironment")),
+    listHostRequests: Effect.fnUntraced(function* (input) {
+      return yield* client.client
+        .listHostRequests({ headers: bearerHeaders(input.clerkToken) })
+        .pipe(
+          Effect.map((response) => response.requests),
+          Effect.mapError(relayRequestError("list relay host requests")),
+          timeoutRelayRequest("Relay host request listing"),
+        );
+    }, Effect.withSpan("clientRuntime.managedRelay.listHostRequests")),
+    approveHostRequest: Effect.fnUntraced(function* (input) {
+      return yield* client.client
+        .approveHostRequest({
+          headers: bearerHeaders(input.clerkToken),
+          params: { requestId: input.requestId },
+          payload: { hostKeyThumbprint: input.hostKeyThumbprint },
+        })
+        .pipe(
+          Effect.mapError(relayRequestError("approve relay host request")),
+          timeoutRelayRequest("Relay host request approval"),
+        );
+    }, Effect.withSpan("clientRuntime.managedRelay.approveHostRequest")),
+    rejectHostRequest: Effect.fnUntraced(function* (input) {
+      return yield* client.client
+        .rejectHostRequest({
+          headers: bearerHeaders(input.clerkToken),
+          params: { requestId: input.requestId },
+        })
+        .pipe(
+          Effect.mapError(relayRequestError("reject relay host request")),
+          timeoutRelayRequest("Relay host request rejection"),
+        );
+    }, Effect.withSpan("clientRuntime.managedRelay.rejectHostRequest")),
     getKCodeChatLink: Effect.fnUntraced(function* (input) {
       return yield* client.client
         .getKCodeChatLink({ headers: bearerHeaders(input.clerkToken) })
