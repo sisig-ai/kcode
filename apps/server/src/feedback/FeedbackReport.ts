@@ -148,6 +148,7 @@ const KCODE_CLI_COMMANDS: ReadonlyArray<string> = [
   "kcode auth session list",
   "kcode auth session revoke",
   "kcode environment",
+  "kcode environment name",
   "kcode environment link",
   "kcode environment list",
   "kcode environment unlink",
@@ -162,6 +163,7 @@ const KCODE_CLI_COMMANDS: ReadonlyArray<string> = [
   "kcode thread start",
   "kcode thread send",
   "kcode thread show",
+  "kcode thread configure",
   "kcode feedback",
   "kcode feedback list",
   "kcode workflow",
@@ -207,6 +209,9 @@ const KCODE_CLI_COMMANDS: ReadonlyArray<string> = [
   "kcode connect login",
   "kcode connect logout",
   "kcode connect publish",
+  "kcode connect request",
+  "kcode connect request status",
+  "kcode connect request cancel",
   "kcode connect status",
   "kcode connect unlink",
 ];
@@ -216,7 +221,7 @@ export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
 // Codex also registers `kcode-direct` for KCode tools it keeps out of Code Mode.
-const KCODE_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|kcode[-_]?code(?:[-_]direct)?[.:/])/iu;
+const KCODE_PREFIX = /^(?:mcp[-_]{1,2})?kcode[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
 /** The bare name of a registered KCode tool however a provider prefixed it, else undefined. */
 export const resolveKCodeToolName = (name: string, toolNames: ReadonlyArray<string>) => {

@@ -186,6 +186,9 @@ class HybridKCodePlatform : HybridKCodePlatformSpec() {
       if (file.exists()) file.deleteRecursively()
     }
 
+  override fun readCacheFileSync(path: String): String? =
+    runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
+
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
       val bytes = cacheFile(path).readBytes()
@@ -490,6 +493,9 @@ class HybridKCodePlatform : HybridKCodePlatformSpec() {
   override fun setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: DoubleArray) {
     KCodeAndroidWidgetStore.setWidgetSnapshot(AndroidHost.context, kind, json, expiryTimestampsMs)
   }
+
+  override fun hasInstalledWidget(kind: String): Promise<Boolean> =
+    Promise.async { KCodeAndroidWidgetStore.hasInstalledWidget(AndroidHost.context, kind) }
 
   override fun areLiveActivitiesEnabled(): Boolean =
     NotificationManagerCompat.from(AndroidHost.context).areNotificationsEnabled()

@@ -4,7 +4,7 @@ const appVariant = Constants.expoConfig?.extra?.appVariant;
 
 export const KCODE_BRAND_MARK_SOURCE =
   appVariant === "development"
-    ? require("../../../../assets/dev/blueprint-ios-1024.png")
+    ? require("../../../../assets/dev/blueprint-web-apple-touch-180.png")
     : appVariant === "preview"
-      ? require("../../../../assets/nightly/nightly-ios-1024.png")
-      : require("../../../../assets/prod/black-ios-1024.png");
+      ? require("../../../../assets/nightly/nightly-web-apple-touch-180.png")
+      : require("../../../../assets/prod/kcode-black-web-apple-touch-180.png");

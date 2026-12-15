@@ -31,8 +31,9 @@ import {
   type ThreadSearchResultsState,
   type ThreadSearchScope,
 } from "@kcode/client-runtime/state/thread-search";
-import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@kcode/contracts";
+import { trimAsciiWhitespace } from "@kcode/contracts";
 import { messageSearchTokens } from "@kcode/shared/paletteSearch";
+import { normalizeThreadSearchQuery } from "@kcode/shared/String";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { turnItemDetailRevision } from "@kcode/client-runtime/work-log/item-detail";
@@ -239,7 +240,7 @@ export function useThreadSearch(
   readonly failed: boolean;
 } {
   // A pasted wall of text searches by its start rather than failing the request.
-  const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
+  const normalizedQuery = normalizeThreadSearchQuery(query);
   const scopedEnvironmentIds =
     scope.projectIdsByEnvironment === undefined
       ? environmentIds

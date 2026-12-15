@@ -20,6 +20,7 @@ final class AppDelegate: NitroUIAppDelegate {
   ) -> Bool {
     Self.markStartupPhase("App delegate entered")
     KCodeStartupPrefetch.shared.start()
+    KCodeRenderWarmup.start()
     nitroUIRegisterAppModules()
     registerDevLoader()
     KCodeAppEvents.shared.install()

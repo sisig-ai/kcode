@@ -11,6 +11,8 @@ import type {
 import { CheckpointRef } from "@kcode/contracts";
 import * as VcsProcess from "./VcsProcess.ts";
 
+export const CHECKPOINT_REFS_PREFIX = "refs/kcode/orchestration-v2/checkpoints";
+
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;

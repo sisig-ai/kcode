@@ -1,8 +1,16 @@
 import type { ProviderInteractionMode } from "@kcode/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
+// In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle KCode, so
+// only Codex carries this line.
+const THEME_ROUTING = `- A user who asks by name to restyle KCode itself means the app they run: \`kcode_theme_read\`, then \`kcode_theme_set\`. One who says they are working on KCode's source, or on a project's own styles, wants a file edit.
+`;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const KCodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
+export const KCodeOrchestrationSections = (
+  nativeSubagents = true,
+  { themeRouting = false }: { readonly themeRouting?: boolean } = {},
+): ReadonlyArray<string> => [
   `## KCode orchestration
 
 Ordinary coding tasks need no KCode tools.
@@ -19,11 +27,11 @@ Ordinary coding tasks need no KCode tools.
   `- \`kcode_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`kcode_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`kcode_thread_organize\`.
 - Another machine: \`kcode_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to KCode tools. Continuing this thread there: \`kcode_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`kcode_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
+- Unlinked ("delegate this to my vps"): \`kcode_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
 - A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
 - Adding or changing an MCP server for KCode's agents: \`kcode_mcp_server_update\`, never settings.json.
-- KCode tools may load late. Try the name once before you call it absent.`,
+${themeRouting ? THEME_ROUTING : ""}- KCode tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
@@ -80,6 +88,7 @@ export interface KCodeAcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasKCodeMcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
@@ -95,6 +104,7 @@ export function kcodeAcpPromptWithInstructions(input: {
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasKCodeMcp === input.state.hasKCodeMcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
     input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
@@ -105,7 +115,7 @@ export function kcodeAcpPromptWithInstructions(input: {
       : KCODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasKCodeMcp
       ? [
-          KCODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+          ...(input.state.hasBrowserTools ? [KCODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [KCODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           KCODE_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(input.state.toolExposure === "deferred-proxy"
@@ -118,10 +128,10 @@ export function kcodeAcpPromptWithInstructions(input: {
   return `<kcode_code_instructions>\n${instructions.join("\n\n")}\n</kcode_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean) =>
-  hasDeviceTools
-    ? `${KCODE_ORCHESTRATION_INSTRUCTIONS}\n${KCODE_DEVICE_TOOL_INSTRUCTIONS}\n`
-    : KCODE_ORCHESTRATION_INSTRUCTIONS;
+const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
+  KCODE_ORCHESTRATION_INSTRUCTIONS +
+  (hasBrowserTools ? `\n${KCODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+  (hasDeviceTools ? `\n${KCODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
 
 function prependKCodeOrchestrationInstructions(prompt: string, instructions: string): string {
   return `<kcode_code_orchestration_instructions>${instructions.trim()}</kcode_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -132,19 +142,26 @@ export function kcodeOrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasKCodeMcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly browserInstructionsDelivered: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasKCodeMcp) return input.prompt;
   const instructions = [
-    !input.orchestrationDelivered
-      ? orchestrationInstructions(input.hasDeviceTools)
-      : input.hasDeviceTools && !input.deviceInstructionsDelivered
-        ? KCODE_DEVICE_TOOL_INSTRUCTIONS
-        : undefined,
+    ...(input.orchestrationDelivered
+      ? [
+          input.hasBrowserTools && !input.browserInstructionsDelivered
+            ? KCODE_BROWSER_TOOL_INSTRUCTIONS
+            : undefined,
+          input.hasDeviceTools && !input.deviceInstructionsDelivered
+            ? KCODE_DEVICE_TOOL_INSTRUCTIONS
+            : undefined,
+        ]
+      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -155,6 +172,7 @@ export function kcodeOrchestrationPrompt(input: {
 export function kcodeOrchestrationSystemPrompt(
   hasKCodeMcp: boolean,
   hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
 ): string | undefined {
-  return hasKCodeMcp ? orchestrationInstructions(hasDeviceTools) : undefined;
+  return hasKCodeMcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }

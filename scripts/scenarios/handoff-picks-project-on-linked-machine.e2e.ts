@@ -29,10 +29,6 @@ test("A move can choose between projects on a linked machine", WEB, async ({ kco
       Effect.gen(function* () {
         yield* run("git", ["fetch", "-u", source, "+main:main"], { cwd: second });
         const primary = yield* rpcClient(KCODE_HOME, origin);
-        const destination = yield* rpcClient(SECOND_HOME, host);
-        for (const client of [primary, destination]) {
-          yield* client["server.updateSettings"]({ patch: { linkedEnvironmentsEnabled: true } });
-        }
         const pairing = yield* remote.cli(["auth", "pairing", "create", "--json"]);
         const { credential } = yield* decodePairing(pairing.stdout);
         yield* primary["peerLinks.link"]({

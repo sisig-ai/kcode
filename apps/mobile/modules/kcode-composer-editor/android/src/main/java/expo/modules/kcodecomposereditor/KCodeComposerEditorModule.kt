@@ -167,6 +167,9 @@ class KCodeComposerEditorModule : Module() {
       Prop("placeholder") { view: KCodeComposerEditorView, placeholder: String ->
         view.setPlaceholder(placeholder)
       }
+      Prop("placeholderHint") { view: KCodeComposerEditorView, placeholderHint: String ->
+        view.setPlaceholderHint(placeholderHint)
+      }
       Prop("fontFamily") { view: KCodeComposerEditorView, fontFamily: String ->
         view.setFontFamily(fontFamily)
       }

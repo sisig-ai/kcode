@@ -23,6 +23,7 @@ import {
   type ScopedThreadRef,
   ThreadId,
 } from "@kcode/contracts";
+import { stripAttachmentOnlyBootstrapPrompt } from "@kcode/shared/composerContextReferences";
 import { orchestrationV2WorktreePending } from "@kcode/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@kcode/shared/usageLimits";
 import { Atom } from "effect/reactivity";
@@ -240,16 +241,20 @@ export async function startSideChat(
           ...(input.context === undefined ? {} : { context: input.context }),
         },
         ...(input.modelSelection === null ? {} : { modelSelection: input.modelSelection }),
-        titleSeed: deriveThreadTitleSeed({
-          text: input.prompt,
-          attachments: input.attachments.map((attachment) => ({
-            type: attachment.type,
-            name: attachment.name,
-          })),
-        }),
+        titleSeed: deriveThreadTitleSeed(
+          {
+            text: stripAttachmentOnlyBootstrapPrompt(input.prompt),
+            attachments: input.attachments.map((attachment) => ({
+              type: attachment.type,
+              name: attachment.name,
+            })),
+          },
+          mNow,
+        ),
         runtimeMode: input.runtimeMode,
         interactionMode: "default",
         createdAt: new Date().toISOString(),
+        resendUntilAnswered: true,
       },
     },
     { reportFailure: false },

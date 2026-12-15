@@ -67,6 +67,9 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
     getKCodeChatLink: () => Effect.die("unused"),
     createKCodeChatLinkRequest: () => Effect.die("unused"),
     unlinkKCodeChat: () => Effect.die("unused"),
+    listHostRequests: () => Effect.die("unused"),
+    approveHostRequest: () => Effect.die("unused"),
+    rejectHostRequest: () => Effect.die("unused"),
     getEnvironmentStatus: () =>
       Effect.succeed({
         environmentId: environment.environmentId,

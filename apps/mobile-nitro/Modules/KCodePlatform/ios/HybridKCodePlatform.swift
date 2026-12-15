@@ -136,6 +136,10 @@ final class HybridKCodePlatform: HybridKCodePlatformSpec {
     }
   }
 
+  func readCacheFileSync(path: String) throws -> String? {
+    try? String(contentsOf: try Self.cacheURL(path), encoding: .utf8)
+  }
+
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
     return .async {
       let url = try Self.cacheURL(path)
@@ -327,6 +331,10 @@ final class HybridKCodePlatform: HybridKCodePlatformSpec {
   func setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: [Double]) throws {
     KCodeAppGroupStore.setWidgetSnapshot(
       kind: kind, json: json, expiryTimestampsMs: expiryTimestampsMs)
+  }
+
+  func hasInstalledWidget(kind: String) throws -> any Promise<Bool> {
+    return .async { await KCodeAppGroupStore.hasInstalledWidget(kind: kind) }
   }
 
   func areLiveActivitiesEnabled() throws -> Bool {
