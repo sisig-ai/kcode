@@ -8,7 +8,7 @@ import {
 } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadAdvisor } from "./advisor.ts";
+import { resolveAutoAdvisorTarget, resolveThreadAdvisor } from "./advisor.ts";
 
 const threadModel: ModelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -118,6 +118,43 @@ describe("resolveThreadAdvisor", () => {
     expect(resolve({ providers })).toMatchObject({
       active: true,
       modelSelection: { instanceId: "opencode" },
+    });
+  });
+
+  it("prefers claudeAgent over an opencode Fable model listed first", () => {
+    const providers = [
+      provider({
+        instanceId: "opencode",
+        driver: "opencode",
+        models: [{ slug: "opencode/claude-fable-5-2", name: "Claude Fable 5.2" }],
+      }),
+      provider({
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        models: [{ slug: ADVISOR_FABLE_MODEL_SLUG, name: "Claude Fable 5.2" }],
+      }),
+    ];
+    expect(resolveAutoAdvisorTarget(providers)).toEqual({
+      modelSelection: { instanceId: "claudeAgent", model: ADVISOR_FABLE_MODEL_SLUG },
+      displayName: "Claude Fable 5.2",
+    });
+    expect(resolve({ providers })).toMatchObject({
+      active: true,
+      modelSelection: { instanceId: "claudeAgent", model: ADVISOR_FABLE_MODEL_SLUG },
+    });
+  });
+
+  it("finds an opencode Fable model when claudeAgent is absent", () => {
+    const providers = [
+      provider({
+        instanceId: "opencode",
+        driver: "opencode",
+        models: [{ slug: "opencode/claude-fable-5-2", name: "Claude Fable 5.2" }],
+      }),
+    ];
+    expect(resolveAutoAdvisorTarget(providers)).toEqual({
+      modelSelection: { instanceId: "opencode", model: "opencode/claude-fable-5-2" },
+      displayName: "Claude Fable 5.2",
     });
   });
 

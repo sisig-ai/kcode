@@ -1316,7 +1316,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? {
           resolution: advisorResolution,
           settings: activeThread.source.advisor,
-          autoTarget: advisorAutoResolution?.active ? advisorAutoResolution.displayName : null,
+          autoTarget: advisorAutoResolution?.active
+            ? {
+                displayName: advisorAutoResolution.displayName,
+                instanceId: advisorAutoResolution.modelSelection.instanceId,
+              }
+            : null,
         }
       : null;
 

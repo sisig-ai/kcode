@@ -21,7 +21,7 @@ export type ThreadAdvisorResolution =
       readonly reason: "off" | "unavailable" | "same-model";
     };
 
-interface AdvisorCandidate {
+export interface AdvisorTarget {
   readonly modelSelection: ModelSelection;
   readonly displayName: string;
 }
@@ -39,7 +39,7 @@ function isUsableProvider(provider: ServerProvider): boolean {
 function candidateForSelection(
   selection: ModelSelection,
   providers: ReadonlyArray<ServerProvider>,
-): AdvisorCandidate | undefined {
+): AdvisorTarget | undefined {
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
   if (provider === undefined || !isUsableProvider(provider)) return undefined;
   const model = provider.models.find((candidate) => candidate.slug === selection.model);
@@ -47,7 +47,9 @@ function candidateForSelection(
   return { modelSelection: selection, displayName: model.name };
 }
 
-function candidateForFable(providers: ReadonlyArray<ServerProvider>): AdvisorCandidate | undefined {
+export function resolveAutoAdvisorTarget(
+  providers: ReadonlyArray<ServerProvider>,
+): AdvisorTarget | undefined {
   for (const provider of providers) {
     if (provider.driver !== "claudeAgent") continue;
     const model = provider.models.find((candidate) => candidate.slug === ADVISOR_FABLE_MODEL_SLUG);
@@ -90,7 +92,7 @@ export function resolveThreadAdvisor(input: {
   const mode = configured?.mode ?? "auto";
   if (mode === "off") return { active: false, reason: "off" };
 
-  let candidate: AdvisorCandidate | undefined;
+  let candidate: AdvisorTarget | undefined;
   if (mode === "custom" && configured?.modelSelection !== undefined) {
     candidate = candidateForSelection(configured.modelSelection, providers);
   } else if (settings.advisor.enabled === false) {
@@ -98,7 +100,7 @@ export function resolveThreadAdvisor(input: {
   } else if (settings.advisor.modelSelection !== null) {
     candidate = candidateForSelection(settings.advisor.modelSelection, providers);
   } else {
-    candidate = candidateForFable(providers);
+    candidate = resolveAutoAdvisorTarget(providers);
   }
 
   if (candidate === undefined) return { active: false, reason: "unavailable" };

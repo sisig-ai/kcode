@@ -32,6 +32,7 @@ import {
 import { managedUpdatesDenial, managedUpdatesMessage } from "@kcode/client-runtime/contract-labels";
 import { desktopUpdateChannelOf } from "@kcode/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@kcode/shared/model";
+import { resolveAutoAdvisorTarget } from "@kcode/shared/advisor";
 import { resolvePastedPath } from "@kcode/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -2139,6 +2140,22 @@ export function ThreadsSettingsPanel() {
         advisorFallbackEntry.models[0]?.slug ??
         "");
   const advisorModel = advisorModelSelection?.model ?? advisorFallbackModel;
+  const advisorAutoTarget = resolveAutoAdvisorTarget(serverProviders);
+  const advisorAutoTargetEntry = advisorAutoTarget
+    ? (advisorEntries.find(
+        (entry) => entry.instanceId === advisorAutoTarget.modelSelection.instanceId,
+      ) ?? null)
+    : null;
+  const advisorSelectedEntry =
+    advisorModelSelection === null
+      ? null
+      : (advisorEntries.find((entry) => entry.instanceId === advisorModelSelection.instanceId) ??
+        null);
+  const advisorProviderLabel =
+    (advisorModelSelection === null ? advisorAutoTargetEntry : advisorSelectedEntry)?.displayName ??
+    null;
+  const advisorTriggerIconInstanceId =
+    advisorModelSelection === null ? advisorAutoTarget?.modelSelection.instanceId : undefined;
   const patchAdvisor = (patch: Partial<typeof settings.advisor>) =>
     updateSettings({ advisor: { ...settings.advisor, ...patch } });
 
@@ -2554,10 +2571,22 @@ export function ThreadsSettingsPanel() {
                 lockedProvider={null}
                 instanceEntries={advisorEntries}
                 modelOptionsByInstance={advisorModelOptionsByInstance}
+                groupByProvider
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 {...(advisorModelSelection === null
                   ? { triggerLabel: gt`Auto (Claude Fable 5.2 when available)` }
                   : {})}
+                {...(advisorTriggerIconInstanceId === undefined
+                  ? {}
+                  : { triggerIconInstanceId: advisorTriggerIconInstanceId })}
+                {...(advisorProviderLabel === null
+                  ? {}
+                  : {
+                      triggerSuffix: (
+                        <span className="text-muted-foreground">{advisorProviderLabel}</span>
+                      ),
+                      triggerDetail: advisorProviderLabel,
+                    })}
                 {...(environmentId
                   ? {
                       onOpenProviderSetup: (instanceId: ProviderInstanceId) => {

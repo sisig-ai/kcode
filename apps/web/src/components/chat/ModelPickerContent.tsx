@@ -29,6 +29,7 @@ import {
 } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -178,7 +179,13 @@ const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
+const PROVIDER_HEADER_UNITS = 7;
 const LIST_CHROME_UNITS = 15.5;
+const PROVIDER_HEADER_KEY_PREFIX = "provider-header:";
+
+function providerHeaderKey(instanceId: ProviderInstanceId): string {
+  return `${PROVIDER_HEADER_KEY_PREFIX}${instanceId}`;
+}
 
 function ModelListSeparator() {
   return <div className="h-0.5" />;
@@ -359,6 +366,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
+  /** Groups cross-provider rows under provider headers when searching or viewing favorites. */
+  groupByProvider?: boolean;
   terminalOpen: boolean;
   onRequestClose?: () => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
@@ -655,11 +664,27 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         previous === undefined ? ROW_UNITS : previous + ROW_SEPARATOR_UNITS + ROW_UNITS,
       );
     };
+    const addHeader = (tab: ProviderInstanceId | "favorites") => {
+      const previous = unitsByTab.get(tab);
+      unitsByTab.set(
+        tab,
+        previous === undefined
+          ? PROVIDER_HEADER_UNITS
+          : previous + ROW_SEPARATOR_UNITS + PROVIDER_HEADER_UNITS,
+      );
+    };
+    const favoriteHeaderInstanceIds = new Set<ProviderInstanceId>();
     const tabsWithLegacyRow = new Set<ProviderInstanceId>();
     for (const model of flatModels) {
       if (!matchesLockedProvider(model)) continue;
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
-      if (isFavorite) addRow("favorites");
+      if (isFavorite) {
+        if (props.groupByProvider && !favoriteHeaderInstanceIds.has(model.instanceId)) {
+          favoriteHeaderInstanceIds.add(model.instanceId);
+          addHeader("favorites");
+        }
+        addRow("favorites");
+      }
       if (model.isLegacy && !isFavorite) {
         tabsWithLegacyRow.add(model.instanceId);
       } else {
@@ -702,6 +727,20 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
   const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
+  const groupByProviderRows =
+    props.groupByProvider === true && (isSearching || selectedInstanceId === "favorites");
+  const groupModelsByProvider = (models: ReadonlyArray<ModelPickerItem>) => {
+    const buckets = new Map<ProviderInstanceId, ModelPickerItem[]>();
+    for (const model of models) {
+      const bucket = buckets.get(model.instanceId);
+      if (bucket) {
+        bucket.push(model);
+      } else {
+        buckets.set(model.instanceId, [model]);
+      }
+    }
+    return instanceOrder.flatMap((instanceId) => buckets.get(instanceId) ?? []);
+  };
 
   const filteredModels = (() => {
     let result = flatModels;
@@ -709,7 +748,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (searchQuery.trim()) {
       const candidates =
         lockedProvider !== null ? result.filter((m) => matchesLockedProvider(m)) : result;
-      return rankModelPickerSearch(candidates, searchQuery, (model) => ({
+      const ranked = rankModelPickerSearch(candidates, searchQuery, (model) => ({
         name: model.name,
         slug: model.slug,
         ...(model.shortName ? { shortName: model.shortName } : {}),
@@ -718,6 +757,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         providerDisplayName: model.instanceDisplayName,
         isFavorite: favoritesSet.has(providerModelKey(model.instanceId, model.slug)),
       }));
+      return groupByProviderRows ? groupModelsByProvider(ranked) : ranked;
     }
 
     if (lockedProvider !== null) {
@@ -878,6 +918,29 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     // The toggle trails the list, so expanding it reveals older models above it.
     return legacySection ? [...modelKeys, legacySection.key] : modelKeys;
   })();
+  const filteredItemIndexByKey = new Map(
+    filteredItemKeys.map((key, index) => [key, index] as const),
+  );
+  const providerHeaderByKey = new Map<string, ProviderInstanceEntry>();
+  const filteredListKeys = (() => {
+    if (!groupByProviderRows) return filteredItemKeys;
+    const keys: string[] = [];
+    let lastInstanceId: ProviderInstanceId | null = null;
+    for (const model of visibleModels) {
+      const key = modelPickerModelKey(model.instanceId, model.slug);
+      if (model.instanceId !== lastInstanceId) {
+        lastInstanceId = model.instanceId;
+        const entry = entryByInstanceId.get(model.instanceId);
+        if (entry) {
+          const headerKey = providerHeaderKey(entry.instanceId);
+          providerHeaderByKey.set(headerKey, entry);
+          keys.push(headerKey);
+        }
+      }
+      keys.push(key);
+    }
+    return keys;
+  })();
   const filteredModelByKey = ((): ReadonlyMap<string, ModelPickerItem> =>
     new Map(
       visibleModels.map(
@@ -1012,12 +1075,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
-            if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
+            if (eventDetails.reason !== "keyboard" || eventDetails.index < 0) return;
+            if (!groupByProviderRows) {
               void modelListRef.current?.scrollIndexIntoView?.({
                 index: eventDetails.index,
                 animated: false,
               });
+              return;
             }
+            const listIndex =
+              typeof modelKey === "string" ? filteredListKeys.indexOf(modelKey) : -1;
+            if (listIndex < 0) return;
+            const previousKey = filteredListKeys[listIndex - 1];
+            const scrollIndex =
+              previousKey !== undefined && providerHeaderByKey.has(previousKey)
+                ? listIndex - 1
+                : listIndex;
+            void modelListRef.current?.scrollIndexIntoView?.({
+              index: scrollIndex,
+              animated: false,
+            });
           }}
           onValueChange={(value, details) => {
             const modelKey = Array.isArray(value)
@@ -1146,14 +1223,39 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
             <ModelPickerList
               listRef={modelListRef}
-              itemKeys={filteredItemKeys}
+              itemKeys={filteredListKeys}
               extraData={modelListExtraData}
               renderItem={({ item: modelKey, index }) => {
+                const providerHeader = providerHeaderByKey.get(modelKey);
+                if (providerHeader) {
+                  return (
+                    <div
+                      data-model-picker-provider-header={providerHeader.instanceId}
+                      role="presentation"
+                      className="flex min-h-7 items-center gap-2 px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground"
+                    >
+                      <ProviderInstanceIcon
+                        driverKind={providerHeader.driverKind}
+                        displayName={providerHeader.displayName}
+                        accentColor={providerHeader.accentColor}
+                        acpRegistryAgentId={providerHeader.acpRegistryAgentId}
+                        acpRegistryIconUrl={providerHeader.acpRegistryIconUrl}
+                        showBadge={badgedInstanceIds.has(providerHeader.instanceId)}
+                        className="size-4"
+                        iconClassName="size-4"
+                        indicatorBackground="var(--popover)"
+                        badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
+                      />
+                      <span className="min-w-0 truncate">{providerHeader.displayName}</span>
+                    </div>
+                  );
+                }
+                const itemIndex = filteredItemIndexByKey.get(modelKey) ?? index;
                 if (legacySection?.key === modelKey) {
                   return (
                     <ComboboxItem
                       hideIndicator
-                      index={index}
+                      index={itemIndex}
                       value={modelKey}
                       aria-expanded={legacySection.isExpanded}
                       className="group w-full cursor-pointer"
@@ -1172,7 +1274,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   return (
                     <ComboboxItem
                       hideIndicator
-                      index={index}
+                      index={itemIndex}
                       value={modelKey}
                       disabled={unavailable}
                       aria-expanded={unavailable ? undefined : subProviderSection.isExpanded}
@@ -1220,7 +1322,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 return (
                   <ModelListRow
                     key={modelKey}
-                    index={index}
+                    index={itemIndex}
                     slug={model.slug}
                     name={model.name}
                     subProvider={model.subProvider}

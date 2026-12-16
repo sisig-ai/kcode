@@ -2,7 +2,7 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@kcode/client-runtime/model-traits";
-import { T, msg, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import { type ThreadAdvisorResolution, resolveThreadAdvisor } from "@kcode/shared/advisor";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
@@ -121,6 +121,9 @@ import {
   selectableChoices,
 } from "./thread-settings-options";
 import {
+  advisorModelSections,
+  advisorStateLabel,
+  advisorTargetLabel,
   canCommitPendingModel,
   favoriteCatalogModels,
   modelFavoriteKey,
@@ -291,21 +294,12 @@ function SwitchRow(props: {
 type AdvisorSettingState = {
   readonly settings: ThreadAdvisorSettings | undefined;
   readonly resolution: ThreadAdvisorResolution;
-  readonly autoTarget: string | null;
+  readonly autoTarget: {
+    readonly displayName: string;
+    readonly instanceId: ProviderInstanceId;
+  } | null;
   readonly onChange: (advisor: ThreadAdvisorSettings) => void;
 };
-
-function advisorStateLabel(resolution: ThreadAdvisorResolution, resolve: MessageResolver): string {
-  if (resolution.active) return resolution.displayName;
-  switch (resolution.reason) {
-    case "off":
-      return resolve(msg("Off"));
-    case "same-model":
-      return resolve(msg("Same as thread model"));
-    case "unavailable":
-      return resolve(msg("Unavailable"));
-  }
-}
 
 type ThreadSettingsSubmenuPage =
   | { readonly kind: "descriptor"; readonly id: string }
@@ -1172,7 +1166,11 @@ function ThreadSettingsOptionsItem(props: {
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <DisclosureRow
               label={gt`Advisor`}
-              value={advisorStateLabel(session.advisor.resolution, m)}
+              value={advisorStateLabel({
+                resolution: session.advisor.resolution,
+                providerGroups: session.providerGroups,
+                resolve: m,
+              })}
               isLast={session.hideRuntimeSettings}
               onPress={() => props.onOpenSubmenu({ kind: "advisor" })}
             />
@@ -1374,7 +1372,7 @@ function ThreadSettingsChoiceContent(props: {
       : undefined;
 
   const advisor = session.advisor;
-  const advisorRows =
+  const advisorContent =
     props.submenu.kind === "advisor" && advisor !== null
       ? (() => {
           const withMaxUses = (next: ThreadAdvisorSettings): ThreadAdvisorSettings =>
@@ -1383,15 +1381,23 @@ function ThreadSettingsChoiceContent(props: {
               : { ...next, maxUses: advisor.settings.maxUses };
           const currentMode = advisor.settings?.mode ?? "auto";
           const currentModel = advisor.settings?.modelSelection;
+          const autoTargetModel =
+            advisor.autoTarget === null
+              ? null
+              : advisorTargetLabel({
+                  providerGroups: session.providerGroups,
+                  instanceId: advisor.autoTarget.instanceId,
+                  displayName: advisor.autoTarget.displayName,
+                });
           return {
-            rows: [
+            autoOffRows: [
               {
                 id: "advisor-auto",
                 label: gt`Auto`,
                 description:
-                  advisor.autoTarget === null
+                  autoTargetModel === null
                     ? gt`Uses the default advisor model.`
-                    : gt`Auto (${{ model: advisor.autoTarget }})`,
+                    : gt`Auto (${{ model: autoTargetModel }})`,
                 disabled: false,
                 selected:
                   currentMode === "auto" ||
@@ -1414,34 +1420,36 @@ function ThreadSettingsChoiceContent(props: {
                   props.onSelected();
                 },
               },
-              ...session.providerGroups
-                .flatMap((group) => group.models)
-                .filter((option) => option.isUnavailable !== true)
-                .map((option) => ({
-                  id: `advisor-model:${option.key}`,
-                  label: option.label,
-                  description: option.providerLabel,
-                  disabled: false,
-                  selected:
-                    currentMode === "custom" &&
-                    currentModel?.instanceId === option.selection.instanceId &&
-                    currentModel.model === option.selection.model,
-                  onPress: () => {
-                    void Haptics.selectionAsync();
-                    advisor.onChange(
-                      withMaxUses({ mode: "custom", modelSelection: option.selection }),
-                    );
-                    props.onSelected();
-                  },
-                })),
             ],
+            sections: advisorModelSections(session.providerGroups).map((section) => ({
+              providerKey: section.providerKey,
+              providerLabel: section.providerLabel,
+              driver: section.models[0]?.providerDriver,
+              iconUrl: section.models[0]?.providerIconUrl,
+              rows: section.models.map((option) => ({
+                id: `advisor-model:${option.key}`,
+                label: option.label,
+                description: option.subtitle,
+                disabled: false,
+                selected:
+                  currentMode === "custom" &&
+                  currentModel?.instanceId === option.selection.instanceId &&
+                  currentModel.model === option.selection.model,
+                onPress: () => {
+                  void Haptics.selectionAsync();
+                  advisor.onChange(
+                    withMaxUses({ mode: "custom", modelSelection: option.selection }),
+                  );
+                  props.onSelected();
+                },
+              })),
+            })),
           };
         })()
       : null;
 
   const submenuContent =
-    advisorRows ??
-    (props.submenu.kind === "runtime"
+    props.submenu.kind === "runtime"
       ? {
           rows: session.runtimeModeChoices.map((choice) => ({
             id: choice.mode,
@@ -1490,7 +1498,65 @@ function ThreadSettingsChoiceContent(props: {
               },
             })),
           }
-        : null);
+        : null;
+
+  const contentContainerStyle = {
+    paddingBottom: insets.bottom + 12,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+  };
+
+  if (advisorContent) {
+    return (
+      <ScrollView
+        className="flex-1 bg-sheet"
+        style={READABLE_WIDTH_STYLE}
+        contentContainerStyle={contentContainerStyle}
+        contentInsetAdjustmentBehavior="automatic"
+        showsVerticalScrollIndicator={false}
+      >
+        <View className="overflow-hidden rounded-2xl bg-grouped-card">
+          {advisorContent.autoOffRows.map((row, index) => (
+            <ChoiceRow
+              key={row.id}
+              description={row.description}
+              isLast={index === advisorContent.autoOffRows.length - 1}
+              label={row.label}
+              selected={row.selected}
+              disabled={row.disabled}
+              onPress={row.onPress}
+            />
+          ))}
+        </View>
+        {advisorContent.sections.map((section) => (
+          <View key={section.providerKey}>
+            <View
+              accessibilityRole="header"
+              className="min-h-9 flex-row items-center gap-2 px-1 pb-1 pt-5"
+            >
+              <ProviderIcon iconUrl={section.iconUrl} provider={section.driver} size={15} />
+              <Text className="text-sm font-kcode-medium text-foreground-muted">
+                {section.providerLabel}
+              </Text>
+            </View>
+            <View className="overflow-hidden rounded-2xl bg-grouped-card">
+              {section.rows.map((row, index) => (
+                <ChoiceRow
+                  key={row.id}
+                  description={row.description}
+                  isLast={index === section.rows.length - 1}
+                  label={row.label}
+                  selected={row.selected}
+                  disabled={row.disabled}
+                  onPress={row.onPress}
+                />
+              ))}
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+    );
+  }
 
   if (!submenuContent) {
     return <View className="flex-1 bg-sheet" />;
@@ -1500,11 +1566,7 @@ function ThreadSettingsChoiceContent(props: {
     <ScrollView
       className="flex-1 bg-sheet"
       style={READABLE_WIDTH_STYLE}
-      contentContainerStyle={{
-        paddingBottom: insets.bottom + 12,
-        paddingHorizontal: 16,
-        paddingTop: 16,
-      }}
+      contentContainerStyle={contentContainerStyle}
       contentInsetAdjustmentBehavior="automatic"
       showsVerticalScrollIndicator={false}
     >
@@ -1815,7 +1877,12 @@ export function ExistingThreadSettingsRouteScreen({
       advisor={{
         settings: advisorSettings,
         resolution: advisorResolution,
-        autoTarget: advisorAutoResolution.active ? advisorAutoResolution.displayName : null,
+        autoTarget: advisorAutoResolution.active
+          ? {
+              displayName: advisorAutoResolution.displayName,
+              instanceId: advisorAutoResolution.modelSelection.instanceId,
+            }
+          : null,
         onChange: (advisor) => {
           void setThreadAdvisor({
             environmentId: route.params.environmentId,

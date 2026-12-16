@@ -112,6 +112,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   triggerClassName?: string;
   triggerLabel?: string;
   triggerAriaLabel?: string;
+  /** Shows this instance's icon even when `triggerLabel` replaces the model name. */
+  triggerIconInstanceId?: ProviderInstanceId;
+  groupByProvider?: boolean;
   onOpenChange?: (open: boolean) => void;
   onOpenProviderSetup?: (instanceId: ProviderInstanceId) => void;
   /** Shows a + under the provider rail; the picker closes before this runs. */
@@ -161,6 +164,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
+  const triggerIconEntry =
+    props.triggerIconInstanceId === undefined
+      ? activeEntry
+      : (props.instanceEntries.find((entry) => entry.instanceId === props.triggerIconInstanceId) ??
+        null);
 
   const activeInstanceId = props.activeInstanceId;
   const selectedInstanceOptions = props.modelOptionsByInstance.get(activeInstanceId) ?? [];
@@ -185,7 +193,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
   const showInstanceBadge =
-    activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+    triggerIconEntry !== null && shouldShowInstanceBadge(triggerIconEntry, props.instanceEntries);
+  const displayTriggerIcon =
+    triggerIconEntry !== null &&
+    (props.triggerLabel === undefined || props.triggerIconInstanceId !== undefined)
+      ? triggerIconEntry
+      : null;
 
   const setIsMenuOpen = (open: boolean) => {
     props.onOpenChange?.(open);
@@ -320,6 +333,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
       instanceEntries={props.instanceEntries}
+      {...(props.groupByProvider ? { groupByProvider: true } : {})}
       {...(props.keybindings ? { keybindings: props.keybindings } : {})}
       modelOptionsByInstance={props.modelOptionsByInstance}
       terminalOpen={props.terminalOpen ?? false}
@@ -432,15 +446,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 </span>
               ) : null}
             </span>
-          ) : activeEntry && props.triggerLabel === undefined ? (
+          ) : displayTriggerIcon ? (
             // Narrow compacted composers hide the provider icon before truncating the name.
             <span data-chat-provider-model-picker-icon className="contents">
               <ProviderInstanceIcon
-                driverKind={activeEntry.driverKind}
-                displayName={activeEntry.displayName}
-                accentColor={activeEntry.accentColor}
-                acpRegistryAgentId={activeEntry.acpRegistryAgentId}
-                acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
+                driverKind={displayTriggerIcon.driverKind}
+                displayName={displayTriggerIcon.displayName}
+                accentColor={displayTriggerIcon.accentColor}
+                acpRegistryAgentId={displayTriggerIcon.acpRegistryAgentId}
+                acpRegistryIconUrl={displayTriggerIcon.acpRegistryIconUrl}
                 showBadge={showInstanceBadge}
                 className="size-4"
                 iconClassName={cn("size-4", props.activeProviderIconClassName)}

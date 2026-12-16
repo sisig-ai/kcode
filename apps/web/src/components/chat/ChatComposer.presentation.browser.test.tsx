@@ -2,6 +2,7 @@ import { DEFAULT_CLIENT_SETTINGS, DEFAULT_UNIFIED_SETTINGS } from "@kcode/contra
 import {
   EnvironmentId,
   MAESTRO_PROJECT_ID,
+  ProviderDriverKind,
   ProviderInstanceId,
   SUITES_PROJECT_ID,
   ThreadId,
@@ -24,6 +25,7 @@ import { type ChatComposerProps, ChatComposer } from "./ChatComposer";
 
 const mocks = vi.hoisted(() => ({
   setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
+  setAdvisor: null as ((value: unknown) => void) | null,
 }));
 
 // Kept alive so a shell set before the controls mount is still there when a pick saves.
@@ -39,7 +41,9 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
     useOrchestrationCommand: ((command: unknown) =>
       command === threadEnvironment.setModelSelection
         ? (value: unknown) => mocks.setModelSelection?.(value)
-        : () => {}) as never,
+        : command === threadEnvironment.setAdvisor
+          ? (value: unknown) => mocks.setAdvisor?.(value)
+          : () => {}) as never,
   };
 });
 
@@ -68,6 +72,40 @@ const provider = {
   supportedRuntimeModes: ["approval-required", "full-access"] as const,
 } as unknown as ServerProvider;
 
+const claudeFableProvider = {
+  ...provider,
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  driver: ProviderDriverKind.make("claudeAgent"),
+  models: [
+    {
+      slug: "claude-opus-4-6",
+      name: "Claude Opus 4.6",
+      isCustom: false,
+      capabilities: null,
+    },
+    {
+      slug: "claude-fable-5-2",
+      name: "Claude Fable 5.2",
+      isCustom: false,
+      capabilities: null,
+    },
+  ],
+} as unknown as ServerProvider;
+
+const opencodeFableProvider = {
+  ...provider,
+  instanceId: ProviderInstanceId.make("opencode"),
+  driver: ProviderDriverKind.make("opencode"),
+  models: [
+    {
+      slug: "opencode/claude-fable-5-2",
+      name: "Claude Fable 5.2",
+      isCustom: false,
+      capabilities: null,
+    },
+  ],
+} as unknown as ServerProvider;
+
 function composerProps(
   presentation: "page" | "panel",
   options: {
@@ -75,6 +113,7 @@ function composerProps(
     readonly activeThread?: ChatComposerProps["activeThread"];
     readonly routeThreadRef?: typeof threadRef;
     readonly providerStatuses?: ChatComposerProps["providerStatuses"];
+    readonly settings?: ChatComposerProps["settings"];
   } = {},
 ): ChatComposerProps {
   return {
@@ -129,7 +168,7 @@ function composerProps(
     compactThreadUnavailable: true,
     compactDisabled: true,
     resolvedTheme: "light",
-    settings: DEFAULT_UNIFIED_SETTINGS,
+    settings: options.settings ?? DEFAULT_UNIFIED_SETTINGS,
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     getShortcutContext: () => ({
       terminalFocus: false,
@@ -184,6 +223,7 @@ function Composer({
   activeThread,
   routeThreadRef,
   providerStatuses,
+  settings,
   panelModelPicker,
   onProviderModelSelect = noop,
 }: {
@@ -192,6 +232,7 @@ function Composer({
   activeThread?: ChatComposerProps["activeThread"];
   routeThreadRef?: typeof threadRef;
   providerStatuses?: ChatComposerProps["providerStatuses"];
+  settings?: ChatComposerProps["settings"];
   panelModelPicker?: boolean;
   onProviderModelSelect?: ChatComposerProps["onProviderModelSelect"];
 }) {
@@ -203,6 +244,7 @@ function Composer({
           ...(activeThread === undefined ? {} : { activeThread }),
           ...(routeThreadRef === undefined ? {} : { routeThreadRef }),
           ...(providerStatuses === undefined ? {} : { providerStatuses }),
+          ...(settings === undefined ? {} : { settings }),
         })}
         {...(panelModelPicker === undefined ? {} : { panelModelPicker })}
         onProviderModelSelect={onProviderModelSelect}
@@ -479,4 +521,91 @@ it("keeps the panel controls from overlapping in a narrow composer", async () =>
     expect(last.right).toBeLessThanOrEqual(send.element().getBoundingClientRect().left);
     expect(trigger.element().getBoundingClientRect().width).toBeGreaterThan(0);
   });
+});
+
+it("groups advisor models by provider and shows the provider on the trigger", async () => {
+  const setAdvisor = vi.fn();
+  mocks.setAdvisor = setAdvisor;
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const baseThread = makeThreadFixture({
+    environmentId: ENVIRONMENT_ID,
+    id: ThreadId.make("thread-presentation-advisor-provider"),
+    title: "Advisor provider thread",
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-4-6",
+    },
+  });
+  const advisorThread = (instanceId: ProviderInstanceId, model: string) => ({
+    ...baseThread,
+    source: {
+      ...baseThread.source,
+      advisor: { mode: "custom" as const, modelSelection: { instanceId, model } },
+    },
+  });
+  const providerStatuses = [claudeFableProvider, opencodeFableProvider];
+  const opencodeInstanceId = ProviderInstanceId.make("opencode");
+  const settings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    providerInstances: {
+      ...DEFAULT_UNIFIED_SETTINGS.providerInstances,
+      [opencodeInstanceId]: { driver: ProviderDriverKind.make("opencode"), enabled: true },
+    },
+  };
+  await using screen = await render(
+    <Composer
+      presentation="panel"
+      panelModelPicker
+      activeThread={advisorThread(opencodeInstanceId, "opencode/claude-fable-5-2")}
+      providerStatuses={providerStatuses}
+      settings={settings}
+    />,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Advisor: Claude Fable 5.2 · OpenCode" });
+  await expect.element(trigger).toBeVisible();
+  expect(trigger.element().getAttribute("title")).toBe("Advisor: Claude Fable 5.2 · OpenCode");
+
+  await userEvent.click(trigger);
+  await expect.element(page.getByRole("menuitemradio", { name: "Off" })).toBeVisible();
+  const headers = [...document.querySelectorAll<HTMLElement>("[data-advisor-provider-group]")];
+  expect(headers.map((header) => header.getAttribute("data-advisor-provider-group"))).toEqual([
+    "claudeAgent",
+    "opencode",
+  ]);
+  const rowsFor = (header: HTMLElement) => [
+    ...header.parentElement!.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+  ];
+  const claudeRow = rowsFor(headers[0]!).find((row) => row.textContent === "Claude Fable 5.2")!;
+  expect(claudeRow).toBeDefined();
+  expect(rowsFor(headers[1]!).some((row) => row.textContent === "Claude Fable 5.2")).toBe(true);
+
+  await userEvent.click(page.elementLocator(claudeRow));
+  await vi.waitFor(() => expect(setAdvisor).toHaveBeenCalled());
+  expect(setAdvisor.mock.calls[0]?.[0]).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    input: {
+      threadId: threadRef.threadId,
+      advisor: {
+        mode: "custom",
+        modelSelection: { instanceId: "claudeAgent", model: "claude-fable-5-2" },
+      },
+    },
+  });
+
+  await screen.rerender(
+    <Composer
+      presentation="panel"
+      panelModelPicker
+      activeThread={advisorThread(ProviderInstanceId.make("claudeAgent"), "claude-fable-5-2")}
+      providerStatuses={providerStatuses}
+      settings={settings}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Advisor: Claude Fable 5.2 · Claude" }))
+    .toBeVisible();
 });

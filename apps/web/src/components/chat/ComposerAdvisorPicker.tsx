@@ -10,7 +10,7 @@ import { useGT } from "gt-react";
 import { BrainIcon } from "lucide-react";
 
 import type { AppModelOption } from "../../modelSelection";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -24,11 +24,17 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+
+export interface ComposerAdvisorAutoTarget {
+  readonly displayName: string;
+  readonly instanceId: ProviderInstanceId;
+}
 
 export interface ComposerAdvisorState {
   readonly resolution: ThreadAdvisorResolution;
   readonly settings: ThreadAdvisorSettings | undefined;
-  readonly autoTarget: string | null;
+  readonly autoTarget: ComposerAdvisorAutoTarget | null;
 }
 
 const AUTO_VALUE = "auto";
@@ -87,6 +93,16 @@ export function ComposerAdvisorPicker(props: {
       : resolution.reason === "same-model"
         ? gt`Advisor: Same as thread model`
         : gt`Advisor: Unavailable`;
+  const resolutionEntry = resolution.active
+    ? (instanceEntries.find((entry) => entry.instanceId === resolution.modelSelection.instanceId) ??
+      null)
+    : null;
+  const triggerLabel = resolutionEntry ? `${label} · ${resolutionEntry.displayName}` : label;
+  const autoTarget = advisor.autoTarget;
+  const autoTargetEntry =
+    autoTarget === null
+      ? null
+      : (instanceEntries.find((entry) => entry.instanceId === autoTarget.instanceId) ?? null);
   const selectedValue = advisorModeValue(advisor.settings);
   const maxUses = advisor.settings?.maxUses;
   const withMaxUses = (settings: ThreadAdvisorSettings): ThreadAdvisorSettings =>
@@ -97,13 +113,13 @@ export function ComposerAdvisorPicker(props: {
       input: { threadId: props.threadId, advisor: next },
     });
   };
-  const models = instanceEntries.flatMap((entry) =>
-    entry.enabled && entry.isAvailable
-      ? (modelOptionsByInstance.get(entry.instanceId) ?? []).flatMap((option) =>
-          option.isUnavailable ? [] : [{ entry, option }],
-        )
-      : [],
-  );
+  const providerGroups = instanceEntries.flatMap((entry) => {
+    if (!entry.enabled || !entry.isAvailable) return [];
+    const options = (modelOptionsByInstance.get(entry.instanceId) ?? []).filter(
+      (option) => !option.isUnavailable,
+    );
+    return options.length > 0 ? [{ entry, options }] : [];
+  });
   return (
     <Menu
       {...(props.open === undefined ? {} : { open: props.open, onOpenChange: props.onOpenChange })}
@@ -113,12 +129,26 @@ export function ComposerAdvisorPicker(props: {
           <ComposerControl
             size={props.size}
             disabled={props.disabled ?? false}
-            aria-label={label}
+            aria-label={triggerLabel}
+            title={triggerLabel}
             className="max-w-52"
           />
         }
       >
         <ComposerControlIcon icon={BrainIcon} size={props.size} />
+        {resolutionEntry ? (
+          <ProviderInstanceIcon
+            driverKind={resolutionEntry.driverKind}
+            displayName={resolutionEntry.displayName}
+            accentColor={resolutionEntry.accentColor}
+            acpRegistryAgentId={resolutionEntry.acpRegistryAgentId}
+            acpRegistryIconUrl={resolutionEntry.acpRegistryIconUrl}
+            showBadge={shouldShowInstanceBadge(resolutionEntry, instanceEntries)}
+            className="size-4"
+            iconClassName={props.size === "xs" ? "size-3" : "size-4"}
+            indicatorBackground="var(--contrast-input)"
+          />
+        ) : null}
         <span data-composer-control-label className="min-w-0 truncate">
           {label}
         </span>
@@ -148,21 +178,57 @@ export function ComposerAdvisorPicker(props: {
             <MenuRadioItem value={AUTO_VALUE}>
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">
-                  {advisor.autoTarget === null
-                    ? gt`Auto`
-                    : gt`Auto (${{ model: advisor.autoTarget }})`}
+                  {autoTarget === null ? gt`Auto` : gt`Auto (${{ model: autoTarget.displayName }})`}
                 </span>
+                {autoTarget === null ? null : (
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                    {autoTargetEntry ? (
+                      <ProviderInstanceIcon
+                        driverKind={autoTargetEntry.driverKind}
+                        displayName={autoTargetEntry.displayName}
+                        accentColor={autoTargetEntry.accentColor}
+                        acpRegistryAgentId={autoTargetEntry.acpRegistryAgentId}
+                        acpRegistryIconUrl={autoTargetEntry.acpRegistryIconUrl}
+                        showBadge={shouldShowInstanceBadge(autoTargetEntry, instanceEntries)}
+                        className="size-3.5"
+                        iconClassName="size-3.5"
+                      />
+                    ) : null}
+                    <span className="min-w-0 truncate">
+                      {autoTargetEntry?.displayName ?? autoTarget.instanceId}
+                    </span>
+                  </span>
+                )}
               </span>
             </MenuRadioItem>
             <MenuRadioItem value={OFF_VALUE}>{gt`Off`}</MenuRadioItem>
-            {models.length > 0 ? <MenuSeparator /> : null}
-            {models.map(({ entry, option }) => (
-              <MenuRadioItem
-                key={`${entry.instanceId}:${option.slug}`}
-                value={modelValue({ instanceId: entry.instanceId, model: option.slug })}
-              >
-                {option.name}
-              </MenuRadioItem>
+            {providerGroups.length > 0 ? <MenuSeparator /> : null}
+            {providerGroups.map(({ entry, options }) => (
+              <MenuGroup key={entry.instanceId}>
+                <MenuGroupLabel data-advisor-provider-group={entry.instanceId}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ProviderInstanceIcon
+                      driverKind={entry.driverKind}
+                      displayName={entry.displayName}
+                      accentColor={entry.accentColor}
+                      acpRegistryAgentId={entry.acpRegistryAgentId}
+                      acpRegistryIconUrl={entry.acpRegistryIconUrl}
+                      showBadge={shouldShowInstanceBadge(entry, instanceEntries)}
+                      className="size-4"
+                      iconClassName="size-4"
+                    />
+                    <span className="block min-w-0 truncate">{entry.displayName}</span>
+                  </span>
+                </MenuGroupLabel>
+                {options.map((option) => (
+                  <MenuRadioItem
+                    key={`${entry.instanceId}:${option.slug}`}
+                    value={modelValue({ instanceId: entry.instanceId, model: option.slug })}
+                  >
+                    {option.name}
+                  </MenuRadioItem>
+                ))}
+              </MenuGroup>
             ))}
           </MenuRadioGroup>
         </MenuGroup>
