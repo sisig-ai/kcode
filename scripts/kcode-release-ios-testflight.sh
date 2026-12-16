@@ -6,6 +6,7 @@ MOBILE_DIR="$REPO_ROOT/apps/mobile"
 IOS_DIR="$MOBILE_DIR/ios"
 TEAM_ID="534334XM9P"
 BUNDLE_ID="com.kixpanganiban.kcode"
+ASC_AUTH_MODE="${ASC_AUTH_MODE:-api-key}"
 ASC_KEY_ID="${ASC_KEY_ID:-9KJZ5D6494}"
 ASC_ISSUER_FILE="$HOME/.appstoreconnect/issuer_id"
 
@@ -28,7 +29,11 @@ Usage:
   --upload-archive <path>   verify and upload an existing KCode.xcarchive
 
 Environment:
-  ASC_KEY_ID                App Store Connect key id, 10 uppercase alphanumeric characters (default: 9KJZ5D6494)
+  ASC_AUTH_MODE             App Store Connect auth mode: api-key (default) or xcode
+                            xcode uses the signed-in Xcode account and ignores
+                            ASC_KEY_ID, ASC_ISSUER_ID, and issuer/key files
+  ASC_KEY_ID                App Store Connect key id for api-key mode, 10 uppercase alphanumeric characters (default: 9KJZ5D6494)
+  ASC_ISSUER_ID             App Store Connect issuer id for api-key mode (falls back to ~/.appstoreconnect/issuer_id)
 EOF
 }
 
@@ -37,7 +42,14 @@ fail() {
   exit 1
 }
 
-[[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || fail "ASC_KEY_ID must be 10 uppercase alphanumeric characters"
+case "$ASC_AUTH_MODE" in
+  api-key|xcode) ;;
+  *) fail "ASC_AUTH_MODE must be api-key or xcode" ;;
+esac
+
+if [[ "$ASC_AUTH_MODE" == "api-key" ]]; then
+  [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || fail "ASC_KEY_ID must be 10 uppercase alphanumeric characters"
+fi
 ASC_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
 
 cleanup() {
@@ -137,8 +149,10 @@ verify_archive() {
 
 upload_archive() {
   local archive="$1" options
-  [[ -n "$ISSUER_ID" ]] || fail "upload requires ASC_ISSUER_ID or ~/.appstoreconnect/issuer_id"
-  require_asc_key
+  if [[ "$ASC_AUTH_MODE" == "api-key" ]]; then
+    [[ -n "$ISSUER_ID" ]] || fail "upload requires ASC_ISSUER_ID or ~/.appstoreconnect/issuer_id"
+    require_asc_key
+  fi
 
   EXPORT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kcode-ios-testflight-export.XXXXXX")"
   options="$EXPORT_DIR/ExportOptions.plist"
@@ -168,25 +182,35 @@ PLIST
     -archivePath "$archive" \
     -exportPath "$EXPORT_DIR/upload" \
     -exportOptionsPlist "$options" \
-    -allowProvisioningUpdates \
-    -authenticationKeyPath "$ASC_KEY_PATH" \
-    -authenticationKeyID "$ASC_KEY_ID" \
-    -authenticationKeyIssuerID "$ISSUER_ID"
+    "${ASC_AUTH_ARGS[@]}"
 }
 
-resolve_issuer
+if [[ "$ASC_AUTH_MODE" == "api-key" ]]; then
+  resolve_issuer
+fi
+
+ASC_AUTH_ARGS=(-allowProvisioningUpdates)
+if [[ "$ASC_AUTH_MODE" == "api-key" && -n "$ISSUER_ID" ]]; then
+  ASC_AUTH_ARGS+=(
+    -authenticationKeyPath "$ASC_KEY_PATH"
+    -authenticationKeyID "$ASC_KEY_ID"
+    -authenticationKeyIssuerID "$ISSUER_ID"
+  )
+fi
 
 if [[ -n "$UPLOAD_ARCHIVE" ]]; then
-  [[ -n "$ISSUER_ID" ]] || fail "upload requires ASC_ISSUER_ID or ~/.appstoreconnect/issuer_id"
+  if [[ "$ASC_AUTH_MODE" == "api-key" ]]; then
+    [[ -n "$ISSUER_ID" ]] || fail "upload requires ASC_ISSUER_ID or ~/.appstoreconnect/issuer_id"
+  fi
   verify_archive "$UPLOAD_ARCHIVE" "" ""
   upload_archive "$UPLOAD_ARCHIVE"
   exit 0
 fi
 
-if [[ "$UPLOAD" == "1" && -z "$ISSUER_ID" ]]; then
+if [[ "$ASC_AUTH_MODE" == "api-key" && "$UPLOAD" == "1" && -z "$ISSUER_ID" ]]; then
   fail "--upload requires ASC_ISSUER_ID or ~/.appstoreconnect/issuer_id"
 fi
-if [[ -n "$ISSUER_ID" ]]; then
+if [[ "$ASC_AUTH_MODE" == "api-key" && -n "$ISSUER_ID" ]]; then
   require_asc_key
 fi
 
@@ -227,17 +251,10 @@ archive_args=(
   -configuration Release
   -destination "generic/platform=iOS"
   -archivePath "$ARCHIVE_PATH"
-  -allowProvisioningUpdates
+  "${ASC_AUTH_ARGS[@]}"
   DEVELOPMENT_TEAM="$TEAM_ID"
   CODE_SIGN_STYLE=Automatic
 )
-if [[ -n "$ISSUER_ID" ]]; then
-  archive_args+=(
-    -authenticationKeyPath "$ASC_KEY_PATH"
-    -authenticationKeyID "$ASC_KEY_ID"
-    -authenticationKeyIssuerID "$ISSUER_ID"
-  )
-fi
 
 xcodebuild "${archive_args[@]}" archive
 verify_archive "$ARCHIVE_PATH" "$APP_VERSION" "$BUILD_NUMBER"
