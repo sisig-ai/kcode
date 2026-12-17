@@ -30,6 +30,10 @@ import { canonicalJson } from "../controlPlane/SuiteSnapshot.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import {
+  normalizeProjectArtifactName,
+  normalizeProjectMemoryKey,
+} from "./ProjectKnowledgeIdentifiers.ts";
+import {
   ProjectKnowledgeNotFoundError,
   ProjectKnowledgeSnapshotError,
   ProjectKnowledgeStoreError,
@@ -49,6 +53,14 @@ export const PROJECT_KNOWLEDGE_SNAPSHOT_TABLES = [
 ] as const;
 
 type SnapshotTable = (typeof PROJECT_KNOWLEDGE_SNAPSHOT_TABLES)[number];
+
+interface SnapshotColumn {
+  readonly kind: "text" | "number";
+  readonly notNull: boolean;
+  readonly hasDefault: boolean;
+}
+
+type SnapshotColumns = ReadonlyMap<string, SnapshotColumn>;
 
 const SNAPSHOT_TABLE_NAMES: ReadonlySet<string> = new Set(PROJECT_KNOWLEDGE_SNAPSHOT_TABLES);
 const MEMORY_KEY_MAX_LENGTH = 64;
@@ -100,13 +112,28 @@ const decodeAndVerifySnapshot = Effect.fnUntraced(function* (snapshot: unknown) 
 });
 
 const readTableColumns = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
-  const columnsByTable = new Map<SnapshotTable, Set<string>>();
+  const columnsByTable = new Map<SnapshotTable, SnapshotColumns>();
   for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
-    const columnRows = yield* sql.unsafe<{ readonly name: string }>(
-      `PRAGMA table_info(${quoted(table)})`,
-    );
+    const columnRows = yield* sql.unsafe<{
+      readonly name: string;
+      readonly type: string;
+      readonly notnull: number;
+      readonly dflt_value: string | null;
+    }>(`PRAGMA table_info(${quoted(table)})`);
     if (columnRows.length === 0) continue;
-    columnsByTable.set(table, new Set(columnRows.map((row) => row.name)));
+    columnsByTable.set(
+      table,
+      new Map(
+        columnRows.map((row) => [
+          row.name,
+          {
+            kind: row.type.toUpperCase().includes("INT") ? "number" : "text",
+            notNull: row.notnull !== 0,
+            hasDefault: row.dflt_value !== null,
+          } satisfies SnapshotColumn,
+        ]),
+      ),
+    );
   }
   return columnsByTable;
 });
@@ -160,6 +187,12 @@ const validateMemoryRows = Effect.fnUntraced(function* (
         reason: "This project knowledge snapshot has a memory entry this server cannot read.",
       });
     }
+    if (key !== normalizeProjectMemoryKey(key)) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot has a memory key that is not in canonical form.",
+      });
+    }
     if (keys.has(key)) {
       return yield* new ProjectKnowledgeSnapshotError({
         code: "malformed-snapshot",
@@ -167,6 +200,86 @@ const validateMemoryRows = Effect.fnUntraced(function* (
       });
     }
     keys.add(key);
+  }
+});
+
+const validateMemoryHistoryRows = Effect.fnUntraced(function* (
+  rows: ReadonlyArray<Record<string, unknown>>,
+) {
+  for (const row of rows) {
+    const key = row["key"];
+    const version = row["version"];
+    const text = row["text"];
+    const kind = row["kind"];
+    const origin = row["origin"];
+    const updatedAt = row["updated_at"];
+    const replacedAt = row["replaced_at"];
+    const updatedByThreadId = row["updated_by_thread_id"];
+    if (
+      typeof key !== "string" ||
+      typeof version !== "number" ||
+      typeof text !== "string" ||
+      typeof kind !== "string" ||
+      typeof origin !== "string" ||
+      typeof updatedAt !== "string" ||
+      typeof replacedAt !== "string" ||
+      (updatedByThreadId !== undefined &&
+        updatedByThreadId !== null &&
+        typeof updatedByThreadId !== "string")
+    ) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason:
+          "This project knowledge snapshot has a memory history entry this server cannot read.",
+      });
+    }
+    if (key.length > MEMORY_KEY_MAX_LENGTH || text.length > MEMORY_TEXT_MAX_LENGTH) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "cap-exceeded",
+        reason: `A project memory needs a key of 1-${MEMORY_KEY_MAX_LENGTH} characters and text of 1-${MEMORY_TEXT_MAX_LENGTH} characters.`,
+      });
+    }
+    if (
+      !Number.isInteger(version) ||
+      version < 1 ||
+      !isMemoryKey(key) ||
+      !isMemoryText(text) ||
+      !isMemoryKind(kind) ||
+      !isMemoryOrigin(origin)
+    ) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason:
+          "This project knowledge snapshot has a memory history entry this server cannot read.",
+      });
+    }
+    if (key !== normalizeProjectMemoryKey(key)) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason:
+          "This project knowledge snapshot has a memory history key that is not in canonical form.",
+      });
+    }
+  }
+});
+
+const validateMemoryTombstoneRows = Effect.fnUntraced(function* (
+  rows: ReadonlyArray<Record<string, unknown>>,
+) {
+  for (const row of rows) {
+    const key = row["key"];
+    const forgottenAt = row["forgotten_at"];
+    if (
+      typeof key !== "string" ||
+      typeof forgottenAt !== "string" ||
+      !isMemoryKey(key) ||
+      key !== normalizeProjectMemoryKey(key)
+    ) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot has a memory tombstone this server cannot read.",
+      });
+    }
   }
 });
 
@@ -218,6 +331,13 @@ const validateArtifactRows = Effect.fnUntraced(function* (
         reason: "This project knowledge snapshot has an artifact this server cannot read.",
       });
     }
+    if (name !== normalizeProjectArtifactName(name)) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason:
+          "This project knowledge snapshot has an artifact name that is not in canonical form.",
+      });
+    }
     if (names.has(name)) {
       return yield* new ProjectKnowledgeSnapshotError({
         code: "malformed-snapshot",
@@ -230,7 +350,7 @@ const validateArtifactRows = Effect.fnUntraced(function* (
 
 const validateSnapshot = Effect.fnUntraced(function* (
   decoded: ProjectKnowledgeSnapshotType,
-  columnsByTable: ReadonlyMap<SnapshotTable, ReadonlySet<string>>,
+  columnsByTable: ReadonlyMap<SnapshotTable, SnapshotColumns>,
 ) {
   for (const table of Object.keys(decoded.tables)) {
     if (!SNAPSHOT_TABLE_NAMES.has(table)) {
@@ -246,18 +366,62 @@ const validateSnapshot = Effect.fnUntraced(function* (
     const columns = columnsByTable.get(table);
     if (columns === undefined) continue;
     for (const row of rows) {
-      for (const column of Object.keys(row)) {
-        if (!columns.has(column)) {
+      for (const [columnName, value] of Object.entries(row)) {
+        const column = columns.get(columnName);
+        if (column === undefined) {
           return yield* new ProjectKnowledgeSnapshotError({
             code: "malformed-snapshot",
             reason: "This project knowledge snapshot contains an unknown column name.",
           });
         }
+        if (value === null) {
+          if (column.notNull) {
+            return yield* new ProjectKnowledgeSnapshotError({
+              code: "malformed-snapshot",
+              reason: "This project knowledge snapshot has a null value in a required column.",
+            });
+          }
+          continue;
+        }
+        const matches =
+          column.kind === "number"
+            ? typeof value === "number" && Number.isInteger(value)
+            : typeof value === "string";
+        if (!matches) {
+          return yield* new ProjectKnowledgeSnapshotError({
+            code: "malformed-snapshot",
+            reason: "This project knowledge snapshot has a column value this server cannot store.",
+          });
+        }
+      }
+      for (const [columnName, column] of columns) {
+        if (columnName === "project_id" || !column.notNull || column.hasDefault) continue;
+        if (!Object.hasOwn(row, columnName)) {
+          return yield* new ProjectKnowledgeSnapshotError({
+            code: "malformed-snapshot",
+            reason: "This project knowledge snapshot is missing a required column value.",
+          });
+        }
       }
     }
   }
-  yield* validateMemoryRows(decoded.tables["project_memories"] ?? []);
+  const memoryRows = decoded.tables["project_memories"] ?? [];
+  const historyRows = decoded.tables["project_memory_history"] ?? [];
+  const tombstoneRows = decoded.tables["project_memory_tombstones"] ?? [];
+  yield* validateMemoryRows(memoryRows);
+  yield* validateMemoryHistoryRows(historyRows);
+  yield* validateMemoryTombstoneRows(tombstoneRows);
   yield* validateArtifactRows(decoded.tables["project_artifacts"] ?? []);
+  const liveKeys = new Set(memoryRows.map((row) => row["key"]));
+  for (const row of tombstoneRows) {
+    if (liveKeys.has(row["key"])) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason:
+          "This project knowledge snapshot holds the same key as both a memory and a tombstone.",
+      });
+    }
+  }
 });
 
 const readMergeTargetState = Effect.fnUntraced(function* (
@@ -300,23 +464,37 @@ const planMerge = (
   }),
 });
 
-const applyFixUps = Effect.fnUntraced(function* (
+const readExistingThreadIds = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
-  table: SnapshotTable,
-  columns: ReadonlySet<string>,
-  row: Record<string, unknown>,
+  tables: ProjectKnowledgeSnapshotType["tables"],
 ) {
+  const threadIds = new Set<string>();
+  for (const rows of Object.values(tables)) {
+    for (const row of rows) {
+      const threadId = row["updated_by_thread_id"];
+      if (typeof threadId === "string") threadIds.add(threadId);
+    }
+  }
+  if (threadIds.size === 0) return new Set<string>();
+  const existing = yield* sql<{ readonly threadId: string }>`
+    SELECT thread_id AS "threadId"
+    FROM orchestration_v2_projection_threads
+    WHERE ${sql.in("thread_id", [...threadIds])}
+  `;
+  return new Set(existing.map((row) => row.threadId));
+});
+
+const applyFixUps = (
+  table: SnapshotTable,
+  columns: SnapshotColumns,
+  row: Record<string, unknown>,
+  existingThreadIds: ReadonlySet<string>,
+) => {
   const fixed: Record<string, unknown> = { ...row };
   if (columns.has("updated_by_thread_id")) {
     const threadId = fixed["updated_by_thread_id"];
-    if (typeof threadId === "string") {
-      const existing = yield* sql<{ readonly threadId: string }>`
-        SELECT thread_id AS "threadId"
-        FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${threadId}
-        LIMIT 1
-      `;
-      if (existing.length === 0) fixed["updated_by_thread_id"] = null;
+    if (typeof threadId === "string" && !existingThreadIds.has(threadId)) {
+      fixed["updated_by_thread_id"] = null;
     }
   }
   if (table === "project_wiki_runs" && fixed["state"] === "claimed") {
@@ -324,12 +502,12 @@ const applyFixUps = Effect.fnUntraced(function* (
     if (columns.has("summary")) fixed["summary"] = "Interrupted by a move.";
   }
   return fixed;
-});
+};
 
 const insertRow = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   table: SnapshotTable,
-  columns: ReadonlySet<string>,
+  columns: SnapshotColumns,
   targetProjectId: ProjectId,
   row: Record<string, unknown>,
 ) {
@@ -504,6 +682,7 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
               reason: "A wiki run is in progress for this project. Try again when it finishes.",
             });
           }
+          const existingThreadIds = yield* readExistingThreadIds(sql, decoded.tables);
           if (mode === "merge") {
             const state = yield* readMergeTargetState(sql, input.targetProjectId);
             const plan = planMerge(decoded.tables, state);
@@ -522,7 +701,12 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
             const memoryColumns = columnsByTable.get("project_memories");
             if (memoryColumns !== undefined) {
               for (const row of plan.memories) {
-                const fixed = yield* applyFixUps(sql, "project_memories", memoryColumns, row);
+                const fixed = applyFixUps(
+                  "project_memories",
+                  memoryColumns,
+                  row,
+                  existingThreadIds,
+                );
                 yield* insertRow(
                   sql,
                   "project_memories",
@@ -535,7 +719,12 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
             const artifactColumns = columnsByTable.get("project_artifacts");
             if (artifactColumns !== undefined) {
               for (const row of plan.artifacts) {
-                const fixed = yield* applyFixUps(sql, "project_artifacts", artifactColumns, row);
+                const fixed = applyFixUps(
+                  "project_artifacts",
+                  artifactColumns,
+                  row,
+                  existingThreadIds,
+                );
                 yield* insertRow(
                   sql,
                   "project_artifacts",
@@ -567,7 +756,7 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
             const columns = columnsByTable.get(table);
             if (columns === undefined) continue;
             for (const row of decoded.tables[table] ?? []) {
-              const fixed = yield* applyFixUps(sql, table, columns, row);
+              const fixed = applyFixUps(table, columns, row, existingThreadIds);
               yield* insertRow(sql, table, columns, input.targetProjectId, fixed);
               if (table === "project_memories") memories += 1;
               else if (table === "project_artifacts") artifacts += 1;
@@ -585,7 +774,16 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
       .pipe(
         Effect.catchTags({
           SqlError: (cause) =>
-            Effect.fail(new ProjectKnowledgeStoreError({ operation: "import-snapshot", cause })),
+            cause.reason._tag === "UniqueViolation" || cause.reason._tag === "ConstraintError"
+              ? Effect.fail(
+                  new ProjectKnowledgeSnapshotError({
+                    code: "malformed-snapshot",
+                    reason: "This project knowledge snapshot has a row this server cannot store.",
+                  }),
+                )
+              : Effect.fail(
+                  new ProjectKnowledgeStoreError({ operation: "import-snapshot", cause }),
+                ),
         }),
       );
   },

@@ -876,6 +876,376 @@ it.effect("enforces memory and artifact caps on bundles and merge results", () =
   );
 });
 
+it.effect("looks up each distinct imported thread id once", () => {
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  let threadLookups = 0;
+  const countedDatabase = Layer.effect(
+    SqlClient.SqlClient,
+    Effect.gen(function* () {
+      const real = yield* SqlClient.SqlClient;
+      return new Proxy(real, {
+        apply: (target, thisArg, args) => {
+          const strings = args[0];
+          if (
+            Array.isArray(strings) &&
+            String(strings[0]).includes("orchestration_v2_projection_threads")
+          ) {
+            threadLookups += 1;
+          }
+          return Reflect.apply(target, thisArg, args);
+        },
+        get: (target, property, receiver) => {
+          const value = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }),
+  ).pipe(Layer.provide(database));
+  const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(countedDatabase));
+  const service = ProjectKnowledge.layer.pipe(
+    Layer.provide(Layer.mergeAll(ProjectStore.layer, migrations)),
+    Layer.provide(countedDatabase),
+  );
+  return Effect.gen(function* () {
+    const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+    yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+    yield* seedProjectA(sql);
+    const snapshot = yield* knowledge.exportSnapshot(PROJECT_A);
+    threadLookups = 0;
+    yield* knowledge.importSnapshot({ snapshot, targetProjectId: PROJECT_B });
+    assert.equal(threadLookups, 1);
+  }).pipe(Effect.provide(Layer.merge(countedDatabase, service)));
+});
+
+it.effect("refuses non-canonical identifiers and duplicate keys in snapshots in both modes", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.gen(function* () {
+      const service = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* service.writeMemory({
+        projectId: PROJECT_A,
+        key: "deploy",
+        text: "Deploy on Fridays.",
+        origin: "owner",
+      });
+      yield* service.writeMemory({
+        projectId: PROJECT_A,
+        key: "deploy",
+        text: "Deploy on Thursdays.",
+        origin: "owner",
+      });
+      yield* service.writeMemory({
+        projectId: PROJECT_A,
+        key: "old-key",
+        text: "Old fact.",
+        origin: "owner",
+      });
+      yield* service.forgetMemory({
+        projectId: PROJECT_A,
+        key: "old-key",
+        origin: "owner",
+      });
+      yield* service.writeArtifact({
+        projectId: PROJECT_A,
+        name: "plan.md",
+        content: "# Plan",
+      });
+      yield* service.writeMemory({
+        projectId: PROJECT_B,
+        key: "deploy",
+        text: "Target deploy.",
+        origin: "owner",
+      });
+      yield* service.writeMemory({
+        projectId: PROJECT_B,
+        key: "old-key",
+        text: "Target old.",
+        origin: "owner",
+      });
+      yield* service.forgetMemory({
+        projectId: PROJECT_B,
+        key: "old-key",
+        origin: "owner",
+      });
+      yield* service.writeArtifact({
+        projectId: PROJECT_B,
+        name: "plan.md",
+        content: "Target plan.",
+      });
+
+      const snapshot = yield* service.exportSnapshot(PROJECT_A);
+      const candidateWith = (mutate: (tables: SnapshotTables) => void) => {
+        const tables = cloneTables(snapshot.tables);
+        mutate(tables);
+        return { ...snapshot, tables, digest: digestOf(tables) };
+      };
+      const candidates: Array<[string, ReturnType<typeof candidateWith>]> = [
+        [
+          "memory key uppercase",
+          candidateWith((tables) => {
+            const row = tables["project_memories"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["key"] = "Deploy";
+          }),
+        ],
+        [
+          "history key uppercase",
+          candidateWith((tables) => {
+            const row = tables["project_memory_history"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["key"] = "Deploy";
+          }),
+        ],
+        [
+          "tombstone key uppercase",
+          candidateWith((tables) => {
+            const row = tables["project_memory_tombstones"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["key"] = "OLD-KEY";
+          }),
+        ],
+        [
+          "tombstone key padded",
+          candidateWith((tables) => {
+            const row = tables["project_memory_tombstones"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["key"] = " old-key ";
+          }),
+        ],
+        [
+          "artifact name padded",
+          candidateWith((tables) => {
+            const row = tables["project_artifacts"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["name"] = " plan.md ";
+          }),
+        ],
+        [
+          "duplicate memory key",
+          candidateWith((tables) => {
+            const row = tables["project_memories"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) tables["project_memories"]?.push({ ...row, text: "Second." });
+          }),
+        ],
+        [
+          "duplicate artifact name",
+          candidateWith((tables) => {
+            const row = tables["project_artifacts"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined)
+              tables["project_artifacts"]?.push({ ...row, content: "Second." });
+          }),
+        ],
+      ];
+
+      for (const [label, candidate] of candidates) {
+        const inspected = yield* snapshotFailure(
+          service.inspectSnapshot({ snapshot: candidate, targetProjectId: PROJECT_B }),
+          label,
+        );
+        assert.equal(inspected.code, "malformed-snapshot", label);
+        for (const mode of ["replace", "merge"] as const) {
+          const imported = yield* snapshotFailure(
+            service.importSnapshot({
+              snapshot: candidate,
+              targetProjectId: PROJECT_B,
+              mode,
+            }),
+            `${label} (${mode})`,
+          );
+          assert.equal(imported.code, "malformed-snapshot", `${label} (${mode})`);
+        }
+      }
+
+      const afterMemories = yield* sql<{ readonly key: string; readonly text: string }>`
+        SELECT key, text FROM project_memories
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY key
+      `;
+      assert.deepEqual(afterMemories, [{ key: "deploy", text: "Target deploy." }]);
+      const afterTombstones = yield* sql<{ readonly key: string }>`
+        SELECT key FROM project_memory_tombstones WHERE project_id = ${PROJECT_B}
+      `;
+      assert.deepEqual(afterTombstones, [{ key: "old-key" }]);
+      const afterArtifacts = yield* sql<{ readonly name: string; readonly content: string }>`
+        SELECT name, content FROM project_artifacts WHERE project_id = ${PROJECT_B}
+      `;
+      assert.deepEqual(afterArtifacts, [{ name: "plan.md", content: "Target plan." }]);
+    }),
+  );
+});
+
+it.effect("validates memory history, live keys with tombstones and every column value type", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.gen(function* () {
+      const service = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* seedProjectA(sql);
+      const snapshot = yield* service.exportSnapshot(PROJECT_A);
+      const candidateWith = (mutate: (tables: SnapshotTables) => void) => {
+        const tables = cloneTables(snapshot.tables);
+        mutate(tables);
+        return { ...snapshot, tables, digest: digestOf(tables) };
+      };
+      const candidates: Array<
+        [string, "cap-exceeded" | "malformed-snapshot", ReturnType<typeof candidateWith>]
+      > = [
+        [
+          "history text too long",
+          "cap-exceeded",
+          candidateWith((tables) => {
+            const row = tables["project_memory_history"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["text"] = "x".repeat(601);
+          }),
+        ],
+        [
+          "history kind invalid",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_memory_history"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["kind"] = "bogus";
+          }),
+        ],
+        [
+          "history origin invalid",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_memory_history"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["origin"] = "bogus";
+          }),
+        ],
+        [
+          "live key with tombstone",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            tables["project_memory_tombstones"]?.push({
+              key: "owner-key",
+              forgotten_at: "2026-01-05T00:00:00.000Z",
+            });
+          }),
+        ],
+        [
+          "object value in text column",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_wiki_claims"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["quote"] = { nested: true };
+          }),
+        ],
+        [
+          "array value in integer column",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_wiki_runs"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["epoch"] = [1];
+          }),
+        ],
+        [
+          "boolean value in text column",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_wiki_source_state"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["version"] = true;
+          }),
+        ],
+        [
+          "fractional value in integer column",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_wiki_pages"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["revision"] = 1.5;
+          }),
+        ],
+        [
+          "null in required column",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_wiki_claims"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) row["text"] = null;
+          }),
+        ],
+      ];
+
+      for (const [label, code, candidate] of candidates) {
+        const inspected = yield* snapshotFailure(
+          service.inspectSnapshot({ snapshot: candidate, targetProjectId: PROJECT_B }),
+          label,
+        );
+        assert.equal(inspected.code, code, label);
+        for (const mode of ["replace", "merge"] as const) {
+          const imported = yield* snapshotFailure(
+            service.importSnapshot({
+              snapshot: candidate,
+              targetProjectId: PROJECT_B,
+              mode,
+            }),
+            `${label} (${mode})`,
+          );
+          assert.equal(imported.code, code, `${label} (${mode})`);
+        }
+      }
+    }),
+  );
+});
+
+it.effect(
+  "rolls back a replace import on a SQL constraint failure and reports malformed-snapshot",
+  () => {
+    const test = makeTest();
+    return test.run(
+      Effect.gen(function* () {
+        const service = yield* ProjectKnowledge.ProjectKnowledge;
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+        yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+        yield* seedProjectA(sql);
+        const snapshot = yield* service.exportSnapshot(PROJECT_A);
+        yield* service.importSnapshot({ snapshot, targetProjectId: PROJECT_B });
+
+        const before = new Map<string, ReadonlyArray<string>>();
+        for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
+          before.set(table, yield* rowsOfProject(sql, table, PROJECT_B));
+        }
+
+        const tables = cloneTables(snapshot.tables);
+        const pages = tables["project_wiki_pages"] ?? [];
+        assert.isAtLeast(pages.length, 2);
+        pages[1]!["slug"] = pages[0]!["slug"]!;
+        const failing = { ...snapshot, tables, digest: digestOf(tables) };
+        const failure = yield* snapshotFailure(
+          service.importSnapshot({ snapshot: failing, targetProjectId: PROJECT_B }),
+        );
+        assert.equal(failure.code, "malformed-snapshot");
+
+        for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
+          assert.deepStrictEqual(
+            yield* rowsOfProject(sql, table, PROJECT_B),
+            before.get(table),
+            table,
+          );
+        }
+      }),
+    );
+  },
+);
+
 it.effect("exports the repository canonical key and never a credentialed remote URL", () => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));

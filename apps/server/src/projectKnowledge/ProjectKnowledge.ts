@@ -40,6 +40,10 @@ import * as Stream from "effect/Stream";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { decodeMemoryWrite, ownerForgetRefusal, proposalKeyOf } from "../suite/SuiteService.ts";
 import {
+  normalizeProjectArtifactName,
+  normalizeProjectMemoryKey,
+} from "./ProjectKnowledgeIdentifiers.ts";
+import {
   exportProjectKnowledgeSnapshot,
   importProjectKnowledgeSnapshot,
   inspectProjectKnowledgeSnapshot,
@@ -337,7 +341,7 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     yield* requireProject(input.projectId).pipe(Effect.asVoid);
     const decoded = yield* decodeMemoryWrite({
-      key: input.key.trim().toLowerCase(),
+      key: normalizeProjectMemoryKey(input.key),
       text: input.text.trim(),
       kind: input.kind ?? "fact",
     }).pipe(
@@ -396,7 +400,7 @@ const make = Effect.gen(function* () {
     "ProjectKnowledge.forgetMemory",
   )(function* (input) {
     yield* requireProject(input.projectId).pipe(Effect.asVoid);
-    const key = input.key.trim().toLowerCase();
+    const key = normalizeProjectMemoryKey(input.key);
     const origin = input.origin;
     return yield* memoryPermit.withPermits(1)(
       Effect.gen(function* () {
@@ -431,7 +435,7 @@ const make = Effect.gen(function* () {
     "ProjectKnowledge.undoMemory",
   )(function* (input) {
     yield* requireProject(input.projectId).pipe(Effect.asVoid);
-    const key = input.key.trim().toLowerCase();
+    const key = normalizeProjectMemoryKey(input.key);
     return yield* memoryPermit.withPermits(1)(
       Effect.gen(function* () {
         const restored = yield* sql
@@ -456,7 +460,7 @@ const make = Effect.gen(function* () {
     "ProjectKnowledge.readArtifact",
   )(function* (input) {
     yield* requireProject(input.projectId).pipe(Effect.asVoid);
-    const name = input.name.trim();
+    const name = normalizeProjectArtifactName(input.name);
     const artifact = yield* Store.readArtifactEntry(sql, input.projectId, name).pipe(
       Effect.mapError(storeError("read-artifact")),
     );
@@ -470,7 +474,7 @@ const make = Effect.gen(function* () {
     "ProjectKnowledge.writeArtifact",
   )(function* (input) {
     yield* requireProject(input.projectId).pipe(Effect.asVoid);
-    const name = yield* decodeArtifactName(input.name.trim()).pipe(
+    const name = yield* decodeArtifactName(normalizeProjectArtifactName(input.name)).pipe(
       Effect.mapError(
         // oxlint-disable-next-line kcode/require-error-cause -- Input error carries a fixed reason for agents; no cause field.
         () => new ProjectKnowledgeInputError({ reason: PROJECT_ARTIFACT_NAME_REASON }),
@@ -520,7 +524,7 @@ const make = Effect.gen(function* () {
     yield* requireProject(input.projectId).pipe(Effect.asVoid);
     return yield* artifactPermit.withPermits(1)(
       Effect.gen(function* () {
-        const name = input.name.trim();
+        const name = normalizeProjectArtifactName(input.name);
         const removed = yield* sql
           .withTransaction(Store.deleteArtifactEntry(sql, input.projectId, name))
           .pipe(Effect.mapError(storeError("delete-artifact")));

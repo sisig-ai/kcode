@@ -10,6 +10,7 @@ import {
   searchProjectArtifacts,
   searchProjectMemory,
   searchProjectWiki,
+  searchProjectWikiScored,
 } from "../../../search/projectSearch.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import { boundIndexPages, categoryCounts, indexLineOf } from "../../../wiki/agentView.ts";
@@ -241,14 +242,19 @@ const crossProjectWikiIndex = Effect.fn("project.wikiIndexAll")(function* (
 
 const crossProjectWikiSearch = Effect.fn("project.wikiSearchAll")(function* (query: string) {
   const eligible = yield* listEligibleProjects();
-  const results: Array<ProjectWikiSearchResult["results"][number]> = [];
+  const scored: Array<{
+    readonly hit: ProjectWikiSearchResult["results"][number];
+    readonly score: number;
+  }> = [];
   let enabledProjects = 0;
   for (const project of eligible) {
-    const result = yield* searchProjectWiki({ projectId: project.projectId, query });
+    const result = yield* searchProjectWikiScored({ projectId: project.projectId, query });
     if (!result.enabled) continue;
     enabledProjects += 1;
     const tag = { id: project.projectId, title: project.title };
-    results.push(...result.results.map((hit) => ({ ...hit, project: tag })));
+    for (const entry of result.results) {
+      scored.push({ hit: { ...entry.hit, project: tag }, score: entry.score });
+    }
   }
   if (enabledProjects === 0) {
     return {
@@ -257,7 +263,25 @@ const crossProjectWikiSearch = Effect.fn("project.wikiSearchAll")(function* (que
       note: NO_PROJECT_WIKI_ON_NOTE,
     } satisfies ProjectWikiSearchResult;
   }
-  return { enabled: true, results: results.slice(0, 20) } satisfies ProjectWikiSearchResult;
+  scored.sort((left, right) => {
+    if (right.score !== left.score) return right.score - left.score;
+    if (right.hit.updatedAt !== left.hit.updatedAt) {
+      return right.hit.updatedAt.localeCompare(left.hit.updatedAt);
+    }
+    if (left.hit.slug !== right.hit.slug) return left.hit.slug.localeCompare(right.hit.slug);
+    return (left.hit.project?.id ?? "").localeCompare(right.hit.project?.id ?? "");
+  });
+  const results = scored.slice(0, 20).map((entry) => entry.hit);
+  const omitted = scored.length - results.length;
+  return {
+    enabled: true,
+    results,
+    ...(omitted === 0
+      ? {}
+      : {
+          note: `${omitted} more ${omitted === 1 ? "match is" : "matches are"} left out; pass project to narrow it.`,
+        }),
+  } satisfies ProjectWikiSearchResult;
 });
 
 export const layer = McpToolAccess.toLayer(ProjectKnowledgeToolkit, {

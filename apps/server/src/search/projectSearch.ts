@@ -346,30 +346,47 @@ const readProjectWiki = Effect.fn("ProjectSearch.wikiPages")(function* (projectI
   return { enabled: true as const, pages };
 });
 
+export const searchProjectWikiScored = Effect.fn("ProjectSearch.searchWikiScored")(
+  function* (input: {
+    readonly projectId: string;
+    readonly query: string;
+    readonly limit?: number | undefined;
+  }) {
+    const limit = clampSearchLimit(input.limit ?? DEFAULT_WIKI_LIMIT);
+    const wiki = yield* readProjectWiki(input.projectId);
+    if (!wiki.enabled) {
+      return {
+        enabled: false as const,
+        results: [] as Array<{ readonly hit: AgentSearchHit; readonly score: number }>,
+        note: "The wiki is off for this project.",
+      };
+    }
+    const semantic = yield* homeSemanticHits({
+      query: input.query,
+      domain: "project_wiki",
+      suiteId: input.projectId,
+      limit,
+    });
+    return {
+      enabled: true as const,
+      results: mergedWikiHits(wiki.pages, input.query, semantic, limit),
+    };
+  },
+);
+
 export const searchProjectWiki = Effect.fn("ProjectSearch.searchWiki")(function* (input: {
   readonly projectId: string;
   readonly query: string;
   readonly limit?: number | undefined;
 }) {
-  const limit = clampSearchLimit(input.limit ?? DEFAULT_WIKI_LIMIT);
-  const wiki = yield* readProjectWiki(input.projectId);
-  if (!wiki.enabled) {
-    return {
-      enabled: false,
-      results: [] as Array<AgentSearchHit>,
-      note: "The wiki is off for this project.",
-    };
-  }
-  const semantic = yield* homeSemanticHits({
-    query: input.query,
-    domain: "project_wiki",
-    suiteId: input.projectId,
-    limit,
-  });
-  const results = mergedWikiHits(wiki.pages, input.query, semantic, limit).map(
-    (entry) => entry.hit,
-  );
-  return { enabled: true, results };
+  const scored = yield* searchProjectWikiScored(input);
+  return scored.enabled
+    ? { enabled: true, results: scored.results.map((entry) => entry.hit) }
+    : {
+        enabled: false,
+        results: [] as Array<AgentSearchHit>,
+        note: scored.note,
+      };
 });
 
 export const projectRecall = Effect.fn("ProjectSearch.recall")(function* (input: {

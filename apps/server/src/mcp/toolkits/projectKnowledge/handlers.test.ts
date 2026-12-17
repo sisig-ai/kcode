@@ -1,9 +1,11 @@
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  MAESTRO_PROJECT_ID,
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  SUITES_PROJECT_ID,
   ThreadId,
 } from "@kcode/contracts";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
@@ -745,6 +747,8 @@ it.effect("Maestro project refs must be eligible, unambiguous and present", () =
       yield* seedProject(sql, projectId, "Beta");
       yield* seedProject(sql, deletedId, "Gamma", { deleted: true });
       yield* seedProject(sql, scratchId, "Scratch");
+      yield* seedProject(sql, MAESTRO_PROJECT_ID, "Maestro");
+      yield* seedProject(sql, SUITES_PROJECT_ID, "Suites");
       const maestro = maestroScopeFor();
 
       expect(
@@ -760,6 +764,13 @@ it.effect("Maestro project refs must be eligible, unambiguous and present", () =
         expect((refused as { readonly message: string }).message, project).toContain(
           "kcode_project_list",
         );
+      }
+      for (const project of ["maestro", "suites"]) {
+        const refused = yield* invoke(tools, maestro, "project_memory_read", { project });
+        expect(refused, project).toMatchObject({
+          code: "invalid_request",
+          message: `No eligible project matches "${project}". Call kcode_project_list for a project's id or title.`,
+        });
       }
       const missing = yield* invoke(tools, maestro, "project_memory_read", {});
       expect(missing).toMatchObject({
@@ -889,6 +900,74 @@ it.effect(
           enabled: true,
           results: [expect.objectContaining({ slug: "package-manager" })],
         });
+      }),
+    );
+  },
+);
+
+it.effect(
+  "Maestro cross-project wiki search ranks hits across projects and notes matches left out",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools, sql) {
+        yield* seedProject(sql, projectId, "Alpha");
+        yield* seedProject(sql, otherProjectId, "Beta");
+        yield* seedWikiPage(sql, projectId, {
+          slug: "alpha-weak",
+          title: "Alpha notes",
+          category: "decisions",
+          body: "# Alpha notes\n\nSolar appears once here. [^s1]",
+          quote: "Weak mention.",
+        });
+        yield* seedWikiPage(sql, otherProjectId, {
+          slug: "beta-strong",
+          title: "Solar guide",
+          category: "decisions",
+          body: "# Solar guide\n\nSolar power for every building. [^s1]",
+          quote: "Solar power for every building.",
+        });
+        const maestro = maestroScopeFor();
+
+        const ranked = yield* invoke(tools, maestro, "project_wiki_search", { query: "solar" });
+        expect(ranked).toMatchObject({
+          enabled: true,
+          results: [
+            expect.objectContaining({
+              slug: "beta-strong",
+              project: { id: otherProjectId, title: "Beta" },
+            }),
+            expect.objectContaining({
+              slug: "alpha-weak",
+              project: { id: projectId, title: "Alpha" },
+            }),
+          ],
+        });
+
+        for (let index = 0; index < 11; index += 1) {
+          yield* seedWikiPage(sql, projectId, {
+            slug: `quokka-alpha-${index}`,
+            title: `Quokka Alpha ${index}`,
+            category: "decisions",
+            body: `# Quokka Alpha ${index}\n\nNotes. [^s1]`,
+            quote: "Notes.",
+          });
+        }
+        for (let index = 0; index < 10; index += 1) {
+          yield* seedWikiPage(sql, otherProjectId, {
+            slug: `quokka-beta-${index}`,
+            title: `Quokka Beta ${index}`,
+            category: "decisions",
+            body: `# Quokka Beta ${index}\n\nNotes. [^s1]`,
+            quote: "Notes.",
+          });
+        }
+        const omitted = yield* invoke(tools, maestro, "project_wiki_search", { query: "quokka" });
+        expect(omitted).toMatchObject({
+          enabled: true,
+          note: "1 more match is left out; pass project to narrow it.",
+        });
+        expect((omitted as { readonly results: ReadonlyArray<unknown> }).results).toHaveLength(20);
       }),
     );
   },
