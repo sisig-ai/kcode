@@ -1,0 +1,146 @@
+import type { WikiIndex, WikiPageSummary, WikiRunSummary } from "@kcode/contracts";
+
+export const WIKI_PAGE_LINK_PREFIX = "kcode-wiki://page";
+const STANDING_ORDERS_SLUG = "standing-orders";
+
+const FENCE_OPEN = /^\s*(```|~~~)/u;
+const WIKILINK = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/gu;
+const CITATION = /\[\^([A-Za-z0-9_-]+)\]/gu;
+const CONFLICT = /^(\s*)>\s*\[!conflict\]\s*$/iu;
+
+export interface WikiCategoryGroup {
+  readonly category: string;
+  readonly label: string;
+  readonly pages: ReadonlyArray<WikiPageSummary>;
+}
+
+export interface WikiPageGroups {
+  readonly standingOrders: WikiPageSummary | null;
+  readonly categories: ReadonlyArray<WikiCategoryGroup>;
+}
+
+export interface WikiRunSelection {
+  readonly latest: WikiRunSummary | null;
+  /** The newest applied ingest run, which is the one Undo can reverse. */
+  readonly latestApplied: WikiRunSummary | null;
+}
+
+function categoryLabel(category: string): string {
+  return category.charAt(0).toUpperCase() + category.slice(1);
+}
+
+/** Groups pages the way the wiki catalog lists them: standing orders first, then categories. */
+export function groupWikiPages(index: WikiIndex): WikiPageGroups {
+  const standingOrders = index.pages.find((page) => page.slug === STANDING_ORDERS_SLUG) ?? null;
+  const grouped = new Map<string, Array<WikiPageSummary>>();
+  for (const page of index.pages) {
+    if (page.slug === STANDING_ORDERS_SLUG) continue;
+    const group = grouped.get(page.category);
+    if (group === undefined) grouped.set(page.category, [page]);
+    else group.push(page);
+  }
+  const categories = [...index.categories];
+  for (const category of grouped.keys()) {
+    if (!categories.includes(category)) categories.push(category);
+  }
+  return {
+    standingOrders,
+    categories: categories.flatMap((category) => {
+      const pages = grouped.get(category) ?? [];
+      return pages.length === 0 ? [] : [{ category, label: categoryLabel(category), pages }];
+    }),
+  };
+}
+
+/** The server returns runs newest first. */
+export function selectWikiRuns(runs: ReadonlyArray<WikiRunSummary>): WikiRunSelection {
+  return {
+    latest: runs[0] ?? null,
+    latestApplied: runs.find((run) => run.kind === "ingest" && run.state === "applied") ?? null,
+  };
+}
+
+/** Splits markdown into lines, marking which lines sit inside a fenced code block. */
+function walkLines(body: string, visit: (line: string, fenced: boolean) => void) {
+  let fence: string | null = null;
+  for (const line of body.split("\n")) {
+    if (fence !== null) {
+      if (line.trimStart().startsWith(fence)) fence = null;
+      visit(line, true);
+      continue;
+    }
+    const open = FENCE_OPEN.exec(line);
+    if (open) {
+      fence = open[1]!;
+      visit(line, true);
+      continue;
+    }
+    visit(line, false);
+  }
+}
+
+function citationNumbers(body: string): ReadonlyMap<string, number> {
+  const numbers = new Map<string, number>();
+  walkLines(body, (line, fenced) => {
+    if (fenced) return;
+    for (const match of line.matchAll(CITATION)) {
+      const marker = match[1]!;
+      if (!numbers.has(marker)) numbers.set(marker, numbers.size + 1);
+    }
+  });
+  return numbers;
+}
+
+/**
+ * Turns a stored wiki page body into markdown the app's markdown renderer draws: `[[slug]]`
+ * becomes a wiki link, a known-slug miss becomes muted text, and `[^s1]` becomes a numbered link.
+ * Fenced code is left alone.
+ */
+export function wikiMarkdownToReaderMarkdown(
+  body: string,
+  knownSlugs: ReadonlySet<string>,
+  basePath = WIKI_PAGE_LINK_PREFIX,
+): string {
+  const numbers = citationNumbers(body);
+  const out: string[] = [];
+  walkLines(body, (line, fenced) => {
+    if (fenced) {
+      out.push(line);
+      return;
+    }
+    const conflict = CONFLICT.exec(line);
+    if (conflict) {
+      out.push(`${conflict[1]!}> **Conflict ·**`);
+      return;
+    }
+    const withLinks = line.replace(WIKILINK, (_match, rawSlug: string, rawLabel?: string) => {
+      const slug = rawSlug.trim();
+      const label = (rawLabel ?? slug).trim();
+      if (!knownSlugs.has(slug)) return `_${label}_`;
+      return `[${label}](${basePath}/${encodeURIComponent(slug)})`;
+    });
+    out.push(
+      withLinks.replace(CITATION, (_match, marker: string) => {
+        const number = numbers.get(marker) ?? 1;
+        return `[${number}](#cite-${marker})`;
+      }),
+    );
+  });
+  return out.join("\n");
+}
+
+/** The target wiki page slug of an internal wiki link, or null for any other href. */
+export function wikiPageSlugFromHref(
+  href: string,
+  basePath = WIKI_PAGE_LINK_PREFIX,
+): string | null {
+  const prefix = `${basePath}/`;
+  if (!href.startsWith(prefix)) return null;
+  const encoded = href.slice(prefix.length).split(/[?#]/, 1)[0] ?? "";
+  if (encoded.length === 0 || encoded.includes("/")) return null;
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}

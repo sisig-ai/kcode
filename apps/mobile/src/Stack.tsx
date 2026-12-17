@@ -97,6 +97,7 @@ import { SuiteArtifactScreen } from "./features/suites/SuiteArtifactScreen";
 import { ProjectKnowledgeProjectsScreen } from "./features/projectKnowledge/ProjectKnowledgeProjectsScreen";
 import { ProjectKnowledgeScreen } from "./features/projectKnowledge/ProjectKnowledgeScreen";
 import { ProjectKnowledgeArtifactScreen } from "./features/projectKnowledge/ProjectKnowledgeArtifactScreen";
+import { ProjectKnowledgeWikiPageScreen } from "./features/projectKnowledge/ProjectKnowledgeWikiPageScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -231,6 +232,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ProjectKnowledgeProjects: msg("Project knowledge"),
   ProjectKnowledge: msg("Knowledge"),
   ProjectKnowledgeArtifact: msg("Artifact"),
+  ProjectKnowledgeWikiPage: msg("Wiki"),
   NewSuite: msg("New Suite"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
@@ -755,6 +757,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ProjectKnowledgeArtifact: createNativeStackScreen({
       screen: ProjectKnowledgeArtifactScreen,
       linking: "projects/:environmentId/:projectId/knowledge/artifacts/:name",
+      options: pageRoute(),
+    }),
+    ProjectKnowledgeWikiPage: createNativeStackScreen({
+      screen: ProjectKnowledgeWikiPageScreen,
+      linking: "projects/:environmentId/:projectId/knowledge/wiki/:slug",
       options: pageRoute(),
     }),
     NewSuite: createNativeStackScreen({

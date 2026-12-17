@@ -16,8 +16,10 @@ import {
 import { ProjectKnowledgeUnavailable } from "./ProjectKnowledgeUnavailable";
 import { ProjectArtifactsTab } from "./ProjectArtifactsTab";
 import { ProjectMemoriesTab } from "./ProjectMemoriesTab";
+import { ProjectWikiTab } from "./ProjectWikiTab";
 
 const KNOWLEDGE_TABS = [
+  { value: "wiki", label: msg("Wiki") },
   { value: "artifacts", label: msg("Artifacts") },
   { value: "memory", label: msg("Memory") },
 ] as const;
@@ -39,7 +41,7 @@ export function ProjectKnowledgeScreen({
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const projectId = ProjectId.make(route.params.projectId);
   const access = useProjectKnowledgeAccess(environmentId, projectId);
-  const [tab, setTab] = useState<ProjectKnowledgeTab>("artifacts");
+  const [tab, setTab] = useState<ProjectKnowledgeTab>("wiki");
   const title =
     access.project === null
       ? gt`Knowledge`
@@ -71,7 +73,9 @@ export function ProjectKnowledgeScreen({
               role="tab"
             />
           </View>
-          {tab === "artifacts" ? (
+          {tab === "wiki" ? (
+            <ProjectWikiTab environmentId={environmentId} projectId={projectId} />
+          ) : tab === "artifacts" ? (
             <ProjectArtifactsTab environmentId={environmentId} projectId={projectId} />
           ) : (
             <ProjectMemoriesTab environmentId={environmentId} projectId={projectId} />
