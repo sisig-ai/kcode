@@ -18,12 +18,21 @@ export interface ProjectKnowledgePickerProject extends ProjectKnowledgeEligibili
   readonly title: string;
 }
 
+export interface ProjectKnowledgePickerLinkedEnvironment {
+  /** The connected environment that links to this machine. */
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
 export interface ProjectKnowledgePickerSection<
   Project extends ProjectKnowledgePickerProject = ProjectKnowledgePickerProject,
 > {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly projects: ReadonlyArray<Project>;
+  /** Set when the section is a linked machine this app can connect itself to through a connected environment. */
+  readonly linkedViaEnvironmentId?: EnvironmentId;
 }
 
 export interface ProjectKnowledgePickerModel<
@@ -38,7 +47,13 @@ export interface ProjectKnowledgePickerModel<
 export function projectKnowledgePickerModel<Project extends ProjectKnowledgePickerProject>(
   environments: ReadonlyArray<ProjectKnowledgePickerEnvironment>,
   projects: ReadonlyArray<Project>,
+  linkedEnvironments: ReadonlyArray<ProjectKnowledgePickerLinkedEnvironment> = [],
 ): ProjectKnowledgePickerModel<Project> {
+  const connectedIds = new Set(
+    environments
+      .filter((environment) => environment.connected)
+      .map((environment) => environment.environmentId),
+  );
   const connected = environments.filter(
     (environment) => environment.connected && environment.serverConfig !== null,
   );
@@ -57,6 +72,20 @@ export function projectKnowledgePickerModel<Project extends ProjectKnowledgePick
       environmentId: environment.environmentId,
       label: environment.label,
       projects: eligible,
+    });
+  }
+  const linkedIds = new Set<EnvironmentId>();
+  for (const linked of linkedEnvironments) {
+    if (!connectedIds.has(linked.viaEnvironmentId)) continue;
+    if (linked.viaEnvironmentId === linked.environmentId) continue;
+    if (connectedIds.has(linked.environmentId)) continue;
+    if (linkedIds.has(linked.environmentId)) continue;
+    linkedIds.add(linked.environmentId);
+    sections.push({
+      environmentId: linked.environmentId,
+      label: linked.label,
+      projects: [],
+      linkedViaEnvironmentId: linked.viaEnvironmentId,
     });
   }
   return {

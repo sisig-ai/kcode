@@ -133,9 +133,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const connection = useConnectLinkedEnvironment({
     viaEnvironmentId: thread.environmentId,
     environmentId: moved?.environmentId ?? thread.environmentId,
-    threadId: moved?.threadId ?? thread.id,
     label: moved?.label ?? "",
-    title: thread.title,
   });
   const screenFocused = useIsFocused();
   const follow = useEffectEvent((reachable: boolean, focused: boolean) => {

@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   projectKnowledgePickerModel,
   type ProjectKnowledgePickerEnvironment,
+  type ProjectKnowledgePickerLinkedEnvironment,
   type ProjectKnowledgePickerProject,
 } from "./projectKnowledgeProjects";
 
@@ -88,5 +89,76 @@ describe("project knowledge picker model", () => {
 
     expect(model.knowledgeEnabledEnvironments).toBe(1);
     expect(model.sections).toEqual([]);
+  });
+
+  it("lists a linked machine the app is not connected to as its own connect section", () => {
+    const environmentC = EnvironmentId.make("environment-c");
+    const linked: ProjectKnowledgePickerLinkedEnvironment = {
+      viaEnvironmentId: environmentA,
+      environmentId: environmentC,
+      label: "Build box",
+    };
+    const model = projectKnowledgePickerModel(
+      [anEnvironment(environmentA, "Laptop", true)],
+      [project(environmentA, projectA, "Web App", "/code/web")],
+      [linked],
+    );
+
+    expect(model.sections).toEqual([
+      {
+        environmentId: environmentA,
+        label: "Laptop",
+        projects: [project(environmentA, projectA, "Web App", "/code/web")],
+      },
+      {
+        environmentId: environmentC,
+        label: "Build box",
+        projects: [],
+        linkedViaEnvironmentId: environmentA,
+      },
+    ]);
+  });
+
+  it("lists a machine the app is already connected to only as connected", () => {
+    const model = projectKnowledgePickerModel(
+      [anEnvironment(environmentA, "Laptop", true), anEnvironment(environmentB, "Server", true)],
+      [project(environmentB, projectA, "API", "/code/api")],
+      [{ viaEnvironmentId: environmentA, environmentId: environmentB, label: "Linked server" }],
+    );
+
+    expect(model.sections).toEqual([
+      {
+        environmentId: environmentB,
+        label: "Server",
+        projects: [project(environmentB, projectA, "API", "/code/api")],
+      },
+    ]);
+  });
+
+  it("lists a linked machine once and ignores links from a disconnected environment", () => {
+    const environmentC = EnvironmentId.make("environment-c");
+    const environmentD = EnvironmentId.make("environment-d");
+    const model = projectKnowledgePickerModel(
+      [
+        anEnvironment(environmentA, "Laptop", true),
+        anEnvironment(environmentB, "Server", true),
+        anEnvironment(environmentD, "Old box", true, { connected: false }),
+      ],
+      [],
+      [
+        { viaEnvironmentId: environmentA, environmentId: environmentC, label: "Build box" },
+        { viaEnvironmentId: environmentB, environmentId: environmentC, label: "Build box again" },
+        { viaEnvironmentId: environmentD, environmentId: environmentC, label: "From offline" },
+      ],
+    );
+
+    expect(model.sections).toEqual([
+      {
+        environmentId: environmentC,
+        label: "Build box",
+        projects: [],
+        linkedViaEnvironmentId: environmentA,
+      },
+    ]);
   });
 });

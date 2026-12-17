@@ -5,8 +5,8 @@ import {
   offersLinkedEnvironments,
 } from "@kcode/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@kcode/client-runtime/state/peerLinks";
-import type { EnvironmentId } from "@kcode/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId } from "@kcode/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -40,6 +40,60 @@ const EMPTY_CONNECTED_IDS_ATOM = Atom.make<ReadonlyArray<EnvironmentId>>([]).pip
   Atom.withLabel("mobile-peer-links:connected:empty"),
 );
 const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
+
+export interface LinkedEnvironmentLink {
+  /** The connected environment this app can ask for a pairing here. */
+  readonly viaEnvironmentId: EnvironmentId;
+  /** The machine the link points to. */
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+const EMPTY_LINKED_ENVIRONMENT_LINKS: ReadonlyArray<LinkedEnvironmentLink> = [];
+const EMPTY_LINKED_ENVIRONMENT_LINKS_ATOM = Atom.make(EMPTY_LINKED_ENVIRONMENT_LINKS).pipe(
+  Atom.withLabel("mobile-peer-links:linked-environments:none"),
+);
+
+const linkedEnvironmentLinksAtom = Atom.family((key: string) => {
+  const environmentIds = key.split("\0").map((id) => EnvironmentId.make(id));
+  return Atom.make((get): ReadonlyArray<LinkedEnvironmentLink> => {
+    const identities = get(environmentIdentitiesAtom);
+    const nameById = new Map(identities.map((entry) => [entry.environmentId, entry.label]));
+    const links: Array<LinkedEnvironmentLink> = [];
+    const seen = new Set<EnvironmentId>();
+    for (const viaEnvironmentId of environmentIds) {
+      if (!get(offersLinkedEnvironmentsAtom(viaEnvironmentId))) continue;
+      const result = get(peerLinkEnvironment.names({ environmentId: viaEnvironmentId, input: {} }));
+      if (!AsyncResult.isSuccess(result)) continue;
+      for (const link of result.value.links) {
+        if (seen.has(link.environmentId)) continue;
+        seen.add(link.environmentId);
+        links.push({
+          viaEnvironmentId,
+          environmentId: link.environmentId,
+          label: nameById.get(link.environmentId) ?? link.label,
+        });
+      }
+    }
+    return links.length === 0 ? EMPTY_LINKED_ENVIRONMENT_LINKS : links;
+  }).pipe(Atom.withLabel(`mobile-peer-links:linked-environments:${key}`));
+});
+
+/**
+ * The machines linked from any of `environmentIds`, in environment order. Pass null to skip
+ * reading any link list, as a closed picker or an available page must not probe linked machines.
+ */
+export function useLinkedEnvironmentLinks(
+  environmentIds: ReadonlyArray<EnvironmentId> | null,
+): ReadonlyArray<LinkedEnvironmentLink> {
+  const key =
+    environmentIds === null || environmentIds.length === 0
+      ? null
+      : [...environmentIds].sort().join("\0");
+  return useAtomValue(
+    key === null ? EMPTY_LINKED_ENVIRONMENT_LINKS_ATOM : linkedEnvironmentLinksAtom(key),
+  );
+}
 
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.

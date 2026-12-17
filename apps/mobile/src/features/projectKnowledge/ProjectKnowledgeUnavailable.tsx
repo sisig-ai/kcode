@@ -1,11 +1,16 @@
+import type { LinkedEnvironmentLink } from "../../state/peerLinks";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { LinkedEnvironmentConnectButton } from "./LinkedEnvironmentConnect";
 import type { ProjectKnowledgeAccess } from "./projectKnowledgeAccess";
 
-export function ProjectKnowledgeUnavailable(props: { readonly access: ProjectKnowledgeAccess }) {
+export function ProjectKnowledgeUnavailable(props: {
+  readonly access: ProjectKnowledgeAccess;
+  readonly linkedEnvironment?: LinkedEnvironmentLink | null;
+}) {
   const gt = useGT();
   const { access } = props;
   if (access.status === "ready") return null;
@@ -13,6 +18,29 @@ export function ProjectKnowledgeUnavailable(props: { readonly access: ProjectKno
     return (
       <View className="flex-1 items-center justify-center">
         <AppActivityIndicator colorClassName="accent-icon-muted" />
+      </View>
+    );
+  }
+  if (
+    (access.status === "environment-missing" || access.status === "not-connected") &&
+    props.linkedEnvironment !== undefined &&
+    props.linkedEnvironment !== null
+  ) {
+    const linked = props.linkedEnvironment;
+    return (
+      <View className="flex-1 items-center justify-center">
+        <EmptyState
+          variant="plain"
+          title={gt`This project is on ${{ label: linked.label }}.`}
+          detail={gt`Connect to it to manage its knowledge.`}
+          action={
+            <LinkedEnvironmentConnectButton
+              viaEnvironmentId={linked.viaEnvironmentId}
+              environmentId={linked.environmentId}
+              label={linked.label}
+            />
+          }
+        />
       </View>
     );
   }

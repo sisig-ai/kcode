@@ -8,6 +8,8 @@ import { View } from "react-native";
 import { AppBar } from "../../components/ui/AppBar";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useProjects } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { useLinkedEnvironmentLinks } from "../../state/peerLinks";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   useProjectKnowledgeAccess,
@@ -37,10 +39,22 @@ export function ProjectKnowledgeScreen({
   const navigation = useNavigation();
   const projects = useProjects();
   const groupingSettings = useMobileProjectGroupingSettings();
+  const { environments } = useEnvironments();
   const showEnvironmentLabel = useShowProjectKnowledgeEnvironmentLabel();
   const environmentId = EnvironmentId.make(route.params.environmentId);
   const projectId = ProjectId.make(route.params.projectId);
   const access = useProjectKnowledgeAccess(environmentId, projectId);
+  const needsLinkedEnvironment =
+    access.status === "environment-missing" || access.status === "not-connected";
+  const connectedIds = environments
+    .filter((environment) => environment.connection.phase === "connected")
+    .map((environment) => environment.environmentId);
+  const linkedEnvironments = useLinkedEnvironmentLinks(
+    needsLinkedEnvironment ? connectedIds : null,
+  );
+  const linkedEnvironment = needsLinkedEnvironment
+    ? (linkedEnvironments.find((linked) => linked.environmentId === environmentId) ?? null)
+    : null;
   const [tab, setTab] = useState<ProjectKnowledgeTab>("wiki");
   const title =
     access.project === null
@@ -59,7 +73,7 @@ export function ProjectKnowledgeScreen({
         }}
       />
       {access.status !== "ready" ? (
-        <ProjectKnowledgeUnavailable access={access} />
+        <ProjectKnowledgeUnavailable access={access} linkedEnvironment={linkedEnvironment} />
       ) : (
         <>
           <View className="px-4 pt-3 pb-1">
