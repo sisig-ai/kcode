@@ -70,7 +70,7 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE TABLE project_wiki_pages (
       project_id TEXT NOT NULL,
-      page_id TEXT,
+      page_id TEXT NOT NULL,
       slug TEXT NOT NULL,
       title TEXT NOT NULL,
       category TEXT NOT NULL,
@@ -108,7 +108,7 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE TABLE project_wiki_claims (
       project_id TEXT NOT NULL,
-      claim_id TEXT,
+      claim_id TEXT NOT NULL,
       run_id TEXT NOT NULL,
       source_kind TEXT NOT NULL,
       source_ref TEXT NOT NULL,
@@ -154,7 +154,7 @@ export default Effect.gen(function* () {
   yield* sql`
     CREATE TABLE project_wiki_runs (
       project_id TEXT NOT NULL,
-      run_id TEXT,
+      run_id TEXT NOT NULL,
       kind TEXT NOT NULL,
       trigger TEXT NOT NULL,
       local_date TEXT NOT NULL,

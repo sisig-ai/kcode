@@ -245,14 +245,25 @@ describe("159 Project Knowledge", () => {
         const projectColumns = yield* sql.unsafe<ColumnInfo>(
           `PRAGMA table_info("${projectTable}")`,
         );
+        // These composite-key ids are NOT NULL here, while the Suite twin's single-key id is nullable.
+        const notnullSkipped = new Set([
+          "project_wiki_pages.page_id",
+          "project_wiki_claims.claim_id",
+          "project_wiki_runs.run_id",
+        ]);
         const shape = (columns: ReadonlyArray<ColumnInfo>, renameSuite: boolean) =>
           columns
-            .map((column) => ({
-              name: renameSuite && column.name === "suite_id" ? "project_id" : column.name,
-              type: column.type,
-              notnull: column.notnull,
-              dflt_value: column.dflt_value,
-            }))
+            .map((column) => {
+              const name = renameSuite && column.name === "suite_id" ? "project_id" : column.name;
+              return {
+                name,
+                type: column.type,
+                ...(notnullSkipped.has(`${projectTable}.${name}`)
+                  ? {}
+                  : { notnull: column.notnull }),
+                dflt_value: column.dflt_value,
+              };
+            })
             .toSorted((a, b) => a.name.localeCompare(b.name));
         assert.deepStrictEqual(
           shape(projectColumns, false),
@@ -302,6 +313,38 @@ describe("159 Project Knowledge", () => {
         insertWikiPage(sql, "project-a", "other-page", "overview"),
       );
       assert.strictEqual(duplicate._tag, "SqlError");
+
+      const nullPage = yield* Effect.flip(
+        sql`
+          INSERT INTO project_wiki_pages
+            (project_id, page_id, slug, title, category, summary, body, revision, state,
+             compiled_through, updated_at, updated_by, created_at)
+          VALUES ('project-null-page', NULL, 'null-page', 'Overview', 'guide', 'Summary.', 'Body.',
+                  1, 'active', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'agent',
+                  '2026-01-01T00:00:00.000Z')
+        `,
+      );
+      assert.strictEqual(nullPage._tag, "SqlError");
+      const nullClaim = yield* Effect.flip(
+        sql`
+          INSERT INTO project_wiki_claims
+            (project_id, claim_id, run_id, source_kind, source_ref, source_version,
+             source_origin, source_at, unit_hash, quote, text, target_slug, state, created_at)
+          VALUES ('project-null-claim', NULL, 'run-1', 'memory', 'key-1', 'v1', 'owner',
+                  '2026-01-01T00:00:00.000Z', 'hash-1', 'Quote', 'Claim text', 'overview',
+                  'active', '2026-01-01T00:00:00.000Z')
+        `,
+      );
+      assert.strictEqual(nullClaim._tag, "SqlError");
+      const nullRun = yield* Effect.flip(
+        sql`
+          INSERT INTO project_wiki_runs
+            (project_id, run_id, kind, trigger, local_date, state, epoch, claimed_at, created_at)
+          VALUES ('project-null-run', NULL, 'ingest', 'manual', '2026-01-01', 'applied', 1,
+                  '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+        `,
+      );
+      assert.strictEqual(nullRun._tag, "SqlError");
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

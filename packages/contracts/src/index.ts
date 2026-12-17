@@ -30,6 +30,7 @@ export * from "./model.ts";
 export * from "./keybindings.ts";
 export * from "./maestro.ts";
 export * from "./suite.ts";
+export * from "./projectKnowledge.ts";
 export * from "./memoryConsolidation.ts";
 export * from "./suiteWiki.ts";
 export * from "./suiteKanban.ts";

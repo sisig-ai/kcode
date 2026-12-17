@@ -28,6 +28,7 @@ import * as MaestroConsolidation from "../consolidation/MaestroConsolidation.ts"
 import * as MaestroService from "../maestro/MaestroService.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as SuiteSweep from "../suite/SuiteSweep.ts";
+import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
 import * as DailyRollover from "../rollover/DailyRollover.ts";
 import * as RolloverStore from "../rollover/RolloverStore.ts";
 import * as MemoryConsolidation from "../consolidation/MemoryConsolidation.ts";
@@ -296,6 +297,9 @@ const layerSuiteProvided = SuiteService.layer.pipe(
   Layer.provide(layerProjectService),
   Layer.provide(layerThreadManagementProvided),
 );
+const layerProjectKnowledgeProvided = ProjectKnowledge.layer.pipe(
+  Layer.provide(ProjectStore.layer),
+);
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
   Layer.provide(layerProjectService),
   // Whether a thread came from a linked environment, which skips setup.
@@ -519,6 +523,8 @@ export const layerProduction = Layer.mergeAll(
   layerMaestroProvided,
   // One instance for the WebSocket handlers and, later, the Suite MCP tools.
   layerSuiteProvided,
+  // One instance for the project knowledge MCP tools, snapshot and WebSocket handlers.
+  layerProjectKnowledgeProvided,
   // One instance for the MCP tools and the WebSocket handlers: writes share its semaphore.
   MaestroMemory.layer,
   // Settles a consolidation a crash left applying, then serves apply, undo, approve and recall.
