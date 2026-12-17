@@ -76,6 +76,10 @@ import {
   type ProjectArtifact,
   type ProjectKnowledgeSummary,
   type ProjectMemoryEntry,
+  type WikiIndex,
+  type WikiPage,
+  type WikiRunDetail,
+  type WikiSchedule,
   type ProviderOptionDescriptor,
   type ServerProvider,
   UsageLimitSourceId,
@@ -212,6 +216,7 @@ import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
 import * as ProjectKnowledge from "./projectKnowledge/ProjectKnowledge.ts";
 import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
+import * as ProjectWiki from "./wiki/ProjectWiki.ts";
 import * as SuiteWiki from "./wiki/SuiteWiki.ts";
 import * as SuiteKanban from "./kanban/SuiteKanban.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
@@ -1716,6 +1721,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(SuiteService.SuiteService)({}),
   Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
   Layer.mock(MemoryConsolidation.MemoryConsolidation)({}),
+  Layer.mock(ProjectWiki.ProjectWiki)({}),
   Layer.mock(SuiteWiki.SuiteWiki)({}),
   Layer.mock(SuiteKanban.SuiteKanban)({}),
   Layer.mock(ControlPlaneMove.ControlPlaneMove)({}),
@@ -3863,6 +3869,18 @@ const projectKnowledgeTags = [
   WS_METHODS.projectKnowledgeReadArtifact,
   WS_METHODS.projectKnowledgeWriteArtifact,
   WS_METHODS.projectKnowledgeDeleteArtifact,
+  WS_METHODS.projectKnowledgeWikiIndex,
+  WS_METHODS.projectKnowledgeWikiReadPage,
+  WS_METHODS.projectKnowledgeWikiSearch,
+  WS_METHODS.projectKnowledgeWikiListRuns,
+  WS_METHODS.projectKnowledgeWikiReadRun,
+  WS_METHODS.projectKnowledgeWikiSetEnabled,
+  WS_METHODS.projectKnowledgeWikiSetSchedule,
+  WS_METHODS.projectKnowledgeWikiSynthesize,
+  WS_METHODS.projectKnowledgeWikiLint,
+  WS_METHODS.projectKnowledgeWikiApplyRun,
+  WS_METHODS.projectKnowledgeWikiRejectRun,
+  WS_METHODS.projectKnowledgeWikiUndoRun,
 ] as const;
 type ProjectKnowledgeRpcTag = (typeof projectKnowledgeTags)[number];
 const projectKnowledgeRpcs = WsRpcGroup.omit(
@@ -3871,6 +3889,17 @@ const projectKnowledgeRpcs = WsRpcGroup.omit(
       tag,
     ): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, ProjectKnowledgeRpcTag> =>
       !(projectKnowledgeTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+const suitesWikiSetScheduleRpcTag = WS_METHODS.suitesWikiSetSchedule;
+const suitesWikiSetScheduleRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof suitesWikiSetScheduleRpcTag
+    > => tag !== suitesWikiSetScheduleRpcTag,
   ),
 );
 
@@ -4103,6 +4132,97 @@ const makeProjectKnowledgeMock = () =>
     };
   });
 
+const makeProjectWikiMock = () => {
+  const at = "2026-01-01T00:00:00.000Z";
+  const states = new Map<ProjectId, { enabled: boolean; schedule: WikiSchedule }>();
+  const stateOf = (projectId: ProjectId) => {
+    const existing = states.get(projectId);
+    if (existing !== undefined) return existing;
+    const created = { enabled: false, schedule: "off" as WikiSchedule };
+    states.set(projectId, created);
+    return created;
+  };
+  const pageOf = (slug: string): WikiPage => ({
+    pageId: "page-1",
+    slug,
+    title: "Build and test",
+    category: "guide",
+    summary: "Run the test suite.",
+    revision: 1,
+    updatedAt: at,
+    sourceCount: 1,
+    generated: false,
+    body: "# Build and test\n\nRun the test suite.",
+    compiledThrough: at,
+    updatedBy: "seed",
+    citations: [],
+    linksTo: [],
+    linkedFrom: [],
+  });
+  const runDetailOf = (runId: string): WikiRunDetail => ({
+    run: {
+      runId,
+      kind: "ingest",
+      trigger: "user",
+      state: "planned",
+      localDate: "2026-01-01",
+      calls: 0,
+      createdAt: at,
+      appliedAt: null,
+      summary: null,
+      undoesRunId: null,
+    },
+    pages: [],
+    dropped: [],
+    findings: [],
+    pendingClaims: 0,
+    pendingUnits: 0,
+  });
+  const indexOf = (projectId: ProjectId): WikiIndex => {
+    const state = stateOf(projectId);
+    return {
+      enabled: state.enabled,
+      schedule: state.schedule,
+      indexMarkdown: "",
+      logMarkdown: "",
+      pages: [],
+      categories: [],
+      pendingClaims: 0,
+      openConflicts: 0,
+      compiledThrough: null,
+      callsToday: 0,
+      callCap: 24,
+      activeRunId: null,
+    };
+  };
+  const layer = Layer.mock(ProjectWiki.ProjectWiki)({
+    index: (projectId) => Effect.sync(() => indexOf(projectId)),
+    readPage: (_projectId, slug) => Effect.succeed(pageOf(slug)),
+    search: () => Effect.succeed([]),
+    listRuns: () => Effect.succeed([]),
+    readRun: (_projectId, runId) => Effect.succeed(runDetailOf(runId)),
+    setEnabled: (projectId, enabled) =>
+      Effect.sync(() => {
+        stateOf(projectId).enabled = enabled;
+        return enabled;
+      }),
+    setSchedule: (projectId, schedule) =>
+      Effect.sync(() => {
+        stateOf(projectId).schedule = schedule;
+        return schedule;
+      }),
+    synthesize: ((_projectId: ProjectId, options?: { readonly trigger?: "user" | "daily" }) =>
+      options?.trigger === "daily"
+        ? Effect.succeed({ runId: "run-1", started: true })
+        : Effect.succeed("run-1")) as unknown as ProjectWiki.ProjectWiki["Service"]["synthesize"],
+    lint: () => Effect.succeed({ runId: "run-1", findings: [] }),
+    applyRun: (_projectId, runId) => Effect.succeed(runDetailOf(runId)),
+    rejectRun: (_projectId, runId) => Effect.succeed(runDetailOf(runId)),
+    undoRun: (_projectId, runId) => Effect.succeed(runId),
+  });
+  return { layer };
+};
+
 const layerProjectKnowledgeRpcMocks = (
   managedFolders: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>,
 ) =>
@@ -4230,6 +4350,172 @@ it.effect("project knowledge RPCs read and edit memory and Artifacts as the owne
   ),
 );
 
+it.effect("project wiki RPCs enable, read, search, schedule and review a project's wiki", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const projectId = ProjectId.make("project:wiki-rpc");
+    const projectKnowledge = yield* makeProjectKnowledgeMock();
+    projectKnowledge.seed(projectId);
+    const projectWiki = makeProjectWikiMock();
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      projectKnowledge.layer,
+      projectWiki.layer,
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("project-wiki-rpc-test"),
+        subject: "project-wiki-rpc-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(projectKnowledgeRpcs);
+
+      const initial = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({ projectId });
+      assert.isFalse(initial.enabled);
+      assert.equal(initial.schedule, "off");
+
+      const enabled = yield* client[WS_METHODS.projectKnowledgeWikiSetEnabled]({
+        projectId,
+        enabled: true,
+      });
+      assert.deepEqual(enabled, { enabled: true });
+      const afterEnable = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({ projectId });
+      assert.isTrue(afterEnable.enabled);
+
+      const scheduled = yield* client[WS_METHODS.projectKnowledgeWikiSetSchedule]({
+        projectId,
+        schedule: "daily",
+      });
+      assert.deepEqual(scheduled, { schedule: "daily" });
+      const afterSchedule = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({ projectId });
+      assert.equal(afterSchedule.schedule, "daily");
+
+      const page = yield* client[WS_METHODS.projectKnowledgeWikiReadPage]({
+        projectId,
+        slug: "build-and-test",
+      });
+      assert.equal(page.slug, "build-and-test");
+      assert.include(page.body, "Run the test suite.");
+      assert.deepEqual(
+        yield* client[WS_METHODS.projectKnowledgeWikiSearch]({ projectId, query: "test" }),
+        { hits: [] },
+      );
+      assert.deepEqual(yield* client[WS_METHODS.projectKnowledgeWikiListRuns]({ projectId }), {
+        runs: [],
+      });
+      const run = yield* client[WS_METHODS.projectKnowledgeWikiReadRun]({
+        projectId,
+        runId: "run-1",
+      });
+      assert.equal(run.run.runId, "run-1");
+      assert.deepEqual(yield* client[WS_METHODS.projectKnowledgeWikiSynthesize]({ projectId }), {
+        runId: "run-1",
+      });
+      assert.deepEqual(yield* client[WS_METHODS.projectKnowledgeWikiLint]({ projectId }), {
+        runId: "run-1",
+        findings: [],
+      });
+      assert.equal(
+        (yield* client[WS_METHODS.projectKnowledgeWikiApplyRun]({
+          projectId,
+          runId: "run-1",
+          slugs: ["build-and-test"],
+        })).run.runId,
+        "run-1",
+      );
+      assert.equal(
+        (yield* client[WS_METHODS.projectKnowledgeWikiRejectRun]({
+          projectId,
+          runId: "run-1",
+        })).run.runId,
+        "run-1",
+      );
+      assert.deepEqual(
+        yield* client[WS_METHODS.projectKnowledgeWikiUndoRun]({
+          projectId,
+          runId: "run-1",
+        }),
+        { runId: "run-1" },
+      );
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+it.effect("suites.wiki.setSchedule stores a Suite's wiki schedule", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const suiteId = SuiteId.make("suite:wiki-schedule");
+    const calls: Array<{ readonly suiteId: SuiteId; readonly schedule: WikiSchedule }> = [];
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(SuiteWiki.SuiteWiki)({
+        setSchedule: (id, schedule) =>
+          Effect.sync(() => {
+            calls.push({ suiteId: id, schedule });
+            return schedule;
+          }),
+      }),
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("suite-wiki-schedule-test"),
+        subject: "suite-wiki-schedule-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(suitesWikiSetScheduleRpcs);
+      const result = yield* client[WS_METHODS.suitesWikiSetSchedule]({
+        suiteId,
+        schedule: "daily",
+      });
+      assert.deepEqual(result, { schedule: "daily" });
+      assert.deepEqual(calls, [{ suiteId, schedule: "daily" }]);
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
 it.effect("refuses project knowledge RPCs when the project is ineligible", () =>
   Effect.gen(function* () {
     const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
@@ -4315,6 +4601,66 @@ it.effect("refuses project knowledge RPCs when the project is ineligible", () =>
             client[WS_METHODS.projectKnowledgeDeleteArtifact]({
               projectId: targetProjectId,
               name: "a.md",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiIndex]({ projectId: targetProjectId }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiReadPage]({
+              projectId: targetProjectId,
+              slug: "build-and-test",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiSearch]({
+              projectId: targetProjectId,
+              query: "test",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiListRuns]({ projectId: targetProjectId }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiReadRun]({
+              projectId: targetProjectId,
+              runId: "run-1",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiSetEnabled]({
+              projectId: targetProjectId,
+              enabled: true,
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiSetSchedule]({
+              projectId: targetProjectId,
+              schedule: "daily",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiSynthesize]({ projectId: targetProjectId }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiLint]({ projectId: targetProjectId }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiApplyRun]({
+              projectId: targetProjectId,
+              runId: "run-1",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiRejectRun]({
+              projectId: targetProjectId,
+              runId: "run-1",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWikiUndoRun]({
+              projectId: targetProjectId,
+              runId: "run-1",
             }),
           );
         });

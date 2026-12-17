@@ -233,6 +233,15 @@ export type SuiteWikiSetEnabledInput = typeof SuiteWikiSetEnabledInput.Type;
 export const SuiteWikiSetEnabledResult = Schema.Struct({ enabled: Schema.Boolean });
 export type SuiteWikiSetEnabledResult = typeof SuiteWikiSetEnabledResult.Type;
 
+export const SuiteWikiSetScheduleInput = Schema.Struct({
+  suiteId: SuiteId,
+  schedule: WikiSchedule,
+});
+export type SuiteWikiSetScheduleInput = typeof SuiteWikiSetScheduleInput.Type;
+
+export const SuiteWikiSetScheduleResult = Schema.Struct({ schedule: WikiSchedule });
+export type SuiteWikiSetScheduleResult = typeof SuiteWikiSetScheduleResult.Type;
+
 export const SuiteWikiSynthesizeInput = Schema.Struct({ suiteId: SuiteId });
 export type SuiteWikiSynthesizeInput = typeof SuiteWikiSynthesizeInput.Type;
 

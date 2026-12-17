@@ -197,8 +197,30 @@ describe("project knowledge summary atom", () => {
         Atom.make<EnvironmentConnectionPhase | undefined>("connected"),
       );
       const atoms = yield* projectKnowledgeAtoms(client, connectionPhaseAtom);
-      for (const command of Object.values(atoms.commands)) {
-        expect(command.requiredScopes()).toEqual([AuthOrchestrationOperateScope]);
+      for (const name of [
+        "writeProjectMemory",
+        "forgetProjectMemory",
+        "undoProjectMemory",
+        "writeProjectArtifact",
+        "deleteProjectArtifact",
+        "wikiSetEnabled",
+        "wikiSetSchedule",
+        "wikiSynthesize",
+        "wikiLint",
+        "wikiApplyRun",
+        "wikiRejectRun",
+        "wikiUndoRun",
+      ] as const) {
+        expect(atoms.commands[name].requiredScopes()).toEqual([AuthOrchestrationOperateScope]);
+      }
+      for (const name of [
+        "wikiIndex",
+        "wikiReadPage",
+        "wikiSearch",
+        "wikiListRuns",
+        "wikiReadRun",
+      ] as const) {
+        expect(atoms.commands[name].requiredScopes()).toEqual([]);
       }
     }),
   );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ProjectId, ThreadId } from "./baseSchemas.ts";
+import { ProjectId, SuiteId, ThreadId } from "./baseSchemas.ts";
 import {
   ProjectKnowledgeDeleteArtifactInput,
   ProjectKnowledgeDeleteArtifactResult,
@@ -17,11 +17,36 @@ import {
   ProjectKnowledgeSummary,
   ProjectKnowledgeUndoMemoryInput,
   ProjectKnowledgeUndoMemoryResult,
+  ProjectKnowledgeWikiApplyRunInput,
+  ProjectKnowledgeWikiIndexInput,
+  ProjectKnowledgeWikiLintInput,
+  ProjectKnowledgeWikiLintResult,
+  ProjectKnowledgeWikiListRunsInput,
+  ProjectKnowledgeWikiListRunsResult,
+  ProjectKnowledgeWikiReadPageInput,
+  ProjectKnowledgeWikiReadRunInput,
+  ProjectKnowledgeWikiRejectRunInput,
+  ProjectKnowledgeWikiRunStarted,
+  ProjectKnowledgeWikiSearchInput,
+  ProjectKnowledgeWikiSearchResult,
+  ProjectKnowledgeWikiSetEnabledInput,
+  ProjectKnowledgeWikiSetEnabledResult,
+  ProjectKnowledgeWikiSetScheduleInput,
+  ProjectKnowledgeWikiSetScheduleResult,
+  ProjectKnowledgeWikiSynthesizeInput,
+  ProjectKnowledgeWikiUndoRunInput,
   ProjectKnowledgeWriteArtifactInput,
   ProjectKnowledgeWriteMemoryInput,
   ProjectKnowledgeWriteMemoryResult,
   ProjectArtifact,
 } from "./projectKnowledge.ts";
+import {
+  SuiteWikiSetScheduleInput,
+  SuiteWikiSetScheduleResult,
+  WikiIndex,
+  WikiPage,
+  WikiRunDetail,
+} from "./suiteWiki.ts";
 
 const projectId = ProjectId.make("project-one");
 const threadId = ThreadId.make("thread-one");
@@ -143,6 +168,164 @@ describe("project knowledge RPC schemas", () => {
     });
     expect(roundTrip(ProjectKnowledgeDeleteArtifactResult, { removed: true })).toEqual({
       removed: true,
+    });
+  });
+
+  it("round-trips every project wiki request and result payload", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const citation = {
+      marker: "s1",
+      claimId: "claim-1",
+      sourceKind: "memory" as const,
+      sourceRef: "merge-policy",
+      sourceVersion: "v1",
+      sourceOrigin: "owner" as const,
+      sourceAt: at,
+      unit: null,
+      quote: "Never merge on Fridays.",
+      text: "Never merge on Fridays.",
+      quoteState: "valid" as const,
+    };
+    const pageSummary = {
+      pageId: "page-1",
+      slug: "build-and-test",
+      title: "Build and test",
+      category: "guide",
+      summary: "Run the test suite.",
+      revision: 1,
+      updatedAt: at,
+      sourceCount: 1,
+      generated: false,
+    };
+    const page = {
+      ...pageSummary,
+      body: "Run the test suite. [^s1]",
+      compiledThrough: at,
+      updatedBy: "seed",
+      citations: [citation],
+      linksTo: [],
+      linkedFrom: [],
+    };
+    const runSummary = {
+      runId: "run-1",
+      kind: "ingest" as const,
+      trigger: "user" as const,
+      state: "planned" as const,
+      localDate: "2026-01-01",
+      calls: 1,
+      createdAt: at,
+      appliedAt: null,
+      summary: "1 source, 1 page planned",
+      undoesRunId: null,
+    };
+    const runDetail = {
+      run: runSummary,
+      pages: [
+        {
+          slug: "build-and-test",
+          title: "Build and test",
+          category: "guide",
+          pageId: null,
+          isNew: true,
+          baseRevision: 0,
+          beforeBody: "",
+          afterBody: "Run the test suite. [^c1]",
+          summary: "Run the test suite.",
+          citations: [],
+          outcome: "pending" as const,
+          problems: [],
+        },
+      ],
+      dropped: [],
+      findings: [{ kind: "gap" as const, slug: "build-and-test", detail: "No test facts." }],
+      pendingClaims: 1,
+      pendingUnits: 0,
+    };
+    const wikiIndex = {
+      enabled: true,
+      schedule: "daily" as const,
+      indexMarkdown: "# Index",
+      logMarkdown: "# Log",
+      pages: [pageSummary],
+      categories: ["guide"],
+      pendingClaims: 0,
+      openConflicts: 0,
+      compiledThrough: at,
+      callsToday: 0,
+      callCap: 24,
+      activeRunId: null,
+    };
+    const hit = { slug: "build-and-test", title: "Build and test", snippet: "Run tests." };
+    const finding = { kind: "gap" as const, slug: "build-and-test", detail: "No test facts." };
+
+    expect(roundTrip(ProjectKnowledgeWikiIndexInput, { projectId })).toEqual({ projectId });
+    expect(roundTrip(WikiIndex, wikiIndex)).toEqual(wikiIndex);
+    expect(
+      roundTrip(ProjectKnowledgeWikiReadPageInput, { projectId, slug: "build-and-test" }),
+    ).toEqual({ projectId, slug: "build-and-test" });
+    expect(roundTrip(WikiPage, page)).toEqual(page);
+    expect(roundTrip(ProjectKnowledgeWikiSearchInput, { projectId, query: "test setup" })).toEqual({
+      projectId,
+      query: "test setup",
+    });
+    expect(roundTrip(ProjectKnowledgeWikiSearchResult, { hits: [hit] })).toEqual({
+      hits: [hit],
+    });
+    expect(roundTrip(ProjectKnowledgeWikiListRunsInput, { projectId })).toEqual({ projectId });
+    expect(roundTrip(ProjectKnowledgeWikiListRunsResult, { runs: [runSummary] })).toEqual({
+      runs: [runSummary],
+    });
+    expect(roundTrip(ProjectKnowledgeWikiReadRunInput, { projectId, runId: "run-1" })).toEqual({
+      projectId,
+      runId: "run-1",
+    });
+    expect(roundTrip(WikiRunDetail, runDetail)).toEqual(runDetail);
+    expect(roundTrip(ProjectKnowledgeWikiSetEnabledInput, { projectId, enabled: true })).toEqual({
+      projectId,
+      enabled: true,
+    });
+    expect(roundTrip(ProjectKnowledgeWikiSetEnabledResult, { enabled: true })).toEqual({
+      enabled: true,
+    });
+    expect(
+      roundTrip(ProjectKnowledgeWikiSetScheduleInput, { projectId, schedule: "daily" }),
+    ).toEqual({ projectId, schedule: "daily" });
+    expect(roundTrip(ProjectKnowledgeWikiSetScheduleResult, { schedule: "daily" })).toEqual({
+      schedule: "daily",
+    });
+    expect(roundTrip(ProjectKnowledgeWikiSynthesizeInput, { projectId })).toEqual({ projectId });
+    expect(roundTrip(ProjectKnowledgeWikiRunStarted, { runId: "run-1" })).toEqual({
+      runId: "run-1",
+    });
+    expect(roundTrip(ProjectKnowledgeWikiLintInput, { projectId })).toEqual({ projectId });
+    expect(
+      roundTrip(ProjectKnowledgeWikiLintResult, { runId: "run-1", findings: [finding] }),
+    ).toEqual({
+      runId: "run-1",
+      findings: [finding],
+    });
+    expect(
+      roundTrip(ProjectKnowledgeWikiApplyRunInput, {
+        projectId,
+        runId: "run-1",
+        slugs: ["build-and-test"],
+      }),
+    ).toEqual({ projectId, runId: "run-1", slugs: ["build-and-test"] });
+    expect(roundTrip(ProjectKnowledgeWikiRejectRunInput, { projectId, runId: "run-1" })).toEqual({
+      projectId,
+      runId: "run-1",
+    });
+    expect(roundTrip(ProjectKnowledgeWikiUndoRunInput, { projectId, runId: "run-1" })).toEqual({
+      projectId,
+      runId: "run-1",
+    });
+    const suiteId = SuiteId.make("suite-one");
+    expect(roundTrip(SuiteWikiSetScheduleInput, { suiteId, schedule: "daily" })).toEqual({
+      suiteId,
+      schedule: "daily",
+    });
+    expect(roundTrip(SuiteWikiSetScheduleResult, { schedule: "daily" })).toEqual({
+      schedule: "daily",
     });
   });
 

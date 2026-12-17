@@ -283,6 +283,7 @@ import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
 import * as ProjectKnowledge from "./projectKnowledge/ProjectKnowledge.ts";
 import { projectKnowledgeEligible } from "./projectKnowledge/eligibility.ts";
+import * as ProjectWiki from "./wiki/ProjectWiki.ts";
 import * as SuiteWiki from "./wiki/SuiteWiki.ts";
 import * as SuiteKanban from "./kanban/SuiteKanban.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -1986,6 +1987,7 @@ const toProjectKnowledgeRpcError = (
     | ProjectKnowledge.ProjectKnowledgeStoreError
     | ProjectKnowledge.ProjectKnowledgeNotFoundError
     | ProjectKnowledge.ProjectKnowledgeInputError
+    | SuiteWiki.SuiteWikiError
     | ProjectKnowledgeError,
 ): ProjectKnowledgeError => {
   switch (cause._tag) {
@@ -1995,6 +1997,8 @@ const toProjectKnowledgeRpcError = (
       return new ProjectKnowledgeError({ message: cause.reason, cause });
     case "ProjectKnowledgeNotFoundError":
       return new ProjectKnowledgeError({ message: cause.message, cause });
+    case "SuiteWikiError":
+      return new ProjectKnowledgeError({ message: cause.reason, cause });
     case "ProjectKnowledgeStoreError":
       return new ProjectKnowledgeError({
         message: "Failed to read or save project knowledge data.",
@@ -2069,6 +2073,7 @@ export const layerWsRpc = (
       const suiteService = yield* SuiteService.SuiteService;
       const projectKnowledge = yield* ProjectKnowledge.ProjectKnowledge;
       const memoryConsolidation = yield* MemoryConsolidation.MemoryConsolidation;
+      const projectWiki = yield* ProjectWiki.ProjectWiki;
       const suiteWiki = yield* SuiteWiki.SuiteWiki;
       const suiteKanban = yield* SuiteKanban.SuiteKanban;
       const mcpApiTokens = yield* McpApiTokenStore.McpApiTokenStore;
@@ -4207,6 +4212,72 @@ export const layerWsRpc = (
             ),
             Effect.mapError(toProjectKnowledgeRpcError),
           ),
+        [WS_METHODS.projectKnowledgeWikiIndex]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.index(input.projectId)),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiReadPage]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.readPage(input.projectId, input.slug)),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiSearch]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.search(input.projectId, input.query)),
+            Effect.map((hits) => ({ hits })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiListRuns]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.listRuns(input.projectId)),
+            Effect.map((runs) => ({ runs })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiReadRun]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.readRun(input.projectId, input.runId)),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiSetEnabled]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.setEnabled(input.projectId, input.enabled)),
+            Effect.map((enabled) => ({ enabled })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiSetSchedule]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.setSchedule(input.projectId, input.schedule)),
+            Effect.map((schedule) => ({ schedule })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiSynthesize]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.synthesize(input.projectId)),
+            Effect.map((runId) => ({ runId })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiLint]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.lint(input.projectId)),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiApplyRun]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.applyRun(input.projectId, input.runId, input.slugs)),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiRejectRun]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.rejectRun(input.projectId, input.runId, input.slugs)),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWikiUndoRun]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectWiki.undoRun(input.projectId, input.runId)),
+            Effect.map((runId) => ({ runId })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
         [WS_METHODS.memoryConsolidationListRuns]: (input) =>
           memoryConsolidation.listRuns(input.scope).pipe(
             Effect.map((runs) => ({ runs: [...runs] })),
@@ -4275,6 +4346,11 @@ export const layerWsRpc = (
         [WS_METHODS.suitesWikiSetEnabled]: (input) =>
           suiteWiki.setEnabled(input.suiteId, input.enabled).pipe(
             Effect.map((enabled) => ({ enabled })),
+            Effect.mapError(toSuiteRpcError),
+          ),
+        [WS_METHODS.suitesWikiSetSchedule]: (input) =>
+          suiteWiki.setSchedule(input.suiteId, input.schedule).pipe(
+            Effect.map((schedule) => ({ schedule })),
             Effect.mapError(toSuiteRpcError),
           ),
         [WS_METHODS.suitesWikiSynthesize]: (input) =>

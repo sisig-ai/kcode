@@ -17,6 +17,15 @@ import {
   SuiteMemoryEntry,
   SuiteMemoryOrigin,
 } from "./suite.ts";
+import {
+  WikiFinding,
+  type WikiIndex,
+  type WikiPage,
+  type WikiRunDetail,
+  WikiRunSummary,
+  WikiSchedule,
+  WikiSearchHit,
+} from "./suiteWiki.ts";
 
 export const ProjectMemoryEntry = SuiteMemoryEntry;
 export type ProjectMemoryEntry = SuiteMemoryEntry;
@@ -141,6 +150,108 @@ export const ProjectKnowledgeDeleteArtifactResult = Schema.Struct({
   removed: Schema.Boolean,
 });
 export type ProjectKnowledgeDeleteArtifactResult = typeof ProjectKnowledgeDeleteArtifactResult.Type;
+
+export const ProjectKnowledgeWikiIndexInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectKnowledgeWikiIndexInput = typeof ProjectKnowledgeWikiIndexInput.Type;
+
+export const ProjectKnowledgeWikiReadPageInput = Schema.Struct({
+  projectId: ProjectId,
+  slug: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+});
+export type ProjectKnowledgeWikiReadPageInput = typeof ProjectKnowledgeWikiReadPageInput.Type;
+
+export const ProjectKnowledgeWikiSearchInput = Schema.Struct({
+  projectId: ProjectId,
+  query: TrimmedString.check(Schema.isMaxLength(200)),
+});
+export type ProjectKnowledgeWikiSearchInput = typeof ProjectKnowledgeWikiSearchInput.Type;
+
+export const ProjectKnowledgeWikiSearchResult = Schema.Struct({
+  hits: Schema.Array(WikiSearchHit),
+});
+export type ProjectKnowledgeWikiSearchResult = typeof ProjectKnowledgeWikiSearchResult.Type;
+
+export const ProjectKnowledgeWikiListRunsInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectKnowledgeWikiListRunsInput = typeof ProjectKnowledgeWikiListRunsInput.Type;
+
+export const ProjectKnowledgeWikiListRunsResult = Schema.Struct({
+  runs: Schema.Array(WikiRunSummary),
+});
+export type ProjectKnowledgeWikiListRunsResult = typeof ProjectKnowledgeWikiListRunsResult.Type;
+
+export const ProjectKnowledgeWikiReadRunInput = Schema.Struct({
+  projectId: ProjectId,
+  runId: Schema.String,
+});
+export type ProjectKnowledgeWikiReadRunInput = typeof ProjectKnowledgeWikiReadRunInput.Type;
+
+export const ProjectKnowledgeWikiSetEnabledInput = Schema.Struct({
+  projectId: ProjectId,
+  enabled: Schema.Boolean,
+});
+export type ProjectKnowledgeWikiSetEnabledInput = typeof ProjectKnowledgeWikiSetEnabledInput.Type;
+
+export const ProjectKnowledgeWikiSetEnabledResult = Schema.Struct({
+  enabled: Schema.Boolean,
+});
+export type ProjectKnowledgeWikiSetEnabledResult = typeof ProjectKnowledgeWikiSetEnabledResult.Type;
+
+export const ProjectKnowledgeWikiSetScheduleInput = Schema.Struct({
+  projectId: ProjectId,
+  schedule: WikiSchedule,
+});
+export type ProjectKnowledgeWikiSetScheduleInput = typeof ProjectKnowledgeWikiSetScheduleInput.Type;
+
+export const ProjectKnowledgeWikiSetScheduleResult = Schema.Struct({
+  schedule: WikiSchedule,
+});
+export type ProjectKnowledgeWikiSetScheduleResult =
+  typeof ProjectKnowledgeWikiSetScheduleResult.Type;
+
+export const ProjectKnowledgeWikiSynthesizeInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectKnowledgeWikiSynthesizeInput = typeof ProjectKnowledgeWikiSynthesizeInput.Type;
+
+export const ProjectKnowledgeWikiRunStarted = Schema.Struct({
+  runId: Schema.String,
+});
+export type ProjectKnowledgeWikiRunStarted = typeof ProjectKnowledgeWikiRunStarted.Type;
+
+export const ProjectKnowledgeWikiLintInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectKnowledgeWikiLintInput = typeof ProjectKnowledgeWikiLintInput.Type;
+
+export const ProjectKnowledgeWikiLintResult = Schema.Struct({
+  runId: Schema.String,
+  findings: Schema.Array(WikiFinding),
+});
+export type ProjectKnowledgeWikiLintResult = typeof ProjectKnowledgeWikiLintResult.Type;
+
+export const ProjectKnowledgeWikiApplyRunInput = Schema.Struct({
+  projectId: ProjectId,
+  runId: Schema.String,
+  slugs: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type ProjectKnowledgeWikiApplyRunInput = typeof ProjectKnowledgeWikiApplyRunInput.Type;
+
+export const ProjectKnowledgeWikiRejectRunInput = ProjectKnowledgeWikiApplyRunInput;
+export type ProjectKnowledgeWikiRejectRunInput = typeof ProjectKnowledgeWikiRejectRunInput.Type;
+
+export const ProjectKnowledgeWikiUndoRunInput = Schema.Struct({
+  projectId: ProjectId,
+  runId: Schema.String,
+});
+export type ProjectKnowledgeWikiUndoRunInput = typeof ProjectKnowledgeWikiUndoRunInput.Type;
+
+export type ProjectKnowledgeWikiIndexResult = WikiIndex;
+export type ProjectKnowledgeWikiReadPageResult = WikiPage;
+export type ProjectKnowledgeWikiReadRunResult = WikiRunDetail;
 
 export const ProjectKnowledgeSnapshot = Schema.Struct({
   version: Schema.Literal(1),

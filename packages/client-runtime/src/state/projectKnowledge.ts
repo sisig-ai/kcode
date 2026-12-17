@@ -130,6 +130,54 @@ export function createProjectKnowledgeEnvironmentAtoms<R, E>(
         label: "environment-data:project-knowledge:delete-artifact",
         tag: WS_METHODS.projectKnowledgeDeleteArtifact,
       }),
+      wikiIndex: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-index",
+        tag: WS_METHODS.projectKnowledgeWikiIndex,
+      }),
+      wikiReadPage: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-read-page",
+        tag: WS_METHODS.projectKnowledgeWikiReadPage,
+      }),
+      wikiSearch: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-search",
+        tag: WS_METHODS.projectKnowledgeWikiSearch,
+      }),
+      wikiListRuns: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-list-runs",
+        tag: WS_METHODS.projectKnowledgeWikiListRuns,
+      }),
+      wikiReadRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-read-run",
+        tag: WS_METHODS.projectKnowledgeWikiReadRun,
+      }),
+      wikiSetEnabled: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-set-enabled",
+        tag: WS_METHODS.projectKnowledgeWikiSetEnabled,
+      }),
+      wikiSetSchedule: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-set-schedule",
+        tag: WS_METHODS.projectKnowledgeWikiSetSchedule,
+      }),
+      wikiSynthesize: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-synthesize",
+        tag: WS_METHODS.projectKnowledgeWikiSynthesize,
+      }),
+      wikiLint: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-lint",
+        tag: WS_METHODS.projectKnowledgeWikiLint,
+      }),
+      wikiApplyRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-apply-run",
+        tag: WS_METHODS.projectKnowledgeWikiApplyRun,
+      }),
+      wikiRejectRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-reject-run",
+        tag: WS_METHODS.projectKnowledgeWikiRejectRun,
+      }),
+      wikiUndoRun: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:wiki-undo-run",
+        tag: WS_METHODS.projectKnowledgeWikiUndoRun,
+      }),
     },
   };
 }

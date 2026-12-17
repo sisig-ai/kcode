@@ -212,6 +212,7 @@ import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
 import * as ProjectKnowledge from "../src/projectKnowledge/ProjectKnowledge.ts";
+import * as ProjectWiki from "../src/wiki/ProjectWiki.ts";
 import * as SuiteWiki from "../src/wiki/SuiteWiki.ts";
 import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../src/workflows/Workflows.ts";
@@ -1441,6 +1442,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(SuiteKanban.SuiteKanban)({}),
         Layer.mock(SuiteService.SuiteService)({}),
         Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+        Layer.mock(ProjectWiki.ProjectWiki)({}),
         Layer.mock(SuiteWiki.SuiteWiki)({}),
       );
 

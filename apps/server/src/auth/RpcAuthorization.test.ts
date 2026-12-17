@@ -112,6 +112,11 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.projectKnowledgeListMemories,
       WS_METHODS.projectKnowledgeListArtifacts,
       WS_METHODS.projectKnowledgeReadArtifact,
+      WS_METHODS.projectKnowledgeWikiIndex,
+      WS_METHODS.projectKnowledgeWikiReadPage,
+      WS_METHODS.projectKnowledgeWikiSearch,
+      WS_METHODS.projectKnowledgeWikiListRuns,
+      WS_METHODS.projectKnowledgeWikiReadRun,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     }
@@ -121,6 +126,36 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.projectKnowledgeUndoMemory,
       WS_METHODS.projectKnowledgeWriteArtifact,
       WS_METHODS.projectKnowledgeDeleteArtifact,
+      WS_METHODS.projectKnowledgeWikiSetEnabled,
+      WS_METHODS.projectKnowledgeWikiSetSchedule,
+      WS_METHODS.projectKnowledgeWikiSynthesize,
+      WS_METHODS.projectKnowledgeWikiLint,
+      WS_METHODS.projectKnowledgeWikiApplyRun,
+      WS_METHODS.projectKnowledgeWikiRejectRun,
+      WS_METHODS.projectKnowledgeWikiUndoRun,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
+  it("reads a Suite's wiki with read scope and changes it only with operate scope", () => {
+    for (const method of [
+      WS_METHODS.suitesWikiIndex,
+      WS_METHODS.suitesWikiReadPage,
+      WS_METHODS.suitesWikiSearch,
+      WS_METHODS.suitesWikiListRuns,
+      WS_METHODS.suitesWikiReadRun,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+    for (const method of [
+      WS_METHODS.suitesWikiSetEnabled,
+      WS_METHODS.suitesWikiSetSchedule,
+      WS_METHODS.suitesWikiSynthesize,
+      WS_METHODS.suitesWikiLint,
+      WS_METHODS.suitesWikiApplyRun,
+      WS_METHODS.suitesWikiRejectRun,
+      WS_METHODS.suitesWikiUndoRun,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }

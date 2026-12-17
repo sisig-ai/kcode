@@ -72,6 +72,24 @@ import {
   ProjectKnowledgeSummary,
   ProjectKnowledgeUndoMemoryInput,
   ProjectKnowledgeUndoMemoryResult,
+  ProjectKnowledgeWikiApplyRunInput,
+  ProjectKnowledgeWikiIndexInput,
+  ProjectKnowledgeWikiLintInput,
+  ProjectKnowledgeWikiLintResult,
+  ProjectKnowledgeWikiListRunsInput,
+  ProjectKnowledgeWikiListRunsResult,
+  ProjectKnowledgeWikiReadPageInput,
+  ProjectKnowledgeWikiReadRunInput,
+  ProjectKnowledgeWikiRejectRunInput,
+  ProjectKnowledgeWikiRunStarted,
+  ProjectKnowledgeWikiSearchInput,
+  ProjectKnowledgeWikiSearchResult,
+  ProjectKnowledgeWikiSetEnabledInput,
+  ProjectKnowledgeWikiSetEnabledResult,
+  ProjectKnowledgeWikiSetScheduleInput,
+  ProjectKnowledgeWikiSetScheduleResult,
+  ProjectKnowledgeWikiSynthesizeInput,
+  ProjectKnowledgeWikiUndoRunInput,
   ProjectKnowledgeWriteArtifactInput,
   ProjectKnowledgeWriteMemoryInput,
   ProjectKnowledgeWriteMemoryResult,
@@ -127,6 +145,8 @@ import {
   SuiteWikiSearchResult,
   SuiteWikiSetEnabledInput,
   SuiteWikiSetEnabledResult,
+  SuiteWikiSetScheduleInput,
+  SuiteWikiSetScheduleResult,
   SuiteWikiSynthesizeInput,
   SuiteWikiUndoRunInput,
   WikiIndex,
@@ -723,6 +743,18 @@ export const WS_METHODS = {
   projectKnowledgeReadArtifact: "projectKnowledge.readArtifact",
   projectKnowledgeWriteArtifact: "projectKnowledge.writeArtifact",
   projectKnowledgeDeleteArtifact: "projectKnowledge.deleteArtifact",
+  projectKnowledgeWikiIndex: "projectKnowledge.wiki.index",
+  projectKnowledgeWikiReadPage: "projectKnowledge.wiki.readPage",
+  projectKnowledgeWikiSearch: "projectKnowledge.wiki.search",
+  projectKnowledgeWikiListRuns: "projectKnowledge.wiki.listRuns",
+  projectKnowledgeWikiReadRun: "projectKnowledge.wiki.readRun",
+  projectKnowledgeWikiSetEnabled: "projectKnowledge.wiki.setEnabled",
+  projectKnowledgeWikiSetSchedule: "projectKnowledge.wiki.setSchedule",
+  projectKnowledgeWikiSynthesize: "projectKnowledge.wiki.synthesize",
+  projectKnowledgeWikiLint: "projectKnowledge.wiki.lint",
+  projectKnowledgeWikiApplyRun: "projectKnowledge.wiki.applyRun",
+  projectKnowledgeWikiRejectRun: "projectKnowledge.wiki.rejectRun",
+  projectKnowledgeWikiUndoRun: "projectKnowledge.wiki.undoRun",
   memoryConsolidationListRuns: "memoryConsolidation.listRuns",
   memoryConsolidationGetRun: "memoryConsolidation.getRun",
   memoryConsolidationListProposals: "memoryConsolidation.listProposals",
@@ -740,6 +772,7 @@ export const WS_METHODS = {
   suitesWikiListRuns: "suites.wiki.listRuns",
   suitesWikiReadRun: "suites.wiki.readRun",
   suitesWikiSetEnabled: "suites.wiki.setEnabled",
+  suitesWikiSetSchedule: "suites.wiki.setSchedule",
   suitesWikiSynthesize: "suites.wiki.synthesize",
   suitesWikiLint: "suites.wiki.lint",
   suitesWikiApplyRun: "suites.wiki.applyRun",
@@ -2160,6 +2193,78 @@ const WsProjectKnowledgeDeleteArtifactRpc = Rpc.make(WS_METHODS.projectKnowledge
   error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectKnowledgeWikiIndexRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiIndex, {
+  payload: ProjectKnowledgeWikiIndexInput,
+  success: WikiIndex,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiReadPageRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiReadPage, {
+  payload: ProjectKnowledgeWikiReadPageInput,
+  success: WikiPage,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiSearchRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiSearch, {
+  payload: ProjectKnowledgeWikiSearchInput,
+  success: ProjectKnowledgeWikiSearchResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiListRunsRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiListRuns, {
+  payload: ProjectKnowledgeWikiListRunsInput,
+  success: ProjectKnowledgeWikiListRunsResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiReadRunRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiReadRun, {
+  payload: ProjectKnowledgeWikiReadRunInput,
+  success: WikiRunDetail,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiSetEnabledRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiSetEnabled, {
+  payload: ProjectKnowledgeWikiSetEnabledInput,
+  success: ProjectKnowledgeWikiSetEnabledResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiSetScheduleRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiSetSchedule, {
+  payload: ProjectKnowledgeWikiSetScheduleInput,
+  success: ProjectKnowledgeWikiSetScheduleResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiSynthesizeRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiSynthesize, {
+  payload: ProjectKnowledgeWikiSynthesizeInput,
+  success: ProjectKnowledgeWikiRunStarted,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiLintRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiLint, {
+  payload: ProjectKnowledgeWikiLintInput,
+  success: ProjectKnowledgeWikiLintResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiApplyRunRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiApplyRun, {
+  payload: ProjectKnowledgeWikiApplyRunInput,
+  success: WikiRunDetail,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiRejectRunRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiRejectRun, {
+  payload: ProjectKnowledgeWikiRejectRunInput,
+  success: WikiRunDetail,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWikiUndoRunRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiUndoRun, {
+  payload: ProjectKnowledgeWikiUndoRunInput,
+  success: ProjectKnowledgeWikiRunStarted,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
 const WsMemoryConsolidationListRunsRpc = Rpc.make(WS_METHODS.memoryConsolidationListRuns, {
   payload: MemoryConsolidationListRunsInput,
   success: MemoryConsolidationListRunsResult,
@@ -2277,6 +2382,12 @@ const WsSuitesWikiReadRunRpc = Rpc.make(WS_METHODS.suitesWikiReadRun, {
 const WsSuitesWikiSetEnabledRpc = Rpc.make(WS_METHODS.suitesWikiSetEnabled, {
   payload: SuiteWikiSetEnabledInput,
   success: SuiteWikiSetEnabledResult,
+  error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
+});
+
+const WsSuitesWikiSetScheduleRpc = Rpc.make(WS_METHODS.suitesWikiSetSchedule, {
+  payload: SuiteWikiSetScheduleInput,
+  success: SuiteWikiSetScheduleResult,
   error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
 });
 
@@ -3373,6 +3484,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectKnowledgeReadArtifactRpc,
   WsProjectKnowledgeWriteArtifactRpc,
   WsProjectKnowledgeDeleteArtifactRpc,
+  WsProjectKnowledgeWikiIndexRpc,
+  WsProjectKnowledgeWikiReadPageRpc,
+  WsProjectKnowledgeWikiSearchRpc,
+  WsProjectKnowledgeWikiListRunsRpc,
+  WsProjectKnowledgeWikiReadRunRpc,
+  WsProjectKnowledgeWikiSetEnabledRpc,
+  WsProjectKnowledgeWikiSetScheduleRpc,
+  WsProjectKnowledgeWikiSynthesizeRpc,
+  WsProjectKnowledgeWikiLintRpc,
+  WsProjectKnowledgeWikiApplyRunRpc,
+  WsProjectKnowledgeWikiRejectRunRpc,
+  WsProjectKnowledgeWikiUndoRunRpc,
   WsMemoryConsolidationListRunsRpc,
   WsMemoryConsolidationGetRunRpc,
   WsMemoryConsolidationListProposalsRpc,
@@ -3390,6 +3513,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSuitesWikiListRunsRpc,
   WsSuitesWikiReadRunRpc,
   WsSuitesWikiSetEnabledRpc,
+  WsSuitesWikiSetScheduleRpc,
   WsSuitesWikiSynthesizeRpc,
   WsSuitesWikiLintRpc,
   WsSuitesWikiApplyRunRpc,

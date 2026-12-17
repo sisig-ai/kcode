@@ -214,6 +214,10 @@ export function createSuiteEnvironmentAtoms<R, E>(
         label: "environment-data:suites:wiki-set-enabled",
         tag: WS_METHODS.suitesWikiSetEnabled,
       }),
+      wikiSetSchedule: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:suites:wiki-set-schedule",
+        tag: WS_METHODS.suitesWikiSetSchedule,
+      }),
       wikiSynthesize: createEnvironmentRpcCommand(runtime, {
         label: "environment-data:suites:wiki-synthesize",
         tag: WS_METHODS.suitesWikiSynthesize,
