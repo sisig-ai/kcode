@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@kcode/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
   buildProjectActionItems,
+  buildProjectKnowledgeActionItem,
+  buildProjectKnowledgeSearchItems,
   buildRootGroups,
   buildThreadActionItems,
   filterCommandPaletteGroups,
@@ -254,6 +256,46 @@ describe("buildThreadActionItems", () => {
     });
 
     expect(items.map((item) => item.value)).toEqual(["thread:environment-local:listed"]);
+  });
+
+  it("offers project knowledge for an eligible project and omits it for an ineligible one", () => {
+    const project = {
+      id: PROJECT_ID,
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      title: "Web App",
+      displayName: "Web App",
+      workspaceRoot: "/Users/theo/code/web-app",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      scripts: [],
+    };
+    const run = vi.fn(async () => undefined);
+    const action = buildProjectKnowledgeActionItem({
+      project,
+      eligible: true,
+      icon: null,
+      run,
+    });
+    expect(action?.value).toBe("action:project-knowledge");
+    expect(action?.title).toBe("Open project knowledge");
+    expect(
+      buildProjectKnowledgeActionItem({ project, eligible: false, icon: null, run }),
+    ).toBeNull();
+    expect(
+      buildProjectKnowledgeActionItem({ project: null, eligible: true, icon: null, run }),
+    ).toBeNull();
+
+    const searchItems = buildProjectKnowledgeSearchItems({
+      projects: [project, { ...project, id: ProjectId.make("project-2"), displayName: "Scratch" }],
+      eligible: (candidate) => candidate.id === PROJECT_ID,
+      icon: () => null,
+      runProjectKnowledge: async () => undefined,
+    });
+    expect(searchItems.map((item) => [item.value, item.title])).toEqual([
+      ["project-knowledge:environment-local:project-1", "Project knowledge: Web App"],
+    ]);
   });
 
   it("strips home-directory prefixes from project search terms while preserving description", () => {

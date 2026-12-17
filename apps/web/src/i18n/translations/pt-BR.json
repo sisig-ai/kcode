@@ -24609,5 +24609,27 @@
         "other": [["count"], " alegações aguardando"]
       }
     ]
-  ]
+  ],
+  "880d2c39fdaa390d": "Abrir conhecimento do projeto",
+  "7bb532bc0ef9ab8b": "Conhecimento do projeto",
+  "77d56d1f6cb66192": ["Conhecimento do projeto: ", ["project"]],
+  "823b868840e27037": "Ainda não há artefatos. As threads deste projeto escrevem aqui documentos compartilhados.",
+  "bbb056dfb2f5537f": "Artefatos",
+  "adbdbf92ce811861": "Caminho do conhecimento do projeto",
+  "6dd5cf9e2fc09877": "O conhecimento do projeto está desativado para este projeto.",
+  "46dd1c4eaaa202a0": "Abrir configurações",
+  "24c0237ec82ed033": "Conhecimento",
+  "81ef75c72d86a1a3": "Ainda não há memórias. As threads deste projeto compartilham aqui decisões e fatos.",
+  "598cac1aa6f529be": "Não consegui carregar as memórias deste projeto.",
+  "3805c432e0c1ddfd": [
+    "As entradas que você escreveu são protegidas. Uma alteração de uma thread em uma delas chega como proposta com uma chave terminada em ",
+    { "t": "code", "i": 1, "c": "-proposal" },
+    ". Aceite editando sua entrada ou descarte esquecendo a proposta."
+  ],
+  "fbbb8c3a5baf67b1": "Conhecimento",
+  "c32dbd21c0f38df7": "Memórias, artefatos e wiki compartilhados pelas threads deste projeto.",
+  "6c09f794396978fb": "Abrir conhecimento do projeto",
+  "7950a427d02f7b11": "As threads de um projeto compartilham memória, artefatos e uma wiki para esse projeto. As threads de Suite continuam usando primeiro o conhecimento de sua Suite.",
+  "1fd558200633fe89": "projeto memórias artefatos wiki compartilhados threads conhecimento",
+  "cadbf68f19ffacc0": "Conhecimento do projeto"
 }

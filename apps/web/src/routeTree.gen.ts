@@ -65,9 +65,13 @@ import { Route as ChatSuitesEnvironmentIdSuiteIdRouteImport } from './routes/_ch
 import { Route as ChatSuitesEnvironmentIdSuiteIdIndexRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.index'
 import { Route as ChatSuitesEnvironmentIdSuiteIdWikiRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki'
 import { Route as ChatSuitesEnvironmentIdSuiteIdKanbanRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.kanban'
+import { Route as ChatProjectsEnvironmentIdProjectIdKnowledgeRouteImport } from './routes/_chat.projects.$environmentId.$projectId.knowledge'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 import { Route as ChatSuitesEnvironmentIdSuiteIdWikiIndexRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki.index'
+import { Route as ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRouteImport } from './routes/_chat.projects.$environmentId.$projectId.knowledge.index'
 import { Route as ChatSuitesEnvironmentIdSuiteIdWikiSlugRouteImport } from './routes/_chat.suites.$environmentId.$suiteId.wiki.$slug'
+import { Route as ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRouteImport } from './routes/_chat.projects.$environmentId.$projectId.knowledge.memory'
+import { Route as ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRouteImport } from './routes/_chat.projects.$environmentId.$projectId.knowledge.artifacts'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
@@ -360,6 +364,12 @@ const ChatSuitesEnvironmentIdSuiteIdKanbanRoute =
     path: '/kanban',
     getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdRoute,
   } as any)
+const ChatProjectsEnvironmentIdProjectIdKnowledgeRoute =
+  ChatProjectsEnvironmentIdProjectIdKnowledgeRouteImport.update({
+    id: '/projects/$environmentId/$projectId/knowledge',
+    path: '/projects/$environmentId/$projectId/knowledge',
+    getParentRoute: () => ChatRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -374,11 +384,29 @@ const ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute =
     path: '/',
     getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdWikiRoute,
   } as any)
+const ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute =
+  ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => ChatProjectsEnvironmentIdProjectIdKnowledgeRoute,
+  } as any)
 const ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute =
   ChatSuitesEnvironmentIdSuiteIdWikiSlugRouteImport.update({
     id: '/$slug',
     path: '/$slug',
     getParentRoute: () => ChatSuitesEnvironmentIdSuiteIdWikiRoute,
+  } as any)
+const ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute =
+  ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRouteImport.update({
+    id: '/memory',
+    path: '/memory',
+    getParentRoute: () => ChatProjectsEnvironmentIdProjectIdKnowledgeRoute,
+  } as any)
+const ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute =
+  ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRouteImport.update({
+    id: '/artifacts',
+    path: '/artifacts',
+    getParentRoute: () => ChatProjectsEnvironmentIdProjectIdKnowledgeRoute,
   } as any)
 
 export interface FileRoutesByFullPath {
@@ -435,10 +463,14 @@ export interface FileRoutesByFullPath {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/projects/$environmentId/$projectId/knowledge': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeRouteWithChildren
   '/suites/$environmentId/$suiteId/kanban': typeof ChatSuitesEnvironmentIdSuiteIdKanbanRoute
   '/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
   '/suites/$environmentId/$suiteId/': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
+  '/projects/$environmentId/$projectId/knowledge/artifacts': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute
+  '/projects/$environmentId/$projectId/knowledge/memory': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute
   '/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
+  '/projects/$environmentId/$projectId/knowledge/': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute
   '/suites/$environmentId/$suiteId/wiki/': typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
 }
 export interface FileRoutesByTo {
@@ -496,7 +528,10 @@ export interface FileRoutesByTo {
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
   '/suites/$environmentId/$suiteId/kanban': typeof ChatSuitesEnvironmentIdSuiteIdKanbanRoute
   '/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
+  '/projects/$environmentId/$projectId/knowledge/artifacts': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute
+  '/projects/$environmentId/$projectId/knowledge/memory': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute
   '/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
+  '/projects/$environmentId/$projectId/knowledge': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute
   '/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
 }
 export interface FileRoutesById {
@@ -555,10 +590,14 @@ export interface FileRoutesById {
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/suites/$environmentId/$suiteId': typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  '/_chat/projects/$environmentId/$projectId/knowledge': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeRouteWithChildren
   '/_chat/suites/$environmentId/$suiteId/kanban': typeof ChatSuitesEnvironmentIdSuiteIdKanbanRoute
   '/_chat/suites/$environmentId/$suiteId/wiki': typeof ChatSuitesEnvironmentIdSuiteIdWikiRouteWithChildren
   '/_chat/suites/$environmentId/$suiteId/': typeof ChatSuitesEnvironmentIdSuiteIdIndexRoute
+  '/_chat/projects/$environmentId/$projectId/knowledge/artifacts': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute
+  '/_chat/projects/$environmentId/$projectId/knowledge/memory': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute
   '/_chat/suites/$environmentId/$suiteId/wiki/$slug': typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRoute
+  '/_chat/projects/$environmentId/$projectId/knowledge/': typeof ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute
   '/_chat/suites/$environmentId/$suiteId/wiki/': typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRoute
 }
 export interface FileRouteTypes {
@@ -617,10 +656,14 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/suites/$environmentId/$suiteId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/projects/$environmentId/$projectId/knowledge'
     | '/suites/$environmentId/$suiteId/kanban'
     | '/suites/$environmentId/$suiteId/wiki'
     | '/suites/$environmentId/$suiteId/'
+    | '/projects/$environmentId/$projectId/knowledge/artifacts'
+    | '/projects/$environmentId/$projectId/knowledge/memory'
     | '/suites/$environmentId/$suiteId/wiki/$slug'
+    | '/projects/$environmentId/$projectId/knowledge/'
     | '/suites/$environmentId/$suiteId/wiki/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -678,7 +721,10 @@ export interface FileRouteTypes {
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
     | '/suites/$environmentId/$suiteId/kanban'
     | '/suites/$environmentId/$suiteId'
+    | '/projects/$environmentId/$projectId/knowledge/artifacts'
+    | '/projects/$environmentId/$projectId/knowledge/memory'
     | '/suites/$environmentId/$suiteId/wiki/$slug'
+    | '/projects/$environmentId/$projectId/knowledge'
     | '/suites/$environmentId/$suiteId/wiki'
   id:
     | '__root__'
@@ -736,10 +782,14 @@ export interface FileRouteTypes {
     | '/threads/$environmentId/$threadId'
     | '/_chat/suites/$environmentId/$suiteId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
+    | '/_chat/projects/$environmentId/$projectId/knowledge'
     | '/_chat/suites/$environmentId/$suiteId/kanban'
     | '/_chat/suites/$environmentId/$suiteId/wiki'
     | '/_chat/suites/$environmentId/$suiteId/'
+    | '/_chat/projects/$environmentId/$projectId/knowledge/artifacts'
+    | '/_chat/projects/$environmentId/$projectId/knowledge/memory'
     | '/_chat/suites/$environmentId/$suiteId/wiki/$slug'
+    | '/_chat/projects/$environmentId/$projectId/knowledge/'
     | '/_chat/suites/$environmentId/$suiteId/wiki/'
   fileRoutesById: FileRoutesById
 }
@@ -1150,6 +1200,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdKanbanRouteImport
       parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdRoute
     }
+    '/_chat/projects/$environmentId/$projectId/knowledge': {
+      id: '/_chat/projects/$environmentId/$projectId/knowledge'
+      path: '/projects/$environmentId/$projectId/knowledge'
+      fullPath: '/projects/$environmentId/$projectId/knowledge'
+      preLoaderRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeRouteImport
+      parentRoute: typeof ChatRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -1164,12 +1221,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiIndexRouteImport
       parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRoute
     }
+    '/_chat/projects/$environmentId/$projectId/knowledge/': {
+      id: '/_chat/projects/$environmentId/$projectId/knowledge/'
+      path: '/'
+      fullPath: '/projects/$environmentId/$projectId/knowledge/'
+      preLoaderRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRouteImport
+      parentRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeRoute
+    }
     '/_chat/suites/$environmentId/$suiteId/wiki/$slug': {
       id: '/_chat/suites/$environmentId/$suiteId/wiki/$slug'
       path: '/$slug'
       fullPath: '/suites/$environmentId/$suiteId/wiki/$slug'
       preLoaderRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiSlugRouteImport
       parentRoute: typeof ChatSuitesEnvironmentIdSuiteIdWikiRoute
+    }
+    '/_chat/projects/$environmentId/$projectId/knowledge/memory': {
+      id: '/_chat/projects/$environmentId/$projectId/knowledge/memory'
+      path: '/memory'
+      fullPath: '/projects/$environmentId/$projectId/knowledge/memory'
+      preLoaderRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRouteImport
+      parentRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeRoute
+    }
+    '/_chat/projects/$environmentId/$projectId/knowledge/artifacts': {
+      id: '/_chat/projects/$environmentId/$projectId/knowledge/artifacts'
+      path: '/artifacts'
+      fullPath: '/projects/$environmentId/$projectId/knowledge/artifacts'
+      preLoaderRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRouteImport
+      parentRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeRoute
     }
   }
 }
@@ -1289,6 +1367,27 @@ const ChatSuitesEnvironmentIdSuiteIdRouteWithChildren =
     ChatSuitesEnvironmentIdSuiteIdRouteChildren,
   )
 
+interface ChatProjectsEnvironmentIdProjectIdKnowledgeRouteChildren {
+  ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute
+  ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute
+  ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute
+}
+
+const ChatProjectsEnvironmentIdProjectIdKnowledgeRouteChildren: ChatProjectsEnvironmentIdProjectIdKnowledgeRouteChildren =
+  {
+    ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute:
+      ChatProjectsEnvironmentIdProjectIdKnowledgeArtifactsRoute,
+    ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute:
+      ChatProjectsEnvironmentIdProjectIdKnowledgeMemoryRoute,
+    ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute:
+      ChatProjectsEnvironmentIdProjectIdKnowledgeIndexRoute,
+  }
+
+const ChatProjectsEnvironmentIdProjectIdKnowledgeRouteWithChildren =
+  ChatProjectsEnvironmentIdProjectIdKnowledgeRoute._addFileChildren(
+    ChatProjectsEnvironmentIdProjectIdKnowledgeRouteChildren,
+  )
+
 interface ChatRouteChildren {
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatNewRoute: typeof ChatNewRoute
@@ -1301,6 +1400,7 @@ interface ChatRouteChildren {
   ChatDraftDraftIdRoute: typeof ChatDraftDraftIdRoute
   ChatSuitesEnvironmentIdSuiteIdRoute: typeof ChatSuitesEnvironmentIdSuiteIdRouteWithChildren
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
+  ChatProjectsEnvironmentIdProjectIdKnowledgeRoute: typeof ChatProjectsEnvironmentIdProjectIdKnowledgeRouteWithChildren
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
@@ -1317,6 +1417,8 @@ const ChatRouteChildren: ChatRouteChildren = {
     ChatSuitesEnvironmentIdSuiteIdRouteWithChildren,
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute:
     ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute,
+  ChatProjectsEnvironmentIdProjectIdKnowledgeRoute:
+    ChatProjectsEnvironmentIdProjectIdKnowledgeRouteWithChildren,
 }
 
 const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)

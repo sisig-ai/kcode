@@ -14,7 +14,7 @@ import {
   useProjectGroupUpdate,
   type ProjectGroupUpdate,
 } from "../../hooks/useProjectGroupUpdate";
-import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
@@ -36,6 +36,7 @@ import {
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
+import { projectKnowledgeEligible } from "../../state/projectKnowledge";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -466,6 +467,13 @@ function ProjectDetail({
       ) : null}
     </div>
   );
+  const knowledgeProject =
+    group.memberProjects.find((member) =>
+      projectKnowledgeEligible(
+        member,
+        environmentById.get(member.environmentId)?.serverConfig ?? null,
+      ),
+    ) ?? null;
   const checkoutChoices = (
     <SettingsSection title={gt`Checkouts`}>
       <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
@@ -647,6 +655,29 @@ function ProjectDetail({
               </div>
             }
           />
+          {knowledgeProject === null ? null : (
+            <SettingsRow
+              title={gt`Knowledge`}
+              description={gt`Memory, Artifacts and wiki shared by threads in this project.`}
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  render={
+                    <Link
+                      to="/projects/$environmentId/$projectId/knowledge/memory"
+                      params={{
+                        environmentId: knowledgeProject.environmentId,
+                        projectId: knowledgeProject.id,
+                      }}
+                    />
+                  }
+                >
+                  <T>Open project knowledge</T>
+                </Button>
+              }
+            />
+          )}
           {canOrganize ? (
             <>
               <SettingsRow

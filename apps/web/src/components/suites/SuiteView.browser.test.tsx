@@ -2,6 +2,8 @@ import {
   DEFAULT_SUITE_ATTENTION,
   DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
+  ProjectId,
+  type ProjectKnowledgeSummary,
   SuiteId,
   ThreadId,
 } from "@kcode/contracts";
@@ -43,7 +45,49 @@ const state = vi.hoisted(() => ({
   canOperate: true,
   runs: [] as ReadonlyArray<unknown>,
   chatViewProps: null as unknown,
+  project: null as unknown,
+  projectServerConfig: null as unknown,
+  projectSummary: null as unknown as ProjectKnowledgeSummary,
+  projectCommands: null as unknown as {
+    writeProjectMemory: unknown;
+    forgetProjectMemory: unknown;
+    undoProjectMemory: unknown;
+    writeProjectArtifact: unknown;
+    deleteProjectArtifact: unknown;
+  },
+  listProjectMemories: vi.fn(),
+  readProjectArtifact: vi.fn(),
+  writeProjectMemory: vi.fn(),
+  forgetProjectMemory: vi.fn(),
+  undoProjectMemory: vi.fn(),
+  writeProjectArtifact: vi.fn(),
+  deleteProjectArtifact: vi.fn(),
 }));
+
+vi.mock(import("../../state/projectKnowledge"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  const command = () => ({ permissionAtom: () => allowed });
+  const projectCommands = {
+    writeProjectMemory: command(),
+    forgetProjectMemory: command(),
+    undoProjectMemory: command(),
+    writeProjectArtifact: command(),
+    deleteProjectArtifact: command(),
+  };
+  state.projectCommands = projectCommands;
+  return {
+    ...actual,
+    projectKnowledgeQueries: {
+      listMemories: "project-list-memories",
+      listArtifacts: "project-list-artifacts",
+      readArtifact: "project-read-artifact",
+    } as never,
+    projectKnowledgeCommands: projectCommands as never,
+    useProjectKnowledgeSummary: (() => state.projectSummary) as never,
+  };
+});
 
 vi.mock(import("../../state/suites"), async () => {
   const { Atom } = await import("effect/reactivity");
@@ -112,8 +156,31 @@ vi.mock(import("../../state/use-atom-command"), async () => {
     [suiteCommands.approveAllMemoryConsolidationProposals, vi.fn()],
     [suiteCommands.undoMemoryConsolidationRun, vi.fn()],
   ]);
-  return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
+  return {
+    useAtomCommand: ((command: unknown) => {
+      const known = byCommand.get(command);
+      if (known !== undefined) return known;
+      if (command === state.projectCommands?.writeProjectMemory) return state.writeProjectMemory;
+      if (command === state.projectCommands?.forgetProjectMemory) return state.forgetProjectMemory;
+      if (command === state.projectCommands?.undoProjectMemory) return state.undoProjectMemory;
+      if (command === state.projectCommands?.writeProjectArtifact)
+        return state.writeProjectArtifact;
+      if (command === state.projectCommands?.deleteProjectArtifact) {
+        return state.deleteProjectArtifact;
+      }
+      return vi.fn();
+    }) as never,
+  };
 });
+
+vi.mock(import("../../state/use-atom-query-runner"), () => ({
+  useAtomQueryRunner: ((family: unknown) =>
+    family === "project-list-memories"
+      ? state.listProjectMemories
+      : family === "project-read-artifact"
+        ? state.readProjectArtifact
+        : vi.fn()) as never,
+}));
 
 // The Suite agent's own chat and the sidebar's status indicators have their own tests.
 vi.mock(import("../ChatView"), () => ({
@@ -140,6 +207,13 @@ vi.mock(import("../../state/entities"), () => ({
     ref !== null && String(ref.threadId) === COORDINATOR_THREAD_ID
       ? { environmentId, projection: { runs: state.runs } }
       : null) as never,
+  useProject: (() => state.project) as never,
+  useProjects: (() => (state.project === null ? [] : [state.project])) as never,
+  useProjectSnapshotReadyEnvironmentIds: (() => new Set([environmentId])) as never,
+  useServerConfigs: (() =>
+    new Map(
+      state.projectServerConfig === null ? [] : [[environmentId, state.projectServerConfig]],
+    )) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => {
   const actual = await original();
@@ -149,6 +223,7 @@ vi.mock(import("../../state/use-orchestration-command"), () => ({
   useOrchestrationCommand: (() => state.interruptTurn) as never,
 }));
 
+import { ProjectKnowledgeView } from "../projects/ProjectKnowledgeView";
 import { SuiteView } from "./SuiteView";
 
 const ARTIFACTS = [
@@ -948,4 +1023,122 @@ it("clamps the details pane to the row and follows the keyboard and double-click
   } finally {
     styles.remove();
   }
+});
+
+const knowledgeProjectId = ProjectId.make("project-knowledge");
+const knowledgeProject = {
+  id: knowledgeProjectId,
+  environmentId,
+  title: "Web App",
+  hasCustomTitle: true,
+  workspaceRoot: "/work/web-app",
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  scripts: [],
+};
+
+function resetProjectKnowledge(enabled = true) {
+  vi.clearAllMocks();
+  state.project = knowledgeProject;
+  state.projectServerConfig = {
+    scratchWorkspaceRoot: null,
+    settings: { projectKnowledge: { enabled } },
+  };
+  state.projectSummary = {
+    projectId: knowledgeProjectId,
+    memoryCount: 1,
+    artifacts: [
+      {
+        name: "plan.md",
+        revision: 4,
+        updatedAt: "2026-02-01T00:00:00.000Z",
+        updatedByThreadId: null,
+        size: 18,
+      },
+    ],
+    wikiEnabled: false,
+    wikiSchedule: "off",
+    revision: 1,
+  };
+  state.listProjectMemories.mockResolvedValue(
+    AsyncResult.success({
+      entries: [
+        {
+          key: "workspace",
+          text: "This project keeps its plan in an Artifact.",
+          kind: "fact",
+          updatedAt: "2026-02-01T00:00:00.000Z",
+          updatedByThreadId: null,
+          origin: "owner",
+          versions: 0,
+        },
+      ],
+      total: 1,
+      hasMore: false,
+    }),
+  );
+  state.readProjectArtifact.mockImplementation(async ({ input }: { input: { name: string } }) =>
+    AsyncResult.success({
+      ...state.projectSummary.artifacts[0]!,
+      name: input.name,
+      content: "The project plan.",
+    }),
+  );
+  state.writeProjectMemory.mockResolvedValue(AsyncResult.success({ entry: null, total: 1 }));
+  state.forgetProjectMemory.mockResolvedValue(AsyncResult.success({ removed: true, total: 0 }));
+  state.undoProjectMemory.mockResolvedValue(AsyncResult.success({ entry: null }));
+  state.writeProjectArtifact.mockResolvedValue(AsyncResult.success(null));
+  state.deleteProjectArtifact.mockResolvedValue(AsyncResult.success({ removed: true }));
+}
+
+async function mountProjectKnowledge(tab: "memory" | "artifacts", artifact: string | null = null) {
+  const container = document.createElement("div");
+  container.style.width = "900px";
+  container.style.height = "900px";
+  return render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ProjectKnowledgeView
+        environmentId={environmentId}
+        projectId={knowledgeProjectId}
+        tab={tab}
+        artifact={artifact}
+      />
+    </RegistryContext.Provider>,
+    { container },
+  );
+}
+
+it("shows the project's memory entries and Artifacts", async () => {
+  resetProjectKnowledge();
+  await using memoryScreen = await mountProjectKnowledge("memory");
+  await expect
+    .element(memoryScreen.getByText("This project keeps its plan in an Artifact."))
+    .toBeVisible();
+  await expect.element(memoryScreen.getByText("Web App")).toBeVisible();
+  expect(state.listProjectMemories).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: knowledgeProjectId, limit: 10 },
+  });
+
+  await using artifactsScreen = await mountProjectKnowledge("artifacts", "plan.md");
+  await expect.element(artifactsScreen.getByTestId("artifact-markdown")).toBeVisible();
+  expect(state.readProjectArtifact).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: knowledgeProjectId, name: "plan.md" },
+  });
+  expect(artifactsScreen.getByTestId("artifact-markdown").element().textContent).toContain(
+    "The project plan.",
+  );
+});
+
+it("shows the off state for an ineligible project", async () => {
+  resetProjectKnowledge(false);
+  await using screen = await mountProjectKnowledge("memory");
+  await expect
+    .element(screen.getByText("Project knowledge is off for this project."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Open settings" })).toBeVisible();
+  expect(state.listProjectMemories).not.toHaveBeenCalled();
 });

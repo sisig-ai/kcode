@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/models"
 import { scopedThreadKey, scopeThreadRef } from "@kcode/client-runtime/environment";
 import { groupIconFallbacks } from "@kcode/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@kcode/contracts";
-import { ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
+import { BookOpenIcon, ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
@@ -46,6 +46,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot | null) => void;
   onNewThread?: ((group: SidebarProjectSnapshot) => void) | undefined;
+  onProjectKnowledge?: ((group: SidebarProjectSnapshot) => void) | undefined;
   onContextMenu?:
     | ((
         group: SidebarProjectSnapshot,
@@ -86,6 +87,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         }
       : undefined;
   const onNewThread = props.onNewThread;
+  const onProjectKnowledge = props.onProjectKnowledge;
   return (
     <li data-testid="sidebar-project-folder" className="list-none">
       <div
@@ -148,29 +150,52 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             ) : null}
           </span>
         ) : null}
-        {group !== null && onNewThread !== undefined ? (
+        {group !== null && (onNewThread !== undefined || onProjectKnowledge !== undefined) ? (
           <span className="absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  data-sidebar-action-for={rowId}
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={gt`New thread in ${{ project: group.displayName }}`}
-                  onClick={() => onNewThread(group)}
-                />
-              }
-              label={
-                <>
-                  <T>
-                    New thread in <Var>{group.displayName}</Var>
-                  </T>
-                </>
-              }
-            >
-              <PlusIcon aria-hidden className="size-3.5" />
-            </SharedTooltipTrigger>
+            {onProjectKnowledge === undefined ? null : (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    data-sidebar-action-for={rowId}
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    aria-label={gt`Project knowledge`}
+                    onClick={() => onProjectKnowledge(group)}
+                  />
+                }
+                label={
+                  <>
+                    <T>Project knowledge</T>
+                  </>
+                }
+              >
+                <BookOpenIcon aria-hidden className="size-3.5" />
+              </SharedTooltipTrigger>
+            )}
+            {onNewThread === undefined ? null : (
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    data-sidebar-action-for={rowId}
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    aria-label={gt`New thread in ${{ project: group.displayName }}`}
+                    onClick={() => onNewThread(group)}
+                  />
+                }
+                label={
+                  <>
+                    <T>
+                      New thread in <Var>{group.displayName}</Var>
+                    </T>
+                  </>
+                }
+              >
+                <PlusIcon aria-hidden className="size-3.5" />
+              </SharedTooltipTrigger>
+            )}
           </span>
         ) : null}
       </div>

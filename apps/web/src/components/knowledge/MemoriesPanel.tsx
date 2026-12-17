@@ -1,0 +1,455 @@
+import { scopeThreadRef } from "@kcode/client-runtime/environment";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentId, SuiteMemoryEntry, SuiteMemoryOrigin } from "@kcode/contracts";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { PencilIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { useQuietThreadShell } from "../../state/entities";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { toastManager } from "../ui/toast";
+import { SuiteListFilter, SuiteListMore } from "../suites/SuiteListMore";
+import { SuitePanelHeader } from "../suites/SuitePanelHeader";
+
+const MEMORY_KIND_LABELS = {
+  preference: msg("Preference"),
+  project: msg("Project"),
+  thread: msg("Thread"),
+  fact: msg("Fact"),
+};
+
+const PROPOSAL_KEY_SUFFIX = "-proposal";
+
+/** The first page the Memories tab asks for, and how many more each later request adds. */
+const INITIAL_PAGE_SIZE = 10;
+const NEXT_PAGE_SIZE = 20;
+/** Typing pauses this long before the filter becomes a server query. */
+const FILTER_DEBOUNCE_MS = 200;
+
+export interface KnowledgeMemoriesSource {
+  readonly environmentId: EnvironmentId;
+  readonly scopeKey: string;
+  readonly memoryVersion: string | number;
+  readonly filterPlaceholder: string;
+  readonly emptyText: ReactNode;
+  readonly errorText: ReactNode;
+  readonly originLabels: Record<SuiteMemoryOrigin, string | Msg>;
+  readonly helperText?: ReactNode;
+  readonly footer?: ReactNode;
+  readonly canCorrect: boolean;
+  readonly canUndo: boolean;
+  readonly canForget: boolean;
+  readonly loadMemories: (input: {
+    readonly limit: number;
+    readonly offset?: number;
+    readonly query?: string;
+  }) => Promise<
+    AtomCommandResult<
+      {
+        readonly entries: ReadonlyArray<SuiteMemoryEntry>;
+        readonly total?: number;
+        readonly hasMore?: boolean;
+      },
+      unknown
+    >
+  >;
+  readonly writeMemory: (input: {
+    readonly key: string;
+    readonly text: string;
+    readonly kind: SuiteMemoryEntry["kind"];
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly forgetMemory: (input: {
+    readonly key: string;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly undoMemory: (input: {
+    readonly key: string;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+}
+
+type MemoryPagesState =
+  | { readonly status: "loading" }
+  | { readonly status: "error" }
+  | {
+      readonly status: "ready";
+      readonly entries: ReadonlyArray<SuiteMemoryEntry>;
+      readonly total: number;
+      readonly hasMore: boolean;
+    };
+
+function dedupeByKey(entries: ReadonlyArray<SuiteMemoryEntry>): ReadonlyArray<SuiteMemoryEntry> {
+  const seen = new Set<string>();
+  const unique: Array<SuiteMemoryEntry> = [];
+  for (const entry of entries) {
+    if (seen.has(entry.key)) continue;
+    seen.add(entry.key);
+    unique.push(entry);
+  }
+  return unique;
+}
+
+function useKnowledgeMemoryPages(
+  environmentId: EnvironmentId,
+  scopeKey: string,
+  memoryVersion: string | number,
+  filter: string,
+  loadMemories: KnowledgeMemoriesSource["loadMemories"],
+): {
+  readonly state: MemoryPagesState;
+  readonly loadingMore: boolean;
+  readonly loadMore: () => void;
+  readonly reload: () => void;
+} {
+  const [state, setState] = useState<MemoryPagesState>({ status: "loading" });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [query, setQuery] = useState(filter.trim());
+  const requestSequence = useRef(0);
+  const loadedCount = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const queryRef = useRef(query);
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- waits for a pause in typing, then turns the filter into a server query that starts at the first page
+  useEffect(() => {
+    const next = filter.trim();
+    const timer = window.setTimeout(() => {
+      if (queryRef.current === next) return;
+      queryRef.current = next;
+      loadedCount.current = 0;
+      setQuery(next);
+    }, FILTER_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [filter]);
+
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the scope's memories from the server, and again whenever its version, the filter, or an explicit reload changes
+  useEffect(() => {
+    const requestId = ++requestSequence.current;
+    const limit = Math.max(loadedCount.current, INITIAL_PAGE_SIZE);
+    void loadMemories({
+      limit,
+      ...(query.length === 0 ? {} : { query }),
+    }).then((result) => {
+      if (requestId !== requestSequence.current) return;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      if (result._tag === "Failure") {
+        loadedCount.current = 0;
+        setState({ status: "error" });
+        return;
+      }
+      const entries = dedupeByKey(result.value.entries);
+      loadedCount.current = entries.length;
+      setState({
+        status: "ready",
+        entries,
+        total: result.value.total ?? entries.length,
+        hasMore: result.value.hasMore ?? false,
+      });
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a changed scope version, filter, or explicit reload re-reads the list, and the loaded count is read from its ref so loading another page does not restart the request
+  }, [environmentId, loadMemories, memoryVersion, query, reloadNonce, scopeKey]);
+
+  const loadMore = () => {
+    if (state.status !== "ready" || !state.hasMore || loadingMoreRef.current) return;
+    const requestId = ++requestSequence.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    const offset = state.entries.length;
+    void loadMemories({
+      limit: NEXT_PAGE_SIZE,
+      offset,
+      ...(query.length === 0 ? {} : { query }),
+    }).then((result) => {
+      if (requestId !== requestSequence.current) return;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      if (result._tag === "Failure") return;
+      const entries = dedupeByKey([...state.entries, ...result.value.entries]);
+      loadedCount.current = entries.length;
+      setState({
+        status: "ready",
+        entries,
+        total: result.value.total ?? entries.length,
+        hasMore: result.value.hasMore ?? false,
+      });
+    });
+  };
+
+  return {
+    state,
+    loadingMore,
+    loadMore,
+    reload: () => setReloadNonce((nonce) => nonce + 1),
+  };
+}
+
+export function MemoriesPanel({ source }: { readonly source: KnowledgeMemoriesSource }) {
+  const gt = useGT();
+  const m = useMessages();
+  const [filter, setFilter] = useState("");
+  const memories = useKnowledgeMemoryPages(
+    source.environmentId,
+    source.scopeKey,
+    source.memoryVersion,
+    filter,
+    source.loadMemories,
+  );
+  const environmentId = source.environmentId;
+
+  const correct = async (entry: SuiteMemoryEntry, text: string): Promise<boolean> => {
+    const result = await source.writeMemory({ key: entry.key, text, kind: entry.kind });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't save that correction.`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+      });
+      return false;
+    }
+    memories.reload();
+    return true;
+  };
+
+  const undo = async (key: string) => {
+    const result = await source.undoMemory({ key });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't undo that change.`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+      });
+      return;
+    }
+    memories.reload();
+  };
+
+  const forget = async (key: string): Promise<boolean> => {
+    const result = await source.forgetMemory({ key });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't forget that memory.`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+      });
+      return false;
+    }
+    memories.reload();
+    return true;
+  };
+
+  if (
+    memories.state.status === "loading" ||
+    memories.state.status === "error" ||
+    memories.state.entries.length === 0
+  ) {
+    const filtering = filter.trim().length > 0;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <SuitePanelHeader title={<T>Memories</T>} />
+        {source.helperText}
+        <SuiteListFilter
+          value={filter}
+          onValueChange={setFilter}
+          placeholder={source.filterPlaceholder}
+        />
+        <p className="px-3 py-4 text-muted-foreground text-xs">
+          {memories.state.status === "loading" ? (
+            <T>Loading</T>
+          ) : memories.state.status === "error" ? (
+            source.errorText
+          ) : filtering ? (
+            <T>No matches</T>
+          ) : (
+            source.emptyText
+          )}
+        </p>
+        {source.footer}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <SuitePanelHeader title={<T>Memories</T>} />
+      {source.helperText}
+      <SuiteListFilter
+        value={filter}
+        onValueChange={setFilter}
+        placeholder={source.filterPlaceholder}
+      />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <ul className="flex flex-col divide-y divide-border/50">
+          {memories.state.entries.map((entry) => (
+            <MemoryRow
+              key={entry.key}
+              entry={entry}
+              environmentId={environmentId}
+              originLabels={source.originLabels}
+              canCorrect={source.canCorrect}
+              canUndo={source.canUndo}
+              canForget={source.canForget}
+              onCorrect={correct}
+              onUndo={(key) => void undo(key)}
+              onForget={forget}
+            />
+          ))}
+        </ul>
+        <SuiteListMore
+          hasMore={memories.state.hasMore}
+          loading={memories.loadingMore}
+          onLoadMore={memories.loadMore}
+        />
+        {source.footer}
+      </div>
+    </div>
+  );
+}
+
+function MemoryRow({
+  entry,
+  environmentId,
+  originLabels,
+  canCorrect,
+  canUndo,
+  canForget,
+  onCorrect,
+  onUndo,
+  onForget,
+}: {
+  readonly entry: SuiteMemoryEntry;
+  readonly environmentId: EnvironmentId;
+  readonly originLabels: Record<SuiteMemoryOrigin, string | Msg>;
+  readonly canCorrect: boolean;
+  readonly canUndo: boolean;
+  readonly canForget: boolean;
+  readonly onCorrect: (entry: SuiteMemoryEntry, text: string) => Promise<boolean>;
+  readonly onUndo: (key: string) => void;
+  readonly onForget: (key: string) => Promise<boolean>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [correcting, setCorrecting] = useState(false);
+  const [correction, setCorrection] = useState("");
+  const [saving, setSaving] = useState(false);
+  const origin = entry.origin ?? (entry.kind === "preference" ? "owner" : "coordinator");
+  const authorRef =
+    origin === "owner" || entry.updatedByThreadId === undefined || entry.updatedByThreadId === null
+      ? null
+      : scopeThreadRef(environmentId, entry.updatedByThreadId);
+  const authorShell = useQuietThreadShell(authorRef);
+  const author = authorShell?.title.trim() ?? null;
+  const date = formatRelativeTimeLabel(entry.updatedAt, undefined, m);
+
+  const startCorrecting = () => {
+    setCorrection(entry.text);
+    setCorrecting(true);
+  };
+
+  const saveCorrection = async () => {
+    setSaving(true);
+    const saved = await onCorrect(entry, correction.trim());
+    setSaving(false);
+    if (!saved) return;
+    setCorrecting(false);
+    setCorrection("");
+  };
+
+  return (
+    <li className="flex flex-col gap-1 px-3 py-2">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="min-w-0 truncate font-medium text-foreground text-xs">
+              {entry.key}
+            </span>
+            <Badge size="sm" variant="outline">
+              {m(MEMORY_KIND_LABELS[entry.kind])}
+            </Badge>
+            <Badge size="sm" variant="secondary">
+              {m(originLabels[origin])}
+            </Badge>
+            {entry.key.endsWith(PROPOSAL_KEY_SUFFIX) ? (
+              <Badge size="sm" variant="warning">
+                <T>Proposal</T>
+              </Badge>
+            ) : null}
+          </div>
+          {correcting ? null : (
+            <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
+              {entry.text}
+            </p>
+          )}
+          {correcting ? null : (
+            <p className="text-muted-foreground text-xs opacity-70">
+              {author === null || author.length === 0 ? date : gt`${{ author }} · ${{ date }}`}
+            </p>
+          )}
+        </div>
+        {correcting ? null : (
+          <div className="flex shrink-0 items-center">
+            {entry.versions === undefined || entry.versions <= 0 ? null : (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={gt`Undo ${{ key: entry.key }}`}
+                disabled={!canUndo}
+                onClick={() => onUndo(entry.key)}
+              >
+                <Undo2Icon />
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={gt`Correct ${{ key: entry.key }}`}
+              disabled={!canCorrect}
+              onClick={startCorrecting}
+            >
+              <PencilIcon />
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={gt`Forget ${{ key: entry.key }}`}
+              disabled={!canForget}
+              onClick={() => void onForget(entry.key)}
+            >
+              <Trash2Icon />
+            </Button>
+          </div>
+        )}
+      </div>
+      {correcting ? (
+        <div className="flex flex-col gap-1">
+          <Input
+            size="compact"
+            value={correction}
+            aria-label={gt`Correction for ${{ key: entry.key }}`}
+            onChange={(event) => setCorrection(event.target.value)}
+          />
+          <div className="flex items-center justify-end gap-1">
+            <Button size="micro" variant="ghost" onClick={() => setCorrecting(false)}>
+              <T>Cancel</T>
+            </Button>
+            <Button
+              size="micro"
+              disabled={saving || correction.trim().length === 0 || !canCorrect}
+              onClick={() => void saveCorrection()}
+            >
+              <T>Save</T>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}

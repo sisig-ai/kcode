@@ -26286,5 +26286,27 @@
         "other": [["count"], " twierdzeń oczekuje"]
       }
     ]
-  ]
+  ],
+  "880d2c39fdaa390d": "Otwórz wiedzę projektu",
+  "7bb532bc0ef9ab8b": "Wiedza projektu",
+  "77d56d1f6cb66192": ["Wiedza projektu: ", ["project"]],
+  "823b868840e27037": "Nie ma jeszcze artefaktów. Wątki w tym projekcie piszą tutaj wspólne dokumenty.",
+  "bbb056dfb2f5537f": "Artefakty",
+  "adbdbf92ce811861": "Ścieżka wiedzy projektu",
+  "6dd5cf9e2fc09877": "Wiedza projektu jest wyłączona dla tego projektu.",
+  "46dd1c4eaaa202a0": "Otwórz ustawienia",
+  "24c0237ec82ed033": "Wiedza",
+  "81ef75c72d86a1a3": "Nie ma jeszcze wspomnień. Wątki w tym projekcie dzielą się tutaj decyzjami i faktami.",
+  "598cac1aa6f529be": "Nie udało się wczytać wspomnień tego projektu.",
+  "3805c432e0c1ddfd": [
+    "Wpisane przez Ciebie wpisy są chronione. Zmiana wątku w jednym z nich przychodzi jako propozycja z kluczem kończącym się na ",
+    { "t": "code", "i": 1, "c": "-proposal" },
+    ". Zaakceptuj ją, edytując swój wpis, albo odrzuć, zapominając propozycję."
+  ],
+  "fbbb8c3a5baf67b1": "Wiedza",
+  "c32dbd21c0f38df7": "Wspomnienia, artefakty i wiki współdzielone przez wątki w tym projekcie.",
+  "6c09f794396978fb": "Otwórz wiedzę projektu",
+  "7950a427d02f7b11": "Wątki w projekcie współdzielą pamięć, artefakty i wiki dla tego projektu. Wątki Suite nadal najpierw korzystają z wiedzy swojej Suite.",
+  "1fd558200633fe89": "projekt wspomnienia artefakty wiki wspólne wątki wiedza",
+  "cadbf68f19ffacc0": "Wiedza projektu"
 }

@@ -416,6 +416,7 @@ export function buildProjectActionItems(input: {
   valuePrefix: string;
   icon: (project: CommandPaletteProject) => ReactNode;
   runProject: (project: CommandPaletteProject) => Promise<void>;
+  title?: (project: CommandPaletteProject) => string;
   searchTerms?: (project: CommandPaletteProject) => ReadonlyArray<string>;
   renderDescription?: (project: CommandPaletteProject) => ReactNode;
   shortcutCommand?: KeybindingCommand;
@@ -433,7 +434,7 @@ export function buildProjectActionItems(input: {
         ...(pathTerm ? [pathTerm] : []),
         ...(input.searchTerms?.(project) ?? []),
       ],
-      title: project.displayName,
+      title: input.title?.(project) ?? project.displayName,
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
       descriptionBelow: true,
       icon: input.icon(project),
@@ -443,6 +444,63 @@ export function buildProjectActionItems(input: {
         await input.runProject(project);
       },
     };
+  });
+}
+
+export function buildProjectKnowledgeActionItem(
+  input: {
+    readonly project: Pick<CommandPaletteProject, "environmentId" | "id" | "displayName"> | null;
+    readonly eligible: boolean;
+    readonly icon: ReactNode;
+    readonly run: (project: Pick<CommandPaletteProject, "environmentId" | "id">) => Promise<void>;
+  },
+  resolve: MessageResolver = m,
+): CommandPaletteActionItem | null {
+  if (input.project === null || !input.eligible) return null;
+  const project = input.project;
+  return {
+    kind: "action",
+    value: "action:project-knowledge",
+    searchTerms: [
+      resolve(msg("Open project knowledge")),
+      resolve(msg("Project knowledge")),
+      "knowledge",
+      "memory",
+      "artifacts",
+      "wiki",
+      project.displayName,
+    ],
+    title: resolve(msg("Open project knowledge")),
+    description: project.displayName,
+    icon: input.icon,
+    run: async () => {
+      await input.run(project);
+    },
+  };
+}
+
+export function buildProjectKnowledgeSearchItems(
+  input: {
+    readonly projects: ReadonlyArray<CommandPaletteProject>;
+    readonly eligible: (project: CommandPaletteProject) => boolean;
+    readonly icon: (project: CommandPaletteProject) => ReactNode;
+    readonly runProjectKnowledge: (project: CommandPaletteProject) => Promise<void>;
+  },
+  resolve: MessageResolver = m,
+): CommandPaletteActionItem[] {
+  return buildProjectActionItems({
+    projects: input.projects.filter(input.eligible),
+    valuePrefix: "project-knowledge",
+    icon: input.icon,
+    runProject: input.runProjectKnowledge,
+    title: (project) => resolve(msg`Project knowledge: ${{ project: project.displayName }}`),
+    searchTerms: () => [
+      resolve(msg("Project knowledge")),
+      "knowledge",
+      "memory",
+      "artifacts",
+      "wiki",
+    ],
   });
 }
 

@@ -720,6 +720,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sort projects sidebar manual created recent")],
   },
   {
+    id: "project-knowledge",
+    title: msg("Project knowledge"),
+    to: "/settings/general",
+    searchTerms: [msg("project memory artifacts wiki shared threads knowledge")],
+  },
+  {
     id: "snooze-options",
     title: msg("Snooze options"),
     to: "/settings/threads",

@@ -2,12 +2,14 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@kcode/contracts";
 import { groupIconFallbacks } from "@kcode/client-runtime/state/project-grouping";
 import { projectSearchPathTerm } from "@kcode/shared/paletteSearch";
 import { T, useGT } from "gt-react";
+import { BookOpenIcon } from "lucide-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
+  buildProjectKnowledgeSearchItems,
   type CommandPaletteItemPin,
   type CommandPaletteProject,
   ITEM_ICON_CLASS,
@@ -30,6 +32,11 @@ interface ProjectItemsInput {
   readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }
 
+interface ProjectKnowledgeItemsInput {
+  readonly eligible: (project: CommandPaletteProject) => boolean;
+  readonly runProjectKnowledge: (project: CommandPaletteProject) => Promise<void>;
+}
+
 /** A grouped project shows a nested checkout's icon when its own has none, as the sidebar does. */
 function projectFaviconIcon(input: ProjectItemsInput) {
   return (project: CommandPaletteProject) => (
@@ -46,12 +53,15 @@ function projectFaviconIcon(input: ProjectItemsInput) {
 }
 
 /** Projects as root search results; a grouped project matches on every member. */
-export function buildProjectSearchItems(input: ProjectItemsInput, resolve: MessageResolver = m) {
+export function buildProjectSearchItems(
+  input: ProjectItemsInput & { readonly knowledge?: ProjectKnowledgeItemsInput | undefined },
+  resolve: MessageResolver = m,
+) {
   const membersOf = (project: CommandPaletteProject) =>
     input.projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`)?.memberProjects ?? [
       project,
     ];
-  return buildProjectActionItems({
+  const projectItems = buildProjectActionItems({
     projects: input.projects,
     valuePrefix: "project",
     searchTerms: (project) =>
@@ -84,6 +94,19 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
   });
+  if (input.knowledge === undefined) return projectItems;
+  return [
+    ...projectItems,
+    ...buildProjectKnowledgeSearchItems(
+      {
+        projects: input.projects,
+        eligible: input.knowledge.eligible,
+        icon: () => <BookOpenIcon className={ITEM_ICON_CLASS} />,
+        runProjectKnowledge: input.knowledge.runProjectKnowledge,
+      },
+      resolve,
+    ),
+  ];
 }
 
 /** Projects as targets of the "New thread in..." submenu. */

@@ -24709,5 +24709,27 @@
         "other": [["count"], " affirmations en attente"]
       }
     ]
-  ]
+  ],
+  "880d2c39fdaa390d": "Ouvrir la connaissance du projet",
+  "7bb532bc0ef9ab8b": "Connaissance du projet",
+  "77d56d1f6cb66192": ["Connaissance du projet : ", ["project"]],
+  "823b868840e27037": "Aucun artefact pour l’instant. Les fils de ce projet rédigent ici leurs documents partagés.",
+  "bbb056dfb2f5537f": "Artefacts",
+  "adbdbf92ce811861": "Fil d’Ariane de la connaissance du projet",
+  "6dd5cf9e2fc09877": "La connaissance du projet est désactivée pour ce projet.",
+  "46dd1c4eaaa202a0": "Ouvrir les paramètres",
+  "24c0237ec82ed033": "Connaissance",
+  "81ef75c72d86a1a3": "Aucun souvenir pour l’instant. Les fils de ce projet partagent ici décisions et faits.",
+  "598cac1aa6f529be": "Je n’ai pas pu charger les souvenirs de ce projet.",
+  "3805c432e0c1ddfd": [
+    "Les entrées que vous avez écrites sont protégées. La modification d’un fil sur l’une d’elles arrive sous forme de proposition avec une clé se terminant par ",
+    { "t": "code", "i": 1, "c": "-proposal" },
+    ". Acceptez-la en modifiant votre entrée, ou ignorez-la en oubliant la proposition."
+  ],
+  "fbbb8c3a5baf67b1": "Connaissance",
+  "c32dbd21c0f38df7": "Souvenirs, artefacts et wiki partagés par les fils de ce projet.",
+  "6c09f794396978fb": "Ouvrir la connaissance du projet",
+  "7950a427d02f7b11": "Les fils d’un projet partagent la mémoire, les artefacts et un wiki pour ce projet. Les fils Suite utilisent toujours d’abord la connaissance de leur Suite.",
+  "1fd558200633fe89": "projet souvenirs artefacts wiki partagés fils connaissance",
+  "cadbf68f19ffacc0": "Connaissance du projet"
 }

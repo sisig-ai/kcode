@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@kcode/contracts";
+import { type EnvironmentId, type ProjectId, type ScopedProjectRef } from "@kcode/contracts";
 import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
 import {
   dropThreadContext,
@@ -156,6 +156,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
+import { findProjectKnowledgeTarget } from "../state/projectKnowledge";
 import { suiteCommands, useSuites } from "../state/suites";
 import { suiteMemberThreadKeys, suiteOfThreadKey } from "@kcode/client-runtime/state/suites";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -1094,6 +1095,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setProjectGroupPinned,
     toggleProjectGroupPin,
   } = useProjectPin();
+  const openProjectKnowledge = useStableCallback(
+    (target: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId }) => {
+      if (isMobile) {
+        setOpenMobile(false);
+      }
+      void router.navigate({
+        to: "/projects/$environmentId/$projectId/knowledge/memory",
+        params: { environmentId: target.environmentId, projectId: target.projectId },
+      });
+    },
+  );
   const handleProjectSettings = useStableCallback(
     (
       event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
@@ -1126,11 +1138,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       const api = readLocalApi();
       if (!api) return;
+      const knowledgeTarget = findProjectKnowledgeTarget(group.memberProjects, serverConfigs);
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
               { id: "new-thread", label: gt`New thread` },
+              ...(knowledgeTarget === null
+                ? []
+                : [{ id: "project-knowledge", label: gt`Project knowledge`, icon: "book-open" }]),
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
                 ? [
@@ -1149,6 +1165,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "project-knowledge":
+            if (knowledgeTarget !== null) openProjectKnowledge(knowledgeTarget);
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3346,6 +3365,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       for (const folder of projectFolders) {
                         const folderRow = sidebarFolderRowId(folder.folderKey);
                         const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                        const knowledgeTarget =
+                          folder.group === null
+                            ? null
+                            : findProjectKnowledgeTarget(
+                                folder.group.memberProjects,
+                                serverConfigs,
+                              );
                         items.push(
                           <SidebarProjectFolderHeader
                             key={`project-folder:${folder.folderKey}`}
@@ -3356,6 +3382,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onToggle={toggleProjectFolder}
                             onNewThread={
                               folder.group === null ? undefined : startThreadInProjectFolder
+                            }
+                            onProjectKnowledge={
+                              knowledgeTarget === null
+                                ? undefined
+                                : () => openProjectKnowledge(knowledgeTarget)
                             }
                             onContextMenu={
                               folder.group === null ? undefined : handleProjectFolderContextMenu

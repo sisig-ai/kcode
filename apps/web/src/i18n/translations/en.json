@@ -24309,5 +24309,27 @@
         "other": [["count"], " claims waiting"]
       }
     ]
-  ]
+  ],
+  "880d2c39fdaa390d": "Open project knowledge",
+  "7bb532bc0ef9ab8b": "Project knowledge",
+  "77d56d1f6cb66192": ["Project knowledge: ", ["project"]],
+  "823b868840e27037": "No artifacts yet. Threads in this project write shared documents here.",
+  "bbb056dfb2f5537f": "Artifacts",
+  "adbdbf92ce811861": "Project knowledge breadcrumb",
+  "6dd5cf9e2fc09877": "Project knowledge is off for this project.",
+  "46dd1c4eaaa202a0": "Open settings",
+  "24c0237ec82ed033": "Knowledge",
+  "81ef75c72d86a1a3": "No memories yet. Threads in this project share decisions and facts here.",
+  "598cac1aa6f529be": "I couldn't load this project's memories.",
+  "3805c432e0c1ddfd": [
+    "Entries you wrote are protected. A thread's change to one arrives as a proposal with a key ending in ",
+    { "t": "code", "i": 1, "c": "-proposal" },
+    ". Accept it by editing your entry, or dismiss it by forgetting the proposal."
+  ],
+  "fbbb8c3a5baf67b1": "Knowledge",
+  "c32dbd21c0f38df7": "Memory, Artifacts and wiki shared by threads in this project.",
+  "6c09f794396978fb": "Open project knowledge",
+  "7950a427d02f7b11": "Threads in a project share memory, Artifacts and a wiki for that project. Suite threads still use their Suite's knowledge first.",
+  "1fd558200633fe89": "project memory artifacts wiki shared threads knowledge",
+  "cadbf68f19ffacc0": "Project knowledge"
 }

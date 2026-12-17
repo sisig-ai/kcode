@@ -24665,5 +24665,27 @@
         "other": [["count"], " Aussagen warten"]
       }
     ]
-  ]
+  ],
+  "880d2c39fdaa390d": "Projektwissen öffnen",
+  "7bb532bc0ef9ab8b": "Projektwissen",
+  "77d56d1f6cb66192": ["Projektwissen: ", ["project"]],
+  "823b868840e27037": "Noch keine Artefakte. Threads in diesem Projekt schreiben hier gemeinsame Dokumente.",
+  "bbb056dfb2f5537f": "Artefakte",
+  "adbdbf92ce811861": "Projektwissen-Navigation",
+  "6dd5cf9e2fc09877": "Projektwissen ist für dieses Projekt deaktiviert.",
+  "46dd1c4eaaa202a0": "Einstellungen öffnen",
+  "24c0237ec82ed033": "Wissen",
+  "81ef75c72d86a1a3": "Noch keine Erinnerungen. Threads in diesem Projekt teilen hier Entscheidungen und Fakten.",
+  "598cac1aa6f529be": "Ich konnte die Erinnerungen dieses Projekts nicht laden.",
+  "3805c432e0c1ddfd": [
+    "Von dir geschriebene Einträge sind geschützt. Eine Änderung durch einen Thread daran kommt als Vorschlag mit einem Schlüssel an, der auf ",
+    { "t": "code", "i": 1, "c": "-proposal" },
+    " endet. Übernimm ihn, indem du deinen Eintrag bearbeitest, oder verwirf ihn, indem du den Vorschlag vergisst."
+  ],
+  "fbbb8c3a5baf67b1": "Wissen",
+  "c32dbd21c0f38df7": "Erinnerungen, Artefakte und Wiki, die Threads in diesem Projekt gemeinsam nutzen.",
+  "6c09f794396978fb": "Projektwissen öffnen",
+  "7950a427d02f7b11": "Threads in einem Projekt teilen Erinnerungen, Artefakte und ein Wiki für dieses Projekt. Suite-Threads nutzen weiterhin zuerst die Wissensbasis ihrer Suite.",
+  "1fd558200633fe89": "projekt erinnerungen artefakte wiki gemeinsam threads wissen",
+  "cadbf68f19ffacc0": "Projektwissen"
 }

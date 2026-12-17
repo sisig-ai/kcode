@@ -24448,5 +24448,27 @@
         "other": [["count"], " påståenden väntar"]
       }
     ]
-  ]
+  ],
+  "880d2c39fdaa390d": "Öppna projektkunskap",
+  "7bb532bc0ef9ab8b": "Projektkunskap",
+  "77d56d1f6cb66192": ["Projektkunskap: ", ["project"]],
+  "823b868840e27037": "Inga artefakter än. Trådar i det här projektet skriver delade dokument här.",
+  "bbb056dfb2f5537f": "Artefakter",
+  "adbdbf92ce811861": "Sökväg för projektkunskap",
+  "6dd5cf9e2fc09877": "Projektkunskap är avstängt för det här projektet.",
+  "46dd1c4eaaa202a0": "Öppna inställningar",
+  "24c0237ec82ed033": "Kunskap",
+  "81ef75c72d86a1a3": "Inga minnen än. Trådar i det här projektet delar beslut och fakta här.",
+  "598cac1aa6f529be": "Jag kunde inte läsa in det här projektets minnen.",
+  "3805c432e0c1ddfd": [
+    "Poster du skrev är skyddade. En tråds ändring av en sådan kommer som ett förslag med en nyckel som slutar på ",
+    { "t": "code", "i": 1, "c": "-proposal" },
+    ". Godkänn det genom att redigera din post, eller avvisa det genom att glömma förslaget."
+  ],
+  "fbbb8c3a5baf67b1": "Kunskap",
+  "c32dbd21c0f38df7": "Minnen, artefakter och wiki som delas av trådar i det här projektet.",
+  "6c09f794396978fb": "Öppna projektkunskap",
+  "7950a427d02f7b11": "Trådar i ett projekt delar minne, artefakter och en wiki för projektet. Suite-trådar använder fortfarande sin Suites kunskap först.",
+  "1fd558200633fe89": "projekt minnen artefakter wiki delade trådar kunskap",
+  "cadbf68f19ffacc0": "Projektkunskap"
 }

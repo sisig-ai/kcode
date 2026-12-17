@@ -62,6 +62,7 @@ import {
 import {
   useScopedSettings,
   useScopedSettingsMixed,
+  useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
@@ -937,6 +938,8 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const canWriteSettings = useScopedSettingsWriteAllowed();
+  const mixedProjectKnowledge = useScopedSettingsMixed(["projectKnowledge"]);
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
@@ -1041,6 +1044,37 @@ export function GeneralSettingsPanel() {
                 ))}
               </SelectPopup>
             </Select>
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection id="knowledge" title={gt`Knowledge`}>
+        <SettingsRow
+          {...setting("project-knowledge")}
+          serverScoped
+          settingKeys={["projectKnowledge"]}
+          mixed={mixedProjectKnowledge}
+          description={
+            <T>
+              Threads in a project share memory, Artifacts and a wiki for that project. Suite
+              threads still use their Suite's knowledge first.
+            </T>
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["projectKnowledge"]}
+              checked={settings.projectKnowledge.enabled}
+              disabled={!canWriteSettings}
+              onCheckedChange={(checked) =>
+                updateSettings({
+                  projectKnowledge: {
+                    ...settings.projectKnowledge,
+                    enabled: Boolean(checked),
+                  },
+                })
+              }
+              aria-label={gt`Project knowledge`}
+            />
           }
         />
       </SettingsSection>

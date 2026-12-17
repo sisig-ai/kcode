@@ -34,7 +34,8 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
+import { projectKnowledgeEligible } from "../../state/projectKnowledge";
 import { useSuites } from "../../state/suites";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
@@ -103,6 +104,9 @@ export const ChatHeader = memo(function ChatHeader({
   const router = useRouter();
   const suites = useSuites();
   const projects = useProjects();
+  const serverConfig = useServerConfigs().get(activeThreadEnvironmentId);
+  const canOpenProjectKnowledge =
+    activeProject !== null && projectKnowledgeEligible(activeProject, serverConfig);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const activeProjectName = activeProject
     ? activeProject.isScratch
@@ -255,19 +259,29 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
     if (renamingTitle !== null) return;
-    if (!isServerThread && onOpenProjectSettings === undefined) return;
+    if (!isServerThread && onOpenProjectSettings === undefined && !canOpenProjectKnowledge) return;
     event.preventDefault();
     if (!isServerThread) {
       const api = readLocalApi();
       if (!api) return;
+      const items = [
+        ...(onOpenProjectSettings === undefined
+          ? []
+          : [{ id: "project-settings", label: gt`Project settings`, icon: "settings" }]),
+        ...(canOpenProjectKnowledge && activeProject !== null
+          ? [{ id: "project-knowledge", label: gt`Project knowledge`, icon: "book-open" }]
+          : []),
+      ];
       void api.contextMenu
-        .show(
-          [{ id: "project-settings", label: gt`Project settings`, icon: "settings" }],
-          { x: event.clientX, y: event.clientY },
-          contextMenuSourceOf(event),
-        )
+        .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
         .then((action) => {
           if (action === "project-settings") onOpenProjectSettings?.();
+          if (action === "project-knowledge" && activeProject !== null) {
+            void router.navigate({
+              to: "/projects/$environmentId/$projectId/knowledge/memory",
+              params: { environmentId: activeProject.environmentId, projectId: activeProject.id },
+            });
+          }
         });
       return;
     }

@@ -24617,5 +24617,27 @@
         "other": [["count"], " afirmaciones en espera"]
       }
     ]
-  ]
+  ],
+  "880d2c39fdaa390d": "Abrir conocimiento del proyecto",
+  "7bb532bc0ef9ab8b": "Conocimiento del proyecto",
+  "77d56d1f6cb66192": ["Conocimiento del proyecto: ", ["project"]],
+  "823b868840e27037": "Aún no hay artefactos. Los hilos de este proyecto escriben aquí documentos compartidos.",
+  "bbb056dfb2f5537f": "Artefactos",
+  "adbdbf92ce811861": "Ruta de conocimiento del proyecto",
+  "6dd5cf9e2fc09877": "El conocimiento del proyecto está desactivado para este proyecto.",
+  "46dd1c4eaaa202a0": "Abrir ajustes",
+  "24c0237ec82ed033": "Conocimiento",
+  "81ef75c72d86a1a3": "Aún no hay recuerdos. Los hilos de este proyecto comparten aquí decisiones y hechos.",
+  "598cac1aa6f529be": "No pude cargar los recuerdos de este proyecto.",
+  "3805c432e0c1ddfd": [
+    "Las entradas que escribiste están protegidas. Un cambio de un hilo sobre una de ellas llega como propuesta con una clave que termina en ",
+    { "t": "code", "i": 1, "c": "-proposal" },
+    ". Acéptala editando tu entrada o descártala olvidando la propuesta."
+  ],
+  "fbbb8c3a5baf67b1": "Conocimiento",
+  "c32dbd21c0f38df7": "Recuerdos, artefactos y wiki compartidos por los hilos de este proyecto.",
+  "6c09f794396978fb": "Abrir conocimiento del proyecto",
+  "7950a427d02f7b11": "Los hilos de un proyecto comparten memoria, artefactos y una wiki para ese proyecto. Los hilos de Suite siguen usando primero el conocimiento de su Suite.",
+  "1fd558200633fe89": "proyecto recuerdos artefactos wiki compartido hilos conocimiento",
+  "cadbf68f19ffacc0": "Conocimiento del proyecto"
 }

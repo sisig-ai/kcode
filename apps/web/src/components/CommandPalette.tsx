@@ -57,6 +57,7 @@ import {
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
+  type ProjectId,
   resolveEnvironmentMachineKind,
   type ScopedProjectRef,
 } from "@kcode/contracts";
@@ -135,6 +136,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
+import { projectKnowledgeEligible } from "../state/projectKnowledge";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -225,6 +227,7 @@ import {
   buildBrowseGroups,
   buildRootGroups,
   buildLinkedThreadActionItems,
+  buildProjectKnowledgeActionItem,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
   newThreadNoProjectIndex,
@@ -603,7 +606,8 @@ function OpenCommandPaletteDialog(props: {
       )
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
-  const activeThreadServerConfig = useServerConfigs().get(
+  const serverConfigs = useServerConfigs();
+  const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
   const canShareActiveThreadWithGuest = useAtomValue(
@@ -1073,6 +1077,16 @@ function OpenCommandPaletteDialog(props: {
     await handleNewThread(scopeProjectRef(project.environmentId, project.id));
   };
 
+  const openProjectKnowledge = async (project: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+  }) => {
+    await navigate({
+      to: "/projects/$environmentId/$projectId/knowledge/memory",
+      params: { environmentId: project.environmentId, projectId: project.id },
+    });
+  };
+
   // Pinning from a row keeps rows in place while the palette is open.
   const projectSearchItems = useOrderWhileOpen(
     buildProjectSearchItems(
@@ -1082,6 +1096,11 @@ function OpenCommandPaletteDialog(props: {
         locationByEnvironmentId: projectEnvironmentLocationById,
         runProject: openProjectFromSearch,
         pin: projectPin,
+        knowledge: {
+          eligible: (project) =>
+            projectKnowledgeEligible(project, serverConfigs.get(project.environmentId)),
+          runProjectKnowledge: openProjectKnowledge,
+        },
       },
       messages,
     ),
@@ -2244,6 +2263,26 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  const projectKnowledgeAction = buildProjectKnowledgeActionItem(
+    {
+      project:
+        currentProject === undefined
+          ? null
+          : {
+              environmentId: currentProject.environmentId,
+              id: currentProject.id,
+              displayName: currentProjectGroup?.displayName ?? currentProject.title,
+            },
+      eligible:
+        currentProject !== undefined &&
+        projectKnowledgeEligible(currentProject, serverConfigs.get(currentProject.environmentId)),
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      run: openProjectKnowledge,
+    },
+    messages,
+  );
+  if (projectKnowledgeAction !== null) actionItems.push(projectKnowledgeAction);
 
   const rootGroups = buildRootGroups(
     { actionItems, recentThreadItems, suiteItems: recentSuiteItems },
