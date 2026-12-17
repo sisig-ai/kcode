@@ -1,19 +1,56 @@
+import type {
+  WikiCitation,
+  WikiQuoteState,
+  WikiSourceKind,
+  WikiSourceOrigin,
+} from "@kcode/contracts";
 import { EnvironmentId, ProjectId } from "@kcode/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
-import { ScrollView, View } from "react-native";
+import { T, msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { useRef, useState } from "react";
+import { ScrollView, View, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
+import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { cn } from "../../lib/cn";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { relativeTime } from "../../lib/time";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useProjectKnowledgeSummary } from "../../state/projectKnowledge";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
-import { wikiMarkdownToReaderMarkdown, wikiPageSlugFromHref } from "./projectWiki";
+import {
+  wikiCitationMarkerFromHref,
+  wikiCitationNumbers,
+  wikiMarkdownToReaderMarkdown,
+  wikiOrderedCitations,
+  wikiPageSlugFromHref,
+} from "./projectWiki";
 import { useProjectKnowledgeAccess } from "./projectKnowledgeAccess";
 import { ProjectKnowledgeUnavailable } from "./ProjectKnowledgeUnavailable";
 import { useWikiIndex, useWikiPage } from "./useProjectWiki";
+
+const SOURCE_KIND_LABELS: Record<WikiSourceKind, string | Msg> = {
+  memory: msg("Memory"),
+  artifact: msg("Artifact"),
+  report: msg("Report"),
+  kanban: msg("Kanban card"),
+};
+
+const SOURCE_ORIGIN_LABELS: Record<WikiSourceOrigin, string | Msg> = {
+  owner: msg("Owner"),
+  coordinator: msg("Coordinator"),
+  member: msg("Member"),
+  external: msg("External"),
+};
+
+const QUOTE_STATE_LABELS: Partial<Record<WikiQuoteState, string | Msg>> = {
+  source_changed: msg("Source changed since compile"),
+  source_gone: msg("Source removed"),
+};
+
+const REPORT_SOURCE_LABEL = msg("Thread report");
 
 export function ProjectKnowledgeWikiPageScreen({
   route,
@@ -66,6 +103,10 @@ function WikiPageContent(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const styles = useMarkdownPreviewStyles();
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const sourcesOffset = useRef(0);
+  const citationOffsets = useRef(new Map<string, number>());
+  const [highlightedCitation, setHighlightedCitation] = useState<string | null>(null);
   const { environmentId, projectId, slug, onBack } = props;
   const summary = useProjectKnowledgeSummary(environmentId, projectId);
   const pageState = useWikiPage(environmentId, projectId, slug, summary.revision);
@@ -89,6 +130,18 @@ function WikiPageContent(props: {
     const target = wikiPageSlugFromHref(href);
     if (target !== null) {
       openSlug(target);
+      return;
+    }
+    const citation = wikiCitationMarkerFromHref(href);
+    if (citation !== null) {
+      const rowOffset = citationOffsets.current.get(citation);
+      if (rowOffset !== undefined) {
+        scrollRef.current?.scrollTo({
+          y: Math.max(sourcesOffset.current + rowOffset - 16, 0),
+          animated: true,
+        });
+      }
+      setHighlightedCitation(citation);
       return;
     }
     if (!href.startsWith("#")) void tryOpenWebLink(href, "markdown-link");
@@ -115,6 +168,7 @@ function WikiPageContent(props: {
         />
       ) : (
         <ScrollView
+          ref={scrollRef}
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="px-5 py-4"
           showsVerticalScrollIndicator={false}
@@ -124,7 +178,91 @@ function WikiPageContent(props: {
             textStyle={styles.nativeTextStyle}
             onLinkPress={onLinkPress}
           />
+          <SourcesList
+            page={pageState.value}
+            highlightedCitation={highlightedCitation}
+            onSourcesLayout={(event) => {
+              sourcesOffset.current = event.nativeEvent.layout.y;
+            }}
+            onCitationLayout={(marker, event) => {
+              citationOffsets.current.set(marker, event.nativeEvent.layout.y);
+            }}
+          />
         </ScrollView>
+      )}
+    </View>
+  );
+}
+
+function SourcesList(props: {
+  readonly page: {
+    readonly body: string;
+    readonly citations: ReadonlyArray<WikiCitation>;
+  };
+  readonly highlightedCitation: string | null;
+  readonly onSourcesLayout: (event: LayoutChangeEvent) => void;
+  readonly onCitationLayout: (marker: string, event: LayoutChangeEvent) => void;
+}) {
+  const m = useMessages();
+  const numbers = wikiCitationNumbers(props.page.body);
+  const citations = wikiOrderedCitations(props.page.body, props.page.citations);
+  return (
+    <View className="mt-6 gap-2" onLayout={props.onSourcesLayout}>
+      <Text className="px-1 text-xs font-kcode-medium uppercase text-foreground-muted">
+        <T>Sources</T>
+      </Text>
+      {citations.length === 0 ? (
+        <Text className="px-1 text-sm text-foreground-muted">
+          <T>No citations yet.</T>
+        </Text>
+      ) : (
+        citations.map((citation) => {
+          const quoteState = QUOTE_STATE_LABELS[citation.quoteState];
+          const ref =
+            citation.sourceKind === "report"
+              ? m(REPORT_SOURCE_LABEL)
+              : citation.sourceKind === "artifact" && citation.unit !== null
+                ? `${citation.sourceRef} · ${citation.unit}`
+                : citation.sourceRef;
+          return (
+            <View
+              key={citation.claimId}
+              onLayout={(event) => props.onCitationLayout(citation.marker, event)}
+              className={cn(
+                "gap-1.5 rounded-2xl border p-3",
+                props.highlightedCitation === citation.marker
+                  ? "border-primary bg-subtle"
+                  : "border-border-subtle bg-grouped-card",
+              )}
+            >
+              <View className="flex-row flex-wrap items-center gap-1.5">
+                <View className="size-5 items-center justify-center rounded-full bg-subtle">
+                  <Text className="text-2xs font-kcode-medium text-foreground-muted">
+                    {numbers.get(citation.marker) ?? 1}
+                  </Text>
+                </View>
+                <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
+                  {m(SOURCE_KIND_LABELS[citation.sourceKind])}
+                </Text>
+                <Text className="rounded-full bg-subtle px-2 py-0.5 text-2xs text-foreground-muted">
+                  {m(SOURCE_ORIGIN_LABELS[citation.sourceOrigin])}
+                </Text>
+                {quoteState === undefined ? null : (
+                  <Text className="rounded-full bg-warning px-2 py-0.5 text-2xs text-warning-foreground">
+                    {m(quoteState)}
+                  </Text>
+                )}
+              </View>
+              <Text className="border-l-2 border-border-subtle pl-2 text-xs italic text-foreground">
+                {citation.quote}
+              </Text>
+              <Text className="text-xs text-foreground-muted">{ref}</Text>
+              <Text className="text-xs text-foreground-muted opacity-70">
+                {relativeTime(citation.sourceAt, undefined, m)}
+              </Text>
+            </View>
+          );
+        })
       )}
     </View>
   );

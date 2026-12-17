@@ -21,6 +21,8 @@ export interface WikiPageGroups {
 
 export interface WikiRunSelection {
   readonly latest: WikiRunSummary | null;
+  /** The newest planned run, which is the one Apply and Reject act on. */
+  readonly planned: WikiRunSummary | null;
   /** The newest applied ingest run, which is the one Undo can reverse. */
   readonly latestApplied: WikiRunSummary | null;
 }
@@ -56,6 +58,7 @@ export function groupWikiPages(index: WikiIndex): WikiPageGroups {
 export function selectWikiRuns(runs: ReadonlyArray<WikiRunSummary>): WikiRunSelection {
   return {
     latest: runs[0] ?? null,
+    planned: runs.find((run) => run.state === "planned") ?? null,
     latestApplied: runs.find((run) => run.kind === "ingest" && run.state === "applied") ?? null,
   };
 }
@@ -79,7 +82,8 @@ function walkLines(body: string, visit: (line: string, fenced: boolean) => void)
   }
 }
 
-function citationNumbers(body: string): ReadonlyMap<string, number> {
+/** Citation marker to its 1-based number, in the order the markers first appear in the body. */
+export function wikiCitationNumbers(body: string): ReadonlyMap<string, number> {
   const numbers = new Map<string, number>();
   walkLines(body, (line, fenced) => {
     if (fenced) return;
@@ -89,6 +93,19 @@ function citationNumbers(body: string): ReadonlyMap<string, number> {
     }
   });
   return numbers;
+}
+
+/** Citations ordered like the markers in the body, with any unplaced citation last. */
+export function wikiOrderedCitations<T extends { readonly marker: string }>(
+  body: string,
+  citations: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const numbers = wikiCitationNumbers(body);
+  const rank = (marker: string) => numbers.get(marker) ?? Number.MAX_SAFE_INTEGER;
+  return [...citations].sort(
+    (left, right) =>
+      rank(left.marker) - rank(right.marker) || left.marker.localeCompare(right.marker),
+  );
 }
 
 /**
@@ -101,7 +118,7 @@ export function wikiMarkdownToReaderMarkdown(
   knownSlugs: ReadonlySet<string>,
   basePath = WIKI_PAGE_LINK_PREFIX,
 ): string {
-  const numbers = citationNumbers(body);
+  const numbers = wikiCitationNumbers(body);
   const out: string[] = [];
   walkLines(body, (line, fenced) => {
     if (fenced) {
@@ -127,6 +144,15 @@ export function wikiMarkdownToReaderMarkdown(
     );
   });
   return out.join("\n");
+}
+
+const CITATION_HREF_PREFIX = "#cite-";
+
+/** The citation marker of an in-page citation link, or null for any other href. */
+export function wikiCitationMarkerFromHref(href: string): string | null {
+  if (!href.startsWith(CITATION_HREF_PREFIX)) return null;
+  const marker = href.slice(CITATION_HREF_PREFIX.length);
+  return marker.length === 0 ? null : marker;
 }
 
 /** The target wiki page slug of an internal wiki link, or null for any other href. */

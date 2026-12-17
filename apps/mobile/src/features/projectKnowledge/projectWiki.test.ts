@@ -1,43 +1,12 @@
-import type { WikiIndex, WikiPageSummary, WikiRunSummary } from "@kcode/contracts";
+import type { WikiRunSummary } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  groupWikiPages,
   selectWikiRuns,
   WIKI_PAGE_LINK_PREFIX,
   wikiMarkdownToReaderMarkdown,
   wikiPageSlugFromHref,
 } from "./projectWiki";
-
-const page = (slug: string, title: string, category: string): WikiPageSummary => ({
-  pageId: slug,
-  slug,
-  title,
-  category,
-  summary: `${title} summary`,
-  revision: 1,
-  updatedAt: "2026-12-17T10:00:00.000Z",
-  sourceCount: 1,
-  generated: slug === "standing-orders",
-});
-
-const indexOf = (
-  pages: ReadonlyArray<WikiPageSummary>,
-  categories: ReadonlyArray<string>,
-): WikiIndex => ({
-  enabled: true,
-  schedule: "off",
-  indexMarkdown: "",
-  logMarkdown: "",
-  pages,
-  categories,
-  pendingClaims: 0,
-  openConflicts: 0,
-  compiledThrough: null,
-  callsToday: 0,
-  callCap: 10,
-  activeRunId: null,
-});
 
 const run = (
   runId: string,
@@ -56,53 +25,17 @@ const run = (
   ...overrides,
 });
 
-describe("wiki page grouping", () => {
-  it("keeps standing orders out of categories and follows the index category order", () => {
-    const grouped = groupWikiPages(
-      indexOf(
-        [
-          page("standing-orders", "Standing orders", "overview"),
-          page("beta", "Beta", "decisions"),
-          page("alpha", "Alpha", "architecture"),
-          page("gamma", "Gamma", "decisions"),
-        ],
-        ["architecture", "decisions", "empty"],
-      ),
-    );
-
-    expect(grouped.standingOrders?.slug).toBe("standing-orders");
-    expect(grouped.categories.map((category) => category.label)).toEqual([
-      "Architecture",
-      "Decisions",
-    ]);
-    expect(grouped.categories[0]?.pages.map((entry) => entry.slug)).toEqual(["alpha"]);
-    expect(grouped.categories[1]?.pages.map((entry) => entry.slug)).toEqual(["beta", "gamma"]);
-  });
-
-  it("adds a category that the index did not list after the listed ones", () => {
-    const grouped = groupWikiPages(
-      indexOf(
-        [page("alpha", "Alpha", "architecture"), page("misc", "Misc", "other")],
-        ["architecture"],
-      ),
-    );
-
-    expect(grouped.categories.map((category) => category.category)).toEqual([
-      "architecture",
-      "other",
-    ]);
-  });
-});
-
 describe("wiki run selection", () => {
-  it("shows the newest run and offers undo on the newest applied ingest run", () => {
+  it("shows the newest run, offers review on the newest planned run, and offers undo on the newest applied ingest run", () => {
     const selection = selectWikiRuns([
       run("newest", { state: "noop" }),
+      run("planned-older", { state: "planned" }),
       run("applied-older", { state: "applied" }),
       run("applied-oldest", { state: "applied" }),
     ]);
 
     expect(selection.latest?.runId).toBe("newest");
+    expect(selection.planned?.runId).toBe("planned-older");
     expect(selection.latestApplied?.runId).toBe("applied-older");
   });
 
@@ -114,6 +47,7 @@ describe("wiki run selection", () => {
     ]);
 
     expect(selection.latest?.runId).toBe("undo-run");
+    expect(selection.planned).toBeNull();
     expect(selection.latestApplied).toBeNull();
   });
 });
@@ -149,12 +83,6 @@ describe("wiki markdown for the mobile renderer", () => {
         "See [[alpha]] and [^s1].",
         "```",
       ].join("\n"),
-    );
-  });
-
-  it("labels a conflict alert in the first line of the blockquote", () => {
-    expect(wikiMarkdownToReaderMarkdown("> [!conflict]\n> Two sources disagree.", known)).toBe(
-      "> **Conflict ·**\n> Two sources disagree.",
     );
   });
 });

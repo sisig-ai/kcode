@@ -12,7 +12,6 @@ import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenu } from "../../components/ui/AppBar.types";
-import * as Dialog from "../../components/ui/Dialog";
 import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useProjects } from "../../state/entities";
@@ -69,6 +68,7 @@ export function ProjectKnowledgeScreen({
     ? (linkedEnvironments.find((linked) => linked.environmentId === environmentId) ?? null)
     : null;
   const [tab, setTab] = useState<ProjectKnowledgeTab>("wiki");
+  const [importedNotice, setImportedNotice] = useState<string | null>(null);
   const canImport = useAtomValue(
     projectKnowledgeCommands.importProjectSnapshot.permissionAtom(environmentId),
   );
@@ -83,7 +83,7 @@ export function ProjectKnowledgeScreen({
   } = useProjectSnapshotImport(environmentId, projectId);
   const onImported = (result: ProjectKnowledgeSnapshotImportResult) => {
     closePendingImport();
-    Dialog.alert(gt`Snapshot imported`, snapshotImportConfirmation(result, m));
+    setImportedNotice(snapshotImportConfirmation(result, m));
   };
   const menus: AppBarMenu[] =
     access.status === "ready"
@@ -106,7 +106,10 @@ export function ProjectKnowledgeScreen({
                       title: gt`Import snapshot…`,
                       icon: "tray.and.arrow.down",
                       disabled: exporting || importing,
-                      onPress: () => void pickSnapshot(),
+                      onPress: () => {
+                        setImportedNotice(null);
+                        void pickSnapshot();
+                      },
                     },
                   ]
                 : []),
@@ -131,6 +134,16 @@ export function ProjectKnowledgeScreen({
           if (navigation.canGoBack()) navigation.goBack();
         }}
       />
+      {importedNotice === null ? null : (
+        <View className="px-4 pt-3">
+          <Notice
+            icon="checkmark.circle"
+            message={importedNotice}
+            onDismiss={() => setImportedNotice(null)}
+            dismissLabel={gt`Dismiss`}
+          />
+        </View>
+      )}
       {importError === null ? null : (
         <View className="px-4 pt-3">
           <Notice

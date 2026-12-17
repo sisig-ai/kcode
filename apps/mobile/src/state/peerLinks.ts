@@ -60,19 +60,35 @@ const linkedEnvironmentLinksAtom = Atom.family((key: string) => {
     const identities = get(environmentIdentitiesAtom);
     const nameById = new Map(identities.map((entry) => [entry.environmentId, entry.label]));
     const links: Array<LinkedEnvironmentLink> = [];
-    const seen = new Set<EnvironmentId>();
+    const indexByEnvironment = new Map<EnvironmentId, number>();
+    const viaPermissions = new Map<EnvironmentId, boolean>();
+    const canPair = (viaEnvironmentId: EnvironmentId) => {
+      let permitted = viaPermissions.get(viaEnvironmentId);
+      if (permitted === undefined) {
+        permitted = get(peerLinkEnvironment.pairClient.permissionAtom(viaEnvironmentId));
+        viaPermissions.set(viaEnvironmentId, permitted);
+      }
+      return permitted;
+    };
     for (const viaEnvironmentId of environmentIds) {
       if (!get(offersLinkedEnvironmentsAtom(viaEnvironmentId))) continue;
       const result = get(peerLinkEnvironment.names({ environmentId: viaEnvironmentId, input: {} }));
       if (!AsyncResult.isSuccess(result)) continue;
       for (const link of result.value.links) {
-        if (seen.has(link.environmentId)) continue;
-        seen.add(link.environmentId);
-        links.push({
-          viaEnvironmentId,
-          environmentId: link.environmentId,
-          label: nameById.get(link.environmentId) ?? link.label,
-        });
+        const existingIndex = indexByEnvironment.get(link.environmentId);
+        if (existingIndex === undefined) {
+          indexByEnvironment.set(link.environmentId, links.length);
+          links.push({
+            viaEnvironmentId,
+            environmentId: link.environmentId,
+            label: nameById.get(link.environmentId) ?? link.label,
+          });
+          continue;
+        }
+        const existing = links[existingIndex]!;
+        if (!canPair(existing.viaEnvironmentId) && canPair(viaEnvironmentId)) {
+          links[existingIndex] = { ...existing, viaEnvironmentId };
+        }
       }
     }
     return links.length === 0 ? EMPTY_LINKED_ENVIRONMENT_LINKS : links;
@@ -80,8 +96,10 @@ const linkedEnvironmentLinksAtom = Atom.family((key: string) => {
 });
 
 /**
- * The machines linked from any of `environmentIds`, in environment order. Pass null to skip
- * reading any link list, as a closed picker or an available page must not probe linked machines.
+ * The machines linked from any of `environmentIds`, in sorted environment id order so the same
+ * set always yields the same list. When several environments link one machine, the first that has
+ * the `pairClient` permission is offered. Pass null to skip reading any link list, as a closed
+ * picker or an available page must not probe linked machines.
  */
 export function useLinkedEnvironmentLinks(
   environmentIds: ReadonlyArray<EnvironmentId> | null,

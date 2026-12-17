@@ -11989,6 +11989,7 @@
   "53bdaf59517a279a": "Editar artefato",
   "a21eee8060a0084c": "Nome do artefato",
   "a9e6eb30cbadf291": "Conteúdo do artefato",
+  "1f2972c399969c91": "Este artefato mudou. Recarregue para ver a nova versão.",
   "cc423ba542c74378": "Recarregar",
   "4614a422f1430cd7": "Nome",
   "b057ae16f512220b": "Conteúdo",
@@ -11996,6 +11997,8 @@
   "33ddcaa085c285cd": ["Conectar a ", ["label"]],
   "ec080653866f5576": "Entre em uma rede em que ele esteja, como a rede Tailscale dele, e tente novamente.",
   "4b809238e23ca1f6": "Preferência",
+  "728b4ea59a1da70f": "Projeto",
+  "bb3ca5e43be63b2a": "Conversa",
   "8ab5eb6aa1f4a1cf": "Fato",
   "794053b952653ff7": "Uma memória precisa de uma chave e de um texto.",
   "1e9675ff94ff969a": "Não foi possível salvar essa memória.",
@@ -12013,7 +12016,6 @@
   "f8e03c8c2095ad61": ["Excluir \"", ["name"], "\"? Isso não pode ser desfeito."],
   "229b38dd8be94fd9": "Excluir artefato",
   "2e1edf2653d60ef2": "Não foi possível carregar esse artefato",
-  "1f2972c399969c91": "Este artefato mudou. Recarregue para ver a nova versão.",
   "b8c667c7ce3adae3": "Nenhum ambiente conectado",
   "d1ea38b8a216e407": "Conecte um ambiente para usar o conhecimento do projeto.",
   "aca77c46b3d5b3f2": "O conhecimento do projeto está desativado",
@@ -12021,42 +12023,97 @@
   "f8f33d3bfa2d593f": "Nenhum projeto elegível",
   "bce50c8ca01ae08d": "O conhecimento do projeto está disponível para projetos comuns. Projetos de coordenador e scratch são excluídos.",
   "9a7160012020a576": "Memória",
-  "581f8c7be91c788d": "Snapshot importado",
   "6dc59cb99d3be64a": "Ações de conhecimento",
   "74ac4345b4f35154": "Exportar snapshot",
   "49039d240fc950b4": "Importar snapshot…",
   "9613d18a701443fe": "Páginas do wiki",
-  "fdd02a1d51a34a3f": "Substituir o conhecimento deste projeto?",
-  "c7c26d5c232c0f6e": [
+  "d941cc7d89881a4b": [
     "Isso remove ",
-    ["memories"],
-    " entradas de memória, ",
-    ["artifacts"],
-    " Artefatos e ",
-    ["wikiPages"],
-    " páginas do wiki, depois os substitui por este snapshot."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memória"],
+        "other": [["memories"], " entradas de memória"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefato"],
+        "other": [["artifacts"], " Artefatos"]
+      }
+    ],
+    " e ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " página do wiki"],
+        "other": [["wikiPages"], " páginas do wiki"]
+      }
+    ],
+    ", depois os substitui por este snapshot."
   ],
+  "638d9887c5fc0629": [
+    "Remove ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memória"],
+        "other": [["memories"], " entradas de memória"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefato"],
+        "other": [["artifacts"], " Artefatos"]
+      }
+    ],
+    " e ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " página do wiki"],
+        "other": [["wikiPages"], " páginas do wiki"]
+      }
+    ],
+    ", depois os substitui por este snapshot."
+  ],
+  "359ce3e7a3b56108": [
+    "Adiciona ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memória"],
+        "other": [["memories"], " entradas de memória"]
+      }
+    ],
+    " e ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefato"],
+        "other": [["artifacts"], " Artefatos"]
+      }
+    ],
+    ". Mantém tudo o que está aqui e deixa o wiki como está."
+  ],
+  "fdd02a1d51a34a3f": "Substituir o conhecimento deste projeto?",
   "44b35526644a4fe0": "Substituir",
   "e05e22f6de687da5": "Importar snapshot",
   "3e90386ac7a5a796": ["Exportado em ", ["date"]],
   "c16daa997ef15f38": "Mesclar",
   "8d0fab171f5681bf": "Não adiciona nada: todas as entradas de memória e Artefatos deste snapshot já estão aqui.",
-  "d675eebb9ad88ec4": [
-    "Adiciona ",
-    ["memories"],
-    " entradas de memória e ",
-    ["artifacts"],
-    " Artefatos. Mantém tudo o que está aqui e deixa o wiki como está."
-  ],
-  "d48091a1f525d966": [
-    "Remove ",
-    ["memories"],
-    " entradas de memória, ",
-    ["artifacts"],
-    " Artefatos e ",
-    ["wikiPages"],
-    " páginas do wiki, depois os substitui por este snapshot."
-  ],
   "a47d1f5c771a7ddf": "Exportar um backup primeiro",
   "70a5b01f84cf89f8": "Do projeto",
   "ae30cde9fd41fd10": "Este snapshot",
@@ -12070,11 +12127,23 @@
   "8caf358a25b57d0f": "Conecte este ambiente para abrir o conhecimento do projeto.",
   "6fa4f3eb3f7b662e": "Este projeto não existe.",
   "5565f904022cde09": "Talvez tenha sido excluído.",
+  "75bf4a699aab5924": "O conhecimento do projeto não está disponível para este projeto.",
   "d95cace456f312a2": "O conhecimento do projeto está desativado para este projeto.",
   "d4eef8f6d06a0296": "Ative o conhecimento do projeto em Configurações no seu computador.",
+  "4ad9c747ac74f6b6": "Relatório",
+  "af28b5f2f105fdcb": "Cartão do Kanban",
+  "82e51b23022c7c0d": "Proprietário",
+  "22e18a62399d020f": "Coordenador",
+  "cf96c16d2ed21fcc": "Membro",
+  "88c9b60c5ca09981": "Externo",
+  "cdca94f48f078bb2": "A fonte mudou desde a compilação",
+  "07c7232f7721791f": "Fonte removida",
+  "b6dc42fded258b4e": "Relatório da conversa",
   "07197dcc1f6494ac": "Esta página não está disponível.",
   "5c3f08b5d1c2276a": "A página pode ter sido renomeada ou removida.",
   "bbf1549a705ce0cc": "Voltar ao wiki",
+  "bc9419dbf504b966": "Fontes",
+  "60615c2b0f5a2435": "Ainda não há citações.",
   "fe2704928c9f0189": "Esquecer",
   "af8884407d5dcc43": "Não foi possível esquecer essa memória.",
   "cbfec8c00170fbbb": "Esquecer esta memória?",
@@ -12084,8 +12153,8 @@
   "0ecd4a030cee5491": "As entradas que você escreveu são protegidas. A alteração de uma thread em uma delas chega como proposta com uma chave que termina em -proposal. Aceite editando sua entrada ou descarte esquecendo a proposta.",
   "81ef75c72d86a1a3": "Nenhuma memória ainda. As threads deste projeto compartilham aqui decisões e fatos.",
   "44c0ac01a345c1e0": "Proposta",
-  "1a1f6c37865a03ce": "Build",
-  "e31ab43e664b6759": "Lint",
+  "9e00cd4791a3b852": "Compilar",
+  "282e046544d98a0c": "Analisar",
   "8e87a705b94895b2": "Em execução",
   "d1def024f139f121": "Pronto para revisão",
   "267af52e249cfb1b": "Aplicado",
@@ -12098,7 +12167,7 @@
   "0c40617e865d0d3d": "Não foi possível rejeitar esta edição.",
   "e0dddee71141a930": "Não foi possível desfazer esta execução.",
   "e5d5a534cbdd0fa0": "Este projeto ainda não tem wiki",
-  "80f15a45996a4b8a": "O KCode compila um wiki citado a partir da memória e dos Artefatos deste projeto, usando o modelo da thread mais recente do projeto, a menos que um modelo de wiki esteja fixado em Configurações → Wiki; nada muda até você revisar.",
+  "3ae0292bf7700280": "O KCode compila um wiki citado a partir da memória e dos Artefatos deste projeto, usando o modelo da conversa mais recente do projeto, a menos que um modelo de wiki esteja fixado em Configurações no seu computador; nada muda até você revisar.",
   "ed08b7b22ceadb4b": "Ativar o wiki",
   "2cbe958223a66ff4": "Criar agora",
   "a7dce8ae58b9f88b": "Pesquisar no wiki",

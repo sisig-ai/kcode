@@ -11816,6 +11816,7 @@
   "53bdaf59517a279a": "Edit artifact",
   "a21eee8060a0084c": "Artifact name",
   "a9e6eb30cbadf291": "Artifact content",
+  "1f2972c399969c91": "This artifact changed. Reload to see the new version.",
   "cc423ba542c74378": "Reload",
   "4614a422f1430cd7": "Name",
   "b057ae16f512220b": "Content",
@@ -11823,6 +11824,8 @@
   "33ddcaa085c285cd": ["Connect to ", ["label"]],
   "ec080653866f5576": "Join a network it is on, such as its Tailscale network, and try again.",
   "4b809238e23ca1f6": "Preference",
+  "728b4ea59a1da70f": "Project",
+  "bb3ca5e43be63b2a": "Thread",
   "8ab5eb6aa1f4a1cf": "Fact",
   "794053b952653ff7": "A memory needs a key and text.",
   "1e9675ff94ff969a": "Couldn't save that memory.",
@@ -11840,7 +11843,6 @@
   "f8e03c8c2095ad61": ["Delete \"", ["name"], "\"? This cannot be undone."],
   "229b38dd8be94fd9": "Delete artifact",
   "2e1edf2653d60ef2": "Couldn't load that artifact",
-  "1f2972c399969c91": "This artifact changed. Reload to see the new version.",
   "b8c667c7ce3adae3": "No connected environments",
   "d1ea38b8a216e407": "Connect an environment to use project knowledge.",
   "aca77c46b3d5b3f2": "Project knowledge is off",
@@ -11848,42 +11850,97 @@
   "f8f33d3bfa2d593f": "No eligible projects",
   "bce50c8ca01ae08d": "Project knowledge is available for ordinary projects. Coordinator and scratch projects are excluded.",
   "9a7160012020a576": "Memory",
-  "581f8c7be91c788d": "Snapshot imported",
   "6dc59cb99d3be64a": "Knowledge actions",
   "74ac4345b4f35154": "Export snapshot",
   "49039d240fc950b4": "Import snapshot…",
   "9613d18a701443fe": "Wiki pages",
-  "fdd02a1d51a34a3f": "Replace this project's knowledge?",
-  "c7c26d5c232c0f6e": [
+  "d941cc7d89881a4b": [
     "This removes ",
-    ["memories"],
-    " memory entries, ",
-    ["artifacts"],
-    " Artifacts and ",
-    ["wikiPages"],
-    " wiki pages, then replaces them with this snapshot."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " memory entry"],
+        "other": [["memories"], " memory entries"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artifact"],
+        "other": [["artifacts"], " Artifacts"]
+      }
+    ],
+    " and ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " wiki page"],
+        "other": [["wikiPages"], " wiki pages"]
+      }
+    ],
+    ", then replaces them with this snapshot."
   ],
+  "638d9887c5fc0629": [
+    "Removes ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " memory entry"],
+        "other": [["memories"], " memory entries"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artifact"],
+        "other": [["artifacts"], " Artifacts"]
+      }
+    ],
+    " and ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " wiki page"],
+        "other": [["wikiPages"], " wiki pages"]
+      }
+    ],
+    ", then replaces them with this snapshot."
+  ],
+  "359ce3e7a3b56108": [
+    "Adds ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " memory entry"],
+        "other": [["memories"], " memory entries"]
+      }
+    ],
+    " and ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artifact"],
+        "other": [["artifacts"], " Artifacts"]
+      }
+    ],
+    ". Keeps everything here and leaves the wiki as it is."
+  ],
+  "fdd02a1d51a34a3f": "Replace this project's knowledge?",
   "44b35526644a4fe0": "Replace",
   "e05e22f6de687da5": "Import snapshot",
   "3e90386ac7a5a796": ["Exported ", ["date"]],
   "c16daa997ef15f38": "Merge",
   "8d0fab171f5681bf": "Adds nothing: every memory entry and Artifact in this snapshot is already here.",
-  "d675eebb9ad88ec4": [
-    "Adds ",
-    ["memories"],
-    " memory entries and ",
-    ["artifacts"],
-    " Artifacts. Keeps everything here and leaves the wiki as it is."
-  ],
-  "d48091a1f525d966": [
-    "Removes ",
-    ["memories"],
-    " memory entries, ",
-    ["artifacts"],
-    " Artifacts and ",
-    ["wikiPages"],
-    " wiki pages, then replaces them with this snapshot."
-  ],
   "a47d1f5c771a7ddf": "Export a backup first",
   "70a5b01f84cf89f8": "From project",
   "ae30cde9fd41fd10": "This snapshot",
@@ -11897,11 +11954,23 @@
   "8caf358a25b57d0f": "Connect this environment to open project knowledge.",
   "6fa4f3eb3f7b662e": "This project does not exist.",
   "5565f904022cde09": "It may have been deleted.",
+  "75bf4a699aab5924": "Project knowledge is unavailable for this project",
   "d95cace456f312a2": "Project knowledge is off for this project.",
   "d4eef8f6d06a0296": "Turn on project knowledge in Settings on your computer.",
+  "4ad9c747ac74f6b6": "Report",
+  "af28b5f2f105fdcb": "Kanban card",
+  "82e51b23022c7c0d": "Owner",
+  "22e18a62399d020f": "Coordinator",
+  "cf96c16d2ed21fcc": "Member",
+  "88c9b60c5ca09981": "External",
+  "cdca94f48f078bb2": "Source changed since compile",
+  "07c7232f7721791f": "Source removed",
+  "b6dc42fded258b4e": "Thread report",
   "07197dcc1f6494ac": "This page is not available.",
   "5c3f08b5d1c2276a": "The page may have been renamed or removed.",
   "bbf1549a705ce0cc": "Back to the wiki",
+  "bc9419dbf504b966": "Sources",
+  "60615c2b0f5a2435": "No citations yet.",
   "fe2704928c9f0189": "Forget",
   "af8884407d5dcc43": "Couldn't forget that memory.",
   "cbfec8c00170fbbb": "Forget this memory?",
@@ -11911,8 +11980,8 @@
   "0ecd4a030cee5491": "Entries you wrote are protected. A thread's change to one arrives as a proposal with a key ending in -proposal. Accept it by editing your entry, or dismiss it by forgetting the proposal.",
   "81ef75c72d86a1a3": "No memories yet. Threads in this project share decisions and facts here.",
   "44c0ac01a345c1e0": "Proposal",
-  "1a1f6c37865a03ce": "Build",
-  "e31ab43e664b6759": "Lint",
+  "9e00cd4791a3b852": "Build",
+  "282e046544d98a0c": "Lint",
   "8e87a705b94895b2": "Running",
   "d1def024f139f121": "Ready for review",
   "267af52e249cfb1b": "Applied",
@@ -11925,7 +11994,7 @@
   "0c40617e865d0d3d": "Couldn't reject this edit.",
   "e0dddee71141a930": "Couldn't undo this run.",
   "e5d5a534cbdd0fa0": "This project has no wiki yet",
-  "80f15a45996a4b8a": "KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings → Wiki; nothing changes until you review it.",
+  "3ae0292bf7700280": "KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings on your computer; nothing changes until you review it.",
   "ed08b7b22ceadb4b": "Turn on the wiki",
   "2cbe958223a66ff4": "Synthesize now",
   "a7dce8ae58b9f88b": "Search the wiki",

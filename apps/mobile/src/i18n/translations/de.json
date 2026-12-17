@@ -12032,6 +12032,7 @@
   "53bdaf59517a279a": "Artefakt bearbeiten",
   "a21eee8060a0084c": "Artefaktname",
   "a9e6eb30cbadf291": "Artefaktinhalt",
+  "1f2972c399969c91": "Dieses Artefakt hat sich geändert. Lade neu, um die neue Version zu sehen.",
   "cc423ba542c74378": "Neu laden",
   "4614a422f1430cd7": "Name",
   "b057ae16f512220b": "Inhalt",
@@ -12039,6 +12040,8 @@
   "33ddcaa085c285cd": ["Mit ", ["label"], " verbinden"],
   "ec080653866f5576": "Tritt einem Netzwerk bei, in dem es erreichbar ist, etwa seinem Tailscale-Netzwerk, und versuche es erneut.",
   "4b809238e23ca1f6": "Präferenz",
+  "728b4ea59a1da70f": "Projekt",
+  "bb3ca5e43be63b2a": "Unterhaltung",
   "8ab5eb6aa1f4a1cf": "Fakt",
   "794053b952653ff7": "Eine Erinnerung braucht einen Schlüssel und einen Text.",
   "1e9675ff94ff969a": "Die Erinnerung konnte nicht gespeichert werden.",
@@ -12056,7 +12059,6 @@
   "f8e03c8c2095ad61": ["\"", ["name"], "\" löschen? Das kann nicht rückgängig gemacht werden."],
   "229b38dd8be94fd9": "Artefakt löschen",
   "2e1edf2653d60ef2": "Artefakt konnte nicht geladen werden",
-  "1f2972c399969c91": "Dieses Artefakt hat sich geändert. Lade neu, um die neue Version zu sehen.",
   "b8c667c7ce3adae3": "Keine verbundenen Umgebungen",
   "d1ea38b8a216e407": "Verbinde eine Umgebung, um Projektwissen zu nutzen.",
   "aca77c46b3d5b3f2": "Projektwissen ist aus",
@@ -12064,42 +12066,97 @@
   "f8f33d3bfa2d593f": "Keine geeigneten Projekte",
   "bce50c8ca01ae08d": "Projektwissen ist für normale Projekte verfügbar. Koordinator- und Scratch-Projekte sind ausgeschlossen.",
   "9a7160012020a576": "Erinnerung",
-  "581f8c7be91c788d": "Snapshot importiert",
   "6dc59cb99d3be64a": "Wissensaktionen",
   "74ac4345b4f35154": "Snapshot exportieren",
   "49039d240fc950b4": "Snapshot importieren…",
   "9613d18a701443fe": "Wiki-Seiten",
-  "fdd02a1d51a34a3f": "Wissen dieses Projekts ersetzen?",
-  "c7c26d5c232c0f6e": [
+  "d941cc7d89881a4b": [
     "Dies entfernt ",
-    ["memories"],
-    " Erinnerungseinträge, ",
-    ["artifacts"],
-    " Artefakte und ",
-    ["wikiPages"],
-    " Wiki-Seiten und ersetzt sie dann durch diesen Snapshot."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " Erinnerungseintrag"],
+        "other": [["memories"], " Erinnerungseinträge"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefakt"],
+        "other": [["artifacts"], " Artefakte"]
+      }
+    ],
+    " und ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " Wiki-Seite"],
+        "other": [["wikiPages"], " Wiki-Seiten"]
+      }
+    ],
+    " und ersetzt sie dann durch diesen Snapshot."
   ],
+  "638d9887c5fc0629": [
+    "Entfernt ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " Erinnerungseintrag"],
+        "other": [["memories"], " Erinnerungseinträge"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefakt"],
+        "other": [["artifacts"], " Artefakte"]
+      }
+    ],
+    " und ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " Wiki-Seite"],
+        "other": [["wikiPages"], " Wiki-Seiten"]
+      }
+    ],
+    " und ersetzt sie dann durch diesen Snapshot."
+  ],
+  "359ce3e7a3b56108": [
+    "Fügt ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " Erinnerungseintrag"],
+        "other": [["memories"], " Erinnerungseinträge"]
+      }
+    ],
+    " und ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefakt"],
+        "other": [["artifacts"], " Artefakte"]
+      }
+    ],
+    " hinzu. Behält alles hier und lässt das Wiki unverändert."
+  ],
+  "fdd02a1d51a34a3f": "Wissen dieses Projekts ersetzen?",
   "44b35526644a4fe0": "Ersetzen",
   "e05e22f6de687da5": "Snapshot importieren",
   "3e90386ac7a5a796": ["Exportiert am ", ["date"]],
   "c16daa997ef15f38": "Mergen",
   "8d0fab171f5681bf": "Fügt nichts hinzu: Alle Erinnerungseinträge und Artefakte aus diesem Snapshot sind bereits hier vorhanden.",
-  "d675eebb9ad88ec4": [
-    "Fügt ",
-    ["memories"],
-    " Erinnerungseinträge und ",
-    ["artifacts"],
-    " Artefakte hinzu. Behält alles hier und lässt das Wiki unverändert."
-  ],
-  "d48091a1f525d966": [
-    "Entfernt ",
-    ["memories"],
-    " Erinnerungseinträge, ",
-    ["artifacts"],
-    " Artefakte und ",
-    ["wikiPages"],
-    " Wiki-Seiten und ersetzt sie dann durch diesen Snapshot."
-  ],
   "a47d1f5c771a7ddf": "Zuerst ein Backup exportieren",
   "70a5b01f84cf89f8": "Aus Projekt",
   "ae30cde9fd41fd10": "Dieser Snapshot",
@@ -12113,11 +12170,23 @@
   "8caf358a25b57d0f": "Verbinde diese Umgebung, um Projektwissen zu öffnen.",
   "6fa4f3eb3f7b662e": "Dieses Projekt existiert nicht.",
   "5565f904022cde09": "Wurde möglicherweise gelöscht.",
+  "75bf4a699aab5924": "Projektwissen ist für dieses Projekt nicht verfügbar.",
   "d95cace456f312a2": "Projektwissen ist für dieses Projekt deaktiviert.",
   "d4eef8f6d06a0296": "Aktiviere Projektwissen in den Einstellungen auf deinem Computer.",
+  "4ad9c747ac74f6b6": "Bericht",
+  "af28b5f2f105fdcb": "Kanban-Karte",
+  "82e51b23022c7c0d": "Eigentümer",
+  "22e18a62399d020f": "Koordinator",
+  "cf96c16d2ed21fcc": "Mitglied",
+  "88c9b60c5ca09981": "Extern",
+  "cdca94f48f078bb2": "Quelle hat sich seit der Kompilierung geändert",
+  "07c7232f7721791f": "Quelle entfernt",
+  "b6dc42fded258b4e": "Unterhaltungsbericht",
   "07197dcc1f6494ac": "Diese Seite ist nicht verfügbar.",
   "5c3f08b5d1c2276a": "Die Seite wurde möglicherweise umbenannt oder entfernt.",
   "bbf1549a705ce0cc": "Zurück zum Wiki",
+  "bc9419dbf504b966": "Quellen",
+  "60615c2b0f5a2435": "Noch keine Belege.",
   "fe2704928c9f0189": "Vergessen",
   "af8884407d5dcc43": "Diese Erinnerung konnte nicht vergessen werden.",
   "cbfec8c00170fbbb": "Diese Erinnerung vergessen?",
@@ -12127,8 +12196,8 @@
   "0ecd4a030cee5491": "Von dir geschriebene Einträge sind geschützt. Eine Änderung durch einen Thread daran kommt als Vorschlag mit einem Schlüssel an, der auf -proposal endet. Übernimm sie, indem du deinen Eintrag bearbeitest, oder verwirf sie, indem du den Vorschlag vergisst.",
   "81ef75c72d86a1a3": "Noch keine Erinnerungen. Threads in diesem Projekt teilen hier Entscheidungen und Fakten.",
   "44c0ac01a345c1e0": "Vorschlag",
-  "1a1f6c37865a03ce": "Build",
-  "e31ab43e664b6759": "Lint",
+  "9e00cd4791a3b852": "Erstellen",
+  "282e046544d98a0c": "Prüfen",
   "8e87a705b94895b2": "Läuft",
   "d1def024f139f121": "Bereit für Review",
   "267af52e249cfb1b": "Angewendet",
@@ -12141,7 +12210,7 @@
   "0c40617e865d0d3d": "Diese Änderung konnte nicht abgelehnt werden.",
   "e0dddee71141a930": "Dieser Lauf konnte nicht rückgängig gemacht werden.",
   "e5d5a534cbdd0fa0": "Dieses Projekt hat noch kein Wiki",
-  "80f15a45996a4b8a": "KCode kompiliert aus den Erinnerungen und Artefakten dieses Projekts ein belegtes Wiki und nutzt dabei das Modell des neuesten Threads des Projekts, sofern in Einstellungen → Wiki kein Wiki-Modell festgelegt ist; nichts ändert sich, bis du es prüfst.",
+  "3ae0292bf7700280": "KCode kompiliert aus den Erinnerungen und Artefakten dieses Projekts ein belegtes Wiki und nutzt dabei das Modell des neuesten Threads des Projekts, sofern in den Einstellungen auf deinem Computer kein Wiki-Modell festgelegt ist; nichts ändert sich, bis du es prüfst.",
   "ed08b7b22ceadb4b": "Wiki einschalten",
   "2cbe958223a66ff4": "Jetzt erstellen",
   "a7dce8ae58b9f88b": "Wiki durchsuchen",

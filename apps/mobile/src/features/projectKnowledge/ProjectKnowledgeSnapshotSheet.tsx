@@ -9,7 +9,7 @@ import type {
   ProjectKnowledgeSnapshotImportResult,
   ProjectKnowledgeSnapshotInspection,
 } from "@kcode/contracts";
-import { T, msg, useGT, useLocale, useMessages } from "gt-react-native";
+import { T, msg, part, plural, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { ScrollView, View } from "react-native";
 
@@ -62,6 +62,62 @@ export function ProjectKnowledgeSnapshotSheet(props: {
   const exportedDate = Number.isNaN(parsedExportDate.getTime())
     ? inspection.exportedAt
     : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(parsedExportDate);
+  const currentMemories = inspection.current.memories;
+  const currentArtifacts = inspection.current.artifacts;
+  const currentWikiPages = inspection.current.wikiPages;
+  const mergeMemories = inspection.merge.memories;
+  const mergeArtifacts = inspection.merge.artifacts;
+  const replaceMessage = gt`This removes ${plural(
+    { memories: currentMemories },
+    {
+      one: part`${{ memories: currentMemories }} memory entry`,
+      other: part`${{ memories: currentMemories }} memory entries`,
+    },
+  )}, ${plural(
+    { artifacts: currentArtifacts },
+    {
+      one: part`${{ artifacts: currentArtifacts }} Artifact`,
+      other: part`${{ artifacts: currentArtifacts }} Artifacts`,
+    },
+  )} and ${plural(
+    { wikiPages: currentWikiPages },
+    {
+      one: part`${{ wikiPages: currentWikiPages }} wiki page`,
+      other: part`${{ wikiPages: currentWikiPages }} wiki pages`,
+    },
+  )}, then replaces them with this snapshot.`;
+  const replaceDescription = gt`Removes ${plural(
+    { memories: currentMemories },
+    {
+      one: part`${{ memories: currentMemories }} memory entry`,
+      other: part`${{ memories: currentMemories }} memory entries`,
+    },
+  )}, ${plural(
+    { artifacts: currentArtifacts },
+    {
+      one: part`${{ artifacts: currentArtifacts }} Artifact`,
+      other: part`${{ artifacts: currentArtifacts }} Artifacts`,
+    },
+  )} and ${plural(
+    { wikiPages: currentWikiPages },
+    {
+      one: part`${{ wikiPages: currentWikiPages }} wiki page`,
+      other: part`${{ wikiPages: currentWikiPages }} wiki pages`,
+    },
+  )}, then replaces them with this snapshot.`;
+  const mergeDescription = gt`Adds ${plural(
+    { memories: mergeMemories },
+    {
+      one: part`${{ memories: mergeMemories }} memory entry`,
+      other: part`${{ memories: mergeMemories }} memory entries`,
+    },
+  )} and ${plural(
+    { artifacts: mergeArtifacts },
+    {
+      one: part`${{ artifacts: mergeArtifacts }} Artifact`,
+      other: part`${{ artifacts: mergeArtifacts }} Artifacts`,
+    },
+  )}. Keeps everything here and leaves the wiki as it is.`;
 
   const runImport = async (nextMode: ProjectKnowledgeImportMode) => {
     if (pending) return;
@@ -83,7 +139,7 @@ export function ProjectKnowledgeSnapshotSheet(props: {
   const confirmReplace = () =>
     Dialog.confirm({
       title: gt`Replace this project's knowledge?`,
-      message: gt`This removes ${{ memories: inspection.current.memories }} memory entries, ${{ artifacts: inspection.current.artifacts }} Artifacts and ${{ wikiPages: inspection.current.wikiPages }} wiki pages, then replaces them with this snapshot.`,
+      message: replaceMessage,
       confirmText: gt`Replace`,
       destructive: true,
       onConfirm: () => {
@@ -164,7 +220,7 @@ export function ProjectKnowledgeSnapshotSheet(props: {
               description={
                 mergeAddsNothing
                   ? gt`Adds nothing: every memory entry and Artifact in this snapshot is already here.`
-                  : gt`Adds ${{ memories: inspection.merge.memories }} memory entries and ${{ artifacts: inspection.merge.artifacts }} Artifacts. Keeps everything here and leaves the wiki as it is.`
+                  : mergeDescription
               }
               selected={mode === "merge"}
               disabled={mergeAddsNothing}
@@ -172,7 +228,7 @@ export function ProjectKnowledgeSnapshotSheet(props: {
             />
             <ListChoiceRow
               label={gt`Replace`}
-              description={gt`Removes ${{ memories: inspection.current.memories }} memory entries, ${{ artifacts: inspection.current.artifacts }} Artifacts and ${{ wikiPages: inspection.current.wikiPages }} wiki pages, then replaces them with this snapshot.`}
+              description={replaceDescription}
               selected={mode === "replace"}
               separated
               onPress={() => setMode("replace")}

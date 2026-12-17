@@ -25,10 +25,13 @@ export interface PendingSnapshotImport {
   readonly inspection: ProjectKnowledgeSnapshotInspection;
 }
 
+const SNAPSHOT_FILE_MAX_BYTES = 64 * 1024 * 1024;
+
 type PickedSnapshotText =
   | { readonly status: "canceled" }
   | { readonly status: "picker-error" }
   | { readonly status: "read-error" }
+  | { readonly status: "too-large" }
   | { readonly status: "ready"; readonly text: string };
 
 async function pickSnapshotFileText(): Promise<PickedSnapshotText> {
@@ -55,7 +58,10 @@ async function pickSnapshotFileText(): Promise<PickedSnapshotText> {
   if (asset === undefined) return { status: "canceled" };
   try {
     const { File } = await import("expo-file-system");
-    const text = await new File(asset.uri).text();
+    const file = new File(asset.uri);
+    const size = asset.size ?? file.size;
+    if (size !== null && size > SNAPSHOT_FILE_MAX_BYTES) return { status: "too-large" };
+    const text = await file.text();
     return { status: "ready", text };
   } catch {
     return { status: "read-error" };
@@ -98,6 +104,11 @@ export function useProjectSnapshotImport(environmentId: EnvironmentId, projectId
     if (picked.status === "read-error") {
       finish();
       setError(gt`I couldn't read that file.`);
+      return;
+    }
+    if (picked.status === "too-large") {
+      finish();
+      setError(snapshotFileErrorMessage("not-snapshot", m));
       return;
     }
     const parsed = parseProjectKnowledgeSnapshotFile(picked.text);

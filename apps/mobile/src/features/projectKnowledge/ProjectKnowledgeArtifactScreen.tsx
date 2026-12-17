@@ -126,9 +126,6 @@ export function ProjectKnowledgeArtifactScreen({
     });
   }
 
-  const summaryRevision =
-    summary.artifacts.find((artifact) => artifact.name === name)?.revision ?? null;
-
   return (
     <View className="flex-1 bg-screen">
       <AppBar title={name} onBack={goBack} actions={actions} />
@@ -163,11 +160,7 @@ export function ProjectKnowledgeArtifactScreen({
           initialName={loaded.name}
           initialContent={loaded.content}
           expectedRevision={loaded.revision}
-          note={
-            summaryRevision !== null && summaryRevision > loaded.revision
-              ? gt`This artifact changed. Reload to see the new version.`
-              : null
-          }
+          loadedRevision={loaded.revision}
           onClose={() => setEditing(false)}
           onReload={() => {
             setEditing(false);

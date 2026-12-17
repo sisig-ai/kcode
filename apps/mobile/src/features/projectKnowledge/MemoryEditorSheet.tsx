@@ -9,24 +9,25 @@ import type {
   ProjectId,
   ProjectMemoryEntry,
 } from "@kcode/contracts";
-import { T, msg, useGT, useMessages } from "gt-react-native";
+import { T, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
-import { FitSheet } from "../../components/ui/FitSheet";
+import { Button } from "../../components/ui/Button";
+import { KeyboardSheetBody } from "../../components/ui/KeyboardSheetBody";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { SheetHeader } from "../../components/ui/SheetHeader";
+import { Sheet } from "../../components/ui/Sheet";
 import { projectKnowledgeCommands } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 const MEMORY_KEY_MAX_LENGTH = 64;
 const MEMORY_TEXT_MAX_LENGTH = 600;
 
-const MEMORY_KIND_LABELS = {
+const MEMORY_KIND_LABELS: Record<MaestroMemoryKind, string | Msg> = {
   preference: msg("Preference"),
-  project: msg("Project"),
-  thread: msg("Thread"),
+  project: msg({ context: "memory kind, shared across the project" })`Project`,
+  thread: msg({ context: "noun, a conversation thread" })`Thread`,
   fact: msg("Fact"),
 };
 
@@ -82,74 +83,90 @@ export function MemoryEditorSheet(props: {
   };
 
   return (
-    <FitSheet
-      avoidsKeyboard
-      header={
-        <SheetHeader
-          title={editing ? gt`Edit memory` : gt`New memory`}
-          onCancel={props.onClose}
-          dismissDisabled={pending}
-          confirm={{
-            label: gt`Save`,
-            onPress: () => void save(),
-            disabled: pending,
-            loading: pending,
-          }}
-        />
-      }
+    <Sheet
+      title={editing ? gt`Edit memory` : gt`New memory`}
+      onClose={props.onClose}
+      dismissDisabled={pending}
     >
-      <View className="gap-1.5">
-        <Text className="px-1 text-xs text-foreground-muted">
-          <T>Key</T>
-        </Text>
-        {editing ? (
-          <Text className="px-1 text-base text-foreground">{props.entry.key}</Text>
-        ) : (
-          <TextInput
-            accessibilityLabel={gt`Memory key`}
-            autoCapitalize="none"
-            autoCorrect={false}
-            maxLength={MEMORY_KEY_MAX_LENGTH}
-            value={key}
-            onChangeText={setKey}
-          />
-        )}
-      </View>
-      <View className="gap-1.5">
-        <Text className="px-1 text-xs text-foreground-muted">
-          <T>Content</T>
-        </Text>
-        <TextInput
-          accessibilityLabel={gt`Memory content`}
-          className="min-h-32"
-          maxLength={MEMORY_TEXT_MAX_LENGTH}
-          multiline
-          textAlignVertical="top"
-          value={text}
-          onChangeText={setText}
-        />
-      </View>
-      {editing ? null : (
-        <View className="gap-1.5">
-          <Text className="px-1 text-xs text-foreground-muted">
-            <T>Kind</T>
-          </Text>
-          <SegmentedControl
-            options={MEMORY_KINDS.map((value) => ({
-              value,
-              label: m(MEMORY_KIND_LABELS[value]),
-            }))}
-            selected={kind}
-            onSelect={setKind}
-            size="compact"
-          />
-        </View>
-      )}
-      {error === null ? null : (
-        <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">
-          {error}
-        </Text>
-      )}
-    </FitSheet>
+      <KeyboardSheetBody
+        toolbar={
+          <>
+            <Button
+              label={gt`Cancel`}
+              tone="secondary"
+              disabled={pending}
+              onPress={props.onClose}
+            />
+            <View className="flex-1" />
+            <Button
+              label={gt`Save`}
+              loading={pending}
+              disabled={pending}
+              onPress={() => void save()}
+            />
+          </>
+        }
+      >
+        <ScrollView
+          className="flex-1"
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerClassName="gap-4 pb-4"
+        >
+          <View className="gap-1.5">
+            <Text className="px-1 text-xs text-foreground-muted">
+              <T>Key</T>
+            </Text>
+            {editing ? (
+              <Text className="px-1 text-base text-foreground">{props.entry.key}</Text>
+            ) : (
+              <TextInput
+                accessibilityLabel={gt`Memory key`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={MEMORY_KEY_MAX_LENGTH}
+                value={key}
+                onChangeText={setKey}
+              />
+            )}
+          </View>
+          <View className="gap-1.5">
+            <Text className="px-1 text-xs text-foreground-muted">
+              <T>Content</T>
+            </Text>
+            <TextInput
+              accessibilityLabel={gt`Memory content`}
+              className="min-h-32"
+              maxLength={MEMORY_TEXT_MAX_LENGTH}
+              multiline
+              textAlignVertical="top"
+              value={text}
+              onChangeText={setText}
+            />
+          </View>
+          {editing ? null : (
+            <View className="gap-1.5">
+              <Text className="px-1 text-xs text-foreground-muted">
+                <T>Kind</T>
+              </Text>
+              <SegmentedControl
+                options={MEMORY_KINDS.map((value) => ({
+                  value,
+                  label: m(MEMORY_KIND_LABELS[value]),
+                }))}
+                selected={kind}
+                onSelect={setKind}
+                size="compact"
+              />
+            </View>
+          )}
+          {error === null ? null : (
+            <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">
+              {error}
+            </Text>
+          )}
+        </ScrollView>
+      </KeyboardSheetBody>
+    </Sheet>
   );
 }

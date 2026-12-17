@@ -1,9 +1,10 @@
-import type { LinkedEnvironmentLink } from "../../state/peerLinks";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { projectKnowledgeEnabled } from "../../state/projectKnowledge";
+import type { LinkedEnvironmentLink } from "../../state/peerLinks";
 import { LinkedEnvironmentConnectButton } from "./LinkedEnvironmentConnect";
 import type { ProjectKnowledgeAccess } from "./projectKnowledgeAccess";
 
@@ -68,6 +69,15 @@ export function ProjectKnowledgeUnavailable(props: {
         variant="plain"
         title={gt`This project does not exist.`}
         detail={gt`It may have been deleted.`}
+      />
+    );
+  }
+  if (projectKnowledgeEnabled(access.serverConfig)) {
+    return (
+      <EmptyState
+        variant="plain"
+        title={gt`Project knowledge is unavailable for this project`}
+        detail={gt`Project knowledge is available for ordinary projects. Coordinator and scratch projects are excluded.`}
       />
     );
   }

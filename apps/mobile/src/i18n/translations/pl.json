@@ -13006,6 +13006,7 @@
   "53bdaf59517a279a": "Edytuj artefakt",
   "a21eee8060a0084c": "Nazwa artefaktu",
   "a9e6eb30cbadf291": "Treść artefaktu",
+  "1f2972c399969c91": "Ten artefakt się zmienił. Wczytaj ponownie, aby zobaczyć nową wersję.",
   "cc423ba542c74378": "Przeładuj",
   "4614a422f1430cd7": "Nazwa",
   "b057ae16f512220b": "Treść",
@@ -13013,6 +13014,8 @@
   "33ddcaa085c285cd": ["Połącz z ", ["label"]],
   "ec080653866f5576": "Dołącz do sieci, w której jest dostępny, np. jego sieci Tailscale, i spróbuj ponownie.",
   "4b809238e23ca1f6": "Preferencja",
+  "728b4ea59a1da70f": "Projekt",
+  "bb3ca5e43be63b2a": "Wątek",
   "8ab5eb6aa1f4a1cf": "Fakt",
   "794053b952653ff7": "Wspomnienie wymaga klucza i treści.",
   "1e9675ff94ff969a": "Nie udało się zapisać tego wspomnienia.",
@@ -13030,7 +13033,6 @@
   "f8e03c8c2095ad61": ["Usunąć \"", ["name"], "\"? Tej czynności nie można cofnąć."],
   "229b38dd8be94fd9": "Usuń artefakt",
   "2e1edf2653d60ef2": "Nie udało się wczytać artefaktu",
-  "1f2972c399969c91": "Ten artefakt się zmienił. Wczytaj ponownie, aby zobaczyć nową wersję.",
   "b8c667c7ce3adae3": "Brak połączonych środowisk",
   "d1ea38b8a216e407": "Połącz środowisko, aby korzystać z wiedzy projektu.",
   "aca77c46b3d5b3f2": "Wiedza projektu jest wyłączona",
@@ -13038,42 +13040,113 @@
   "f8f33d3bfa2d593f": "Brak kwalifikujących się projektów",
   "bce50c8ca01ae08d": "Wiedza projektu jest dostępna dla zwykłych projektów. Projekty koordynatora i scratch są wykluczone.",
   "9a7160012020a576": "Pamięć",
-  "581f8c7be91c788d": "Zaimportowano migawkę",
   "6dc59cb99d3be64a": "Działania dotyczące wiedzy",
   "74ac4345b4f35154": "Eksportuj migawkę",
   "49039d240fc950b4": "Importuj migawkę…",
   "9613d18a701443fe": "Strony wiki",
-  "fdd02a1d51a34a3f": "Zastąpić wiedzę tego projektu?",
-  "c7c26d5c232c0f6e": [
+  "d941cc7d89881a4b": [
     "To usuwa ",
-    ["memories"],
-    " wpisów pamięci, ",
-    ["artifacts"],
-    " artefaktów i ",
-    ["wikiPages"],
-    " stron wiki, a następnie zastępuje je tą migawką."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " wpis pamięci"],
+        "few": [["memories"], " wpisy pamięci"],
+        "many": [["memories"], " wpisów pamięci"],
+        "other": [["memories"], " wpisu pamięci"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "few": [["artifacts"], " artefakty"],
+        "many": [["artifacts"], " artefaktów"],
+        "other": [["artifacts"], " artefaktu"]
+      }
+    ],
+    " i ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " stronę wiki"],
+        "few": [["wikiPages"], " strony wiki"],
+        "many": [["wikiPages"], " stron wiki"],
+        "other": [["wikiPages"], " strony wiki"]
+      }
+    ],
+    ", a następnie zastępuje je tą migawką."
   ],
+  "638d9887c5fc0629": [
+    "Usuwa ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " wpis pamięci"],
+        "few": [["memories"], " wpisy pamięci"],
+        "many": [["memories"], " wpisów pamięci"],
+        "other": [["memories"], " wpisu pamięci"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "few": [["artifacts"], " artefakty"],
+        "many": [["artifacts"], " artefaktów"],
+        "other": [["artifacts"], " artefaktu"]
+      }
+    ],
+    " i ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " stronę wiki"],
+        "few": [["wikiPages"], " strony wiki"],
+        "many": [["wikiPages"], " stron wiki"],
+        "other": [["wikiPages"], " strony wiki"]
+      }
+    ],
+    ", a następnie zastępuje je tą migawką."
+  ],
+  "359ce3e7a3b56108": [
+    "Dodaje ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " wpis pamięci"],
+        "few": [["memories"], " wpisy pamięci"],
+        "many": [["memories"], " wpisów pamięci"],
+        "other": [["memories"], " wpisu pamięci"]
+      }
+    ],
+    " i ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "few": [["artifacts"], " artefakty"],
+        "many": [["artifacts"], " artefaktów"],
+        "other": [["artifacts"], " artefaktu"]
+      }
+    ],
+    ". Zachowuje wszystko, co tu jest, i nie zmienia wiki."
+  ],
+  "fdd02a1d51a34a3f": "Zastąpić wiedzę tego projektu?",
   "44b35526644a4fe0": "Zastąp",
   "e05e22f6de687da5": "Importuj migawkę",
   "3e90386ac7a5a796": ["Wyeksportowano ", ["date"]],
   "c16daa997ef15f38": "Scal",
   "8d0fab171f5681bf": "Nie dodaje niczego: wszystkie wpisy pamięci i artefakty z tej migawki są już tutaj.",
-  "d675eebb9ad88ec4": [
-    "Dodaje ",
-    ["memories"],
-    " wpisów pamięci i ",
-    ["artifacts"],
-    " artefaktów. Zachowuje wszystko, co tu jest, i nie zmienia wiki."
-  ],
-  "d48091a1f525d966": [
-    "Usuwa ",
-    ["memories"],
-    " wpisów pamięci, ",
-    ["artifacts"],
-    " artefaktów i ",
-    ["wikiPages"],
-    " stron wiki, a następnie zastępuje je tą migawką."
-  ],
   "a47d1f5c771a7ddf": "Najpierw eksportuj kopię zapasową",
   "70a5b01f84cf89f8": "Z projektu",
   "ae30cde9fd41fd10": "Ta migawka",
@@ -13087,11 +13160,23 @@
   "8caf358a25b57d0f": "Połącz to środowisko, aby otworzyć wiedzę projektu.",
   "6fa4f3eb3f7b662e": "Ten projekt nie istnieje.",
   "5565f904022cde09": "Być może zostało usunięte.",
+  "75bf4a699aab5924": "Wiedza projektu jest niedostępna dla tego projektu.",
   "d95cace456f312a2": "Wiedza projektu jest wyłączona dla tego projektu.",
   "d4eef8f6d06a0296": "Włącz wiedzę projektu w Ustawieniach na komputerze.",
+  "4ad9c747ac74f6b6": "Raport",
+  "af28b5f2f105fdcb": "Karta Kanban",
+  "82e51b23022c7c0d": "Właściciel",
+  "22e18a62399d020f": "Koordynator",
+  "cf96c16d2ed21fcc": "Członek",
+  "88c9b60c5ca09981": "Zewnętrzny",
+  "cdca94f48f078bb2": "Źródło zmieniło się od kompilacji",
+  "07c7232f7721791f": "Źródło usunięte",
+  "b6dc42fded258b4e": "Raport wątku",
   "07197dcc1f6494ac": "Ta strona jest niedostępna.",
   "5c3f08b5d1c2276a": "Strona mogła zostać zmieniona lub usunięta.",
   "bbf1549a705ce0cc": "Wróć do wiki",
+  "bc9419dbf504b966": "Źródła",
+  "60615c2b0f5a2435": "Brak cytowań.",
   "fe2704928c9f0189": "Zapomnij",
   "af8884407d5dcc43": "Nie udało się zapomnieć tego wspomnienia.",
   "cbfec8c00170fbbb": "Zapomnieć to wspomnienie?",
@@ -13101,8 +13186,8 @@
   "0ecd4a030cee5491": "Wpisy utworzone przez Ciebie są chronione. Zmiana wątku do jednego z nich trafia jako propozycja z kluczem kończącym się na -proposal. Zaakceptuj ją, edytując swój wpis, albo odrzuć, zapominając propozycję.",
   "81ef75c72d86a1a3": "Nie ma jeszcze wspomnień. Wątki w tym projekcie dzielą się tutaj decyzjami i faktami.",
   "44c0ac01a345c1e0": "Propozycja",
-  "1a1f6c37865a03ce": "Budowanie",
-  "e31ab43e664b6759": "Lintuj",
+  "9e00cd4791a3b852": "Budowanie",
+  "282e046544d98a0c": "Lintuj",
   "8e87a705b94895b2": "Działa",
   "d1def024f139f121": "Gotowe do przeglądu",
   "267af52e249cfb1b": "Zastosowano",
@@ -13115,7 +13200,7 @@
   "0c40617e865d0d3d": "Nie udało się odrzucić tej zmiany.",
   "e0dddee71141a930": "Nie udało się cofnąć tego uruchomienia.",
   "e5d5a534cbdd0fa0": "Ten projekt nie ma jeszcze wiki",
-  "80f15a45996a4b8a": "KCode kompiluje cytowane wiki z pamięci i artefaktów tego projektu, używając modelu najnowszego wątku projektu, chyba że model wiki jest przypięty w Ustawienia → Wiki; nic się nie zmienia, dopóki nie sprawdzisz.",
+  "3ae0292bf7700280": "KCode kompiluje cytowane wiki z pamięci i artefaktów tego projektu, używając modelu najnowszego wątku projektu, chyba że model wiki jest przypięty w Ustawieniach na komputerze; nic się nie zmienia, dopóki nie sprawdzisz.",
   "ed08b7b22ceadb4b": "Włącz wiki",
   "2cbe958223a66ff4": "Utwórz teraz",
   "a7dce8ae58b9f88b": "Szukaj w wiki",

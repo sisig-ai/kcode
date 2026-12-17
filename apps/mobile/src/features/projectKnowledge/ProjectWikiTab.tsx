@@ -8,11 +8,12 @@ import type {
   EnvironmentId,
   ProjectId,
   WikiRunDetail,
+  WikiRunKind,
   WikiRunSummary,
   WikiSearchHit,
 } from "@kcode/contracts";
 import { useNavigation } from "@react-navigation/native";
-import { T, msg, useGT, useMessages } from "gt-react-native";
+import { T, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, type TextInputInstance, View } from "react-native";
 
@@ -33,9 +34,9 @@ import { WikiSettingsSheet } from "./WikiSettingsSheet";
 
 const SEARCH_DEBOUNCE_MS = 200;
 
-const RUN_KIND_LABELS = {
-  ingest: msg("Build"),
-  lint: msg("Lint"),
+const RUN_KIND_LABELS: Record<WikiRunKind, string | Msg> = {
+  ingest: msg({ context: "wiki run kind, compiles the wiki" })`Build`,
+  lint: msg({ context: "wiki run kind, checks the wiki" })`Lint`,
   undo: msg("Undo"),
 };
 
@@ -67,8 +68,12 @@ export function ProjectWikiTab(props: {
   const indexState = useWikiIndex(environmentId, projectId, refreshKey);
   const runsState = useWikiRuns(environmentId, projectId, refreshKey);
   const runs = runsState.status === "ready" ? runsState.value : [];
-  const { latest: latestRun, latestApplied: latestAppliedRun } = selectWikiRuns(runs);
-  const runState = useWikiRun(environmentId, projectId, latestRun?.runId ?? null, refreshKey);
+  const {
+    latest: latestRun,
+    planned: plannedRun,
+    latestApplied: latestAppliedRun,
+  } = selectWikiRuns(runs);
+  const runState = useWikiRun(environmentId, projectId, plannedRun?.runId ?? null, refreshKey);
 
   const setEnabled = useAtomCommand(projectKnowledgeCommands.wikiSetEnabled, {
     reportFailure: false,
@@ -238,6 +243,15 @@ export function ProjectWikiTab(props: {
   const emptyWiki = realPageCount === 0 && runs.length === 0;
   const activeSynthesis = synthesizing || (wikiIndex?.activeRunId ?? null) !== null;
 
+  const loadFailure = (
+    <View className="gap-3 px-4 py-6">
+      <Text className="text-sm text-foreground-muted">
+        <T>I couldn't load this project's wiki.</T>
+      </Text>
+      <Button label={gt`Retry`} tone="secondary" size="compact" onPress={refresh} />
+    </View>
+  );
+
   let content: ReactNode;
   if (indexState.status === "loading") {
     content = (
@@ -246,21 +260,14 @@ export function ProjectWikiTab(props: {
       </View>
     );
   } else if (indexState.status === "error" || wikiIndex === null) {
-    content = (
-      <View className="gap-3 px-4 py-6">
-        <Text className="text-sm text-foreground-muted">
-          <T>I couldn't load this project's wiki.</T>
-        </Text>
-        <Button label={gt`Retry`} tone="secondary" size="compact" onPress={refresh} />
-      </View>
-    );
+    content = loadFailure;
   } else if (!wikiIndex.enabled) {
     content = (
       <View className="flex-1 items-center justify-center px-6 py-8">
         <EmptyState
           variant="plain"
           title={gt`This project has no wiki yet`}
-          detail={gt`KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings → Wiki; nothing changes until you review it.`}
+          detail={gt`KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings on your computer; nothing changes until you review it.`}
           action={
             canSetEnabled ? (
               <Button
@@ -278,6 +285,8 @@ export function ProjectWikiTab(props: {
         ) : null}
       </View>
     );
+  } else if (runsState.status === "error") {
+    content = loadFailure;
   } else if (realPageCount === 0 && runsState.status === "loading") {
     content = (
       <View className="flex-1 items-center justify-center">
@@ -290,7 +299,7 @@ export function ProjectWikiTab(props: {
         <EmptyState
           variant="plain"
           title={gt`This project has no wiki yet`}
-          detail={gt`KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings → Wiki; nothing changes until you review it.`}
+          detail={gt`KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings on your computer; nothing changes until you review it.`}
           action={
             <Button
               label={gt`Synthesize now`}
@@ -415,6 +424,7 @@ export function ProjectWikiTab(props: {
         {latestRun === null ? null : (
           <WikiRunSection
             latestRun={latestRun}
+            plannedRun={plannedRun}
             latestAppliedRun={latestAppliedRun}
             detail={runState}
             canApply={canApplyRun}
@@ -474,6 +484,7 @@ export function ProjectWikiTab(props: {
 
 function WikiRunSection(props: {
   readonly latestRun: WikiRunSummary;
+  readonly plannedRun: WikiRunSummary | null;
   readonly latestAppliedRun: WikiRunSummary | null;
   readonly detail: WikiLoadState<WikiRunDetail>;
   readonly canApply: boolean;
@@ -486,112 +497,107 @@ function WikiRunSection(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { latestRun, latestAppliedRun, detail, action } = props;
+  const { latestRun, plannedRun, latestAppliedRun, detail, action } = props;
   const pendingPages =
-    detail.status === "ready" && detail.value.run.runId === latestRun.runId
+    plannedRun !== null && detail.status === "ready" && detail.value.run.runId === plannedRun.runId
       ? detail.value.pages.filter((page) => page.outcome === "pending")
       : [];
   const busy = action !== null;
-  const confirmApply = () =>
+  const showLatestSeparately = plannedRun === null || latestRun.runId !== plannedRun.runId;
+  const confirmApply = (runId: string) =>
     Dialog.confirm({
       title: gt`Apply this run?`,
       message: gt`This updates the wiki with the proposed pages from this run.`,
       confirmText: gt`Apply`,
-      onConfirm: () => props.onApply(latestRun.runId),
+      onConfirm: () => props.onApply(runId),
     });
-  const confirmReject = () =>
+  const confirmReject = (runId: string) =>
     Dialog.confirm({
       title: gt`Reject this run?`,
       message: gt`This discards the proposed pages from this run.`,
       confirmText: gt`Reject`,
       destructive: true,
-      onConfirm: () => props.onReject(latestRun.runId),
+      onConfirm: () => props.onReject(runId),
     });
   return (
     <View className="gap-2">
-      <Text className="px-2 text-xs font-kcode-medium uppercase text-foreground-muted">
-        <T>Latest run</T>
-      </Text>
-      <View className="gap-2 rounded-2xl bg-grouped-card p-4">
-        <View className="flex-row flex-wrap items-center gap-2">
-          <Text className="text-sm font-kcode-medium text-foreground">
-            {m(RUN_KIND_LABELS[latestRun.kind])}
+      {plannedRun === null ? null : (
+        <View className="gap-2">
+          <Text className="px-2 text-xs font-kcode-medium uppercase text-foreground-muted">
+            {plannedRun.runId === latestRun.runId ? <T>Latest run</T> : m(RUN_STATE_LABELS.planned)}
           </Text>
-          <Text className="text-xs text-foreground-muted">
-            {m(RUN_STATE_LABELS[latestRun.state])}
-          </Text>
-          <Text className="text-xs text-foreground-muted">
-            {relativeTime(latestRun.createdAt, undefined, m)}
-          </Text>
-        </View>
-        {latestRun.state === "planned" ? (
-          detail.status === "loading" ? (
-            <Text className="text-sm text-foreground-muted">
-              <T>Loading</T>
-            </Text>
-          ) : detail.status === "error" ? (
-            <Text className="text-sm text-foreground-muted">
-              <T>This run is not available.</T>
-            </Text>
-          ) : pendingPages.length === 0 ? null : (
-            <View className="gap-2">
-              {pendingPages.map((page) => (
-                <View key={page.slug} className="gap-0.5">
-                  <Text className="text-sm text-foreground" numberOfLines={2}>
-                    {page.title}
-                  </Text>
-                  <Text className="text-xs text-foreground-muted">
-                    {page.isNew ? gt`New page` : gt`Updated page`}
-                  </Text>
+          <View className="gap-2 rounded-2xl bg-grouped-card p-4">
+            <WikiRunMeta run={plannedRun} showState={plannedRun.runId === latestRun.runId} />
+            {detail.status === "loading" ? (
+              <Text className="text-sm text-foreground-muted">
+                <T>Loading</T>
+              </Text>
+            ) : detail.status === "error" ? (
+              <Text className="text-sm text-foreground-muted">
+                <T>This run is not available.</T>
+              </Text>
+            ) : pendingPages.length === 0 ? null : (
+              <View className="gap-2">
+                {pendingPages.map((page) => (
+                  <View key={page.slug} className="gap-0.5">
+                    <Text className="text-sm text-foreground" numberOfLines={2}>
+                      {page.title}
+                    </Text>
+                    <Text className="text-xs text-foreground-muted">
+                      {page.isNew ? gt`New page` : gt`Updated page`}
+                    </Text>
+                  </View>
+                ))}
+                <View className="flex-row flex-wrap gap-2 pt-1">
+                  <Button
+                    label={gt`Apply`}
+                    tone="primary"
+                    size="compact"
+                    loading={action === "apply"}
+                    disabled={!props.canApply || busy}
+                    onPress={() => confirmApply(plannedRun.runId)}
+                  />
+                  <Button
+                    label={gt`Reject`}
+                    tone="danger"
+                    size="compact"
+                    loading={action === "reject"}
+                    disabled={!props.canReject || busy}
+                    onPress={() => confirmReject(plannedRun.runId)}
+                  />
                 </View>
-              ))}
-              <View className="flex-row flex-wrap gap-2 pt-1">
+              </View>
+            )}
+          </View>
+        </View>
+      )}
+      {showLatestSeparately ? (
+        <View className="gap-2">
+          <Text className="px-2 text-xs font-kcode-medium uppercase text-foreground-muted">
+            <T>Latest run</T>
+          </Text>
+          <View className="gap-2 rounded-2xl bg-grouped-card p-4">
+            <WikiRunMeta run={latestRun} />
+            {latestRun.state === "applied" && latestAppliedRun?.runId === latestRun.runId ? (
+              <View className="flex-row">
                 <Button
-                  label={gt`Apply`}
-                  tone="primary"
+                  label={gt`Undo this run`}
+                  tone="secondary"
                   size="compact"
-                  loading={action === "apply"}
-                  disabled={!props.canApply || busy}
-                  onPress={confirmApply}
-                />
-                <Button
-                  label={gt`Reject`}
-                  tone="danger"
-                  size="compact"
-                  loading={action === "reject"}
-                  disabled={!props.canReject || busy}
-                  onPress={confirmReject}
+                  loading={action === "undo"}
+                  disabled={!props.canUndo || busy}
+                  onPress={() => props.onUndo(latestRun.runId)}
                 />
               </View>
-            </View>
-          )
-        ) : null}
-        {latestRun.state === "applied" && latestAppliedRun?.runId === latestRun.runId ? (
-          <View className="flex-row">
-            <Button
-              label={gt`Undo this run`}
-              tone="secondary"
-              size="compact"
-              loading={action === "undo"}
-              disabled={!props.canUndo || busy}
-              onPress={() => props.onUndo(latestRun.runId)}
-            />
+            ) : null}
           </View>
-        ) : null}
-      </View>
-      {latestAppliedRun !== null && latestAppliedRun.runId !== latestRun.runId ? (
+        </View>
+      ) : null}
+      {latestAppliedRun !== null &&
+      latestAppliedRun.runId !== plannedRun?.runId &&
+      latestAppliedRun.runId !== latestRun.runId ? (
         <View className="gap-2 rounded-2xl bg-grouped-card p-4">
-          <View className="flex-row flex-wrap items-center gap-2">
-            <Text className="text-sm font-kcode-medium text-foreground">
-              {m(RUN_KIND_LABELS[latestAppliedRun.kind])}
-            </Text>
-            <Text className="text-xs text-foreground-muted">
-              {m(RUN_STATE_LABELS[latestAppliedRun.state])}
-            </Text>
-            <Text className="text-xs text-foreground-muted">
-              {relativeTime(latestAppliedRun.createdAt, undefined, m)}
-            </Text>
-          </View>
+          <WikiRunMeta run={latestAppliedRun} />
           <View className="flex-row">
             <Button
               label={gt`Undo this run`}
@@ -604,6 +610,25 @@ function WikiRunSection(props: {
           </View>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+function WikiRunMeta(props: { readonly run: WikiRunSummary; readonly showState?: boolean }) {
+  const m = useMessages();
+  return (
+    <View className="flex-row flex-wrap items-center gap-2">
+      <Text className="text-sm font-kcode-medium text-foreground">
+        {m(RUN_KIND_LABELS[props.run.kind])}
+      </Text>
+      {props.showState === false ? null : (
+        <Text className="text-xs text-foreground-muted">
+          {m(RUN_STATE_LABELS[props.run.state])}
+        </Text>
+      )}
+      <Text className="text-xs text-foreground-muted">
+        {relativeTime(props.run.createdAt, undefined, m)}
+      </Text>
     </View>
   );
 }

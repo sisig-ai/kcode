@@ -37,13 +37,13 @@ export function ProjectKnowledgeProjectsScreen() {
         <View className="flex-1 items-center justify-center">
           <AppActivityIndicator colorClassName="accent-icon-muted" />
         </View>
-      ) : connectedEnvironments === 0 ? (
+      ) : connectedEnvironments === 0 && sections.length === 0 ? (
         <EmptyState
           variant="plain"
           title={gt`No connected environments`}
           detail={gt`Connect an environment to use project knowledge.`}
         />
-      ) : knowledgeEnabledEnvironments === 0 ? (
+      ) : knowledgeEnabledEnvironments === 0 && sections.length === 0 ? (
         <EmptyState
           variant="plain"
           title={gt`Project knowledge is off`}

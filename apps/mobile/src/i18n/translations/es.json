@@ -12018,6 +12018,7 @@
   "53bdaf59517a279a": "Editar artefacto",
   "a21eee8060a0084c": "Nombre del artefacto",
   "a9e6eb30cbadf291": "Contenido del artefacto",
+  "1f2972c399969c91": "Este artefacto cambió. Recarga para ver la nueva versión.",
   "cc423ba542c74378": "Recargar",
   "4614a422f1430cd7": "Nombre",
   "b057ae16f512220b": "Contenido",
@@ -12025,6 +12026,8 @@
   "33ddcaa085c285cd": ["Conectar a ", ["label"]],
   "ec080653866f5576": "Únete a una red en la que esté, como su red de Tailscale, e inténtalo de nuevo.",
   "4b809238e23ca1f6": "Preferencia",
+  "728b4ea59a1da70f": "Proyecto",
+  "bb3ca5e43be63b2a": "Hilo",
   "8ab5eb6aa1f4a1cf": "Dato",
   "794053b952653ff7": "Una memoria necesita una clave y un texto.",
   "1e9675ff94ff969a": "No se pudo guardar esa memoria.",
@@ -12042,7 +12045,6 @@
   "f8e03c8c2095ad61": ["¿Eliminar \"", ["name"], "\"? Esto no se puede deshacer."],
   "229b38dd8be94fd9": "Eliminar artefacto",
   "2e1edf2653d60ef2": "No se pudo cargar ese artefacto",
-  "1f2972c399969c91": "Este artefacto cambió. Recarga para ver la nueva versión.",
   "b8c667c7ce3adae3": "No hay entornos conectados",
   "d1ea38b8a216e407": "Conecta un entorno para usar el conocimiento del proyecto.",
   "aca77c46b3d5b3f2": "El conocimiento del proyecto está desactivado",
@@ -12050,42 +12052,97 @@
   "f8f33d3bfa2d593f": "No hay proyectos aptos",
   "bce50c8ca01ae08d": "El conocimiento del proyecto está disponible para proyectos normales. Se excluyen los proyectos de coordinador y scratch.",
   "9a7160012020a576": "Memoria",
-  "581f8c7be91c788d": "Instantánea importada",
   "6dc59cb99d3be64a": "Acciones de conocimiento",
   "74ac4345b4f35154": "Exportar instantánea",
   "49039d240fc950b4": "Importar instantánea…",
   "9613d18a701443fe": "Páginas del wiki",
-  "fdd02a1d51a34a3f": "¿Reemplazar el conocimiento de este proyecto?",
-  "c7c26d5c232c0f6e": [
+  "d941cc7d89881a4b": [
     "Esto elimina ",
-    ["memories"],
-    " entradas de memoria, ",
-    ["artifacts"],
-    " Artefactos y ",
-    ["wikiPages"],
-    " páginas del wiki, y luego los reemplaza por esta instantánea."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memoria"],
+        "other": [["memories"], " entradas de memoria"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefacto"],
+        "other": [["artifacts"], " Artefactos"]
+      }
+    ],
+    " y ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " página del wiki"],
+        "other": [["wikiPages"], " páginas del wiki"]
+      }
+    ],
+    ", y luego los reemplaza por esta instantánea."
   ],
+  "638d9887c5fc0629": [
+    "Elimina ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memoria"],
+        "other": [["memories"], " entradas de memoria"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefacto"],
+        "other": [["artifacts"], " Artefactos"]
+      }
+    ],
+    " y ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " página del wiki"],
+        "other": [["wikiPages"], " páginas del wiki"]
+      }
+    ],
+    ", y luego los reemplaza por esta instantánea."
+  ],
+  "359ce3e7a3b56108": [
+    "Añade ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memoria"],
+        "other": [["memories"], " entradas de memoria"]
+      }
+    ],
+    " y ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefacto"],
+        "other": [["artifacts"], " Artefactos"]
+      }
+    ],
+    ". Conserva todo lo que hay aquí y deja el wiki como está."
+  ],
+  "fdd02a1d51a34a3f": "¿Reemplazar el conocimiento de este proyecto?",
   "44b35526644a4fe0": "Reemplazar",
   "e05e22f6de687da5": "Importar instantánea",
   "3e90386ac7a5a796": ["Exportado el ", ["date"]],
   "c16daa997ef15f38": "Fusionar",
   "8d0fab171f5681bf": "No añade nada: todas las entradas de memoria y Artefactos de esta instantánea ya están aquí.",
-  "d675eebb9ad88ec4": [
-    "Añade ",
-    ["memories"],
-    " entradas de memoria y ",
-    ["artifacts"],
-    " Artefactos. Conserva todo lo que hay aquí y deja el wiki como está."
-  ],
-  "d48091a1f525d966": [
-    "Elimina ",
-    ["memories"],
-    " entradas de memoria, ",
-    ["artifacts"],
-    " Artefactos y ",
-    ["wikiPages"],
-    " páginas del wiki, y luego los reemplaza por esta instantánea."
-  ],
   "a47d1f5c771a7ddf": "Exportar una copia primero",
   "70a5b01f84cf89f8": "Proyecto de origen",
   "ae30cde9fd41fd10": "Esta instantánea",
@@ -12099,11 +12156,23 @@
   "8caf358a25b57d0f": "Conecta este entorno para abrir el conocimiento del proyecto.",
   "6fa4f3eb3f7b662e": "Este proyecto no existe.",
   "5565f904022cde09": "Puede que se haya eliminado.",
+  "75bf4a699aab5924": "El conocimiento del proyecto no está disponible para este proyecto.",
   "d95cace456f312a2": "El conocimiento del proyecto está desactivado para este proyecto.",
   "d4eef8f6d06a0296": "Activa el conocimiento del proyecto en Ajustes en tu ordenador.",
+  "4ad9c747ac74f6b6": "Informe",
+  "af28b5f2f105fdcb": "Tarjeta de Kanban",
+  "82e51b23022c7c0d": "Propietario",
+  "22e18a62399d020f": "Coordinador",
+  "cf96c16d2ed21fcc": "Miembro",
+  "88c9b60c5ca09981": "Externo",
+  "cdca94f48f078bb2": "La fuente cambió desde la compilación",
+  "07c7232f7721791f": "Fuente eliminada",
+  "b6dc42fded258b4e": "Informe del hilo",
   "07197dcc1f6494ac": "Esta página no está disponible.",
   "5c3f08b5d1c2276a": "Es posible que la página se haya renombrado o eliminado.",
   "bbf1549a705ce0cc": "Volver al wiki",
+  "bc9419dbf504b966": "Fuentes",
+  "60615c2b0f5a2435": "Aún no hay citas.",
   "fe2704928c9f0189": "Olvidar",
   "af8884407d5dcc43": "No se pudo olvidar ese recuerdo.",
   "cbfec8c00170fbbb": "¿Olvidar este recuerdo?",
@@ -12113,8 +12182,8 @@
   "0ecd4a030cee5491": "Las entradas que escribiste están protegidas. El cambio de un hilo a una de ellas llega como propuesta con una clave que termina en -proposal. Acéptala editando tu entrada o descártala olvidando la propuesta.",
   "81ef75c72d86a1a3": "Aún no hay recuerdos. Los hilos de este proyecto comparten aquí decisiones y hechos.",
   "44c0ac01a345c1e0": "Propuesta",
-  "1a1f6c37865a03ce": "Build",
-  "e31ab43e664b6759": "Lint",
+  "9e00cd4791a3b852": "Compilar",
+  "282e046544d98a0c": "Analizar",
   "8e87a705b94895b2": "En ejecución",
   "d1def024f139f121": "Lista para revisión",
   "267af52e249cfb1b": "Aplicado",
@@ -12127,7 +12196,7 @@
   "0c40617e865d0d3d": "No se pudo rechazar esta edición.",
   "e0dddee71141a930": "No se pudo deshacer esta ejecución.",
   "e5d5a534cbdd0fa0": "Este proyecto aún no tiene wiki",
-  "80f15a45996a4b8a": "KCode compila un wiki citado a partir de la memoria y los Artefactos de este proyecto, usando el modelo del hilo más reciente del proyecto a menos que fijes un modelo de wiki en Ajustes → Wiki; nada cambia hasta que lo revises.",
+  "3ae0292bf7700280": "KCode compila un wiki citado a partir de la memoria y los Artefactos de este proyecto, usando el modelo del hilo más reciente del proyecto a menos que fijes un modelo de wiki en Ajustes en tu ordenador; nada cambia hasta que lo revises.",
   "ed08b7b22ceadb4b": "Activar el wiki",
   "2cbe958223a66ff4": "Crear ahora",
   "a7dce8ae58b9f88b": "Buscar en el wiki",

@@ -6,11 +6,12 @@ import {
 } from "@kcode/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  MaestroMemoryKind,
   ProjectId,
   ProjectMemoryEntry,
   ProjectMemoryOrigin,
 } from "@kcode/contracts";
-import { T, msg, useGT, useMessages } from "gt-react-native";
+import { T, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -29,17 +30,17 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { MemoryEditorSheet } from "./MemoryEditorSheet";
 
-const MEMORY_KIND_LABELS = {
+const MEMORY_KIND_LABELS: Record<MaestroMemoryKind, string | Msg> = {
   preference: msg("Preference"),
-  project: msg("Project"),
-  thread: msg("Thread"),
+  project: msg({ context: "memory kind, shared across the project" })`Project`,
+  thread: msg({ context: "noun, a conversation thread" })`Thread`,
   fact: msg("Fact"),
 };
 
-const MEMORY_ORIGIN_LABELS: Record<ProjectMemoryOrigin, string> = {
+const MEMORY_ORIGIN_LABELS: Record<ProjectMemoryOrigin, string | Msg> = {
   owner: msg("You"),
   coordinator: msg("Maestro"),
-  member: msg("Thread"),
+  member: msg({ context: "noun, a conversation thread" })`Thread`,
 };
 
 const PROPOSAL_KEY_SUFFIX = "-proposal";

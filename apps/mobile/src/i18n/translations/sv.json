@@ -11909,6 +11909,7 @@
   "53bdaf59517a279a": "Redigera artefakt",
   "a21eee8060a0084c": "Artefaktens namn",
   "a9e6eb30cbadf291": "Artefaktens innehåll",
+  "1f2972c399969c91": "Den här artefakten har ändrats. Läs in igen för att se den nya versionen.",
   "cc423ba542c74378": "Läs in igen",
   "4614a422f1430cd7": "Namn",
   "b057ae16f512220b": "Innehåll",
@@ -11916,6 +11917,8 @@
   "33ddcaa085c285cd": ["Anslut till ", ["label"]],
   "ec080653866f5576": "Gå med i ett nätverk som den finns i, till exempel dess Tailscale-nätverk, och försök igen.",
   "4b809238e23ca1f6": "Preferens",
+  "728b4ea59a1da70f": "Projekt",
+  "bb3ca5e43be63b2a": "Tråd",
   "8ab5eb6aa1f4a1cf": "Faktum",
   "794053b952653ff7": "Ett minne behöver en nyckel och text.",
   "1e9675ff94ff969a": "Det gick inte att spara det minnet.",
@@ -11933,7 +11936,6 @@
   "f8e03c8c2095ad61": ["Ta bort \"", ["name"], "\"? Det går inte att ångra."],
   "229b38dd8be94fd9": "Ta bort artefakt",
   "2e1edf2653d60ef2": "Kunde inte läsa in artefakten",
-  "1f2972c399969c91": "Den här artefakten har ändrats. Läs in igen för att se den nya versionen.",
   "b8c667c7ce3adae3": "Inga anslutna miljöer",
   "d1ea38b8a216e407": "Anslut en miljö för att använda projektkunskap.",
   "aca77c46b3d5b3f2": "Projektkunskap är avstängt",
@@ -11941,42 +11943,97 @@
   "f8f33d3bfa2d593f": "Inga kvalificerade projekt",
   "bce50c8ca01ae08d": "Projektkunskap är tillgängligt för vanliga projekt. Koordinator- och scratchprojekt är undantagna.",
   "9a7160012020a576": "Minne",
-  "581f8c7be91c788d": "Ögonblicksbilden importerades",
   "6dc59cb99d3be64a": "Kunskapsåtgärder",
   "74ac4345b4f35154": "Exportera ögonblicksbild",
   "49039d240fc950b4": "Importera ögonblicksbild…",
   "9613d18a701443fe": "Wikisidor",
-  "fdd02a1d51a34a3f": "Ersätta det här projektets kunskap?",
-  "c7c26d5c232c0f6e": [
+  "d941cc7d89881a4b": [
     "Det här tar bort ",
-    ["memories"],
-    " minnesposter, ",
-    ["artifacts"],
-    " artefakter och ",
-    ["wikiPages"],
-    " wikisidor och ersätter dem sedan med den här ögonblicksbilden."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " minnespost"],
+        "other": [["memories"], " minnesposter"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "other": [["artifacts"], " artefakter"]
+      }
+    ],
+    " och ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " wikisida"],
+        "other": [["wikiPages"], " wikisidor"]
+      }
+    ],
+    " och ersätter dem sedan med den här ögonblicksbilden."
   ],
+  "638d9887c5fc0629": [
+    "Tar bort ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " minnespost"],
+        "other": [["memories"], " minnesposter"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "other": [["artifacts"], " artefakter"]
+      }
+    ],
+    " och ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " wikisida"],
+        "other": [["wikiPages"], " wikisidor"]
+      }
+    ],
+    " och ersätter dem sedan med den här ögonblicksbilden."
+  ],
+  "359ce3e7a3b56108": [
+    "Lägger till ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " minnespost"],
+        "other": [["memories"], " minnesposter"]
+      }
+    ],
+    " och ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "other": [["artifacts"], " artefakter"]
+      }
+    ],
+    ". Behåller allt som finns här och lämnar wikin som den är."
+  ],
+  "fdd02a1d51a34a3f": "Ersätta det här projektets kunskap?",
   "44b35526644a4fe0": "Ersätt",
   "e05e22f6de687da5": "Importera ögonblicksbild",
   "3e90386ac7a5a796": ["Exporterades ", ["date"]],
   "c16daa997ef15f38": "Merga",
   "8d0fab171f5681bf": "Lägger inte till något: alla minnesposter och artefakter i den här ögonblicksbilden finns redan här.",
-  "d675eebb9ad88ec4": [
-    "Lägger till ",
-    ["memories"],
-    " minnesposter och ",
-    ["artifacts"],
-    " artefakter. Behåller allt som finns här och lämnar wikin som den är."
-  ],
-  "d48091a1f525d966": [
-    "Tar bort ",
-    ["memories"],
-    " minnesposter, ",
-    ["artifacts"],
-    " artefakter och ",
-    ["wikiPages"],
-    " wikisidor och ersätter dem sedan med den här ögonblicksbilden."
-  ],
   "a47d1f5c771a7ddf": "Exportera en säkerhetskopia först",
   "70a5b01f84cf89f8": "Från projekt",
   "ae30cde9fd41fd10": "Den här ögonblicksbilden",
@@ -11990,11 +12047,23 @@
   "8caf358a25b57d0f": "Anslut den här miljön för att öppna projektkunskap.",
   "6fa4f3eb3f7b662e": "Det här projektet finns inte.",
   "5565f904022cde09": "Den kan ha tagits bort.",
+  "75bf4a699aab5924": "Projektkunskap är inte tillgängligt för det här projektet.",
   "d95cace456f312a2": "Projektkunskap är avstängt för det här projektet.",
   "d4eef8f6d06a0296": "Slå på projektkunskap i Inställningar på datorn.",
+  "4ad9c747ac74f6b6": "Rapport",
+  "af28b5f2f105fdcb": "Kanbankort",
+  "82e51b23022c7c0d": "Ägare",
+  "22e18a62399d020f": "Koordinator",
+  "cf96c16d2ed21fcc": "Medlem",
+  "88c9b60c5ca09981": "Extern",
+  "cdca94f48f078bb2": "Källan har ändrats sedan kompileringen",
+  "07c7232f7721791f": "Källan har tagits bort",
+  "b6dc42fded258b4e": "Trådrapport",
   "07197dcc1f6494ac": "Sidan är inte tillgänglig.",
   "5c3f08b5d1c2276a": "Sidan kan ha bytt namn eller tagits bort.",
   "bbf1549a705ce0cc": "Tillbaka till wikin",
+  "bc9419dbf504b966": "Källor",
+  "60615c2b0f5a2435": "Inga citeringar ännu.",
   "fe2704928c9f0189": "Glöm",
   "af8884407d5dcc43": "Det gick inte att glömma det minnet.",
   "cbfec8c00170fbbb": "Glömma det här minnet?",
@@ -12004,8 +12073,8 @@
   "0ecd4a030cee5491": "Poster du skrev är skyddade. En tråds ändring av en av dem kommer som ett förslag med en nyckel som slutar på -proposal. Godkänn det genom att redigera din post eller avvisa det genom att glömma förslaget.",
   "81ef75c72d86a1a3": "Inga minnen än. Trådar i det här projektet delar beslut och fakta här.",
   "44c0ac01a345c1e0": "Förslag",
-  "1a1f6c37865a03ce": "Build",
-  "e31ab43e664b6759": "Linta",
+  "9e00cd4791a3b852": "Bygg",
+  "282e046544d98a0c": "Linta",
   "8e87a705b94895b2": "Körs",
   "d1def024f139f121": "Redo för granskning",
   "267af52e249cfb1b": "Tillämpad",
@@ -12018,7 +12087,7 @@
   "0c40617e865d0d3d": "Det gick inte att avvisa ändringen.",
   "e0dddee71141a930": "Det gick inte att ångra körningen.",
   "e5d5a534cbdd0fa0": "Det här projektet har ingen wiki än",
-  "80f15a45996a4b8a": "KCode kompilerar en citerad wiki från det här projektets minne och artefakter och använder modellen från projektets nyaste tråd om du inte har fäst en wikimodell i Inställningar → Wiki; inget ändras förrän du granskar.",
+  "3ae0292bf7700280": "KCode kompilerar en citerad wiki från det här projektets minne och artefakter och använder modellen från projektets nyaste tråd om du inte har fäst en wikimodell i Inställningar på datorn; inget ändras förrän du granskar.",
   "ed08b7b22ceadb4b": "Slå på wikin",
   "2cbe958223a66ff4": "Skapa nu",
   "a7dce8ae58b9f88b": "Sök i wikin",

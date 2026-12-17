@@ -12,14 +12,15 @@ import {
 } from "@kcode/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { FitSheet } from "../../components/ui/FitSheet";
-import { SheetHeader } from "../../components/ui/SheetHeader";
+import { KeyboardSheetBody } from "../../components/ui/KeyboardSheetBody";
+import { Sheet } from "../../components/ui/Sheet";
 import { projectKnowledgeCommands } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { artifactDraftIsStale } from "./artifactDraft";
 
 export function ArtifactEditorSheet(props: {
   readonly environmentId: EnvironmentId;
@@ -28,8 +29,8 @@ export function ArtifactEditorSheet(props: {
   readonly initialName: string;
   readonly initialContent: string;
   readonly expectedRevision?: number;
+  readonly loadedRevision?: number | null;
   readonly existingNames?: ReadonlyArray<string>;
-  readonly note?: string | null;
   readonly onClose: () => void;
   readonly onSaved: (artifact: ProjectArtifact) => void;
   readonly onReload?: () => void;
@@ -40,10 +41,12 @@ export function ArtifactEditorSheet(props: {
     reportFailure: false,
   });
   const creating = props.mode === "create";
+  const [draftRevision] = useState<number | undefined>(props.expectedRevision);
   const [name, setName] = useState(props.initialName);
   const [content, setContent] = useState(props.initialContent);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const stale = artifactDraftIsStale(draftRevision, props.loadedRevision);
 
   const save = async () => {
     if (pending) return;
@@ -65,9 +68,7 @@ export function ArtifactEditorSheet(props: {
         projectId: props.projectId,
         name: artifactName,
         content,
-        ...(creating || props.expectedRevision === undefined
-          ? {}
-          : { expectedRevision: props.expectedRevision }),
+        ...(creating || draftRevision === undefined ? {} : { expectedRevision: draftRevision }),
       },
     });
     setPending(false);
@@ -82,65 +83,87 @@ export function ArtifactEditorSheet(props: {
   };
 
   return (
-    <FitSheet
-      avoidsKeyboard
-      header={
-        <SheetHeader
-          title={creating ? gt`New artifact` : gt`Edit artifact`}
-          subtitle={creating ? undefined : props.initialName}
-          onCancel={props.onClose}
-          dismissDisabled={pending}
-          confirm={{
-            label: gt`Save`,
-            onPress: () => void save(),
-            disabled: pending,
-            loading: pending,
-          }}
-        />
-      }
+    <Sheet
+      title={creating ? gt`New artifact` : gt`Edit artifact`}
+      onClose={props.onClose}
+      dismissDisabled={pending}
     >
-      {creating ? (
-        <View className="gap-1.5">
-          <Text className="px-1 text-xs text-foreground-muted">
-            <T>Name</T>
-          </Text>
-          <TextInput
-            accessibilityLabel={gt`Artifact name`}
-            placeholder={gt`Artifact name`}
-            maxLength={SUITE_ARTIFACT_NAME_MAX_LENGTH}
-            value={name}
-            onChangeText={setName}
-          />
-        </View>
-      ) : null}
-      <View className="gap-1.5">
-        <Text className="px-1 text-xs text-foreground-muted">
-          <T>Content</T>
-        </Text>
-        <TextInput
-          accessibilityLabel={gt`Artifact content`}
-          className="min-h-56"
-          placeholder={gt`Write in Markdown…`}
-          maxLength={SUITE_ARTIFACT_CONTENT_MAX_LENGTH}
-          multiline
-          textAlignVertical="top"
-          value={content}
-          onChangeText={setContent}
-        />
-      </View>
-      {props.note ? (
-        <Text className="px-1 text-xs text-warning-foreground">{props.note}</Text>
-      ) : null}
-      {error === null ? null : (
-        <View className="gap-2">
-          <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">
-            {error}
-          </Text>
-          {props.onReload ? (
-            <Button label={gt`Reload`} tone="secondary" size="compact" onPress={props.onReload} />
+      <KeyboardSheetBody
+        toolbar={
+          <>
+            <Button
+              label={gt`Cancel`}
+              tone="secondary"
+              disabled={pending}
+              onPress={props.onClose}
+            />
+            <View className="flex-1" />
+            <Button
+              label={gt`Save`}
+              loading={pending}
+              disabled={pending}
+              onPress={() => void save()}
+            />
+          </>
+        }
+      >
+        <ScrollView
+          className="flex-1"
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerClassName="gap-4 pb-4"
+        >
+          {creating ? (
+            <View className="gap-1.5">
+              <Text className="px-1 text-xs text-foreground-muted">
+                <T>Name</T>
+              </Text>
+              <TextInput
+                accessibilityLabel={gt`Artifact name`}
+                placeholder={gt`Artifact name`}
+                maxLength={SUITE_ARTIFACT_NAME_MAX_LENGTH}
+                value={name}
+                onChangeText={setName}
+              />
+            </View>
           ) : null}
-        </View>
-      )}
-    </FitSheet>
+          <View className="gap-1.5">
+            <Text className="px-1 text-xs text-foreground-muted">
+              <T>Content</T>
+            </Text>
+            <TextInput
+              accessibilityLabel={gt`Artifact content`}
+              className="min-h-56"
+              placeholder={gt`Write in Markdown…`}
+              maxLength={SUITE_ARTIFACT_CONTENT_MAX_LENGTH}
+              multiline
+              textAlignVertical="top"
+              value={content}
+              onChangeText={setContent}
+            />
+          </View>
+          {stale ? (
+            <Text className="px-1 text-xs text-warning-foreground">
+              {gt`This artifact changed. Reload to see the new version.`}
+            </Text>
+          ) : null}
+          {error === null ? null : (
+            <View className="gap-2">
+              <Text accessibilityRole="alert" className="px-1 text-sm text-danger-foreground">
+                {error}
+              </Text>
+              {props.onReload ? (
+                <Button
+                  label={gt`Reload`}
+                  tone="secondary"
+                  size="compact"
+                  onPress={props.onReload}
+                />
+              ) : null}
+            </View>
+          )}
+        </ScrollView>
+      </KeyboardSheetBody>
+    </Sheet>
   );
 }
