@@ -70,41 +70,40 @@ export function ProjectKnowledgeProjectPicker({
   );
   const connectedIds = connectedEnvironments.map((environment) => environment.environmentId);
   const linked = useLinkedEnvironmentsFor(connectedIds, open);
-  const connectedInputs = connectedEnvironments.flatMap((environment) => {
-    const eligibleProjects = projects
-      .filter(
-        (project) =>
-          project.environmentId === environment.environmentId &&
-          projectKnowledgeEligible(project, serverConfigs.get(environment.environmentId)),
-      )
-      .map((project) => ({
-        projectId: project.id,
-        title: resolveProjectDisplayTitle(project, projects, groupingSettings),
-      }));
-    return eligibleProjects.length === 0
-      ? []
-      : [
+  const connectedInputs = open
+    ? connectedEnvironments.map((environment) => ({
+        environmentId: environment.environmentId,
+        label: environment.label,
+        projects: projects
+          .filter(
+            (project) =>
+              project.environmentId === environment.environmentId &&
+              projectKnowledgeEligible(project, serverConfigs.get(environment.environmentId)),
+          )
+          .map((project) => ({
+            projectId: project.id,
+            title: resolveProjectDisplayTitle(project, projects, groupingSettings),
+          })),
+      }))
+    : [];
+  const linkedInputs = open
+    ? connectedEnvironments.flatMap((environment) => {
+        const names = linked.byHost.get(environment.environmentId);
+        if (names === undefined) return [];
+        return [
           {
-            environmentId: environment.environmentId,
-            label: environment.label,
-            projects: eligibleProjects,
+            viaEnvironmentId: environment.environmentId,
+            environments: [...names].map(([id, label]) => ({ environmentId: id, label })),
           },
         ];
-  });
-  const linkedInputs = connectedEnvironments.flatMap((environment) => {
-    const names = linked.byHost.get(environment.environmentId);
-    if (names === undefined) return [];
-    return [
-      {
-        viaEnvironmentId: environment.environmentId,
-        environments: [...names].map(([id, label]) => ({ environmentId: id, label })),
-      },
-    ];
-  });
-  const machines = buildProjectKnowledgeTargets({
-    connected: connectedInputs,
-    linked: linkedInputs,
-  });
+      })
+    : [];
+  const machines = open
+    ? buildProjectKnowledgeTargets({
+        connected: connectedInputs,
+        linked: linkedInputs,
+      }).filter((machine) => machine.state !== "connected" || machine.projects.length > 0)
+    : [];
   const showHeadings =
     machines.length > 1 || machines.some((machine) => machine.state === "linked");
   const currentKey = targetKey(environmentId, projectId);

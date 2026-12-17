@@ -14,7 +14,7 @@ import type {
   ProjectKnowledgeSnapshot,
   ProjectKnowledgeSnapshotInspection,
 } from "@kcode/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { UploadIcon } from "lucide-react";
 import { useRef, useState, type ChangeEvent } from "react";
 
@@ -53,6 +53,7 @@ import {
   defaultProjectKnowledgeImportMode,
   importProjectKnowledgeSnapshotErrorMessage,
   inspectProjectKnowledgeSnapshotErrorMessage,
+  isProjectKnowledgeSnapshotFileTooLarge,
   isProjectKnowledgeTargetEmpty,
   parseProjectKnowledgeSnapshotText,
 } from "./projectKnowledgeTeleport.logic";
@@ -72,7 +73,7 @@ export function ProjectKnowledgeImportDialog({
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
-  readonly exportSnapshot: () => Promise<boolean>;
+  readonly exportSnapshot: () => Promise<string | null>;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -100,6 +101,7 @@ export function ProjectKnowledgeImportDialog({
   const [inspection, setInspection] = useState<ProjectKnowledgeSnapshotInspection | null>(null);
   const [selectedMode, setSelectedMode] = useState<ProjectKnowledgeImportMode | null>(null);
   const [backup, setBackup] = useState(true);
+  const [backupFilename, setBackupFilename] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [pending, setPending] = useState<Pending>(null);
 
@@ -134,6 +136,7 @@ export function ProjectKnowledgeImportDialog({
     setInspection(null);
     setSelectedMode(null);
     setBackup(true);
+    setBackupFilename(null);
     setStep("source");
   };
 
@@ -155,6 +158,7 @@ export function ProjectKnowledgeImportDialog({
     if (result._tag === "Failure") {
       setSnapshot(null);
       setInspection(null);
+      setBackupFilename(null);
       setStep("source");
       setFailure(
         isAtomCommandInterrupted(result)
@@ -167,6 +171,7 @@ export function ProjectKnowledgeImportDialog({
     setInspection(result.value);
     setSelectedMode(null);
     setBackup(true);
+    setBackupFilename(null);
     setFailure(null);
     setStep("review");
   };
@@ -175,10 +180,20 @@ export function ProjectKnowledgeImportDialog({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (file === undefined) return;
+    if (isProjectKnowledgeSnapshotFileTooLarge(file.size)) {
+      resetSource();
+      setFailure(gt`That file is not a project knowledge snapshot.`);
+      return;
+    }
     setPending("file");
     setFailure(null);
-    const text = await file.text();
+    const text = await file.text().catch(() => null);
     setPending(null);
+    if (text === null) {
+      resetSource();
+      setFailure(gt`That file is not a project knowledge snapshot.`);
+      return;
+    }
     const parsed = parseProjectKnowledgeSnapshotText(text);
     if (!parsed.ok) {
       resetSource();
@@ -204,6 +219,7 @@ export function ProjectKnowledgeImportDialog({
       input: { projectId: option.projectId },
     });
     if (exported._tag === "Failure") {
+      setSourceValue(null);
       setPending(null);
       setFailure(
         isAtomCommandInterrupted(exported)
@@ -231,13 +247,15 @@ export function ProjectKnowledgeImportDialog({
     if (mode === "merge" && mergeUnavailable) return;
     setPending("import");
     setFailure(null);
-    if (mode === "replace" && !targetEmpty && backup) {
-      const backedUp = await exportSnapshot();
-      if (!backedUp) {
-        setPending(null);
+    if (mode === "replace" && !targetEmpty && backup && backupFilename === null) {
+      const filename = await exportSnapshot();
+      setPending(null);
+      if (filename === null) {
         setFailure(m(msg("The backup export failed, so the import did not run.")));
         return;
       }
+      setBackupFilename(filename);
+      return;
     }
     const result = await importProjectSnapshot({
       environmentId,
@@ -253,7 +271,25 @@ export function ProjectKnowledgeImportDialog({
     toastManager.add({
       type: "success",
       title: value.mode === "replace" ? gt`Knowledge replaced` : gt`Knowledge merged`,
-      description: gt`Wrote ${{ memories: value.memories }} memory entries, ${{ artifacts: value.artifacts }} Artifacts and ${{ wikiPages: value.wikiPages }} wiki pages. Search indexing continues in the background.`,
+      description: gt`Wrote ${plural(
+        { memories: value.memories },
+        {
+          one: part`${{ memories: value.memories }} memory entry`,
+          other: part`${{ memories: value.memories }} memory entries`,
+        },
+      )}, ${plural(
+        { artifacts: value.artifacts },
+        {
+          one: part`${{ artifacts: value.artifacts }} Artifact`,
+          other: part`${{ artifacts: value.artifacts }} Artifacts`,
+        },
+      )} and ${plural(
+        { wikiPages: value.wikiPages },
+        {
+          one: part`${{ wikiPages: value.wikiPages }} wiki page`,
+          other: part`${{ wikiPages: value.wikiPages }} wiki pages`,
+        },
+      )}. Search indexing continues in the background.`,
     });
     onClose();
   };
@@ -412,7 +448,11 @@ export function ProjectKnowledgeImportDialog({
           ) : inspection === null || mode === null ? null : (
             <>
               <div className="space-y-1 text-xs">
-                <p className="font-medium text-foreground">{inspection.title}</p>
+                <p className="font-medium text-foreground">
+                  <T>
+                    From <Var>{inspection.title}</Var>
+                  </T>
+                </p>
                 {inspection.repository === null ? null : (
                   <p className="text-muted-foreground">
                     <T>Repository</T>: {inspection.repository.canonicalKey}
@@ -462,7 +502,9 @@ export function ProjectKnowledgeImportDialog({
                 aria-label={gt`Import mode`}
                 value={mode}
                 onValueChange={(next) => {
-                  if (next === "merge" || next === "replace") setSelectedMode(next);
+                  if (next !== "merge" && next !== "replace") return;
+                  setSelectedMode(next);
+                  if (next !== "replace") setBackupFilename(null);
                 }}
               >
                 <label className="flex cursor-pointer items-start gap-3">
@@ -476,7 +518,19 @@ export function ProjectKnowledgeImportDialog({
                       <T>Merge</T>
                     </span>
                     <span className="block text-xs leading-snug text-muted-foreground">
-                      {gt`Adds ${{ memories: inspection.merge.memories }} memory entries and ${{ artifacts: inspection.merge.artifacts }} Artifacts. Keeps everything already here and leaves the wiki as is.`}
+                      {gt`Adds ${plural(
+                        { memories: inspection.merge.memories },
+                        {
+                          one: part`${{ memories: inspection.merge.memories }} memory entry`,
+                          other: part`${{ memories: inspection.merge.memories }} memory entries`,
+                        },
+                      )} and ${plural(
+                        { artifacts: inspection.merge.artifacts },
+                        {
+                          one: part`${{ artifacts: inspection.merge.artifacts }} Artifact`,
+                          other: part`${{ artifacts: inspection.merge.artifacts }} Artifacts`,
+                        },
+                      )}. Keeps everything already here and leaves the wiki as is.`}
                     </span>
                     {mergeUnavailable ? (
                       <span className="block text-xs leading-snug text-muted-foreground">
@@ -495,7 +549,27 @@ export function ProjectKnowledgeImportDialog({
                       <T>Replace</T>
                     </span>
                     <span className="block text-xs leading-snug text-muted-foreground">
-                      {gt`Removes the current ${{ memories: inspection.current.memories }} memory entries, ${{ artifacts: inspection.current.artifacts }} Artifacts and ${{ wikiPages: inspection.current.wikiPages }} wiki pages, and replaces memory, Artifacts and wiki with the file's contents.`}
+                      {targetEmpty
+                        ? gt`This project has no knowledge yet. The snapshot's memory, Artifacts and wiki will be written. Replace also takes the snapshot's wiki on/off and daily schedule settings.`
+                        : gt`Removes the current ${plural(
+                            { memories: inspection.current.memories },
+                            {
+                              one: part`${{ memories: inspection.current.memories }} memory entry`,
+                              other: part`${{ memories: inspection.current.memories }} memory entries`,
+                            },
+                          )}, ${plural(
+                            { artifacts: inspection.current.artifacts },
+                            {
+                              one: part`${{ artifacts: inspection.current.artifacts }} Artifact`,
+                              other: part`${{ artifacts: inspection.current.artifacts }} Artifacts`,
+                            },
+                          )} and ${plural(
+                            { wikiPages: inspection.current.wikiPages },
+                            {
+                              one: part`${{ wikiPages: inspection.current.wikiPages }} wiki page`,
+                              other: part`${{ wikiPages: inspection.current.wikiPages }} wiki pages`,
+                            },
+                          )}, and replaces memory, Artifacts and wiki with the snapshot's contents. Replace also takes the snapshot's wiki on/off and daily schedule settings.`}
                     </span>
                   </span>
                 </label>
@@ -505,12 +579,24 @@ export function ProjectKnowledgeImportDialog({
                   <Checkbox
                     checked={backup}
                     disabled={pending !== null}
-                    onCheckedChange={(checked) => setBackup(checked === true)}
+                    onCheckedChange={(checked) => {
+                      const next = checked === true;
+                      setBackup(next);
+                      if (!next) setBackupFilename(null);
+                    }}
                   />
                   <span>
                     <T>Download a backup of this project's current knowledge first</T>
                   </span>
                 </label>
+              ) : null}
+              {mode === "replace" && !targetEmpty && backup && backupFilename !== null ? (
+                <p role="status" className="text-muted-foreground text-xs">
+                  <T>
+                    The backup was sent to your browser's downloads as <Var>{backupFilename}</Var>.
+                    Check that it saved, then choose Replace knowledge again to import.
+                  </T>
+                </p>
               ) : null}
               {failure !== null ? (
                 <p role="alert" className="text-destructive text-xs">

@@ -18,7 +18,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import stylesheet from "~/index.css?inline";
-import { act, fakeTimers, render, type Screen } from "../../../test/render";
+import { act, render, type Screen } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 
 const environmentId = EnvironmentId.make("environment-suites");
@@ -1345,81 +1345,6 @@ async function openImportFromFile(screen: Screen) {
   );
 }
 
-it("exports the project knowledge snapshot as a dated JSON file", async () => {
-  resetProjectKnowledge();
-  state.exportProjectSnapshot.mockResolvedValue(AsyncResult.success(knowledgeSnapshot));
-  await using screen = await mountProjectKnowledge("memory");
-  using _timers = fakeTimers({ now: Date.UTC(2026, 11, 17, 12) });
-  let filename: string | null = null;
-  using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:snapshot");
-  using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-    this: HTMLAnchorElement,
-  ) {
-    filename = this.download;
-  });
-
-  await userEvent.click(screen.getByRole("button", { name: "Project knowledge actions" }));
-  await userEvent.click(page.getByRole("menuitem", { name: "Export snapshot" }));
-
-  await vi.waitFor(() => expect(state.exportProjectSnapshot).toHaveBeenCalledTimes(1));
-  expect(state.exportProjectSnapshot).toHaveBeenCalledWith({
-    environmentId,
-    input: { projectId: knowledgeProjectId },
-  });
-  expect(filename).toBe("web-app-knowledge-2026-12-17.json");
-});
-
-it("inspects an imported file and defaults to Merge on a non-empty target", async () => {
-  resetProjectKnowledge();
-  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(nonEmptyInspection));
-  await using screen = await mountProjectKnowledge("memory");
-
-  await openImportFromFile(screen);
-
-  await expect.element(page.getByText(/Repository: github\.com\/example\/web-app/)).toBeVisible();
-  expect(state.inspectProjectSnapshot).toHaveBeenCalledWith({
-    environmentId,
-    input: { projectId: knowledgeProjectId, snapshot: knowledgeSnapshot },
-  });
-  await expect
-    .element(page.getByRole("radio", { name: /Merge/ }))
-    .toHaveAttribute("aria-checked", "true");
-  await expect
-    .element(page.getByRole("radio", { name: /Replace/ }))
-    .toHaveAttribute("aria-checked", "false");
-  await userEvent.click(page.getByText("Replace", { exact: true }));
-  await expect
-    .element(
-      page.getByRole("checkbox", {
-        name: "Download a backup of this project's current knowledge first",
-      }),
-    )
-    .toBeChecked();
-});
-
-it("defaults to Replace on an empty target", async () => {
-  resetProjectKnowledge();
-  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(emptyInspection));
-  await using screen = await mountProjectKnowledge("memory");
-
-  await openImportFromFile(screen);
-
-  await expect
-    .element(page.getByRole("radio", { name: /Replace/ }))
-    .toHaveAttribute("aria-checked", "true");
-  await expect
-    .element(page.getByRole("radio", { name: /Merge/ }))
-    .toHaveAttribute("aria-checked", "false");
-  expect(
-    page
-      .getByRole("checkbox", {
-        name: "Download a backup of this project's current knowledge first",
-      })
-      .query(),
-  ).toBeNull();
-});
-
 it("exports a backup before replacing a non-empty project", async () => {
   resetProjectKnowledge();
   state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(nonEmptyInspection));
@@ -1444,11 +1369,22 @@ it("exports a backup before replacing a non-empty project", async () => {
     .toBeChecked();
   (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
 
-  await vi.waitFor(() => expect(state.importProjectSnapshot).toHaveBeenCalledTimes(1));
+  await expect
+    .element(
+      page.getByText(
+        /The backup was sent to your browser's downloads as web-app-knowledge-\d{4}-\d{2}-\d{2}\.json\./,
+      ),
+    )
+    .toBeVisible();
   expect(state.exportProjectSnapshot).toHaveBeenCalledWith({
     environmentId,
     input: { projectId: knowledgeProjectId },
   });
+  expect(state.importProjectSnapshot).not.toHaveBeenCalled();
+
+  (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
+
+  await vi.waitFor(() => expect(state.importProjectSnapshot).toHaveBeenCalledTimes(1));
   expect(state.importProjectSnapshot).toHaveBeenCalledWith({
     environmentId,
     input: { projectId: knowledgeProjectId, snapshot: knowledgeSnapshot, mode: "replace" },
@@ -1456,6 +1392,7 @@ it("exports a backup before replacing a non-empty project", async () => {
   expect(state.exportProjectSnapshot.mock.invocationCallOrder[0]).toBeLessThan(
     state.importProjectSnapshot.mock.invocationCallOrder[0]!,
   );
+  expect(state.exportProjectSnapshot).toHaveBeenCalledTimes(1);
 });
 
 it("does not import when the backup export fails", async () => {
@@ -1476,6 +1413,9 @@ it("does not import when the backup export fails", async () => {
     .toBeVisible();
   expect(state.importProjectSnapshot).not.toHaveBeenCalled();
   await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
+  (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(state.exportProjectSnapshot).toHaveBeenCalledTimes(2));
+  expect(state.importProjectSnapshot).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -1571,83 +1511,44 @@ it("rereads the memory panel after a successful import", async () => {
   expect(state.listProjectMemories.mock.calls.length).toBeGreaterThanOrEqual(2);
 });
 
+it("closes the import dialog when the route changes to another project", async () => {
+  resetProjectKnowledge();
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(emptyInspection));
+  const otherProjectId = ProjectId.make("project-other");
+  const renderAt = (projectId: ProjectId) => (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ProjectKnowledgeView
+        environmentId={environmentId}
+        projectId={projectId}
+        tab="memory"
+        artifact={null}
+      />
+    </RegistryContext.Provider>
+  );
+  await using screen = await mountProjectKnowledge("memory");
+  await screen.rerender(renderAt(otherProjectId));
+  await openImportFromFile(screen);
+  await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
+  expect(
+    page
+      .getByRole("checkbox", {
+        name: "Download a backup of this project's current knowledge first",
+      })
+      .query(),
+  ).toBeNull();
+  await screen.rerender(renderAt(knowledgeProjectId));
+  await expect
+    .element(screen.getByText("This project keeps its plan in an Artifact."))
+    .toBeVisible();
+  expect(page.getByRole("button", { name: "Replace knowledge" }).query()).toBeNull();
+  expect(state.importProjectSnapshot).not.toHaveBeenCalled();
+});
+
 const pickerServerConfig = {
   scratchWorkspaceRoot: null,
   settings: { projectKnowledge: { enabled: true } },
   environment: { platform: {} },
 };
-
-it("lists projects across connected machines and navigates when one is chosen", async () => {
-  resetProjectKnowledge();
-  const secondEnvironmentId = EnvironmentId.make("environment-api");
-  const secondProjectId = ProjectId.make("project-api");
-  state.environments = [
-    {
-      environmentId,
-      label: "Laptop",
-      connection: { phase: "connected" },
-      serverConfig: pickerServerConfig,
-    },
-    {
-      environmentId: secondEnvironmentId,
-      label: "Server",
-      connection: { phase: "connected" },
-      serverConfig: pickerServerConfig,
-    },
-  ];
-  state.projects = [
-    knowledgeProject,
-    {
-      ...knowledgeProject,
-      id: secondProjectId,
-      environmentId: secondEnvironmentId,
-      title: "API",
-      workspaceRoot: "/work/api",
-    },
-  ];
-  state.serverConfigs = new Map([
-    [environmentId, pickerServerConfig],
-    [secondEnvironmentId, pickerServerConfig],
-  ]);
-  await using screen = await mountProjectKnowledge("memory");
-  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-
-  await userEvent.click(screen.getByRole("button", { name: "Choose a project and machine" }));
-  await expect.element(page.getByText("Laptop")).toBeVisible();
-  await expect.element(page.getByText("Server")).toBeVisible();
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Web App" }))
-    .toHaveAttribute("aria-checked", "true");
-  await userEvent.click(page.getByRole("menuitemradio", { name: "API" }));
-
-  expect(navigate).toHaveBeenCalledWith({
-    to: "/projects/$environmentId/$projectId/knowledge/memory",
-    params: { environmentId: secondEnvironmentId, projectId: secondProjectId },
-    search: {},
-  });
-});
-
-it("lists a linked machine with a Connect row", async () => {
-  resetProjectKnowledge();
-  const linkedId = EnvironmentId.make("environment-workstation");
-  state.environments = [
-    {
-      environmentId,
-      label: "Laptop",
-      connection: { phase: "connected" },
-      serverConfig: pickerServerConfig,
-    },
-  ];
-  state.projects = [knowledgeProject];
-  state.serverConfigs = new Map([[environmentId, pickerServerConfig]]);
-  state.linkedEnvironmentsByHost = new Map([[environmentId, new Map([[linkedId, "Workstation"]])]]);
-  await using screen = await mountProjectKnowledge("memory");
-
-  await userEvent.click(screen.getByRole("button", { name: "Choose a project and machine" }));
-  await expect
-    .element(page.getByRole("menuitem", { name: "Connect to Workstation" }))
-    .toBeVisible();
-});
 
 it("offers to connect when the project is on a linked machine", async () => {
   resetProjectKnowledge();

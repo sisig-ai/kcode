@@ -14382,40 +14382,97 @@
   "b876ee71d05a685c": "Zu viele Weiterleitungen",
   "823b868840e27037": "Noch keine Artefakte. Threads in diesem Projekt schreiben hier gemeinsame Dokumente.",
   "980b37c26080a30a": "Der Export der Sicherung ist fehlgeschlagen, daher wurde der Import nicht ausgeführt.",
-  "c6c297ae62781fc1": "Diese Datei ist kein gültiges JSON.",
   "36e9e783c4619af1": "Diese Datei ist kein Projektwissens-Snapshot.",
+  "c6c297ae62781fc1": "Diese Datei ist kein gültiges JSON.",
   "8828738a882c5049": "Das Wissen dieses Projekts konnte nicht exportiert werden.",
   "554b59dc818914bd": "Wissen ersetzt",
   "992ed804e7e3c40b": "Wissen zusammengeführt",
-  "d0c438a0ce5cc1ec": [
+  "4edaab4172e18b9c": [
     "Geschrieben: ",
-    ["memories"],
-    " Speichereinträge, ",
-    ["artifacts"],
-    " Artefakte und ",
-    ["wikiPages"],
-    " Wiki-Seiten. Die Suchindexierung läuft im Hintergrund weiter."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " Speichereintrag"],
+        "other": [["memories"], " Speichereinträge"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefakt"],
+        "other": [["artifacts"], " Artefakte"]
+      }
+    ],
+    " und ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " Wiki-Seite"],
+        "other": [["wikiPages"], " Wiki-Seiten"]
+      }
+    ],
+    ". Die Suchindexierung läuft im Hintergrund weiter."
   ],
   "28f3d5239aa43c81": "Snapshot-Quelle",
   "89f45d5afb0945f6": "Snapshot-Datei",
   "0b1c039410432e1c": "Quellprojekt",
   "d1ce041c9239448c": ["Exportiere Wissen aus ", ["project"], "…"],
   "3a36ac94e6247e61": "Importmodus",
-  "3b4ba7d7c6f0c3f8": [
+  "c3bc77d572271d86": [
     "Fügt ",
-    ["memories"],
-    " Speichereinträge und ",
-    ["artifacts"],
-    " Artefakte hinzu. Behält alles vorhandene bei und lässt das Wiki unverändert."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " Speichereintrag"],
+        "other": [["memories"], " Speichereinträge"]
+      }
+    ],
+    " und ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefakt"],
+        "other": [["artifacts"], " Artefakte"]
+      }
+    ],
+    " hinzu. Behält alles vorhandene bei und lässt das Wiki unverändert."
   ],
-  "61ecc28bad0294a7": [
-    "Entfernt die aktuellen ",
-    ["memories"],
-    " Speichereinträge, ",
-    ["artifacts"],
-    " Artefakte und ",
-    ["wikiPages"],
-    " Wiki-Seiten und ersetzt Speicher, Artefakte und Wiki durch den Dateiinhalt."
+  "d46b54e3d9d336af": "Dieses Projekt hat noch kein Wissen. Speicher, Artefakte und Wiki des Snapshots werden geschrieben. Ersetzen übernimmt außerdem die Wiki-Ein-/Ausschaltung und den täglichen Zeitplan des Snapshots.",
+  "9b0e672f701c92c8": [
+    "Entfernt ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " Speichereintrag"],
+        "other": [["memories"], " Speichereinträge"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefakt"],
+        "other": [["artifacts"], " Artefakte"]
+      }
+    ],
+    " und ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " Wiki-Seite"],
+        "other": [["wikiPages"], " Wiki-Seiten"]
+      }
+    ],
+    " und ersetzt Speicher, Artefakte und Wiki durch den Inhalt des Snapshots. Ersetzen übernimmt außerdem die Wiki-Ein-/Ausschaltung und den täglichen Zeitplan des Snapshots."
   ],
   "e17ec19322c4285b": "Wissens-Snapshot importieren",
   "265f3f7202589ca9": "Aus einer Datei",
@@ -14434,6 +14491,14 @@
   "71fab2a4dc191edc": "Dieser Snapshot hat nichts Neues. Wähle Ersetzen, um das Wissen dieses Projekts zu überschreiben.",
   "b7088cd1c566d9c9": "Ersetzen",
   "ebe0661100f99fc4": "Zuerst eine Sicherung des aktuellen Wissens dieses Projekts herunterladen",
+  "a50adc643a3ac742": [
+    "Die Sicherung wurde als ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in die Downloads deines Browsers gesendet. Prüfe, ob sie gespeichert wurde, und wähle dann erneut „Wissen ersetzen“, um zu importieren."
+  ],
   "b68250412161c369": "Wissen ersetzen",
   "f951150948d949c0": "Wissen zusammenführen",
   "5633e7cdfd3ed251": [
@@ -14454,13 +14519,34 @@
   "3959c694d6e348ee": "Aktionen für Projektwissen",
   "6f7fe9b53a1be80d": "Das Wissen dieses Projekts konnte nicht exportiert werden.",
   "89dfdff0909606a3": "Wissens-Snapshot exportiert",
-  "685cdd17f030b7ed": [
-    ["memories"],
-    " Speichereinträge, ",
-    ["artifacts"],
-    " Artefakte und ",
-    ["wikiPages"],
-    " Wiki-Seiten."
+  "07b7a0032aebb856": [
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " Speichereintrag"],
+        "other": [["memories"], " Speichereinträge"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artefakt"],
+        "other": [["artifacts"], " Artefakte"]
+      }
+    ],
+    " und ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " Wiki-Seite"],
+        "other": [["wikiPages"], " Wiki-Seiten"]
+      }
+    ],
+    "."
   ],
   "6dd5cf9e2fc09877": "Projektwissen ist für dieses Projekt deaktiviert.",
   "46dd1c4eaaa202a0": "Einstellungen öffnen",

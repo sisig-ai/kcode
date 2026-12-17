@@ -12,7 +12,7 @@ import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
   BookOpenIcon,
   BrainIcon,
@@ -144,6 +144,7 @@ export function ProjectKnowledgeView({
   }
   return (
     <ProjectKnowledgeContent
+      key={`${environmentId}:${projectId}`}
       environmentId={environmentId}
       projectId={projectId}
       project={project}
@@ -463,33 +464,49 @@ function useProjectKnowledgeExport(environmentId: EnvironmentId, projectId: Proj
   });
   const [exporting, setExporting] = useState(false);
 
-  const exportSnapshot = async (): Promise<boolean> => {
-    if (exporting) return false;
+  const exportSnapshot = async (): Promise<string | null> => {
+    if (exporting) return null;
     setExporting(true);
     const result = await exportProjectSnapshot({ environmentId, input: { projectId } });
     setExporting(false);
     if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return false;
+      if (isAtomCommandInterrupted(result)) return null;
       toastManager.add({
         type: "error",
         title: gt`Couldn't export this project's knowledge.`,
         description:
           thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
       });
-      return false;
+      return null;
     }
     const snapshot = result.value;
-    downloadJsonFile(
-      projectKnowledgeSnapshotFilename(snapshot.title, new Date()),
-      serializeProjectKnowledgeSnapshot(snapshot),
-    );
+    const filename = projectKnowledgeSnapshotFilename(snapshot.title, new Date());
+    downloadJsonFile(filename, serializeProjectKnowledgeSnapshot(snapshot));
     const counts = snapshotTableCounts(snapshot);
     toastManager.add({
       type: "success",
       title: gt`Knowledge snapshot exported`,
-      description: gt`${{ memories: counts.memories }} memory entries, ${{ artifacts: counts.artifacts }} Artifacts and ${{ wikiPages: counts.wikiPages }} wiki pages.`,
+      description: gt`${plural(
+        { memories: counts.memories },
+        {
+          one: part`${{ memories: counts.memories }} memory entry`,
+          other: part`${{ memories: counts.memories }} memory entries`,
+        },
+      )}, ${plural(
+        { artifacts: counts.artifacts },
+        {
+          one: part`${{ artifacts: counts.artifacts }} Artifact`,
+          other: part`${{ artifacts: counts.artifacts }} Artifacts`,
+        },
+      )} and ${plural(
+        { wikiPages: counts.wikiPages },
+        {
+          one: part`${{ wikiPages: counts.wikiPages }} wiki page`,
+          other: part`${{ wikiPages: counts.wikiPages }} wiki pages`,
+        },
+      )}.`,
     });
-    return true;
+    return filename;
   };
 
   return { exporting, exportSnapshot };

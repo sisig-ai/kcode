@@ -14326,40 +14326,97 @@
   "b876ee71d05a685c": "Trop de redirections",
   "823b868840e27037": "Aucun artefact pour l’instant. Les fils de ce projet rédigent ici leurs documents partagés.",
   "980b37c26080a30a": "L'exportation de la sauvegarde a échoué, l'importation n'a donc pas été exécutée.",
-  "c6c297ae62781fc1": "Ce fichier n'est pas un JSON valide.",
   "36e9e783c4619af1": "Ce fichier n'est pas un instantané de connaissances de projet.",
+  "c6c297ae62781fc1": "Ce fichier n'est pas un JSON valide.",
   "8828738a882c5049": "Impossible d'exporter les connaissances de ce projet.",
   "554b59dc818914bd": "Connaissances remplacées",
   "992ed804e7e3c40b": "Connaissances fusionnées",
-  "d0c438a0ce5cc1ec": [
+  "4edaab4172e18b9c": [
     "Écrit ",
-    ["memories"],
-    " entrées de mémoire, ",
-    ["artifacts"],
-    " artefacts et ",
-    ["wikiPages"],
-    " pages wiki. L'indexation de recherche continue en arrière-plan."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrée de mémoire"],
+        "other": [["memories"], " entrées de mémoire"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefact"],
+        "other": [["artifacts"], " artefacts"]
+      }
+    ],
+    " et ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " page wiki"],
+        "other": [["wikiPages"], " pages wiki"]
+      }
+    ],
+    ". L'indexation de recherche continue en arrière-plan."
   ],
   "28f3d5239aa43c81": "Source de l'instantané",
   "89f45d5afb0945f6": "Fichier d'instantané",
   "0b1c039410432e1c": "Projet source",
   "d1ce041c9239448c": ["Exportation des connaissances de ", ["project"], "…"],
   "3a36ac94e6247e61": "Mode d'importation",
-  "3b4ba7d7c6f0c3f8": [
+  "c3bc77d572271d86": [
     "Ajoute ",
-    ["memories"],
-    " entrées de mémoire et ",
-    ["artifacts"],
-    " artefacts. Conserve tout ce qui est déjà ici et laisse le wiki tel quel."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrée de mémoire"],
+        "other": [["memories"], " entrées de mémoire"]
+      }
+    ],
+    " et ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefact"],
+        "other": [["artifacts"], " artefacts"]
+      }
+    ],
+    ". Conserve tout ce qui est déjà ici et laisse le wiki tel quel."
   ],
-  "61ecc28bad0294a7": [
+  "d46b54e3d9d336af": "Ce projet n'a pas encore de connaissances. La mémoire, les artefacts et le wiki de l'instantané seront écrits. Remplacer applique aussi les paramètres wiki activé/désactivé et la planification quotidienne de l'instantané.",
+  "9b0e672f701c92c8": [
     "Supprime le contenu actuel (",
-    ["memories"],
-    " entrées de mémoire, ",
-    ["artifacts"],
-    " artefacts et ",
-    ["wikiPages"],
-    " pages wiki) et remplace la mémoire, les artefacts et le wiki par le contenu du fichier."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrée de mémoire"],
+        "other": [["memories"], " entrées de mémoire"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefact"],
+        "other": [["artifacts"], " artefacts"]
+      }
+    ],
+    " et ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " page wiki"],
+        "other": [["wikiPages"], " pages wiki"]
+      }
+    ],
+    ") et remplace la mémoire, les artefacts et le wiki par le contenu de l'instantané. Remplacer applique aussi les paramètres wiki activé/désactivé et la planification quotidienne de l'instantané."
   ],
   "e17ec19322c4285b": "Importer un instantané de connaissances",
   "265f3f7202589ca9": "Depuis un fichier",
@@ -14378,6 +14435,14 @@
   "71fab2a4dc191edc": "Cet instantané n'a rien de nouveau à ajouter. Choisissez Remplacer pour écraser les connaissances de ce projet.",
   "b7088cd1c566d9c9": "Remplacer",
   "ebe0661100f99fc4": "Télécharger d'abord une sauvegarde des connaissances actuelles de ce projet",
+  "a50adc643a3ac742": [
+    "La sauvegarde a été envoyée dans les téléchargements de votre navigateur sous le nom ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Vérifiez qu'elle est enregistrée, puis choisissez à nouveau Remplacer les connaissances pour importer."
+  ],
   "b68250412161c369": "Remplacer les connaissances",
   "f951150948d949c0": "Fusionner les connaissances",
   "5633e7cdfd3ed251": [
@@ -14398,13 +14463,34 @@
   "3959c694d6e348ee": "Actions des connaissances du projet",
   "6f7fe9b53a1be80d": "Impossible d'exporter les connaissances de ce projet.",
   "89dfdff0909606a3": "Instantané de connaissances exporté",
-  "685cdd17f030b7ed": [
-    ["memories"],
-    " entrées de mémoire, ",
-    ["artifacts"],
-    " artefacts et ",
-    ["wikiPages"],
-    " pages wiki."
+  "07b7a0032aebb856": [
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrée de mémoire"],
+        "other": [["memories"], " entrées de mémoire"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefact"],
+        "other": [["artifacts"], " artefacts"]
+      }
+    ],
+    " et ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " page wiki"],
+        "other": [["wikiPages"], " pages wiki"]
+      }
+    ],
+    "."
   ],
   "6dd5cf9e2fc09877": "La connaissance du projet est désactivée pour ce projet.",
   "46dd1c4eaaa202a0": "Ouvrir les paramètres",

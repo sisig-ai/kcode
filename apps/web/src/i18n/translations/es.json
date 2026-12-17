@@ -14262,40 +14262,97 @@
   "b876ee71d05a685c": "Demasiadas redirecciones",
   "823b868840e27037": "Aún no hay artefactos. Los hilos de este proyecto escriben aquí documentos compartidos.",
   "980b37c26080a30a": "No se pudo exportar la copia de seguridad, así que no se ejecutó la importación.",
-  "c6c297ae62781fc1": "Ese archivo no es JSON válido.",
   "36e9e783c4619af1": "Ese archivo no es una instantánea de conocimiento del proyecto.",
+  "c6c297ae62781fc1": "Ese archivo no es JSON válido.",
   "8828738a882c5049": "No se pudo exportar el conocimiento de ese proyecto.",
   "554b59dc818914bd": "Conocimiento reemplazado",
   "992ed804e7e3c40b": "Conocimiento combinado",
-  "d0c438a0ce5cc1ec": [
+  "4edaab4172e18b9c": [
     "Se escribieron ",
-    ["memories"],
-    " entradas de memoria, ",
-    ["artifacts"],
-    " artefactos y ",
-    ["wikiPages"],
-    " páginas de wiki. La indexación de búsqueda continúa en segundo plano."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memoria"],
+        "other": [["memories"], " entradas de memoria"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefacto"],
+        "other": [["artifacts"], " artefactos"]
+      }
+    ],
+    " y ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " página de wiki"],
+        "other": [["wikiPages"], " páginas de wiki"]
+      }
+    ],
+    ". La indexación de búsqueda continúa en segundo plano."
   ],
   "28f3d5239aa43c81": "Origen de la instantánea",
   "89f45d5afb0945f6": "Archivo de instantánea",
   "0b1c039410432e1c": "Proyecto de origen",
   "d1ce041c9239448c": ["Exportando conocimiento de ", ["project"], "…"],
   "3a36ac94e6247e61": "Modo de importación",
-  "3b4ba7d7c6f0c3f8": [
+  "c3bc77d572271d86": [
     "Añade ",
-    ["memories"],
-    " entradas de memoria y ",
-    ["artifacts"],
-    " artefactos. Conserva todo lo que ya está aquí y deja el wiki como está."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memoria"],
+        "other": [["memories"], " entradas de memoria"]
+      }
+    ],
+    " y ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefacto"],
+        "other": [["artifacts"], " artefactos"]
+      }
+    ],
+    ". Conserva todo lo que ya está aquí y deja el wiki como está."
   ],
-  "61ecc28bad0294a7": [
-    "Elimina las ",
-    ["memories"],
-    " entradas de memoria, los ",
-    ["artifacts"],
-    " artefactos y las ",
-    ["wikiPages"],
-    " páginas de wiki actuales, y reemplaza la memoria, los artefactos y el wiki con el contenido del archivo."
+  "d46b54e3d9d336af": "Este proyecto aún no tiene conocimiento. Se escribirán la memoria, los artefactos y el wiki de la instantánea. Reemplazar también aplica los ajustes de wiki activado/desactivado y el horario diario de la instantánea.",
+  "9b0e672f701c92c8": [
+    "Elimina el contenido actual: ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memoria"],
+        "other": [["memories"], " entradas de memoria"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefacto"],
+        "other": [["artifacts"], " artefactos"]
+      }
+    ],
+    " y ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " página de wiki"],
+        "other": [["wikiPages"], " páginas de wiki"]
+      }
+    ],
+    ", y reemplaza la memoria, los artefactos y el wiki con el contenido de la instantánea. Reemplazar también aplica los ajustes de wiki activado/desactivado y el horario diario de la instantánea."
   ],
   "e17ec19322c4285b": "Importar instantánea de conocimiento",
   "265f3f7202589ca9": "Desde un archivo",
@@ -14314,6 +14371,14 @@
   "71fab2a4dc191edc": "Esta instantánea no tiene nada nuevo que añadir. Elige Reemplazar para sobrescribir el conocimiento de este proyecto.",
   "b7088cd1c566d9c9": "Reemplazar",
   "ebe0661100f99fc4": "Descargar primero una copia de seguridad del conocimiento actual de este proyecto",
+  "a50adc643a3ac742": [
+    "La copia de seguridad se envió a las descargas de tu navegador como ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Comprueba que se guardó y elige Reemplazar conocimiento de nuevo para importar."
+  ],
   "b68250412161c369": "Reemplazar conocimiento",
   "f951150948d949c0": "Combinar conocimiento",
   "5633e7cdfd3ed251": [
@@ -14334,13 +14399,34 @@
   "3959c694d6e348ee": "Acciones de conocimiento del proyecto",
   "6f7fe9b53a1be80d": "No se pudo exportar el conocimiento de este proyecto.",
   "89dfdff0909606a3": "Instantánea de conocimiento exportada",
-  "685cdd17f030b7ed": [
-    ["memories"],
-    " entradas de memoria, ",
-    ["artifacts"],
-    " artefactos y ",
-    ["wikiPages"],
-    " páginas de wiki."
+  "07b7a0032aebb856": [
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " entrada de memoria"],
+        "other": [["memories"], " entradas de memoria"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefacto"],
+        "other": [["artifacts"], " artefactos"]
+      }
+    ],
+    " y ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " página de wiki"],
+        "other": [["wikiPages"], " páginas de wiki"]
+      }
+    ],
+    "."
   ],
   "6dd5cf9e2fc09877": "El conocimiento del proyecto está desactivado para este proyecto.",
   "46dd1c4eaaa202a0": "Abrir ajustes",

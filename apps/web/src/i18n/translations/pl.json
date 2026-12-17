@@ -15391,40 +15391,113 @@
   "b876ee71d05a685c": "Zbyt dużo przekierowań",
   "823b868840e27037": "Nie ma jeszcze artefaktów. Wątki w tym projekcie piszą tutaj wspólne dokumenty.",
   "980b37c26080a30a": "Eksport kopii zapasowej nie powiódł się, więc import nie został uruchomiony.",
-  "c6c297ae62781fc1": "Ten plik nie jest prawidłowym plikiem JSON.",
   "36e9e783c4619af1": "Ten plik nie jest migawką wiedzy projektu.",
+  "c6c297ae62781fc1": "Ten plik nie jest prawidłowym plikiem JSON.",
   "8828738a882c5049": "Nie udało się wyeksportować wiedzy tego projektu.",
   "554b59dc818914bd": "Wiedza zastąpiona",
   "992ed804e7e3c40b": "Wiedza scalona",
-  "d0c438a0ce5cc1ec": [
+  "4edaab4172e18b9c": [
     "Zapisano ",
-    ["memories"],
-    " wpisów pamięci, ",
-    ["artifacts"],
-    " artefaktów i ",
-    ["wikiPages"],
-    " stron wiki. Indeksowanie wyszukiwania trwa w tle."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " wpis pamięci"],
+        "few": [["memories"], " wpisy pamięci"],
+        "many": [["memories"], " wpisów pamięci"],
+        "other": [["memories"], " wpisu pamięci"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "few": [["artifacts"], " artefakty"],
+        "many": [["artifacts"], " artefaktów"],
+        "other": [["artifacts"], " artefaktu"]
+      }
+    ],
+    " i ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " strona wiki"],
+        "few": [["wikiPages"], " strony wiki"],
+        "many": [["wikiPages"], " stron wiki"],
+        "other": [["wikiPages"], " strony wiki"]
+      }
+    ],
+    ". Indeksowanie wyszukiwania trwa w tle."
   ],
   "28f3d5239aa43c81": "Źródło migawki",
   "89f45d5afb0945f6": "Plik migawki",
   "0b1c039410432e1c": "Projekt źródłowy",
   "d1ce041c9239448c": ["Eksportowanie wiedzy z projektu ", ["project"], "…"],
   "3a36ac94e6247e61": "Tryb importu",
-  "3b4ba7d7c6f0c3f8": [
+  "c3bc77d572271d86": [
     "Dodaje ",
-    ["memories"],
-    " wpisów pamięci i ",
-    ["artifacts"],
-    " artefaktów. Zachowuje wszystko, co już tu jest, i pozostawia wiki bez zmian."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " wpis pamięci"],
+        "few": [["memories"], " wpisy pamięci"],
+        "many": [["memories"], " wpisów pamięci"],
+        "other": [["memories"], " wpisu pamięci"]
+      }
+    ],
+    " i ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "few": [["artifacts"], " artefakty"],
+        "many": [["artifacts"], " artefaktów"],
+        "other": [["artifacts"], " artefaktu"]
+      }
+    ],
+    ". Zachowuje wszystko, co już tu jest, i pozostawia wiki bez zmian."
   ],
-  "61ecc28bad0294a7": [
-    "Usuwa bieżące ",
-    ["memories"],
-    " wpisów pamięci, ",
-    ["artifacts"],
-    " artefaktów i ",
-    ["wikiPages"],
-    " stron wiki oraz zastępuje pamięć, artefakty i wiki zawartością pliku."
+  "d46b54e3d9d336af": "Ten projekt nie ma jeszcze wiedzy. Zostaną zapisane pamięć, artefakty i wiki z migawki. Zastąp stosuje też ustawienia włączania/wyłączania wiki i harmonogramu dziennego z migawki.",
+  "9b0e672f701c92c8": [
+    "Usuwa ",
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " wpis pamięci"],
+        "few": [["memories"], " wpisy pamięci"],
+        "many": [["memories"], " wpisów pamięci"],
+        "other": [["memories"], " wpisu pamięci"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "few": [["artifacts"], " artefakty"],
+        "many": [["artifacts"], " artefaktów"],
+        "other": [["artifacts"], " artefaktu"]
+      }
+    ],
+    " i ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " strona wiki"],
+        "few": [["wikiPages"], " strony wiki"],
+        "many": [["wikiPages"], " stron wiki"],
+        "other": [["wikiPages"], " strony wiki"]
+      }
+    ],
+    " oraz zastępuje pamięć, artefakty i wiki zawartością migawki. Zastąp stosuje też ustawienia włączania/wyłączania wiki i harmonogramu dziennego z migawki."
   ],
   "e17ec19322c4285b": "Importuj migawkę wiedzy",
   "265f3f7202589ca9": "Z pliku",
@@ -15443,6 +15516,14 @@
   "71fab2a4dc191edc": "Ta migawka nie ma nic nowego do dodania. Wybierz Zastąp, aby nadpisać wiedzę tego projektu.",
   "b7088cd1c566d9c9": "Zastąp",
   "ebe0661100f99fc4": "Najpierw pobierz kopię zapasową bieżącej wiedzy tego projektu",
+  "a50adc643a3ac742": [
+    "Kopia zapasowa została wysłana do pobranych plików przeglądarki jako ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Sprawdź, czy została zapisana, a następnie ponownie wybierz Zastąp wiedzę, aby zaimportować."
+  ],
   "b68250412161c369": "Zastąp wiedzę",
   "f951150948d949c0": "Scal wiedzę",
   "5633e7cdfd3ed251": [
@@ -15463,13 +15544,40 @@
   "3959c694d6e348ee": "Akcje wiedzy projektu",
   "6f7fe9b53a1be80d": "Nie udało się wyeksportować wiedzy tego projektu.",
   "89dfdff0909606a3": "Wyeksportowano migawkę wiedzy",
-  "685cdd17f030b7ed": [
-    ["memories"],
-    " wpisów pamięci, ",
-    ["artifacts"],
-    " artefaktów i ",
-    ["wikiPages"],
-    " stron wiki."
+  "07b7a0032aebb856": [
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " wpis pamięci"],
+        "few": [["memories"], " wpisy pamięci"],
+        "many": [["memories"], " wpisów pamięci"],
+        "other": [["memories"], " wpisu pamięci"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " artefakt"],
+        "few": [["artifacts"], " artefakty"],
+        "many": [["artifacts"], " artefaktów"],
+        "other": [["artifacts"], " artefaktu"]
+      }
+    ],
+    " i ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " strona wiki"],
+        "few": [["wikiPages"], " strony wiki"],
+        "many": [["wikiPages"], " stron wiki"],
+        "other": [["wikiPages"], " strony wiki"]
+      }
+    ],
+    "."
   ],
   "6dd5cf9e2fc09877": "Wiedza projektu jest wyłączona dla tego projektu.",
   "46dd1c4eaaa202a0": "Otwórz ustawienia",

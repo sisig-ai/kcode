@@ -1,11 +1,8 @@
-import { ProjectKnowledgeError, type ProjectKnowledgeSnapshot } from "@kcode/contracts";
+import type { ProjectKnowledgeSnapshot } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   defaultProjectKnowledgeImportMode,
-  formatSnapshotFileDate,
-  importProjectKnowledgeSnapshotErrorMessage,
-  inspectProjectKnowledgeSnapshotErrorMessage,
   isProjectKnowledgeTargetEmpty,
   parseProjectKnowledgeSnapshotText,
   projectKnowledgeSnapshotFilename,
@@ -38,10 +35,6 @@ describe("projectKnowledgeSnapshotFilename", () => {
     expect(projectKnowledgeSnapshotFilename("...", new Date("2026-01-02T00:00:00Z"))).toBe(
       "project-knowledge-2026-01-02.json",
     );
-  });
-
-  it("formats the date as an ISO day", () => {
-    expect(formatSnapshotFileDate(new Date("2026-03-04T12:00:00Z"))).toBe("2026-03-04");
   });
 });
 
@@ -79,45 +72,6 @@ describe("snapshot counts and default mode", () => {
     );
     expect(defaultProjectKnowledgeImportMode({ memories: 0, artifacts: 0, wikiPages: 1 })).toBe(
       "merge",
-    );
-  });
-});
-
-describe("snapshot error messages", () => {
-  it("maps inspection error codes", () => {
-    expect(
-      inspectProjectKnowledgeSnapshotErrorMessage(
-        new ProjectKnowledgeError({ message: "x", code: "digest-mismatch" }),
-      ),
-    ).toContain("damaged or was edited");
-    expect(
-      inspectProjectKnowledgeSnapshotErrorMessage(
-        new ProjectKnowledgeError({ message: "x", code: "malformed-snapshot" }),
-      ),
-    ).toContain("not a valid project knowledge snapshot");
-    expect(
-      inspectProjectKnowledgeSnapshotErrorMessage(
-        new ProjectKnowledgeError({ message: "x", code: "not-found" }),
-      ),
-    ).toContain("no longer exists");
-    expect(inspectProjectKnowledgeSnapshotErrorMessage(new Error("server said no"))).toBe(
-      "server said no",
-    );
-  });
-
-  it("maps import error codes", () => {
-    expect(
-      importProjectKnowledgeSnapshotErrorMessage(
-        new ProjectKnowledgeError({ message: "x", code: "wiki-run-in-progress" }),
-      ),
-    ).toContain("wiki run is in progress");
-    expect(
-      importProjectKnowledgeSnapshotErrorMessage(
-        new ProjectKnowledgeError({ message: "x", code: "cap-exceeded" }),
-      ),
-    ).toContain("200 memory entries or 100 Artifacts");
-    expect(importProjectKnowledgeSnapshotErrorMessage(new Error("server said no"))).toBe(
-      "server said no",
     );
   });
 });

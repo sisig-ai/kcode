@@ -14046,40 +14046,97 @@
   "b876ee71d05a685c": "Too many redirects",
   "823b868840e27037": "No artifacts yet. Threads in this project write shared documents here.",
   "980b37c26080a30a": "The backup export failed, so the import did not run.",
-  "c6c297ae62781fc1": "That file is not valid JSON.",
   "36e9e783c4619af1": "That file is not a project knowledge snapshot.",
+  "c6c297ae62781fc1": "That file is not valid JSON.",
   "8828738a882c5049": "I couldn't export that project's knowledge.",
   "554b59dc818914bd": "Knowledge replaced",
   "992ed804e7e3c40b": "Knowledge merged",
-  "d0c438a0ce5cc1ec": [
+  "4edaab4172e18b9c": [
     "Wrote ",
-    ["memories"],
-    " memory entries, ",
-    ["artifacts"],
-    " Artifacts and ",
-    ["wikiPages"],
-    " wiki pages. Search indexing continues in the background."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " memory entry"],
+        "other": [["memories"], " memory entries"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artifact"],
+        "other": [["artifacts"], " Artifacts"]
+      }
+    ],
+    " and ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " wiki page"],
+        "other": [["wikiPages"], " wiki pages"]
+      }
+    ],
+    ". Search indexing continues in the background."
   ],
   "28f3d5239aa43c81": "Snapshot source",
   "89f45d5afb0945f6": "Snapshot file",
   "0b1c039410432e1c": "Source project",
   "d1ce041c9239448c": ["Exporting knowledge from ", ["project"], "…"],
   "3a36ac94e6247e61": "Import mode",
-  "3b4ba7d7c6f0c3f8": [
+  "c3bc77d572271d86": [
     "Adds ",
-    ["memories"],
-    " memory entries and ",
-    ["artifacts"],
-    " Artifacts. Keeps everything already here and leaves the wiki as is."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " memory entry"],
+        "other": [["memories"], " memory entries"]
+      }
+    ],
+    " and ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artifact"],
+        "other": [["artifacts"], " Artifacts"]
+      }
+    ],
+    ". Keeps everything already here and leaves the wiki as is."
   ],
-  "61ecc28bad0294a7": [
+  "d46b54e3d9d336af": "This project has no knowledge yet. The snapshot's memory, Artifacts and wiki will be written. Replace also takes the snapshot's wiki on/off and daily schedule settings.",
+  "9b0e672f701c92c8": [
     "Removes the current ",
-    ["memories"],
-    " memory entries, ",
-    ["artifacts"],
-    " Artifacts and ",
-    ["wikiPages"],
-    " wiki pages, and replaces memory, Artifacts and wiki with the file's contents."
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " memory entry"],
+        "other": [["memories"], " memory entries"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artifact"],
+        "other": [["artifacts"], " Artifacts"]
+      }
+    ],
+    " and ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " wiki page"],
+        "other": [["wikiPages"], " wiki pages"]
+      }
+    ],
+    ", and replaces memory, Artifacts and wiki with the snapshot's contents. Replace also takes the snapshot's wiki on/off and daily schedule settings."
   ],
   "e17ec19322c4285b": "Import knowledge snapshot",
   "265f3f7202589ca9": "From a file",
@@ -14098,6 +14155,14 @@
   "71fab2a4dc191edc": "This snapshot has nothing new to add. Choose Replace to overwrite this project's knowledge.",
   "b7088cd1c566d9c9": "Replace",
   "ebe0661100f99fc4": "Download a backup of this project's current knowledge first",
+  "a50adc643a3ac742": [
+    "The backup was sent to your browser's downloads as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Check that it saved, then choose Replace knowledge again to import."
+  ],
   "b68250412161c369": "Replace knowledge",
   "f951150948d949c0": "Merge knowledge",
   "5633e7cdfd3ed251": [
@@ -14118,13 +14183,34 @@
   "3959c694d6e348ee": "Project knowledge actions",
   "6f7fe9b53a1be80d": "Couldn't export this project's knowledge.",
   "89dfdff0909606a3": "Knowledge snapshot exported",
-  "685cdd17f030b7ed": [
-    ["memories"],
-    " memory entries, ",
-    ["artifacts"],
-    " Artifacts and ",
-    ["wikiPages"],
-    " wiki pages."
+  "07b7a0032aebb856": [
+    [
+      "memories",
+      "plural",
+      {
+        "one": [["memories"], " memory entry"],
+        "other": [["memories"], " memory entries"]
+      }
+    ],
+    ", ",
+    [
+      "artifacts",
+      "plural",
+      {
+        "one": [["artifacts"], " Artifact"],
+        "other": [["artifacts"], " Artifacts"]
+      }
+    ],
+    " and ",
+    [
+      "wikiPages",
+      "plural",
+      {
+        "one": [["wikiPages"], " wiki page"],
+        "other": [["wikiPages"], " wiki pages"]
+      }
+    ],
+    "."
   ],
   "6dd5cf9e2fc09877": "Project knowledge is off for this project.",
   "46dd1c4eaaa202a0": "Open settings",

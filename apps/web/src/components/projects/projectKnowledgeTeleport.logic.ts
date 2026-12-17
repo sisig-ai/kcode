@@ -27,7 +27,7 @@ function snapshotSlug(title: string): string {
   return slug.length > 0 ? slug : "project";
 }
 
-export function formatSnapshotFileDate(date: Date): string {
+function formatSnapshotFileDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
@@ -67,6 +67,12 @@ export function parseProjectKnowledgeSnapshotText(text: string): ParsedProjectKn
 
 export function isProjectKnowledgeTargetEmpty(counts: ProjectKnowledgeSnapshotCounts): boolean {
   return counts.memories === 0 && counts.artifacts === 0 && counts.wikiPages === 0;
+}
+
+const MAX_PROJECT_KNOWLEDGE_SNAPSHOT_FILE_BYTES = 64 * 1024 * 1024;
+
+export function isProjectKnowledgeSnapshotFileTooLarge(size: number): boolean {
+  return size > MAX_PROJECT_KNOWLEDGE_SNAPSHOT_FILE_BYTES;
 }
 
 export function defaultProjectKnowledgeImportMode(
