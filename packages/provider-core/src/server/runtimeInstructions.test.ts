@@ -4,9 +4,11 @@ import {
   buildAgentInstructionsBlock,
   buildCoordinatorKnowledgeBlock,
   buildMaestroUserInstructions,
+  buildProjectKnowledgeBlock,
   buildRuntimeInstructions,
   buildSuiteBlock,
   MAESTRO_SETTINGS_OFFER,
+  PROJECT_KNOWLEDGE_BLOCK,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SUITE_SYSTEM_PROMPT,
 } from "./runtimeInstructions.ts";
@@ -190,6 +192,54 @@ describe("buildRuntimeInstructions", () => {
         buildCoordinatorKnowledgeBlock(agentRole),
       );
     }
+  });
+
+  it("adds the project knowledge block only to ordinary threads with the flag", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/work/app",
+    } as const;
+    const withBlock = buildRuntimeInstructions({
+      harness: "Claude Code",
+      runtimePolicy: { ...base, projectKnowledge: true },
+    });
+    assert.include(withBlock, PROJECT_KNOWLEDGE_BLOCK);
+    assert.notInclude(
+      buildRuntimeInstructions({
+        harness: "Claude Code",
+        runtimePolicy: { ...base },
+      }),
+      PROJECT_KNOWLEDGE_BLOCK,
+    );
+    assert.notInclude(
+      buildRuntimeInstructions({
+        harness: "Claude Code",
+        runtimePolicy: { ...base, projectKnowledge: false },
+      }),
+      PROJECT_KNOWLEDGE_BLOCK,
+    );
+    assert.notInclude(
+      buildRuntimeInstructions({
+        harness: "Claude Code",
+        runtimePolicy: { ...base, projectKnowledge: true },
+        projectKnowledge: false,
+      }),
+      PROJECT_KNOWLEDGE_BLOCK,
+    );
+    for (const agentRole of ["suite", "maestro"] as const) {
+      assert.notInclude(
+        buildRuntimeInstructions({
+          harness: "Claude Code",
+          runtimePolicy: { ...base, projectKnowledge: true, agentRole },
+        }),
+        PROJECT_KNOWLEDGE_BLOCK,
+      );
+    }
+    assert.equal(buildProjectKnowledgeBlock(undefined), "");
+    assert.equal(buildProjectKnowledgeBlock({ projectKnowledge: false }), "");
+    assert.equal(buildProjectKnowledgeBlock({ projectKnowledge: true }), PROJECT_KNOWLEDGE_BLOCK);
+    assert.equal(buildProjectKnowledgeBlock({ projectKnowledge: true, agentRole: "maestro" }), "");
   });
 
   it("tells a non-Maestro thread to ask Maestro for a settings change, and Maestro that settings are its own", () => {

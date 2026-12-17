@@ -1091,6 +1091,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               ...(input.runtimePolicy.advisor === undefined
                 ? {}
                 : { advisor: input.runtimePolicy.advisor }),
+              ...(input.runtimePolicy.projectKnowledge === true ? { projectKnowledge: true } : {}),
             },
             {
               browser: input.browserToolsAvailable ?? true,

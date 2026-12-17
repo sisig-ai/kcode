@@ -364,6 +364,7 @@ export function applyServerSettingsPatch(
     // Shallow merge below: deepMerge would keep a modelSelection's old options.
     advisor: advisorPatch,
     dailyRollover: dailyRolloverPatch,
+    projectKnowledge: projectKnowledgePatch,
     wiki: wikiPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
@@ -568,6 +569,9 @@ export function applyServerSettingsPatch(
     ...(dailyRolloverPatch === undefined
       ? {}
       : { dailyRollover: { ...current.dailyRollover, ...dailyRolloverPatch } }),
+    ...(projectKnowledgePatch === undefined
+      ? {}
+      : { projectKnowledge: { ...current.projectKnowledge, ...projectKnowledgePatch } }),
     ...(wikiPatch === undefined ? {} : { wiki: { ...current.wiki, ...wikiPatch } }),
     ...(patch.maestroModelSelection !== undefined
       ? { maestroModelSelection: patch.maestroModelSelection }

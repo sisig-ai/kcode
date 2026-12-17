@@ -6,6 +6,7 @@ import {
   buildAgentInstructionsBlock,
   buildCoordinatorKnowledgeBlock,
   buildCoordinatorUserInstructions,
+  buildProjectKnowledgeBlock,
   buildRuntimeInstructions,
 } from "@kcode/provider-core/server/runtimeInstructions";
 
@@ -52,6 +53,8 @@ export interface CodexRuntimeInfo {
   readonly replaceGlobalAgentInstructions?: boolean | undefined;
   /** The thread's advisor guidance, when one resolves active. */
   readonly advisor?: ProviderAdapterV2RuntimePolicy["advisor"];
+  /** This project shares standing knowledge through the project_* tools. */
+  readonly projectKnowledge?: boolean | undefined;
 }
 
 /**
@@ -126,6 +129,7 @@ export function buildCodexAdditionalContext(
     agentInstructions: rawAgentInstructions,
     replaceGlobalAgentInstructions,
     advisor,
+    projectKnowledge: rawProjectKnowledge,
     ...runtimeInfo
   } = runtime;
   const maestroInstructions = buildCoordinatorUserInstructions(
@@ -134,6 +138,10 @@ export function buildCodexAdditionalContext(
   );
   const coordinator = isCoordinatorRole(runtime.agentRole);
   const knowledge = buildCoordinatorKnowledgeBlock(runtime.agentRole);
+  const projectKnowledge = buildProjectKnowledgeBlock({
+    ...(runtime.agentRole === undefined ? {} : { agentRole: runtime.agentRole }),
+    ...(rawProjectKnowledge === undefined ? {} : { projectKnowledge: rawProjectKnowledge }),
+  });
   // A coordinator's persona entry is already near the cap, so its advisor guidance goes beside it.
   const advisorBlock = coordinator && advisor !== undefined ? buildAdvisorBlock(advisor) : "";
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
@@ -152,6 +160,7 @@ export function buildCodexAdditionalContext(
         buildRuntimeInstructions({
           harness: "Codex",
           coordinatorKnowledge: false,
+          projectKnowledge: false,
           ...(advisor === undefined || coordinator ? {} : { advisor }),
           ...runtimeInfo,
         }),
@@ -166,6 +175,11 @@ export function buildCodexAdditionalContext(
       ? {}
       : {
           kcode_code_runtime_knowledge: entry(knowledge),
+        }),
+    ...(projectKnowledge === ""
+      ? {}
+      : {
+          kcode_code_project_knowledge: entry(projectKnowledge),
         }),
     ...(maestroInstructions === ""
       ? {}

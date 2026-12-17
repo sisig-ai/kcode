@@ -93,6 +93,12 @@ Save liberally. Any durable fact about the user, their preferences, projects or 
 To find something from earlier, search with maestro_recall (memory, past daily checkpoints, archived entries) before asking the user to repeat it. Never page through all of memory to look for it. For Suite/project questions, search the Suites' wikis first: suite_wiki_search (no suite searches every Suite), then suite_wiki_read {suite, slug}; suite_wiki_index lists them. A wiki page is that Suite's record, below what the user says now. Suite work items are Kanban cards: suite_kanban_list (no suite lists every Suite), then suite_kanban_read {suite, card}.
 </maestro_knowledge>`;
 
+export const PROJECT_KNOWLEDGE_BLOCK = `<project_knowledge>
+This project keeps knowledge every thread in it shares: memory, Artifacts and a compiled wiki. Save liberally: a durable convention, architecture fact, gotcha or decision goes to project_memory_write, one fact per key; a longer design, runbook or finding goes to project_artifact_write. Never save task or thread status.
+Find things by searching, never by reading lists: project_recall searches wiki, memory and Artifacts at once; project_wiki_search then project_wiki_read for a topic. A wiki page ranks below what the user says now and the user's decisions in memory.
+In a Suite thread the Suite comes first: search suite_recall before project_recall, save with suite_memory_write and suite_artifact_write by default, and the Suite's record wins a disagreement. There, project_* is only for codebase facts that outlive the Suite: conventions, architecture, build, test and release gotchas.
+</project_knowledge>`;
+
 /** Coordinator guidance on saving and looking up knowledge; "" for every other thread. */
 export function buildCoordinatorKnowledgeBlock(
   role: ProviderAdapterV2RuntimePolicy["agentRole"],
@@ -102,6 +108,15 @@ export function buildCoordinatorKnowledgeBlock(
     : role === "suite"
       ? SUITE_KNOWLEDGE_BLOCK
       : "";
+}
+
+/** Project guidance for an eligible ordinary thread; "" otherwise. */
+export function buildProjectKnowledgeBlock(
+  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "projectKnowledge" | "agentRole"> | undefined,
+): string {
+  return runtimePolicy?.projectKnowledge === true && !isCoordinatorRole(runtimePolicy.agentRole)
+    ? PROJECT_KNOWLEDGE_BLOCK
+    : "";
 }
 
 /** Omit model and effort when the harness manages them dynamically. */
@@ -115,6 +130,8 @@ export function buildRuntimeInstructions(runtime: {
   readonly pullRequestLinking?: boolean;
   /** False when the harness sends the coordinator knowledge block as its own entry. */
   readonly coordinatorKnowledge?: boolean;
+  /** False when the harness sends the project knowledge block as its own entry. */
+  readonly projectKnowledge?: boolean;
   /** Adds the folder list of a multi-folder thread and selects the agent's persona. */
   readonly runtimePolicy?:
     | Pick<
@@ -126,6 +143,7 @@ export function buildRuntimeInstructions(runtime: {
         | "agentInstructions"
         | "replaceGlobalAgentInstructions"
         | "advisor"
+        | "projectKnowledge"
       >
     | undefined;
   /** The harness already skips its user-global instruction file, so the block only explains. */
@@ -179,9 +197,19 @@ export function buildRuntimeInstructions(runtime: {
   });
   const knowledge =
     runtime.coordinatorKnowledge === false ? "" : buildCoordinatorKnowledgeBlock(coordinatorRole);
+  const projectKnowledge =
+    runtime.projectKnowledge === false
+      ? ""
+      : buildProjectKnowledgeBlock({
+          ...(runtime.runtimePolicy?.projectKnowledge === undefined
+            ? {}
+            : { projectKnowledge: runtime.runtimePolicy.projectKnowledge }),
+          ...(coordinatorRole === undefined ? {} : { agentRole: coordinatorRole }),
+        });
   return [
     persona,
     ...(knowledge === "" ? [] : [knowledge]),
+    ...(projectKnowledge === "" ? [] : [projectKnowledge]),
     ...(standing === "" ? [] : [standing]),
     ...(workspace === "" ? [] : [workspace]),
     ...(advisor === "" ? [] : [advisor]),

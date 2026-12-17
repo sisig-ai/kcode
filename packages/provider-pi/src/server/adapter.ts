@@ -581,6 +581,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
             agentRole: input.runtimePolicy.agentRole,
+            projectKnowledge: input.runtimePolicy.projectKnowledge,
             maestroInstructions: buildCoordinatorUserInstructions(
               input.runtimePolicy.agentRole,
               input.runtimePolicy.maestroInstructions,

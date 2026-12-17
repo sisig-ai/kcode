@@ -11,6 +11,7 @@ import {
   KCODE_MCP_BROWSER_TOOLS_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
+  KCODE_PI_PROJECT_KNOWLEDGE_ENV,
   KCODE_PI_AGENT_INSTRUCTIONS_ENV,
   KCODE_PI_MAESTRO_INSTRUCTIONS_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
@@ -268,6 +269,8 @@ export function buildPiRpcLaunch(input: {
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   readonly agentRole?: AgentRole | undefined;
+  /** This project shares standing knowledge through the project_* tools. */
+  readonly projectKnowledge?: boolean | undefined;
   /** The coordinator's standing text, already wrapped by the adapter. */
   readonly maestroInstructions?: string | undefined;
   /** The user's Agent Instructions, already wrapped by the adapter. */
@@ -312,6 +315,7 @@ export function buildPiRpcLaunch(input: {
   delete environment[KCODE_MCP_BROWSER_TOOLS_ENV];
   delete environment[KCODE_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[KCODE_PI_AGENT_ROLE_ENV];
+  delete environment[KCODE_PI_PROJECT_KNOWLEDGE_ENV];
   delete environment[KCODE_PI_MAESTRO_INSTRUCTIONS_ENV];
   delete environment[KCODE_PI_AGENT_INSTRUCTIONS_ENV];
 
@@ -324,6 +328,9 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasKCodeExtension && input.agentRole !== undefined
         ? { [KCODE_PI_AGENT_ROLE_ENV]: input.agentRole }
+        : {}),
+      ...(hasKCodeExtension && input.projectKnowledge === true
+        ? { [KCODE_PI_PROJECT_KNOWLEDGE_ENV]: "1" }
         : {}),
       ...(hasKCodeExtension &&
       isCoordinatorRole(input.agentRole) &&

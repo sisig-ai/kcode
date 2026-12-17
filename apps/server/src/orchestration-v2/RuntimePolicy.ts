@@ -28,6 +28,8 @@ import { resolveThreadAdvisor, type ThreadAdvisorResolution } from "@kcode/share
 import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import { projectKnowledgeEligible } from "../projectKnowledge/eligibility.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
@@ -147,6 +149,7 @@ export const layerFromProjectStore: Layer.Layer<
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
   | WorkspaceFolders.WorkspaceFolders
+  | ManagedProjectFolders.ManagedProjectFolders
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
@@ -154,6 +157,7 @@ export const layerFromProjectStore: Layer.Layer<
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = serverSettings;
     const resolveMaestroInstructions = serverSettings.getSettings.pipe(
@@ -278,6 +282,10 @@ export const layerFromProjectStore: Layer.Layer<
             reason: "unavailable",
           })),
         );
+        const projectKnowledge = yield* projectKnowledgeEligible(input.thread.projectId).pipe(
+          Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, managedFolders),
+        );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: isCoordinatorProjectId(input.thread.projectId)
             ? MAESTRO_RUNTIME_MODE
@@ -293,6 +301,7 @@ export const layerFromProjectStore: Layer.Layer<
           ...(advisor.active
             ? { advisor: { displayName: advisor.displayName, maxUses: advisor.maxUses } }
             : {}),
+          ...(projectKnowledge ? { projectKnowledge: true } : {}),
           // A coordinator orchestrates only; adapters restrict tools and add the persona from this flag.
           ...(isCoordinatorProjectId(input.thread.projectId)
             ? {

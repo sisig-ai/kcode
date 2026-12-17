@@ -155,6 +155,7 @@ const claudeSystemAppend = () => {
     nativeThreadId: "context-budget",
     resume: false,
     cwd: null,
+    projectKnowledge: true,
     mcpServers: { kcode: { type: "http", url: "http://127.0.0.1/mcp" } },
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
@@ -163,7 +164,12 @@ const claudeSystemAppend = () => {
 const codexAdditionalContext = () =>
   Object.values(
     buildCodexAdditionalContext(
-      { model: "gpt-6.1-sol", modelName: "GPT-6.1 Sol", reasoningEffort: "high" },
+      {
+        model: "gpt-6.1-sol",
+        modelName: "GPT-6.1 Sol",
+        reasoningEffort: "high",
+        projectKnowledge: true,
+      },
       { browser: true, device: true },
     ),
   )

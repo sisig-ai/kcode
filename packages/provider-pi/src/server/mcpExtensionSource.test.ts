@@ -12,6 +12,7 @@ import {
 import {
   buildCoordinatorKnowledgeBlock,
   MAESTRO_SYSTEM_PROMPT,
+  PROJECT_KNOWLEDGE_BLOCK,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SUITE_SYSTEM_PROMPT,
 } from "@kcode/provider-core/server/runtimeInstructions";
@@ -133,6 +134,32 @@ describe("Pi orchestration prompt section", () => {
         { ui: { notify: assert.fail } },
       );
       assert.include(JSON.stringify(sections), "## KCode browser");
+    }
+  });
+
+  it("adds the project knowledge block only with the env flag on ordinary threads", async () => {
+    assert.include(PI_KCODE_MCP_EXTENSION_SOURCE, JSON.stringify(PROJECT_KNOWLEDGE_BLOCK));
+    const withKnowledge = await loadMcpBridge({ projectKnowledge: true });
+    const appended = await withKnowledge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.include(appended!.systemPrompt, PROJECT_KNOWLEDGE_BLOCK);
+
+    const without = await loadMcpBridge();
+    const plain = await without.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(plain!.systemPrompt, PROJECT_KNOWLEDGE_BLOCK);
+
+    for (const agentRole of ["maestro", "suite"] as const) {
+      const coordinator = await loadMcpBridge({ agentRole, projectKnowledge: true });
+      const text = await coordinator.handlers.get("before_agent_start")!(
+        { systemPrompt: "base" },
+        { ui: { notify: assert.fail } },
+      );
+      assert.notInclude(text!.systemPrompt, PROJECT_KNOWLEDGE_BLOCK);
     }
   });
 

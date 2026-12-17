@@ -77,6 +77,7 @@ export async function loadMcpBridge(
     readonly allowsTool?: (name: string) => boolean;
     readonly runtimeMode?: string;
     readonly agentRole?: string;
+    readonly projectKnowledge?: boolean;
     readonly maestroInstructions?: string;
     readonly agentInstructions?: string;
     readonly inputSchema?: Record<string, unknown>;
@@ -134,6 +135,7 @@ export async function loadMcpBridge(
         KCODE_PI_MCP_EXTENSION_PATH: "/fixture/pi-kcode-extension.ts",
         KCODE_PI_RUNTIME_MODE: options.runtimeMode,
         KCODE_PI_AGENT_ROLE: options.agentRole,
+        KCODE_PI_PROJECT_KNOWLEDGE: options.projectKnowledge ? "1" : undefined,
         KCODE_PI_MAESTRO_INSTRUCTIONS: options.maestroInstructions,
         KCODE_PI_AGENT_INSTRUCTIONS: options.agentInstructions,
       },

@@ -28,6 +28,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
@@ -103,13 +104,25 @@ const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)(
     Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
 });
 
+const scratchProjectIds = new Set<ProjectId>();
+const layerManagedFoldersTest = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+  scratchRoot: Effect.succeedNone,
+  settledScratchRoot: Effect.succeedNone,
+  ensureScratchProject: Effect.die("unused ensureScratchProject"),
+  isScratchProject: (projectId) => Effect.succeed(scratchProjectIds.has(projectId)),
+  folderForThread: () => Effect.succeedNone,
+  namedProjectsRoot: "/projects",
+  createNamedProject: () => Effect.die("unused createNamedProject"),
+});
 const layerWithPolicy = (
   policy?: ManagedPolicySummary,
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
+  settingsOverrides: Parameters<typeof ServerSettings.layerTest>[0] = {},
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
-    Layer.provide(ServerSettings.layerTest({}, policy)),
+    Layer.provide(ServerSettings.layerTest(settingsOverrides, policy)),
     Layer.provide(layerWorkspaceFolders),
+    Layer.provide(layerManagedFoldersTest),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -227,6 +240,28 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         modelSelection,
       });
       assert.isUndefined(ordinary.agentRole);
+      assert.isTrue(ordinary.projectKnowledge);
+
+      const scratchId = ProjectId.make("project:scratch-policy");
+      scratchProjectIds.add(scratchId);
+      const scratch = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null, projectId: scratchId }),
+        modelSelection,
+      });
+      scratchProjectIds.delete(scratchId);
+      assert.isUndefined(scratch.projectKnowledge);
+
+      const maestro = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null, projectId: MAESTRO_PROJECT_ID }),
+        modelSelection,
+      });
+      assert.isUndefined(maestro.projectKnowledge);
+
+      const suite = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null, projectId: SUITES_PROJECT_ID }),
+        modelSelection,
+      });
+      assert.isUndefined(suite.projectKnowledge);
     }),
   );
 
@@ -459,3 +494,21 @@ it.layer(layerSuiteInstructions)("RuntimePolicyV2 with empty Agent Instructions"
     }),
   );
 });
+
+it.layer(layerWithPolicy(undefined, undefined, { projectKnowledge: { enabled: false } }))(
+  "RuntimePolicyV2 with project knowledge off",
+  (it) => {
+    it.effect("omits project knowledge for an ordinary project", () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const now = yield* DateTime.now;
+        const resolved = yield* policy.resolve({
+          thread: makeThread({ now, worktreePath: null }),
+          modelSelection,
+        });
+
+        assert.isUndefined(resolved.projectKnowledge);
+      }),
+    );
+  },
+);

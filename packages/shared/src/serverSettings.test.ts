@@ -778,6 +778,19 @@ describe("wiki settings", () => {
   });
 });
 
+describe("project knowledge settings", () => {
+  it("patches enabled while keeping the rest of the setting", () => {
+    const disabled = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      projectKnowledge: { enabled: false },
+    });
+    expect(disabled.projectKnowledge).toEqual({ enabled: false });
+    const enabled = applyServerSettingsPatch(disabled, { projectKnowledge: {} });
+    expect(enabled.projectKnowledge).toEqual({ enabled: false });
+    const restored = applyServerSettingsPatch(disabled, { projectKnowledge: { enabled: true } });
+    expect(restored.projectKnowledge).toEqual({ enabled: true });
+  });
+});
+
 describe("resolveSpeechPostProcessingModelSelection", () => {
   it("follows the text generation model until a usable cleanup model is set", () => {
     const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");

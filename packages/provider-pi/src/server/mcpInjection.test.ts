@@ -6,6 +6,7 @@ import {
   KCODE_MCP_BROWSER_TOOLS_ENV,
   KCODE_MCP_URL_ENV,
   KCODE_PI_AGENT_ROLE_ENV,
+  KCODE_PI_PROJECT_KNOWLEDGE_ENV,
   KCODE_PI_AGENT_INSTRUCTIONS_ENV,
   KCODE_PI_MAESTRO_INSTRUCTIONS_ENV,
   KCODE_PI_RUNTIME_MODE_ENV,
@@ -129,6 +130,26 @@ describe("pi KCode MCP injection", () => {
     assert.isUndefined(launch({}, undefined).env[KCODE_PI_AGENT_ROLE_ENV]);
     assert.isUndefined(
       launch({ [KCODE_PI_AGENT_ROLE_ENV]: "maestro" }, undefined).env[KCODE_PI_AGENT_ROLE_ENV],
+    );
+  });
+
+  it("passes project knowledge to the extension only when eligible and never inherits it", () => {
+    const extensionPath = "/tmp/cache/pi-kcode-mcp-extension.ts";
+    const launch = (environment: NodeJS.ProcessEnv, projectKnowledge: boolean | undefined) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment,
+        mcpSession: undefined,
+        extensionPath,
+        ...(projectKnowledge === undefined ? {} : { projectKnowledge }),
+      });
+    assert.equal(launch({}, true).env[KCODE_PI_PROJECT_KNOWLEDGE_ENV], "1");
+    assert.isUndefined(launch({}, false).env[KCODE_PI_PROJECT_KNOWLEDGE_ENV]);
+    assert.isUndefined(launch({}, undefined).env[KCODE_PI_PROJECT_KNOWLEDGE_ENV]);
+    assert.isUndefined(
+      launch({ [KCODE_PI_PROJECT_KNOWLEDGE_ENV]: "1" }, undefined).env[
+        KCODE_PI_PROJECT_KNOWLEDGE_ENV
+      ],
     );
   });
 

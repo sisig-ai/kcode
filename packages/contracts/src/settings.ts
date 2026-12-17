@@ -1512,6 +1512,11 @@ export const DailyRolloverServerSettings = Schema.Struct({
 });
 export type DailyRolloverServerSettings = typeof DailyRolloverServerSettings.Type;
 
+export const ProjectKnowledgeServerSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type ProjectKnowledgeServerSettings = typeof ProjectKnowledgeServerSettings.Type;
+
 export const WIKI_SETTINGS_LIMITS = {
   callTimeoutSeconds: { min: 60, max: 600, default: 240 },
   extractBatchMaxChars: { min: 8_000, max: 64_000, default: 24_000 },
@@ -1682,6 +1687,10 @@ export const ServerSettings = Schema.Struct({
         modelSelection: null,
       }),
     ),
+  ),
+  /** Per-project knowledge (memory, Artifacts, wiki) for ordinary project threads. */
+  projectKnowledge: ProjectKnowledgeServerSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ enabled: true })),
   ),
   /** Suite wiki synthesis settings; not project-scoped. */
   wiki: WikiServerSettings.pipe(
@@ -2471,6 +2480,11 @@ export const ServerSettingsPatch = Schema.Struct({
       time: Schema.optionalKey(DailyRolloverTime),
       timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
       modelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+    }),
+  ),
+  projectKnowledge: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   wiki: Schema.optionalKey(

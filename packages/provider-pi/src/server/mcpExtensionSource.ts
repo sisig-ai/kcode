@@ -6,6 +6,7 @@ import {
 import {
   MAESTRO_KNOWLEDGE_BLOCK,
   MAESTRO_SYSTEM_PROMPT,
+  PROJECT_KNOWLEDGE_BLOCK,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SUITE_KNOWLEDGE_BLOCK,
   SUITE_SYSTEM_PROMPT,
@@ -26,6 +27,7 @@ export const KCODE_MCP_URL_ENV = "KCODE_MCP_URL";
 export const KCODE_MCP_BEARER_ENV = "KCODE_MCP_BEARER_TOKEN";
 export const KCODE_PI_RUNTIME_MODE_ENV = "KCODE_PI_RUNTIME_MODE";
 export const KCODE_PI_AGENT_ROLE_ENV = "KCODE_PI_AGENT_ROLE";
+export const KCODE_PI_PROJECT_KNOWLEDGE_ENV = "KCODE_PI_PROJECT_KNOWLEDGE";
 export const KCODE_PI_MAESTRO_INSTRUCTIONS_ENV = "KCODE_PI_MAESTRO_INSTRUCTIONS";
 export const KCODE_PI_AGENT_INSTRUCTIONS_ENV = "KCODE_PI_AGENT_INSTRUCTIONS";
 export const KCODE_PI_MCP_EXTENSION_PATH_ENV = "KCODE_PI_MCP_EXTENSION_PATH";
@@ -61,6 +63,7 @@ const URL_ENV = ${JSON.stringify(KCODE_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(KCODE_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(KCODE_PI_RUNTIME_MODE_ENV)};
 const AGENT_ROLE_ENV = ${JSON.stringify(KCODE_PI_AGENT_ROLE_ENV)};
+const PROJECT_KNOWLEDGE_ENV = ${JSON.stringify(KCODE_PI_PROJECT_KNOWLEDGE_ENV)};
 const MAESTRO_INSTRUCTIONS_ENV = ${JSON.stringify(KCODE_PI_MAESTRO_INSTRUCTIONS_ENV)};
 const AGENT_INSTRUCTIONS_ENV = ${JSON.stringify(KCODE_PI_AGENT_INSTRUCTIONS_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(KCODE_PI_MCP_EXTENSION_PATH_ENV)};
@@ -72,6 +75,7 @@ const MAESTRO_PERSONA = ${JSON.stringify(MAESTRO_SYSTEM_PROMPT)};
 const SUITE_PERSONA = ${JSON.stringify(SUITE_SYSTEM_PROMPT)};
 const MAESTRO_KNOWLEDGE = ${JSON.stringify(MAESTRO_KNOWLEDGE_BLOCK)};
 const SUITE_KNOWLEDGE = ${JSON.stringify(SUITE_KNOWLEDGE_BLOCK)};
+const PROJECT_KNOWLEDGE = ${JSON.stringify(PROJECT_KNOWLEDGE_BLOCK)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_KCODE_SERVICE_TIER_COMMAND)};
 const MCP_TOOL_NAME_PREFIXES = ${JSON.stringify(KCODE_MCP_TOOL_NAME_PREFIXES)};
 const HASHED_SERVER_PREFIX_SOURCE = ${JSON.stringify(KCODE_MCP_HASHED_SERVER_PREFIX_SOURCE)};
@@ -897,6 +901,8 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
       : agentRole() === "suite"
         ? SUITE_KNOWLEDGE
         : "";
+    const projectKnowledge =
+      env(PROJECT_KNOWLEDGE_ENV) === "1" && !isCoordinator() ? PROJECT_KNOWLEDGE : "";
     const persona = isMaestro()
       ? MAESTRO_PERSONA
       : agentRole() === "suite"
@@ -906,6 +912,7 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
       ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + persona +
       (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "") +
       (knowledge ? "\\n\\n" + knowledge : "") +
+      (projectKnowledge ? "\\n\\n" + projectKnowledge : "") +
       (isCoordinator() && standingInstructions ? "\\n\\n" + standingInstructions : "") +
       (agentInstructions ? "\\n\\n" + agentInstructions : "");
     const sections = event.systemPromptOptions?.sections;

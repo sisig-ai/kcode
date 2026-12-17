@@ -374,6 +374,20 @@ describe("wiki server settings", () => {
   });
 });
 
+describe("project knowledge server settings", () => {
+  it("defaults enabled and accepts a partial patch", () => {
+    expect(decodeServerSettings({}).projectKnowledge).toEqual({ enabled: true });
+    expect(decodeServerSettings({ projectKnowledge: { enabled: false } }).projectKnowledge).toEqual(
+      {
+        enabled: false,
+      },
+    );
+    expect(decodeServerSettingsPatch({ projectKnowledge: { enabled: false } })).toEqual({
+      projectKnowledge: { enabled: false },
+    });
+  });
+});
+
 describe("server model preferences", () => {
   it("distinguishes unmigrated lists from deliberately cleared lists", () => {
     expect(decodeServerSettings({})).toMatchObject({
