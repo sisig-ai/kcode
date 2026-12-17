@@ -730,7 +730,7 @@ const toMemoryEntry = (row: MemoryRow): SuiteMemoryEntry => ({
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
 /** Older versions of a memory entry kept for undo, on the Suite's own machine only. */
-const SUITE_MEMORY_HISTORY_VERSIONS = 5;
+export const SUITE_MEMORY_HISTORY_VERSIONS = 5;
 const PROPOSAL_SUFFIX = "-proposal";
 
 /** Where a member's change to an owner entry waits for the user or the Suite agent. */

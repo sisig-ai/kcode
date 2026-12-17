@@ -29,6 +29,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { canonicalJson } from "../controlPlane/SuiteSnapshot.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { SUITE_MEMORY_HISTORY_VERSIONS } from "../suite/SuiteService.ts";
 import {
   normalizeProjectArtifactName,
   normalizeProjectMemoryKey,
@@ -206,6 +207,7 @@ const validateMemoryRows = Effect.fnUntraced(function* (
 const validateMemoryHistoryRows = Effect.fnUntraced(function* (
   rows: ReadonlyArray<Record<string, unknown>>,
 ) {
+  const versionsByKey = new Map<string, Set<number>>();
   for (const row of rows) {
     const key = row["key"];
     const version = row["version"];
@@ -258,6 +260,21 @@ const validateMemoryHistoryRows = Effect.fnUntraced(function* (
         code: "malformed-snapshot",
         reason:
           "This project knowledge snapshot has a memory history key that is not in canonical form.",
+      });
+    }
+    const versions = versionsByKey.get(key) ?? new Set<number>();
+    if (versions.has(version)) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot repeats a memory history version.",
+      });
+    }
+    versions.add(version);
+    versionsByKey.set(key, versions);
+    if (versions.size > SUITE_MEMORY_HISTORY_VERSIONS) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "cap-exceeded",
+        reason: `A project memory keeps at most ${SUITE_MEMORY_HISTORY_VERSIONS} history versions.`,
       });
     }
   }

@@ -13044,7 +13044,7 @@
   "74ac4345b4f35154": "Eksportuj migawkę",
   "49039d240fc950b4": "Importuj migawkę…",
   "9613d18a701443fe": "Strony wiki",
-  "d941cc7d89881a4b": [
+  "8b029729f51aa017": [
     "To usuwa ",
     [
       "memories",
@@ -13078,9 +13078,9 @@
         "other": [["wikiPages"], " strony wiki"]
       }
     ],
-    ", a następnie zastępuje je tą migawką."
+    ", a następnie zastępuje je tą migawką. Zastąp stosuje też ustawienia włączania/wyłączania wiki i harmonogramu dziennego z migawki."
   ],
-  "638d9887c5fc0629": [
+  "3f1156ee521cf2ea": [
     "Usuwa ",
     [
       "memories",
@@ -13114,7 +13114,7 @@
         "other": [["wikiPages"], " strony wiki"]
       }
     ],
-    ", a następnie zastępuje je tą migawką."
+    ", a następnie zastępuje je tą migawką. Zastąp stosuje też ustawienia włączania/wyłączania wiki i harmonogramu dziennego z migawki."
   ],
   "359ce3e7a3b56108": [
     "Dodaje ",

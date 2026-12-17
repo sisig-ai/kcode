@@ -11947,7 +11947,7 @@
   "74ac4345b4f35154": "Exportera ögonblicksbild",
   "49039d240fc950b4": "Importera ögonblicksbild…",
   "9613d18a701443fe": "Wikisidor",
-  "d941cc7d89881a4b": [
+  "8b029729f51aa017": [
     "Det här tar bort ",
     [
       "memories",
@@ -11975,9 +11975,9 @@
         "other": [["wikiPages"], " wikisidor"]
       }
     ],
-    " och ersätter dem sedan med den här ögonblicksbilden."
+    " och ersätter dem sedan med den här ögonblicksbilden. Ersätt tillämpar också snapshottens wiki på/av och dagliga schemainställningar."
   ],
-  "638d9887c5fc0629": [
+  "3f1156ee521cf2ea": [
     "Tar bort ",
     [
       "memories",
@@ -12005,7 +12005,7 @@
         "other": [["wikiPages"], " wikisidor"]
       }
     ],
-    " och ersätter dem sedan med den här ögonblicksbilden."
+    " och ersätter dem sedan med den här ögonblicksbilden. Ersätt tillämpar också snapshottens wiki på/av och dagliga schemainställningar."
   ],
   "359ce3e7a3b56108": [
     "Lägger till ",

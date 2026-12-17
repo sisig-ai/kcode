@@ -12056,7 +12056,7 @@
   "74ac4345b4f35154": "Exportar instantánea",
   "49039d240fc950b4": "Importar instantánea…",
   "9613d18a701443fe": "Páginas del wiki",
-  "d941cc7d89881a4b": [
+  "8b029729f51aa017": [
     "Esto elimina ",
     [
       "memories",
@@ -12084,9 +12084,9 @@
         "other": [["wikiPages"], " páginas del wiki"]
       }
     ],
-    ", y luego los reemplaza por esta instantánea."
+    ", y luego los reemplaza por esta instantánea. Reemplazar también aplica los ajustes de wiki activado/desactivado y el horario diario de la instantánea."
   ],
-  "638d9887c5fc0629": [
+  "3f1156ee521cf2ea": [
     "Elimina ",
     [
       "memories",
@@ -12114,7 +12114,7 @@
         "other": [["wikiPages"], " páginas del wiki"]
       }
     ],
-    ", y luego los reemplaza por esta instantánea."
+    ", y luego los reemplaza por esta instantánea. Reemplazar también aplica los ajustes de wiki activado/desactivado y el horario diario de la instantánea."
   ],
   "359ce3e7a3b56108": [
     "Añade ",

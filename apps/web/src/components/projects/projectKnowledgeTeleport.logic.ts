@@ -28,6 +28,12 @@ export function inspectProjectKnowledgeSnapshotErrorMessage(
       return resolve(msg("This file is not a valid project knowledge snapshot."));
     case "not-found":
       return resolve(msg("This project no longer exists on its machine."));
+    case "cap-exceeded":
+      return resolve(
+        msg(
+          "This snapshot would put the project over the limit of 200 memory entries or 100 Artifacts.",
+        ),
+      );
     default:
       return message ?? resolve(msg("I couldn't inspect this snapshot."));
   }
@@ -49,7 +55,9 @@ export function importProjectKnowledgeSnapshotErrorMessage(
       );
     case "cap-exceeded":
       return resolve(
-        msg("Merging this snapshot would exceed the limit of 200 memory entries or 100 Artifacts."),
+        msg(
+          "This snapshot would put the project over the limit of 200 memory entries or 100 Artifacts.",
+        ),
       );
     case "not-found":
       return resolve(msg("This project no longer exists on its machine."));

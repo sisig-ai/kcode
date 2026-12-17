@@ -10,7 +10,11 @@ import * as Effect from "effect/Effect";
 import type * as SqlError from "effect/sql/SqlError";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-import { toMemoryKind, toMemoryOrigin } from "../suite/SuiteService.ts";
+import {
+  SUITE_MEMORY_HISTORY_VERSIONS,
+  toMemoryKind,
+  toMemoryOrigin,
+} from "../suite/SuiteService.ts";
 
 interface MemoryRow {
   readonly key: string;
@@ -127,7 +131,7 @@ export const archiveMemoryVersion = Effect.fn("ProjectKnowledgeStore.archiveMemo
         SELECT version FROM project_memory_history
         WHERE project_id = ${projectId} AND key = ${entry.key}
         ORDER BY version DESC
-        LIMIT 5
+        LIMIT ${SUITE_MEMORY_HISTORY_VERSIONS}
       )
     `;
   },

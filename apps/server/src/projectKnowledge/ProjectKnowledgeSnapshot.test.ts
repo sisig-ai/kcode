@@ -21,6 +21,7 @@ import { canonicalJson } from "../controlPlane/SuiteSnapshot.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import { SUITE_MEMORY_HISTORY_VERSIONS } from "../suite/SuiteService.ts";
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
 import { PROJECT_KNOWLEDGE_SNAPSHOT_TABLES } from "./ProjectKnowledgeSnapshot.ts";
 
@@ -1109,6 +1110,17 @@ it.effect("validates memory history, live keys with tombstones and every column 
           }),
         ],
         [
+          "duplicate history version",
+          "malformed-snapshot",
+          candidateWith((tables) => {
+            const row = tables["project_memory_history"]?.[0];
+            assert.isDefined(row);
+            if (row !== undefined) {
+              tables["project_memory_history"]?.push({ ...row, text: "Duplicate." });
+            }
+          }),
+        ],
+        [
           "history kind invalid",
           "malformed-snapshot",
           candidateWith((tables) => {
@@ -1201,6 +1213,65 @@ it.effect("validates memory history, live keys with tombstones and every column 
           assert.equal(imported.code, code, `${label} (${mode})`);
         }
       }
+    }),
+  );
+});
+
+it.effect("refuses a snapshot with more than five memory history versions for one key", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.gen(function* () {
+      const service = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* service.writeMemory({
+        projectId: PROJECT_B,
+        key: "existing-key",
+        text: "Existing fact.",
+        origin: "owner",
+      });
+      yield* seedProjectA(sql);
+      const snapshot = yield* service.exportSnapshot(PROJECT_A);
+      const tables = cloneTables(snapshot.tables);
+      const template = tables["project_memory_history"]?.[0];
+      assert.isDefined(template);
+      if (template !== undefined) {
+        tables["project_memory_history"] = Array.from(
+          { length: SUITE_MEMORY_HISTORY_VERSIONS + 1 },
+          (_, index) => ({
+            ...template,
+            key: "history-key",
+            version: index + 1,
+            replaced_at: `2026-01-0${index + 2}T00:00:00.000Z`,
+          }),
+        );
+      }
+      const candidate = { ...snapshot, tables, digest: digestOf(tables) };
+
+      const inspected = yield* snapshotFailure(
+        service.inspectSnapshot({ snapshot: candidate, targetProjectId: PROJECT_B }),
+        "inspect six history versions",
+      );
+      assert.equal(inspected.code, "cap-exceeded");
+      for (const mode of ["replace", "merge"] as const) {
+        const imported = yield* snapshotFailure(
+          service.importSnapshot({ snapshot: candidate, targetProjectId: PROJECT_B, mode }),
+          `import six history versions (${mode})`,
+        );
+        assert.equal(imported.code, "cap-exceeded", `import six history versions (${mode})`);
+      }
+
+      const memories = yield* sql<{ readonly key: string; readonly text: string }>`
+        SELECT key, text FROM project_memories
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY key
+      `;
+      assert.deepEqual(memories, [{ key: "existing-key", text: "Existing fact." }]);
+      const history = yield* sql<{ readonly key: string }>`
+        SELECT key FROM project_memory_history WHERE project_id = ${PROJECT_B}
+      `;
+      assert.lengthOf(history, 0);
     }),
   );
 });

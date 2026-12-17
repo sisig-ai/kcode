@@ -12027,7 +12027,7 @@
   "74ac4345b4f35154": "Exportar snapshot",
   "49039d240fc950b4": "Importar snapshot…",
   "9613d18a701443fe": "Páginas do wiki",
-  "d941cc7d89881a4b": [
+  "8b029729f51aa017": [
     "Isso remove ",
     [
       "memories",
@@ -12055,9 +12055,9 @@
         "other": [["wikiPages"], " páginas do wiki"]
       }
     ],
-    ", depois os substitui por este snapshot."
+    ", depois os substitui por este snapshot. Substituir também aplica as configurações de wiki ativada/desativada e a agenda diária do snapshot."
   ],
-  "638d9887c5fc0629": [
+  "3f1156ee521cf2ea": [
     "Remove ",
     [
       "memories",
@@ -12085,7 +12085,7 @@
         "other": [["wikiPages"], " páginas do wiki"]
       }
     ],
-    ", depois os substitui por este snapshot."
+    ", depois os substitui por este snapshot. Substituir também aplica as configurações de wiki ativada/desativada e a agenda diária do snapshot."
   ],
   "359ce3e7a3b56108": [
     "Adiciona ",

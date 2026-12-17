@@ -12098,7 +12098,7 @@
   "74ac4345b4f35154": "Exporter l’instantané",
   "49039d240fc950b4": "Importer un instantané…",
   "9613d18a701443fe": "Pages du wiki",
-  "d941cc7d89881a4b": [
+  "8b029729f51aa017": [
     "Cela supprime ",
     [
       "memories",
@@ -12126,9 +12126,9 @@
         "other": [["wikiPages"], " pages du wiki"]
       }
     ],
-    ", puis les remplace par cet instantané."
+    ", puis les remplace par cet instantané. Remplacer applique aussi les paramètres wiki activé/désactivé et la planification quotidienne de l'instantané."
   ],
-  "638d9887c5fc0629": [
+  "3f1156ee521cf2ea": [
     "Supprime ",
     [
       "memories",
@@ -12156,7 +12156,7 @@
         "other": [["wikiPages"], " pages du wiki"]
       }
     ],
-    ", puis les remplace par cet instantané."
+    ", puis les remplace par cet instantané. Remplacer applique aussi les paramètres wiki activé/désactivé et la planification quotidienne de l'instantané."
   ],
   "359ce3e7a3b56108": [
     "Ajoute ",

@@ -11854,7 +11854,7 @@
   "74ac4345b4f35154": "Export snapshot",
   "49039d240fc950b4": "Import snapshot…",
   "9613d18a701443fe": "Wiki pages",
-  "d941cc7d89881a4b": [
+  "8b029729f51aa017": [
     "This removes ",
     [
       "memories",
@@ -11882,9 +11882,9 @@
         "other": [["wikiPages"], " wiki pages"]
       }
     ],
-    ", then replaces them with this snapshot."
+    ", then replaces them with this snapshot. Replace also takes the snapshot's wiki on/off and daily schedule settings."
   ],
-  "638d9887c5fc0629": [
+  "3f1156ee521cf2ea": [
     "Removes ",
     [
       "memories",
@@ -11912,7 +11912,7 @@
         "other": [["wikiPages"], " wiki pages"]
       }
     ],
-    ", then replaces them with this snapshot."
+    ", then replaces them with this snapshot. Replace also takes the snapshot's wiki on/off and daily schedule settings."
   ],
   "359ce3e7a3b56108": [
     "Adds ",

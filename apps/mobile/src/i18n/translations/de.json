@@ -12070,7 +12070,7 @@
   "74ac4345b4f35154": "Snapshot exportieren",
   "49039d240fc950b4": "Snapshot importieren…",
   "9613d18a701443fe": "Wiki-Seiten",
-  "d941cc7d89881a4b": [
+  "8b029729f51aa017": [
     "Dies entfernt ",
     [
       "memories",
@@ -12098,9 +12098,9 @@
         "other": [["wikiPages"], " Wiki-Seiten"]
       }
     ],
-    " und ersetzt sie dann durch diesen Snapshot."
+    " und ersetzt sie dann durch diesen Snapshot. Ersetzen übernimmt außerdem die Wiki-Ein-/Ausschaltung und den täglichen Zeitplan des Snapshots."
   ],
-  "638d9887c5fc0629": [
+  "3f1156ee521cf2ea": [
     "Entfernt ",
     [
       "memories",
@@ -12128,7 +12128,7 @@
         "other": [["wikiPages"], " Wiki-Seiten"]
       }
     ],
-    " und ersetzt sie dann durch diesen Snapshot."
+    " und ersetzt sie dann durch diesen Snapshot. Ersetzen übernimmt außerdem die Wiki-Ein-/Ausschaltung und den täglichen Zeitplan des Snapshots."
   ],
   "359ce3e7a3b56108": [
     "Fügt ",

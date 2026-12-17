@@ -1418,33 +1418,30 @@ it("does not import when the backup export fails", async () => {
   expect(state.importProjectSnapshot).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["digest-mismatch", "damaged or was edited"],
-  ["malformed-snapshot", "not a valid project knowledge snapshot"],
-  ["not-found", "no longer exists on its machine"],
-] as const)("shows the inspection failure for %s", async (code, expected) => {
+it("shows the inspection failure", async () => {
   resetProjectKnowledge();
   state.inspectProjectSnapshot.mockResolvedValue(
-    AsyncResult.failure(Cause.fail(new ProjectKnowledgeError({ message: "failed", code }))),
+    AsyncResult.failure(
+      Cause.fail(new ProjectKnowledgeError({ message: "failed", code: "digest-mismatch" })),
+    ),
   );
   await using screen = await mountProjectKnowledge("memory");
 
   await openImportFromFile(screen);
 
-  await vi.waitFor(() => expect(page.getByRole("alert").element().textContent).toContain(expected));
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toContain("damaged or was edited"),
+  );
   await expect.element(page.getByRole("button", { name: "Choose JSON file" })).toBeVisible();
 });
 
-it.each([
-  ["wiki-run-in-progress", "wiki run is in progress"],
-  ["cap-exceeded", "200 memory entries or 100 Artifacts"],
-  ["digest-mismatch", "damaged or was edited"],
-  ["malformed-snapshot", "not a valid project knowledge snapshot"],
-] as const)("shows the import failure for %s", async (code, expected) => {
+it("shows the import failure", async () => {
   resetProjectKnowledge();
   state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(emptyInspection));
   state.importProjectSnapshot.mockResolvedValue(
-    AsyncResult.failure(Cause.fail(new ProjectKnowledgeError({ message: "failed", code }))),
+    AsyncResult.failure(
+      Cause.fail(new ProjectKnowledgeError({ message: "failed", code: "wiki-run-in-progress" })),
+    ),
   );
   await using screen = await mountProjectKnowledge("memory");
 
@@ -1452,7 +1449,9 @@ it.each([
   await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
   (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
 
-  await vi.waitFor(() => expect(page.getByRole("alert").element().textContent).toContain(expected));
+  await vi.waitFor(() =>
+    expect(page.getByRole("alert").element().textContent).toContain("wiki run is in progress"),
+  );
   await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
 });
 

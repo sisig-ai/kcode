@@ -85,7 +85,7 @@ export function ProjectKnowledgeSnapshotSheet(props: {
       one: part`${{ wikiPages: currentWikiPages }} wiki page`,
       other: part`${{ wikiPages: currentWikiPages }} wiki pages`,
     },
-  )}, then replaces them with this snapshot.`;
+  )}, then replaces them with this snapshot. Replace also takes the snapshot's wiki on/off and daily schedule settings.`;
   const replaceDescription = gt`Removes ${plural(
     { memories: currentMemories },
     {
@@ -104,7 +104,7 @@ export function ProjectKnowledgeSnapshotSheet(props: {
       one: part`${{ wikiPages: currentWikiPages }} wiki page`,
       other: part`${{ wikiPages: currentWikiPages }} wiki pages`,
     },
-  )}, then replaces them with this snapshot.`;
+  )}, then replaces them with this snapshot. Replace also takes the snapshot's wiki on/off and daily schedule settings.`;
   const mergeDescription = gt`Adds ${plural(
     { memories: mergeMemories },
     {
