@@ -1,18 +1,32 @@
 import { scopeProjectRef } from "@kcode/client-runtime/environment";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@kcode/client-runtime/state/project-grouping";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@kcode/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-import { BookOpenIcon, BrainIcon, FileTextIcon, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  BookOpenIcon,
+  BrainIcon,
+  DownloadIcon,
+  FileTextIcon,
+  MoreHorizontalIcon,
+  UploadIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { isElectron } from "~/env";
+import { downloadJsonFile } from "~/lib/downloadFile";
 import { environmentUnreachableAtom } from "../../state/presentation";
 import {
   useProject,
@@ -21,12 +35,20 @@ import {
   useServerConfigs,
 } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
-import { projectKnowledgeEligible, useProjectKnowledgeSummary } from "../../state/projectKnowledge";
+import {
+  projectKnowledgeCommands,
+  projectKnowledgeEligible,
+  useProjectKnowledgeSummary,
+} from "../../state/projectKnowledge";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
+import { Spinner } from "../ui/spinner";
 import { SidebarInset } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   WorkspaceBreadcrumb,
@@ -36,8 +58,14 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ProjectArtifactsPanel } from "./ProjectArtifactsPanel";
+import { ProjectKnowledgeImportDialog } from "./ProjectKnowledgeImportDialog";
 import { ProjectMemoriesPanel } from "./ProjectMemoriesPanel";
 import { ProjectWikiPanel } from "./ProjectWikiPanel";
+import {
+  projectKnowledgeSnapshotFilename,
+  serializeProjectKnowledgeSnapshot,
+  snapshotTableCounts,
+} from "./projectKnowledgeTeleport.logic";
 import { useMachineLabel } from "../suites/suiteLease";
 
 const KNOWLEDGE_TABS = [
@@ -178,6 +206,12 @@ function ProjectKnowledgeContent({
   const { environments } = useEnvironments();
   const machineLabel = useMachineLabel(environmentId);
   const displayName = resolveProjectDisplayTitle(project, projects, groupingSettings);
+  const canImport = useAtomValue(
+    projectKnowledgeCommands.importProjectSnapshot.permissionAtom(environmentId),
+  );
+  const { exporting, exportSnapshot } = useProjectKnowledgeExport(environmentId, projectId);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const openTab = (next: ProjectKnowledgeTab) => {
     if (next === tab) return;
@@ -229,7 +263,7 @@ function ProjectKnowledgeContent({
             </Badge>
           ) : null}
         </div>
-        <div className="shrink-0">
+        <div className="flex shrink-0 items-center gap-1">
           <ToggleGroup
             aria-label={gt`Project knowledge`}
             variant="segmented"
@@ -249,6 +283,42 @@ function ProjectKnowledgeContent({
               );
             })}
           </ToggleGroup>
+          <Menu open={actionsOpen} onOpenChange={setActionsOpen}>
+            <MenuTrigger
+              render={
+                <Button variant="ghost" size="icon-sm" aria-label={gt`Project knowledge actions`} />
+              }
+            >
+              <MoreHorizontalIcon />
+            </MenuTrigger>
+            <MenuPopup align="end" width="content">
+              <MenuItem
+                disabled={exporting}
+                onClick={() => {
+                  setActionsOpen(false);
+                  void exportSnapshot();
+                }}
+              >
+                {exporting ? <Spinner size="sm" /> : <DownloadIcon />}
+                <MenuItemLabel>
+                  <T>Export snapshot</T>
+                </MenuItemLabel>
+              </MenuItem>
+              {canImport ? (
+                <MenuItem
+                  onClick={() => {
+                    setActionsOpen(false);
+                    setImportOpen(true);
+                  }}
+                >
+                  <UploadIcon />
+                  <MenuItemLabel>
+                    <T>Import snapshot…</T>
+                  </MenuItemLabel>
+                </MenuItem>
+              ) : null}
+            </MenuPopup>
+          </Menu>
         </div>
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col">
@@ -279,6 +349,54 @@ function ProjectKnowledgeContent({
           />
         )}
       </div>
+      {importOpen && canImport ? (
+        <ProjectKnowledgeImportDialog
+          environmentId={environmentId}
+          projectId={projectId}
+          exportSnapshot={exportSnapshot}
+          onClose={() => setImportOpen(false)}
+        />
+      ) : null}
     </SidebarInset>
   );
+}
+
+function useProjectKnowledgeExport(environmentId: EnvironmentId, projectId: ProjectId) {
+  const gt = useGT();
+  const m = useMessages();
+  const exportProjectSnapshot = useAtomCommand(projectKnowledgeCommands.exportProjectSnapshot, {
+    reportFailure: false,
+  });
+  const [exporting, setExporting] = useState(false);
+
+  const exportSnapshot = async (): Promise<boolean> => {
+    if (exporting) return false;
+    setExporting(true);
+    const result = await exportProjectSnapshot({ environmentId, input: { projectId } });
+    setExporting(false);
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return false;
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't export this project's knowledge.`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+      });
+      return false;
+    }
+    const snapshot = result.value;
+    downloadJsonFile(
+      projectKnowledgeSnapshotFilename(snapshot.title, new Date()),
+      serializeProjectKnowledgeSnapshot(snapshot),
+    );
+    const counts = snapshotTableCounts(snapshot);
+    toastManager.add({
+      type: "success",
+      title: gt`Knowledge snapshot exported`,
+      description: gt`${{ memories: counts.memories }} memory entries, ${{ artifacts: counts.artifacts }} Artifacts and ${{ wikiPages: counts.wikiPages }} wiki pages.`,
+    });
+    return true;
+  };
+
+  return { exporting, exportSnapshot };
 }

@@ -3,6 +3,9 @@ import {
   DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
   ProjectId,
+  ProjectKnowledgeError,
+  type ProjectKnowledgeSnapshot,
+  type ProjectKnowledgeSnapshotInspection,
   type ProjectKnowledgeSummary,
   SuiteId,
   ThreadId,
@@ -15,7 +18,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import stylesheet from "~/index.css?inline";
-import { act, render, type Screen } from "../../../test/render";
+import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 
 const environmentId = EnvironmentId.make("environment-suites");
@@ -43,17 +46,22 @@ const state = vi.hoisted(() => ({
   listMemoryConsolidationRuns: vi.fn(),
   interruptTurn: vi.fn(),
   canOperate: true,
+  canImport: true,
   runs: [] as ReadonlyArray<unknown>,
   chatViewProps: null as unknown,
   project: null as unknown,
   projectServerConfig: null as unknown,
   projectSummary: null as unknown as ProjectKnowledgeSummary,
+  projectSummaryAtom: null as unknown as Atom.Writable<ProjectKnowledgeSummary | null>,
   projectCommands: null as unknown as {
     writeProjectMemory: unknown;
     forgetProjectMemory: unknown;
     undoProjectMemory: unknown;
     writeProjectArtifact: unknown;
     deleteProjectArtifact: unknown;
+    exportProjectSnapshot: unknown;
+    inspectProjectSnapshot: unknown;
+    importProjectSnapshot: unknown;
   },
   listProjectMemories: vi.fn(),
   readProjectArtifact: vi.fn(),
@@ -62,20 +70,30 @@ const state = vi.hoisted(() => ({
   undoProjectMemory: vi.fn(),
   writeProjectArtifact: vi.fn(),
   deleteProjectArtifact: vi.fn(),
+  exportProjectSnapshot: vi.fn(),
+  inspectProjectSnapshot: vi.fn(),
+  importProjectSnapshot: vi.fn(),
   queryCache: new Map<string, unknown>(),
 }));
 
 vi.mock(import("../../state/projectKnowledge"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
+  const { useAtomValue } = await import("@effect/atom-react");
   const allowed = Atom.make(true);
   const command = () => ({ permissionAtom: () => allowed });
+  const importCommand = { permissionAtom: () => Atom.make(state.canImport) };
+  const summaryAtom = Atom.make<ProjectKnowledgeSummary | null>(null).pipe(Atom.keepAlive);
+  state.projectSummaryAtom = summaryAtom;
   const projectCommands = {
     writeProjectMemory: command(),
     forgetProjectMemory: command(),
     undoProjectMemory: command(),
     writeProjectArtifact: command(),
     deleteProjectArtifact: command(),
+    exportProjectSnapshot: command(),
+    inspectProjectSnapshot: command(),
+    importProjectSnapshot: importCommand,
   };
   state.projectCommands = projectCommands;
   return {
@@ -86,7 +104,7 @@ vi.mock(import("../../state/projectKnowledge"), async (original) => {
       readArtifact: "project-read-artifact",
     } as never,
     projectKnowledgeCommands: projectCommands as never,
-    useProjectKnowledgeSummary: (() => state.projectSummary) as never,
+    useProjectKnowledgeSummary: (() => useAtomValue(summaryAtom)) as never,
   };
 });
 
@@ -168,6 +186,15 @@ vi.mock(import("../../state/use-atom-command"), async () => {
         return state.writeProjectArtifact;
       if (command === state.projectCommands?.deleteProjectArtifact) {
         return state.deleteProjectArtifact;
+      }
+      if (command === state.projectCommands?.exportProjectSnapshot) {
+        return state.exportProjectSnapshot;
+      }
+      if (command === state.projectCommands?.inspectProjectSnapshot) {
+        return state.inspectProjectSnapshot;
+      }
+      if (command === state.projectCommands?.importProjectSnapshot) {
+        return state.importProjectSnapshot;
       }
       return vi.fn();
     }) as never,
@@ -1053,6 +1080,10 @@ const knowledgeProject = {
 function resetProjectKnowledge(enabled = true) {
   vi.clearAllMocks();
   state.queryCache.clear();
+  state.canImport = true;
+  state.exportProjectSnapshot.mockReset();
+  state.inspectProjectSnapshot.mockReset();
+  state.importProjectSnapshot.mockReset();
   state.project = knowledgeProject;
   state.projectServerConfig = {
     scratchWorkspaceRoot: null,
@@ -1074,6 +1105,7 @@ function resetProjectKnowledge(enabled = true) {
     wikiSchedule: "off",
     revision: 1,
   };
+  appAtomRegistry.set(state.projectSummaryAtom, state.projectSummary);
   state.listProjectMemories.mockResolvedValue(
     AsyncResult.success({
       entries: [
@@ -1222,4 +1254,269 @@ it("rereads a project Artifact revision after saving", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await expect.element(screen.getByTestId("artifact-markdown")).toHaveTextContent("Updated plan.");
   await expect.element(screen.getByText("rev 5")).toBeVisible();
+});
+
+const knowledgeSnapshot: ProjectKnowledgeSnapshot = {
+  version: 1,
+  kind: "project-knowledge",
+  title: "Web App",
+  repository: { canonicalKey: "github.com/example/web-app" },
+  exportedAt: "2026-12-17T10:00:00.000Z",
+  tables: {
+    project_memories: [{ key: "style" }, { key: "stack" }],
+    project_artifacts: [{ name: "plan.md" }],
+    project_wiki_pages: [{ slug: "index" }, { slug: "setup" }, { slug: "faq" }],
+  },
+  digest: "digest-1",
+};
+
+const nonEmptyInspection: ProjectKnowledgeSnapshotInspection = {
+  title: "Web App",
+  repository: { canonicalKey: "github.com/example/web-app" },
+  exportedAt: "2026-12-17T10:00:00.000Z",
+  incoming: { memories: 2, artifacts: 1, wikiPages: 3 },
+  current: { memories: 1, artifacts: 1, wikiPages: 0 },
+  merge: { memories: 1, artifacts: 0 },
+};
+
+const emptyInspection: ProjectKnowledgeSnapshotInspection = {
+  ...nonEmptyInspection,
+  current: { memories: 0, artifacts: 0, wikiPages: 0 },
+  merge: { memories: 2, artifacts: 1 },
+};
+
+async function openImportFromFile(screen: Screen) {
+  await userEvent.click(screen.getByRole("button", { name: "Project knowledge actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Import snapshot…" }));
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(
+    input,
+    new File([JSON.stringify(knowledgeSnapshot)], "snapshot.json", { type: "application/json" }),
+  );
+}
+
+it("exports the project knowledge snapshot as a dated JSON file", async () => {
+  resetProjectKnowledge();
+  state.exportProjectSnapshot.mockResolvedValue(AsyncResult.success(knowledgeSnapshot));
+  await using screen = await mountProjectKnowledge("memory");
+  using _timers = fakeTimers({ now: Date.UTC(2026, 11, 17, 12) });
+  let filename: string | null = null;
+  using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:snapshot");
+  using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    filename = this.download;
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: "Project knowledge actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Export snapshot" }));
+
+  await vi.waitFor(() => expect(state.exportProjectSnapshot).toHaveBeenCalledTimes(1));
+  expect(state.exportProjectSnapshot).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: knowledgeProjectId },
+  });
+  expect(filename).toBe("web-app-knowledge-2026-12-17.json");
+});
+
+it("inspects an imported file and defaults to Merge on a non-empty target", async () => {
+  resetProjectKnowledge();
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(nonEmptyInspection));
+  await using screen = await mountProjectKnowledge("memory");
+
+  await openImportFromFile(screen);
+
+  await expect.element(page.getByText(/Repository: github\.com\/example\/web-app/)).toBeVisible();
+  expect(state.inspectProjectSnapshot).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: knowledgeProjectId, snapshot: knowledgeSnapshot },
+  });
+  await expect
+    .element(page.getByRole("radio", { name: /Merge/ }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect
+    .element(page.getByRole("radio", { name: /Replace/ }))
+    .toHaveAttribute("aria-checked", "false");
+  await userEvent.click(page.getByText("Replace", { exact: true }));
+  await expect
+    .element(
+      page.getByRole("checkbox", {
+        name: "Download a backup of this project's current knowledge first",
+      }),
+    )
+    .toBeChecked();
+});
+
+it("defaults to Replace on an empty target", async () => {
+  resetProjectKnowledge();
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(emptyInspection));
+  await using screen = await mountProjectKnowledge("memory");
+
+  await openImportFromFile(screen);
+
+  await expect
+    .element(page.getByRole("radio", { name: /Replace/ }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect
+    .element(page.getByRole("radio", { name: /Merge/ }))
+    .toHaveAttribute("aria-checked", "false");
+  expect(
+    page
+      .getByRole("checkbox", {
+        name: "Download a backup of this project's current knowledge first",
+      })
+      .query(),
+  ).toBeNull();
+});
+
+it("exports a backup before replacing a non-empty project", async () => {
+  resetProjectKnowledge();
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(nonEmptyInspection));
+  state.exportProjectSnapshot.mockResolvedValue(AsyncResult.success(knowledgeSnapshot));
+  state.importProjectSnapshot.mockResolvedValue(
+    AsyncResult.success({ mode: "replace", memories: 2, artifacts: 1, wikiPages: 3 }),
+  );
+  await using screen = await mountProjectKnowledge("memory");
+  using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:snapshot");
+  using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+  await openImportFromFile(screen);
+  await expect.element(page.getByText("Replace", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByText("Replace", { exact: true }));
+  await expect
+    .element(
+      page.getByRole("checkbox", {
+        name: "Download a backup of this project's current knowledge first",
+      }),
+    )
+    .toBeChecked();
+  (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
+
+  await vi.waitFor(() => expect(state.importProjectSnapshot).toHaveBeenCalledTimes(1));
+  expect(state.exportProjectSnapshot).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: knowledgeProjectId },
+  });
+  expect(state.importProjectSnapshot).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: knowledgeProjectId, snapshot: knowledgeSnapshot, mode: "replace" },
+  });
+  expect(state.exportProjectSnapshot.mock.invocationCallOrder[0]).toBeLessThan(
+    state.importProjectSnapshot.mock.invocationCallOrder[0]!,
+  );
+});
+
+it("does not import when the backup export fails", async () => {
+  resetProjectKnowledge();
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(nonEmptyInspection));
+  state.exportProjectSnapshot.mockResolvedValue(
+    AsyncResult.failure(Cause.fail(new Error("Export failed"))),
+  );
+  await using screen = await mountProjectKnowledge("memory");
+
+  await openImportFromFile(screen);
+  await expect.element(page.getByText("Replace", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByText("Replace", { exact: true }));
+  (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
+
+  await expect
+    .element(page.getByText("The backup export failed, so the import did not run."))
+    .toBeVisible();
+  expect(state.importProjectSnapshot).not.toHaveBeenCalled();
+  await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
+});
+
+it.each([
+  ["digest-mismatch", "damaged or was edited"],
+  ["malformed-snapshot", "not a valid project knowledge snapshot"],
+  ["not-found", "no longer exists on its machine"],
+] as const)("shows the inspection failure for %s", async (code, expected) => {
+  resetProjectKnowledge();
+  state.inspectProjectSnapshot.mockResolvedValue(
+    AsyncResult.failure(Cause.fail(new ProjectKnowledgeError({ message: "failed", code }))),
+  );
+  await using screen = await mountProjectKnowledge("memory");
+
+  await openImportFromFile(screen);
+
+  await vi.waitFor(() => expect(page.getByRole("alert").element().textContent).toContain(expected));
+  await expect.element(page.getByRole("button", { name: "Choose JSON file" })).toBeVisible();
+});
+
+it.each([
+  ["wiki-run-in-progress", "wiki run is in progress"],
+  ["cap-exceeded", "200 memory entries or 100 Artifacts"],
+  ["digest-mismatch", "damaged or was edited"],
+  ["malformed-snapshot", "not a valid project knowledge snapshot"],
+] as const)("shows the import failure for %s", async (code, expected) => {
+  resetProjectKnowledge();
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(emptyInspection));
+  state.importProjectSnapshot.mockResolvedValue(
+    AsyncResult.failure(Cause.fail(new ProjectKnowledgeError({ message: "failed", code }))),
+  );
+  await using screen = await mountProjectKnowledge("memory");
+
+  await openImportFromFile(screen);
+  await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
+  (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
+
+  await vi.waitFor(() => expect(page.getByRole("alert").element().textContent).toContain(expected));
+  await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
+});
+
+it("hides the import action without the operate permission", async () => {
+  resetProjectKnowledge();
+  state.canImport = false;
+  await using screen = await mountProjectKnowledge("memory");
+
+  await userEvent.click(screen.getByRole("button", { name: "Project knowledge actions" }));
+
+  await expect.element(page.getByRole("menuitem", { name: "Export snapshot" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: /Import snapshot/ }).query()).toBeNull();
+});
+
+it("rereads the memory panel after a successful import", async () => {
+  resetProjectKnowledge();
+  let entries = [
+    {
+      key: "workspace",
+      text: "Old memory",
+      kind: "fact" as const,
+      updatedAt: "2026-02-01T00:00:00.000Z",
+      updatedByThreadId: null,
+      origin: "owner" as const,
+      versions: 0,
+    },
+  ];
+  state.listProjectMemories.mockImplementation(async () =>
+    AsyncResult.success({ entries, total: entries.length, hasMore: false }),
+  );
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(emptyInspection));
+  state.importProjectSnapshot.mockImplementation(async () => {
+    entries = [
+      {
+        key: "imported",
+        text: "Imported memory",
+        kind: "fact" as const,
+        updatedAt: "2026-02-02T00:00:00.000Z",
+        updatedByThreadId: null,
+        origin: "owner" as const,
+        versions: 0,
+      },
+    ];
+    state.projectSummary = { ...state.projectSummary, memoryCount: 1, revision: 2 };
+    appAtomRegistry.set(state.projectSummaryAtom, state.projectSummary);
+    return AsyncResult.success({ mode: "replace", memories: 1, artifacts: 0, wikiPages: 0 });
+  });
+  await using screen = await mountProjectKnowledge("memory");
+  await expect.element(screen.getByText("Old memory")).toBeVisible();
+
+  await openImportFromFile(screen);
+  await expect.element(page.getByRole("button", { name: "Replace knowledge" })).toBeVisible();
+  (page.getByRole("button", { name: "Replace knowledge" }).element() as HTMLButtonElement).click();
+
+  await expect.element(screen.getByText("Imported memory")).toBeVisible();
+  expect(state.listProjectMemories.mock.calls.length).toBeGreaterThanOrEqual(2);
 });
