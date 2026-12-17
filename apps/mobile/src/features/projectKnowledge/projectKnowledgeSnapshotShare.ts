@@ -1,7 +1,7 @@
+import { projectKnowledgeSnapshotFileName } from "@kcode/client-runtime/state/project-knowledge-snapshot-file";
 import type { ProjectKnowledgeSnapshot } from "@kcode/contracts";
 
 import { shareGeneratedAttachment } from "../../lib/attachmentDownload";
-import { projectKnowledgeSnapshotFileName } from "./projectKnowledgeSnapshot";
 
 /** Writes the snapshot to the share sheet's temporary JSON file and shares it. */
 export function shareProjectKnowledgeSnapshot(

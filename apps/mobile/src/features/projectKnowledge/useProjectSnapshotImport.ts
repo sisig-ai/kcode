@@ -1,4 +1,8 @@
 import {
+  parseProjectKnowledgeSnapshotText,
+  projectKnowledgeSnapshotFileTooLarge,
+} from "@kcode/client-runtime/state/project-knowledge-snapshot-file";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
@@ -14,18 +18,12 @@ import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
 import { projectKnowledgeCommands } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  parseProjectKnowledgeSnapshotFile,
-  snapshotErrorMessage,
-  snapshotFileErrorMessage,
-} from "./projectKnowledgeSnapshot";
+import { snapshotErrorMessage, snapshotFileErrorMessage } from "./projectKnowledgeSnapshot";
 
 export interface PendingSnapshotImport {
   readonly snapshot: unknown;
   readonly inspection: ProjectKnowledgeSnapshotInspection;
 }
-
-const SNAPSHOT_FILE_MAX_BYTES = 64 * 1024 * 1024;
 
 type PickedSnapshotText =
   | { readonly status: "canceled" }
@@ -60,7 +58,9 @@ async function pickSnapshotFileText(): Promise<PickedSnapshotText> {
     const { File } = await import("expo-file-system");
     const file = new File(asset.uri);
     const size = asset.size ?? file.size;
-    if (size !== null && size > SNAPSHOT_FILE_MAX_BYTES) return { status: "too-large" };
+    if (size !== null && projectKnowledgeSnapshotFileTooLarge(size)) {
+      return { status: "too-large" };
+    }
     const text = await file.text();
     return { status: "ready", text };
   } catch {
@@ -111,10 +111,10 @@ export function useProjectSnapshotImport(environmentId: EnvironmentId, projectId
       setError(snapshotFileErrorMessage("not-snapshot", m));
       return;
     }
-    const parsed = parseProjectKnowledgeSnapshotFile(picked.text);
+    const parsed = parseProjectKnowledgeSnapshotText(picked.text);
     if (!parsed.ok) {
       finish();
-      setError(snapshotFileErrorMessage(parsed.error, m));
+      setError(snapshotFileErrorMessage(parsed.reason, m));
       return;
     }
     const inspected = await inspectCommand({

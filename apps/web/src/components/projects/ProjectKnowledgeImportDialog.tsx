@@ -1,5 +1,11 @@
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
+  defaultProjectKnowledgeImportMode,
+  parseProjectKnowledgeSnapshotText,
+  projectKnowledgeSnapshotFileTooLarge,
+  projectKnowledgeTargetIsEmpty,
+} from "@kcode/client-runtime/state/project-knowledge-snapshot-file";
+import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@kcode/client-runtime/state/project-grouping";
@@ -50,12 +56,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
-  defaultProjectKnowledgeImportMode,
   importProjectKnowledgeSnapshotErrorMessage,
   inspectProjectKnowledgeSnapshotErrorMessage,
-  isProjectKnowledgeSnapshotFileTooLarge,
-  isProjectKnowledgeTargetEmpty,
-  parseProjectKnowledgeSnapshotText,
 } from "./projectKnowledgeTeleport.logic";
 
 type SourceKind = "file" | "project";
@@ -180,7 +182,7 @@ export function ProjectKnowledgeImportDialog({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (file === undefined) return;
-    if (isProjectKnowledgeSnapshotFileTooLarge(file.size)) {
+    if (projectKnowledgeSnapshotFileTooLarge(file.size)) {
       resetSource();
       setFailure(gt`That file is not a project knowledge snapshot.`);
       return;
@@ -239,7 +241,7 @@ export function ProjectKnowledgeImportDialog({
       : (selectedMode ?? defaultProjectKnowledgeImportMode(inspection.current));
   const mergeUnavailable =
     inspection !== null && inspection.merge.memories === 0 && inspection.merge.artifacts === 0;
-  const targetEmpty = inspection !== null && isProjectKnowledgeTargetEmpty(inspection.current);
+  const targetEmpty = inspection !== null && projectKnowledgeTargetIsEmpty(inspection.current);
   const busy = pending !== null;
 
   const confirmImport = async () => {

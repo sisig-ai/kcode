@@ -1,6 +1,10 @@
 import { scopeProjectRef } from "@kcode/client-runtime/environment";
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
+  projectKnowledgeSnapshotFileName,
+  snapshotTableCounts,
+} from "@kcode/client-runtime/state/project-knowledge-snapshot-file";
+import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@kcode/client-runtime/state/project-grouping";
@@ -65,11 +69,7 @@ import { LinkedEnvironmentConnectNotice } from "./ProjectKnowledgeLinkedConnect"
 import { ProjectKnowledgeProjectPicker } from "./ProjectKnowledgeProjectPicker";
 import { ProjectMemoriesPanel } from "./ProjectMemoriesPanel";
 import { ProjectWikiPanel } from "./ProjectWikiPanel";
-import {
-  projectKnowledgeSnapshotFilename,
-  serializeProjectKnowledgeSnapshot,
-  snapshotTableCounts,
-} from "./projectKnowledgeTeleport.logic";
+import { serializeProjectKnowledgeSnapshot } from "./projectKnowledgeTeleport.logic";
 
 const KNOWLEDGE_TABS = [
   { value: "wiki", label: msg("Wiki"), icon: BookOpenIcon },
@@ -480,7 +480,7 @@ function useProjectKnowledgeExport(environmentId: EnvironmentId, projectId: Proj
       return null;
     }
     const snapshot = result.value;
-    const filename = projectKnowledgeSnapshotFilename(snapshot.title, new Date());
+    const filename = projectKnowledgeSnapshotFileName(snapshot.title, new Date());
     downloadJsonFile(filename, serializeProjectKnowledgeSnapshot(snapshot));
     const counts = snapshotTableCounts(snapshot);
     toastManager.add({

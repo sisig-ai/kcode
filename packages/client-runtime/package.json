@@ -500,6 +500,10 @@
       "types": "./src/state/projectKnowledgeTargets.ts",
       "default": "./src/state/projectKnowledgeTargets.ts"
     },
+    "./state/project-knowledge-snapshot-file": {
+      "types": "./src/state/projectKnowledgeSnapshotFile.ts",
+      "default": "./src/state/projectKnowledgeSnapshotFile.ts"
+    },
     "./state/mcp-api-tokens": {
       "types": "./src/state/mcpApiTokens.ts",
       "default": "./src/state/mcpApiTokens.ts"

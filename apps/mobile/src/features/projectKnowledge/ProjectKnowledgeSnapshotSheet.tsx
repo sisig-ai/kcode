@@ -1,4 +1,9 @@
 import {
+  defaultProjectKnowledgeImportMode,
+  projectKnowledgeMergeAddsNothing,
+  projectKnowledgeTargetIsEmpty,
+} from "@kcode/client-runtime/state/project-knowledge-snapshot-file";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
@@ -21,12 +26,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { projectKnowledgeCommands } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  snapshotDefaultImportMode,
-  snapshotErrorMessage,
-  snapshotMergeAddsNothing,
-  snapshotTargetIsEmpty,
-} from "./projectKnowledgeSnapshot";
+import { snapshotErrorMessage } from "./projectKnowledgeSnapshot";
 
 const COUNT_LABELS = {
   memories: msg("Memory"),
@@ -52,12 +52,12 @@ export function ProjectKnowledgeSnapshotSheet(props: {
   });
   const { inspection } = props;
   const [mode, setMode] = useState<ProjectKnowledgeImportMode>(() =>
-    snapshotDefaultImportMode(inspection),
+    defaultProjectKnowledgeImportMode(inspection.current),
   );
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const targetEmpty = snapshotTargetIsEmpty(inspection);
-  const mergeAddsNothing = snapshotMergeAddsNothing(inspection);
+  const targetEmpty = projectKnowledgeTargetIsEmpty(inspection.current);
+  const mergeAddsNothing = projectKnowledgeMergeAddsNothing(inspection.merge);
   const parsedExportDate = new Date(inspection.exportedAt);
   const exportedDate = Number.isNaN(parsedExportDate.getTime())
     ? inspection.exportedAt
