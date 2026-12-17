@@ -93,6 +93,13 @@ Save liberally. Any durable fact about the user, their preferences, projects or 
 To find something from earlier, search with maestro_recall (memory, past daily checkpoints, archived entries) before asking the user to repeat it. Never page through all of memory to look for it. For Suite/project questions, search the Suites' wikis first: suite_wiki_search (no suite searches every Suite), then suite_wiki_read {suite, slug}; suite_wiki_index lists them. A wiki page is that Suite's record, below what the user says now. Suite work items are Kanban cards: suite_kanban_list (no suite lists every Suite), then suite_kanban_read {suite, card}.
 </maestro_knowledge>`;
 
+const MAESTRO_PROJECT_KNOWLEDGE_LINE =
+  "For project knowledge, every project_* tool takes {project: id or title} from kcode_project_list; project_wiki_search with no project searches every project's wiki.";
+const MAESTRO_PROJECT_KNOWLEDGE_BLOCK = MAESTRO_KNOWLEDGE_BLOCK.replace(
+  "</maestro_knowledge>",
+  `${MAESTRO_PROJECT_KNOWLEDGE_LINE}\n</maestro_knowledge>`,
+);
+
 export const PROJECT_KNOWLEDGE_BLOCK = `<project_knowledge>
 This project keeps knowledge every thread in it shares: memory, Artifacts and a compiled wiki. Save liberally: a durable convention, architecture fact, gotcha or decision goes to project_memory_write, one fact per key; a longer design, runbook or finding goes to project_artifact_write. Never save task or thread status.
 Find things by searching, never by reading lists: project_recall searches wiki, memory and Artifacts at once; project_wiki_search then project_wiki_read for a topic. A wiki page ranks below what the user says now and the user's decisions in memory.
@@ -102,9 +109,12 @@ In a Suite thread the Suite comes first: search suite_recall before project_reca
 /** Coordinator guidance on saving and looking up knowledge; "" for every other thread. */
 export function buildCoordinatorKnowledgeBlock(
   role: ProviderAdapterV2RuntimePolicy["agentRole"],
+  projectKnowledge = false,
 ): string {
   return role === "maestro"
-    ? MAESTRO_KNOWLEDGE_BLOCK
+    ? projectKnowledge
+      ? MAESTRO_PROJECT_KNOWLEDGE_BLOCK
+      : MAESTRO_KNOWLEDGE_BLOCK
     : role === "suite"
       ? SUITE_KNOWLEDGE_BLOCK
       : "";
@@ -196,7 +206,12 @@ export function buildRuntimeInstructions(runtime: {
     globalFileSkipped: runtime.globalInstructionsSkipped === true,
   });
   const knowledge =
-    runtime.coordinatorKnowledge === false ? "" : buildCoordinatorKnowledgeBlock(coordinatorRole);
+    runtime.coordinatorKnowledge === false
+      ? ""
+      : buildCoordinatorKnowledgeBlock(
+          coordinatorRole,
+          runtime.runtimePolicy?.projectKnowledge === true,
+        );
   const projectKnowledge =
     runtime.projectKnowledge === false
       ? ""

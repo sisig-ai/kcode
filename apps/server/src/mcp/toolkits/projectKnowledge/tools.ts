@@ -2,17 +2,22 @@
 import {
   MaestroMemoryKind,
   OrchestratorMcpFailure,
+  ProjectId,
   ProjectMemoryEntry,
   SuiteArtifactContent,
   SuiteArtifactName,
   TrimmedNonEmptyString,
+  WikiPageSummary,
 } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectKnowledge from "../../../projectKnowledge/ProjectKnowledge.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProjectWiki from "../../../wiki/ProjectWiki.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
@@ -27,15 +32,14 @@ import {
   SuiteMemorySearchResult,
   SuiteMemoryWriteResult,
 } from "../suiteMemory/tools.ts";
-import {
-  SuiteWikiIndexResult,
-  SuiteWikiReadResult,
-  SuiteWikiSearchResult,
-} from "../suiteWiki/tools.ts";
+import { SuiteWikiReadResult, SuiteWikiSearchCitation } from "../suiteWiki/tools.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
+  ProjectStore.ProjectStoreV2,
   ProjectKnowledge.ProjectKnowledge,
+  ServerSettings.ServerSettingsService,
+  ManagedProjectFolders.ManagedProjectFolders,
   ThreadManagementService.ThreadManagementService,
   SqlClient.SqlClient,
 ];
@@ -45,8 +49,14 @@ const wikiDependencies = [...dependencies, ProjectWiki.ProjectWiki];
 const Query = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
 const MemoryKey = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
 const MemoryText = TrimmedNonEmptyString.check(Schema.isMaxLength(600));
+const ProjectRef = Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
+  description: "Maestro only: a project's id or exact title.",
+});
 
-export const ProjectRecallInput = Schema.Struct({ query: Query });
+export const ProjectRecallInput = Schema.Struct({
+  project: ProjectRef,
+  query: Query,
+});
 export type ProjectRecallInput = typeof ProjectRecallInput.Type;
 
 export const ProjectRecallHit = Schema.Struct({
@@ -65,6 +75,7 @@ export const ProjectRecallResult = Schema.Struct({
 export type ProjectRecallResult = typeof ProjectRecallResult.Type;
 
 export const ProjectMemoryReadInput = Schema.Struct({
+  project: ProjectRef,
   all: Schema.optional(Schema.Boolean).annotate({
     description:
       "Every entry, preferences first, one page at a time. Use only when the brief is not enough.",
@@ -86,10 +97,14 @@ export const ProjectMemoryReadResult = Schema.Struct({
 });
 export type ProjectMemoryReadResult = typeof ProjectMemoryReadResult.Type;
 
-export const ProjectMemorySearchInput = Schema.Struct({ query: Query });
+export const ProjectMemorySearchInput = Schema.Struct({
+  project: ProjectRef,
+  query: Query,
+});
 export type ProjectMemorySearchInput = typeof ProjectMemorySearchInput.Type;
 
 export const ProjectMemoryWriteInput = Schema.Struct({
+  project: ProjectRef,
   key: MemoryKey,
   text: MemoryText,
   kind: Schema.optional(MaestroMemoryKind).annotate({
@@ -99,14 +114,21 @@ export const ProjectMemoryWriteInput = Schema.Struct({
 export type ProjectMemoryWriteInput = typeof ProjectMemoryWriteInput.Type;
 
 export const ProjectMemoryForgetInput = Schema.Struct({
+  project: ProjectRef,
   key: MemoryKey,
 });
 export type ProjectMemoryForgetInput = typeof ProjectMemoryForgetInput.Type;
+
+export const ProjectArtifactListInput = Schema.Struct({
+  project: ProjectRef,
+});
+export type ProjectArtifactListInput = typeof ProjectArtifactListInput.Type;
 
 export const ProjectArtifactListResult = SuiteArtifactListResult;
 export type ProjectArtifactListResult = typeof ProjectArtifactListResult.Type;
 
 export const ProjectArtifactReadInput = Schema.Struct({
+  project: ProjectRef,
   name: SuiteArtifactName,
 });
 export type ProjectArtifactReadInput = typeof ProjectArtifactReadInput.Type;
@@ -114,13 +136,17 @@ export type ProjectArtifactReadInput = typeof ProjectArtifactReadInput.Type;
 export const ProjectArtifactReadResult = SuiteArtifactReadResult;
 export type ProjectArtifactReadResult = typeof ProjectArtifactReadResult.Type;
 
-export const ProjectArtifactSearchInput = Schema.Struct({ query: Query });
+export const ProjectArtifactSearchInput = Schema.Struct({
+  project: ProjectRef,
+  query: Query,
+});
 export type ProjectArtifactSearchInput = typeof ProjectArtifactSearchInput.Type;
 
 export const ProjectArtifactSearchResult = SuiteArtifactSearchResult;
 export type ProjectArtifactSearchResult = typeof ProjectArtifactSearchResult.Type;
 
 export const ProjectArtifactWriteInput = Schema.Struct({
+  project: ProjectRef,
   name: SuiteArtifactName,
   content: SuiteArtifactContent,
   expectedRevision: Schema.optional(Schema.Number).annotate({
@@ -134,6 +160,7 @@ export const ProjectArtifactWriteResult = SuiteArtifactWriteResult;
 export type ProjectArtifactWriteResult = typeof ProjectArtifactWriteResult.Type;
 
 export const ProjectArtifactDeleteInput = Schema.Struct({
+  project: ProjectRef,
   name: SuiteArtifactName,
 });
 export type ProjectArtifactDeleteInput = typeof ProjectArtifactDeleteInput.Type;
@@ -141,7 +168,24 @@ export type ProjectArtifactDeleteInput = typeof ProjectArtifactDeleteInput.Type;
 export const ProjectArtifactDeleteResult = SuiteArtifactDeleteResult;
 export type ProjectArtifactDeleteResult = typeof ProjectArtifactDeleteResult.Type;
 
+export const ProjectTag = Schema.Struct({
+  id: ProjectId,
+  title: Schema.String,
+});
+export type ProjectTag = typeof ProjectTag.Type;
+
+export const ProjectWikiIndexProject = Schema.Struct({
+  id: ProjectId,
+  title: Schema.String,
+  pageCount: Schema.Number,
+  compiledThrough: Schema.NullOr(Schema.String),
+  pendingClaims: Schema.Number,
+  openConflicts: Schema.Number,
+});
+export type ProjectWikiIndexProject = typeof ProjectWikiIndexProject.Type;
+
 export const ProjectWikiIndexInput = Schema.Struct({
+  project: ProjectRef,
   category: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
     description:
       "Only pages in this category, such as decisions or runbooks. Omit for every category.",
@@ -149,10 +193,26 @@ export const ProjectWikiIndexInput = Schema.Struct({
 });
 export type ProjectWikiIndexInput = typeof ProjectWikiIndexInput.Type;
 
-export const ProjectWikiIndexResult = SuiteWikiIndexResult;
+export const ProjectWikiIndexResult = Schema.Struct({
+  enabled: Schema.Boolean,
+  compiledThrough: Schema.NullOr(Schema.String),
+  pendingClaims: Schema.Number,
+  openConflicts: Schema.Number,
+  categories: Schema.Array(Schema.Struct({ category: Schema.String, count: Schema.Number })),
+  pages: Schema.Array(
+    Schema.Struct({
+      ...WikiPageSummary.fields,
+      project: Schema.optional(ProjectTag),
+    }),
+  ),
+  omittedPages: Schema.Number,
+  projects: Schema.optional(Schema.Array(ProjectWikiIndexProject)),
+  note: Schema.optional(Schema.String),
+});
 export type ProjectWikiIndexResult = typeof ProjectWikiIndexResult.Type;
 
 export const ProjectWikiReadInput = Schema.Struct({
+  project: ProjectRef,
   slug: TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
     description: "The page slug, as listed, such as build-and-test.",
   }),
@@ -163,13 +223,30 @@ export const ProjectWikiReadResult = SuiteWikiReadResult;
 export type ProjectWikiReadResult = typeof ProjectWikiReadResult.Type;
 
 export const ProjectWikiSearchInput = Schema.Struct({
+  project: ProjectRef,
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
     description: "What to look for, as a few words. Example: 'test setup'.",
   }),
 });
 export type ProjectWikiSearchInput = typeof ProjectWikiSearchInput.Type;
 
-export const ProjectWikiSearchResult = SuiteWikiSearchResult;
+export const ProjectWikiSearchHit = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.String,
+  category: Schema.String,
+  excerpt: Schema.String,
+  updatedAt: Schema.String,
+  generated: Schema.optional(Schema.Boolean),
+  citations: Schema.Array(SuiteWikiSearchCitation),
+  project: Schema.optional(ProjectTag),
+});
+export type ProjectWikiSearchHit = typeof ProjectWikiSearchHit.Type;
+
+export const ProjectWikiSearchResult = Schema.Struct({
+  enabled: Schema.Boolean,
+  results: Schema.Array(ProjectWikiSearchHit),
+  note: Schema.optional(Schema.String),
+});
 export type ProjectWikiSearchResult = typeof ProjectWikiSearchResult.Type;
 
 const ProjectRecallTool = Tool.make("project_recall", {
@@ -186,7 +263,7 @@ const ProjectRecallTool = Tool.make("project_recall", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectMemoryReadTool = Tool.make("project_memory_read", {
   description:
@@ -202,7 +279,7 @@ const ProjectMemoryReadTool = Tool.make("project_memory_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectMemorySearchTool = Tool.make("project_memory_search", {
   description:
@@ -218,7 +295,7 @@ const ProjectMemorySearchTool = Tool.make("project_memory_search", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectMemoryWriteTool = Tool.make("project_memory_write", {
   description:
@@ -234,7 +311,7 @@ const ProjectMemoryWriteTool = Tool.make("project_memory_write", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectMemoryForgetTool = Tool.make("project_memory_forget", {
   description: "Delete one fact from this project's memory by key, when it is wrong or obsolete.",
@@ -249,11 +326,12 @@ const ProjectMemoryForgetTool = Tool.make("project_memory_forget", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectArtifactListTool = Tool.make("project_artifact_list", {
   description:
     "List this project's Artifacts: name, revision and updatedAt. An inventory; to find one use project_artifact_search.",
+  parameters: ProjectArtifactListInput,
   success: ProjectArtifactListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -264,7 +342,7 @@ const ProjectArtifactListTool = Tool.make("project_artifact_list", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectArtifactReadTool = Tool.make("project_artifact_read", {
   description:
@@ -280,7 +358,7 @@ const ProjectArtifactReadTool = Tool.make("project_artifact_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectArtifactSearchTool = Tool.make("project_artifact_search", {
   description:
@@ -296,7 +374,7 @@ const ProjectArtifactSearchTool = Tool.make("project_artifact_search", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectArtifactWriteTool = Tool.make("project_artifact_write", {
   description:
@@ -312,7 +390,7 @@ const ProjectArtifactWriteTool = Tool.make("project_artifact_write", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectArtifactDeleteTool = Tool.make("project_artifact_delete", {
   description: "Delete one of this project's Artifacts, when the user asks or it is obsolete.",
@@ -327,7 +405,7 @@ const ProjectArtifactDeleteTool = Tool.make("project_artifact_delete", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectWikiIndexTool = Tool.make("project_wiki_index", {
   description:
@@ -343,7 +421,7 @@ const ProjectWikiIndexTool = Tool.make("project_wiki_index", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectWikiReadTool = Tool.make("project_wiki_read", {
   description:
@@ -359,7 +437,7 @@ const ProjectWikiReadTool = Tool.make("project_wiki_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 const ProjectWikiSearchTool = Tool.make("project_wiki_search", {
   description:
@@ -375,7 +453,7 @@ const ProjectWikiSearchTool = Tool.make("project_wiki_search", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
 
 export const ProjectKnowledgeToolkit = Toolkit.make(
   ProjectRecallTool,

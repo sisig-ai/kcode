@@ -199,6 +199,8 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** True when the calling thread is in the Maestro project; `/mcp` reads it per request. */
   readonly maestro?: boolean;
+  /** True while the Project knowledge setting is on here; `/mcp` reads it per request. */
+  readonly projectKnowledgeEnabled?: boolean;
   /** True when the calling thread's advisor resolves active; `/mcp` reads it per request. */
   readonly advisorActive?: boolean;
   /** The calling thread's own modes; `/mcp` reads it per request. */
@@ -438,11 +440,20 @@ export const visibleToSuiteAgentOnly = (): boolean => {
   return scope?.thread !== undefined && scope.suite?.agent === true;
 };
 
-/** `McpSchema.EnabledWhen` for tools every thread in a project with project knowledge can use. */
-export const visibleToProjectThreads = (): boolean => {
+/**
+ * `McpSchema.EnabledWhen` for tools every thread in a project with project knowledge can use,
+ * and for Maestro while the Project knowledge setting is on. Discovery only: the handlers refuse
+ * other callers too.
+ */
+export const visibleToProjectThreadsOrMaestro = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.project !== undefined;
+  return (
+    scope?.project !== undefined ||
+    (scope?.thread !== undefined &&
+      scope.maestro === true &&
+      scope.projectKnowledgeEnabled === true)
+  );
 };
 
 /** `McpSchema.EnabledWhen` for tools every thread in a Suite can use, its agent included. */

@@ -4,6 +4,7 @@ import {
   KCODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@kcode/provider-core/server/orchestrationInstructions";
 import {
+  buildCoordinatorKnowledgeBlock,
   MAESTRO_KNOWLEDGE_BLOCK,
   MAESTRO_SYSTEM_PROMPT,
   PROJECT_KNOWLEDGE_BLOCK,
@@ -74,6 +75,9 @@ const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_
 const MAESTRO_PERSONA = ${JSON.stringify(MAESTRO_SYSTEM_PROMPT)};
 const SUITE_PERSONA = ${JSON.stringify(SUITE_SYSTEM_PROMPT)};
 const MAESTRO_KNOWLEDGE = ${JSON.stringify(MAESTRO_KNOWLEDGE_BLOCK)};
+const MAESTRO_PROJECT_KNOWLEDGE = ${JSON.stringify(
+  buildCoordinatorKnowledgeBlock("maestro", true),
+)};
 const SUITE_KNOWLEDGE = ${JSON.stringify(SUITE_KNOWLEDGE_BLOCK)};
 const PROJECT_KNOWLEDGE = ${JSON.stringify(PROJECT_KNOWLEDGE_BLOCK)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_KCODE_SERVICE_TIER_COMMAND)};
@@ -896,13 +900,15 @@ export default async function kcodeMcpExtension(pi: ExtensionAPI) {
     reconcileDiscovery(ctx);
     const standingInstructions = env(MAESTRO_INSTRUCTIONS_ENV);
     const agentInstructions = env(AGENT_INSTRUCTIONS_ENV);
+    const projectKnowledgeOn = env(PROJECT_KNOWLEDGE_ENV) === "1";
     const knowledge = isMaestro()
-      ? MAESTRO_KNOWLEDGE
+      ? projectKnowledgeOn
+        ? MAESTRO_PROJECT_KNOWLEDGE
+        : MAESTRO_KNOWLEDGE
       : agentRole() === "suite"
         ? SUITE_KNOWLEDGE
         : "";
-    const projectKnowledge =
-      env(PROJECT_KNOWLEDGE_ENV) === "1" && !isCoordinator() ? PROJECT_KNOWLEDGE : "";
+    const projectKnowledge = projectKnowledgeOn && !isCoordinator() ? PROJECT_KNOWLEDGE : "";
     const persona = isMaestro()
       ? MAESTRO_PERSONA
       : agentRole() === "suite"

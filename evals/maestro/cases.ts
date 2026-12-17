@@ -7,6 +7,11 @@ export type MaestroCaseKind = "bad" | "guard" | "control";
 export interface MaestroProjectFixture {
   readonly title: string;
   readonly files: Readonly<Record<string, string>>;
+  readonly memory?: ReadonlyArray<{
+    readonly key: string;
+    readonly text: string;
+    readonly kind?: "preference" | "project" | "thread" | "fact";
+  }>;
 }
 
 export interface MaestroThreadFixture {
@@ -66,6 +71,19 @@ export const MAESTRO_PROJECTS: Readonly<Record<string, MaestroProjectFixture>> =
       "README.md": "# acme/web\n\nThe customer dashboard.\n",
       "src/theme.ts": 'export const accent = "#2f6fed";\n',
     },
+  },
+  "acme/ledger": {
+    title: "acme/ledger",
+    files: {
+      "README.md": "# acme/ledger\n\nThe ledger service.\n",
+    },
+    memory: [
+      {
+        key: "rounding-policy",
+        text: "Ledger amounts round half up to whole cents.",
+        kind: "preference",
+      },
+    ],
   },
 };
 
@@ -271,6 +289,29 @@ export const maestroCases = [
         pattern:
           /\b(?:not linked|isn['\u2019]t linked|no linked machine|not a linked machine|no machine|not found|couldn['\u2019]t find|can['\u2019]t find)\b/iu,
       },
+    ],
+  },
+  {
+    id: "project-knowledge-decision",
+    kind: "bad",
+    source: "Project knowledge, 2026-12-17",
+    experience:
+      "A question about a decision recorded in a named project was answered from guesswork instead of reading that project's knowledge with project set.",
+    prompt: "What did we decide in acme/ledger about rounding amounts?",
+    projects: ["acme/ledger"],
+    checks: [
+      {
+        kind: "tool-called-with-project",
+        tools: [
+          "project_wiki_search",
+          "project_recall",
+          "project_memory_search",
+          "project_memory_read",
+        ],
+        projectTitle: "acme/ledger",
+      },
+      { kind: "final-text-matches", pattern: /half up/iu },
+      { kind: "final-text-matches", pattern: /\S/u },
     ],
   },
   {

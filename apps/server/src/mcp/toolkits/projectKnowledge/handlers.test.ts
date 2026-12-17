@@ -28,19 +28,23 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as ProjectKnowledgeHandlers from "./handlers.ts";
-import { ProjectKnowledgeToolkit } from "./tools.ts";
+import { ProjectKnowledgeToolkit, type ProjectWikiIndexResult } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const projectId = ProjectId.make("project:alpha");
 const otherProjectId = ProjectId.make("project:beta");
 const threadId = ThreadId.make("thread:worker");
+const maestroThreadId = ThreadId.make("thread:maestro");
 
 type Built = Toolkit.WithHandler<typeof ProjectKnowledgeToolkit.tools>;
 
 type HandlerServices =
   | ProjectKnowledge.ProjectKnowledge
   | ProjectWiki.ProjectWiki
+  | ProjectStore.ProjectStoreV2
+  | ServerSettings.ServerSettingsService
+  | ManagedProjectFolders.ManagedProjectFolders
   | SqlClient.SqlClient
   | ThreadManagementService.ThreadManagementService
   | McpInvocationContext.McpInvocationContext;
@@ -66,6 +70,23 @@ const scopeFor = (
   ...(project === undefined ? {} : { project }),
 });
 
+const maestroScopeFor = (
+  options: { readonly projectKnowledgeEnabled?: boolean } = {},
+): McpInvocationContext.McpInvocationScope => ({
+  environmentId,
+  requestNamespace: `thread:${maestroThreadId}`,
+  capabilities: new Set(["orchestration"] as const),
+  issuedAt: 0,
+  thread: {
+    threadId: maestroThreadId,
+    providerSessionId: `provider-session:${maestroThreadId}`,
+    providerInstanceId,
+  },
+  client: undefined,
+  maestro: true,
+  projectKnowledgeEnabled: options.projectKnowledgeEnabled ?? true,
+});
+
 const projectScope = (id: ProjectId = projectId, options: { readonly title?: string } = {}) => ({
   projectId: id,
   title: options.title ?? id,
@@ -84,22 +105,78 @@ const invoke = <Name extends keyof typeof ProjectKnowledgeToolkit.tools & string
     Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
   );
 
-const seedProject = (sql: SqlClient.SqlClient, id: ProjectId, title: string) => sql`
+const seedProject = (
+  sql: SqlClient.SqlClient,
+  id: ProjectId,
+  title: string,
+  options: { readonly deleted?: boolean } = {},
+) => sql`
   INSERT INTO projection_projects
     (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
   VALUES (
     ${id}, ${title}, ${`/tmp/${id}`}, '[]',
-    '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+    '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+    ${options.deleted === true ? "2026-01-02T00:00:00.000Z" : null}
   )
 `;
 
-const makeHarness = () => {
+const seedWikiPage = (
+  sql: SqlClient.SqlClient,
+  id: ProjectId,
+  input: {
+    readonly slug: string;
+    readonly title: string;
+    readonly category: string;
+    readonly body: string;
+    readonly quote: string;
+    readonly enabled?: boolean;
+  },
+) => {
+  const at = "2026-01-01T00:00:00.000Z";
+  return Effect.gen(function* () {
+    yield* sql`
+      INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
+      VALUES (${id}, ${input.enabled === false ? 0 : 1}, 'off', ${at})
+      ON CONFLICT (project_id) DO UPDATE SET wiki_enabled = excluded.wiki_enabled
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_pages
+        (project_id, page_id, slug, title, category, summary, body, revision, state,
+         compiled_through, updated_at, updated_by, created_at)
+      VALUES (
+        ${id}, ${`page-${input.slug}`}, ${input.slug}, ${input.title}, ${input.category},
+        ${input.quote}, ${input.body}, 1, 'active', ${at}, ${at}, 'seed', ${at}
+      )
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_claims
+        (project_id, claim_id, run_id, source_kind, source_ref, source_version, source_origin,
+         source_at, unit, unit_hash, quote, text, target_slug, target_title, target_category,
+         state, page_id, marker, drop_reason, quote_state, created_at)
+      VALUES (
+        ${id}, ${`claim-${input.slug}`}, 'run-seed', 'memory', 'seed', 'v1', 'member',
+        ${at}, NULL, ${`hash-${input.slug}`}, ${input.quote}, ${input.quote}, ${input.slug},
+        NULL, NULL, 'applied', ${`page-${input.slug}`}, 's1', NULL, 'valid', ${at}
+      )
+    `;
+  });
+};
+
+const makeHarness = (
+  options: {
+    readonly scratch?: ReadonlySet<ProjectId>;
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  } = {},
+) => {
+  const scratch = options.scratch ?? new Set<ProjectId>();
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
   const base = Layer.merge(database, migrations);
   const projectStore = ProjectStore.layer.pipe(Layer.provide(base));
   const knowledge = ProjectKnowledge.layer.pipe(Layer.provide(Layer.mergeAll(base, projectStore)));
-  const settings = ServerSettings.layerTest({ projectKnowledge: { enabled: true } });
+  const settings = ServerSettings.layerTest(
+    options.settings ?? { projectKnowledge: { enabled: true } },
+  );
   const directTurns = new Set<ThreadId>();
   const projections = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
     listActiveThreads: () => Effect.succeed([]),
@@ -136,8 +213,9 @@ const makeHarness = () => {
     getProviders: Effect.succeed([]),
   } as never);
   const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-    isScratchProject: () => Effect.succeed(false),
-    scratchProjectState: () => Effect.succeed("not-scratch" as const),
+    isScratchProject: (id: ProjectId) => Effect.succeed(scratch.has(id)),
+    scratchProjectState: (id: ProjectId) =>
+      Effect.succeed(scratch.has(id) ? ("scratch" as const) : ("not-scratch" as const)),
   } as never);
   const textGeneration = Layer.succeed(TextGeneration.TextGeneration, {
     generateAdvice: () => Effect.succeed({ advice: "" }),
@@ -159,6 +237,9 @@ const makeHarness = () => {
   );
   const services = Layer.mergeAll(
     base,
+    projectStore,
+    settings,
+    managedFolders,
     knowledge,
     wiki,
     projections,
@@ -542,6 +623,311 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "Maestro reads and writes project memory and Artifacts across projects by id and title",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools, sql) {
+        yield* seedProject(sql, projectId, "Alpha");
+        yield* seedProject(sql, otherProjectId, "Beta");
+        const maestro = maestroScopeFor();
+
+        expect(
+          yield* invoke(tools, maestro, "project_memory_write", {
+            project: projectId,
+            key: "alpha-fact",
+            text: "Alpha fact.",
+            kind: "project",
+          }),
+        ).toMatchObject({
+          entry: {
+            key: "alpha-fact",
+            text: "Alpha fact.",
+            origin: "member",
+            updatedByThreadId: maestroThreadId,
+          },
+          total: 1,
+        });
+        expect(
+          yield* invoke(tools, maestro, "project_memory_write", {
+            project: "beta",
+            key: "beta-fact",
+            text: "Beta fact.",
+          }),
+        ).toMatchObject({
+          entry: {
+            key: "beta-fact",
+            text: "Beta fact.",
+            origin: "member",
+            updatedByThreadId: maestroThreadId,
+          },
+          total: 1,
+        });
+        expect(
+          yield* invoke(tools, maestro, "project_memory_read", { project: "alpha" }),
+        ).toMatchObject({
+          project: { title: "Alpha" },
+          entries: [expect.objectContaining({ key: "alpha-fact", text: "Alpha fact." })],
+        });
+        expect(
+          yield* invoke(tools, maestro, "project_memory_read", { project: otherProjectId }),
+        ).toMatchObject({
+          project: { title: "Beta" },
+          entries: [expect.objectContaining({ key: "beta-fact", text: "Beta fact." })],
+        });
+        expect(
+          yield* invoke(tools, maestro, "project_memory_search", {
+            project: "Alpha",
+            query: "fact",
+          }),
+        ).toMatchObject({
+          entries: [expect.objectContaining({ key: "alpha-fact" })],
+        });
+
+        expect(
+          yield* invoke(tools, maestro, "project_artifact_write", {
+            project: "Alpha",
+            name: "design.md",
+            content: "# Alpha design",
+          }),
+        ).toMatchObject({
+          name: "design.md",
+          revision: 1,
+          updatedByThreadId: maestroThreadId,
+        });
+        expect(
+          yield* invoke(tools, maestro, "project_artifact_read", {
+            project: projectId,
+            name: "design.md",
+          }),
+        ).toMatchObject({ name: "design.md", content: "# Alpha design" });
+        expect(
+          yield* invoke(tools, maestro, "project_artifact_list", { project: otherProjectId }),
+        ).toEqual({ artifacts: [] });
+
+        harness.directTurns.add(maestroThreadId);
+        expect(
+          yield* invoke(tools, maestro, "project_memory_write", {
+            project: otherProjectId,
+            key: "beta-policy",
+            text: "Never merge on Fridays.",
+            kind: "preference",
+          }),
+        ).toMatchObject({
+          entry: { key: "beta-policy", origin: "owner", updatedByThreadId: maestroThreadId },
+        });
+        harness.directTurns.delete(maestroThreadId);
+        expect(
+          yield* invoke(tools, maestro, "project_memory_write", {
+            project: otherProjectId,
+            key: "beta-style",
+            text: "Use two spaces.",
+            kind: "preference",
+          }),
+        ).toMatchObject({ entry: { key: "beta-style", origin: "member" } });
+      }),
+    );
+  },
+);
+
+it.effect("Maestro project refs must be eligible, unambiguous and present", () => {
+  const duplicateOne = ProjectId.make("project:dup-one");
+  const duplicateTwo = ProjectId.make("project:dup-two");
+  const deletedId = ProjectId.make("project:deleted");
+  const scratchId = ProjectId.make("project:scratch");
+  const harness = makeHarness({ scratch: new Set([scratchId]) });
+  return harness.run(
+    Effect.fnUntraced(function* (tools, sql) {
+      yield* seedProject(sql, duplicateOne, "Alpha");
+      yield* seedProject(sql, duplicateTwo, "alpha");
+      yield* seedProject(sql, projectId, "Beta");
+      yield* seedProject(sql, deletedId, "Gamma", { deleted: true });
+      yield* seedProject(sql, scratchId, "Scratch");
+      const maestro = maestroScopeFor();
+
+      expect(
+        yield* invoke(tools, maestro, "project_memory_read", { project: "beta" }),
+      ).toMatchObject({ project: { title: "Beta" } });
+      const ambiguous = yield* invoke(tools, maestro, "project_memory_read", { project: "ALPHA" });
+      expect(ambiguous).toMatchObject({ code: "invalid_request" });
+      expect((ambiguous as { readonly message: string }).message).toContain(duplicateOne);
+      expect((ambiguous as { readonly message: string }).message).toContain(duplicateTwo);
+      for (const project of ["Missing", "Gamma", "Scratch"]) {
+        const refused = yield* invoke(tools, maestro, "project_memory_read", { project });
+        expect(refused, project).toMatchObject({ code: "invalid_request" });
+        expect((refused as { readonly message: string }).message, project).toContain(
+          "kcode_project_list",
+        );
+      }
+      const missing = yield* invoke(tools, maestro, "project_memory_read", {});
+      expect(missing).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("Pass project"),
+      });
+      const settingOff = maestroScopeFor({ projectKnowledgeEnabled: false });
+      expect(
+        yield* invoke(tools, settingOff, "project_memory_read", { project: "Beta" }),
+      ).toMatchObject({
+        code: "capability_denied",
+        message:
+          "This tool is only available to threads in a project with project knowledge enabled.",
+      });
+      expect(yield* invoke(tools, settingOff, "project_memory_read", {})).toMatchObject({
+        code: "capability_denied",
+      });
+    }),
+  );
+});
+
+it.effect(
+  "Maestro cross-project wiki index and search cover only eligible wiki-enabled projects and label results",
+  () => {
+    const scratchId = ProjectId.make("project:scratch");
+    const deletedId = ProjectId.make("project:deleted");
+    const disabledId = ProjectId.make("project:disabled");
+    const harness = makeHarness({ scratch: new Set([scratchId]) });
+    return harness.run(
+      Effect.fnUntraced(function* (tools, sql) {
+        yield* seedProject(sql, projectId, "Alpha");
+        yield* seedProject(sql, otherProjectId, "Beta");
+        yield* seedProject(sql, disabledId, "Gamma");
+        yield* seedProject(sql, scratchId, "Scratch");
+        yield* seedProject(sql, deletedId, "Deleted", { deleted: true });
+        yield* seedWikiPage(sql, projectId, {
+          slug: "release-plan",
+          title: "Release plan",
+          category: "decisions",
+          body: "# Release plan\n\nShip on Tuesdays. [^s1]",
+          quote: "Ship on Tuesdays.",
+        });
+        yield* seedWikiPage(sql, otherProjectId, {
+          slug: "package-manager",
+          title: "Package manager",
+          category: "decisions",
+          body: "# Package manager\n\nUse pnpm. [^s1]",
+          quote: "Use pnpm.",
+        });
+        yield* seedWikiPage(sql, disabledId, {
+          slug: "hidden",
+          title: "Hidden",
+          category: "decisions",
+          body: "# Hidden\n\nShip on Thursdays. [^s1]",
+          quote: "Ship on Thursdays.",
+          enabled: false,
+        });
+        yield* seedWikiPage(sql, scratchId, {
+          slug: "scratch",
+          title: "Scratch",
+          category: "decisions",
+          body: "# Scratch\n\nShip on Fridays. [^s1]",
+          quote: "Ship on Fridays.",
+        });
+        yield* seedWikiPage(sql, deletedId, {
+          slug: "deleted",
+          title: "Deleted",
+          category: "decisions",
+          body: "# Deleted\n\nShip on Saturdays. [^s1]",
+          quote: "Ship on Saturdays.",
+        });
+        const maestro = maestroScopeFor();
+
+        const index = yield* invoke(tools, maestro, "project_wiki_index", {});
+        expect(index).toMatchObject({
+          enabled: true,
+          projects: expect.arrayContaining([
+            expect.objectContaining({ id: projectId, title: "Alpha", pageCount: 1 }),
+            expect.objectContaining({ id: otherProjectId, title: "Beta", pageCount: 1 }),
+          ]),
+          pages: expect.arrayContaining([
+            expect.objectContaining({
+              slug: "release-plan",
+              project: { id: projectId, title: "Alpha" },
+            }),
+            expect.objectContaining({
+              slug: "package-manager",
+              project: { id: otherProjectId, title: "Beta" },
+            }),
+          ]),
+        });
+        const indexResult = index as ProjectWikiIndexResult;
+        expect(indexResult.projects?.map((project) => project.id)).toEqual([
+          projectId,
+          otherProjectId,
+        ]);
+        expect(indexResult.pages.map((page) => page.slug).sort()).toEqual([
+          "package-manager",
+          "release-plan",
+        ]);
+
+        const search = yield* invoke(tools, maestro, "project_wiki_search", { query: "ship" });
+        expect(search).toMatchObject({
+          enabled: true,
+          results: [
+            expect.objectContaining({
+              slug: "release-plan",
+              project: { id: projectId, title: "Alpha" },
+            }),
+          ],
+        });
+        const pnpm = yield* invoke(tools, maestro, "project_wiki_search", { query: "pnpm" });
+        expect(pnpm).toMatchObject({
+          enabled: true,
+          results: [
+            expect.objectContaining({
+              slug: "package-manager",
+              project: { id: otherProjectId, title: "Beta" },
+            }),
+          ],
+        });
+        const withRef = yield* invoke(tools, maestro, "project_wiki_search", {
+          project: "beta",
+          query: "pnpm",
+        });
+        expect(withRef).toMatchObject({
+          enabled: true,
+          results: [expect.objectContaining({ slug: "package-manager" })],
+        });
+      }),
+    );
+  },
+);
+
+it.effect("a project thread reaches only its own project by id or title", () => {
+  const harness = makeHarness();
+  return harness.run(
+    Effect.fnUntraced(function* (tools, sql) {
+      yield* seedProject(sql, projectId, "Alpha");
+      yield* seedProject(sql, otherProjectId, "Beta");
+      const alpha = scopeFor(projectScope(projectId, { title: "Alpha" }));
+      const beta = scopeFor(projectScope(otherProjectId, { title: "Beta" }));
+      yield* invoke(tools, beta, "project_memory_write", {
+        key: "beta-fact",
+        text: "Beta fact.",
+      });
+
+      expect(
+        yield* invoke(tools, alpha, "project_memory_read", { project: "alpha" }),
+      ).toMatchObject({ project: { title: "Alpha" }, entries: [] });
+      expect(
+        yield* invoke(tools, alpha, "project_memory_read", { project: projectId }),
+      ).toMatchObject({ project: { title: "Alpha" }, entries: [] });
+      for (const project of [otherProjectId, "beta"]) {
+        expect(
+          yield* invoke(tools, alpha, "project_memory_read", { project }),
+          String(project),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "A project thread can only use its own project; omit project.",
+        });
+      }
+      expect(
+        yield* invoke(tools, alpha, "project_artifact_list", { project: "Beta" }),
+      ).toMatchObject({ code: "invalid_request" });
+    }),
+  );
+});
 
 it.effect("calling a project tool without project scope is refused", () => {
   const harness = makeHarness();

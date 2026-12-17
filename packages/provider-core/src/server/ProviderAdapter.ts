@@ -77,7 +77,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
   /** KCode's own agent role for this thread; adapters restrict tools and add the persona. */
   agentRole: Schema.optional(AgentRole),
-  /** This project shares standing knowledge through the project_* tools. */
+  /** Project knowledge is on here: an eligible thread's project, or Maestro's across projects. */
   projectKnowledge: Schema.optional(Schema.Boolean),
   /**
    * The coordinator's standing text, appended to its persona: the user's instructions for Maestro,

@@ -29,6 +29,7 @@ import * as MaestroService from "../maestro/MaestroService.ts";
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
 import * as SuiteKanban from "../kanban/SuiteKanban.ts";
 import * as ProjectWiki from "../wiki/ProjectWiki.ts";
@@ -106,6 +107,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(Workflows)({}),
   Layer.mock(ProjectCloneTracker)({}),
   Layer.mock(ProjectService)({}),
+  Layer.mock(ProjectStore.ProjectStoreV2)({}),
   Layer.mock(ProjectSetupScriptRunner)({}),
   Layer.mock(ProviderAdapterRegistryV2)({}),
   Layer.mock(ProviderRegistry)({}),

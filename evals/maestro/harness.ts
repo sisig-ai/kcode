@@ -23,6 +23,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  WS_METHODS,
   WsRpcGroup,
   type AuthMcpClientAccess,
   type OrchestrationV2ProjectedTurnItem,
@@ -351,6 +352,12 @@ interface CoordinatorRpc {
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<{ readonly id: string; readonly coordinatorThreadId: string }>;
   readonly forceStop: (input: { readonly threadId: ThreadId }) => Effect.Effect<unknown>;
+  readonly writeProjectMemory: (input: {
+    readonly projectId: ProjectId;
+    readonly key: string;
+    readonly text: string;
+    readonly kind?: "preference" | "project" | "thread" | "fact";
+  }) => Effect.Effect<unknown>;
 }
 
 async function withCoordinatorRpc<T>(
@@ -381,6 +388,8 @@ async function withCoordinatorRpc<T>(
           real[ORCHESTRATION_V2_WS_METHODS.forceStopThread](payload).pipe(
             Effect.catchCause(() => Effect.void),
           ),
+        writeProjectMemory: (payload) =>
+          real[WS_METHODS.projectKnowledgeWriteMemory](payload).pipe(Effect.orDie),
       };
       return yield* run(client);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -463,6 +472,16 @@ export async function seedProject(input: {
       });
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
+  for (const memory of input.fixture.memory ?? []) {
+    await withCoordinatorRpc({ port: input.port, token: input.token }, (client) =>
+      client.writeProjectMemory({
+        projectId: ProjectId.make(created.id),
+        key: memory.key,
+        text: memory.text,
+        ...(memory.kind === undefined ? {} : { kind: memory.kind }),
+      }),
+    );
+  }
   return created.id;
 }
 

@@ -264,20 +264,31 @@ it.effect(
     }),
 );
 
-it.effect("lists project tools only for a thread with a project scope", () =>
-  Effect.gen(function* () {
-    const projectThread: McpInvocationContext.McpInvocationScope = {
-      ...plainThread,
-      project: { projectId: ProjectId.make("project-1"), title: "Project" },
-    };
-    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, projectThread)).toBe(true);
-    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, plainThread)).toBe(false);
-    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, suiteThread)).toBe(false);
-    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, externalClient())).toBe(
-      false,
-    );
-    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, linkedClient)).toBe(false);
-  }),
+it.effect(
+  "lists project tools for project threads and for Maestro while project knowledge is on",
+  () =>
+    Effect.gen(function* () {
+      const projectThread: McpInvocationContext.McpInvocationScope = {
+        ...plainThread,
+        project: { projectId: ProjectId.make("project-1"), title: "Project" },
+      };
+      const maestro = (
+        projectKnowledgeEnabled: boolean,
+      ): McpInvocationContext.McpInvocationScope => ({
+        ...plainThread,
+        maestro: true,
+        projectKnowledgeEnabled,
+      });
+      const predicate = McpInvocationContext.visibleToProjectThreadsOrMaestro;
+      expect(yield* enabled(predicate, projectThread)).toBe(true);
+      expect(yield* enabled(predicate, plainThread)).toBe(false);
+      expect(yield* enabled(predicate, suiteThread)).toBe(false);
+      expect(yield* enabled(predicate, externalClient())).toBe(false);
+      expect(yield* enabled(predicate, linkedClient)).toBe(false);
+      expect(yield* enabled(predicate, maestro(true))).toBe(true);
+      expect(yield* enabled(predicate, maestro(false))).toBe(false);
+      expect(yield* enabled(predicate, { ...maestro(true), thread: undefined })).toBe(false);
+    }),
 );
 
 it("frames an outside client's message with its label and authority", () => {

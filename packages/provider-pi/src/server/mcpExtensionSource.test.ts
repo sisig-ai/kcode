@@ -161,6 +161,21 @@ describe("Pi orchestration prompt section", () => {
       );
       assert.notInclude(text!.systemPrompt, PROJECT_KNOWLEDGE_BLOCK);
     }
+    const maestroOn = await loadMcpBridge({ agentRole: "maestro", projectKnowledge: true });
+    const maestroOnText = await maestroOn.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.include(
+      maestroOnText!.systemPrompt,
+      "project_wiki_search with no project searches every project's wiki",
+    );
+    const maestroOff = await loadMcpBridge({ agentRole: "maestro" });
+    const maestroOffText = await maestroOff.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.notInclude(maestroOffText!.systemPrompt, "project_wiki_search with no project");
   });
 
   it("uses the Maestro persona instead of the pull-request block", async () => {

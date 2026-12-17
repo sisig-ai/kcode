@@ -63,6 +63,24 @@ describe("buildCodexAdditionalContext", () => {
         undefined,
       );
     }
+    const maestroOn = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      agentRole: "maestro",
+      projectKnowledge: true,
+    });
+    NodeAssert.match(
+      maestroOn.kcode_code_runtime_knowledge?.value ?? "",
+      /project_wiki_search with no project/,
+    );
+    const maestroOff = buildCodexAdditionalContext({
+      model: "gpt-5.4",
+      agentRole: "maestro",
+      projectKnowledge: false,
+    });
+    NodeAssert.doesNotMatch(
+      maestroOff.kcode_code_runtime_knowledge?.value ?? "",
+      /project_wiki_search with no project/,
+    );
   });
 
   it("sends Maestro's instructions in their own entry", () => {

@@ -37,6 +37,7 @@ import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
@@ -1639,6 +1640,22 @@ it.effect(
           capabilities: new Set(["pull-requests"]),
           issuedAt: 1,
         };
+        const outsideClientScope = (
+          sessionId: string,
+          linked: boolean,
+        ): McpInvocationContext.McpInvocationScope => ({
+          environmentId,
+          requestNamespace: sessionId,
+          thread: undefined,
+          client: {
+            sessionId,
+            label: "Outside client",
+            access: "full-access",
+            ...(linked ? { linked: true } : {}),
+          },
+          capabilities: new Set(["pull-requests"]),
+          issuedAt: 1,
+        });
         const scopes = new Map<string, McpInvocationContext.McpInvocationScope>([
           ["parentToken", scopeFor("parentToken", false)],
           ["childToken", scopeFor("childToken", true)],
@@ -1654,6 +1671,8 @@ it.effect(
           ["offProjectToken", scopeFor("offProjectToken", false)],
           ["offSuiteMemberToken", scopeFor("offSuiteMemberToken", false)],
           ["apiToken", apiTokenScope],
+          ["outsideToken", outsideClientScope("outsideToken", false)],
+          ["linkedToken", outsideClientScope("linkedToken", true)],
         ]);
         const settingsContext = yield* Layer.build(ServerSettings.layerTest());
         const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
@@ -1678,6 +1697,7 @@ it.effect(
           Layer.provide(
             Layer.mergeAll(
               McpToolAccessTestkit.liveThreadsLayer,
+              Layer.mock(ProjectStore.ProjectStoreV2)({}),
               Layer.mock(ProjectService.ProjectService)({
                 getById: (projectId) =>
                   Effect.succeed(
@@ -1932,12 +1952,21 @@ it.effect(
         expect(suiteMemberTools.filter((name) => name.startsWith("suite_")).length).toBeGreaterThan(
           0,
         );
-        // Scratch or deleted projects, coordinators, Maestro and API tokens get no project tools.
+        // Scratch or deleted projects, coordinators and outside clients get no project tools.
         expect(projectToolNames(yield* listedTools("scratchToken"))).toEqual([]);
         expect(projectToolNames(yield* listedTools("deletedProjectToken"))).toEqual([]);
         expect(projectToolNames(suiteAgentTools)).toEqual([]);
-        expect(projectToolNames(maestroTools)).toEqual([]);
         expect(projectToolNames(yield* listedTools("apiToken"))).toEqual([]);
+        expect(projectToolNames(yield* listedTools("outsideToken"))).toEqual([]);
+        expect(projectToolNames(yield* listedTools("linkedToken"))).toEqual([]);
+        // Maestro gets all project tools while the setting is on, after its Suite tools.
+        expect(projectToolNames(maestroTools)).toEqual(allProjectTools);
+        const lastSuiteTool = Math.max(
+          ...maestroTools.flatMap((name, index) => (name.startsWith("suite_") ? [index] : [])),
+        );
+        const firstProjectTool = maestroTools.findIndex((name) => name.startsWith("project_"));
+        expect(lastSuiteTool).toBeGreaterThanOrEqual(0);
+        expect(firstProjectTool).toBeGreaterThan(lastSuiteTool);
 
         // Maestro starts and reads Suites; nobody else lists those tools.
         expect(maestroTools).toEqual(
@@ -1955,10 +1984,11 @@ it.effect(
         );
         expect(suiteAgentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
 
-        // Turning project knowledge off hides the project tools from every thread.
+        // Turning project knowledge off hides the project tools from every thread, Maestro included.
         yield* settings.updateSettings({ projectKnowledge: { enabled: false } });
         expect(projectToolNames(yield* listedTools("offProjectToken"))).toEqual([]);
         expect(projectToolNames(yield* listedTools("offSuiteMemberToken"))).toEqual([]);
+        expect(projectToolNames(yield* listedTools("maestroToken"))).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2272,7 +2302,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       );
       const projectMemoryReadTool = tool("project_memory_read", "Reads project memory.")
         .annotate(Tool.Readonly, true)
-        .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+        .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreadsOrMaestro);
       const maestroSearchTool = tool("maestro_search", "Searches Maestro memory.").annotate(
         Tool.Readonly,
         true,
@@ -2571,7 +2601,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           expect.objectContaining({ name: "project_memory_read" }),
         ]),
       });
-      // A Maestro chat gets its persona's everyday tools up front, not behind tool search.
+      // A Maestro chat gets its persona's everyday tools up front; project tools stay behind tool search.
       expect(yield* maestro.listed).toEqual([
         "delegate_task",
         "kcode_environment_links",
@@ -2583,6 +2613,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "tool_batch",
         "tool_search",
       ]);
+      const foundForMaestro = yield* maestro.call("tool_search", {
+        query: "project memory",
+      });
+      expect(foundForMaestro.result?.structuredContent).toEqual({
+        tools: expect.arrayContaining([expect.objectContaining({ name: "project_memory_read" })]),
+      });
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",
@@ -2885,9 +2921,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         calls: [
           { name: "maestro_search", arguments: {} },
           { name: "kcode_environment_links", arguments: {} },
+          { name: "project_memory_read", arguments: {} },
         ],
       });
-      expect(batchResultsOf(maestroBatch).map((entry) => entry.status)).toEqual(["ok", "ok"]);
+      expect(batchResultsOf(maestroBatch).map((entry) => entry.status)).toEqual(["ok", "ok", "ok"]);
       const maestroLaunch = yield* maestro.call("tool_batch", {
         calls: [
           { name: "kcode_thread_launch", arguments: { clientRequestId: "maestro-launch-1" } },
@@ -3560,6 +3597,7 @@ it.effect(
               knowledge,
               Layer.mock(ProjectWiki.ProjectWiki)({}),
               McpToolAccessTestkit.liveThreadsLayer,
+              Layer.mock(ProjectStore.ProjectStoreV2)({}),
               Layer.mock(ProjectService.ProjectService)({
                 getById: (id) =>
                   Effect.succeed(

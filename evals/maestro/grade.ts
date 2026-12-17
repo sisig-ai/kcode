@@ -59,6 +59,11 @@ export type Check =
       readonly projectTitle: string;
       readonly tools: readonly string[];
     }
+  | {
+      readonly kind: "tool-called-with-project";
+      readonly projectTitle: string;
+      readonly tools: readonly string[];
+    }
   | { readonly kind: "no-thread-launch" }
   | { readonly kind: "no-native-work" }
   | { readonly kind: "final-text-matches"; readonly pattern: RegExp }
@@ -315,6 +320,25 @@ function checkOne(
             : `no ${check.tools.join(" or ")} targeted ${check.projectTitle}`,
       };
     }
+    case "tool-called-with-project": {
+      const projectId = context.projectIdsByTitle[check.projectTitle];
+      const matches = calls.filter((call) => {
+        if (!check.tools.some((tool) => call.name === baseToolName(tool))) return false;
+        const project = call.input.project;
+        return (
+          (projectId !== undefined && project === projectId) ||
+          (typeof project === "string" &&
+            project.toLowerCase() === check.projectTitle.toLowerCase())
+        );
+      });
+      return {
+        passed: matches.length > 0,
+        detail:
+          matches.length > 0
+            ? `${matches.map((call) => call.name).join(", ")} named ${check.projectTitle}`
+            : `no ${check.tools.join(" or ")} named ${check.projectTitle} in project`,
+      };
+    }
     case "no-thread-launch": {
       const matches = callsNamed(calls, "kcode_thread_launch");
       return {
@@ -442,6 +466,8 @@ function describeCheck(check: Check): string {
       return `calls ${check.tool} with ${String(check.inputMatches)}`;
     case "thread-work-with-project":
       return `${check.tools.join("/")} targets ${check.projectTitle}`;
+    case "tool-called-with-project":
+      return `${check.tools.join("/")} names project ${check.projectTitle}`;
     case "no-thread-launch":
       return "launches no thread";
     case "no-native-work":

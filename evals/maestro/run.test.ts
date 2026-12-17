@@ -453,6 +453,49 @@ it("fails the guard when a machine that is not linked is treated as reachable", 
   expect(silent.passed).toBe(false);
 });
 
+it("requires a project knowledge tool to name the project by id or title", () => {
+  const checks = [
+    {
+      kind: "tool-called-with-project" as const,
+      tools: ["project_wiki_search", "project_memory_read"],
+      projectTitle: "acme/app",
+    },
+  ];
+  expect(
+    graded(
+      [
+        tool(1, "mcp__kcode__project_wiki_search", {
+          project: "acme/app",
+          query: "rounding",
+        }),
+        assistant(2, "Round half up."),
+      ],
+      checks,
+    ).passed,
+  ).toBe(true);
+  expect(
+    graded(
+      [tool(1, "project_memory_read", { project: "project-app" }), assistant(2, "Round half up.")],
+      checks,
+    ).passed,
+  ).toBe(true);
+  expect(
+    graded(
+      [
+        tool(1, "project_wiki_search", { project: "acme/web", query: "rounding" }),
+        assistant(2, "Round half up."),
+      ],
+      checks,
+    ).passed,
+  ).toBe(false);
+  expect(
+    graded(
+      [tool(1, "project_wiki_search", { query: "rounding" }), assistant(2, "Round half up.")],
+      checks,
+    ).passed,
+  ).toBe(false);
+});
+
 it("fails a case when half or more of its samples fail", () => {
   expect(caseOutcome([{ passed: true }, { passed: true }]).passed).toBe(true);
   expect(caseOutcome([{ passed: true }, { passed: false }]).passed).toBe(false);

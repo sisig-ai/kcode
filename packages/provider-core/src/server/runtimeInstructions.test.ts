@@ -145,9 +145,15 @@ describe("buildRuntimeInstructions", () => {
     const bytes = (value: string) => new TextEncoder().encode(value).length;
     const suiteBlock = buildCoordinatorKnowledgeBlock("suite");
     const maestroBlock = buildCoordinatorKnowledgeBlock("maestro");
+    const maestroProjectBlock = buildCoordinatorKnowledgeBlock("maestro", true);
     assert.equal(buildCoordinatorKnowledgeBlock(undefined), "");
+    assert.equal(buildCoordinatorKnowledgeBlock("suite", true), suiteBlock);
     assert.isBelow(bytes(suiteBlock), 1100);
     assert.isBelow(bytes(maestroBlock), 850);
+    assert.isBelow(bytes(maestroProjectBlock), 1050);
+    assert.notInclude(maestroBlock, "project_wiki_search");
+    assert.include(maestroProjectBlock, "project_wiki_search");
+    assert.include(maestroProjectBlock, "kcode_project_list");
     for (const block of [suiteBlock, maestroBlock]) {
       assert.isBelow(bytes(block), 4000);
     }
@@ -236,6 +242,20 @@ describe("buildRuntimeInstructions", () => {
         PROJECT_KNOWLEDGE_BLOCK,
       );
     }
+    assert.include(
+      buildRuntimeInstructions({
+        harness: "Claude Code",
+        runtimePolicy: { ...base, projectKnowledge: true, agentRole: "maestro" },
+      }),
+      "project_wiki_search with no project searches every project's wiki",
+    );
+    assert.notInclude(
+      buildRuntimeInstructions({
+        harness: "Claude Code",
+        runtimePolicy: { ...base, agentRole: "maestro" },
+      }),
+      "project_wiki_search with no project searches every project's wiki",
+    );
     assert.equal(buildProjectKnowledgeBlock(undefined), "");
     assert.equal(buildProjectKnowledgeBlock({ projectKnowledge: false }), "");
     assert.equal(buildProjectKnowledgeBlock({ projectKnowledge: true }), PROJECT_KNOWLEDGE_BLOCK);

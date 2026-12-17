@@ -137,7 +137,10 @@ export function buildCodexAdditionalContext(
     rawMaestroInstructions,
   );
   const coordinator = isCoordinatorRole(runtime.agentRole);
-  const knowledge = buildCoordinatorKnowledgeBlock(runtime.agentRole);
+  const knowledge = buildCoordinatorKnowledgeBlock(
+    runtime.agentRole,
+    runtime.projectKnowledge === true,
+  );
   const projectKnowledge = buildProjectKnowledgeBlock({
     ...(runtime.agentRole === undefined ? {} : { agentRole: runtime.agentRole }),
     ...(rawProjectKnowledge === undefined ? {} : { projectKnowledge: rawProjectKnowledge }),

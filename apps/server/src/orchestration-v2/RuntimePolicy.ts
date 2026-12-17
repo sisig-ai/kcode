@@ -282,10 +282,16 @@ export const layerFromProjectStore: Layer.Layer<
             reason: "unavailable",
           })),
         );
-        const projectKnowledge = yield* projectKnowledgeEligible(input.thread.projectId).pipe(
-          Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
-          Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, managedFolders),
-        );
+        const projectKnowledge =
+          input.thread.projectId === MAESTRO_PROJECT_ID
+            ? yield* serverSettings.getSettings.pipe(
+                Effect.map((settings) => settings.projectKnowledge.enabled),
+                Effect.orElseSucceed(() => false),
+              )
+            : yield* projectKnowledgeEligible(input.thread.projectId).pipe(
+                Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+                Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, managedFolders),
+              );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: isCoordinatorProjectId(input.thread.projectId)
             ? MAESTRO_RUNTIME_MODE

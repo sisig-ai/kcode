@@ -257,7 +257,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         thread: makeThread({ now, worktreePath: null, projectId: MAESTRO_PROJECT_ID }),
         modelSelection,
       });
-      assert.isUndefined(maestro.projectKnowledge);
+      assert.isTrue(maestro.projectKnowledge);
 
       const suite = yield* policy.resolve({
         thread: makeThread({ now, worktreePath: null, projectId: SUITES_PROJECT_ID }),
@@ -506,6 +506,19 @@ it.layer(layerWithPolicy(undefined, undefined, { projectKnowledge: { enabled: fa
         const now = yield* DateTime.now;
         const resolved = yield* policy.resolve({
           thread: makeThread({ now, worktreePath: null }),
+          modelSelection,
+        });
+
+        assert.isUndefined(resolved.projectKnowledge);
+      }),
+    );
+
+    it.effect("omits project knowledge for Maestro", () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const now = yield* DateTime.now;
+        const resolved = yield* policy.resolve({
+          thread: makeThread({ now, worktreePath: null, projectId: MAESTRO_PROJECT_ID }),
           modelSelection,
         });
 
