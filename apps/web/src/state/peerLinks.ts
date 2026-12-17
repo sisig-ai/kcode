@@ -31,6 +31,10 @@ export const peerLinkListsAtom = environmentAtomList("peer-links:lists", (enviro
   peerLinkEnvironment.list({ environmentId, input: {} }),
 );
 
+const peerLinkNamesListAtom = environmentAtomList("peer-links:names-lists", (environmentId) =>
+  peerLinkEnvironment.names({ environmentId, input: {} }),
+);
+
 /** Whether `environmentId` offers links, so its threads may name another machine. */
 export const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
@@ -69,6 +73,61 @@ export function useLinkedEnvironments(
     links: offered ? (links.data?.links ?? []) : [],
     environments: identities,
   });
+}
+
+export interface LinkedEnvironmentsByHost {
+  readonly byHost: ReadonlyMap<EnvironmentId, ReadonlyMap<EnvironmentId, string>>;
+  readonly loading: boolean;
+}
+
+const EMPTY_LINKED_ENVIRONMENTS_BY_HOST: ReadonlyMap<
+  EnvironmentId,
+  ReadonlyMap<EnvironmentId, string>
+> = new Map();
+const EMPTY_LINKED_ENVIRONMENTS_BY_HOST_RESULT: LinkedEnvironmentsByHost = {
+  byHost: EMPTY_LINKED_ENVIRONMENTS_BY_HOST,
+  loading: false,
+};
+
+/**
+ * The machines each of `environmentIds` links to, by host environment, only while `enabled`.
+ * Listing names probes nothing; a disabled or empty host list subscribes to nothing.
+ */
+export function useLinkedEnvironmentsFor(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  enabled: boolean,
+): LinkedEnvironmentsByHost {
+  const { environments } = useEnvironments();
+  const identities = useEnvironmentIdentities();
+  const wanted = new Set(environmentIds);
+  const hosts = enabled
+    ? environments
+        .filter(
+          (environment) =>
+            wanted.has(environment.environmentId) &&
+            environment.connection.phase === "connected" &&
+            offersLinkedEnvironments(environment.serverConfig),
+        )
+        .map((environment) => environment.environmentId)
+    : [];
+  const lists = useAtomValue(peerLinkNamesListAtom(environmentIdsKey(hosts)));
+  if (!enabled || hosts.length === 0) return EMPTY_LINKED_ENVIRONMENTS_BY_HOST_RESULT;
+  const byHost = new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>();
+  let loading = false;
+  for (const [index, host] of hosts.entries()) {
+    const list = lists[index];
+    if (list === undefined || list._tag === "Initial") {
+      loading = true;
+      continue;
+    }
+    byHost.set(
+      host,
+      list._tag === "Success"
+        ? linkedEnvironmentNames({ links: list.value.links, environments: identities })
+        : new Map(),
+    );
+  }
+  return loading || byHost.size !== hosts.length ? { byHost, loading } : { byHost, loading: false };
 }
 
 export function usePeerLinkHosts() {

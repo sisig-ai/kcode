@@ -14380,6 +14380,17 @@
   "ebe0661100f99fc4": "Télécharger d'abord une sauvegarde des connaissances actuelles de ce projet",
   "b68250412161c369": "Remplacer les connaissances",
   "f951150948d949c0": "Fusionner les connaissances",
+  "5633e7cdfd3ed251": [
+    ["label"],
+    " n'est pas joignable depuis cet appareil. Rejoignez un réseau sur lequel il se trouve, comme son réseau Tailscale, puis réessayez."
+  ],
+  "a7a93ee50fe84db0": [
+    ["label"],
+    " a besoin d'un code d'appairage. Créez-en un sur cette machine, puis ajoutez-la à cet appareil en tant qu'environnement."
+  ],
+  "14d5bb52a9126b74": "Choisir un projet et une machine",
+  "9434b787c3f378a4": "Cet appareil y est appairé et peut gérer les connaissances de ses projets.",
+  "33ddcaa085c285cd": ["Se connecter à ", ["label"]],
   "b06fac0b740a4a3e": "Wiki",
   "bbb056dfb2f5537f": "Artefacts",
   "9a7160012020a576": "Mémoire",
@@ -14395,10 +14406,20 @@
     ["wikiPages"],
     " pages wiki."
   ],
-  "411c4301c7b5e724": "Ce projet n’existe pas.",
   "6dd5cf9e2fc09877": "La connaissance du projet est désactivée pour ce projet.",
   "46dd1c4eaaa202a0": "Ouvrir les paramètres",
   "f59522cc23b6e622": "Retour aux discussions",
+  "411c4301c7b5e724": "Ce projet n’existe pas.",
+  "cc896bdd5a6e07c2": [
+    "Ce projet est sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Connectez-vous pour gérer ses connaissances."
+  ],
+  "c404674ac931b4cd": "Connexion…",
+  "90f46dbf8782cfde": "Se connecter",
   "24c0237ec82ed033": "Connaissance",
   "78bbf75c62b8474a": "Exporter l'instantané",
   "4a1914b6341c7fa9": "Importer un instantané…",
@@ -17308,7 +17329,6 @@
     "."
   ],
   "8d451339377ffb8c": "If sign-in doesn't return to KCode, paste the URL from the final localhost page.",
-  "90f46dbf8782cfde": "Se connecter",
   "2c2103f711ffceb5": "Essayer la connexion dans votre navigateur",
   "f2400365e53495c3": "Autres moyens de connexion",
   "123e1f4e9ccef048": "Use KCode desktop for automatic return",

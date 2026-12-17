@@ -12,13 +12,14 @@ import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
   BookOpenIcon,
   BrainIcon,
   DownloadIcon,
   FileTextIcon,
   MoreHorizontalIcon,
+  PlugIcon,
   UploadIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -35,6 +36,8 @@ import {
   useServerConfigs,
 } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
+import { useConnectLinkedMachine } from "../../state/linkedThreadView";
+import { useLinkedEnvironmentsFor } from "../../state/peerLinks";
 import {
   projectKnowledgeCommands,
   projectKnowledgeEligible,
@@ -42,7 +45,6 @@ import {
 } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProjectFavicon } from "../ProjectFavicon";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
@@ -59,6 +61,8 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ProjectArtifactsPanel } from "./ProjectArtifactsPanel";
 import { ProjectKnowledgeImportDialog } from "./ProjectKnowledgeImportDialog";
+import { LinkedEnvironmentConnectNotice } from "./ProjectKnowledgeLinkedConnect";
+import { ProjectKnowledgeProjectPicker } from "./ProjectKnowledgeProjectPicker";
 import { ProjectMemoriesPanel } from "./ProjectMemoriesPanel";
 import { ProjectWikiPanel } from "./ProjectWikiPanel";
 import {
@@ -66,7 +70,6 @@ import {
   serializeProjectKnowledgeSnapshot,
   snapshotTableCounts,
 } from "./projectKnowledgeTeleport.logic";
-import { useMachineLabel } from "../suites/suiteLease";
 
 const KNOWLEDGE_TABS = [
   { value: "wiki", label: msg("Wiki"), icon: BookOpenIcon },
@@ -105,18 +108,28 @@ export function ProjectKnowledgeView({
   const readyEnvironments = useProjectSnapshotReadyEnvironmentIds();
   const environmentUnreachable = useAtomValue(environmentUnreachableAtom(environmentId));
   const serverConfig = useServerConfigs().get(environmentId);
+  const { environments } = useEnvironments();
+  const connectedEnvironmentIds = environments
+    .filter((environment) => environment.connection.phase === "connected")
+    .map((environment) => environment.environmentId);
 
   if (project === null) {
     const missing = readyEnvironments.has(environmentId) || environmentUnreachable;
     return missing ? (
-      <ProjectKnowledgeUnavailable message={<T>This project does not exist.</T>} />
+      <ProjectKnowledgeMissing
+        environmentId={environmentId}
+        connectedEnvironmentIds={connectedEnvironmentIds}
+      />
     ) : (
       <ProjectKnowledgeLoading />
     );
   }
   if (serverConfig === undefined) {
     return environmentUnreachable ? (
-      <ProjectKnowledgeUnavailable message={<T>This project does not exist.</T>} />
+      <ProjectKnowledgeMissing
+        environmentId={environmentId}
+        connectedEnvironmentIds={connectedEnvironmentIds}
+      />
     ) : (
       <ProjectKnowledgeLoading />
     );
@@ -180,6 +193,88 @@ function ProjectKnowledgeUnavailable({
   );
 }
 
+function ProjectKnowledgeMissing({
+  environmentId,
+  connectedEnvironmentIds,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly connectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+}) {
+  const hostIds = connectedEnvironmentIds.filter((id) => id !== environmentId);
+  const routeConnected = connectedEnvironmentIds.includes(environmentId);
+  const linked = useLinkedEnvironmentsFor(hostIds, !routeConnected && hostIds.length > 0);
+  if (!routeConnected && hostIds.length > 0) {
+    for (const hostId of hostIds) {
+      const label = linked.byHost.get(hostId)?.get(environmentId);
+      if (label !== undefined) {
+        return (
+          <ProjectKnowledgeLinkedUnavailable
+            environmentId={environmentId}
+            viaEnvironmentId={hostId}
+            linkedLabel={label}
+          />
+        );
+      }
+    }
+    if (linked.loading) return <ProjectKnowledgeLoading />;
+  }
+  return <ProjectKnowledgeUnavailable message={<T>This project does not exist.</T>} />;
+}
+
+function ProjectKnowledgeLinkedUnavailable({
+  environmentId,
+  viaEnvironmentId,
+  linkedLabel,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly linkedLabel: string;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const connection = useConnectLinkedMachine({
+    viaEnvironmentId,
+    environmentId,
+    label: linkedLabel,
+  });
+  const connecting = connection.state.phase === "connecting";
+  const connect = async () => {
+    const outcome = await connection.connect();
+    if (outcome.type === "connected") {
+      toastManager.add({
+        type: "success",
+        title: gt`Connected to ${{ label: linkedLabel }}`,
+        description: gt`This device is paired with it and can manage its project knowledge.`,
+      });
+    }
+  };
+  return (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+        <p className="text-foreground text-sm">
+          <T>
+            This project is on <Var>{linkedLabel}</Var>. Connect to it to manage its knowledge.
+          </T>
+        </p>
+        <div className="flex items-center gap-2">
+          <Button disabled={connecting} onClick={() => void connect()}>
+            {connecting ? <Spinner size="sm" /> : <PlugIcon aria-hidden />}
+            {connecting ? <T>Connecting…</T> : <T>Connect</T>}
+          </Button>
+          <Button variant="outline" onClick={() => void navigate({ to: "/" })}>
+            <T>Back to chats</T>
+          </Button>
+        </div>
+        <LinkedEnvironmentConnectNotice
+          label={linkedLabel}
+          state={connection.state}
+          onEnterCode={connection.addWithCode}
+        />
+      </div>
+    </SidebarInset>
+  );
+}
+
 function ProjectKnowledgeContent({
   environmentId,
   projectId,
@@ -203,8 +298,6 @@ function ProjectKnowledgeContent({
   const projects = useProjects();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const summary = useProjectKnowledgeSummary(environmentId, projectId);
-  const { environments } = useEnvironments();
-  const machineLabel = useMachineLabel(environmentId);
   const displayName = resolveProjectDisplayTitle(project, projects, groupingSettings);
   const canImport = useAtomValue(
     projectKnowledgeCommands.importProjectSnapshot.permissionAtom(environmentId),
@@ -257,11 +350,12 @@ function ProjectKnowledgeContent({
               </WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
-          {environments.filter((entry) => entry.connection.phase === "connected").length > 1 ? (
-            <Badge size="sm" variant="outline">
-              {machineLabel(environmentId)}
-            </Badge>
-          ) : null}
+          <ProjectKnowledgeProjectPicker
+            environmentId={environmentId}
+            projectId={projectId}
+            tab={tab}
+            currentTitle={displayName}
+          />
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <ToggleGroup
@@ -289,7 +383,7 @@ function ProjectKnowledgeContent({
                 <Button variant="ghost" size="icon-sm" aria-label={gt`Project knowledge actions`} />
               }
             >
-              <MoreHorizontalIcon />
+              {exporting ? <Spinner size="sm" /> : <MoreHorizontalIcon />}
             </MenuTrigger>
             <MenuPopup align="end" width="content">
               <MenuItem

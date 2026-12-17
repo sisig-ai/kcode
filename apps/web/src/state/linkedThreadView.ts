@@ -181,6 +181,90 @@ const linkedEnvironmentConnectAtom = Atom.family((key: string) =>
   ),
 );
 
+export interface LinkedEnvironmentConnectTarget {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+function useLinkedEnvironmentConnectActions(
+  target: LinkedEnvironmentConnectTarget,
+  stateKey: string,
+) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const setPrefill = useAtomSet(addEnvironmentPrefillAtom);
+  const mayPair = useAtomValue(
+    peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
+  );
+  const quiet = { reportFailure: false, reportDefect: false } as const;
+  const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
+  const reaches = useAtomCommand(reachesEnvironment, quiet);
+  const pair = useAtomCommand(connectPairing, quiet);
+  const [state, setState] = useAtom(linkedEnvironmentConnectAtom(stateKey));
+  const addWithCode = (prefill: AddEnvironmentPrefill) => {
+    setPrefill(prefill);
+    void navigate({ to: "/settings/connections" });
+  };
+  const connect = async (options?: {
+    readonly unasked?: boolean;
+    readonly isStillHere?: (startedOn: string) => boolean;
+  }) => {
+    setState({ phase: "connecting" });
+    const startedOn = router.state.location.href;
+    const outcome = await connectLinkedEnvironment({
+      label: target.label,
+      requestPairing: async () => {
+        // Without it the linking environment refuses; the user can still pair by hand.
+        if (!mayPair) return null;
+        const result = await requestPairing({
+          environmentId: target.viaEnvironmentId,
+          input: { environmentId: target.environmentId },
+        });
+        return result._tag === "Success" ? result.value : null;
+      },
+      reaches: async (host) => {
+        const result = await reaches({ host, environmentId: target.environmentId });
+        return result._tag === "Success" && result.value;
+      },
+      pair: async ({ host, pairingCode }) => {
+        const result = await pair({
+          host,
+          pairingCode,
+          expectedEnvironmentId: target.environmentId,
+        });
+        return result._tag === "Success";
+      },
+    });
+    if (outcome.type === "unreachable") {
+      setState({ phase: "unreachable", label: outcome.label });
+      return outcome;
+    }
+    if (outcome.type === "connected") {
+      setState({ phase: "idle" });
+      return outcome;
+    }
+    const prefill = {
+      environmentId: target.environmentId,
+      label: outcome.label,
+      host: outcome.host,
+    };
+    setState({ phase: "manual", prefill });
+    const stayed = options?.isStillHere?.(startedOn) ?? router.state.location.href === startedOn;
+    if (stayed && options?.unasked !== true) addWithCode(prefill);
+    return outcome;
+  };
+  return { state, connect, addWithCode };
+}
+
+/** Connects this client to a linked machine, without a thread's navigation. */
+export function useConnectLinkedMachine(target: LinkedEnvironmentConnectTarget) {
+  return useLinkedEnvironmentConnectActions(
+    target,
+    `linked-machine:${target.viaEnvironmentId}:${target.environmentId}`,
+  );
+}
+
 /**
  * Connects this client to the environment `surface`'s thread lives in. One step when the linking
  * environment can get a pairing for this client: the thread then opens there, in place of the
@@ -193,26 +277,12 @@ export function useConnectLinkedEnvironment(
 ) {
   const navigate = useNavigate();
   const router = useRouter();
-  const setPrefill = useAtomSet(addEnvironmentPrefillAtom);
-  const mayPair = useAtomValue(
-    peerLinkEnvironment.pairClient.permissionAtom(surface.viaEnvironmentId),
+  const actions = useLinkedEnvironmentConnectActions(
+    surface,
+    `${panelRef === null ? "main" : scopedThreadKey(panelRef)}:${surface.id}`,
   );
-  const quiet = { reportFailure: false, reportDefect: false } as const;
-  const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
-  const reaches = useAtomCommand(reachesEnvironment, quiet);
-  const pair = useAtomCommand(connectPairing, quiet);
-  const [state, setState] = useAtom(
-    linkedEnvironmentConnectAtom(
-      `${panelRef === null ? "main" : scopedThreadKey(panelRef)}:${surface.id}`,
-    ),
-  );
-  const addWithCode = (prefill: AddEnvironmentPrefill) => {
-    setPrefill(prefill);
-    void navigate({ to: "/settings/connections" });
-  };
   /** `unasked` leaves a pairing code to the notice's button instead of opening Settings. */
   const connect = async (options?: { readonly unasked?: boolean }) => {
-    setState({ phase: "connecting" });
     const startedOn = router.state.location.href;
     let tabClosed = false;
     // A tab can close and reopen with the same ID while pairing is in flight.
@@ -230,59 +300,27 @@ export function useConnectLinkedEnvironment(
       (panelRef === null ||
         selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef)?.id ===
           surface.id);
-    const outcome = await connectLinkedEnvironment({
-      label: surface.label,
-      requestPairing: async () => {
-        // Without it the linking environment refuses; the user can still pair by hand.
-        if (!mayPair) return null;
-        const result = await requestPairing({
-          environmentId: surface.viaEnvironmentId,
-          input: { environmentId: surface.environmentId },
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
-      reaches: async (host) => {
-        const result = await reaches({ host, environmentId: surface.environmentId });
-        return result._tag === "Success" && result.value;
-      },
-      pair: async ({ host, pairingCode }) => {
-        const result = await pair({
-          host,
-          pairingCode,
-          expectedEnvironmentId: surface.environmentId,
-        });
-        return result._tag === "Success";
-      },
-    }).finally(stopWatchingTab);
-    if (outcome.type === "unreachable") {
-      setState({ phase: "unreachable", label: outcome.label });
-      return outcome;
-    }
-    if (outcome.type === "connected") {
-      setState({ phase: "idle" });
-      if (tabClosed) return outcome;
-      const shouldNavigate = stayed();
-      // The thread opens where every thread on a connected environment does, so its tab is done.
-      if (panelRef !== null) useRightPanelStore.getState().closeSurface(panelRef, surface.id);
-      if (!shouldNavigate) return outcome;
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(surface.environmentId, surface.threadId)),
-        // The read-only page has nothing left to go back to.
-        replace: panelRef === null,
-      });
-      return outcome;
-    }
-    const prefill = {
-      environmentId: surface.environmentId,
-      label: outcome.label,
-      host: outcome.host,
-    };
-    setState({ phase: "manual", prefill });
-    if (stayed() && options?.unasked !== true) addWithCode(prefill);
+    const outcome = await actions
+      .connect({
+        ...(options?.unasked === undefined ? {} : { unasked: options.unasked }),
+        isStillHere: () => stayed(),
+      })
+      .finally(stopWatchingTab);
+    if (outcome.type !== "connected") return outcome;
+    if (tabClosed) return outcome;
+    const shouldNavigate = stayed();
+    // The thread opens where every thread on a connected environment does, so its tab is done.
+    if (panelRef !== null) useRightPanelStore.getState().closeSurface(panelRef, surface.id);
+    if (!shouldNavigate) return outcome;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(surface.environmentId, surface.threadId)),
+      // The read-only page has nothing left to go back to.
+      replace: panelRef === null,
+    });
     return outcome;
   };
-  return { state, connect, addWithCode };
+  return { state: actions.state, connect, addWithCode: actions.addWithCode };
 }
 
 /** Where a linked thread's expanded rows read an item in full: through the linking environment. */

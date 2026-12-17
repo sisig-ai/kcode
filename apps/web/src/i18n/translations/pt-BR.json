@@ -14338,6 +14338,17 @@
   "ebe0661100f99fc4": "Baixar primeiro um backup do conhecimento atual deste projeto",
   "b68250412161c369": "Substituir conhecimento",
   "f951150948d949c0": "Mesclar conhecimento",
+  "5633e7cdfd3ed251": [
+    ["label"],
+    " não está acessível a partir deste dispositivo. Entre em uma rede onde ele esteja, como a rede Tailscale dele, e tente novamente."
+  ],
+  "a7a93ee50fe84db0": [
+    ["label"],
+    " precisa de um código de pareamento. Crie um nele e depois adicione-o a este dispositivo como ambiente."
+  ],
+  "14d5bb52a9126b74": "Escolher projeto e máquina",
+  "9434b787c3f378a4": "Este dispositivo está pareado com ele e pode gerenciar o conhecimento dos projetos dele.",
+  "33ddcaa085c285cd": ["Conectar a ", ["label"]],
   "b06fac0b740a4a3e": "Wiki",
   "bbb056dfb2f5537f": "Artefatos",
   "9a7160012020a576": "Memória",
@@ -14353,10 +14364,20 @@
     ["wikiPages"],
     " páginas de wiki."
   ],
-  "411c4301c7b5e724": "Este projeto não existe.",
   "6dd5cf9e2fc09877": "O conhecimento do projeto está desativado para este projeto.",
   "46dd1c4eaaa202a0": "Abrir configurações",
   "f59522cc23b6e622": "Voltar aos chats",
+  "411c4301c7b5e724": "Este projeto não existe.",
+  "cc896bdd5a6e07c2": [
+    "Este projeto está em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Conecte-se a ele para gerenciar seu conhecimento."
+  ],
+  "c404674ac931b4cd": "Conectando…",
+  "90f46dbf8782cfde": "Conectar",
   "24c0237ec82ed033": "Conhecimento",
   "78bbf75c62b8474a": "Exportar snapshot",
   "4a1914b6341c7fa9": "Importar snapshot…",
@@ -17259,7 +17280,6 @@
     "."
   ],
   "8d451339377ffb8c": "If sign-in doesn't return to KCode, paste the URL from the final localhost page.",
-  "90f46dbf8782cfde": "Conectar",
   "2c2103f711ffceb5": "Tente entrar pelo navegador",
   "f2400365e53495c3": "Outras formas de conectar",
   "123e1f4e9ccef048": "Use KCode desktop for automatic return",

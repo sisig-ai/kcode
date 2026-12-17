@@ -15445,6 +15445,17 @@
   "ebe0661100f99fc4": "Najpierw pobierz kopię zapasową bieżącej wiedzy tego projektu",
   "b68250412161c369": "Zastąp wiedzę",
   "f951150948d949c0": "Scal wiedzę",
+  "5633e7cdfd3ed251": [
+    ["label"],
+    " nie jest osiągalny z tego urządzenia. Dołącz do sieci, w której się znajduje, takiej jak sieć Tailscale, i spróbuj ponownie."
+  ],
+  "a7a93ee50fe84db0": [
+    ["label"],
+    " wymaga kodu parowania. Utwórz go na tej maszynie, a następnie dodaj ją do tego urządzenia jako środowisko."
+  ],
+  "14d5bb52a9126b74": "Wybierz projekt i maszynę",
+  "9434b787c3f378a4": "To urządzenie jest z nim sparowane i może zarządzać wiedzą jego projektów.",
+  "33ddcaa085c285cd": ["Połącz z ", ["label"]],
   "b06fac0b740a4a3e": "Wiki",
   "bbb056dfb2f5537f": "Artefakty",
   "9a7160012020a576": "Pamięć",
@@ -15460,10 +15471,20 @@
     ["wikiPages"],
     " stron wiki."
   ],
-  "411c4301c7b5e724": "Ten projekt nie istnieje.",
   "6dd5cf9e2fc09877": "Wiedza projektu jest wyłączona dla tego projektu.",
   "46dd1c4eaaa202a0": "Otwórz ustawienia",
   "f59522cc23b6e622": "Wróć do czatów",
+  "411c4301c7b5e724": "Ten projekt nie istnieje.",
+  "cc896bdd5a6e07c2": [
+    "Ten projekt znajduje się na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Połącz się, aby zarządzać jego wiedzą."
+  ],
+  "c404674ac931b4cd": "Łączenie…",
+  "90f46dbf8782cfde": "Połącz",
   "24c0237ec82ed033": "Wiedza",
   "78bbf75c62b8474a": "Eksportuj migawkę",
   "4a1914b6341c7fa9": "Importuj migawkę…",
@@ -18632,7 +18653,6 @@
     "."
   ],
   "8d451339377ffb8c": "If sign-in doesn't return to KCode, paste the URL from the final localhost page.",
-  "90f46dbf8782cfde": "Połącz",
   "2c2103f711ffceb5": "Wypróbuj logowanie w przeglądarce",
   "f2400365e53495c3": "Inne sposoby połączenia",
   "123e1f4e9ccef048": "Use KCode desktop for automatic return",

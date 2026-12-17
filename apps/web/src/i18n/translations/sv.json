@@ -14244,6 +14244,17 @@
   "ebe0661100f99fc4": "Ladda ner en säkerhetskopia av projektets nuvarande kunskap först",
   "b68250412161c369": "Ersätt kunskap",
   "f951150948d949c0": "Sammanfoga kunskap",
+  "5633e7cdfd3ed251": [
+    ["label"],
+    " går inte att nå från den här enheten. Anslut till ett nätverk som den finns på, till exempel dess Tailscale-nätverk, och försök igen."
+  ],
+  "a7a93ee50fe84db0": [
+    ["label"],
+    " behöver en parkod. Skapa en på den och lägg sedan till den på den här enheten som en miljö."
+  ],
+  "14d5bb52a9126b74": "Välj projekt och maskin",
+  "9434b787c3f378a4": "Den här enheten är ihopparad med den och kan hantera projektets kunskap.",
+  "33ddcaa085c285cd": ["Anslut till ", ["label"]],
   "b06fac0b740a4a3e": "Wiki",
   "bbb056dfb2f5537f": "Artefakter",
   "9a7160012020a576": "Minne",
@@ -14259,10 +14270,20 @@
     ["wikiPages"],
     " wikisidor."
   ],
-  "411c4301c7b5e724": "Det här projektet finns inte.",
   "6dd5cf9e2fc09877": "Projektkunskap är avstängt för det här projektet.",
   "46dd1c4eaaa202a0": "Öppna inställningar",
   "f59522cc23b6e622": "Tillbaka till chattar",
+  "411c4301c7b5e724": "Det här projektet finns inte.",
+  "cc896bdd5a6e07c2": [
+    "Projektet finns på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Anslut till den för att hantera dess kunskap."
+  ],
+  "c404674ac931b4cd": "Ansluter…",
+  "90f46dbf8782cfde": "Anslut",
   "24c0237ec82ed033": "Kunskap",
   "78bbf75c62b8474a": "Exportera snapshot",
   "4a1914b6341c7fa9": "Importera snapshot…",
@@ -17153,7 +17174,6 @@
     "."
   ],
   "8d451339377ffb8c": "If sign-in doesn't return to KCode, paste the URL from the final localhost page.",
-  "90f46dbf8782cfde": "Anslut",
   "2c2103f711ffceb5": "Prova att logga in i webbläsaren",
   "f2400365e53495c3": "Andra sätt att ansluta",
   "123e1f4e9ccef048": "Use KCode desktop for automatic return",

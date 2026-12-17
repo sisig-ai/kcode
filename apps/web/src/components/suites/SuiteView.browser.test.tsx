@@ -50,7 +50,15 @@ const state = vi.hoisted(() => ({
   runs: [] as ReadonlyArray<unknown>,
   chatViewProps: null as unknown,
   project: null as unknown,
+  projects: null as unknown as ReadonlyArray<unknown> | null,
   projectServerConfig: null as unknown,
+  serverConfigs: null as unknown as ReadonlyMap<EnvironmentId, unknown> | null,
+  environments: null as unknown as ReadonlyArray<unknown> | null,
+  readyEnvironmentIds: null as unknown as ReadonlyArray<EnvironmentId> | null,
+  linkedEnvironmentsByHost: null as unknown as ReadonlyMap<
+    EnvironmentId,
+    ReadonlyMap<EnvironmentId, string>
+  > | null,
   projectSummary: null as unknown as ProjectKnowledgeSummary,
   projectSummaryAtom: null as unknown as Atom.Writable<ProjectKnowledgeSummary | null>,
   projectCommands: null as unknown as {
@@ -246,13 +254,42 @@ vi.mock(import("../../state/entities"), () => ({
       ? { environmentId, projection: { runs: state.runs } }
       : null) as never,
   useProject: (() => state.project) as never,
-  useProjects: (() => (state.project === null ? [] : [state.project])) as never,
-  useProjectSnapshotReadyEnvironmentIds: (() => new Set([environmentId])) as never,
+  useProjects: (() => state.projects ?? (state.project === null ? [] : [state.project])) as never,
+  useProjectSnapshotReadyEnvironmentIds: (() =>
+    new Set(state.readyEnvironmentIds ?? [environmentId])) as never,
   useServerConfigs: (() =>
+    state.serverConfigs ??
     new Map(
       state.projectServerConfig === null ? [] : [[environmentId, state.projectServerConfig]],
     )) as never,
 }));
+vi.mock(import("../../state/environments"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useEnvironments: (() => {
+      if (state.environments !== null) {
+        return {
+          isReady: true,
+          networkStatus: "online",
+          environments: state.environments,
+          presentationById: new Map(),
+        };
+      }
+      return actual.useEnvironments();
+    }) as never,
+  };
+});
+vi.mock(import("../../state/peerLinks"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useLinkedEnvironmentsFor: ((_ids: unknown, enabled: boolean) =>
+      enabled && state.linkedEnvironmentsByHost !== null
+        ? { byHost: state.linkedEnvironmentsByHost, loading: false }
+        : { byHost: new Map(), loading: false }) as never,
+  };
+});
 vi.mock(import("../../state/session"), async (original) => {
   const actual = await original();
   return { ...actual, useEnvironmentScope: (() => state.canOperate) as never };
@@ -1085,9 +1122,15 @@ function resetProjectKnowledge(enabled = true) {
   state.inspectProjectSnapshot.mockReset();
   state.importProjectSnapshot.mockReset();
   state.project = knowledgeProject;
+  state.projects = null;
+  state.serverConfigs = null;
+  state.environments = null;
+  state.readyEnvironmentIds = null;
+  state.linkedEnvironmentsByHost = null;
   state.projectServerConfig = {
     scratchWorkspaceRoot: null,
     settings: { projectKnowledge: { enabled } },
+    environment: { platform: {} },
   };
   state.projectSummary = {
     projectId: knowledgeProjectId,
@@ -1137,15 +1180,22 @@ function resetProjectKnowledge(enabled = true) {
   state.deleteProjectArtifact.mockResolvedValue(AsyncResult.success({ removed: true }));
 }
 
-async function mountProjectKnowledge(tab: "memory" | "artifacts", artifact: string | null = null) {
+async function mountProjectKnowledge(
+  tab: "memory" | "artifacts",
+  artifact: string | null = null,
+  target?: {
+    readonly environmentId?: EnvironmentId;
+    readonly projectId?: ProjectId;
+  },
+) {
   const container = document.createElement("div");
   container.style.width = "900px";
   container.style.height = "900px";
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <ProjectKnowledgeView
-        environmentId={environmentId}
-        projectId={knowledgeProjectId}
+        environmentId={target?.environmentId ?? environmentId}
+        projectId={target?.projectId ?? knowledgeProjectId}
         tab={tab}
         artifact={artifact}
       />
@@ -1160,7 +1210,7 @@ it("shows the project's memory entries and Artifacts", async () => {
   await expect
     .element(memoryScreen.getByText("This project keeps its plan in an Artifact."))
     .toBeVisible();
-  await expect.element(memoryScreen.getByText("Web App")).toBeVisible();
+  await expect.element(memoryScreen.getByText("Web App").first()).toBeVisible();
   expect(state.listProjectMemories).toHaveBeenCalledWith({
     environmentId,
     input: { projectId: knowledgeProjectId, limit: 10 },
@@ -1519,4 +1569,174 @@ it("rereads the memory panel after a successful import", async () => {
 
   await expect.element(screen.getByText("Imported memory")).toBeVisible();
   expect(state.listProjectMemories.mock.calls.length).toBeGreaterThanOrEqual(2);
+});
+
+const pickerServerConfig = {
+  scratchWorkspaceRoot: null,
+  settings: { projectKnowledge: { enabled: true } },
+  environment: { platform: {} },
+};
+
+it("lists projects across connected machines and navigates when one is chosen", async () => {
+  resetProjectKnowledge();
+  const secondEnvironmentId = EnvironmentId.make("environment-api");
+  const secondProjectId = ProjectId.make("project-api");
+  state.environments = [
+    {
+      environmentId,
+      label: "Laptop",
+      connection: { phase: "connected" },
+      serverConfig: pickerServerConfig,
+    },
+    {
+      environmentId: secondEnvironmentId,
+      label: "Server",
+      connection: { phase: "connected" },
+      serverConfig: pickerServerConfig,
+    },
+  ];
+  state.projects = [
+    knowledgeProject,
+    {
+      ...knowledgeProject,
+      id: secondProjectId,
+      environmentId: secondEnvironmentId,
+      title: "API",
+      workspaceRoot: "/work/api",
+    },
+  ];
+  state.serverConfigs = new Map([
+    [environmentId, pickerServerConfig],
+    [secondEnvironmentId, pickerServerConfig],
+  ]);
+  await using screen = await mountProjectKnowledge("memory");
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+  await userEvent.click(screen.getByRole("button", { name: "Choose a project and machine" }));
+  await expect.element(page.getByText("Laptop")).toBeVisible();
+  await expect.element(page.getByText("Server")).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitemradio", { name: "Web App" }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.click(page.getByRole("menuitemradio", { name: "API" }));
+
+  expect(navigate).toHaveBeenCalledWith({
+    to: "/projects/$environmentId/$projectId/knowledge/memory",
+    params: { environmentId: secondEnvironmentId, projectId: secondProjectId },
+    search: {},
+  });
+});
+
+it("lists a linked machine with a Connect row", async () => {
+  resetProjectKnowledge();
+  const linkedId = EnvironmentId.make("environment-workstation");
+  state.environments = [
+    {
+      environmentId,
+      label: "Laptop",
+      connection: { phase: "connected" },
+      serverConfig: pickerServerConfig,
+    },
+  ];
+  state.projects = [knowledgeProject];
+  state.serverConfigs = new Map([[environmentId, pickerServerConfig]]);
+  state.linkedEnvironmentsByHost = new Map([[environmentId, new Map([[linkedId, "Workstation"]])]]);
+  await using screen = await mountProjectKnowledge("memory");
+
+  await userEvent.click(screen.getByRole("button", { name: "Choose a project and machine" }));
+  await expect
+    .element(page.getByRole("menuitem", { name: "Connect to Workstation" }))
+    .toBeVisible();
+});
+
+it("offers to connect when the project is on a linked machine", async () => {
+  resetProjectKnowledge();
+  const linkedId = EnvironmentId.make("environment-workstation");
+  const linkedProjectId = ProjectId.make("project-remote");
+  state.project = null;
+  state.readyEnvironmentIds = [linkedId];
+  state.environments = [
+    {
+      environmentId,
+      label: "Laptop",
+      connection: { phase: "connected" },
+      serverConfig: pickerServerConfig,
+    },
+  ];
+  state.linkedEnvironmentsByHost = new Map([[environmentId, new Map([[linkedId, "Workstation"]])]]);
+  await using screen = await mountProjectKnowledge("memory", null, {
+    environmentId: linkedId,
+    projectId: linkedProjectId,
+  });
+
+  await expect
+    .element(
+      screen.getByText(/This project is on Workstation\. Connect to it to manage its knowledge\./),
+    )
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  expect(screen.getByText("This project does not exist.").query()).toBeNull();
+});
+
+it("imports a snapshot from another connected project without downloading", async () => {
+  resetProjectKnowledge();
+  const sourceEnvironmentId = EnvironmentId.make("environment-source");
+  const sourceProjectId = ProjectId.make("project-source");
+  state.environments = [
+    {
+      environmentId,
+      label: "Laptop",
+      connection: { phase: "connected" },
+      serverConfig: pickerServerConfig,
+    },
+    {
+      environmentId: sourceEnvironmentId,
+      label: "Server",
+      connection: { phase: "connected" },
+      serverConfig: pickerServerConfig,
+    },
+  ];
+  state.projects = [
+    knowledgeProject,
+    {
+      ...knowledgeProject,
+      id: sourceProjectId,
+      environmentId: sourceEnvironmentId,
+      title: "Source App",
+      workspaceRoot: "/work/source",
+    },
+  ];
+  state.serverConfigs = new Map([
+    [environmentId, pickerServerConfig],
+    [sourceEnvironmentId, pickerServerConfig],
+  ]);
+  state.exportProjectSnapshot.mockResolvedValue(AsyncResult.success(knowledgeSnapshot));
+  state.inspectProjectSnapshot.mockResolvedValue(AsyncResult.success(emptyInspection));
+  await using screen = await mountProjectKnowledge("memory");
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+  await userEvent.click(screen.getByRole("button", { name: "Project knowledge actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Import snapshot…" }));
+  (
+    page.getByRole("button", { name: "From another project" }).element() as HTMLButtonElement
+  ).click();
+  const sourceSelect = page.getByRole("combobox", { name: "Source project" });
+  await expect.element(sourceSelect).toBeVisible();
+  (sourceSelect.element() as HTMLElement).click();
+  const option = page.getByRole("option", { name: "Source App" });
+  await expect.element(option).toBeVisible();
+  (option.element() as HTMLElement).click();
+
+  await vi.waitFor(() =>
+    expect(state.exportProjectSnapshot).toHaveBeenCalledWith({
+      environmentId: sourceEnvironmentId,
+      input: { projectId: sourceProjectId },
+    }),
+  );
+  expect(state.inspectProjectSnapshot).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: knowledgeProjectId, snapshot: knowledgeSnapshot },
+  });
+  await expect.element(page.getByText(/Repository: github\.com\/example\/web-app/)).toBeVisible();
+  expect(click).not.toHaveBeenCalled();
 });

@@ -14100,6 +14100,17 @@
   "ebe0661100f99fc4": "Download a backup of this project's current knowledge first",
   "b68250412161c369": "Replace knowledge",
   "f951150948d949c0": "Merge knowledge",
+  "5633e7cdfd3ed251": [
+    ["label"],
+    " is not reachable from this device. Join a network it is on, such as its Tailscale network, and try again."
+  ],
+  "a7a93ee50fe84db0": [
+    ["label"],
+    " needs a pairing code. Create one on it, then add it to this device as an environment."
+  ],
+  "14d5bb52a9126b74": "Choose a project and machine",
+  "9434b787c3f378a4": "This device is paired with it and can manage its project knowledge.",
+  "33ddcaa085c285cd": ["Connect to ", ["label"]],
   "b06fac0b740a4a3e": "Wiki",
   "bbb056dfb2f5537f": "Artifacts",
   "9a7160012020a576": "Memory",
@@ -14115,10 +14126,20 @@
     ["wikiPages"],
     " wiki pages."
   ],
-  "411c4301c7b5e724": "This project does not exist.",
   "6dd5cf9e2fc09877": "Project knowledge is off for this project.",
   "46dd1c4eaaa202a0": "Open settings",
   "f59522cc23b6e622": "Back to chats",
+  "411c4301c7b5e724": "This project does not exist.",
+  "cc896bdd5a6e07c2": [
+    "This project is on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Connect to it to manage its knowledge."
+  ],
+  "c404674ac931b4cd": "Connecting…",
+  "90f46dbf8782cfde": "Connect",
   "24c0237ec82ed033": "Knowledge",
   "78bbf75c62b8474a": "Export snapshot",
   "4a1914b6341c7fa9": "Import snapshot…",
@@ -17040,7 +17061,6 @@
     "."
   ],
   "8d451339377ffb8c": "If sign-in doesn't return to KCode, paste the URL from the final localhost page.",
-  "90f46dbf8782cfde": "Connect",
   "2c2103f711ffceb5": "Try sign-in in your browser",
   "f2400365e53495c3": "Other ways to connect",
   "123e1f4e9ccef048": "Use KCode desktop for automatic return",
