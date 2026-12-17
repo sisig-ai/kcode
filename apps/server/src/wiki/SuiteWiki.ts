@@ -10,10 +10,12 @@ import {
   type WikiPage,
   type WikiRunDetail,
   type WikiRunSummary,
+  type WikiSchedule,
   type WikiSearchHit,
   suiteScopeId,
 } from "@kcode/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -40,6 +42,8 @@ import {
   type WikiExtraSource,
   type WikiScopeAdapter,
   type WikiScopeInfo,
+  type WikiSynthesizeOptions,
+  type WikiSynthesizeResult,
 } from "./WikiEngine.ts";
 
 export { runLimits, SuiteWikiError } from "./WikiEngine.ts";
@@ -65,8 +69,18 @@ export class SuiteWiki extends Context.Service<
       suiteId: SuiteId,
       enabled: boolean,
     ) => Effect.Effect<boolean, SuiteWikiError>;
+    readonly setSchedule: (
+      suiteId: SuiteId,
+      schedule: WikiSchedule,
+    ) => Effect.Effect<WikiSchedule, SuiteWikiError>;
     /** Claims a run synchronously and returns its id once the extract and weave work is forked. */
-    readonly synthesize: (suiteId: SuiteId) => Effect.Effect<string, SuiteWikiError>;
+    readonly synthesize: {
+      (suiteId: SuiteId): Effect.Effect<string, SuiteWikiError>;
+      (
+        suiteId: SuiteId,
+        options: { readonly trigger: "daily" },
+      ): Effect.Effect<WikiSynthesizeResult, SuiteWikiError>;
+    };
     readonly lint: (
       suiteId: SuiteId,
     ) => Effect.Effect<
@@ -150,6 +164,8 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
   const refresh = suites.refresh.pipe(
     Effect.catchCause((cause) => Effect.logWarning("SuiteWiki.refresh-failed", { cause })),
   );
@@ -202,6 +218,7 @@ const make = Effect.gen(function* () {
             : {
                 archived: row.archivedAt !== null,
                 wikiEnabled: row.wikiEnabled === 1,
+                schedule: row.schedule === "daily" ? ("daily" as const) : ("off" as const),
                 anchorThreadId: row.coordinatorThreadId,
               },
         ),
@@ -212,7 +229,7 @@ const make = Effect.gen(function* () {
     markMovedAway,
     fence,
     fenceWritable,
-    refresh,
+    refresh: (_scopeId: string) => refresh,
     defaultModelSelection: Effect.fnUntraced(function* (_scopeId: string, info: WikiScopeInfo) {
       const threadId = info.anchorThreadId;
       if (threadId === null) {
@@ -330,6 +347,26 @@ const make = Effect.gen(function* () {
 
   const engine = yield* makeWikiEngine(adapter);
 
+  function synthesizeFor(suiteId: SuiteId): Effect.Effect<string, SuiteWikiError>;
+  function synthesizeFor(
+    suiteId: SuiteId,
+    options: { readonly trigger: "daily" },
+  ): Effect.Effect<WikiSynthesizeResult, SuiteWikiError>;
+  function synthesizeFor(
+    suiteId: SuiteId,
+    options?: WikiSynthesizeOptions,
+  ): Effect.Effect<string | WikiSynthesizeResult, SuiteWikiError> {
+    return engine.synthesize(suiteId, options).pipe(
+      Effect.flatMap((result): Effect.Effect<string | WikiSynthesizeResult, SuiteWikiError> => {
+        if (options?.trigger === "daily") return Effect.succeed(result);
+        if (result.runId === null) {
+          return Effect.fail(new SuiteWikiError({ reason: "Could not start the wiki run." }));
+        }
+        return Effect.succeed(result.runId);
+      }),
+    );
+  }
+
   return SuiteWiki.of({
     index: Effect.fnUntraced(function* (suiteId: SuiteId) {
       return yield* engine.index(suiteId);
@@ -352,9 +389,17 @@ const make = Effect.gen(function* () {
     setEnabled: Effect.fnUntraced(function* (suiteId: SuiteId, enabled: boolean) {
       return yield* engine.setEnabled(suiteId, enabled);
     }),
-    synthesize: Effect.fnUntraced(function* (suiteId: SuiteId) {
-      return yield* engine.synthesize(suiteId);
+    setSchedule: Effect.fnUntraced(function* (suiteId: SuiteId, schedule: WikiSchedule) {
+      const updatedAt = yield* nowIso;
+      yield* withSql(SuiteWikiSources.setWikiSchedule({ suiteId, schedule, updatedAt })).pipe(
+        Effect.mapError(
+          () => new SuiteWikiError({ reason: "Could not change the wiki schedule." }),
+        ),
+      );
+      yield* refresh;
+      return schedule;
     }),
+    synthesize: synthesizeFor as SuiteWiki["Service"]["synthesize"],
     lint: Effect.fnUntraced(function* (suiteId: SuiteId) {
       return yield* engine.lint(suiteId);
     }),

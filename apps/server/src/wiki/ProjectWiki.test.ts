@@ -1,0 +1,663 @@
+// oxlint-disable effecttsgo/global-date -- fixed instants and ISO fixtures; stored strings are compared.
+import { type ModelSelection, ProjectId, ThreadId, TextGenerationError } from "@kcode/contracts";
+import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
+import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ProjectWiki from "./ProjectWiki.ts";
+
+const BASE_MS = Date.parse("2026-07-10T04:30:00.000Z");
+const WORKSPACE_ROOT = "/tmp/wiki-workspace-root-secret";
+const PROJECT = ProjectId.make("project-a");
+const PROJECT_B = ProjectId.make("project-b");
+const THREAD = ThreadId.make("thread:1");
+const THREAD_B = ThreadId.make("thread:2");
+const CODEX: ModelSelection = {
+  instanceId: "codex" as ModelSelection["instanceId"],
+  model: "gpt-5.4",
+};
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+interface Harness {
+  calls: Array<{
+    readonly prompt: string;
+    readonly modelSelection: ModelSelection;
+    readonly timeoutMs: number | undefined;
+  }>;
+  replies: string[];
+  fallback: ((prompt: string) => string) | null;
+  failGeneration: boolean;
+  readonly threadIds: Map<string, ThreadId[]>;
+  readonly projections: Map<string, unknown>;
+  setThread: (projectId: ProjectId, threadId: ThreadId, model: ModelSelection | null) => void;
+}
+
+const extractReply = (
+  units: ReadonlyArray<{
+    readonly unit: string;
+    readonly claims?: ReadonlyArray<unknown>;
+    readonly nothingDurable?: boolean;
+  }>,
+): string => JSON.stringify({ units });
+
+const claim = (input: {
+  readonly text: string;
+  readonly quote: string;
+  readonly target?: string;
+  readonly newPage?: { readonly slug: string; readonly title: string; readonly category: string };
+}): Record<string, unknown> => ({ ...input });
+
+const weaveReply = (input: {
+  readonly edits: ReadonlyArray<{
+    readonly op: string;
+    readonly path: string;
+    readonly text: string;
+  }>;
+  readonly uses?: ReadonlyArray<{ readonly marker: string; readonly claim: string }>;
+  readonly unused?: ReadonlyArray<{ readonly claim: string; readonly reason: string }>;
+  readonly summary?: string;
+}): string =>
+  JSON.stringify({
+    baseRevision: 0,
+    summary: input.summary ?? "Updated.",
+    edits: input.edits,
+    uses: input.uses ?? [{ marker: "c1", claim: "c1" }],
+    unused: input.unused ?? [],
+  });
+
+const newPage = (slug: string, title: string, category: string) => ({ slug, title, category });
+
+const projectionOf = (threadId: ThreadId, model: ModelSelection | null) =>
+  ({
+    thread: {
+      id: threadId,
+      projectId: PROJECT,
+      worktreePath: null,
+      activeProviderThreadId: "provider-thread:1",
+    },
+    runs:
+      model === null
+        ? []
+        : [
+            {
+              id: "run:1",
+              threadId,
+              ordinal: 1,
+              status: "completed" as const,
+              requestedAt: DateTime.makeUnsafe(BASE_MS - 60_000),
+              startedAt: DateTime.makeUnsafe(BASE_MS - 60_000),
+              completedAt: DateTime.makeUnsafe(BASE_MS - 30_000),
+              modelSelection: model,
+            },
+          ],
+    messages: [],
+    runtimeRequests: [],
+    contextTransfers: [],
+    providerThreads: [],
+    providerTurns: [],
+    turnItems: [],
+  }) as unknown;
+
+const drain = (turns = 120) =>
+  Effect.gen(function* () {
+    for (let turn = 0; turn < turns; turn += 1) {
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 millis");
+    }
+  });
+
+const makeTest = () => {
+  const harness: Harness = {
+    calls: [],
+    replies: [],
+    fallback: null,
+    failGeneration: false,
+    threadIds: new Map(),
+    projections: new Map(),
+    setThread: (projectId, threadId, model) => {
+      const key = String(projectId);
+      const current = harness.threadIds.get(key);
+      if (current === undefined) harness.threadIds.set(key, [threadId]);
+      else if (!current.includes(threadId)) current.push(threadId);
+      harness.projections.set(String(threadId), projectionOf(threadId, model));
+    },
+  };
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+  const base = Layer.merge(database, migrations);
+  const projectStore = ProjectStore.layer.pipe(Layer.provide(base));
+  const projectKnowledge = ProjectKnowledge.layer.pipe(
+    Layer.provide(Layer.merge(base, projectStore)),
+  );
+  const settings = ServerSettings.layerTest({
+    dailyRollover: { time: "04:00", timeZone: "UTC" },
+    projectKnowledge: { enabled: true },
+  });
+  const projections = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+    listActiveThreads: ((projectId?: ProjectId) =>
+      Effect.succeed(
+        (projectId === undefined
+          ? [...harness.threadIds.values()].flat()
+          : (harness.threadIds.get(String(projectId)) ?? [])
+        ).map((id) => ({ id })),
+      )) as never,
+    getThreadProjection: ((threadId: ThreadId) =>
+      Effect.succeed(harness.projections.get(String(threadId)) ?? null)) as never,
+  } as never);
+  const providers = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+    getProviders: Effect.succeed([
+      { instanceId: CODEX.instanceId, driver: "codex", enabled: true, models: [] },
+    ]),
+  } as never);
+  const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+    isScratchProject: () => Effect.succeed(false),
+  } as never);
+  const textGeneration = Layer.succeed(TextGeneration.TextGeneration, {
+    generateAdvice: ((input: {
+      readonly prompt: string;
+      readonly modelSelection: ModelSelection;
+      readonly timeoutMs?: number | undefined;
+    }) =>
+      Effect.gen(function* () {
+        harness.calls.push({
+          prompt: input.prompt,
+          modelSelection: input.modelSelection,
+          timeoutMs: input.timeoutMs,
+        });
+        if (harness.failGeneration) {
+          return yield* new TextGenerationError({
+            operation: "generateAdvice",
+            detail: "boom",
+          });
+        }
+        const scripted = harness.replies.shift();
+        const advice =
+          scripted ?? (harness.fallback === null ? "" : harness.fallback(input.prompt));
+        return { advice };
+      })) as never,
+  } as never);
+  const wikiLayer = ProjectWiki.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        database,
+        settings,
+        projectStore,
+        projectKnowledge,
+        projections,
+        providers,
+        managedFolders,
+        textGeneration,
+      ),
+    ),
+  );
+  const run = <A, E>(
+    body: (context: {
+      readonly wiki: ProjectWiki.ProjectWiki["Service"];
+      readonly sql: SqlClient.SqlClient;
+      readonly harness: Harness;
+    }) => Effect.Effect<A, E>,
+  ) =>
+    Effect.gen(function* () {
+      const wiki = yield* ProjectWiki.ProjectWiki;
+      const sql = yield* SqlClient.SqlClient;
+      return yield* body({ wiki, sql, harness });
+    }).pipe(Effect.provide(Layer.merge(database, wikiLayer)), Effect.scoped);
+  return { harness, run };
+};
+
+const seedProject = (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+  options: {
+    readonly workspaceRoot?: string;
+    readonly deletedAt?: string | null;
+  } = {},
+) =>
+  sql`
+    INSERT INTO projection_projects
+      (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+    VALUES (
+      ${projectId}, ${String(projectId)}, ${options.workspaceRoot ?? WORKSPACE_ROOT}, '[]',
+      ${iso(BASE_MS - 86_400_000)}, ${iso(BASE_MS - 86_400_000)}, ${options.deletedAt ?? null}
+    )
+  `;
+
+const seedMemory = (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+  key: string,
+  text: string,
+  origin = "owner",
+  at = iso(BASE_MS - 3_600_000),
+) =>
+  sql`
+    INSERT INTO project_memories (project_id, key, text, kind, origin, updated_at)
+    VALUES (${projectId}, ${key}, ${text}, 'fact', ${origin}, ${at})
+  `;
+
+const seedArtifact = (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+  name: string,
+  content: string,
+) =>
+  sql`
+    INSERT INTO project_artifacts
+      (project_id, name, content, revision, updated_at, updated_by_thread_id)
+    VALUES (${projectId}, ${name}, ${content}, 1, ${iso(BASE_MS - 3_600_000)}, NULL)
+  `;
+
+const seedPage = (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+  input: {
+    readonly pageId: string;
+    readonly slug: string;
+    readonly body: string;
+    readonly revision?: number;
+  },
+) =>
+  Effect.gen(function* () {
+    const revision = input.revision ?? 1;
+    const at = iso(BASE_MS - 86_400_000);
+    yield* sql`
+      INSERT INTO project_wiki_pages
+        (project_id, page_id, slug, title, category, summary, body, revision, state,
+         compiled_through, updated_at, updated_by, created_at)
+      VALUES (
+        ${projectId}, ${input.pageId}, ${input.slug}, ${input.slug}, 'overview', 'A page.',
+        ${input.body}, ${revision}, 'active', ${at}, ${at}, 'seed', ${at}
+      )
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_page_revisions
+        (project_id, page_id, revision, run_id, title, category, summary, body, author,
+         created_at)
+      VALUES (
+        ${projectId}, ${input.pageId}, ${revision}, NULL, ${input.slug}, 'overview',
+        'A page.', ${input.body}, 'seed', ${at}
+      )
+    `;
+  });
+
+const copyWikiRows = (sql: SqlClient.SqlClient, from: ProjectId, to: ProjectId) =>
+  Effect.gen(function* () {
+    yield* sql`
+      INSERT INTO project_wiki_pages
+        (project_id, page_id, slug, title, category, summary, body, revision, state,
+         compiled_through, updated_at, updated_by, created_at)
+      SELECT ${to}, page_id, slug, title, category, summary, body, revision, state,
+             compiled_through, updated_at, updated_by, created_at
+      FROM project_wiki_pages WHERE project_id = ${from}
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_page_revisions
+        (project_id, page_id, revision, run_id, title, category, summary, body, author,
+         created_at)
+      SELECT ${to}, page_id, revision, run_id, title, category, summary, body, author, created_at
+      FROM project_wiki_page_revisions WHERE project_id = ${from}
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_claims
+        (project_id, claim_id, run_id, source_kind, source_ref, source_version, source_origin,
+         source_at, unit, unit_hash, quote, text, target_slug, target_title, target_category,
+         state, page_id, marker, drop_reason, quote_state, created_at)
+      SELECT ${to}, claim_id, run_id, source_kind, source_ref, source_version, source_origin,
+             source_at, unit, unit_hash, quote, text, target_slug, target_title, target_category,
+             state, page_id, marker, drop_reason, quote_state, created_at
+      FROM project_wiki_claims WHERE project_id = ${from}
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_source_state
+        (project_id, source_kind, source_ref, version, units_json, extracted_run_id,
+         extracted_at)
+      SELECT ${to}, source_kind, source_ref, version, units_json, extracted_run_id, extracted_at
+      FROM project_wiki_source_state WHERE project_id = ${from}
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_runs
+        (project_id, run_id, kind, trigger, local_date, state, epoch, claimed_at, attempts,
+         next_attempt_at, model_json, calls, input_chars, plan_json, result_json, summary,
+         undoes_run_id, created_at, applied_at)
+      SELECT ${to}, run_id, kind, trigger, local_date, state, epoch, claimed_at, attempts,
+             next_attempt_at, model_json, calls, input_chars, plan_json, result_json, summary,
+             undoes_run_id, created_at, applied_at
+      FROM project_wiki_runs WHERE project_id = ${from}
+    `;
+  });
+
+const runRows = (sql: SqlClient.SqlClient, projectId?: ProjectId) =>
+  projectId === undefined
+    ? sql<{ readonly runId: string; readonly state: string; readonly trigger: string }>`
+        SELECT run_id AS "runId", state, trigger FROM project_wiki_runs
+        ORDER BY created_at, rowid
+      `
+    : sql<{ readonly runId: string; readonly state: string; readonly trigger: string }>`
+        SELECT run_id AS "runId", state, trigger FROM project_wiki_runs
+        WHERE project_id = ${projectId}
+        ORDER BY created_at, rowid
+      `;
+
+const pageRows = (sql: SqlClient.SqlClient, projectId?: ProjectId) =>
+  projectId === undefined
+    ? sql<{ readonly slug: string; readonly revision: number; readonly body: string }>`
+        SELECT slug, revision, body FROM project_wiki_pages ORDER BY slug
+      `
+    : sql<{ readonly slug: string; readonly revision: number; readonly body: string }>`
+        SELECT slug, revision, body FROM project_wiki_pages
+        WHERE project_id = ${projectId}
+        ORDER BY slug
+      `;
+
+const claimRows = (sql: SqlClient.SqlClient, projectId: ProjectId) =>
+  sql<{
+    readonly claimId: string;
+    readonly state: string;
+    readonly targetSlug: string;
+  }>`
+    SELECT claim_id AS "claimId", state, target_slug AS "targetSlug"
+    FROM project_wiki_claims
+    WHERE project_id = ${projectId}
+  `;
+
+const wikiTables = [
+  "project_wiki_pages",
+  "project_wiki_page_revisions",
+  "project_wiki_claims",
+  "project_wiki_source_state",
+  "project_wiki_runs",
+] as const;
+
+const assertNoWorkspacePath = (sql: SqlClient.SqlClient, root: string) =>
+  Effect.gen(function* () {
+    for (const table of wikiTables) {
+      const rows = yield* sql<Record<string, unknown>>`SELECT * FROM ${sql.literal(table)}`;
+      for (const row of rows) {
+        for (const value of Object.values(row)) {
+          if (typeof value === "string") assert.notInclude(value, root);
+        }
+      }
+    }
+  });
+
+it.effect(
+  "enables the wiki, compiles project memory and Artifacts into a reviewable plan, applies, reads, searches, lints and undoes",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedProject(sql, PROJECT);
+        harness.setThread(PROJECT, THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        assert.isTrue(yield* wiki.setEnabled(PROJECT, true));
+        yield* seedMemory(sql, PROJECT, "merge-policy", "Never merge on Fridays.");
+        yield* seedArtifact(sql, PROJECT, "plan.md", "# Plan\n\nThe parser ships first.");
+        harness.replies.push(
+          extractReply([
+            {
+              unit: "u1",
+              claims: [
+                claim({
+                  text: "Never merge on Fridays.",
+                  quote: "Never merge on Fridays.",
+                  newPage: newPage("project-rules", "Project rules", "decisions"),
+                }),
+              ],
+            },
+            {
+              unit: "u2",
+              claims: [
+                claim({
+                  text: "The parser ships first.",
+                  quote: "The parser ships first.",
+                  newPage: newPage("project-rules", "Project rules", "decisions"),
+                }),
+              ],
+            },
+          ]),
+          weaveReply({
+            edits: [
+              {
+                op: "add_section",
+                path: "Rules",
+                text: "Never merge on Fridays. [^c1]\n\nThe parser ships first. [^c2]",
+              },
+            ],
+            uses: [
+              { marker: "c1", claim: "c1" },
+              { marker: "c2", claim: "c2" },
+            ],
+            unused: [],
+          }),
+        );
+        const runId = yield* wiki.synthesize(PROJECT);
+        yield* drain();
+        const rows = yield* runRows(sql, PROJECT);
+        assert.lengthOf(rows, 1);
+        assert.equal(rows[0]?.state, "planned");
+        assert.lengthOf(yield* pageRows(sql, PROJECT), 0);
+        const planned = yield* wiki.readRun(PROJECT, runId);
+        assert.lengthOf(planned.pages, 1);
+        assert.equal(planned.pages[0]?.outcome, "pending");
+        assert.isTrue(harness.calls.length > 0);
+        assert.isTrue(
+          harness.calls.every(
+            (call) =>
+              call.modelSelection.instanceId === CODEX.instanceId &&
+              call.modelSelection.model === CODEX.model,
+          ),
+        );
+        assert.include(harness.calls[0]?.prompt ?? "", "Never merge on Fridays.");
+        assert.include(harness.calls[0]?.prompt ?? "", "The parser ships first.");
+
+        const applied = yield* wiki.applyRun(PROJECT, runId);
+        assert.equal(applied.pages[0]?.outcome, "applied");
+        const page = yield* wiki.readPage(PROJECT, "project-rules");
+        assert.include(page.body, "Never merge on Fridays.");
+        const refs = page.citations.map(
+          (citation) => `${citation.sourceKind}:${citation.sourceRef}`,
+        );
+        assert.include(refs, "memory:merge-policy");
+        assert.include(refs, "artifact:plan.md");
+
+        const hits = yield* wiki.search(PROJECT, "parser");
+        assert.isTrue(hits.some((hit) => hit.slug === "project-rules"));
+        const index = yield* wiki.index(PROJECT);
+        assert.isTrue(index.enabled);
+        assert.equal(index.schedule, "off");
+
+        yield* assertNoWorkspacePath(sql, WORKSPACE_ROOT);
+
+        yield* sql`
+          UPDATE project_artifacts
+          SET content = 'Rewritten.', revision = 2, updated_at = ${iso(BASE_MS + 1_000)}
+          WHERE project_id = ${PROJECT} AND name = 'plan.md'
+        `;
+        const lint = yield* wiki.lint(PROJECT);
+        assert.isTrue(lint.findings.some((finding) => finding.kind === "source_changed"));
+
+        yield* wiki.undoRun(PROJECT, runId);
+        assert.lengthOf(yield* pageRows(sql, PROJECT), 0);
+        yield* assertNoWorkspacePath(sql, WORKSPACE_ROOT);
+      }),
+    );
+  },
+);
+
+it.effect("setSchedule stores the schedule without clearing enabled", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedProject(sql, PROJECT);
+      harness.setThread(PROJECT, THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.setEnabled(PROJECT, true);
+      assert.equal(yield* wiki.setSchedule(PROJECT, "daily"), "daily");
+      const index = yield* wiki.index(PROJECT);
+      assert.equal(index.schedule, "daily");
+      assert.isTrue(index.enabled);
+      yield* wiki.setEnabled(PROJECT, false);
+      yield* wiki.setEnabled(PROJECT, true);
+      const rows = yield* sql<{
+        readonly wikiEnabled: number;
+        readonly wikiSchedule: string;
+      }>`
+        SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule"
+        FROM project_knowledge WHERE project_id = ${PROJECT}
+      `;
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]?.wikiEnabled, 1);
+      assert.equal(rows[0]?.wikiSchedule, "daily");
+    }),
+  );
+});
+
+it.effect("refuses a project whose wiki is off and a deleted project", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedProject(sql, PROJECT);
+      harness.setThread(PROJECT, THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      const off = yield* Effect.flip(wiki.synthesize(PROJECT));
+      assert.equal(off.reason, "The wiki is off for this project.");
+      assert.lengthOf(yield* runRows(sql, PROJECT), 0);
+
+      yield* wiki.setEnabled(PROJECT, true);
+      yield* sql`
+        UPDATE projection_projects SET deleted_at = ${iso(BASE_MS)} WHERE project_id = ${PROJECT}
+      `;
+      const synthesized = yield* Effect.flip(wiki.synthesize(PROJECT));
+      assert.equal(synthesized.reason, "This project is archived.");
+      const enabled = yield* Effect.flip(wiki.setEnabled(PROJECT, true));
+      assert.equal(enabled.reason, "This project was removed.");
+      assert.lengthOf(yield* runRows(sql, PROJECT), 0);
+    }),
+  );
+});
+
+it.effect("two projects that share page_id, claim_id and run_id stay fully isolated", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedProject(sql, PROJECT);
+      yield* seedProject(sql, PROJECT_B);
+      harness.setThread(PROJECT, THREAD, CODEX);
+      harness.setThread(PROJECT_B, THREAD_B, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.setEnabled(PROJECT, true);
+      yield* wiki.setEnabled(PROJECT_B, true);
+      yield* seedPage(sql, PROJECT, {
+        pageId: "page-shared",
+        slug: "shared-page",
+        body: "## Notes\n\nOld text.",
+      });
+      yield* seedMemory(sql, PROJECT, "alpha", "Alpha fact is durable.");
+      yield* seedMemory(sql, PROJECT, "beta", "Beta fact is durable.");
+      harness.fallback = (prompt) => {
+        if (prompt.startsWith("# Extract claims")) return "";
+        const existing = prompt.includes("Page: [[");
+        return weaveReply({
+          edits: [
+            {
+              op: existing ? "append_to_section" : "add_section",
+              path: "Notes",
+              text: existing ? "Alpha fact is durable. [^c1]" : "Beta fact is durable. [^c1]",
+            },
+          ],
+        });
+      };
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Alpha fact is durable.",
+                quote: "Alpha fact is durable.",
+                target: "shared-page",
+              }),
+            ],
+          },
+          {
+            unit: "u2",
+            claims: [
+              claim({
+                text: "Beta fact is durable.",
+                quote: "Beta fact is durable.",
+                newPage: newPage("other", "Other", "overview"),
+              }),
+            ],
+          },
+        ]),
+      );
+      const runId = yield* wiki.synthesize(PROJECT);
+      yield* drain();
+      const planned = yield* wiki.readRun(PROJECT, runId);
+      assert.lengthOf(planned.pages, 2);
+      yield* copyWikiRows(sql, PROJECT, PROJECT_B);
+      yield* sql`
+          UPDATE project_wiki_pages SET body = '## Notes\n\nB only text.'
+          WHERE project_id = ${PROJECT_B} AND page_id = 'page-shared'
+        `;
+      const bPageBefore = yield* wiki.readPage(PROJECT_B, "shared-page");
+      assert.include(bPageBefore.body, "B only text.");
+      assert.equal(bPageBefore.pageId, "page-shared");
+
+      yield* wiki.rejectRun(PROJECT, runId, ["other"]);
+      const bAfterReject = yield* wiki.readRun(PROJECT_B, runId);
+      assert.equal(bAfterReject.run.state, "planned");
+      assert.isTrue(bAfterReject.pages.every((page) => page.outcome === "pending"));
+
+      const applied = yield* wiki.applyRun(PROJECT, runId);
+      assert.equal(applied.pages.find((page) => page.slug === "shared-page")?.outcome, "applied");
+      const aPage = yield* wiki.readPage(PROJECT, "shared-page");
+      assert.include(aPage.body, "Alpha fact is durable.");
+      const bPageAfterApply = yield* wiki.readPage(PROJECT_B, "shared-page");
+      assert.include(bPageAfterApply.body, "B only text.");
+      assert.equal(bPageAfterApply.revision, 1);
+      const bRunAfterApply = yield* wiki.readRun(PROJECT_B, runId);
+      assert.equal(bRunAfterApply.run.state, "planned");
+      assert.equal(
+        bRunAfterApply.pages.find((page) => page.slug === "shared-page")?.outcome,
+        "pending",
+      );
+      const bClaimsAfterApply = yield* claimRows(sql, PROJECT_B);
+      assert.isTrue(bClaimsAfterApply.length > 0);
+      assert.isTrue(bClaimsAfterApply.every((row) => row.state === "pending"));
+
+      const aClaimsBeforeUndo = yield* claimRows(sql, PROJECT);
+      const bClaimsBeforeUndo = yield* claimRows(sql, PROJECT_B);
+      yield* wiki.undoRun(PROJECT, runId);
+      const aPageAfterUndo = yield* wiki.readPage(PROJECT, "shared-page");
+      assert.include(aPageAfterUndo.body, "Old text.");
+      const bPageAfterUndo = yield* wiki.readPage(PROJECT_B, "shared-page");
+      assert.include(bPageAfterUndo.body, "B only text.");
+      assert.equal(bPageAfterUndo.revision, 1);
+      const bRunAfterUndo = yield* wiki.readRun(PROJECT_B, runId);
+      assert.equal(bRunAfterUndo.run.state, "planned");
+      assert.deepEqual(yield* claimRows(sql, PROJECT_B), bClaimsBeforeUndo);
+      assert.notDeepEqual(yield* claimRows(sql, PROJECT), aClaimsBeforeUndo);
+      const bRows = (yield* runRows(sql, PROJECT_B)).filter((row) => row.runId === runId);
+      assert.lengthOf(bRows, 1);
+      assert.equal(bRows[0]?.state, "planned");
+      const aRows = (yield* runRows(sql, PROJECT)).filter((row) => row.runId === runId);
+      assert.lengthOf(aRows, 1);
+      assert.equal(aRows[0]?.state, "undone");
+      yield* assertNoWorkspacePath(sql, WORKSPACE_ROOT);
+    }),
+  );
+});

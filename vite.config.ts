@@ -591,6 +591,7 @@ export default defineConfig({
           "apps/server/src/suite/SuiteMirror.ts",
           "apps/server/src/suite/SuiteService.ts",
           "apps/server/src/wiki/SuiteWiki.ts",
+          "apps/server/src/wiki/WikiEngine.ts",
         ],
         rules: { "kcode/require-error-cause": "off" },
       },

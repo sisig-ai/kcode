@@ -21,6 +21,9 @@ export type WikiRunKind = typeof WikiRunKind.Type;
 export const WikiRunTrigger = Schema.Literals(["user", "daily", "agent"]);
 export type WikiRunTrigger = typeof WikiRunTrigger.Type;
 
+export const WikiSchedule = Schema.Literals(["off", "daily"]);
+export type WikiSchedule = typeof WikiSchedule.Type;
+
 export const WikiRunState = Schema.Literals([
   "claimed",
   "planned",
@@ -163,6 +166,7 @@ export type WikiRunDetail = typeof WikiRunDetail.Type;
 /** What the reader needs on first load: the index and log pages, the page list, and counters. */
 export const WikiIndex = Schema.Struct({
   enabled: Schema.Boolean,
+  schedule: Schema.optionalKey(WikiSchedule),
   indexMarkdown: Schema.String,
   logMarkdown: Schema.String,
   pages: Schema.Array(WikiPageSummary),

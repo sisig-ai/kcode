@@ -33,6 +33,7 @@ import * as DailyRollover from "../rollover/DailyRollover.ts";
 import * as RolloverStore from "../rollover/RolloverStore.ts";
 import * as MemoryConsolidation from "../consolidation/MemoryConsolidation.ts";
 import * as SuiteWiki from "../wiki/SuiteWiki.ts";
+import * as ProjectWiki from "../wiki/ProjectWiki.ts";
 import * as SuiteKanban from "../kanban/SuiteKanban.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -300,6 +301,20 @@ const layerSuiteProvided = SuiteService.layer.pipe(
 const layerProjectKnowledgeProvided = ProjectKnowledge.layer.pipe(
   Layer.provide(ProjectStore.layer),
 );
+const layerTextGenerationProvided = TextGeneration.layer.pipe(
+  Layer.provide(ProviderInstallationGate.layer),
+);
+const layerSuiteWikiProvided = SuiteWiki.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      // oxlint-disable-next-line effecttsgo/layer-merge-all-with-dependencies -- The enclosing runtime layer provides this dependency; the wiring is unchanged from before the rule.
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      layerSuiteProvided,
+      layerTextGenerationProvided,
+    ),
+  ),
+);
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
   Layer.provide(layerProjectService),
   // Whether a thread came from a linked environment, which skips setup.
@@ -307,6 +322,17 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
 );
 const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
+);
+const layerProjectWikiProvided = ProjectWiki.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      layerProjectKnowledgeProvided,
+      layerManagedProjectFoldersProvided,
+      layerTextGenerationProvided,
+    ),
+  ),
 );
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
@@ -560,24 +586,15 @@ export const layerProduction = Layer.mergeAll(
         ProjectStore.layer,
         layerSuiteProvided,
         RolloverStore.layer,
-        TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+        layerTextGenerationProvided,
         layerMemoryConsolidationProvided,
       ),
     ),
   ),
   layerMemoryConsolidationProvided,
-  // The wiki service reads the same projection, settings and text generation as the rollover.
-  SuiteWiki.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        // oxlint-disable-next-line effecttsgo/layer-merge-all-with-dependencies -- The enclosing runtime layer provides this dependency; the wiring is unchanged from before the rule.
-        ProjectionStore.layer,
-        ProjectStore.layer,
-        layerSuiteProvided,
-        TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
-      ),
-    ),
-  ),
+  // The wiki services read the same projection, settings and text generation as the rollover.
+  layerSuiteWikiProvided,
+  layerProjectWikiProvided,
   SuiteKanban.layer.pipe(Layer.provide(layerSuiteProvided)),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

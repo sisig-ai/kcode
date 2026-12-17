@@ -34,3 +34,8 @@ export const suiteWikiScope = (suiteId: string): WikiScope => ({
   tables: SUITE_WIKI_TABLES,
   id: suiteId,
 });
+
+export const projectWikiScope = (projectId: string): WikiScope => ({
+  tables: PROJECT_WIKI_TABLES,
+  id: projectId,
+});

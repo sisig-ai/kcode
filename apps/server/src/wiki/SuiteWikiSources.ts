@@ -10,6 +10,7 @@ export interface WikiSuiteRow {
   readonly coordinatorThreadId: string;
   readonly archivedAt: string | null;
   readonly wikiEnabled: number;
+  readonly schedule: string;
 }
 
 export interface WikiReportRow {
@@ -62,10 +63,11 @@ export const readWikiSummary = Effect.fnUntraced(function* (suiteId: SuiteId) {
 export const readSuiteRow = Effect.fn("WikiStore.readSuiteRow")(function* (suiteId: SuiteId) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<WikiSuiteRow>`
-      SELECT coordinator_thread_id AS "coordinatorThreadId", archived_at AS "archivedAt",
-             wiki_enabled AS "wikiEnabled"
-      FROM suites
-      WHERE suite_id = ${suiteId}
+      SELECT s.coordinator_thread_id AS "coordinatorThreadId", s.archived_at AS "archivedAt",
+             s.wiki_enabled AS "wikiEnabled", COALESCE(w.schedule, 'off') AS "schedule"
+      FROM suites s
+      LEFT JOIN suite_wiki_schedules w ON w.suite_id = s.suite_id
+      WHERE s.suite_id = ${suiteId}
     `;
   return rows[0] ?? null;
 });
@@ -209,6 +211,21 @@ export const setWikiEnabled = Effect.fn("WikiStore.setWikiEnabled")(function* (i
   const sql = yield* SqlClient.SqlClient;
   yield* sql`
       UPDATE suites SET wiki_enabled = ${input.enabled ? 1 : 0} WHERE suite_id = ${input.suiteId}
+    `;
+});
+
+export const setWikiSchedule = Effect.fn("WikiStore.setWikiSchedule")(function* (input: {
+  readonly suiteId: SuiteId;
+  readonly schedule: "off" | "daily";
+  readonly updatedAt: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+      INSERT INTO suite_wiki_schedules (suite_id, schedule, updated_at)
+      VALUES (${input.suiteId}, ${input.schedule}, ${input.updatedAt})
+      ON CONFLICT (suite_id) DO UPDATE SET
+        schedule = excluded.schedule,
+        updated_at = excluded.updated_at
     `;
 });
 
