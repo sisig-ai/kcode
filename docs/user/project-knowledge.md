@@ -1,12 +1,19 @@
 # Project knowledge
 
-Project knowledge gives a project one shared record for its threads: **memory**, **Artifacts**, and a compiled **wiki**. It is kept on each machine, so a project on another machine has its own knowledge.
+Project knowledge gives a project one shared record for its threads: **memory**, **Artifacts**, and a compiled **wiki**. It is kept on each machine, so a project on another machine has its own knowledge. To copy it between projects or machines, use a [snapshot](#move-knowledge-with-a-snapshot).
 
 ## Open the Knowledge page
 
 Turn on **Project knowledge** in **Settings → General → Knowledge**, then open the project's Knowledge page from the project in the sidebar, the chat header menu, the command palette, or **Settings → Projects**. The page has **Wiki**, **Artifacts**, and **Memory** tabs.
 
-A project's threads share its memory and Artifacts. A thread in a Suite uses the Suite's memory, Artifacts, and wiki first, then its project's knowledge.
+On your phone or tablet, open **Knowledge** from a thread's menu or from the project's page in Settings, or open **Settings → Project knowledge** to pick any project. The mobile app has the same three tabs. Project knowledge is turned on from a computer.
+
+## Who sees what
+
+- A thread in a project reads and writes that project's knowledge, and no other project's.
+- A thread in a Suite uses the Suite's memory, Artifacts, and wiki first, then its own project's knowledge. Project knowledge there is for facts about the codebase that outlive the Suite.
+- Scratch threads have no project knowledge.
+- Maestro can read and write the knowledge of any project on its machine. Name the project when you ask, and it can search every project's wiki at once.
 
 ## Memory and Artifacts
 
@@ -16,9 +23,27 @@ A project's threads share its memory and Artifacts. A thread in a Suite uses the
 
 ## Wiki
 
-The **Wiki** tab holds cited pages built from the project's memory and Artifacts. Turn it on there or in **Settings → Wiki**. **Synthesize now** proposes page changes for you to review, **Lint wiki** finds stale or unmatched pages, and **Undo** reverts an applied run. Nothing changes until you approve it.
+The **Wiki** tab holds cited pages built from the project's memory and Artifacts. Turn it on there or in **Settings → Wiki**. **Synthesize now** proposes page changes for you to review, **Lint wiki** finds stale or unmatched pages, and **Undo** reverts an applied run. Nothing changes until you approve it. On mobile you apply or reject a run as a whole.
 
 Turn on **Compile daily** in the Wiki tab or in **Settings → Wiki** to build once a day. A daily run stops at review and waits for your approval; it uses model calls and counts toward the unattended limits in **Settings → Wiki**. By default the wiki uses the model of the project's newest thread. You can pin a model for all wikis in **Settings → Wiki**.
+
+## Projects on other machines
+
+The project picker in the Knowledge page header lists the projects on every machine this device is connected to. A machine that one of yours is [linked](./remote-access.md#link-another-environment) to, but that this device has not joined, shows **Connect to** with its name. Connecting pairs this device with that machine, and its projects then appear in the picker. Knowledge always stays on the machine that has the project.
+
+## Move knowledge with a snapshot
+
+A snapshot is one `.json` file with a project's memory, Artifacts, and wiki. It carries no folder paths and no machine details, so it imports into any project on any machine.
+
+- **Export snapshot**, in the Knowledge page's **⋯** menu, saves the file. On mobile it opens the share sheet.
+- **Import snapshot…** reads a file, or copies straight from another connected project on the web and desktop apps. KCode checks the file first and shows what it holds next to what the project has now.
+
+Choose how to import:
+
+- **Merge** adds the memory entries and Artifacts the project does not have yet. Everything already there stays as it is, entries you forgot stay forgotten, and the wiki is not changed.
+- **Replace** removes the project's memory, Artifacts, and wiki, then writes the snapshot's. Leave **Download a backup of this project's current knowledge first** checked to keep a way back: importing that backup with Replace restores the project.
+
+A file that was damaged or edited is refused, and so is an import while a wiki run is in progress. Search catches up with imported knowledge in the background.
 
 ## Settings
 
