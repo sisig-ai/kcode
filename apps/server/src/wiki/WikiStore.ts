@@ -386,6 +386,20 @@ export const claimedRun = Effect.fn("WikiStore.claimedRun")(function* (scope: Wi
   return rows[0] ?? null;
 });
 
+export const readLatestIngestRun = Effect.fn("WikiStore.readLatestIngestRun")(function* (
+  scope: WikiScope,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<WikiRunRow>`
+      SELECT ${sql.literal(runColumnsOf(scope))}
+      FROM ${sql.literal(scope.tables.runs)}
+      WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id} AND kind = 'ingest'
+      ORDER BY created_at DESC, rowid DESC
+      LIMIT 1
+    `;
+  return rows[0] ?? null;
+});
+
 export const readDailyRun = Effect.fn("WikiStore.readDailyRun")(function* (
   scope: WikiScope,
   localDate: string,

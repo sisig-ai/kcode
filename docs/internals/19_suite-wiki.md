@@ -2,7 +2,7 @@
 
 The wiki compiles a scope's sources into linked pages: Suite memory, Suite Artifacts, done Kanban cards, and finished member reports for a Suite, and project memory and project Artifacts for a project. [WikiEngine.ts](../../apps/server/src/wiki/WikiEngine.ts) runs the pipeline behind a scope adapter, [SuiteWiki.ts](../../apps/server/src/wiki/SuiteWiki.ts) and [ProjectWiki.ts](../../apps/server/src/wiki/ProjectWiki.ts) wire Suites and projects, [WikiStore.ts](../../apps/server/src/wiki/WikiStore.ts) owns the tables, [prompts.ts](../../apps/server/src/wiki/prompts.ts) holds the model-facing text, and [plan.ts](../../apps/server/src/wiki/plan.ts) verifies a plan before it can apply. Each scope's wiki is off by default.
 
-A scope can opt in to a `daily` schedule. The daily pass runs each scheduled Suite and project at the configured daily rollover time, even when daily rollover is off. It uses the unattended limits and stops at the reviewable plan: it never applies pages, and it spends no model calls when no source changed.
+A scope can opt in to a `daily` schedule. The daily pass runs each scheduled Suite and project once per local day, on the first scheduler tick after a server start (the last pass date is kept in memory, not persisted) and on the first tick in each later local day, even when daily rollover is off. The per-scope daily uniqueness stops a second daily run that day. It uses the unattended limits and stops at the reviewable plan: it never applies pages. It starts no run and spends no model calls when no source changed and the newest ingest run is still waiting for review (`planned`), or when no source changed and no claims are pending. A new or changed source starts a run.
 
 ## Sources are read-only
 

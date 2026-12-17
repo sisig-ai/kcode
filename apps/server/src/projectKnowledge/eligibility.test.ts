@@ -15,12 +15,23 @@ import { isKnowledgeProjectId, projectKnowledgeEligible } from "./eligibility.ts
 const ordinary = ProjectId.make("project:ordinary");
 const scratch = ProjectId.make("project:scratch");
 
-const layerManagedFolders = (scratchProjects: ReadonlySet<ProjectId>) =>
+const layerManagedFolders = (
+  scratchProjects: ReadonlySet<ProjectId>,
+  unknownProjects: ReadonlySet<ProjectId> = new Set(),
+) =>
   Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
     scratchRoot: Effect.succeedNone,
     settledScratchRoot: Effect.succeedNone,
     ensureScratchProject: Effect.die("unused ensureScratchProject"),
     isScratchProject: (projectId) => Effect.succeed(scratchProjects.has(projectId)),
+    scratchProjectState: (projectId) =>
+      Effect.succeed(
+        unknownProjects.has(projectId)
+          ? ("unknown" as const)
+          : scratchProjects.has(projectId)
+            ? ("scratch" as const)
+            : ("not-scratch" as const),
+      ),
     folderForThread: () => Effect.succeedNone,
     namedProjectsRoot: "/projects",
     createNamedProject: () => Effect.die("unused createNamedProject"),
@@ -30,11 +41,12 @@ const layerTest = (
   options: {
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly scratch?: ReadonlySet<ProjectId>;
+    readonly unknown?: ReadonlySet<ProjectId>;
   } = {},
 ) =>
   Layer.merge(
     ServerSettings.layerTest(options.settings ?? {}),
-    layerManagedFolders(options.scratch ?? new Set()),
+    layerManagedFolders(options.scratch ?? new Set(), options.unknown ?? new Set()),
   );
 
 const layerFailedSettings = Layer.effect(
@@ -71,6 +83,15 @@ it.effect("is not eligible for a scratch project", () =>
   Effect.gen(function* () {
     assert.isFalse(yield* projectKnowledgeEligible(scratch));
   }).pipe(Effect.provide(layerTest({ scratch: new Set([scratch]) }))),
+);
+
+it.effect(
+  "is not eligible while the scratch probe is unknown but stays eligible with no scratch root",
+  () =>
+    Effect.gen(function* () {
+      assert.isFalse(yield* projectKnowledgeEligible(scratch));
+      assert.isTrue(yield* projectKnowledgeEligible(ordinary));
+    }).pipe(Effect.provide(layerTest({ unknown: new Set([scratch]) }))),
 );
 
 it.effect("is not eligible when the setting is off", () =>

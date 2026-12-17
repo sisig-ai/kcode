@@ -110,6 +110,8 @@ const layerManagedFoldersTest = Layer.succeed(ManagedProjectFolders.ManagedProje
   settledScratchRoot: Effect.succeedNone,
   ensureScratchProject: Effect.die("unused ensureScratchProject"),
   isScratchProject: (projectId) => Effect.succeed(scratchProjectIds.has(projectId)),
+  scratchProjectState: (projectId) =>
+    Effect.succeed(scratchProjectIds.has(projectId) ? "scratch" : "not-scratch"),
   folderForThread: () => Effect.succeedNone,
   namedProjectsRoot: "/projects",
   createNamedProject: () => Effect.die("unused createNamedProject"),

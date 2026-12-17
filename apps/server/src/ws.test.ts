@@ -4251,6 +4251,7 @@ it.effect("project knowledge RPCs read and edit memory and Artifacts as the owne
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
           isScratchProject: () => Effect.succeed(false),
+          scratchProjectState: () => Effect.succeed("not-scratch" as const),
         }),
       ),
     );
@@ -4365,6 +4366,7 @@ it.effect("project wiki RPCs enable, read, search, schedule and review a project
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
           isScratchProject: () => Effect.succeed(false),
+          scratchProjectState: () => Effect.succeed("not-scratch" as const),
         }),
       ),
     );
@@ -4528,6 +4530,8 @@ it.effect("refuses project knowledge RPCs when the project is ineligible", () =>
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
           isScratchProject: (id) => Effect.succeed(id === scratchId),
+          scratchProjectState: (id) =>
+            Effect.succeed(id === scratchId ? ("scratch" as const) : ("not-scratch" as const)),
         }),
       ),
     );
@@ -4694,6 +4698,7 @@ it.effect("refuses project knowledge RPCs for a deleted project", () =>
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
           isScratchProject: () => Effect.succeed(false),
+          scratchProjectState: () => Effect.succeed("not-scratch" as const),
         }),
       ),
     );
@@ -4786,6 +4791,7 @@ it.effect("project knowledge subscription streams a summary without text or cont
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
           isScratchProject: () => Effect.succeed(false),
+          scratchProjectState: () => Effect.succeed("not-scratch" as const),
         }),
       ),
     );
@@ -4871,6 +4877,7 @@ it.effect("project knowledge subscription listens before reading the first summa
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: "/unused",
           isScratchProject: () => Effect.succeed(false),
+          scratchProjectState: () => Effect.succeed("not-scratch" as const),
         }),
       ),
     );

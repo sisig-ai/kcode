@@ -23,5 +23,6 @@ export const projectKnowledgeEligible = Effect.fn("ProjectKnowledge.eligible")(f
   if (!enabled) return false;
   if (!isKnowledgeProjectId(projectId)) return false;
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-  return yield* folders.isScratchProject(projectId).pipe(Effect.map((isScratch) => !isScratch));
+  const state = yield* folders.scratchProjectState(projectId);
+  return state === "not-scratch";
 });

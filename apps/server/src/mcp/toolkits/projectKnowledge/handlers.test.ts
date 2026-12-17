@@ -1,5 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@kcode/contracts";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -44,7 +50,6 @@ const scopeFor = (
     | {
         readonly projectId: ProjectId;
         readonly title: string;
-        readonly directTurn?: true;
       }
     | undefined,
 ): McpInvocationContext.McpInvocationScope => ({
@@ -61,13 +66,9 @@ const scopeFor = (
   ...(project === undefined ? {} : { project }),
 });
 
-const projectScope = (
-  id: ProjectId = projectId,
-  options: { readonly title?: string; readonly directTurn?: true } = {},
-) => ({
+const projectScope = (id: ProjectId = projectId, options: { readonly title?: string } = {}) => ({
   projectId: id,
   title: options.title ?? id,
-  ...(options.directTurn === true ? { directTurn: true as const } : {}),
 });
 
 const invoke = <Name extends keyof typeof ProjectKnowledgeToolkit.tools & string>(
@@ -99,15 +100,44 @@ const makeHarness = () => {
   const projectStore = ProjectStore.layer.pipe(Layer.provide(base));
   const knowledge = ProjectKnowledge.layer.pipe(Layer.provide(Layer.mergeAll(base, projectStore)));
   const settings = ServerSettings.layerTest({ projectKnowledge: { enabled: true } });
+  const directTurns = new Set<ThreadId>();
   const projections = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
     listActiveThreads: () => Effect.succeed([]),
     getThreadProjection: () => Effect.succeed(null),
+    getThreadRecords: (threadId: ThreadId, fields: ReadonlyArray<string>) => {
+      if (!directTurns.has(threadId)) {
+        return Effect.succeed(fields.includes("runs") ? { runs: [] } : { messages: [] });
+      }
+      return Effect.succeed(
+        fields.includes("runs")
+          ? {
+              runs: [
+                {
+                  id: "run:1",
+                  threadId,
+                  ordinal: 1,
+                  status: "running",
+                  userMessageId: MessageId.make("message:owner"),
+                },
+              ],
+            }
+          : {
+              messages: [
+                {
+                  id: MessageId.make("message:owner"),
+                  createdBy: "user",
+                },
+              ],
+            },
+      );
+    },
   } as never);
   const providers = Layer.succeed(ProviderRegistry.ProviderRegistry, {
     getProviders: Effect.succeed([]),
   } as never);
   const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
     isScratchProject: () => Effect.succeed(false),
+    scratchProjectState: () => Effect.succeed("not-scratch" as const),
   } as never);
   const textGeneration = Layer.succeed(TextGeneration.TextGeneration, {
     generateAdvice: () => Effect.succeed({ advice: "" }),
@@ -131,6 +161,7 @@ const makeHarness = () => {
     base,
     knowledge,
     wiki,
+    projections,
     McpToolAccessTestkit.liveThreadsLayer,
     Layer.succeed(McpInvocationContext.McpInvocationContext, scopeFor(projectScope())),
   );
@@ -148,7 +179,7 @@ const makeHarness = () => {
       const sql = yield* SqlClient.SqlClient;
       return yield* body(built, sql);
     }).pipe(Effect.provide(services), Effect.scoped);
-  return { run };
+  return { run, directTurns };
 };
 
 it.effect("project memory tools write, read, search, recall and forget one project's facts", () => {
@@ -217,9 +248,10 @@ it.effect(
     return harness.run(
       Effect.fnUntraced(function* (tools, sql) {
         yield* seedProject(sql, projectId, "Alpha");
-        const direct = scopeFor(projectScope(projectId, { title: "Alpha", directTurn: true }));
+        const direct = scopeFor(projectScope(projectId, { title: "Alpha" }));
         const member = scopeFor(projectScope(projectId, { title: "Alpha" }));
 
+        harness.directTurns.add(threadId);
         expect(
           yield* invoke(tools, direct, "project_memory_write", {
             key: "merge-policy",
@@ -229,6 +261,7 @@ it.effect(
         ).toMatchObject({
           entry: { key: "merge-policy", origin: "owner", kind: "preference" },
         });
+        harness.directTurns.delete(threadId);
         expect(
           yield* invoke(tools, member, "project_memory_write", {
             key: "spaces",

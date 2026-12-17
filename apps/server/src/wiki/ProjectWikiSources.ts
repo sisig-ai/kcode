@@ -55,6 +55,21 @@ export const setWikiEnabled = Effect.fn("ProjectWikiStore.setWikiEnabled")(funct
     `;
 });
 
+export const setWikiSchedule = Effect.fn("ProjectWikiStore.setWikiSchedule")(function* (input: {
+  readonly projectId: ProjectId;
+  readonly schedule: "off" | "daily";
+  readonly updatedAt: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+      INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
+      VALUES (${input.projectId}, 0, ${input.schedule}, ${input.updatedAt})
+      ON CONFLICT (project_id) DO UPDATE SET
+        wiki_schedule = excluded.wiki_schedule,
+        updated_at = excluded.updated_at
+    `;
+});
+
 export const listMemoryRows = Effect.fn("ProjectWikiStore.listMemoryRows")(function* (
   projectId: ProjectId,
 ) {

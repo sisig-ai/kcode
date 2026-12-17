@@ -504,6 +504,7 @@ const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.Manag
   settledScratchRoot: Effect.succeedNone,
   ensureScratchProject: Effect.die("unused ensureScratchProject"),
   isScratchProject: () => Effect.succeed(false),
+  scratchProjectState: () => Effect.succeed("not-scratch" as const),
   folderForThread: () => Effect.succeedNone,
   namedProjectsRoot: "/projects",
   createNamedProject: () => Effect.die("unused createNamedProject"),
@@ -4634,6 +4635,8 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
       settledScratchRoot: Effect.succeedSome(SCRATCH_ROOT),
       ensureScratchProject: Effect.succeed({ projectId: SCRATCH_PROJECT_ID }),
       isScratchProject: (projectId) => Effect.succeed(projectId === SCRATCH_PROJECT_ID),
+      scratchProjectState: (projectId) =>
+        Effect.succeed(projectId === SCRATCH_PROJECT_ID ? "scratch" : "not-scratch"),
       folderForThread: () => Effect.succeedNone,
       namedProjectsRoot: "/projects",
       createNamedProject: () => Effect.die("unused createNamedProject"),

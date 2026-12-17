@@ -118,6 +118,10 @@ export class ManagedProjectFolders extends Context.Service<
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
     readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /** `unknown` while the scratch-root Git probe has failed; `not-scratch` when no scratch root exists here. */
+    readonly scratchProjectState: (
+      projectId: ProjectId,
+    ) => Effect.Effect<"scratch" | "not-scratch" | "unknown">;
     readonly folderForThread: (input: {
       readonly projectId: ProjectId;
       readonly threadId: ThreadId;
@@ -309,7 +313,26 @@ const make = Effect.gen(function* () {
     Result.isSuccess(probed)
       ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
       : Effect.succeedNone;
-  const scratchRoot = scratchProbe.pipe(Effect.flatMap(rootFromProbe));
+  type ScratchRootStatus =
+    | { readonly status: "ready"; readonly root: string }
+    | { readonly status: "unknown" }
+    | { readonly status: "unavailable" };
+  const scratchRootStatus: Effect.Effect<ScratchRootStatus> = scratchProbe.pipe(
+    Effect.flatMap((probed): Effect.Effect<ScratchRootStatus> =>
+      Result.isSuccess(probed)
+        ? scratchProjectRoot(probed.success).pipe(
+            Effect.map((root) => ({ status: "ready" as const, root })),
+          )
+        : Effect.succeed(
+            probed.failure.repositoryRoot === undefined
+              ? { status: "unknown" as const }
+              : { status: "unavailable" as const },
+          ),
+    ),
+  );
+  const scratchRoot = scratchRootStatus.pipe(
+    Effect.map((value) => (value.status === "ready" ? Option.some(value.root) : Option.none())),
+  );
   const settledScratchRoot = probe.pipe(
     // oxlint-disable-next-line kcode/no-unbounded-retry -- the scratch folder can appear at any time; backs off to a minute until the scope closes
     Effect.retry({ schedule: settledProbeRetry }),
@@ -373,15 +396,21 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const isScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = (projectId) =>
-    scratchRoot.pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.succeed(false),
-          onSome: (root) => isScratchRoot(projectId, root),
-        }),
-      ),
+  const scratchProjectState: ManagedProjectFolders["Service"]["scratchProjectState"] = (
+    projectId,
+  ) =>
+    scratchRootStatus.pipe(
+      Effect.flatMap((status) => {
+        if (status.status === "unknown") return Effect.succeed("unknown" as const);
+        if (status.status === "unavailable") return Effect.succeed("not-scratch" as const);
+        return isScratchRoot(projectId, status.root).pipe(
+          Effect.map((isScratch) => (isScratch ? ("scratch" as const) : ("not-scratch" as const))),
+        );
+      }),
     );
+
+  const isScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = (projectId) =>
+    scratchProjectState(projectId).pipe(Effect.map((state) => state === "scratch"));
 
   const folderForThread: ManagedProjectFolders["Service"]["folderForThread"] = Effect.fn(
     "ManagedProjectFolders.folderForThread",
@@ -540,6 +569,7 @@ const make = Effect.gen(function* () {
     settledScratchRoot,
     ensureScratchProject,
     isScratchProject,
+    scratchProjectState,
     folderForThread,
     namedProjectsRoot,
     createNamedProject,

@@ -161,7 +161,7 @@ import { GlobalSkillSyncToolkit } from "./toolkits/globalSkillSync/tools.ts";
 import * as GlobalSkillSyncHandlers from "./toolkits/globalSkillSync/handlers.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
-import { isDirectUserPrompt } from "../suite/authority.ts";
+import { isDirectTurn } from "./directTurn.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -572,21 +572,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     timeToLive: Duration.minutes(1),
     lookup: lookupProjectOfThread,
   });
-  // A Suite's background check runs silently, so the shell alone cannot tell whose turn this is.
-  const isDirectTurn = (threadId: ThreadId): Effect.Effect<boolean> =>
-    Option.isNone(projections)
-      ? Effect.succeed(false)
-      : Effect.gen(function* () {
-          const runs = yield* projections.value.getThreadRecords(threadId, ["runs"]);
-          const run = ThreadManagementService.latestActiveRun(runs);
-          if (run === undefined) return false;
-          const messages = yield* projections.value.getThreadRecords(threadId, ["messages"], {
-            messageRoles: ["user"],
-            recentMessageLimit: 50,
-          });
-          const prompt = messages.messages.find((message) => message.id === run.userMessageId);
-          return prompt !== undefined && isDirectUserPrompt(prompt);
-        }).pipe(Effect.catchCause(() => Effect.succeed(false)));
   // Ownership follows the turn, so a thread a coordinator just messaged lists the tool within seconds.
   const ownerKindOfThread = yield* Cache.make({
     capacity: 1_000,
@@ -705,7 +690,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? undefined
         : yield* Cache.get(projectOfThread, limited.thread.threadId);
     const directTurn =
-      (suite?.agent === true || project !== undefined) && limited.thread !== undefined
+      suite?.agent === true && limited.thread !== undefined
         ? yield* isDirectTurn(limited.thread.threadId)
         : false;
     return {
@@ -727,9 +712,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             suite:
               suite.agent === true && directTurn ? { ...suite, directTurn: true as const } : suite,
           }),
-      ...(project === undefined
-        ? {}
-        : { project: directTurn ? { ...project, directTurn: true as const } : project }),
+      ...(project === undefined ? {} : { project }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });

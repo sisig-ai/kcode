@@ -8,6 +8,8 @@ import { assert, it } from "@effect/vitest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Test-side SHA-256 over a fixture table object.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -277,10 +279,11 @@ it.effect("teleports all project knowledge to another project id and another mac
           snapshot: { ...source, tables: withoutArtifacts, digest: digestOf(withoutArtifacts) },
           targetProjectId: PROJECT_B,
         });
-        const keptArtifacts = yield* service.exportSnapshot(PROJECT_B);
+        const afterImportWithoutArtifacts = yield* service.exportSnapshot(PROJECT_B);
+        assert.deepStrictEqual(afterImportWithoutArtifacts.tables["project_artifacts"] ?? [], []);
         assert.deepStrictEqual(
-          (keptArtifacts.tables["project_artifacts"] ?? []).map((row) => row["name"]).toSorted(),
-          ["keep-me.md", "notes.md", "plan.md"],
+          afterImportWithoutArtifacts.tables["project_memories"],
+          sourceTables["project_memories"],
         );
 
         const withUnknown = {
@@ -354,6 +357,145 @@ it.effect("teleports all project knowledge to another project id and another mac
     }
   });
 });
+
+it.effect("refuses an import while a wiki run is claimed for the target project", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.gen(function* () {
+      const service = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* sql`
+        INSERT INTO project_memories
+          (project_id, key, text, kind, origin, updated_at)
+        VALUES
+          (${PROJECT_B}, 'existing-key', 'Existing.', 'fact', 'owner',
+           '2026-01-01T00:00:00.000Z')
+      `;
+      yield* service.writeMemory({
+        projectId: PROJECT_A,
+        key: "snapshot-key",
+        text: "Snapshot memory.",
+        origin: "owner",
+      });
+      const snapshot = yield* service.exportSnapshot(PROJECT_A);
+      yield* sql`
+        INSERT INTO project_wiki_runs
+          (project_id, run_id, kind, trigger, local_date, state, epoch, claimed_at,
+           created_at)
+        VALUES
+          (${PROJECT_B}, 'run-active', 'ingest', 'manual', '2026-01-01', 'claimed', 1,
+           '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+      `;
+      const failure = yield* service
+        .importSnapshot({ snapshot, targetProjectId: PROJECT_B })
+        .pipe(Effect.flip);
+      assert.equal(failure._tag, "ProjectKnowledgeSnapshotError");
+      assert.equal(
+        failure.message,
+        "A wiki run is in progress for this project. Try again when it finishes.",
+      );
+      const rows = yield* sql<{ readonly key: string; readonly text: string }>`
+        SELECT key, text FROM project_memories
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY key
+      `;
+      assert.deepEqual(rows, [{ key: "existing-key", text: "Existing." }]);
+    }),
+  );
+});
+
+it.effect("a concurrent write waits behind an import holding the memory and artifact permits", () =>
+  Effect.gen(function* () {
+    const database = NodeSqliteClient.layer({ filename: ":memory:" });
+    const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+    const base = Layer.merge(database, migrations);
+    const importPaused = yield* Deferred.make<void>();
+    const releaseImport = yield* Deferred.make<void>();
+    let armed = false;
+    let targetGets = 0;
+    const wrappedProjects = Layer.effect(
+      ProjectStore.ProjectStoreV2,
+      Effect.gen(function* () {
+        const real = yield* ProjectStore.ProjectStoreV2;
+        return {
+          ...real,
+          get: (projectId, options) => {
+            if (armed && projectId === PROJECT_B) {
+              targetGets += 1;
+              if (targetGets === 2) {
+                return Deferred.succeed(importPaused, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseImport)),
+                  Effect.andThen(real.get(projectId, options)),
+                );
+              }
+            }
+            return real.get(projectId, options);
+          },
+        };
+      }),
+    ).pipe(Layer.provide(ProjectStore.layer.pipe(Layer.provide(base))));
+    const service = ProjectKnowledge.layer.pipe(Layer.provide(Layer.merge(base, wrappedProjects)));
+    return yield* Effect.gen(function* () {
+      const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* knowledge.writeMemory({
+        projectId: PROJECT_A,
+        key: "snapshot-key",
+        text: "Snapshot memory.",
+        origin: "owner",
+      });
+      yield* knowledge.writeArtifact({
+        projectId: PROJECT_A,
+        name: "snapshot.md",
+        content: "Snapshot artifact.",
+      });
+      const snapshot = yield* knowledge.exportSnapshot(PROJECT_A);
+      armed = true;
+      const importFiber = yield* knowledge
+        .importSnapshot({ snapshot, targetProjectId: PROJECT_B })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(importPaused);
+      const memoryWrite = yield* knowledge
+        .writeMemory({
+          projectId: PROJECT_B,
+          key: "after-key",
+          text: "After import.",
+          origin: "owner",
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const artifactWrite = yield* knowledge
+        .writeArtifact({
+          projectId: PROJECT_B,
+          name: "after.md",
+          content: "After import.",
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(releaseImport, undefined);
+      yield* Fiber.join(importFiber);
+      yield* Fiber.join(memoryWrite);
+      yield* Fiber.join(artifactWrite);
+      const memories = yield* sql<{ readonly key: string; readonly text: string }>`
+        SELECT key, text FROM project_memories
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY key
+      `;
+      assert.deepEqual(memories, [
+        { key: "after-key", text: "After import." },
+        { key: "snapshot-key", text: "Snapshot memory." },
+      ]);
+      const artifacts = yield* sql<{ readonly name: string }>`
+        SELECT name FROM project_artifacts
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY name
+      `;
+      assert.deepEqual(artifacts, [{ name: "after.md" }, { name: "snapshot.md" }]);
+    }).pipe(Effect.provide(Layer.merge(database, service)));
+  }),
+);
 
 it.effect("exports the repository canonical key and never a credentialed remote URL", () => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });

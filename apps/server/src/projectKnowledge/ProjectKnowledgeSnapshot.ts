@@ -207,16 +207,32 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          const claimed = yield* sql<{ readonly runId: string }>`
+            SELECT run_id AS "runId" FROM project_wiki_runs
+            WHERE project_id = ${input.targetProjectId} AND state = 'claimed'
+            LIMIT 1
+          `;
+          if (claimed.length > 0) {
+            return yield* new ProjectKnowledgeSnapshotError({
+              reason: "A wiki run is in progress for this project. Try again when it finishes.",
+            });
+          }
+          const columnsByTable = new Map<SnapshotTable, Set<string>>();
           for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
-            if (!Object.hasOwn(decoded.tables, table)) continue;
             const columnRows = yield* sql.unsafe<{ readonly name: string }>(
               `PRAGMA table_info(${quoted(table)})`,
             );
             if (columnRows.length === 0) continue;
             const columns = new Set(columnRows.map((row) => row.name));
+            columnsByTable.set(table, columns);
             yield* sql.unsafe(`DELETE FROM ${quoted(table)} WHERE ${quoted("project_id")} = ?`, [
               input.targetProjectId,
             ]);
+          }
+          for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
+            if (!Object.hasOwn(decoded.tables, table)) continue;
+            const columns = columnsByTable.get(table);
+            if (columns === undefined) continue;
             for (const row of decoded.tables[table] ?? []) {
               const fixed = yield* applyFixUps(sql, table, columns, row);
               yield* insertRow(sql, table, columns, input.targetProjectId, fixed);

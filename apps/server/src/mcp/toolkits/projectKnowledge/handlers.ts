@@ -9,6 +9,7 @@ import {
   searchProjectWiki,
 } from "../../../search/projectSearch.ts";
 import * as ProjectWiki from "../../../wiki/ProjectWiki.ts";
+import { isDirectTurn } from "../../directTurn.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { MEMORY_BRIEF_BUDGET_CHARS, readView } from "../memoryBrief.ts";
@@ -98,7 +99,9 @@ export const layer = McpToolAccess.toLayer(ProjectKnowledgeToolkit, {
       const { project, threadId } = yield* projectScopeOfCaller();
       const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
       const origin =
-        input.kind === "preference" && project.directTurn === true ? "owner" : "member";
+        input.kind === "preference" && threadId !== undefined && (yield* isDirectTurn(threadId))
+          ? "owner"
+          : "member";
       const { entry, total, proposalFor } = yield* knowledge
         .writeMemory({
           projectId: project.projectId,

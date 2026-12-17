@@ -226,8 +226,6 @@ export interface McpInvocationScope {
   readonly project?: {
     readonly projectId: ProjectId;
     readonly title: string;
-    /** The user typed the message that started this turn, so a preference write has their authority. */
-    readonly directTurn?: true;
   };
   /** Set from `kcode-tool-exposure` when an ACP client defers optional KCode MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;

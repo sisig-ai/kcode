@@ -582,13 +582,19 @@ const make = Effect.gen(function* () {
     "ProjectKnowledge.importSnapshot",
   )(function* (input) {
     yield* requireProject(input.targetProjectId).pipe(Effect.asVoid);
-    yield* withSqlClient(
-      importProjectKnowledgeSnapshot({
-        snapshot: input.snapshot,
-        targetProjectId: input.targetProjectId,
-      }),
+    yield* memoryPermit.withPermits(1)(
+      artifactPermit.withPermits(1)(
+        Effect.gen(function* () {
+          yield* withSqlClient(
+            importProjectKnowledgeSnapshot({
+              snapshot: input.snapshot,
+              targetProjectId: input.targetProjectId,
+            }),
+          );
+          yield* notify(input.targetProjectId);
+        }),
+      ),
     );
-    yield* notify(input.targetProjectId);
   });
 
   return {

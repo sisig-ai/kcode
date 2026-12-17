@@ -150,6 +150,10 @@ export interface WikiScopeAdapter {
     scopeId: string,
     enabled: boolean,
   ) => Effect.Effect<void, SqlError.SqlError>;
+  readonly setScheduleRow: (
+    scopeId: string,
+    schedule: WikiSchedule,
+  ) => Effect.Effect<void, SqlError.SqlError>;
   readonly startEpoch: (scopeId: string) => Effect.Effect<number, SuiteWikiError>;
   readonly markMovedAway: (scopeId: string, runId: string) => Effect.Effect<void>;
   readonly fence: <A, E, R>(
@@ -814,6 +818,38 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     return enabled;
   });
 
+  const setSchedule = Effect.fn(`${adapter.name}.setSchedule`)(function* (
+    scopeId: string,
+    schedule: WikiSchedule,
+  ) {
+    const info = yield* adapter
+      .readScope(scopeId)
+      .pipe(
+        Effect.mapError(
+          () => new SuiteWikiError({ reason: `That ${adapter.noun} no longer exists.` }),
+        ),
+      );
+    if (info === null) {
+      return yield* new SuiteWikiError({ reason: `That ${adapter.noun} no longer exists.` });
+    }
+    if (info.archived) {
+      return yield* new SuiteWikiError({ reason: `This ${adapter.noun} is archived.` });
+    }
+    const epoch = yield* adapter.startEpoch(scopeId);
+    const written = yield* adapter
+      .fence(scopeId, epoch, adapter.setScheduleRow(scopeId, schedule))
+      .pipe(
+        Effect.mapError(
+          () => new SuiteWikiError({ reason: "Could not change the wiki schedule." }),
+        ),
+      );
+    if (!written.owned) {
+      return yield* new SuiteWikiError({ reason: adapter.movedAwayReason });
+    }
+    yield* adapter.refresh(scopeId);
+    return schedule;
+  });
+
   const synthesize = Effect.fn(`${adapter.name}.synthesize`)(function* (
     scopeId: string,
     options?: WikiSynthesizeOptions,
@@ -854,6 +890,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
         );
         if (pendingClaims === 0) return { runId: null, started: false };
+        const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
+          Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+        );
+        if (latestIngest?.state === "planned") return { runId: null, started: false };
       }
     }
     const epoch = yield* adapter.startEpoch(scopeId);
@@ -2086,6 +2126,9 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     }),
     setEnabled: Effect.fnUntraced(function* (scopeId: string, enabled: boolean) {
       return yield* withSql(setEnabled(scopeId, enabled));
+    }),
+    setSchedule: Effect.fnUntraced(function* (scopeId: string, schedule: WikiSchedule) {
+      return yield* withSql(setSchedule(scopeId, schedule));
     }),
     synthesize: (
       scopeId: string,

@@ -195,6 +195,11 @@ const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}
       )) as never,
     getThreadProjection: ((threadId: ThreadId) =>
       Effect.succeed(harness.projections.get(String(threadId)) ?? null)) as never,
+    getThreadRecords: ((threadId: ThreadId) =>
+      Effect.succeed({
+        runs:
+          (harness.projections.get(String(threadId)) as { runs?: unknown } | undefined)?.runs ?? [],
+      })) as never,
   } as never);
   const providers = Layer.succeed(ProviderRegistry.ProviderRegistry, {
     getProviders: Effect.succeed([
@@ -204,6 +209,10 @@ const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}
   const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
     isScratchProject: (projectId: ProjectId) =>
       Effect.succeed(harness.scratchProjects.has(projectId)),
+    scratchProjectState: (projectId: ProjectId) =>
+      Effect.succeed(
+        harness.scratchProjects.has(projectId) ? ("scratch" as const) : ("not-scratch" as const),
+      ),
   } as never);
   const textGeneration = Layer.succeed(TextGeneration.TextGeneration, {
     generateAdvice: ((input: {
@@ -443,6 +452,69 @@ it.effect(
   },
 );
 
+it.effect(
+  "a daily pass skips unchanged sources while the newest ingest run waits for review, and runs after a change",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-daily-review");
+    const PROJECT = ProjectId.make("project-daily-review");
+    const SUITE_THREAD = ThreadId.make("thread:suite-daily-review");
+    const PROJECT_THREAD = ThreadId.make("thread:project-daily-review");
+    return test.run(({ sql, harness, suiteWiki, projectWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        yield* seedProject(sql, PROJECT);
+        harness.setSuiteThread(SUITE_THREAD, CODEX);
+        harness.setThread(PROJECT, PROJECT_THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily");
+        yield* projectWiki.setEnabled(PROJECT, true);
+        yield* projectWiki.setSchedule(PROJECT, "daily");
+        yield* seedSuiteMemory(sql, SUITE, "suite-fact", "Suite daily review fact is durable.");
+        yield* seedProjectMemory(
+          sql,
+          PROJECT,
+          "project-fact",
+          "Project daily review fact is durable.",
+        );
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 1);
+        assert.lengthOf(yield* projectRuns(sql, PROJECT), 1);
+        assert.equal((yield* suiteRuns(sql, SUITE))[0]?.state, "planned");
+        assert.equal((yield* projectRuns(sql, PROJECT))[0]?.state, "planned");
+        const callsAfterDayOne = harness.calls.length;
+        assert.isAbove(callsAfterDayOne, 0);
+
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.equal(harness.calls.length, callsAfterDayOne);
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 1);
+        assert.lengthOf(yield* projectRuns(sql, PROJECT), 1);
+
+        yield* sql`
+          UPDATE suite_memories SET text = 'Suite changed fact is durable.',
+            updated_at = ${iso(BASE_MS + 86_400_000)}
+          WHERE suite_id = ${SUITE} AND key = 'suite-fact'
+        `;
+        yield* sql`
+          UPDATE project_memories SET text = 'Project changed fact is durable.',
+            updated_at = ${iso(BASE_MS + 86_400_000)}
+          WHERE project_id = ${PROJECT} AND key = 'project-fact'
+        `;
+        yield* TestClock.setTime(BASE_MS + 2 * 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 2);
+        assert.lengthOf(yield* projectRuns(sql, PROJECT), 2);
+        assert.isAbove(harness.calls.length, callsAfterDayOne);
+      }),
+    );
+  },
+);
+
 it.effect("off by default: no schedule runs nothing and makes no model call", () => {
   const test = makeTest();
   const SUITE = SuiteId.make("suite-off");
@@ -521,7 +593,10 @@ it.effect("only opted-in, enabled, active and eligible scopes run", () => {
       yield* suiteWiki.setSchedule(SUITE_ON, "daily");
       yield* suiteWiki.setEnabled(SUITE_OFF, true);
       yield* suiteWiki.setSchedule(SUITE_DISABLED, "daily");
-      yield* suiteWiki.setSchedule(SUITE_ARCHIVED, "daily");
+      yield* sql`
+        INSERT INTO suite_wiki_schedules (suite_id, schedule, updated_at)
+        VALUES (${SUITE_ARCHIVED}, 'daily', ${iso(BASE_MS)})
+      `;
       yield* projectWiki.setEnabled(PROJECT_ON, true);
       yield* projectWiki.setSchedule(PROJECT_ON, "daily");
       yield* projectWiki.setEnabled(PROJECT_OFF, true);

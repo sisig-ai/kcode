@@ -200,6 +200,16 @@ const make = Effect.gen(function* () {
         }),
       );
     }),
+    setScheduleRow: Effect.fnUntraced(function* (scopeId: string, schedule: "off" | "daily") {
+      const updatedAt = yield* nowIso;
+      yield* withSql(
+        ProjectWikiSources.setWikiSchedule({
+          projectId: ProjectId.make(scopeId),
+          schedule,
+          updatedAt,
+        }),
+      );
+    }),
     startEpoch,
     markMovedAway,
     fence,
@@ -214,7 +224,7 @@ const make = Effect.gen(function* () {
       let bestAt = Number.NEGATIVE_INFINITY;
       for (const thread of threads) {
         const records = yield* projections
-          .getThreadProjection(thread.id)
+          .getThreadRecords(thread.id, ["runs"])
           .pipe(Effect.orElseSucceed(() => null));
         if (records === null) continue;
         const latest = newestRunOf(records.runs);
@@ -327,10 +337,7 @@ const make = Effect.gen(function* () {
     }),
     setSchedule: Effect.fnUntraced(function* (projectId: ProjectId, schedule: WikiSchedule) {
       yield* ensureEligible(projectId);
-      const settings = yield* projectKnowledge
-        .setWikiSchedule({ projectId, schedule })
-        .pipe(Effect.mapError((error) => new SuiteWikiError({ reason: error.message })));
-      return settings.wikiSchedule;
+      return yield* engine.setSchedule(projectId, schedule);
     }),
     synthesize: synthesizeFor as ProjectWiki["Service"]["synthesize"],
     lint: Effect.fnUntraced(function* (projectId: ProjectId) {

@@ -1259,6 +1259,40 @@ it.effect("refuses a standby lease", () => {
   );
 });
 
+it.effect("setSchedule refuses unknown, archived and read-only Suites", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(BASE_MS);
+      const unknown = yield* Effect.flip(wiki.setSchedule(SuiteId.make("suite-missing"), "daily"));
+      assert.equal(unknown.reason, "That Suite no longer exists.");
+      yield* seedSuite(sql, true);
+      yield* sql`
+        UPDATE suites SET archived_at = ${iso(BASE_MS)} WHERE suite_id = 'suite-1'
+      `;
+      const archived = yield* Effect.flip(wiki.setSchedule(SUITE, "daily"));
+      assert.equal(archived.reason, "This Suite is archived.");
+      yield* sql`UPDATE suites SET archived_at = NULL WHERE suite_id = 'suite-1'`;
+      yield* sql`
+        INSERT INTO control_plane_leases (scope_id, epoch, owner_environment_id, state, updated_at)
+        VALUES ('suite:suite-1', 1, 'environment', 'standby', ${iso(BASE_MS)})
+      `;
+      const readOnly = yield* Effect.flip(wiki.setSchedule(SUITE, "daily"));
+      assert.equal(readOnly.reason, "This Suite is read-only on this machine.");
+      const beforeRows = yield* sql<{ readonly schedule: string }>`
+        SELECT schedule FROM suite_wiki_schedules WHERE suite_id = 'suite-1'
+      `;
+      assert.lengthOf(beforeRows, 0);
+      yield* sql`DELETE FROM control_plane_leases WHERE scope_id = 'suite:suite-1'`;
+      assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
+      const afterRows = yield* sql<{ readonly schedule: string }>`
+        SELECT schedule FROM suite_wiki_schedules WHERE suite_id = 'suite-1'
+      `;
+      assert.deepEqual(afterRows, [{ schedule: "daily" }]);
+    }),
+  );
+});
+
 it.effect("an epoch bump during the model call fails the run and writes no page", () => {
   const test = makeTest();
   return test.run(({ wiki, sql, harness }) =>

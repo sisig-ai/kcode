@@ -66,6 +66,7 @@ it.effect(
     const projections = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
       listActiveThreads: () => Effect.succeed([]),
       getThreadProjection: () => Effect.succeed(null),
+      getThreadRecords: () => Effect.succeed({ runs: [] }),
     } as never);
     const providers = Layer.succeed(ProviderRegistry.ProviderRegistry, {
       getProviders: Effect.succeed([
@@ -74,6 +75,7 @@ it.effect(
     } as never);
     const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
       isScratchProject: () => Effect.succeed(false),
+      scratchProjectState: () => Effect.succeed("not-scratch" as const),
     } as never);
     const textGeneration = Layer.succeed(TextGeneration.TextGeneration, {
       generateAdvice: () =>

@@ -225,6 +225,16 @@ const make = Effect.gen(function* () {
       ),
     setEnabledRow: (scopeId, enabled) =>
       withSql(SuiteWikiSources.setWikiEnabled({ suiteId: SuiteId.make(scopeId), enabled })),
+    setScheduleRow: Effect.fnUntraced(function* (scopeId: string, schedule: WikiSchedule) {
+      const updatedAt = yield* nowIso;
+      yield* withSql(
+        SuiteWikiSources.setWikiSchedule({
+          suiteId: SuiteId.make(scopeId),
+          schedule,
+          updatedAt,
+        }),
+      );
+    }),
     startEpoch,
     markMovedAway,
     fence,
@@ -390,14 +400,7 @@ const make = Effect.gen(function* () {
       return yield* engine.setEnabled(suiteId, enabled);
     }),
     setSchedule: Effect.fnUntraced(function* (suiteId: SuiteId, schedule: WikiSchedule) {
-      const updatedAt = yield* nowIso;
-      yield* withSql(SuiteWikiSources.setWikiSchedule({ suiteId, schedule, updatedAt })).pipe(
-        Effect.mapError(
-          () => new SuiteWikiError({ reason: "Could not change the wiki schedule." }),
-        ),
-      );
-      yield* refresh;
-      return schedule;
+      return yield* engine.setSchedule(suiteId, schedule);
     }),
     synthesize: synthesizeFor as SuiteWiki["Service"]["synthesize"],
     lint: Effect.fnUntraced(function* (suiteId: SuiteId) {

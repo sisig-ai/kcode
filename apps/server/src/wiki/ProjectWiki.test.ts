@@ -42,7 +42,12 @@ interface Harness {
   failGeneration: boolean;
   readonly threadIds: Map<string, ThreadId[]>;
   readonly projections: Map<string, unknown>;
-  setThread: (projectId: ProjectId, threadId: ThreadId, model: ModelSelection | null) => void;
+  setThread: (
+    projectId: ProjectId,
+    threadId: ThreadId,
+    model: ModelSelection | null,
+    atMs?: number,
+  ) => void;
 }
 
 const extractReply = (
@@ -80,7 +85,7 @@ const weaveReply = (input: {
 
 const newPage = (slug: string, title: string, category: string) => ({ slug, title, category });
 
-const projectionOf = (threadId: ThreadId, model: ModelSelection | null) =>
+const projectionOf = (threadId: ThreadId, model: ModelSelection | null, atMs = BASE_MS) =>
   ({
     thread: {
       id: threadId,
@@ -97,9 +102,9 @@ const projectionOf = (threadId: ThreadId, model: ModelSelection | null) =>
               threadId,
               ordinal: 1,
               status: "completed" as const,
-              requestedAt: DateTime.makeUnsafe(BASE_MS - 60_000),
-              startedAt: DateTime.makeUnsafe(BASE_MS - 60_000),
-              completedAt: DateTime.makeUnsafe(BASE_MS - 30_000),
+              requestedAt: DateTime.makeUnsafe(atMs - 60_000),
+              startedAt: DateTime.makeUnsafe(atMs - 60_000),
+              completedAt: DateTime.makeUnsafe(atMs - 30_000),
               modelSelection: model,
             },
           ],
@@ -127,12 +132,12 @@ const makeTest = () => {
     failGeneration: false,
     threadIds: new Map(),
     projections: new Map(),
-    setThread: (projectId, threadId, model) => {
+    setThread: (projectId, threadId, model, atMs) => {
       const key = String(projectId);
       const current = harness.threadIds.get(key);
       if (current === undefined) harness.threadIds.set(key, [threadId]);
       else if (!current.includes(threadId)) current.push(threadId);
-      harness.projections.set(String(threadId), projectionOf(threadId, model));
+      harness.projections.set(String(threadId), projectionOf(threadId, model, atMs));
     },
   };
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -156,6 +161,11 @@ const makeTest = () => {
       )) as never,
     getThreadProjection: ((threadId: ThreadId) =>
       Effect.succeed(harness.projections.get(String(threadId)) ?? null)) as never,
+    getThreadRecords: ((threadId: ThreadId) =>
+      Effect.succeed({
+        runs:
+          (harness.projections.get(String(threadId)) as { runs?: unknown } | undefined)?.runs ?? [],
+      })) as never,
   } as never);
   const providers = Layer.succeed(ProviderRegistry.ProviderRegistry, {
     getProviders: Effect.succeed([
@@ -164,6 +174,7 @@ const makeTest = () => {
   } as never);
   const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
     isScratchProject: () => Effect.succeed(false),
+    scratchProjectState: () => Effect.succeed("not-scratch" as const),
   } as never);
   const textGeneration = Layer.succeed(TextGeneration.TextGeneration, {
     generateAdvice: ((input: {
@@ -521,6 +532,50 @@ it.effect("setSchedule stores the schedule without clearing enabled", () => {
       assert.equal(rows.length, 1);
       assert.equal(rows[0]?.wikiEnabled, 1);
       assert.equal(rows[0]?.wikiSchedule, "daily");
+    }),
+  );
+});
+
+it.effect("default synthesis uses the newest run across the project's threads", () => {
+  const test = makeTest();
+  const older: ModelSelection = { instanceId: CODEX.instanceId, model: "older-model" };
+  const newer: ModelSelection = { instanceId: CODEX.instanceId, model: "newer-model" };
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedProject(sql, PROJECT);
+      harness.setThread(PROJECT, THREAD, older, BASE_MS - 60_000);
+      harness.setThread(PROJECT, THREAD_B, newer, BASE_MS);
+      yield* seedMemory(sql, PROJECT, "fact", "Project fact is durable.");
+      harness.replies.push(
+        extractReply([
+          {
+            unit: "u1",
+            claims: [
+              claim({
+                text: "Project fact is durable.",
+                quote: "Project fact is durable.",
+                newPage: newPage("project-fact", "Project fact", "overview"),
+              }),
+            ],
+          },
+        ]),
+        weaveReply({
+          edits: [{ op: "add_section", path: "Notes", text: "Project fact is durable. [^c1]" }],
+        }),
+      );
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.setEnabled(PROJECT, true);
+      const runId = yield* wiki.synthesize(PROJECT);
+      yield* drain();
+      assert.equal((yield* wiki.readRun(PROJECT, runId)).run.state, "planned");
+      assert.isAbove(harness.calls.length, 0);
+      assert.isTrue(
+        harness.calls.every(
+          (call) =>
+            call.modelSelection.instanceId === newer.instanceId &&
+            call.modelSelection.model === newer.model,
+        ),
+      );
     }),
   );
 });

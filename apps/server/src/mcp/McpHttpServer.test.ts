@@ -10,6 +10,7 @@ import {
   DeviceId,
   EnvironmentId,
   MAESTRO_PROJECT_ID,
+  MessageId,
   OrchestratorMcpFailure,
   PreviewTabId,
   ProjectId,
@@ -51,6 +52,7 @@ import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 
@@ -1688,6 +1690,12 @@ it.effect(
                 namedProjectsRoot: "",
                 isScratchProject: (projectId) =>
                   Effect.succeed(projectId === ProjectId.make("project-scratch")),
+                scratchProjectState: (projectId) =>
+                  Effect.succeed(
+                    projectId === ProjectId.make("project-scratch")
+                      ? ("scratch" as const)
+                      : ("not-scratch" as const),
+                  ),
               }),
               Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
               Layer.mock(ProjectWiki.ProjectWiki)({}),
@@ -3450,3 +3458,206 @@ it.effect("lists the control plane over HTTP only to an outside client", () => {
     }),
   ).pipe(Effect.provide(layerTest));
 });
+
+it.effect(
+  "project tool discovery and recall skip the direct-turn lookup; a preference write resolves it lazily",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const turnThreadId = ThreadId.make("thread-project-lazy-turn");
+        const projectId = ProjectId.make("project-lazy-turn");
+        const token = "project-lazy-turn-token";
+        const scope: McpInvocationContext.McpThreadInvocationScope = {
+          environmentId,
+          requestNamespace: token,
+          thread: {
+            threadId: turnThreadId,
+            providerSessionId: token,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        let turnLookups = 0;
+        const origins: Array<string> = [];
+        const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: (threadId) =>
+            Effect.succeed({
+              ...McpToolAccessTestkit.liveThreadShell(threadId),
+              projectId,
+            }),
+          getThreadRecords: ((threadId: ThreadId, fields: ReadonlyArray<string>) => {
+            if (threadId === turnThreadId) turnLookups += 1;
+            return Effect.succeed(
+              fields.includes("runs")
+                ? {
+                    runs: [
+                      {
+                        id: "run:1",
+                        threadId,
+                        ordinal: 1,
+                        status: "running",
+                        userMessageId: MessageId.make("message:user"),
+                      },
+                    ],
+                  }
+                : {
+                    messages: [
+                      {
+                        id: MessageId.make("message:user"),
+                        createdBy: "user",
+                      },
+                    ],
+                  },
+            );
+          }) as never,
+        });
+        const knowledge = Layer.mock(ProjectKnowledge.ProjectKnowledge)({
+          writeMemory: ((input: {
+            readonly key: string;
+            readonly text: string;
+            readonly kind?: string;
+            readonly origin: string;
+            readonly threadId?: ThreadId;
+          }) =>
+            Effect.sync(() => {
+              origins.push(input.origin);
+              return {
+                entry: {
+                  key: input.key,
+                  text: input.text,
+                  kind: input.kind ?? "fact",
+                  origin: input.origin,
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  updatedByThreadId: input.threadId ?? null,
+                },
+                total: origins.length,
+              };
+            })) as never,
+        });
+        const database = NodeSqliteClient.layer({ filename: ":memory:" });
+        const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          McpHttpServer.layerProjectKnowledgeToolkit,
+        ).pipe(
+          Layer.provide(ServerSettings.layerTest({ projectKnowledge: { enabled: true } })),
+          Layer.provide(
+            Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+              resolve: (presented) =>
+                Effect.succeed(
+                  presented === token
+                    ? (scope as McpInvocationContext.McpThreadInvocationScope)
+                    : undefined,
+                ),
+            }),
+          ),
+          Layer.provide(
+            Layer.mergeAll(
+              database,
+              migrations,
+              projections,
+              knowledge,
+              Layer.mock(ProjectWiki.ProjectWiki)({}),
+              McpToolAccessTestkit.liveThreadsLayer,
+              Layer.mock(ProjectService.ProjectService)({
+                getById: (id) =>
+                  Effect.succeed(
+                    id === projectId
+                      ? Option.some({ id, title: "Lazy Turn", deletedAt: null } as never)
+                      : Option.none(),
+                  ),
+              }),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "",
+                isScratchProject: () => Effect.succeed(false),
+                scratchProjectState: () => Effect.succeed("not-scratch" as const),
+              }),
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        );
+        yield* HttpRouter.serve(serverLayer, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.build);
+        const httpClient = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${token}`,
+        };
+        const initialize = yield* httpClient.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+            "application/json",
+          ),
+        });
+        const sessionHeaders = {
+          ...headers,
+          "mcp-session-id": initialize.headers["mcp-session-id"]!,
+          "mcp-protocol-version": "2025-06-18",
+        };
+        const listed = yield* httpClient.post("/mcp", {
+          headers: sessionHeaders,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+            "application/json",
+          ),
+        });
+        expect(listed.status).toBe(200);
+        const listedBody = (yield* listed.json) as {
+          readonly result: { readonly tools: ReadonlyArray<{ readonly name: string }> };
+        };
+        expect(listedBody.result.tools.map((tool) => tool.name)).toEqual(
+          expect.arrayContaining(["project_recall", "project_memory_write"]),
+        );
+        expect(turnLookups).toBe(0);
+
+        let requestId = 3;
+        const call = (name: string, args: Record<string, unknown>) =>
+          Effect.gen(function* () {
+            requestId += 1;
+            const response = yield* httpClient.post("/mcp", {
+              headers: sessionHeaders,
+              body: HttpBody.text(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: requestId,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                }),
+                "application/json",
+              ),
+            });
+            return yield* decodeToolStructuredContent(yield* response.text);
+          });
+
+        const recall = yield* call("project_recall", { query: "fact" });
+        expect(recall.result.structuredContent).toMatchObject({ results: [] });
+        expect(turnLookups).toBe(0);
+
+        const factWrite = yield* call("project_memory_write", {
+          key: "fact",
+          text: "A project fact.",
+          kind: "fact",
+        });
+        expect(factWrite.result.structuredContent).toMatchObject({
+          entry: { origin: "member" },
+        });
+        expect(turnLookups).toBe(0);
+
+        const preferenceWrite = yield* call("project_memory_write", {
+          key: "preference",
+          text: "A project preference.",
+          kind: "preference",
+        });
+        expect(preferenceWrite.result.structuredContent).toMatchObject({
+          entry: { origin: "owner" },
+        });
+        expect(turnLookups).toBe(2);
+        expect(origins).toEqual(["member", "owner"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
