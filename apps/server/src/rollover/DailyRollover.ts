@@ -29,6 +29,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as WikiDailyPass from "../wiki/WikiDailyPass.ts";
 import { buildDigest, checkpointPrompt, type RolloverDigestMessage } from "./checkpoint.ts";
 import { generateCheckpoint } from "./generateCheckpoint.ts";
 import { configuredOrChatModelSelection, implicitModelIsUnsupported } from "./modelSelection.ts";
@@ -330,8 +331,10 @@ const make = Effect.gen(function* () {
   const store = yield* RolloverStore.RolloverStore;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const consolidation = yield* MemoryConsolidation;
+  const wikiDailyPass = yield* Effect.serviceOption(WikiDailyPass.WikiDailyPass);
 
   const lastPassMs = yield* Ref.make(0);
+  const lastWikiPassDate = yield* Ref.make<string | null>(null);
 
   const candidates = Effect.fnUntraced(function* () {
     const found: RolloverCandidate[] = [];
@@ -650,7 +653,24 @@ const make = Effect.gen(function* () {
         Effect.logWarning("DailyRollover.settings-failed", { cause }).pipe(Effect.as(null)),
       ),
     );
-    if (settings === null || !settings.dailyRollover.enabled) return;
+    if (settings === null) return;
+    if (Option.isSome(wikiDailyPass)) {
+      const localDate = localDateOf(
+        nowMs,
+        settings.dailyRollover.time,
+        settings.dailyRollover.timeZone,
+      );
+      const lastWikiDate = yield* Ref.get(lastWikiPassDate);
+      if (lastWikiDate !== localDate) {
+        yield* wikiDailyPass.value.run.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("DailyRollover.wiki-pass-failed", { cause }),
+          ),
+        );
+        yield* Ref.set(lastWikiPassDate, localDate);
+      }
+    }
+    if (!settings.dailyRollover.enabled) return;
     const found = yield* candidates().pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("DailyRollover.candidates-failed", { cause }).pipe(
@@ -689,6 +709,7 @@ export const layerService = Layer.effect(DailyRollover, make);
 
 /** The service, registered on the shared scheduler so it rolls over while the server runs. */
 export const layer = layerService.pipe(
+  Layer.provideMerge(WikiDailyPass.layer),
   Layer.tap((context) =>
     Effect.gen(function* () {
       const rollover = Context.get(context, DailyRollover);

@@ -1,6 +1,8 @@
 # Suite wiki
 
-The Suite wiki compiles Suite memory, Suite Artifacts, done Kanban cards, and finished member reports into linked pages. [SuiteWiki.ts](../../apps/server/src/wiki/SuiteWiki.ts) runs the job, [WikiStore.ts](../../apps/server/src/wiki/WikiStore.ts) owns the tables, [prompts.ts](../../apps/server/src/wiki/prompts.ts) holds the model-facing text, and [plan.ts](../../apps/server/src/wiki/plan.ts) verifies a plan before it can apply. The setting is per Suite and off by default.
+The wiki compiles a scope's sources into linked pages: Suite memory, Suite Artifacts, done Kanban cards, and finished member reports for a Suite, and project memory and project Artifacts for a project. [WikiEngine.ts](../../apps/server/src/wiki/WikiEngine.ts) runs the pipeline behind a scope adapter, [SuiteWiki.ts](../../apps/server/src/wiki/SuiteWiki.ts) and [ProjectWiki.ts](../../apps/server/src/wiki/ProjectWiki.ts) wire Suites and projects, [WikiStore.ts](../../apps/server/src/wiki/WikiStore.ts) owns the tables, [prompts.ts](../../apps/server/src/wiki/prompts.ts) holds the model-facing text, and [plan.ts](../../apps/server/src/wiki/plan.ts) verifies a plan before it can apply. Each scope's wiki is off by default.
+
+A scope can opt in to a `daily` schedule. The daily pass runs each scheduled Suite and project at the configured daily rollover time, even when daily rollover is off. It uses the unattended limits and stops at the reviewable plan: it never applies pages, and it spends no model calls when no source changed.
 
 ## Sources are read-only
 
@@ -33,13 +35,13 @@ Every stored quote is checked against the exact unit text: whitespace-normalized
 
 ## Owner claims cannot be removed by a non-owner
 
-When an edit removes an applied citation, [contradictions.ts](../../apps/server/src/wiki/contradictions.ts) classifies the replacement. Owner status comes only from `suite_memories.origin`. Artifacts, reports, and Kanban cards are never owner sources.
+When an edit removes an applied citation, [contradictions.ts](../../apps/server/src/wiki/contradictions.ts) classifies the replacement. Owner status comes only from `suite_memories.origin` for a Suite and `project_memories.origin` for a project. Artifacts, reports, and Kanban cards are never owner sources.
 
 A non-owner claim can never remove an owner claim, including when it rewrites the same memory key. A removal with no replacement is refused. Refused removals and unresolved conflicts become a visible conflict block or a finding, so a contradiction is not a silent deletion.
 
 ## The synthesis model
 
-By default (`settings.wiki.synthesisModel.mode === "chat"`), a run uses the model selection from the Suite chat's newest run and calls `generateAdvice`, the only text generation path with no fallback chain. A chat with no model fails with a message. A kiro or fx chat is refused because those drivers run an implicit model that cannot be named safely.
+By default (`settings.wiki.synthesisModel.mode === "chat"`), a run uses the model selection from the Suite chat's newest run, or from the newest run among the project's threads for a project, and calls `generateAdvice`, the only text generation path with no fallback chain. A scope with no model fails with a message. A kiro or fx model is refused because those drivers run an implicit model that cannot be named safely.
 
 Settings can pin a custom synthesis model instead. A run then uses exactly that selection and does not read the chat's model, so a Suite whose chat has no model can still build. Before claiming the run, the server checks the custom selection against the provider list: the provider must exist and be enabled, its driver must be able to answer text requests (kiro and fx cannot), and a listed model must support text generation. A slug absent from the provider's list is allowed, for custom model ids. A failed check ends the run with a Settings → Wiki reason and makes no model call. The server never silently switches to the chat model or any other model.
 
@@ -47,7 +49,7 @@ Owner custom instructions from `settings.wiki.customInstructions` are inserted a
 
 ## Limits, timeout, and batch size
 
-Unattended runs use `settings.wiki.unattendedDailyCallCap` model calls per Suite per local day, counted across every run, plus `unattendedMaxRevisedPages` and `unattendedMaxCreatedPages` for the pages a run may plan. The defaults (24, 40, and 15) keep the earlier behaviour. A build you start yourself has no call, section, or page limit and runs until every changed section is read and every touched page is composed. Each call is reserved in a transaction before it is made, including a repair retry, so two runs cannot spend the last call twice.
+Unattended runs use `settings.wiki.unattendedDailyCallCap` model calls per scope per local day, counted across every run, plus `unattendedMaxRevisedPages` and `unattendedMaxCreatedPages` for the pages a run may plan. The defaults (24, 40, and 15) keep the earlier behaviour. A build you start yourself has no call, section, or page limit and runs until every changed section is read and every touched page is composed. Each call is reserved in a transaction before it is made, including a repair retry, so two runs cannot spend the last call twice.
 
 For unattended runs, extract's budget is half the remaining calls, so weave keeps a reserve to plan pages even when extract is slow or repairs a reply.
 
@@ -55,7 +57,7 @@ Each model call uses `settings.wiki.callTimeoutSeconds` (default 240) as the ada
 
 ## Lease fencing
 
-A Suite scope must be writable and hold an active lease at claim time, and the run records the lease epoch. Every write is one gated transaction that re-checks writable and epoch. A model call never runs inside that gate.
+A Suite scope must be writable and hold an active lease at claim time, and the run records the lease epoch. Every write is one gated transaction that re-checks writable and epoch. A project scope has no lease; every write re-checks in a transaction that the project still exists and is not deleted. A model call never runs inside that gate.
 
 Both checks are needed. A seal changes the state and keeps the epoch; a takeover raises the epoch. If either changes during a run, the write is refused and the run is marked as moved away.
 
