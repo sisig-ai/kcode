@@ -695,6 +695,7 @@ function ThreadRouteHeader(
   return (
     <ThreadHeader
       {...headerProps}
+      project={project}
       subtitle={subtitle}
       subtitleAccent={statusLabel !== null && statusAccent}
     />

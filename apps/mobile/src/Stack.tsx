@@ -94,6 +94,9 @@ import { SuiteAutonomyScreen } from "./features/suites/SuiteAutonomyScreen";
 import { SuiteBackgroundModelPickerScreen } from "./features/suites/SuiteBackgroundModelPickerScreen";
 import { SuiteIconScreen } from "./features/suites/SuiteIconScreen";
 import { SuiteArtifactScreen } from "./features/suites/SuiteArtifactScreen";
+import { ProjectKnowledgeProjectsScreen } from "./features/projectKnowledge/ProjectKnowledgeProjectsScreen";
+import { ProjectKnowledgeScreen } from "./features/projectKnowledge/ProjectKnowledgeScreen";
+import { ProjectKnowledgeArtifactScreen } from "./features/projectKnowledge/ProjectKnowledgeArtifactScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -225,6 +228,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SuiteBackgroundModelPicker: msg("Background model"),
   SuiteIcon: msg("Suite icon"),
   SuiteArtifact: msg("Artifact"),
+  ProjectKnowledgeProjects: msg("Project knowledge"),
+  ProjectKnowledge: msg("Knowledge"),
+  ProjectKnowledgeArtifact: msg("Artifact"),
   NewSuite: msg("New Suite"),
   SettingsProviderAccounts: msg("Providers"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
@@ -734,6 +740,21 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     SuiteArtifact: createNativeStackScreen({
       screen: SuiteArtifactScreen,
+      options: pageRoute(),
+    }),
+    ProjectKnowledgeProjects: createNativeStackScreen({
+      screen: ProjectKnowledgeProjectsScreen,
+      linking: "knowledge",
+      options: pageRoute(),
+    }),
+    ProjectKnowledge: createNativeStackScreen({
+      screen: ProjectKnowledgeScreen,
+      linking: "projects/:environmentId/:projectId/knowledge",
+      options: pageRoute(),
+    }),
+    ProjectKnowledgeArtifact: createNativeStackScreen({
+      screen: ProjectKnowledgeArtifactScreen,
+      linking: "projects/:environmentId/:projectId/knowledge/artifacts/:name",
       options: pageRoute(),
     }),
     NewSuite: createNativeStackScreen({

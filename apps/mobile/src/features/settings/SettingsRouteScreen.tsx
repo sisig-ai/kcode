@@ -32,6 +32,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { useProjectKnowledgePickerModel } from "../projectKnowledge/useProjectKnowledgePickerModel";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
@@ -240,6 +241,8 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const navigation = useNavigation();
+  const projectKnowledge = useProjectKnowledgePickerModel();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -291,6 +294,16 @@ function useSettingsIndexSections(): SettingsListSection[] {
           disabled: noServerTargets,
         },
         serverPage("SettingsSuites", "square.grid.2x2", gt`Suites`),
+        ...(projectKnowledge.knowledgeEnabledEnvironments > 0
+          ? [
+              {
+                id: "ProjectKnowledgeProjects",
+                icon: "brain" as const,
+                label: gt`Project knowledge`,
+                onPress: () => navigation.navigate("ProjectKnowledgeProjects"),
+              },
+            ]
+          : []),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         serverPage("SettingsCustomization", "doc.text", gt`Customization`),
       ],

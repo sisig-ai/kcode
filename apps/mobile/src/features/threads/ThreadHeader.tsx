@@ -1,6 +1,8 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@kcode/contracts";
+import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
+import { useNavigation } from "@react-navigation/native";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -8,6 +10,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useEnvironmentServerConfig } from "../../state/entities";
+import { projectKnowledgeEligible } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -33,6 +37,7 @@ export function ThreadHeader(props: {
   readonly draft?: boolean;
   readonly hasThreadCwd: boolean;
   readonly cwd: string | null;
+  readonly project?: EnvironmentProject | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
   readonly hasSubagents?: boolean;
@@ -40,11 +45,34 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
+  const project = props.project ?? null;
+  const projectServerConfig = useEnvironmentServerConfig(project?.environmentId ?? null);
+  const projectKnowledgeMenu: AppBarMenu | null =
+    project !== null && projectKnowledgeEligible(project, projectServerConfig)
+      ? {
+          title: gt`Thread actions`,
+          icon: "ellipsis.circle",
+          separateBackground: false,
+          items: [
+            {
+              id: "project-knowledge",
+              title: gt`Project knowledge`,
+              icon: "brain",
+              onPress: () =>
+                navigation.navigate("ProjectKnowledge", {
+                  environmentId: String(project.environmentId),
+                  projectId: String(project.id),
+                }),
+            },
+          ],
+        }
+      : null;
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -91,7 +119,9 @@ export function ThreadHeader(props: {
       },
     });
   }
-  const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const menus = [gitMenu, terminalMenu, projectKnowledgeMenu].filter(
+    (menu): menu is AppBarMenu => menu !== null,
+  );
 
   return (
     <AppBar

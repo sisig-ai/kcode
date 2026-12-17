@@ -7,6 +7,7 @@ import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@kcode/contracts";
 import { planProjectRemoval } from "@kcode/client-runtime/state/projects";
+import { projectKnowledgeEligible } from "../../state/projectKnowledge";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -144,8 +145,15 @@ function ProjectOverviewContent(props: {
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
+  const knowledgeTarget = props.members.find((member) => {
+    const target = props.environments.find(
+      (environment) => environment.environmentId === member.environmentId,
+    );
+    return target !== undefined && projectKnowledgeEligible(member, target.serverConfig);
+  });
   const displayName = deriveProjectGroupLabel({
     groupKey: props.group.key,
     representative,
@@ -400,6 +408,22 @@ function ProjectOverviewContent(props: {
           />
         </SettingsSection>
       ) : null}
+
+      {knowledgeTarget === undefined ? null : (
+        <SettingsSection>
+          <SettingsActionRow
+            icon="brain"
+            label={gt`Knowledge`}
+            description={gt`Memory, Artifacts and wiki shared by threads in this project.`}
+            onPress={() =>
+              navigation.navigate("ProjectKnowledge", {
+                environmentId: String(knowledgeTarget.environmentId),
+                projectId: String(knowledgeTarget.id),
+              })
+            }
+          />
+        </SettingsSection>
+      )}
 
       <SettingsSection title={gt`Checkouts`}>
         {props.members.map((member, index) => {
