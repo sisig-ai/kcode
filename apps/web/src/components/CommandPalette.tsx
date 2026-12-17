@@ -228,6 +228,7 @@ import {
   buildRootGroups,
   buildLinkedThreadActionItems,
   buildProjectKnowledgeActionItem,
+  buildProjectWikiActionItem,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
   newThreadNoProjectIndex,
@@ -1083,6 +1084,16 @@ function OpenCommandPaletteDialog(props: {
   }) => {
     await navigate({
       to: "/projects/$environmentId/$projectId/knowledge/memory",
+      params: { environmentId: project.environmentId, projectId: project.id },
+    });
+  };
+
+  const openProjectWiki = async (project: {
+    readonly environmentId: EnvironmentId;
+    readonly id: ProjectId;
+  }) => {
+    await navigate({
+      to: "/projects/$environmentId/$projectId/knowledge/wiki",
       params: { environmentId: project.environmentId, projectId: project.id },
     });
   };
@@ -2283,6 +2294,26 @@ function OpenCommandPaletteDialog(props: {
     messages,
   );
   if (projectKnowledgeAction !== null) actionItems.push(projectKnowledgeAction);
+
+  const projectWikiAction = buildProjectWikiActionItem(
+    {
+      project:
+        currentProject === undefined
+          ? null
+          : {
+              environmentId: currentProject.environmentId,
+              id: currentProject.id,
+              displayName: currentProjectGroup?.displayName ?? currentProject.title,
+            },
+      eligible:
+        currentProject !== undefined &&
+        projectKnowledgeEligible(currentProject, serverConfigs.get(currentProject.environmentId)),
+      icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
+      run: openProjectWiki,
+    },
+    messages,
+  );
+  if (projectWikiAction !== null) actionItems.push(projectWikiAction);
 
   const rootGroups = buildRootGroups(
     { actionItems, recentThreadItems, suiteItems: recentSuiteItems },

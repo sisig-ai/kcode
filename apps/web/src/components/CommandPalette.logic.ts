@@ -479,6 +479,39 @@ export function buildProjectKnowledgeActionItem(
   };
 }
 
+export function buildProjectWikiActionItem(
+  input: {
+    readonly project: Pick<CommandPaletteProject, "environmentId" | "id" | "displayName"> | null;
+    readonly eligible: boolean;
+    readonly icon: ReactNode;
+    readonly run: (project: Pick<CommandPaletteProject, "environmentId" | "id">) => Promise<void>;
+  },
+  resolve: MessageResolver = m,
+): CommandPaletteActionItem | null {
+  if (input.project === null || !input.eligible) return null;
+  const project = input.project;
+  return {
+    kind: "action",
+    value: "action:open-project-wiki",
+    searchTerms: [
+      resolve(msg("Open project wiki")),
+      resolve(msg("Project wiki")),
+      "project",
+      "wiki",
+      "compiled",
+      "pages",
+      "open",
+      project.displayName,
+    ],
+    title: resolve(msg("Open project wiki")),
+    description: project.displayName,
+    icon: input.icon,
+    run: async () => {
+      await input.run(project);
+    },
+  };
+}
+
 export function buildProjectKnowledgeSearchItems(
   input: {
     readonly projects: ReadonlyArray<CommandPaletteProject>;

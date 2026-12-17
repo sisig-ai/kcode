@@ -5,6 +5,7 @@ import { makeThreadFixture } from "../test-fixtures";
 import {
   buildProjectActionItems,
   buildProjectKnowledgeActionItem,
+  buildProjectWikiActionItem,
   buildProjectKnowledgeSearchItems,
   buildRootGroups,
   buildThreadActionItems,
@@ -296,6 +297,34 @@ describe("buildThreadActionItems", () => {
     expect(searchItems.map((item) => [item.value, item.title])).toEqual([
       ["project-knowledge:environment-local:project-1", "Project knowledge: Web App"],
     ]);
+  });
+
+  it("offers the project wiki for an eligible project and omits it otherwise", () => {
+    const project = {
+      id: PROJECT_ID,
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      title: "Web App",
+      displayName: "Web App",
+      workspaceRoot: "/Users/theo/code/web-app",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      scripts: [],
+    };
+    const run = vi.fn(async () => undefined);
+    const action = buildProjectWikiActionItem({
+      project,
+      eligible: true,
+      icon: null,
+      run,
+    });
+    expect(action?.value).toBe("action:open-project-wiki");
+    expect(action?.title).toBe("Open project wiki");
+    expect(buildProjectWikiActionItem({ project, eligible: false, icon: null, run })).toBeNull();
+    expect(
+      buildProjectWikiActionItem({ project: null, eligible: true, icon: null, run }),
+    ).toBeNull();
   });
 
   it("strips home-directory prefixes from project search terms while preserving description", () => {

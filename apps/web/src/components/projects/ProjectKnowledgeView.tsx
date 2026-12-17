@@ -8,7 +8,7 @@ import type { EnvironmentId, ProjectId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-import { BrainIcon, FileTextIcon, type LucideIcon } from "lucide-react";
+import { BookOpenIcon, BrainIcon, FileTextIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
@@ -37,11 +37,13 @@ import {
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ProjectArtifactsPanel } from "./ProjectArtifactsPanel";
 import { ProjectMemoriesPanel } from "./ProjectMemoriesPanel";
+import { ProjectWikiPanel } from "./ProjectWikiPanel";
 import { useMachineLabel } from "../suites/suiteLease";
 
 const KNOWLEDGE_TABS = [
-  { value: "memory", label: msg("Memory"), icon: BrainIcon },
+  { value: "wiki", label: msg("Wiki"), icon: BookOpenIcon },
   { value: "artifacts", label: msg("Artifacts"), icon: FileTextIcon },
+  { value: "memory", label: msg("Memory"), icon: BrainIcon },
 ] as const satisfies ReadonlyArray<{
   readonly value: string;
   readonly label: string | Msg;
@@ -51,8 +53,9 @@ const KNOWLEDGE_TABS = [
 export type ProjectKnowledgeTab = (typeof KNOWLEDGE_TABS)[number]["value"];
 
 const TAB_ROUTES = {
-  memory: "/projects/$environmentId/$projectId/knowledge/memory",
+  wiki: "/projects/$environmentId/$projectId/knowledge/wiki",
   artifacts: "/projects/$environmentId/$projectId/knowledge/artifacts",
+  memory: "/projects/$environmentId/$projectId/knowledge/memory",
 } as const satisfies Record<ProjectKnowledgeTab, string>;
 
 export function ProjectKnowledgeView({
@@ -60,11 +63,15 @@ export function ProjectKnowledgeView({
   projectId,
   tab,
   artifact = null,
+  slug = null,
+  runId = null,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly tab: ProjectKnowledgeTab;
   readonly artifact?: string | null | undefined;
+  readonly slug?: string | null | undefined;
+  readonly runId?: string | null | undefined;
 }) {
   const project = useProject(scopeProjectRef(environmentId, projectId));
   const readyEnvironments = useProjectSnapshotReadyEnvironmentIds();
@@ -107,6 +114,8 @@ export function ProjectKnowledgeView({
       project={project}
       tab={tab}
       artifact={artifact}
+      slug={slug}
+      runId={runId}
     />
   );
 }
@@ -155,12 +164,16 @@ function ProjectKnowledgeContent({
   project,
   tab,
   artifact,
+  slug,
+  runId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly project: EnvironmentProject;
   readonly tab: ProjectKnowledgeTab;
   readonly artifact: string | null;
+  readonly slug: string | null;
+  readonly runId: string | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -229,7 +242,7 @@ function ProjectKnowledgeContent({
             value={[tab]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "memory" || value === "artifacts") openTab(value);
+              if (value === "wiki" || value === "memory" || value === "artifacts") openTab(value);
             }}
           >
             {KNOWLEDGE_TABS.map((entry) => {
@@ -245,7 +258,15 @@ function ProjectKnowledgeContent({
         </div>
       </WorkspacePageHeader>
       <div className="flex min-h-0 flex-1 flex-col">
-        {tab === "memory" ? (
+        {tab === "wiki" ? (
+          <ProjectWikiPanel
+            environmentId={environmentId}
+            projectId={projectId}
+            summary={summary}
+            slug={slug}
+            runId={runId}
+          />
+        ) : tab === "memory" ? (
           <ProjectMemoriesPanel
             environmentId={environmentId}
             projectId={projectId}

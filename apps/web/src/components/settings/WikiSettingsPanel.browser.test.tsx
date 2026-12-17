@@ -3,12 +3,15 @@ import {
   DEFAULT_SUITE_ATTENTION,
   DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   SuiteId,
   ThreadId,
   type WikiServerSettings,
 } from "@kcode/contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@kcode/contracts/settings";
+import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -26,11 +29,17 @@ const state = vi.hoisted(() => ({
   settings: null as typeof DEFAULT_UNIFIED_SETTINGS | null,
   update: vi.fn(),
   wikiSetEnabled: vi.fn(),
+  wikiSetSchedule: vi.fn(),
+  suiteWikiIndex: vi.fn(),
+  projectWikiIndex: vi.fn(),
+  projectWikiSetEnabled: vi.fn(),
+  projectWikiSetSchedule: vi.fn(),
   canWriteSettings: true,
   canWriteWiki: true,
   providersByEnvironment: new Map(),
   environments: [] as ReadonlyArray<unknown>,
   suites: [] as ReadonlyArray<ScopedSuite>,
+  projects: [] as ReadonlyArray<EnvironmentProject>,
 }));
 
 vi.mock(import("../../state/suites"), async () => {
@@ -38,14 +47,42 @@ vi.mock(import("../../state/suites"), async () => {
   return {
     useSuites: () => state.suites,
     suiteCommands: {
+      wikiIndex: { permissionAtom: () => Atom.make(state.canWriteWiki) },
       wikiSetEnabled: { permissionAtom: () => Atom.make(state.canWriteWiki) },
+      wikiSetSchedule: { permissionAtom: () => Atom.make(state.canWriteWiki) },
     },
   } as never;
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
+vi.mock(import("../../state/projectKnowledge"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const command = () => ({ permissionAtom: () => Atom.make(state.canWriteWiki) });
+  return {
+    ...actual,
+    projectKnowledgeCommands: {
+      wikiIndex: command(),
+      wikiSetEnabled: command(),
+      wikiSetSchedule: command(),
+    },
+  } as never;
+});
+vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => state.wikiSetEnabled) as never,
+  useProjects: () => state.projects,
 }));
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const { suiteCommands } = await import("../../state/suites");
+  const { projectKnowledgeCommands } = await import("../../state/projectKnowledge");
+  const byCommand = new Map<unknown, unknown>([
+    [suiteCommands.wikiIndex, state.suiteWikiIndex],
+    [suiteCommands.wikiSetEnabled, state.wikiSetEnabled],
+    [suiteCommands.wikiSetSchedule, state.wikiSetSchedule],
+    [projectKnowledgeCommands.wikiIndex, state.projectWikiIndex],
+    [projectKnowledgeCommands.wikiSetEnabled, state.projectWikiSetEnabled],
+    [projectKnowledgeCommands.wikiSetSchedule, state.projectWikiSetSchedule],
+  ]);
+  return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
+});
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   useEnvironmentProviders: (() => state.providersByEnvironment) as never,
@@ -209,9 +246,21 @@ function setup(options: { wiki?: Partial<WikiServerSettings>; providerEnabled?: 
     { environmentId, label: "Test machine", serverConfig: { settings: state.settings } },
   ];
   state.suites = [suite({})];
+  state.projects = [];
   state.update.mockReset();
   state.wikiSetEnabled.mockReset();
   state.wikiSetEnabled.mockResolvedValue({ _tag: "Success", value: {} });
+  state.wikiSetSchedule.mockReset();
+  state.wikiSetSchedule.mockResolvedValue({ _tag: "Success", value: { schedule: "off" } });
+  state.suiteWikiIndex.mockReset();
+  state.projectWikiIndex.mockReset();
+  state.projectWikiSetEnabled.mockReset();
+  state.projectWikiSetEnabled.mockResolvedValue({ _tag: "Success", value: { enabled: true } });
+  state.projectWikiSetSchedule.mockReset();
+  state.projectWikiSetSchedule.mockResolvedValue({
+    _tag: "Success",
+    value: { schedule: "off" },
+  });
 }
 
 const panel = () => (
@@ -426,4 +475,76 @@ it("toggles a Suite wiki and links to its wiki page", async () => {
   expect(link.element().getAttribute("href")).toBe(
     `/suites/${environmentId}/${SuiteId.make("suite-1")}/wiki`,
   );
+});
+
+it("lists eligible projects and fetches a project's wiki state only when expanded", async () => {
+  setup();
+  const project = {
+    id: ProjectId.make("project-1"),
+    environmentId,
+    title: "Web App",
+    workspaceRoot: "/code/web-app",
+    repositoryIdentity: null,
+    defaultModelSelection: null,
+    createdAt: "2026-03-01T00:00:00.000Z",
+    updatedAt: "2026-03-01T00:00:00.000Z",
+    scripts: [],
+  };
+  state.projects = [
+    project,
+    {
+      ...project,
+      id: ProjectId.make("maestro"),
+      title: "Maestro Project",
+      workspaceRoot: "/code/maestro",
+    },
+    {
+      ...project,
+      id: ProjectId.make("scratch-project"),
+      title: "Scratch",
+      workspaceRoot: "/code/scratch",
+      isScratch: true,
+    },
+  ];
+  state.projectWikiIndex.mockResolvedValue(
+    AsyncResult.success({
+      enabled: true,
+      schedule: "daily",
+      indexMarkdown: "",
+      logMarkdown: "",
+      pages: [],
+      categories: [],
+      pendingClaims: 0,
+      openConflicts: 0,
+      compiledThrough: null,
+      callsToday: 0,
+      callCap: 24,
+      activeRunId: null,
+    }),
+  );
+  await using screen = await render(panel());
+
+  await expect.element(screen.getByText("Web App")).toBeVisible();
+  expect(screen.getByText("Maestro Project").query()).toBeNull();
+  expect(screen.getByText("Scratch").query()).toBeNull();
+  expect(state.projectWikiIndex).not.toHaveBeenCalled();
+  expect(screen.getByRole("switch", { name: "Compile daily for Web App" }).query()).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Show wiki controls" }));
+  await expect
+    .element(screen.getByRole("switch", { name: "Compile daily for Web App" }))
+    .toBeChecked();
+  expect(state.projectWikiIndex).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: ProjectId.make("project-1") },
+  });
+  await userEvent.click(screen.getByRole("switch", { name: "Compile daily for Web App" }));
+  expect(state.projectWikiSetSchedule).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: ProjectId.make("project-1"), schedule: "off" },
+  });
+  const link = screen.container.querySelector(
+    `#wiki-projects a[href="/projects/${environmentId}/${ProjectId.make("project-1")}/knowledge/wiki"]`,
+  );
+  expect(link?.textContent).toBe("Open wiki");
 });

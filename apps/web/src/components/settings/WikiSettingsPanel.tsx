@@ -3,21 +3,31 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import { visibleSuites, type ScopedSuite } from "@kcode/client-runtime/state/suites";
-import { WIKI_SETTINGS_LIMITS, type ModelSelection } from "@kcode/contracts";
+import {
+  WIKI_SETTINGS_LIMITS,
+  type ModelSelection,
+  type WikiIndex,
+  type WikiSchedule,
+} from "@kcode/contracts";
 import { pickModelSelection } from "@kcode/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useGT, useLocale, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { useProjects } from "../../state/entities";
+import { projectKnowledgeCommands, projectKnowledgeEligible } from "../../state/projectKnowledge";
+import { suiteWikiKey, useSuiteWikiIndexes } from "../../state/suiteWikiIndex";
 import { suiteCommands, useSuites } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { WikiDailyScheduleSwitch } from "../knowledge/wiki/WikiDailySchedule";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -139,14 +149,24 @@ function WikiInstructionsTextarea({
   );
 }
 
-function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
+function SuiteWikiSettingsRow({
+  suite,
+  index,
+}: {
+  readonly suite: ScopedSuite;
+  readonly index: WikiIndex | undefined;
+}) {
   const gt = useGT();
   const m = useMessages();
   const setEnabled = useAtomCommand(suiteCommands.wikiSetEnabled, { reportFailure: false });
+  const setSchedule = useAtomCommand(suiteCommands.wikiSetSchedule, { reportFailure: false });
   const canWrite = useAtomValue(suiteCommands.wikiSetEnabled.permissionAtom(suite.environmentId));
   const [pending, setPending] = useState(false);
+  const [schedulePending, setSchedulePending] = useState(false);
+  const [scheduleOverride, setScheduleOverride] = useState<WikiSchedule | null>(null);
   const enabled = suite.wiki?.enabled === true;
   const pageCount = suite.wiki?.pageCount ?? 0;
+  const schedule = scheduleOverride ?? (index?.schedule === "daily" ? "daily" : "off");
 
   const toggle = async (next: boolean) => {
     if (pending) return;
@@ -163,6 +183,28 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
       title: next ? gt`Couldn't turn on the wiki.` : gt`Couldn't turn off the wiki.`,
       description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
     });
+  };
+
+  const toggleSchedule = async (next: boolean) => {
+    if (schedulePending) return;
+    setSchedulePending(true);
+    const nextSchedule: WikiSchedule = next ? "daily" : "off";
+    const result = await setSchedule({
+      environmentId: suite.environmentId,
+      input: { suiteId: suite.id, schedule: nextSchedule },
+    });
+    setSchedulePending(false);
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't change the wiki schedule.`,
+        description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
+      });
+      return;
+    }
+    setScheduleOverride(result.value.schedule);
   };
 
   return (
@@ -196,7 +238,167 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
           />
         </div>
       }
-    />
+    >
+      <div className="flex flex-wrap items-center gap-3 pb-1">
+        <WikiDailyScheduleSwitch
+          checked={schedule === "daily"}
+          disabled={!canWrite || !enabled || schedulePending}
+          ariaLabel={gt`Compile daily for ${{ suite: suite.title }}`}
+          onChange={(checked) => void toggleSchedule(checked)}
+        />
+      </div>
+    </SettingsRow>
+  );
+}
+
+function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProject }) {
+  const gt = useGT();
+  const m = useMessages();
+  const environmentId = project.environmentId;
+  const projectId = project.id;
+  const readIndex = useAtomCommand(projectKnowledgeCommands.wikiIndex, { reportFailure: false });
+  const setEnabled = useAtomCommand(projectKnowledgeCommands.wikiSetEnabled, {
+    reportFailure: false,
+  });
+  const setSchedule = useAtomCommand(projectKnowledgeCommands.wikiSetSchedule, {
+    reportFailure: false,
+  });
+  const canWrite = useAtomValue(
+    projectKnowledgeCommands.wikiSetEnabled.permissionAtom(environmentId),
+  );
+  const [expanded, setExpanded] = useState(false);
+  const [index, setIndex] = useState<WikiIndex | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(false);
+
+  const loadIndex = async () => {
+    setLoading(true);
+    setFailed(false);
+    const result = await readIndex({ environmentId, input: { projectId } });
+    setLoading(false);
+    if (result._tag === "Failure") {
+      setFailed(true);
+      return;
+    }
+    setIndex(result.value);
+  };
+
+  const toggleExpanded = () => {
+    if (expanded) {
+      setExpanded(false);
+      return;
+    }
+    setExpanded(true);
+    if (index === null && !loading) void loadIndex();
+  };
+
+  const toggleEnabled = async (next: boolean) => {
+    if (index === null || pending) return;
+    setPending(true);
+    const result = await setEnabled({
+      environmentId,
+      input: { projectId, enabled: next },
+    });
+    setPending(false);
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: next ? gt`Couldn't turn on the wiki.` : gt`Couldn't turn off the wiki.`,
+        description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
+      });
+      return;
+    }
+    setIndex({ ...index, enabled: result.value.enabled });
+  };
+
+  const toggleSchedule = async (next: boolean) => {
+    if (index === null || pending) return;
+    setPending(true);
+    const result = await setSchedule({
+      environmentId,
+      input: { projectId, schedule: next ? "daily" : "off" },
+    });
+    setPending(false);
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't change the wiki schedule.`,
+        description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
+      });
+      return;
+    }
+    setIndex({ ...index, schedule: result.value.schedule });
+  };
+
+  return (
+    <SettingsRow
+      id={`project-wiki-${environmentId}-${projectId}`}
+      title={project.title}
+      description={project.workspaceRoot}
+      control={
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            size="xs"
+            variant="ghost"
+            render={
+              <Link
+                to="/projects/$environmentId/$projectId/knowledge/wiki"
+                params={{ environmentId, projectId }}
+              />
+            }
+          >
+            {gt`Open wiki`}
+          </Button>
+          <Button size="xs" variant="outline" aria-expanded={expanded} onClick={toggleExpanded}>
+            {expanded ? gt`Hide wiki controls` : gt`Show wiki controls`}
+          </Button>
+        </div>
+      }
+    >
+      {expanded ? (
+        <div className="flex flex-col gap-2 border-t border-border/50 pb-2 pt-2">
+          {loading ? (
+            <p className="text-muted-foreground text-xs">
+              <T>Loading</T>
+            </p>
+          ) : failed ? (
+            <div className="flex items-center gap-2">
+              <p className="text-destructive text-xs">
+                <T>I couldn't load this project's wiki.</T>
+              </p>
+              <Button size="xs" variant="outline" onClick={() => void loadIndex()}>
+                <T>Retry</T>
+              </Button>
+            </div>
+          ) : index === null ? null : (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground text-xs">
+                  <T>Wiki</T>
+                </span>
+                <Switch
+                  checked={index.enabled}
+                  disabled={!canWrite || pending}
+                  onCheckedChange={(checked) => void toggleEnabled(Boolean(checked))}
+                  aria-label={gt`Wiki for ${{ project: project.title }}`}
+                />
+              </div>
+              <WikiDailyScheduleSwitch
+                checked={index.schedule === "daily"}
+                disabled={!canWrite || !index.enabled || pending}
+                ariaLabel={gt`Compile daily for ${{ project: project.title }}`}
+                onChange={(checked) => void toggleSchedule(checked)}
+              />
+            </div>
+          )}
+        </div>
+      ) : null}
+    </SettingsRow>
   );
 }
 
@@ -285,6 +487,8 @@ export function WikiSettingsPanel() {
 
   const listEnvironmentId = targets.length === 1 ? targets[0]!.environmentId : null;
   const suites = useSuites();
+  const indexes = useSuiteWikiIndexes(suites);
+  const projects = useProjects();
   const listedSuites =
     listEnvironmentId === null
       ? []
@@ -293,6 +497,19 @@ export function WikiSettingsPanel() {
           { showArchived: true },
         );
   const wikiSuites = listedSuites.filter((suite) => suite.wiki !== undefined);
+  const connectedEnvironmentIds = new Set(
+    environments
+      .filter(
+        (environment) =>
+          environment.connection === undefined || environment.connection.phase === "connected",
+      )
+      .map((environment) => environment.environmentId),
+  );
+  const wikiProjects = projects.filter((project) => {
+    if (!connectedEnvironmentIds.has(project.environmentId)) return false;
+    const environment = environments.find((entry) => entry.environmentId === project.environmentId);
+    return environment !== undefined && projectKnowledgeEligible(project, environment.serverConfig);
+  });
 
   return (
     <SettingsPageContainer>
@@ -306,7 +523,7 @@ export function WikiSettingsPanel() {
           serverScoped
           settingKeys={["wiki"]}
           mixed={mixedWiki}
-          description={gt`Model KCode uses to build and update Suite wikis.`}
+          description={gt`Model KCode uses to build and update Suite and project wikis.`}
           resetAction={
             wiki.synthesisModel.mode !== "chat" ? (
               <SettingResetButton
@@ -603,7 +820,31 @@ export function WikiSettingsPanel() {
           />
         ) : (
           wikiSuites.map((suite) => (
-            <SuiteWikiSettingsRow key={`${suite.environmentId}:${suite.id}`} suite={suite} />
+            <SuiteWikiSettingsRow
+              key={`${suite.environmentId}:${suite.id}`}
+              suite={suite}
+              index={indexes.get(suiteWikiKey(suite.environmentId, suite.id))?.index}
+            />
+          ))
+        )}
+      </SettingsSection>
+
+      <SettingsSection id="wiki-projects" title={gt`Projects`}>
+        <SettingsRow
+          title={gt`Compiled wiki`}
+          description={gt`KCode compiles a cited wiki from a project's memory and Artifacts only when you ask, and nothing changes until you review it.`}
+        />
+        {wikiProjects.length === 0 ? (
+          <SettingsRow
+            title={gt`No projects with knowledge`}
+            description={gt`Turn on project knowledge for a project to give it a wiki.`}
+          />
+        ) : (
+          wikiProjects.map((project) => (
+            <ProjectWikiSettingsRow
+              key={`${project.environmentId}:${project.id}`}
+              project={project}
+            />
           ))
         )}
       </SettingsSection>

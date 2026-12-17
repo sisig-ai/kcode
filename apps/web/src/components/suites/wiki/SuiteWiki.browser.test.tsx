@@ -1,8 +1,10 @@
+import type { AtomCommandResult } from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
 import {
   DEFAULT_SUITE_ATTENTION,
   DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   SuiteId,
   ThreadId,
@@ -12,10 +14,12 @@ import {
   type WikiRunSummary,
 } from "@kcode/contracts";
 import { RegistryContext } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../../../test/render";
 import { appAtomRegistry } from "../../../rpc/atomRegistry";
 
@@ -139,6 +143,9 @@ vi.mock(import("../../ChatMarkdown"), () => ({
 }));
 
 import { SuiteWikiView } from "./SuiteWikiView";
+import { WikiView } from "../../knowledge/wiki/WikiView";
+import type { WikiSource } from "../../knowledge/wiki/wikiSource";
+import { projectWikiCitationTarget } from "../../knowledge/wiki/wikiRoutes";
 
 const STANDING_ORDERS = {
   pageId: "standing-orders",
@@ -582,4 +589,267 @@ it("shows the custom wiki model in the toolbar", async () => {
     name: "Wiki model: Muse Ember. Open Wiki settings",
   });
   expect(link.element().getAttribute("href")).toBe("/settings/wiki");
+});
+
+const projectId = ProjectId.make("project-wiki");
+
+const ARTIFACT_CITATION = {
+  ...CITATION,
+  marker: "s2",
+  claimId: "claim-artifact",
+  sourceKind: "artifact" as const,
+  sourceRef: "plan.md",
+  sourceOrigin: "member" as const,
+  unit: "Goals",
+  quote: "Ship the beta.",
+  text: "Plan",
+};
+
+const PROJECT_PAGE: WikiPage = {
+  ...BETA,
+  body: "Decision [^s1] [^s2].",
+  compiledThrough: ISO,
+  updatedBy: "run-1",
+  citations: [CITATION, ARTIFACT_CITATION],
+  linksTo: [],
+  linkedFrom: [],
+};
+
+function makeProjectSource(commands: {
+  readonly index: () => Promise<AtomCommandResult<WikiIndex, unknown>>;
+  readonly readPage?: (slug: string) => Promise<AtomCommandResult<WikiPage, unknown>>;
+  readonly setEnabled?: (
+    enabled: boolean,
+  ) => Promise<AtomCommandResult<{ readonly enabled: boolean }, unknown>>;
+  readonly setSchedule?: (
+    schedule: "off" | "daily",
+  ) => Promise<AtomCommandResult<{ readonly schedule: "off" | "daily" }, unknown>>;
+  readonly synthesize?: () => Promise<AtomCommandResult<{ readonly runId: string }, unknown>>;
+  readonly applyRun?: (
+    runId: string,
+    slugs?: ReadonlyArray<string>,
+  ) => Promise<AtomCommandResult<WikiRunDetail, unknown>>;
+}): WikiSource {
+  return {
+    environmentId,
+    scopeKey: `${environmentId}:${projectId}`,
+    refreshKey: 1,
+    commands: {
+      index: commands.index,
+      readPage: commands.readPage ?? (async () => AsyncResult.success(PROJECT_PAGE)),
+      search: async () => AsyncResult.success({ hits: [] }),
+      listRuns: async () => AsyncResult.success({ runs: RUNS }),
+      readRun: async () => AsyncResult.success(RUN_DETAIL),
+      setEnabled: commands.setEnabled ?? (async () => AsyncResult.success({ enabled: true })),
+      setSchedule:
+        commands.setSchedule ?? (async () => AsyncResult.success({ schedule: "off" as const })),
+      synthesize: commands.synthesize ?? (async () => AsyncResult.success({ runId: "run-1" })),
+      lint: async () => AsyncResult.success({ runId: "lint-1", findings: [] }),
+      applyRun: commands.applyRun ?? (async () => AsyncResult.success(RUN_DETAIL)),
+      rejectRun: async () => AsyncResult.success(RUN_DETAIL),
+      undoRun: async () => AsyncResult.success({ runId: "undo-1" }),
+    },
+    canSetEnabled: true,
+    canSynthesize: true,
+    canLint: true,
+    canApplyRun: true,
+    canRejectRun: true,
+    canUndoRun: true,
+    sourceKinds: ["memory", "artifact"],
+    basePath: `/projects/${environmentId}/${projectId}/knowledge/wiki`,
+    copy: {
+      emptyTitle: "This project has no wiki yet",
+      emptyDescription:
+        "KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings → Wiki; nothing changes until you review it.",
+      loadErrorTitle: "I couldn't load this project's wiki.",
+      enableAction: "Turn on the wiki",
+      defaultModelLabel: "Newest thread",
+    },
+    lastRunState: undefined,
+    openPage: (slug) => {
+      state.navigate({
+        to: "/projects/$environmentId/$projectId/knowledge/wiki/$slug",
+        params: { environmentId, projectId, slug },
+      });
+    },
+    openIndex: () => {
+      state.navigate({
+        to: "/projects/$environmentId/$projectId/knowledge/wiki",
+        params: { environmentId, projectId },
+      });
+    },
+    openRun: (runId, slug) => {
+      state.navigate(
+        slug === null
+          ? {
+              to: "/projects/$environmentId/$projectId/knowledge/wiki",
+              params: { environmentId, projectId },
+              search: { run: runId },
+            }
+          : {
+              to: "/projects/$environmentId/$projectId/knowledge/wiki/$slug",
+              params: { environmentId, projectId, slug },
+              search: { run: runId },
+            },
+      );
+    },
+    closeRun: (slug) => {
+      state.navigate(
+        slug === null
+          ? {
+              to: "/projects/$environmentId/$projectId/knowledge/wiki",
+              params: { environmentId, projectId },
+              search: {},
+            }
+          : {
+              to: "/projects/$environmentId/$projectId/knowledge/wiki/$slug",
+              params: { environmentId, projectId, slug },
+              search: {},
+            },
+      );
+    },
+    citationTarget: (citation) => {
+      const target = projectWikiCitationTarget(citation);
+      if (target === null) return null;
+      if (target.kind === "memory") {
+        return () => {
+          state.navigate({
+            to: "/projects/$environmentId/$projectId/knowledge/memory",
+            params: { environmentId, projectId },
+          });
+        };
+      }
+      return () => {
+        state.navigate({
+          to: "/projects/$environmentId/$projectId/knowledge/artifacts",
+          params: { environmentId, projectId },
+          search: { artifact: target.name },
+        });
+      };
+    },
+  };
+}
+
+function mountProjectWiki(
+  source: WikiSource,
+  view: { readonly slug: string | null; readonly runId: string | null } = {
+    slug: null,
+    runId: null,
+  },
+) {
+  return render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WikiView source={source} slug={view.slug} runId={view.runId} embedded />
+    </RegistryContext.Provider>,
+    { router: `/projects/${environmentId}/${projectId}/knowledge/wiki` },
+  );
+}
+
+it("shows the project off state and turns its wiki on", async () => {
+  reset();
+  const setEnabled = vi.fn(async (_enabled: boolean) => AsyncResult.success({ enabled: true }));
+  const source = makeProjectSource({
+    index: async () => AsyncResult.success({ ...INDEX, enabled: false }),
+    setEnabled,
+  });
+  await using screen = await mountProjectWiki(source);
+
+  await expect.element(screen.getByRole("button", { name: "Turn on the wiki" })).toBeVisible();
+  expect(screen.container.textContent).toContain("newest thread");
+  expect(screen.container.textContent).toContain("Settings → Wiki");
+  await userEvent.click(screen.getByRole("button", { name: "Turn on the wiki" }));
+  expect(setEnabled).toHaveBeenCalledWith(true);
+});
+
+it("opens a project wiki page and routes memory and artifact citations", async () => {
+  reset();
+  const source = makeProjectSource({ index: async () => AsyncResult.success(INDEX) });
+  await using screen = await mountProjectWiki(source);
+
+  await userEvent.click(screen.getByRole("button", { name: /Beta plan/u }));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/projects/$environmentId/$projectId/knowledge/wiki/$slug",
+    params: { environmentId, projectId, slug: "beta-plan" },
+  });
+
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WikiView source={source} slug="beta-plan" runId={null} embedded />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "workspace" }));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/projects/$environmentId/$projectId/knowledge/memory",
+    params: { environmentId, projectId },
+  });
+  await userEvent.click(screen.getByRole("button", { name: "plan.md · Goals" }));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/projects/$environmentId/$projectId/knowledge/artifacts",
+    params: { environmentId, projectId },
+    search: { artifact: "plan.md" },
+  });
+});
+
+it("compiles and applies a project run, and shows a server model error with settings link", async () => {
+  reset();
+  const synthesize = vi.fn(async () => AsyncResult.success({ runId: "run-1" }));
+  const applyRun = vi.fn(async (_runId: string, _slugs?: ReadonlyArray<string>) =>
+    AsyncResult.success(RUN_DETAIL),
+  );
+  const source = makeProjectSource({
+    index: async () => AsyncResult.success(INDEX),
+    synthesize,
+    applyRun,
+  });
+  await using screen = await mountProjectWiki(source, { slug: null, runId: "run-1" });
+
+  await userEvent.click(screen.getByRole("button", { name: "Synthesize now" }));
+  expect(synthesize).toHaveBeenCalledOnce();
+  await expect.element(screen.getByText("New line")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(applyRun).toHaveBeenCalledWith("run-1", ["beta-plan"]);
+
+  synthesize.mockResolvedValueOnce(
+    AsyncResult.failure(
+      Cause.fail(
+        new Error(
+          "This project has no thread with a model yet, so the wiki cannot run. Pick a wiki model in Settings → Wiki.",
+        ),
+      ),
+    ) as never,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Synthesize now" }));
+  await expect
+    .element(
+      screen.getByText(
+        "This project has no thread with a model yet, so the wiki cannot run. Pick a wiki model in Settings → Wiki.",
+      ),
+    )
+    .toBeVisible();
+  const settings = screen.getByRole("link", { name: "Open Wiki settings" });
+  await expect.element(settings).toBeVisible();
+  expect(settings.element().getAttribute("href")).toBe("/settings/wiki");
+});
+
+it("toggles a project wiki's Compile daily and reflects the refetched schedule", async () => {
+  reset();
+  let index: WikiIndex = { ...INDEX, schedule: "daily" };
+  const setSchedule = vi.fn(async (schedule: "off" | "daily") => {
+    index = { ...index, schedule };
+    return AsyncResult.success({ schedule });
+  });
+  const source = makeProjectSource({
+    index: async () => AsyncResult.success(index),
+    setSchedule,
+  });
+  await using screen = await mountProjectWiki(source);
+
+  await expect.element(screen.getByRole("switch", { name: "Compile daily" })).toBeChecked();
+  await userEvent.click(screen.getByRole("switch", { name: "Compile daily" }));
+  expect(setSchedule).toHaveBeenCalledWith("off");
+  await expect.element(screen.getByRole("switch", { name: "Compile daily" })).not.toBeChecked();
+
+  await userEvent.click(screen.getByRole("switch", { name: "Compile daily" }));
+  expect(setSchedule).toHaveBeenLastCalledWith("daily");
+  await expect.element(screen.getByRole("switch", { name: "Compile daily" })).toBeChecked();
 });
