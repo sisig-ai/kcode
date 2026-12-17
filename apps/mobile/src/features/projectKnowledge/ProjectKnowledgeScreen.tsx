@@ -1,15 +1,24 @@
+import { useAtomValue } from "@effect/atom-react";
 import { resolveProjectDisplayTitle } from "@kcode/client-runtime/state/project-grouping";
-import { EnvironmentId, ProjectId } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  type ProjectKnowledgeSnapshotImportResult,
+} from "@kcode/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import type { AppBarMenu } from "../../components/ui/AppBar.types";
+import * as Dialog from "../../components/ui/Dialog";
+import { Notice } from "../../components/ui/Notice";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironmentLinks } from "../../state/peerLinks";
+import { projectKnowledgeCommands } from "../../state/projectKnowledge";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   useProjectKnowledgeAccess,
@@ -18,7 +27,11 @@ import {
 import { ProjectKnowledgeUnavailable } from "./ProjectKnowledgeUnavailable";
 import { ProjectArtifactsTab } from "./ProjectArtifactsTab";
 import { ProjectMemoriesTab } from "./ProjectMemoriesTab";
+import { ProjectKnowledgeSnapshotSheet } from "./ProjectKnowledgeSnapshotSheet";
 import { ProjectWikiTab } from "./ProjectWikiTab";
+import { snapshotImportConfirmation } from "./projectKnowledgeSnapshot";
+import { useProjectSnapshotExport } from "./useProjectSnapshotExport";
+import { useProjectSnapshotImport } from "./useProjectSnapshotImport";
 
 const KNOWLEDGE_TABS = [
   { value: "wiki", label: msg("Wiki") },
@@ -56,6 +69,51 @@ export function ProjectKnowledgeScreen({
     ? (linkedEnvironments.find((linked) => linked.environmentId === environmentId) ?? null)
     : null;
   const [tab, setTab] = useState<ProjectKnowledgeTab>("wiki");
+  const canImport = useAtomValue(
+    projectKnowledgeCommands.importProjectSnapshot.permissionAtom(environmentId),
+  );
+  const { exporting, exportSnapshot } = useProjectSnapshotExport(environmentId, projectId);
+  const {
+    importing,
+    error: importError,
+    dismissError,
+    pending: pendingImport,
+    closePending: closePendingImport,
+    pickSnapshot,
+  } = useProjectSnapshotImport(environmentId, projectId);
+  const onImported = (result: ProjectKnowledgeSnapshotImportResult) => {
+    closePendingImport();
+    Dialog.alert(gt`Snapshot imported`, snapshotImportConfirmation(result, m));
+  };
+  const menus: AppBarMenu[] =
+    access.status === "ready"
+      ? [
+          {
+            title: gt`Knowledge actions`,
+            icon: "ellipsis.circle",
+            items: [
+              {
+                id: "export-snapshot",
+                title: gt`Export snapshot`,
+                icon: "square.and.arrow.up",
+                disabled: exporting || importing,
+                onPress: () => void exportSnapshot(),
+              },
+              ...(canImport
+                ? [
+                    {
+                      id: "import-snapshot",
+                      title: gt`Import snapshot…`,
+                      icon: "tray.and.arrow.down",
+                      disabled: exporting || importing,
+                      onPress: () => void pickSnapshot(),
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ]
+      : [];
   const title =
     access.project === null
       ? gt`Knowledge`
@@ -68,10 +126,21 @@ export function ProjectKnowledgeScreen({
       <AppBar
         title={title}
         subtitle={subtitle}
+        menus={menus.length > 0 ? menus : undefined}
         onBack={() => {
           if (navigation.canGoBack()) navigation.goBack();
         }}
       />
+      {importError === null ? null : (
+        <View className="px-4 pt-3">
+          <Notice
+            tone="danger"
+            message={importError}
+            onDismiss={dismissError}
+            dismissLabel={gt`Dismiss`}
+          />
+        </View>
+      )}
       {access.status !== "ready" ? (
         <ProjectKnowledgeUnavailable access={access} linkedEnvironment={linkedEnvironment} />
       ) : (
@@ -95,6 +164,18 @@ export function ProjectKnowledgeScreen({
             <ProjectMemoriesTab environmentId={environmentId} projectId={projectId} />
           )}
         </>
+      )}
+      {pendingImport === null ? null : (
+        <ProjectKnowledgeSnapshotSheet
+          environmentId={environmentId}
+          projectId={projectId}
+          snapshot={pendingImport.snapshot}
+          inspection={pendingImport.inspection}
+          exportingBackup={exporting}
+          onClose={closePendingImport}
+          onExportBackup={() => void exportSnapshot()}
+          onImported={onImported}
+        />
       )}
     </View>
   );
