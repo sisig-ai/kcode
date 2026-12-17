@@ -61,13 +61,19 @@ import {
   ProjectKnowledgeDeleteArtifactInput,
   ProjectKnowledgeDeleteArtifactResult,
   ProjectKnowledgeError,
+  ProjectKnowledgeExportSnapshotInput,
   ProjectKnowledgeForgetMemoryInput,
   ProjectKnowledgeForgetMemoryResult,
+  ProjectKnowledgeImportSnapshotInput,
+  ProjectKnowledgeInspectSnapshotInput,
   ProjectKnowledgeListArtifactsInput,
   ProjectKnowledgeListArtifactsResult,
   ProjectKnowledgeListMemoriesInput,
   ProjectKnowledgeListMemoriesResult,
   ProjectKnowledgeReadArtifactInput,
+  ProjectKnowledgeSnapshot,
+  ProjectKnowledgeSnapshotImportResult,
+  ProjectKnowledgeSnapshotInspection,
   ProjectKnowledgeSubscribeInput,
   ProjectKnowledgeSummary,
   ProjectKnowledgeUndoMemoryInput,
@@ -743,6 +749,9 @@ export const WS_METHODS = {
   projectKnowledgeReadArtifact: "projectKnowledge.readArtifact",
   projectKnowledgeWriteArtifact: "projectKnowledge.writeArtifact",
   projectKnowledgeDeleteArtifact: "projectKnowledge.deleteArtifact",
+  projectKnowledgeExportSnapshot: "projectKnowledge.exportSnapshot",
+  projectKnowledgeInspectSnapshot: "projectKnowledge.inspectSnapshot",
+  projectKnowledgeImportSnapshot: "projectKnowledge.importSnapshot",
   projectKnowledgeWikiIndex: "projectKnowledge.wiki.index",
   projectKnowledgeWikiReadPage: "projectKnowledge.wiki.readPage",
   projectKnowledgeWikiSearch: "projectKnowledge.wiki.search",
@@ -2193,6 +2202,24 @@ const WsProjectKnowledgeDeleteArtifactRpc = Rpc.make(WS_METHODS.projectKnowledge
   error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectKnowledgeExportSnapshotRpc = Rpc.make(WS_METHODS.projectKnowledgeExportSnapshot, {
+  payload: ProjectKnowledgeExportSnapshotInput,
+  success: ProjectKnowledgeSnapshot,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeInspectSnapshotRpc = Rpc.make(WS_METHODS.projectKnowledgeInspectSnapshot, {
+  payload: ProjectKnowledgeInspectSnapshotInput,
+  success: ProjectKnowledgeSnapshotInspection,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeImportSnapshotRpc = Rpc.make(WS_METHODS.projectKnowledgeImportSnapshot, {
+  payload: ProjectKnowledgeImportSnapshotInput,
+  success: ProjectKnowledgeSnapshotImportResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectKnowledgeWikiIndexRpc = Rpc.make(WS_METHODS.projectKnowledgeWikiIndex, {
   payload: ProjectKnowledgeWikiIndexInput,
   success: WikiIndex,
@@ -3484,6 +3511,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectKnowledgeReadArtifactRpc,
   WsProjectKnowledgeWriteArtifactRpc,
   WsProjectKnowledgeDeleteArtifactRpc,
+  WsProjectKnowledgeExportSnapshotRpc,
+  WsProjectKnowledgeInspectSnapshotRpc,
+  WsProjectKnowledgeImportSnapshotRpc,
   WsProjectKnowledgeWikiIndexRpc,
   WsProjectKnowledgeWikiReadPageRpc,
   WsProjectKnowledgeWikiSearchRpc,

@@ -3,9 +3,20 @@
  * and no local auto-increment id, so the same bundle imports under any target project id.
  */
 import {
-  type ProjectId,
+  MaestroMemoryKey,
+  MaestroMemoryKind,
+  MaestroMemoryText,
   ProjectKnowledgeSnapshot as ProjectKnowledgeSnapshotSchema,
+  type ProjectId,
+  type ProjectKnowledgeImportMode,
   type ProjectKnowledgeSnapshot as ProjectKnowledgeSnapshotType,
+  type ProjectKnowledgeSnapshotImportResult,
+  type ProjectKnowledgeSnapshotInspection,
+  ProjectMemoryOrigin,
+  SUITE_ARTIFACT_CONTENT_MAX_LENGTH,
+  SUITE_ARTIFACT_MAX_COUNT,
+  SUITE_ARTIFACT_NAME_MAX_LENGTH,
+  SUITE_MEMORY_MAX_ENTRIES,
 } from "@kcode/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous SHA-256 over canonical JSON already in memory.
 import * as NodeCrypto from "node:crypto";
@@ -39,6 +50,10 @@ export const PROJECT_KNOWLEDGE_SNAPSHOT_TABLES = [
 
 type SnapshotTable = (typeof PROJECT_KNOWLEDGE_SNAPSHOT_TABLES)[number];
 
+const SNAPSHOT_TABLE_NAMES: ReadonlySet<string> = new Set(PROJECT_KNOWLEDGE_SNAPSHOT_TABLES);
+const MEMORY_KEY_MAX_LENGTH = 64;
+const MEMORY_TEXT_MAX_LENGTH = 600;
+
 /** Primary-key columns, in name order, which keeps the digest stable. */
 const ORDER_OF: Record<SnapshotTable, ReadonlyArray<string>> = {
   project_knowledge: ["project_id"],
@@ -54,11 +69,236 @@ const ORDER_OF: Record<SnapshotTable, ReadonlyArray<string>> = {
 };
 
 const decodeSnapshot = Schema.decodeUnknownEffect(ProjectKnowledgeSnapshotSchema);
+const isMemoryKey = Schema.is(MaestroMemoryKey);
+const isMemoryText = Schema.is(MaestroMemoryText);
+const isMemoryKind = Schema.is(MaestroMemoryKind);
+const isMemoryOrigin = Schema.is(ProjectMemoryOrigin);
 
 const quoted = (identifier: string): string => `"${identifier.replaceAll('"', '""')}"`;
 
 const digestOf = (tables: ProjectKnowledgeSnapshotType["tables"]): string =>
   NodeCrypto.createHash("sha256").update(canonicalJson(tables)).digest("hex");
+
+const decodeAndVerifySnapshot = Effect.fnUntraced(function* (snapshot: unknown) {
+  const decoded = yield* decodeSnapshot(snapshot).pipe(
+    Effect.mapError(
+      () =>
+        // oxlint-disable-next-line kcode/require-error-cause -- Snapshot error carries a fixed reason; no cause field.
+        new ProjectKnowledgeSnapshotError({
+          code: "malformed-snapshot",
+          reason: "This project knowledge snapshot is not valid.",
+        }),
+    ),
+  );
+  if (digestOf(decoded.tables) !== decoded.digest) {
+    return yield* new ProjectKnowledgeSnapshotError({
+      code: "digest-mismatch",
+      reason: "This project knowledge snapshot does not match its digest, so it was not imported.",
+    });
+  }
+  return decoded;
+});
+
+const readTableColumns = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const columnsByTable = new Map<SnapshotTable, Set<string>>();
+  for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
+    const columnRows = yield* sql.unsafe<{ readonly name: string }>(
+      `PRAGMA table_info(${quoted(table)})`,
+    );
+    if (columnRows.length === 0) continue;
+    columnsByTable.set(table, new Set(columnRows.map((row) => row.name)));
+  }
+  return columnsByTable;
+});
+
+const validateMemoryRows = Effect.fnUntraced(function* (
+  rows: ReadonlyArray<Record<string, unknown>>,
+) {
+  if (rows.length > SUITE_MEMORY_MAX_ENTRIES) {
+    return yield* new ProjectKnowledgeSnapshotError({
+      code: "cap-exceeded",
+      reason: `A project knowledge snapshot can hold at most ${SUITE_MEMORY_MAX_ENTRIES} memories.`,
+    });
+  }
+  const keys = new Set<string>();
+  for (const row of rows) {
+    const key = row["key"];
+    const text = row["text"];
+    const kind = row["kind"];
+    const origin = row["origin"];
+    const updatedAt = row["updated_at"];
+    const updatedByThreadId = row["updated_by_thread_id"];
+    if (
+      typeof key !== "string" ||
+      typeof text !== "string" ||
+      typeof kind !== "string" ||
+      typeof origin !== "string" ||
+      typeof updatedAt !== "string" ||
+      (updatedByThreadId !== undefined &&
+        updatedByThreadId !== null &&
+        typeof updatedByThreadId !== "string")
+    ) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot has a memory entry this server cannot read.",
+      });
+    }
+    if (key.length > MEMORY_KEY_MAX_LENGTH || text.length > MEMORY_TEXT_MAX_LENGTH) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "cap-exceeded",
+        reason: `A project memory needs a key of 1-${MEMORY_KEY_MAX_LENGTH} characters and text of 1-${MEMORY_TEXT_MAX_LENGTH} characters.`,
+      });
+    }
+    if (
+      !isMemoryKey(key) ||
+      !isMemoryText(text) ||
+      !isMemoryKind(kind) ||
+      !isMemoryOrigin(origin)
+    ) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot has a memory entry this server cannot read.",
+      });
+    }
+    if (keys.has(key)) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot repeats a memory key.",
+      });
+    }
+    keys.add(key);
+  }
+});
+
+const validateArtifactRows = Effect.fnUntraced(function* (
+  rows: ReadonlyArray<Record<string, unknown>>,
+) {
+  if (rows.length > SUITE_ARTIFACT_MAX_COUNT) {
+    return yield* new ProjectKnowledgeSnapshotError({
+      code: "cap-exceeded",
+      reason: `A project knowledge snapshot can hold at most ${SUITE_ARTIFACT_MAX_COUNT} artifacts.`,
+    });
+  }
+  const names = new Set<string>();
+  for (const row of rows) {
+    const name = row["name"];
+    const content = row["content"];
+    const revision = row["revision"];
+    const updatedAt = row["updated_at"];
+    const updatedByThreadId = row["updated_by_thread_id"];
+    if (
+      typeof name !== "string" ||
+      typeof content !== "string" ||
+      typeof revision !== "number" ||
+      typeof updatedAt !== "string" ||
+      (updatedByThreadId !== undefined &&
+        updatedByThreadId !== null &&
+        typeof updatedByThreadId !== "string")
+    ) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot has an artifact this server cannot read.",
+      });
+    }
+    if (name.length > SUITE_ARTIFACT_NAME_MAX_LENGTH) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "cap-exceeded",
+        reason: `An artifact needs a name of 1-${SUITE_ARTIFACT_NAME_MAX_LENGTH} characters.`,
+      });
+    }
+    if (content.length > SUITE_ARTIFACT_CONTENT_MAX_LENGTH) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "cap-exceeded",
+        reason: `An artifact can hold at most ${SUITE_ARTIFACT_CONTENT_MAX_LENGTH} characters.`,
+      });
+    }
+    if (name.trim().length === 0 || !Number.isInteger(revision) || revision < 1) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot has an artifact this server cannot read.",
+      });
+    }
+    if (names.has(name)) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot repeats an artifact name.",
+      });
+    }
+    names.add(name);
+  }
+});
+
+const validateSnapshot = Effect.fnUntraced(function* (
+  decoded: ProjectKnowledgeSnapshotType,
+  columnsByTable: ReadonlyMap<SnapshotTable, ReadonlySet<string>>,
+) {
+  for (const table of Object.keys(decoded.tables)) {
+    if (!SNAPSHOT_TABLE_NAMES.has(table)) {
+      return yield* new ProjectKnowledgeSnapshotError({
+        code: "malformed-snapshot",
+        reason: "This project knowledge snapshot contains an unknown table name.",
+      });
+    }
+  }
+  for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
+    const rows = decoded.tables[table];
+    if (rows === undefined) continue;
+    const columns = columnsByTable.get(table);
+    if (columns === undefined) continue;
+    for (const row of rows) {
+      for (const column of Object.keys(row)) {
+        if (!columns.has(column)) {
+          return yield* new ProjectKnowledgeSnapshotError({
+            code: "malformed-snapshot",
+            reason: "This project knowledge snapshot contains an unknown column name.",
+          });
+        }
+      }
+    }
+  }
+  yield* validateMemoryRows(decoded.tables["project_memories"] ?? []);
+  yield* validateArtifactRows(decoded.tables["project_artifacts"] ?? []);
+});
+
+const readMergeTargetState = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+) {
+  const memoryRows = yield* sql<{ readonly key: string }>`
+    SELECT key FROM project_memories WHERE project_id = ${projectId}
+  `;
+  const tombstoneRows = yield* sql<{ readonly key: string }>`
+    SELECT key FROM project_memory_tombstones WHERE project_id = ${projectId}
+  `;
+  const artifactRows = yield* sql<{ readonly name: string }>`
+    SELECT name FROM project_artifacts WHERE project_id = ${projectId}
+  `;
+  return {
+    memoryKeys: new Set(memoryRows.map((row) => row.key)),
+    tombstonedKeys: new Set(tombstoneRows.map((row) => row.key)),
+    artifactNames: new Set(artifactRows.map((row) => row.name)),
+  };
+});
+
+const planMerge = (
+  tables: ProjectKnowledgeSnapshotType["tables"],
+  target: {
+    readonly memoryKeys: ReadonlySet<string>;
+    readonly tombstonedKeys: ReadonlySet<string>;
+    readonly artifactNames: ReadonlySet<string>;
+  },
+) => ({
+  memories: (tables["project_memories"] ?? []).filter((row) => {
+    const key = row["key"];
+    return (
+      typeof key === "string" && !target.memoryKeys.has(key) && !target.tombstonedKeys.has(key)
+    );
+  }),
+  artifacts: (tables["project_artifacts"] ?? []).filter((row) => {
+    const name = row["name"];
+    return typeof name === "string" && !target.artifactNames.has(name);
+  }),
+});
 
 const applyFixUps = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
@@ -174,25 +414,69 @@ export const exportProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
   },
 );
 
-export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapshot.import")(
+export const inspectProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapshot.inspect")(
   function* (input: { readonly snapshot: unknown; readonly targetProjectId: ProjectId }) {
     const sql = yield* SqlClient.SqlClient;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const decoded = yield* decodeSnapshot(input.snapshot).pipe(
-      Effect.mapError(
-        () =>
-          // oxlint-disable-next-line kcode/require-error-cause -- Snapshot error carries a fixed reason; no cause field.
-          new ProjectKnowledgeSnapshotError({
-            reason: "This project knowledge snapshot is not valid.",
-          }),
-      ),
-    );
-    if (digestOf(decoded.tables) !== decoded.digest) {
-      return yield* new ProjectKnowledgeSnapshotError({
-        reason:
-          "This project knowledge snapshot does not match its digest, so it was not imported.",
-      });
+    const decoded = yield* decodeAndVerifySnapshot(input.snapshot);
+    const project = yield* projects
+      .get(input.targetProjectId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new ProjectKnowledgeStoreError({ operation: "inspect-snapshot", cause }),
+        ),
+      );
+    if (Option.isNone(project)) {
+      return yield* new ProjectKnowledgeNotFoundError({ projectId: input.targetProjectId });
     }
+
+    return yield* Effect.gen(function* () {
+      const columnsByTable = yield* readTableColumns(sql);
+      yield* validateSnapshot(decoded, columnsByTable);
+      const state = yield* readMergeTargetState(sql, input.targetProjectId);
+      const wikiRows = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS "count" FROM project_wiki_pages
+        WHERE project_id = ${input.targetProjectId}
+      `;
+      const plan = planMerge(decoded.tables, state);
+      return {
+        title: decoded.title,
+        repository: decoded.repository,
+        exportedAt: decoded.exportedAt,
+        incoming: {
+          memories: decoded.tables["project_memories"]?.length ?? 0,
+          artifacts: decoded.tables["project_artifacts"]?.length ?? 0,
+          wikiPages: decoded.tables["project_wiki_pages"]?.length ?? 0,
+        },
+        current: {
+          memories: state.memoryKeys.size,
+          artifacts: state.artifactNames.size,
+          wikiPages: wikiRows[0]?.count ?? 0,
+        },
+        merge: {
+          memories: plan.memories.length,
+          artifacts: plan.artifacts.length,
+        },
+      } satisfies ProjectKnowledgeSnapshotInspection;
+    }).pipe(
+      Effect.catchTags({
+        SqlError: (cause) =>
+          Effect.fail(new ProjectKnowledgeStoreError({ operation: "inspect-snapshot", cause })),
+      }),
+    );
+  },
+);
+
+export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapshot.import")(
+  function* (input: {
+    readonly snapshot: unknown;
+    readonly targetProjectId: ProjectId;
+    readonly mode?: ProjectKnowledgeImportMode;
+  }) {
+    const sql = yield* SqlClient.SqlClient;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const mode = input.mode ?? "replace";
+    const decoded = yield* decodeAndVerifySnapshot(input.snapshot);
     const project = yield* projects
       .get(input.targetProjectId)
       .pipe(
@@ -204,9 +488,11 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
       return yield* new ProjectKnowledgeNotFoundError({ projectId: input.targetProjectId });
     }
 
-    yield* sql
+    return yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          const columnsByTable = yield* readTableColumns(sql);
+          yield* validateSnapshot(decoded, columnsByTable);
           const claimed = yield* sql<{ readonly runId: string }>`
             SELECT run_id AS "runId" FROM project_wiki_runs
             WHERE project_id = ${input.targetProjectId} AND state = 'claimed'
@@ -214,21 +500,68 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
           `;
           if (claimed.length > 0) {
             return yield* new ProjectKnowledgeSnapshotError({
+              code: "wiki-run-in-progress",
               reason: "A wiki run is in progress for this project. Try again when it finishes.",
             });
           }
-          const columnsByTable = new Map<SnapshotTable, Set<string>>();
+          if (mode === "merge") {
+            const state = yield* readMergeTargetState(sql, input.targetProjectId);
+            const plan = planMerge(decoded.tables, state);
+            if (state.memoryKeys.size + plan.memories.length > SUITE_MEMORY_MAX_ENTRIES) {
+              return yield* new ProjectKnowledgeSnapshotError({
+                code: "cap-exceeded",
+                reason: `Merging would exceed the limit of ${SUITE_MEMORY_MAX_ENTRIES} memories for this project.`,
+              });
+            }
+            if (state.artifactNames.size + plan.artifacts.length > SUITE_ARTIFACT_MAX_COUNT) {
+              return yield* new ProjectKnowledgeSnapshotError({
+                code: "cap-exceeded",
+                reason: `Merging would exceed the limit of ${SUITE_ARTIFACT_MAX_COUNT} artifacts for this project.`,
+              });
+            }
+            const memoryColumns = columnsByTable.get("project_memories");
+            if (memoryColumns !== undefined) {
+              for (const row of plan.memories) {
+                const fixed = yield* applyFixUps(sql, "project_memories", memoryColumns, row);
+                yield* insertRow(
+                  sql,
+                  "project_memories",
+                  memoryColumns,
+                  input.targetProjectId,
+                  fixed,
+                );
+              }
+            }
+            const artifactColumns = columnsByTable.get("project_artifacts");
+            if (artifactColumns !== undefined) {
+              for (const row of plan.artifacts) {
+                const fixed = yield* applyFixUps(sql, "project_artifacts", artifactColumns, row);
+                yield* insertRow(
+                  sql,
+                  "project_artifacts",
+                  artifactColumns,
+                  input.targetProjectId,
+                  fixed,
+                );
+              }
+            }
+            return {
+              mode: "merge" as const,
+              memories: plan.memories.length,
+              artifacts: plan.artifacts.length,
+              wikiPages: 0,
+            } satisfies ProjectKnowledgeSnapshotImportResult;
+          }
           for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
-            const columnRows = yield* sql.unsafe<{ readonly name: string }>(
-              `PRAGMA table_info(${quoted(table)})`,
-            );
-            if (columnRows.length === 0) continue;
-            const columns = new Set(columnRows.map((row) => row.name));
-            columnsByTable.set(table, columns);
+            const columns = columnsByTable.get(table);
+            if (columns === undefined) continue;
             yield* sql.unsafe(`DELETE FROM ${quoted(table)} WHERE ${quoted("project_id")} = ?`, [
               input.targetProjectId,
             ]);
           }
+          let memories = 0;
+          let artifacts = 0;
+          let wikiPages = 0;
           for (const table of PROJECT_KNOWLEDGE_SNAPSHOT_TABLES) {
             if (!Object.hasOwn(decoded.tables, table)) continue;
             const columns = columnsByTable.get(table);
@@ -236,8 +569,17 @@ export const importProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
             for (const row of decoded.tables[table] ?? []) {
               const fixed = yield* applyFixUps(sql, table, columns, row);
               yield* insertRow(sql, table, columns, input.targetProjectId, fixed);
+              if (table === "project_memories") memories += 1;
+              else if (table === "project_artifacts") artifacts += 1;
+              else if (table === "project_wiki_pages") wikiPages += 1;
             }
           }
+          return {
+            mode: "replace" as const,
+            memories,
+            artifacts,
+            wikiPages,
+          } satisfies ProjectKnowledgeSnapshotImportResult;
         }),
       )
       .pipe(

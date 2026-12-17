@@ -112,6 +112,8 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.projectKnowledgeListMemories,
       WS_METHODS.projectKnowledgeListArtifacts,
       WS_METHODS.projectKnowledgeReadArtifact,
+      WS_METHODS.projectKnowledgeExportSnapshot,
+      WS_METHODS.projectKnowledgeInspectSnapshot,
       WS_METHODS.projectKnowledgeWikiIndex,
       WS_METHODS.projectKnowledgeWikiReadPage,
       WS_METHODS.projectKnowledgeWikiSearch,
@@ -126,6 +128,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.projectKnowledgeUndoMemory,
       WS_METHODS.projectKnowledgeWriteArtifact,
       WS_METHODS.projectKnowledgeDeleteArtifact,
+      WS_METHODS.projectKnowledgeImportSnapshot,
       WS_METHODS.projectKnowledgeWikiSetEnabled,
       WS_METHODS.projectKnowledgeWikiSetSchedule,
       WS_METHODS.projectKnowledgeWikiSynthesize,
@@ -270,6 +273,70 @@ it.effect("allows issue reads but requires a source-control grant before comment
     );
     yield* writer[WS_METHODS.issuesComment](comment);
     expect(comments).toEqual(["Repro attached."]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("allows project knowledge reads but requires an operation grant before importing", () =>
+  Effect.gen(function* () {
+    const tested = [
+      WS_METHODS.projectKnowledgeListMemories,
+      WS_METHODS.projectKnowledgeImportSnapshot,
+    ] as const;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
+          !(tested as ReadonlyArray<string>).includes(tag),
+      ),
+    );
+    const projectId = ProjectId.make("project:knowledge-auth");
+    const imports: Array<string> = [];
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.projectKnowledgeListMemories, () =>
+        Effect.succeed({ entries: [], total: 0, hasMore: false }),
+      ),
+      group.toLayerHandler(WS_METHODS.projectKnowledgeImportSnapshot, () =>
+        Effect.sync(() => {
+          imports.push("imported");
+          return { mode: "replace" as const, memories: 0, artifacts: 0, wikiPages: 0 };
+        }),
+      ),
+    );
+    const reader = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+    );
+    expect(yield* reader[WS_METHODS.projectKnowledgeListMemories]({ projectId })).toEqual({
+      entries: [],
+      total: 0,
+      hasMore: false,
+    });
+    expect(
+      yield* reader[WS_METHODS.projectKnowledgeImportSnapshot]({
+        projectId,
+        snapshot: {},
+        mode: "replace",
+      }).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
+    expect(imports).toEqual([]);
+
+    const operator = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          handlers,
+          RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    expect(
+      yield* operator[WS_METHODS.projectKnowledgeImportSnapshot]({
+        projectId,
+        snapshot: {},
+        mode: "replace",
+      }),
+    ).toEqual({ mode: "replace", memories: 0, artifacts: 0, wikiPages: 0 });
+    expect(imports).toEqual(["imported"]);
   }).pipe(Effect.scoped),
 );
 

@@ -203,6 +203,7 @@ describe("project knowledge summary atom", () => {
         "undoProjectMemory",
         "writeProjectArtifact",
         "deleteProjectArtifact",
+        "importProjectSnapshot",
         "wikiSetEnabled",
         "wikiSetSchedule",
         "wikiSynthesize",
@@ -214,6 +215,8 @@ describe("project knowledge summary atom", () => {
         expect(atoms.commands[name].requiredScopes()).toEqual([AuthOrchestrationOperateScope]);
       }
       for (const name of [
+        "exportProjectSnapshot",
+        "inspectProjectSnapshot",
         "wikiIndex",
         "wikiReadPage",
         "wikiSearch",

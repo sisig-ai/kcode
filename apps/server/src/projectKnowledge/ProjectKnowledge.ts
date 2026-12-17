@@ -7,7 +7,11 @@ import {
   type ProjectArtifact,
   type ProjectArtifactSummary,
   ProjectId,
+  ProjectKnowledgeErrorCode,
+  type ProjectKnowledgeImportMode,
   type ProjectKnowledgeSnapshot,
+  type ProjectKnowledgeSnapshotImportResult,
+  type ProjectKnowledgeSnapshotInspection,
   type ProjectKnowledgeSummary,
   type ProjectKnowledgeWikiSchedule,
   type ProjectMemoryEntry,
@@ -38,6 +42,7 @@ import { decodeMemoryWrite, ownerForgetRefusal, proposalKeyOf } from "../suite/S
 import {
   exportProjectKnowledgeSnapshot,
   importProjectKnowledgeSnapshot,
+  inspectProjectKnowledgeSnapshot,
 } from "./ProjectKnowledgeSnapshot.ts";
 import * as Store from "./ProjectKnowledgeStore.ts";
 
@@ -79,6 +84,7 @@ export class ProjectKnowledgeStoreError extends Schema.TaggedError<ProjectKnowle
       "read-settings",
       "write-settings",
       "export-snapshot",
+      "inspect-snapshot",
       "import-snapshot",
     ]),
     cause: Schema.Defect(),
@@ -88,6 +94,7 @@ export class ProjectKnowledgeStoreError extends Schema.TaggedError<ProjectKnowle
 export class ProjectKnowledgeSnapshotError extends Schema.TaggedError<ProjectKnowledgeSnapshotError>()(
   "ProjectKnowledgeSnapshotError",
   {
+    code: ProjectKnowledgeErrorCode,
     reason: TrimmedNonEmptyString,
   },
 ) {
@@ -234,11 +241,19 @@ export class ProjectKnowledge extends Context.Service<
       ProjectKnowledgeSnapshot,
       ProjectKnowledgeNotFoundError | ProjectKnowledgeSnapshotError | ProjectKnowledgeStoreError
     >;
-    readonly importSnapshot: (input: {
+    readonly inspectSnapshot: (input: {
       readonly snapshot: unknown;
       readonly targetProjectId: ProjectId;
     }) => Effect.Effect<
-      void,
+      ProjectKnowledgeSnapshotInspection,
+      ProjectKnowledgeNotFoundError | ProjectKnowledgeSnapshotError | ProjectKnowledgeStoreError
+    >;
+    readonly importSnapshot: (input: {
+      readonly snapshot: unknown;
+      readonly targetProjectId: ProjectId;
+      readonly mode?: ProjectKnowledgeImportMode;
+    }) => Effect.Effect<
+      ProjectKnowledgeSnapshotImportResult,
       ProjectKnowledgeNotFoundError | ProjectKnowledgeSnapshotError | ProjectKnowledgeStoreError
     >;
   }
@@ -554,20 +569,29 @@ const make = Effect.gen(function* () {
     return yield* withSqlClient(exportProjectKnowledgeSnapshot(projectId));
   });
 
+  const inspectSnapshot: ProjectKnowledge["Service"]["inspectSnapshot"] = Effect.fn(
+    "ProjectKnowledge.inspectSnapshot",
+  )(function* (input) {
+    yield* requireProject(input.targetProjectId).pipe(Effect.asVoid);
+    return yield* withSqlClient(inspectProjectKnowledgeSnapshot(input));
+  });
+
   const importSnapshot: ProjectKnowledge["Service"]["importSnapshot"] = Effect.fn(
     "ProjectKnowledge.importSnapshot",
   )(function* (input) {
     yield* requireProject(input.targetProjectId).pipe(Effect.asVoid);
-    yield* memoryPermit.withPermits(1)(
+    return yield* memoryPermit.withPermits(1)(
       artifactPermit.withPermits(1)(
         Effect.gen(function* () {
-          yield* withSqlClient(
+          const result = yield* withSqlClient(
             importProjectKnowledgeSnapshot({
               snapshot: input.snapshot,
               targetProjectId: input.targetProjectId,
+              ...(input.mode === undefined ? {} : { mode: input.mode }),
             }),
           );
           yield* notify(input.targetProjectId);
+          return result;
         }),
       ),
     );
@@ -588,6 +612,7 @@ const make = Effect.gen(function* () {
     changes: Stream.fromPubSub(changesPubSub),
     notify,
     exportSnapshot,
+    inspectSnapshot,
     importSnapshot,
   } satisfies ProjectKnowledge["Service"];
 });

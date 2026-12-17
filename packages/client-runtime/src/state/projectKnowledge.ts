@@ -130,6 +130,18 @@ export function createProjectKnowledgeEnvironmentAtoms<R, E>(
         label: "environment-data:project-knowledge:delete-artifact",
         tag: WS_METHODS.projectKnowledgeDeleteArtifact,
       }),
+      exportProjectSnapshot: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:export-snapshot",
+        tag: WS_METHODS.projectKnowledgeExportSnapshot,
+      }),
+      inspectProjectSnapshot: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:inspect-snapshot",
+        tag: WS_METHODS.projectKnowledgeInspectSnapshot,
+      }),
+      importProjectSnapshot: createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:project-knowledge:import-snapshot",
+        tag: WS_METHODS.projectKnowledgeImportSnapshot,
+      }),
       wikiIndex: createEnvironmentRpcCommand(runtime, {
         label: "environment-data:project-knowledge:wiki-index",
         tag: WS_METHODS.projectKnowledgeWikiIndex,

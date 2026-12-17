@@ -3869,6 +3869,9 @@ const projectKnowledgeTags = [
   WS_METHODS.projectKnowledgeReadArtifact,
   WS_METHODS.projectKnowledgeWriteArtifact,
   WS_METHODS.projectKnowledgeDeleteArtifact,
+  WS_METHODS.projectKnowledgeExportSnapshot,
+  WS_METHODS.projectKnowledgeInspectSnapshot,
+  WS_METHODS.projectKnowledgeImportSnapshot,
   WS_METHODS.projectKnowledgeWikiIndex,
   WS_METHODS.projectKnowledgeWikiReadPage,
   WS_METHODS.projectKnowledgeWikiSearch,
@@ -4351,6 +4354,196 @@ it.effect("project knowledge RPCs read and edit memory and Artifacts as the owne
   ),
 );
 
+it.effect("project knowledge snapshot RPCs export, inspect and import across projects", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const projectA = ProjectId.make("project:snapshot-a");
+    const projectB = ProjectId.make("project:snapshot-b");
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO projection_projects
+        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES
+        (${projectA}, 'Alpha', '/tmp/snapshot-a', '[]',
+         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+        (${projectB}, 'Beta', '/tmp/snapshot-b', '[]',
+         '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    `;
+    yield* sql`
+      INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
+      VALUES (${projectA}, 1, 'daily', '2026-01-01T00:00:00.000Z')
+    `;
+    yield* sql`
+      INSERT INTO project_memories
+        (project_id, key, text, kind, origin, updated_at, updated_by_thread_id)
+      VALUES
+        (${projectA}, 'alpha', 'Alpha fact.', 'preference', 'owner',
+         '2026-01-02T00:00:00.000Z', NULL),
+        (${projectA}, 'beta', 'Beta fact.', 'fact', 'owner',
+         '2026-01-03T00:00:00.000Z', NULL)
+    `;
+    yield* sql`
+      INSERT INTO project_artifacts
+        (project_id, name, content, revision, updated_at, updated_by_thread_id)
+      VALUES
+        (${projectA}, 'notes.md', 'Notes body.', 1, '2026-01-02T00:00:00.000Z', NULL)
+    `;
+    yield* sql`
+      INSERT INTO project_wiki_pages
+        (project_id, page_id, slug, title, category, summary, body, revision, state,
+         compiled_through, updated_at, updated_by, created_at)
+      VALUES
+        (${projectA}, 'page-overview', 'overview', 'Overview', 'overview', 'Summary.',
+         'Body.', 1, 'active', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z',
+         'agent', '2026-01-02T00:00:00.000Z')
+    `;
+
+    const dbLayer = Layer.succeed(SqlClient.SqlClient, sql);
+    const realProjectKnowledge = ProjectKnowledge.layer.pipe(
+      Layer.provide(Layer.merge(ProjectStore.layer.pipe(Layer.provide(dbLayer)), dbLayer)),
+    );
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+          scratchProjectState: () => Effect.succeed("not-scratch" as const),
+        }),
+      ),
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: () => Effect.succeed(null),
+      }),
+      realProjectKnowledge,
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("project-knowledge-snapshot-rpc-test"),
+        subject: "project-knowledge-snapshot-rpc-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(projectKnowledgeRpcs);
+
+      const exported = yield* client[WS_METHODS.projectKnowledgeExportSnapshot]({
+        projectId: projectA,
+      });
+      assert.equal(exported.title, "Alpha");
+      assert.equal(exported.version, 1);
+
+      const inspection = yield* client[WS_METHODS.projectKnowledgeInspectSnapshot]({
+        projectId: projectB,
+        snapshot: exported,
+      });
+      assert.equal(inspection.title, "Alpha");
+      assert.equal(inspection.exportedAt, exported.exportedAt);
+      assert.deepEqual(inspection.incoming, { memories: 2, artifacts: 1, wikiPages: 1 });
+      assert.deepEqual(inspection.current, { memories: 0, artifacts: 0, wikiPages: 0 });
+      assert.deepEqual(inspection.merge, { memories: 2, artifacts: 1 });
+
+      const imported = yield* client[WS_METHODS.projectKnowledgeImportSnapshot]({
+        projectId: projectB,
+        snapshot: exported,
+        mode: "replace",
+      });
+      assert.deepEqual(imported, { mode: "replace", memories: 2, artifacts: 1, wikiPages: 1 });
+
+      const exportedB = yield* client[WS_METHODS.projectKnowledgeExportSnapshot]({
+        projectId: projectB,
+      });
+      assert.deepEqual(exportedB.tables, exported.tables);
+
+      const memoriesA = yield* client[WS_METHODS.projectKnowledgeListMemories]({
+        projectId: projectA,
+      });
+      const memoriesB = yield* client[WS_METHODS.projectKnowledgeListMemories]({
+        projectId: projectB,
+      });
+      assert.deepEqual(memoriesB.entries, memoriesA.entries);
+      const artifactsA = yield* client[WS_METHODS.projectKnowledgeListArtifacts]({
+        projectId: projectA,
+      });
+      const artifactsB = yield* client[WS_METHODS.projectKnowledgeListArtifacts]({
+        projectId: projectB,
+      });
+      assert.deepEqual(artifactsB.artifacts, artifactsA.artifacts);
+      const artifactB = yield* client[WS_METHODS.projectKnowledgeReadArtifact]({
+        projectId: projectB,
+        name: "notes.md",
+      });
+      assert.equal(artifactB.content, "Notes body.");
+
+      const wikiPages = yield* sql<{ readonly slug: string; readonly body: string }>`
+        SELECT slug, body FROM project_wiki_pages
+        WHERE project_id = ${projectB}
+        ORDER BY slug
+      `;
+      assert.deepEqual(wikiPages, [{ slug: "overview", body: "Body." }]);
+
+      const pending = yield* sql<{ readonly domain: string; readonly itemId: string }>`
+        SELECT domain, item_id AS "itemId"
+        FROM semantic_pending
+        WHERE suite_id = ${projectB}
+        ORDER BY domain, item_id
+      `;
+      assert.deepEqual(
+        pending.map((row) => `${row.domain}:${row.itemId}`),
+        [
+          "project_artifact:notes.md",
+          "project_memory:alpha",
+          "project_memory:beta",
+          "project_wiki:overview",
+        ],
+      );
+
+      const tamperedTables = JSON.parse(JSON.stringify(exported.tables)) as typeof exported.tables;
+      const memories = tamperedTables["project_memories"] ?? [];
+      assert.isDefined(memories[0]);
+      const tamperedInspection = yield* client[WS_METHODS.projectKnowledgeInspectSnapshot]({
+        projectId: projectB,
+        snapshot: {
+          ...exported,
+          tables: {
+            ...tamperedTables,
+            project_memories: memories.map((row, index) =>
+              index === 0 ? { ...row, text: "Tampered." } : row,
+            ),
+          },
+        },
+      }).pipe(Effect.flip);
+      assert.equal(tamperedInspection._tag, "ProjectKnowledgeError");
+      if (tamperedInspection._tag !== "ProjectKnowledgeError") {
+        return yield* Effect.die("Expected ProjectKnowledgeError");
+      }
+      assert.equal(tamperedInspection.code, "digest-mismatch");
+
+      const missingProject = yield* client[WS_METHODS.projectKnowledgeExportSnapshot]({
+        projectId: ProjectId.make("project:snapshot-missing"),
+      }).pipe(Effect.flip);
+      assert.equal(missingProject._tag, "ProjectKnowledgeError");
+      if (missingProject._tag !== "ProjectKnowledgeError") {
+        return yield* Effect.die("Expected ProjectKnowledgeError");
+      }
+      assert.equal(missingProject.code, "not-found");
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
 it.effect("project wiki RPCs enable, read, search, schedule and review a project's wiki", () =>
   Effect.gen(function* () {
     const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
@@ -4605,6 +4798,22 @@ it.effect("refuses project knowledge RPCs when the project is ineligible", () =>
             client[WS_METHODS.projectKnowledgeDeleteArtifact]({
               projectId: targetProjectId,
               name: "a.md",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeExportSnapshot]({ projectId: targetProjectId }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeInspectSnapshot]({
+              projectId: targetProjectId,
+              snapshot: {},
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeImportSnapshot]({
+              projectId: targetProjectId,
+              snapshot: {},
+              mode: "replace",
             }),
           );
           yield* expectError(

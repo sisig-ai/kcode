@@ -76,6 +76,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.projectKnowledgeUndoMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectKnowledgeWriteArtifact]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectKnowledgeDeleteArtifact]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectKnowledgeImportSnapshot]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectKnowledgeWikiSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectKnowledgeWikiSetSchedule]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectKnowledgeWikiSynthesize]: AuthOrchestrationOperateScope,

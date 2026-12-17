@@ -5,14 +5,19 @@ import { ProjectId, SuiteId, ThreadId } from "./baseSchemas.ts";
 import {
   ProjectKnowledgeDeleteArtifactInput,
   ProjectKnowledgeDeleteArtifactResult,
+  ProjectKnowledgeExportSnapshotInput,
   ProjectKnowledgeForgetMemoryInput,
   ProjectKnowledgeForgetMemoryResult,
+  ProjectKnowledgeImportSnapshotInput,
+  ProjectKnowledgeInspectSnapshotInput,
   ProjectKnowledgeListArtifactsInput,
   ProjectKnowledgeListArtifactsResult,
   ProjectKnowledgeListMemoriesInput,
   ProjectKnowledgeListMemoriesResult,
   ProjectKnowledgeReadArtifactInput,
   ProjectKnowledgeSnapshot,
+  ProjectKnowledgeSnapshotImportResult,
+  ProjectKnowledgeSnapshotInspection,
   ProjectKnowledgeSubscribeInput,
   ProjectKnowledgeSummary,
   ProjectKnowledgeUndoMemoryInput,
@@ -340,5 +345,28 @@ describe("project knowledge RPC schemas", () => {
       digest: "abc",
     };
     expect(roundTrip(ProjectKnowledgeSnapshot, snapshot)).toEqual(snapshot);
+    expect(roundTrip(ProjectKnowledgeExportSnapshotInput, { projectId })).toEqual({ projectId });
+    expect(roundTrip(ProjectKnowledgeInspectSnapshotInput, { projectId, snapshot })).toEqual({
+      projectId,
+      snapshot,
+    });
+    expect(
+      roundTrip(ProjectKnowledgeImportSnapshotInput, {
+        projectId,
+        snapshot,
+        mode: "merge",
+      }),
+    ).toEqual({ projectId, snapshot, mode: "merge" });
+    const imported = { mode: "merge" as const, memories: 2, artifacts: 1, wikiPages: 0 };
+    expect(roundTrip(ProjectKnowledgeSnapshotImportResult, imported)).toEqual(imported);
+    const inspection = {
+      title: "Alpha",
+      repository: { canonicalKey: "github.com/acme/alpha" },
+      exportedAt: "2026-01-01T00:00:00.000Z",
+      incoming: { memories: 1, artifacts: 0, wikiPages: 0 },
+      current: { memories: 2, artifacts: 1, wikiPages: 3 },
+      merge: { memories: 1, artifacts: 0 },
+    };
+    expect(roundTrip(ProjectKnowledgeSnapshotInspection, inspection)).toEqual(inspection);
   });
 });

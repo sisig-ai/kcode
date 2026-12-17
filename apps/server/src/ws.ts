@@ -1987,6 +1987,7 @@ const toProjectKnowledgeRpcError = (
     | ProjectKnowledge.ProjectKnowledgeStoreError
     | ProjectKnowledge.ProjectKnowledgeNotFoundError
     | ProjectKnowledge.ProjectKnowledgeInputError
+    | ProjectKnowledge.ProjectKnowledgeSnapshotError
     | SuiteWiki.SuiteWikiError
     | ProjectKnowledgeError,
 ): ProjectKnowledgeError => {
@@ -1996,7 +1997,13 @@ const toProjectKnowledgeRpcError = (
     case "ProjectKnowledgeInputError":
       return new ProjectKnowledgeError({ message: cause.reason, cause });
     case "ProjectKnowledgeNotFoundError":
-      return new ProjectKnowledgeError({ message: cause.message, cause });
+      return new ProjectKnowledgeError({ message: cause.message, code: "not-found", cause });
+    case "ProjectKnowledgeSnapshotError":
+      return new ProjectKnowledgeError({
+        message: cause.reason,
+        code: cause.code,
+        cause,
+      });
     case "SuiteWikiError":
       return new ProjectKnowledgeError({ message: cause.reason, cause });
     case "ProjectKnowledgeStoreError":
@@ -4209,6 +4216,32 @@ export const layerWsRpc = (
           requireProjectKnowledgeEligible(input.projectId).pipe(
             Effect.andThen(
               projectKnowledge.deleteArtifact({ projectId: input.projectId, name: input.name }),
+            ),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeExportSnapshot]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectKnowledge.exportSnapshot(input.projectId)),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeInspectSnapshot]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.inspectSnapshot({
+                snapshot: input.snapshot,
+                targetProjectId: input.projectId,
+              }),
+            ),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeImportSnapshot]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.importSnapshot({
+                snapshot: input.snapshot,
+                targetProjectId: input.projectId,
+                mode: input.mode,
+              }),
             ),
             Effect.mapError(toProjectKnowledgeRpcError),
           ),

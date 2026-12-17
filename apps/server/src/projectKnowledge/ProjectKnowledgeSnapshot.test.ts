@@ -1,5 +1,9 @@
 import {
   ProjectId,
+  SUITE_ARTIFACT_CONTENT_MAX_LENGTH,
+  SUITE_ARTIFACT_MAX_COUNT,
+  SUITE_ARTIFACT_NAME_MAX_LENGTH,
+  SUITE_MEMORY_MAX_ENTRIES,
   type ProjectKnowledgeSnapshot,
   type RepositoryIdentity,
 } from "@kcode/contracts";
@@ -166,6 +170,24 @@ const seedProjectA = (sql: SqlClient.SqlClient) =>
 const digestOf = (tables: Record<string, unknown>): string =>
   NodeCrypto.createHash("sha256").update(canonicalJson(tables)).digest("hex");
 
+const snapshotFailure = <A>(
+  effect: Effect.Effect<
+    A,
+    | ProjectKnowledge.ProjectKnowledgeSnapshotError
+    | ProjectKnowledge.ProjectKnowledgeNotFoundError
+    | ProjectKnowledge.ProjectKnowledgeStoreError
+  >,
+  label?: string,
+) =>
+  Effect.gen(function* () {
+    const failure = yield* effect.pipe(Effect.flip);
+    assert.equal(failure._tag, "ProjectKnowledgeSnapshotError", label);
+    if (failure._tag !== "ProjectKnowledgeSnapshotError") {
+      return yield* Effect.die("Expected ProjectKnowledgeSnapshotError");
+    }
+    return failure;
+  });
+
 const cloneTables = (tables: Record<string, unknown>): SnapshotTables =>
   JSON.parse(JSON.stringify(tables)) as SnapshotTables;
 
@@ -290,36 +312,82 @@ it.effect("teleports all project knowledge to another project id and another mac
           ...cloneTables(source.tables),
           unknown_project_table: [{ id: "unknown-row" }],
         };
-        yield* service.importSnapshot({
-          snapshot: { ...source, tables: withUnknown, digest: digestOf(withUnknown) },
-          targetProjectId: PROJECT_B,
-        });
+        const unknownTableSnapshot = {
+          ...source,
+          tables: withUnknown,
+          digest: digestOf(withUnknown),
+        };
+        const unknownTableImport = yield* snapshotFailure(
+          service.importSnapshot({ snapshot: unknownTableSnapshot, targetProjectId: PROJECT_B }),
+        );
+        assert.equal(unknownTableImport.code, "malformed-snapshot");
+        const unknownTableInspect = yield* snapshotFailure(
+          service.inspectSnapshot({ snapshot: unknownTableSnapshot, targetProjectId: PROJECT_B }),
+        );
+        assert.equal(unknownTableInspect.code, "malformed-snapshot");
         const afterUnknown = yield* service.exportSnapshot(PROJECT_B);
-        assert.deepStrictEqual(afterUnknown.tables, sourceTables);
+        assert.deepStrictEqual(afterUnknown.tables, afterImportWithoutArtifacts.tables);
         const unknownTable = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'unknown_project_table'
         `;
         assert.lengthOf(unknownTable, 0);
+
+        const withUnknownColumn = cloneTables(source.tables);
+        const unknownColumnRow = withUnknownColumn["project_memories"]?.[0];
+        assert.isDefined(unknownColumnRow);
+        if (unknownColumnRow !== undefined) unknownColumnRow["unknown_column"] = "x";
+        const unknownColumnSnapshot = {
+          ...source,
+          tables: withUnknownColumn,
+          digest: digestOf(withUnknownColumn),
+        };
+        const unknownColumnImport = yield* snapshotFailure(
+          service.importSnapshot({ snapshot: unknownColumnSnapshot, targetProjectId: PROJECT_B }),
+        );
+        assert.equal(unknownColumnImport.code, "malformed-snapshot");
+        const unknownColumnInspect = yield* snapshotFailure(
+          service.inspectSnapshot({ snapshot: unknownColumnSnapshot, targetProjectId: PROJECT_B }),
+        );
+        assert.equal(unknownColumnInspect.code, "malformed-snapshot");
+
+        const withProjectId = cloneTables(source.tables);
+        for (const row of withProjectId["project_memories"] ?? []) row["project_id"] = PROJECT_C;
+        for (const row of withProjectId["project_artifacts"] ?? []) row["project_id"] = PROJECT_C;
+        yield* service.importSnapshot({
+          snapshot: { ...source, tables: withProjectId, digest: digestOf(withProjectId) },
+          targetProjectId: PROJECT_B,
+        });
+        const afterProjectId = yield* service.exportSnapshot(PROJECT_B);
+        assert.deepStrictEqual(afterProjectId.tables, sourceTables);
+        const rowsInProjectC = yield* sql<{ readonly key: string }>`
+          SELECT key FROM project_memories WHERE project_id = ${PROJECT_C}
+        `;
+        assert.lengthOf(rowsInProjectC, 0);
 
         const beforeTamper = yield* service.exportSnapshot(PROJECT_B);
         const tamperedTables = cloneTables(source.tables);
         const firstMemory = tamperedTables["project_memories"]?.[0];
         assert.isDefined(firstMemory);
         if (firstMemory !== undefined) firstMemory["text"] = "Tampered.";
-        const tamperFailure = yield* service
-          .importSnapshot({
-            snapshot: { ...source, tables: tamperedTables },
+        const tamperedSnapshot = { ...source, tables: tamperedTables };
+        const tamperFailure = yield* snapshotFailure(
+          service.importSnapshot({
+            snapshot: tamperedSnapshot,
             targetProjectId: PROJECT_B,
-          })
-          .pipe(Effect.flip);
-        assert.equal(tamperFailure._tag, "ProjectKnowledgeSnapshotError");
-        const wrongVersion = yield* service
-          .importSnapshot({
+          }),
+        );
+        assert.equal(tamperFailure.code, "digest-mismatch");
+        const tamperInspectFailure = yield* snapshotFailure(
+          service.inspectSnapshot({ snapshot: tamperedSnapshot, targetProjectId: PROJECT_B }),
+        );
+        assert.equal(tamperInspectFailure.code, "digest-mismatch");
+        const wrongVersion = yield* snapshotFailure(
+          service.importSnapshot({
             snapshot: { ...source, version: 2 },
             targetProjectId: PROJECT_B,
-          })
-          .pipe(Effect.flip);
-        assert.equal(wrongVersion._tag, "ProjectKnowledgeSnapshotError");
+          }),
+        );
+        assert.equal(wrongVersion.code, "malformed-snapshot");
         const afterTamper = yield* service.exportSnapshot(PROJECT_B);
         assert.deepStrictEqual(afterTamper.tables, beforeTamper.tables);
         assert.equal(afterTamper.digest, beforeTamper.digest);
@@ -496,6 +564,317 @@ it.effect("a concurrent write waits behind an import holding the memory and arti
     }).pipe(Effect.provide(Layer.merge(database, service)));
   }),
 );
+
+it.effect("inspects a snapshot and merges only missing memories and artifacts", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.gen(function* () {
+      const service = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* sql`
+        INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
+        VALUES
+          (${PROJECT_A}, 1, 'daily', '2026-01-01T00:00:00.000Z'),
+          (${PROJECT_B}, 0, 'off', '2026-01-01T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO project_memories
+          (project_id, key, text, kind, origin, updated_at, updated_by_thread_id)
+        VALUES
+          (${PROJECT_A}, 'shared', 'Shared from bundle.', 'fact', 'owner',
+           '2026-01-02T00:00:00.000Z', NULL),
+          (${PROJECT_A}, 'gone', 'Gone from bundle.', 'fact', 'owner',
+           '2026-01-02T00:00:00.000Z', NULL),
+          (${PROJECT_A}, 'new', 'New from bundle.', 'fact', 'owner',
+           '2026-01-02T00:00:00.000Z', NULL),
+          (${PROJECT_B}, 'x', 'B keeps x.', 'fact', 'owner',
+           '2026-01-02T00:00:00.000Z', NULL),
+          (${PROJECT_B}, 'shared', 'B keeps shared.', 'preference', 'owner',
+           '2026-01-02T00:00:00.000Z', NULL)
+      `;
+      yield* sql`
+        INSERT INTO project_memory_tombstones (project_id, key, forgotten_at)
+        VALUES (${PROJECT_B}, 'gone', '2026-01-03T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO project_artifacts
+          (project_id, name, content, revision, updated_at, updated_by_thread_id)
+        VALUES
+          (${PROJECT_A}, 'shared.md', 'Shared from bundle.', 1, '2026-01-02T00:00:00.000Z', NULL),
+          (${PROJECT_A}, 'new.md', 'New from bundle.', 1, '2026-01-02T00:00:00.000Z', NULL),
+          (${PROJECT_B}, 'shared.md', 'B keeps shared.', 2, '2026-01-02T00:00:00.000Z', NULL)
+      `;
+      yield* sql`
+        INSERT INTO project_wiki_pages
+          (project_id, page_id, slug, title, category, summary, body, revision, state,
+           compiled_through, updated_at, updated_by, created_at)
+        VALUES
+          (${PROJECT_A}, 'page-a', 'a', 'A wiki', 'guide', 'A summary.', 'A body.', 1,
+           'active', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z', 'agent',
+           '2026-01-02T00:00:00.000Z'),
+          (${PROJECT_B}, 'page-b', 'b', 'B wiki', 'guide', 'B summary.', 'B body.', 1,
+           'active', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z', 'agent',
+           '2026-01-02T00:00:00.000Z')
+      `;
+
+      const snapshot = yield* service.exportSnapshot(PROJECT_A);
+      const inspection = yield* service.inspectSnapshot({
+        snapshot,
+        targetProjectId: PROJECT_B,
+      });
+      assert.equal(inspection.title, "Alpha");
+      assert.equal(inspection.exportedAt, snapshot.exportedAt);
+      assert.deepEqual(inspection.repository, null);
+      assert.deepEqual(inspection.incoming, { memories: 3, artifacts: 2, wikiPages: 1 });
+      assert.deepEqual(inspection.current, { memories: 2, artifacts: 1, wikiPages: 1 });
+      assert.deepEqual(inspection.merge, { memories: 1, artifacts: 1 });
+
+      const merged = yield* service.importSnapshot({
+        snapshot,
+        targetProjectId: PROJECT_B,
+        mode: "merge",
+      });
+      assert.deepEqual(merged, {
+        mode: "merge",
+        memories: 1,
+        artifacts: 1,
+        wikiPages: 0,
+      });
+
+      const afterInspection = yield* service.inspectSnapshot({
+        snapshot,
+        targetProjectId: PROJECT_B,
+      });
+      assert.deepEqual(afterInspection.merge, { memories: 0, artifacts: 0 });
+      assert.deepEqual(afterInspection.current, { memories: 3, artifacts: 2, wikiPages: 1 });
+
+      const memories = yield* sql<{ readonly key: string; readonly text: string }>`
+        SELECT key, text FROM project_memories
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY key
+      `;
+      assert.deepEqual(memories, [
+        { key: "new", text: "New from bundle." },
+        { key: "shared", text: "B keeps shared." },
+        { key: "x", text: "B keeps x." },
+      ]);
+      const tombstones = yield* sql<{ readonly key: string }>`
+        SELECT key FROM project_memory_tombstones WHERE project_id = ${PROJECT_B}
+      `;
+      assert.deepEqual(tombstones, [{ key: "gone" }]);
+      const history = yield* sql<{ readonly key: string }>`
+        SELECT key FROM project_memory_history WHERE project_id = ${PROJECT_B}
+      `;
+      assert.lengthOf(history, 0);
+      const artifacts = yield* sql<{
+        readonly name: string;
+        readonly content: string;
+        readonly revision: number;
+      }>`
+        SELECT name, content, revision FROM project_artifacts
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY name
+      `;
+      assert.deepEqual(artifacts, [
+        { name: "new.md", content: "New from bundle.", revision: 1 },
+        { name: "shared.md", content: "B keeps shared.", revision: 2 },
+      ]);
+      const wikiPages = yield* sql<{ readonly pageId: string }>`
+        SELECT page_id AS "pageId" FROM project_wiki_pages
+        WHERE project_id = ${PROJECT_B}
+        ORDER BY page_id
+      `;
+      assert.deepEqual(wikiPages, [{ pageId: "page-b" }]);
+      const settings = yield* sql<{
+        readonly wikiEnabled: number;
+        readonly wikiSchedule: string;
+      }>`
+        SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule"
+        FROM project_knowledge WHERE project_id = ${PROJECT_B}
+      `;
+      assert.deepEqual(settings, [{ wikiEnabled: 0, wikiSchedule: "off" }]);
+    }),
+  );
+});
+
+it.effect("enforces memory and artifact caps on bundles and merge results", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.gen(function* () {
+      const service = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* service.writeMemory({
+        projectId: PROJECT_A,
+        key: "bundle-memory",
+        text: "Bundle memory.",
+        origin: "owner",
+      });
+      yield* service.writeArtifact({
+        projectId: PROJECT_A,
+        name: "bundle.md",
+        content: "Bundle artifact.",
+      });
+      const snapshot = yield* service.exportSnapshot(PROJECT_A);
+
+      const expectCap = (tables: SnapshotTables, label: string) =>
+        Effect.gen(function* () {
+          const candidate = { ...snapshot, tables, digest: digestOf(tables) };
+          const inspected = yield* snapshotFailure(
+            service.inspectSnapshot({ snapshot: candidate, targetProjectId: PROJECT_B }),
+            label,
+          );
+          assert.equal(inspected.code, "cap-exceeded", label);
+          const imported = yield* snapshotFailure(
+            service.importSnapshot({ snapshot: candidate, targetProjectId: PROJECT_B }),
+            label,
+          );
+          assert.equal(imported.code, "cap-exceeded", label);
+        });
+
+      const longMemory = cloneTables(snapshot.tables);
+      const memoryRow = longMemory["project_memories"]?.[0];
+      assert.isDefined(memoryRow);
+      if (memoryRow !== undefined) memoryRow["text"] = "x".repeat(601);
+      yield* expectCap(longMemory, "memory text length");
+
+      const manyMemories = cloneTables(snapshot.tables);
+      const templateMemory = manyMemories["project_memories"]?.[0];
+      assert.isDefined(templateMemory);
+      if (templateMemory !== undefined) {
+        manyMemories["project_memories"] = Array.from(
+          { length: SUITE_MEMORY_MAX_ENTRIES + 1 },
+          (_, index) => ({ ...templateMemory, key: `memory-${index}` }),
+        );
+      }
+      yield* expectCap(manyMemories, "memory count");
+
+      const longArtifactContent = cloneTables(snapshot.tables);
+      const artifactRow = longArtifactContent["project_artifacts"]?.[0];
+      assert.isDefined(artifactRow);
+      if (artifactRow !== undefined) {
+        artifactRow["content"] = "x".repeat(SUITE_ARTIFACT_CONTENT_MAX_LENGTH + 1);
+      }
+      yield* expectCap(longArtifactContent, "artifact content length");
+
+      const longArtifactName = cloneTables(snapshot.tables);
+      const artifactNameRow = longArtifactName["project_artifacts"]?.[0];
+      assert.isDefined(artifactNameRow);
+      if (artifactNameRow !== undefined) {
+        artifactNameRow["name"] = "a".repeat(SUITE_ARTIFACT_NAME_MAX_LENGTH + 1);
+      }
+      yield* expectCap(longArtifactName, "artifact name length");
+
+      const manyArtifacts = cloneTables(snapshot.tables);
+      const templateArtifact = manyArtifacts["project_artifacts"]?.[0];
+      assert.isDefined(templateArtifact);
+      if (templateArtifact !== undefined) {
+        manyArtifacts["project_artifacts"] = Array.from(
+          { length: SUITE_ARTIFACT_MAX_COUNT + 1 },
+          (_, index) => ({ ...templateArtifact, name: `artifact-${index}.md` }),
+        );
+      }
+      yield* expectCap(manyArtifacts, "artifact count");
+
+      for (let index = 0; index < SUITE_MEMORY_MAX_ENTRIES - 1; index += 1) {
+        yield* sql`
+          INSERT INTO project_memories
+            (project_id, key, text, kind, origin, updated_at)
+          VALUES
+            (${PROJECT_B}, ${`existing-${index}`}, 'Existing memory.', 'fact', 'owner',
+             '2026-01-02T00:00:00.000Z')
+        `;
+      }
+      for (let index = 0; index < SUITE_ARTIFACT_MAX_COUNT - 1; index += 1) {
+        yield* sql`
+          INSERT INTO project_artifacts
+            (project_id, name, content, revision, updated_at)
+          VALUES
+            (${PROJECT_B}, ${`existing-${index}.md`}, 'Existing artifact.', 1,
+             '2026-01-02T00:00:00.000Z')
+        `;
+      }
+
+      const overflowMemories = cloneTables(snapshot.tables);
+      const mergeMemoryTemplate = overflowMemories["project_memories"]?.[0];
+      assert.isDefined(mergeMemoryTemplate);
+      if (mergeMemoryTemplate !== undefined) {
+        overflowMemories["project_memories"] = [
+          { ...mergeMemoryTemplate, key: "merge-memory-1" },
+          { ...mergeMemoryTemplate, key: "merge-memory-2" },
+        ];
+      }
+      const overflowMemoriesSnapshot = {
+        ...snapshot,
+        tables: overflowMemories,
+        digest: digestOf(overflowMemories),
+      };
+      const memoryInspection = yield* service.inspectSnapshot({
+        snapshot: overflowMemoriesSnapshot,
+        targetProjectId: PROJECT_B,
+      });
+      assert.deepEqual(memoryInspection.merge, { memories: 2, artifacts: 1 });
+      const memoryOverflow = yield* snapshotFailure(
+        service.importSnapshot({
+          snapshot: overflowMemoriesSnapshot,
+          targetProjectId: PROJECT_B,
+          mode: "merge",
+        }),
+      );
+      assert.equal(memoryOverflow.code, "cap-exceeded");
+
+      const overflowArtifacts = cloneTables(snapshot.tables);
+      const mergeArtifactTemplate = overflowArtifacts["project_artifacts"]?.[0];
+      assert.isDefined(mergeArtifactTemplate);
+      if (mergeArtifactTemplate !== undefined) {
+        overflowArtifacts["project_artifacts"] = [
+          { ...mergeArtifactTemplate, name: "merge-artifact-1.md" },
+          { ...mergeArtifactTemplate, name: "merge-artifact-2.md" },
+        ];
+      }
+      const overflowArtifactsSnapshot = {
+        ...snapshot,
+        tables: overflowArtifacts,
+        digest: digestOf(overflowArtifacts),
+      };
+      const artifactInspection = yield* service.inspectSnapshot({
+        snapshot: overflowArtifactsSnapshot,
+        targetProjectId: PROJECT_B,
+      });
+      assert.deepEqual(artifactInspection.merge, { memories: 1, artifacts: 2 });
+      const artifactOverflow = yield* snapshotFailure(
+        service.importSnapshot({
+          snapshot: overflowArtifactsSnapshot,
+          targetProjectId: PROJECT_B,
+          mode: "merge",
+        }),
+      );
+      assert.equal(artifactOverflow.code, "cap-exceeded");
+
+      const memoryCounts = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS "count" FROM project_memories WHERE project_id = ${PROJECT_B}
+      `;
+      assert.equal(memoryCounts[0]?.count, SUITE_MEMORY_MAX_ENTRIES - 1);
+      const artifactCounts = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS "count" FROM project_artifacts WHERE project_id = ${PROJECT_B}
+      `;
+      assert.equal(artifactCounts[0]?.count, SUITE_ARTIFACT_MAX_COUNT - 1);
+      const newMemories = yield* sql<{ readonly key: string }>`
+        SELECT key FROM project_memories
+        WHERE project_id = ${PROJECT_B} AND key LIKE 'merge-memory-%'
+      `;
+      assert.lengthOf(newMemories, 0);
+      const newArtifacts = yield* sql<{ readonly name: string }>`
+        SELECT name FROM project_artifacts
+        WHERE project_id = ${PROJECT_B} AND name LIKE 'merge-artifact-%'
+      `;
+      assert.lengthOf(newArtifacts, 0);
+    }),
+  );
+});
 
 it.effect("exports the repository canonical key and never a credentialed remote URL", () => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });

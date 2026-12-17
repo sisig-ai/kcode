@@ -422,6 +422,9 @@ it.effect("refuses unknown and deleted projects on every operation", () => {
         yield* expectNotFound(service.readSettings(projectId));
         yield* expectNotFound(service.readSummary(projectId));
         yield* expectNotFound(service.exportSnapshot(projectId));
+        yield* expectNotFound(
+          service.inspectSnapshot({ snapshot: {}, targetProjectId: projectId }),
+        );
         yield* expectNotFound(service.importSnapshot({ snapshot: {}, targetProjectId: projectId }));
       }
     }),

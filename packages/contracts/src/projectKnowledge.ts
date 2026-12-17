@@ -264,10 +264,65 @@ export const ProjectKnowledgeSnapshot = Schema.Struct({
 });
 export type ProjectKnowledgeSnapshot = typeof ProjectKnowledgeSnapshot.Type;
 
+export const ProjectKnowledgeImportMode = Schema.Literals(["replace", "merge"]);
+export type ProjectKnowledgeImportMode = typeof ProjectKnowledgeImportMode.Type;
+
+export const ProjectKnowledgeExportSnapshotInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectKnowledgeExportSnapshotInput = typeof ProjectKnowledgeExportSnapshotInput.Type;
+
+export const ProjectKnowledgeInspectSnapshotInput = Schema.Struct({
+  projectId: ProjectId,
+  snapshot: Schema.Unknown,
+});
+export type ProjectKnowledgeInspectSnapshotInput = typeof ProjectKnowledgeInspectSnapshotInput.Type;
+
+export const ProjectKnowledgeImportSnapshotInput = Schema.Struct({
+  projectId: ProjectId,
+  snapshot: Schema.Unknown,
+  mode: ProjectKnowledgeImportMode,
+});
+export type ProjectKnowledgeImportSnapshotInput = typeof ProjectKnowledgeImportSnapshotInput.Type;
+
+export const ProjectKnowledgeSnapshotImportResult = Schema.Struct({
+  mode: ProjectKnowledgeImportMode,
+  memories: Schema.Number,
+  artifacts: Schema.Number,
+  wikiPages: Schema.Number,
+});
+export type ProjectKnowledgeSnapshotImportResult = typeof ProjectKnowledgeSnapshotImportResult.Type;
+
+const ProjectKnowledgeSnapshotCounts = Schema.Struct({
+  memories: Schema.Number,
+  artifacts: Schema.Number,
+  wikiPages: Schema.Number,
+});
+
+export const ProjectKnowledgeSnapshotInspection = Schema.Struct({
+  title: Schema.String,
+  repository: Schema.NullOr(Schema.Struct({ canonicalKey: Schema.String })),
+  exportedAt: Schema.String,
+  incoming: ProjectKnowledgeSnapshotCounts,
+  current: ProjectKnowledgeSnapshotCounts,
+  merge: Schema.Struct({ memories: Schema.Number, artifacts: Schema.Number }),
+});
+export type ProjectKnowledgeSnapshotInspection = typeof ProjectKnowledgeSnapshotInspection.Type;
+
+export const ProjectKnowledgeErrorCode = Schema.Literals([
+  "not-found",
+  "malformed-snapshot",
+  "digest-mismatch",
+  "wiki-run-in-progress",
+  "cap-exceeded",
+]);
+export type ProjectKnowledgeErrorCode = typeof ProjectKnowledgeErrorCode.Type;
+
 export class ProjectKnowledgeError extends Schema.TaggedError<ProjectKnowledgeError>()(
   "ProjectKnowledgeError",
   {
     message: TrimmedNonEmptyString,
+    code: Schema.optional(ProjectKnowledgeErrorCode),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
