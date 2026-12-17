@@ -136,7 +136,7 @@ const keyColumnOf = (spec: SnapshotTable) => (spec.scope === "suite" ? "suite_id
 const quoted = (identifier: string) => `"${identifier}"`;
 
 /** JSON with object keys sorted, so the same rows always hash the same. */
-const canonicalJson = (value: unknown): string => {
+export const canonicalJson = (value: unknown): string => {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   const entries = Object.entries(value as Record<string, unknown>)

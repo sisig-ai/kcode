@@ -405,6 +405,10 @@ it.effect("refuses unknown and deleted projects on every operation", () => {
           (yield* service.setWikiSchedule({ projectId, schedule: "off" }).pipe(Effect.flip))._tag,
           "ProjectKnowledgeNotFoundError",
         );
+        assert.equal(
+          (yield* service.exportSnapshot(projectId).pipe(Effect.flip))._tag,
+          "ProjectKnowledgeNotFoundError",
+        );
       }
     }),
   );

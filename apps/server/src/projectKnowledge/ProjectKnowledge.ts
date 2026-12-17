@@ -7,6 +7,7 @@ import {
   type ProjectArtifact,
   type ProjectArtifactSummary,
   ProjectId,
+  type ProjectKnowledgeSnapshot,
   type ProjectMemoryEntry,
   type ProjectMemoryOrigin,
   SUITE_ARTIFACT_CONTENT_MAX_LENGTH,
@@ -31,6 +32,10 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { decodeMemoryWrite, ownerForgetRefusal, proposalKeyOf } from "../suite/SuiteService.ts";
+import {
+  exportProjectKnowledgeSnapshot,
+  importProjectKnowledgeSnapshot,
+} from "./ProjectKnowledgeSnapshot.ts";
 import * as Store from "./ProjectKnowledgeStore.ts";
 
 export class ProjectKnowledgeNotFoundError extends Schema.TaggedError<ProjectKnowledgeNotFoundError>()(
@@ -221,6 +226,19 @@ export class ProjectKnowledge extends Context.Service<
     >;
     readonly changes: Stream.Stream<{ readonly projectId: ProjectId }>;
     readonly notify: (projectId: ProjectId) => Effect.Effect<void>;
+    readonly exportSnapshot: (
+      projectId: ProjectId,
+    ) => Effect.Effect<
+      ProjectKnowledgeSnapshot,
+      ProjectKnowledgeNotFoundError | ProjectKnowledgeSnapshotError | ProjectKnowledgeStoreError
+    >;
+    readonly importSnapshot: (input: {
+      readonly snapshot: unknown;
+      readonly targetProjectId: ProjectId;
+    }) => Effect.Effect<
+      void,
+      ProjectKnowledgeNotFoundError | ProjectKnowledgeSnapshotError | ProjectKnowledgeStoreError
+    >;
   }
 >()("kcode/projectKnowledge/ProjectKnowledge") {}
 
@@ -246,6 +264,14 @@ const make = Effect.gen(function* () {
   const notify = Effect.fn("ProjectKnowledge.notify")(function* (projectId: ProjectId) {
     yield* PubSub.publish(changesPubSub, { projectId });
   });
+
+  const withSqlClient = <A, E>(
+    effect: Effect.Effect<A, E, SqlClient.SqlClient | ProjectStore.ProjectStoreV2>,
+  ) =>
+    effect.pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.provideService(ProjectStore.ProjectStoreV2, projects),
+    );
 
   const readMemories: ProjectKnowledge["Service"]["readMemories"] = Effect.fn(
     "ProjectKnowledge.readMemories",
@@ -509,6 +535,26 @@ const make = Effect.gen(function* () {
     return yield* readSettings(input.projectId);
   });
 
+  const exportSnapshot: ProjectKnowledge["Service"]["exportSnapshot"] = Effect.fn(
+    "ProjectKnowledge.exportSnapshot",
+  )(function* (projectId) {
+    yield* requireProject(projectId).pipe(Effect.asVoid);
+    return yield* withSqlClient(exportProjectKnowledgeSnapshot(projectId));
+  });
+
+  const importSnapshot: ProjectKnowledge["Service"]["importSnapshot"] = Effect.fn(
+    "ProjectKnowledge.importSnapshot",
+  )(function* (input) {
+    yield* requireProject(input.targetProjectId).pipe(Effect.asVoid);
+    yield* withSqlClient(
+      importProjectKnowledgeSnapshot({
+        snapshot: input.snapshot,
+        targetProjectId: input.targetProjectId,
+      }),
+    );
+    yield* notify(input.targetProjectId);
+  });
+
   return {
     readMemories,
     listMemories,
@@ -523,6 +569,8 @@ const make = Effect.gen(function* () {
     setWikiSchedule,
     changes: Stream.fromPubSub(changesPubSub),
     notify,
+    exportSnapshot,
+    importSnapshot,
   } satisfies ProjectKnowledge["Service"];
 });
 
