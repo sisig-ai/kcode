@@ -10,6 +10,7 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "turn-into-project"
   | "project-settings"
+  | "project-knowledge"
   | "pin"
   | "unpin"
   | "settle"
@@ -140,6 +141,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** The thread's project is eligible for project knowledge. */
+  readonly canOpenProjectKnowledge?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
 }
@@ -169,6 +172,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "popout",
     "new-thread-on-branch",
     "project-settings",
+    "project-knowledge",
     "mark-unread",
     "share-guest",
     "copy",
@@ -685,6 +689,15 @@ export function buildThreadActionMenuItems(
       separatorBefore: true,
       children: copyChildren(state.branch, resolve),
     },
+    ...(state.canOpenProjectKnowledge
+      ? [
+          {
+            id: "project-knowledge" as const,
+            label: resolve(msg("Project knowledge")),
+            icon: "book-open",
+          },
+        ]
+      : []),
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
       id: "archive",

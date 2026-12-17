@@ -226,13 +226,6 @@ export class ProjectKnowledge extends Context.Service<
       ProjectKnowledgeSummary,
       ProjectKnowledgeNotFoundError | ProjectKnowledgeStoreError
     >;
-    readonly setWikiSchedule: (input: {
-      readonly projectId: ProjectId;
-      readonly schedule: ProjectWikiSchedule;
-    }) => Effect.Effect<
-      ProjectKnowledgeSettings,
-      ProjectKnowledgeInputError | ProjectKnowledgeNotFoundError | ProjectKnowledgeStoreError
-    >;
     readonly changes: Stream.Stream<{ readonly projectId: ProjectId }>;
     readonly notify: (projectId: ProjectId) => Effect.Effect<void>;
     readonly exportSnapshot: (
@@ -554,23 +547,6 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const setWikiSchedule: ProjectKnowledge["Service"]["setWikiSchedule"] = Effect.fn(
-    "ProjectKnowledge.setWikiSchedule",
-  )(function* (input) {
-    yield* requireProject(input.projectId).pipe(Effect.asVoid);
-    if (input.schedule !== "off" && input.schedule !== "daily") {
-      return yield* new ProjectKnowledgeInputError({
-        reason: "The wiki schedule must be off or daily.",
-      });
-    }
-    const updatedAt = yield* nowIso;
-    yield* sql
-      .withTransaction(Store.upsertWikiSchedule(sql, input.projectId, input.schedule, updatedAt))
-      .pipe(Effect.mapError(storeError("write-settings")));
-    yield* notify(input.projectId);
-    return yield* readSettings(input.projectId);
-  });
-
   const exportSnapshot: ProjectKnowledge["Service"]["exportSnapshot"] = Effect.fn(
     "ProjectKnowledge.exportSnapshot",
   )(function* (projectId) {
@@ -609,7 +585,6 @@ const make = Effect.gen(function* () {
     deleteArtifact,
     readSettings,
     readSummary,
-    setWikiSchedule,
     changes: Stream.fromPubSub(changesPubSub),
     notify,
     exportSnapshot,

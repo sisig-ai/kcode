@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { projectKnowledgeCommands } from "../../state/projectKnowledge";
+import { projectKnowledgeCommands, projectKnowledgeScopeKey } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   projectWikiCitationTarget,
@@ -64,6 +64,9 @@ export function useProjectWikiSource(
   const canSetEnabled = useAtomValue(
     projectKnowledgeCommands.wikiSetEnabled.permissionAtom(environmentId),
   );
+  const canSetSchedule = useAtomValue(
+    projectKnowledgeCommands.wikiSetSchedule.permissionAtom(environmentId),
+  );
   const canSynthesize = useAtomValue(
     projectKnowledgeCommands.wikiSynthesize.permissionAtom(environmentId),
   );
@@ -119,8 +122,9 @@ export function useProjectWikiSource(
 
   return {
     environmentId,
-    scopeKey: `${environmentId}:${projectId}`,
+    scopeKey: projectKnowledgeScopeKey(environmentId, projectId),
     refreshKey: summary.revision,
+    schedule: summary.wikiSchedule,
     commands: {
       index,
       readPage,
@@ -136,11 +140,13 @@ export function useProjectWikiSource(
       undoRun,
     },
     canSetEnabled,
+    canSetSchedule,
     canSynthesize,
     canLint,
     canApplyRun,
     canRejectRun,
     canUndoRun,
+    failureStyle: "inline",
     sourceKinds: PROJECT_SOURCE_KINDS,
     basePath: `/projects/${environmentId}/${projectId}/knowledge/wiki`,
     copy: {

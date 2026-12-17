@@ -12,6 +12,7 @@ import {
   type WikiPage,
   type WikiRunDetail,
   type WikiRunSummary,
+  type WikiSchedule,
 } from "@kcode/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
@@ -40,6 +41,7 @@ const state = vi.hoisted(() => ({
   wikiListRuns: vi.fn(),
   wikiReadRun: vi.fn(),
   wikiSetEnabled: vi.fn(),
+  wikiSetSchedule: vi.fn(),
   wikiSynthesize: vi.fn(),
   wikiLint: vi.fn(),
   wikiApplyRun: vi.fn(),
@@ -64,6 +66,7 @@ vi.mock(import("../../../state/suites"), async () => {
       wikiListRuns: command(),
       wikiReadRun: command(),
       wikiSetEnabled: command(),
+      wikiSetSchedule: command(),
       wikiSynthesize: command(),
       wikiLint: command(),
       wikiApplyRun: command(),
@@ -82,6 +85,7 @@ vi.mock(import("../../../state/use-atom-command"), async () => {
     [suiteCommands.wikiListRuns, state.wikiListRuns],
     [suiteCommands.wikiReadRun, state.wikiReadRun],
     [suiteCommands.wikiSetEnabled, state.wikiSetEnabled],
+    [suiteCommands.wikiSetSchedule, state.wikiSetSchedule],
     [suiteCommands.wikiSynthesize, state.wikiSynthesize],
     [suiteCommands.wikiLint, state.wikiLint],
     [suiteCommands.wikiApplyRun, state.wikiApplyRun],
@@ -146,6 +150,7 @@ import { SuiteWikiView } from "./SuiteWikiView";
 import { WikiView } from "../../knowledge/wiki/WikiView";
 import type { WikiSource } from "../../knowledge/wiki/wikiSource";
 import { projectWikiCitationTarget } from "../../knowledge/wiki/wikiRoutes";
+import { toastManager } from "../../ui/toast";
 
 const STANDING_ORDERS = {
   pageId: "standing-orders",
@@ -311,6 +316,7 @@ function makeSuite(): ScopedSuite {
     environmentId,
     wiki: {
       enabled: true,
+      schedule: "off",
       pageCount: 2,
       lastRunAt: ISO,
       lastRunState: "planned",
@@ -359,6 +365,7 @@ function reset(
   state.wikiReadRun.mockResolvedValue(AsyncResult.success(state.run));
   state.wikiSearch.mockResolvedValue(AsyncResult.success({ hits: [] }));
   state.wikiSetEnabled.mockResolvedValue(AsyncResult.success({ enabled: true }));
+  state.wikiSetSchedule.mockResolvedValue(AsyncResult.success({ schedule: "off" }));
   state.wikiSynthesize.mockResolvedValue(AsyncResult.success({ runId: "run-1" }));
   state.wikiLint.mockResolvedValue(AsyncResult.success({ runId: "lint-1", findings: [] }));
   state.wikiApplyRun.mockResolvedValue(AsyncResult.success(RUN_DETAIL));
@@ -629,11 +636,16 @@ function makeProjectSource(commands: {
     runId: string,
     slugs?: ReadonlyArray<string>,
   ) => Promise<AtomCommandResult<WikiRunDetail, unknown>>;
+  readonly schedule?: WikiSchedule;
+  readonly getSchedule?: () => WikiSchedule;
+  readonly canSetSchedule?: boolean;
+  readonly failureStyle?: "toast" | "inline";
 }): WikiSource {
   return {
     environmentId,
     scopeKey: `${environmentId}:${projectId}`,
     refreshKey: 1,
+    schedule: commands.getSchedule?.() ?? commands.schedule ?? "off",
     commands: {
       index: commands.index,
       readPage: commands.readPage ?? (async () => AsyncResult.success(PROJECT_PAGE)),
@@ -650,11 +662,13 @@ function makeProjectSource(commands: {
       undoRun: async () => AsyncResult.success({ runId: "undo-1" }),
     },
     canSetEnabled: true,
+    canSetSchedule: commands.canSetSchedule ?? true,
     canSynthesize: true,
     canLint: true,
     canApplyRun: true,
     canRejectRun: true,
     canUndoRun: true,
+    failureStyle: commands.failureStyle ?? "inline",
     sourceKinds: ["memory", "artifact"],
     basePath: `/projects/${environmentId}/${projectId}/knowledge/wiki`,
     copy: {
@@ -831,25 +845,113 @@ it("compiles and applies a project run, and shows a server model error with sett
   expect(settings.element().getAttribute("href")).toBe("/settings/wiki");
 });
 
-it("toggles a project wiki's Compile daily and reflects the refetched schedule", async () => {
+it("toggles a project wiki's Compile daily and reflects the refreshed schedule", async () => {
   reset();
-  let index: WikiIndex = { ...INDEX, schedule: "daily" };
-  const setSchedule = vi.fn(async (schedule: "off" | "daily") => {
-    index = { ...index, schedule };
+  let schedule: WikiSchedule = "daily";
+  const setSchedule = vi.fn(async (next: WikiSchedule) => {
+    schedule = next;
     return AsyncResult.success({ schedule });
   });
   const source = makeProjectSource({
-    index: async () => AsyncResult.success(index),
+    index: async () => AsyncResult.success({ ...INDEX, schedule }),
     setSchedule,
+    getSchedule: () => schedule,
   });
   await using screen = await mountProjectWiki(source);
 
   await expect.element(screen.getByRole("switch", { name: "Compile daily" })).toBeChecked();
   await userEvent.click(screen.getByRole("switch", { name: "Compile daily" }));
   expect(setSchedule).toHaveBeenCalledWith("off");
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WikiView
+        source={makeProjectSource({
+          index: async () => AsyncResult.success({ ...INDEX, schedule }),
+          setSchedule,
+          getSchedule: () => schedule,
+        })}
+        slug={null}
+        runId={null}
+        embedded
+      />
+    </RegistryContext.Provider>,
+  );
   await expect.element(screen.getByRole("switch", { name: "Compile daily" })).not.toBeChecked();
 
   await userEvent.click(screen.getByRole("switch", { name: "Compile daily" }));
   expect(setSchedule).toHaveBeenLastCalledWith("daily");
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WikiView
+        source={makeProjectSource({
+          index: async () => AsyncResult.success({ ...INDEX, schedule }),
+          setSchedule,
+          getSchedule: () => schedule,
+        })}
+        slug={null}
+        runId={null}
+        embedded
+      />
+    </RegistryContext.Provider>,
+  );
   await expect.element(screen.getByRole("switch", { name: "Compile daily" })).toBeChecked();
+});
+
+it("gates the Compile daily switch by the schedule permission", async () => {
+  reset();
+  const source = makeProjectSource({
+    index: async () => AsyncResult.success({ ...INDEX, schedule: "off" }),
+    canSetSchedule: false,
+  });
+  await using screen = await mountProjectWiki(source);
+
+  await expect.element(screen.getByRole("switch", { name: "Compile daily" })).toBeDisabled();
+});
+
+it("clears wiki search hits when the source scope changes", async () => {
+  reset();
+  const base = makeProjectSource({ index: async () => AsyncResult.success(INDEX) });
+  const sourceWith = (scopeKey: string, title: string): WikiSource => ({
+    ...base,
+    scopeKey,
+    commands: {
+      ...base.commands,
+      search: async () =>
+        AsyncResult.success({
+          hits: [{ slug: "beta-plan", title, snippet: `Snippet ${title}` }],
+        }),
+    },
+  });
+  const view = (source: WikiSource) => (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WikiView source={source} slug={null} runId={null} embedded />
+    </RegistryContext.Provider>
+  );
+  await using screen = await mountProjectWiki(
+    sourceWith(`${environmentId}:${projectId}:a`, "Hit from A"),
+  );
+  await userEvent.type(screen.getByRole("textbox", { name: "Search the wiki" }), "plan");
+  await expect.element(screen.getByText("Hit from A")).toBeVisible();
+
+  await screen.rerender(view(sourceWith(`${environmentId}:${projectId}:b`, "Hit from B")));
+  await expect.element(screen.getByText("Hit from A")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("textbox", { name: "Search the wiki" })).toHaveValue("");
+});
+
+it("shows a Suite wiki failure as a toast instead of an inline banner", async () => {
+  await using screen = await mount();
+  using toast = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  state.wikiSynthesize.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error("This Suite has no model yet."))) as never,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Synthesize now" }));
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith({
+      type: "error",
+      title: "Couldn't start building the wiki.",
+      description: "This Suite has no model yet.",
+    }),
+  );
+  expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });

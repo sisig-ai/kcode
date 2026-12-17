@@ -1,5 +1,5 @@
 /** SQL reads and writes for a wiki scope: pages, revisions, claims, source watermarks, runs. */
-import { WikiRunState } from "@kcode/contracts";
+import { WikiRunState, type WikiSchedule } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -151,6 +151,7 @@ const isWikiRunState = Schema.is(WikiRunState);
 export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* (
   scope: WikiScope,
   enabled: boolean,
+  schedule: WikiSchedule,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
@@ -185,11 +186,13 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
   const pageUpdatedAt = row?.pageUpdatedAt ?? null;
   return {
     enabled,
+    schedule,
     pageCount,
     lastRunAt,
     lastRunState,
     stamp: [
       enabled ? "1" : "0",
+      schedule,
       pageCount,
       lastRunAt ?? "",
       lastRunState ?? "",

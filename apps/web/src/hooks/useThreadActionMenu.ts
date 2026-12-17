@@ -52,7 +52,10 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
   useProjects,
+  useServerConfigs,
 } from "../state/entities";
+import { projectKnowledgeEligible } from "../state/projectKnowledgeEligibility";
+import { projectKnowledgeRoute } from "../components/knowledge/wiki/wikiRoutes";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { settleAndAdvance, snoozeAndAdvance } from "../settleAndAdvance";
@@ -92,6 +95,7 @@ export function useThreadActionMenu(input: {
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
   const router = useRouter();
   const projects = useProjects();
+  const serverConfigs = useServerConfigs();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const logicalProjectKeyByPhysicalKey = buildPhysicalToLogicalProjectKeyMap({
@@ -151,6 +155,13 @@ export function useThreadActionMenu(input: {
       titleRegeneration: configLoaded,
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
+    const threadProject = projects.find(
+      (candidate) =>
+        candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+    );
+    const canOpenProjectKnowledge =
+      threadProject !== undefined &&
+      projectKnowledgeEligible(threadProject, serverConfigs.get(threadRef.environmentId));
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
@@ -183,6 +194,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canOpenProjectKnowledge,
       ...(shortcutLabel ? { shortcutLabel } : {}),
     });
     const run = async (action: ThreadActionMenuId) => {
@@ -255,11 +267,13 @@ export function useThreadActionMenu(input: {
             params: buildThreadRouteParams(threadRef),
           });
           return;
+        case "project-knowledge": {
+          if (!canOpenProjectKnowledge) return;
+          void router.navigate(projectKnowledgeRoute(thread.environmentId, thread.projectId));
+          return;
+        }
         case "project-settings": {
-          const project = projects.find(
-            (candidate) =>
-              candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
-          );
+          const project = threadProject;
           if (!project) return;
           const projectKey =
             logicalProjectKeyByPhysicalKey.get(derivePhysicalProjectKey(project)) ??

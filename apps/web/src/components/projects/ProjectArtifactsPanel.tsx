@@ -3,7 +3,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { T } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { projectKnowledgeCommands, projectKnowledgeQueries } from "../../state/projectKnowledge";
+import {
+  projectKnowledgeCommands,
+  projectKnowledgeQueries,
+  projectKnowledgeScopeKey,
+} from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { ArtifactsPanel, type KnowledgeArtifactsSource } from "../knowledge/ArtifactsPanel";
@@ -23,6 +27,7 @@ export function ProjectArtifactsPanel({
 }) {
   const readArtifact = useAtomQueryRunner(projectKnowledgeQueries.readArtifact, {
     reportFailure: false,
+    refresh: true,
   });
   const writeArtifact = useAtomCommand(projectKnowledgeCommands.writeProjectArtifact, {
     reportFailure: false,
@@ -50,7 +55,7 @@ export function ProjectArtifactsPanel({
   );
   const source: KnowledgeArtifactsSource = {
     environmentId,
-    scopeKey: projectId,
+    scopeKey: projectKnowledgeScopeKey(environmentId, projectId),
     artifacts: summary.artifacts,
     emptyText: <T>No artifacts yet. Threads in this project write shared documents here.</T>,
     selected: artifact,

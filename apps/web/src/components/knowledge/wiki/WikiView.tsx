@@ -74,18 +74,18 @@ export function WikiView({
   const realPageCount =
     index?.pages.filter((entry) => entry.slug !== "standing-orders").length ?? 0;
   const runCount = ready?.runs.length ?? 0;
-  const schedule = index?.schedule === "daily" ? "daily" : "off";
+  const schedule = source.schedule;
 
   const fail = (title: string, result: Parameters<typeof squashAtomCommandFailure>[0]) => {
     const description = thrownErrorMessage(squashAtomCommandFailure(result), m);
-    if (description !== null) {
+    if (source.failureStyle === "inline" && description !== null) {
       setFailure({ title, description });
       return;
     }
     toastManager.add({
       type: "error",
       title,
-      description: gt`Try again in a moment.`,
+      description: description ?? gt`Try again in a moment.`,
     });
   };
 
@@ -263,7 +263,7 @@ export function WikiView({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 px-3 py-1.5 text-muted-foreground text-xs">
           <WikiDailyScheduleSwitch
             checked={schedule === "daily"}
-            disabled={!canEnable || changingSchedule || !index.enabled}
+            disabled={!source.canSetSchedule || changingSchedule || !index.enabled}
             ariaLabel={gt`Compile daily`}
             onChange={(checked) => void changeSchedule(checked)}
           />
@@ -352,6 +352,7 @@ export function WikiView({
           >
             <aside className="border-b border-border/60 @min-[768px]/wiki:flex @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-col @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:border-b-0 @min-[768px]/wiki:border-r">
               <WikiCatalog
+                key={source.scopeKey}
                 source={source}
                 index={ready.index}
                 runs={ready.runs}

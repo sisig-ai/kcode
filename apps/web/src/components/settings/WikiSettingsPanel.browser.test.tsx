@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
   projectWikiSetSchedule: vi.fn(),
   canWriteSettings: true,
   canWriteWiki: true,
+  canSetWikiSchedule: true,
   providersByEnvironment: new Map(),
   environments: [] as ReadonlyArray<unknown>,
   suites: [] as ReadonlyArray<ScopedSuite>,
@@ -49,7 +50,7 @@ vi.mock(import("../../state/suites"), async () => {
     suiteCommands: {
       wikiIndex: { permissionAtom: () => Atom.make(state.canWriteWiki) },
       wikiSetEnabled: { permissionAtom: () => Atom.make(state.canWriteWiki) },
-      wikiSetSchedule: { permissionAtom: () => Atom.make(state.canWriteWiki) },
+      wikiSetSchedule: { permissionAtom: () => Atom.make(state.canSetWikiSchedule) },
     },
   } as never;
 });
@@ -62,7 +63,7 @@ vi.mock(import("../../state/projectKnowledge"), async (original) => {
     projectKnowledgeCommands: {
       wikiIndex: command(),
       wikiSetEnabled: command(),
-      wikiSetSchedule: command(),
+      wikiSetSchedule: { permissionAtom: () => Atom.make(state.canSetWikiSchedule) },
     },
   } as never;
 });
@@ -239,6 +240,7 @@ function setup(options: { wiki?: Partial<WikiServerSettings>; providerEnabled?: 
   state.settings = { ...DEFAULT_UNIFIED_SETTINGS, wiki: wikiSettings(options.wiki) };
   state.canWriteSettings = true;
   state.canWriteWiki = true;
+  state.canSetWikiSchedule = true;
   state.providersByEnvironment = new Map([
     [environmentId, [provider(options.providerEnabled ?? true)]],
   ]);
@@ -475,6 +477,53 @@ it("toggles a Suite wiki and links to its wiki page", async () => {
   expect(link.element().getAttribute("href")).toBe(
     `/suites/${environmentId}/${SuiteId.make("suite-1")}/wiki`,
   );
+});
+
+it("shows and toggles a Suite's stored daily wiki schedule with no pages", async () => {
+  setup();
+  state.suites = [
+    suite({
+      wiki: {
+        enabled: true,
+        schedule: "daily",
+        pageCount: 0,
+        lastRunAt: null,
+        lastRunState: null,
+        stamp: "stamp-1",
+      },
+    }),
+  ];
+  await using screen = await render(panel());
+
+  const toggle = screen.getByRole("switch", { name: "Compile daily for Active suite" });
+  await expect.element(toggle).toBeChecked();
+  await userEvent.click(toggle);
+  expect(state.wikiSetSchedule).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId: SuiteId.make("suite-1"), schedule: "off" },
+  });
+});
+
+it("gates Compile daily by the schedule permission", async () => {
+  setup();
+  state.canSetWikiSchedule = false;
+  state.suites = [
+    suite({
+      wiki: {
+        enabled: true,
+        schedule: "off",
+        pageCount: 0,
+        lastRunAt: null,
+        lastRunState: null,
+        stamp: "stamp-1",
+      },
+    }),
+  ];
+  await using screen = await render(panel());
+
+  await expect
+    .element(screen.getByRole("switch", { name: "Compile daily for Active suite" }))
+    .toBeDisabled();
 });
 
 it("lists eligible projects and fetches a project's wiki state only when expanded", async () => {

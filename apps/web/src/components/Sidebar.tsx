@@ -156,7 +156,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
-import { findProjectKnowledgeTarget } from "../state/projectKnowledge";
+import { findProjectKnowledgeTarget, projectKnowledgeEligible } from "../state/projectKnowledge";
 import { suiteCommands, useSuites } from "../state/suites";
 import { suiteMemberThreadKeys, suiteOfThreadKey } from "@kcode/client-runtime/state/suites";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -187,6 +187,7 @@ import {
   threadActionRequiresOperate,
   type ThreadActionMenuId,
 } from "./threadActionMenu.logic";
+import { projectKnowledgeRoute } from "./knowledge/wiki/wikiRoutes";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
@@ -1100,10 +1101,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (isMobile) {
         setOpenMobile(false);
       }
-      void router.navigate({
-        to: "/projects/$environmentId/$projectId/knowledge/memory",
-        params: { environmentId: target.environmentId, projectId: target.projectId },
-      });
+      void router.navigate(projectKnowledgeRoute(target.environmentId, target.projectId));
     },
   );
   const handleProjectSettings = useStableCallback(
@@ -2268,10 +2266,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           appAtomRegistry.get(
             suiteCommands.removeSuiteThread.permissionAtom(threadSuite.environmentId),
           );
-        const threadWorkspacePath =
-          thread.worktreePath ??
-          projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
-          null;
+        const threadProject = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
+        const threadWorkspacePath = thread.worktreePath ?? threadProject?.workspaceRoot ?? null;
+        const canOpenProjectKnowledge =
+          threadProject !== undefined &&
+          projectKnowledgeEligible(threadProject, serverConfigs.get(thread.environmentId));
         const configLoaded = serverConfigs.has(thread.environmentId);
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
@@ -2324,6 +2323,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             canContinueElsewhere:
               threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
             canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+            canOpenProjectKnowledge,
             canRename: true,
             // With Labs off, an open window still offers its way back.
             canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
@@ -2395,6 +2395,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "project-knowledge":
+            if (canOpenProjectKnowledge) {
+              openProjectKnowledge({
+                environmentId: thread.environmentId,
+                projectId: thread.projectId,
+              });
+            }
+            return;
           case "project-settings":
             if (threadProjectGroup)
               openProjectSettings(threadProjectGroup, {

@@ -71,7 +71,19 @@ vi.mock("../state/entities", () => ({
     runtime: null,
     latestRun: state.latestRun,
   }),
-  useProjects: () => [{ id: "project", environmentId: "secondary" }],
+  useProjects: () => [
+    { id: "project", environmentId: "secondary", workspaceRoot: "/project", isScratch: false },
+  ],
+  useServerConfigs: () =>
+    new Map([
+      [
+        "secondary",
+        {
+          settings: { projectKnowledge: { enabled: true } },
+          scratchWorkspaceRoot: null,
+        },
+      ],
+    ]),
 }));
 vi.mock("../state/threadWorkspace", () => ({
   openThreadWorkspaceDialog: () => recordEffect("move-workspace"),

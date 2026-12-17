@@ -81,20 +81,14 @@ export function ProjectKnowledgeView({
   if (project === null) {
     const missing = readyEnvironments.has(environmentId) || environmentUnreachable;
     return missing ? (
-      <ProjectKnowledgeUnavailable
-        message={<T>Project knowledge is off for this project.</T>}
-        showSettings
-      />
+      <ProjectKnowledgeUnavailable message={<T>This project does not exist.</T>} />
     ) : (
       <ProjectKnowledgeLoading />
     );
   }
   if (serverConfig === undefined) {
-    return readyEnvironments.has(environmentId) || environmentUnreachable ? (
-      <ProjectKnowledgeUnavailable
-        message={<T>Project knowledge is off for this project.</T>}
-        showSettings
-      />
+    return environmentUnreachable ? (
+      <ProjectKnowledgeUnavailable message={<T>This project does not exist.</T>} />
     ) : (
       <ProjectKnowledgeLoading />
     );
@@ -260,6 +254,7 @@ function ProjectKnowledgeContent({
       <div className="flex min-h-0 flex-1 flex-col">
         {tab === "wiki" ? (
           <ProjectWikiPanel
+            key={`${environmentId}:${projectId}`}
             environmentId={environmentId}
             projectId={projectId}
             summary={summary}
@@ -268,12 +263,14 @@ function ProjectKnowledgeContent({
           />
         ) : tab === "memory" ? (
           <ProjectMemoriesPanel
+            key={`${environmentId}:${projectId}`}
             environmentId={environmentId}
             projectId={projectId}
             summary={summary}
           />
         ) : (
           <ProjectArtifactsPanel
+            key={`${environmentId}:${projectId}`}
             environmentId={environmentId}
             projectId={projectId}
             summary={summary}

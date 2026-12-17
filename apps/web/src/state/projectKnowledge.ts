@@ -4,17 +4,14 @@ import {
   createProjectKnowledgeEnvironmentAtoms,
   type ProjectKnowledgeTarget,
 } from "@kcode/client-runtime/state/projectKnowledge";
-import { isScratchProject } from "@kcode/client-runtime/state/projects";
-import {
-  isCoordinatorProjectId,
-  type EnvironmentId,
-  type ProjectId,
-  type ProjectKnowledgeSummary,
-} from "@kcode/contracts";
+import type { EnvironmentId, ProjectId, ProjectKnowledgeSummary } from "@kcode/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentPresentations } from "./presentation";
+import { projectKnowledgeEligible } from "./projectKnowledgeEligibility";
+
+export { projectKnowledgeEligible } from "./projectKnowledgeEligibility";
 
 const projectKnowledgeEnvironment = createProjectKnowledgeEnvironmentAtoms(connectionAtomRuntime, {
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
@@ -47,17 +44,11 @@ export interface ProjectKnowledgeProject {
   readonly isScratch?: true;
 }
 
-export function projectKnowledgeEligible(
-  project: Pick<ProjectKnowledgeProject, "id" | "workspaceRoot" | "isScratch">,
-  serverConfig:
-    | Pick<EnvironmentServerConfig, "settings" | "scratchWorkspaceRoot">
-    | null
-    | undefined,
-): boolean {
-  if (serverConfig == null) return false;
-  if (serverConfig.settings?.projectKnowledge?.enabled !== true) return false;
-  if (isCoordinatorProjectId(project.id)) return false;
-  return !isScratchProject(project, serverConfig.scratchWorkspaceRoot ?? null);
+export function projectKnowledgeScopeKey(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+): string {
+  return `${environmentId}:${projectId}`;
 }
 
 export function findProjectKnowledgeTarget(

@@ -4,7 +4,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, type Msg } from "gt-react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { projectKnowledgeCommands, projectKnowledgeQueries } from "../../state/projectKnowledge";
+import {
+  projectKnowledgeCommands,
+  projectKnowledgeQueries,
+  projectKnowledgeScopeKey,
+} from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { MemoriesPanel, type KnowledgeMemoriesSource } from "../knowledge/MemoriesPanel";
@@ -27,6 +31,7 @@ export function ProjectMemoriesPanel({
   const gt = useGT();
   const listMemories = useAtomQueryRunner(projectKnowledgeQueries.listMemories, {
     reportFailure: false,
+    refresh: true,
   });
   const writeMemory = useAtomCommand(projectKnowledgeCommands.writeProjectMemory, {
     reportFailure: false,
@@ -64,7 +69,7 @@ export function ProjectMemoriesPanel({
   );
   const source: KnowledgeMemoriesSource = {
     environmentId,
-    scopeKey: projectId,
+    scopeKey: projectKnowledgeScopeKey(environmentId, projectId),
     memoryVersion: summary.revision,
     filterPlaceholder: gt`Filter memories`,
     emptyText: <T>No memories yet. Threads in this project share decisions and facts here.</T>,

@@ -62,13 +62,16 @@ export interface WikiSource {
   readonly environmentId: EnvironmentId;
   readonly scopeKey: string;
   readonly refreshKey: string | number;
+  readonly schedule: WikiSchedule;
   readonly commands: WikiBoundCommands;
   readonly canSetEnabled: boolean;
+  readonly canSetSchedule: boolean;
   readonly canSynthesize: boolean;
   readonly canLint: boolean;
   readonly canApplyRun: boolean;
   readonly canRejectRun: boolean;
   readonly canUndoRun: boolean;
+  readonly failureStyle: "toast" | "inline";
   readonly sourceKinds: ReadonlyArray<WikiSourceKind>;
   readonly basePath: string;
   readonly copy: WikiSourceCopy;

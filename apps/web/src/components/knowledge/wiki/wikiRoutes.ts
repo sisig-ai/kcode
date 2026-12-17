@@ -22,6 +22,13 @@ export function suiteWikiCitationTarget(
   return citation.sourceKind === "kanban" ? { kind: "kanban", card: citation.sourceRef } : null;
 }
 
+export function projectKnowledgeRoute(environmentId: EnvironmentId, projectId: ProjectId) {
+  return {
+    to: "/projects/$environmentId/$projectId/knowledge",
+    params: { environmentId, projectId },
+  } as const;
+}
+
 export function projectWikiIndexRoute(environmentId: EnvironmentId, projectId: ProjectId) {
   return {
     to: "/projects/$environmentId/$projectId/knowledge/wiki",

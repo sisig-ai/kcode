@@ -136,6 +136,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
+import { projectKnowledgeRoute } from "./knowledge/wiki/wikiRoutes";
 import { projectKnowledgeEligible } from "../state/projectKnowledge";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
@@ -1082,10 +1083,7 @@ function OpenCommandPaletteDialog(props: {
     readonly environmentId: EnvironmentId;
     readonly id: ProjectId;
   }) => {
-    await navigate({
-      to: "/projects/$environmentId/$projectId/knowledge/memory",
-      params: { environmentId: project.environmentId, projectId: project.id },
-    });
+    await navigate(projectKnowledgeRoute(project.environmentId, project.id));
   };
 
   const openProjectWiki = async (project: {

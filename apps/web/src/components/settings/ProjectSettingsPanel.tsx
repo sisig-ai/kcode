@@ -39,6 +39,7 @@ import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectKnowledgeEligible } from "../../state/projectKnowledge";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { projectKnowledgeRoute } from "../knowledge/wiki/wikiRoutes";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -665,11 +666,10 @@ function ProjectDetail({
                   variant="outline"
                   render={
                     <Link
-                      to="/projects/$environmentId/$projectId/knowledge/memory"
-                      params={{
-                        environmentId: knowledgeProject.environmentId,
-                        projectId: knowledgeProject.id,
-                      }}
+                      {...projectKnowledgeRoute(
+                        knowledgeProject.environmentId,
+                        knowledgeProject.id,
+                      )}
                     />
                   }
                 >

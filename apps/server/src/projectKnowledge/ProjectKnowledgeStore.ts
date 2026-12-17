@@ -309,16 +309,3 @@ export const readProjectKnowledgeSettings = (
       };
     }),
   );
-
-export const upsertWikiSchedule = (
-  sql: SqlClient.SqlClient,
-  projectId: ProjectId,
-  schedule: "off" | "daily",
-  updatedAt: string,
-): Effect.Effect<void, SqlError.SqlError> =>
-  sql`
-    INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
-    VALUES (${projectId}, 0, ${schedule}, ${updatedAt})
-    ON CONFLICT (project_id) DO UPDATE
-      SET wiki_schedule = excluded.wiki_schedule, updated_at = excluded.updated_at
-  `.pipe(Effect.asVoid);

@@ -57,6 +57,7 @@ export function WikiCatalog({
   const gt = useGT();
   const m = useMessages();
   const search = source.commands.search;
+  const scopeKey = source.scopeKey;
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<ReadonlyArray<WikiSearchHit>>([]);
 
@@ -75,7 +76,8 @@ export function WikiCatalog({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, search]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the query or wiki scope changes which pages are searched
+  }, [query, scopeKey, search]);
 
   const standingOrders = index.pages.find((page) => page.slug === "standing-orders");
   const grouped = new Map<string, Array<(typeof index.pages)[number]>>();

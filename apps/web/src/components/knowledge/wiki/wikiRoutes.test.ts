@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId, type WikiCitation } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  projectKnowledgeRoute,
   projectWikiCitationTarget,
   projectWikiCloseRunRoute,
   projectWikiIndexRoute,
@@ -20,7 +21,11 @@ function citation(
 }
 
 describe("project wiki routes", () => {
-  it("builds the index, page, and run routes", () => {
+  it("builds the knowledge index, index, page, and run routes", () => {
+    expect(projectKnowledgeRoute(environmentId, projectId)).toEqual({
+      to: "/projects/$environmentId/$projectId/knowledge",
+      params: { environmentId, projectId },
+    });
     expect(projectWikiIndexRoute(environmentId, projectId)).toEqual({
       to: "/projects/$environmentId/$projectId/knowledge/wiki",
       params: { environmentId, projectId },

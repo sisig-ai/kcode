@@ -53,11 +53,15 @@ interface WikiKanbanCardRow {
 
 export const readWikiSummary = Effect.fnUntraced(function* (suiteId: SuiteId) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly enabled: number | null }>`
-      SELECT wiki_enabled AS "enabled" FROM suites WHERE suite_id = ${suiteId}
+  const rows = yield* sql<{ readonly enabled: number | null; readonly schedule: string | null }>`
+      SELECT s.wiki_enabled AS "enabled", COALESCE(w.schedule, 'off') AS "schedule"
+      FROM suites s
+      LEFT JOIN suite_wiki_schedules w ON w.suite_id = s.suite_id
+      WHERE s.suite_id = ${suiteId}
     `;
   const enabled = rows[0]?.enabled === 1;
-  return yield* WikiStore.readWikiSummary(suiteWikiScope(suiteId), enabled);
+  const schedule = rows[0]?.schedule === "daily" ? ("daily" as const) : ("off" as const);
+  return yield* WikiStore.readWikiSummary(suiteWikiScope(suiteId), enabled, schedule);
 });
 
 export const readSuiteRow = Effect.fn("WikiStore.readSuiteRow")(function* (suiteId: SuiteId) {

@@ -190,6 +190,7 @@ export type WikiSearchHit = typeof WikiSearchHit.Type;
 /** The Suite row's wiki counter, sent beside its memory stamp. */
 export const SuiteWikiSummary = Schema.Struct({
   enabled: Schema.Boolean,
+  schedule: Schema.optionalKey(WikiSchedule),
   pageCount: Schema.Number,
   lastRunAt: Schema.NullOr(Schema.String),
   lastRunState: Schema.NullOr(WikiRunState),

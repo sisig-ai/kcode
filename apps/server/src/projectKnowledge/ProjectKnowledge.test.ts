@@ -354,7 +354,7 @@ it.effect("refuses a new Artifact once a project is full", () => {
   );
 });
 
-it.effect("reads default wiki settings and upserts only the schedule", () => {
+it.effect("reads default wiki settings and summary", () => {
   const test = makeTest();
   return test.run(
     Effect.fnUntraced(function* ({ service, sql }) {
@@ -389,19 +389,6 @@ it.effect("reads default wiki settings and upserts only the schedule", () => {
       const afterArtifact = yield* service.readSummary(PROJECT);
       assert.equal(afterArtifact.artifacts[0]?.name, "summary.md");
       assert.equal(afterArtifact.revision, 2);
-      yield* service.setWikiSchedule({ projectId: PROJECT, schedule: "daily" });
-      assert.equal((yield* service.readSummary(PROJECT)).revision, 3);
-      assert.deepEqual(yield* service.setWikiSchedule({ projectId: PROJECT, schedule: "daily" }), {
-        wikiEnabled: false,
-        wikiSchedule: "daily",
-      });
-      yield* sql`
-        UPDATE project_knowledge SET wiki_enabled = 1 WHERE project_id = ${PROJECT}
-      `;
-      assert.deepEqual(yield* service.setWikiSchedule({ projectId: PROJECT, schedule: "off" }), {
-        wikiEnabled: true,
-        wikiSchedule: "off",
-      });
     }),
   );
 });
@@ -434,7 +421,6 @@ it.effect("refuses unknown and deleted projects on every operation", () => {
         yield* expectNotFound(service.deleteArtifact({ projectId, name: "a.md" }));
         yield* expectNotFound(service.readSettings(projectId));
         yield* expectNotFound(service.readSummary(projectId));
-        yield* expectNotFound(service.setWikiSchedule({ projectId, schedule: "off" }));
         yield* expectNotFound(service.exportSnapshot(projectId));
         yield* expectNotFound(service.importSnapshot({ snapshot: {}, targetProjectId: projectId }));
       }

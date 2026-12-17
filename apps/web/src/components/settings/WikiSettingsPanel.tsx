@@ -23,7 +23,6 @@ import { useEnvironmentProviders, useEnvironments } from "../../state/environmen
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useProjects } from "../../state/entities";
 import { projectKnowledgeCommands, projectKnowledgeEligible } from "../../state/projectKnowledge";
-import { suiteWikiKey, useSuiteWikiIndexes } from "../../state/suiteWikiIndex";
 import { suiteCommands, useSuites } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -149,24 +148,21 @@ function WikiInstructionsTextarea({
   );
 }
 
-function SuiteWikiSettingsRow({
-  suite,
-  index,
-}: {
-  readonly suite: ScopedSuite;
-  readonly index: WikiIndex | undefined;
-}) {
+function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
   const gt = useGT();
   const m = useMessages();
   const setEnabled = useAtomCommand(suiteCommands.wikiSetEnabled, { reportFailure: false });
   const setSchedule = useAtomCommand(suiteCommands.wikiSetSchedule, { reportFailure: false });
   const canWrite = useAtomValue(suiteCommands.wikiSetEnabled.permissionAtom(suite.environmentId));
+  const canSetSchedule = useAtomValue(
+    suiteCommands.wikiSetSchedule.permissionAtom(suite.environmentId),
+  );
   const [pending, setPending] = useState(false);
   const [schedulePending, setSchedulePending] = useState(false);
   const [scheduleOverride, setScheduleOverride] = useState<WikiSchedule | null>(null);
   const enabled = suite.wiki?.enabled === true;
   const pageCount = suite.wiki?.pageCount ?? 0;
-  const schedule = scheduleOverride ?? (index?.schedule === "daily" ? "daily" : "off");
+  const schedule = scheduleOverride ?? suite.wiki?.schedule ?? "off";
 
   const toggle = async (next: boolean) => {
     if (pending) return;
@@ -242,7 +238,7 @@ function SuiteWikiSettingsRow({
       <div className="flex flex-wrap items-center gap-3 pb-1">
         <WikiDailyScheduleSwitch
           checked={schedule === "daily"}
-          disabled={!canWrite || !enabled || schedulePending}
+          disabled={!canSetSchedule || !enabled || schedulePending}
           ariaLabel={gt`Compile daily for ${{ suite: suite.title }}`}
           onChange={(checked) => void toggleSchedule(checked)}
         />
@@ -265,6 +261,9 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
   });
   const canWrite = useAtomValue(
     projectKnowledgeCommands.wikiSetEnabled.permissionAtom(environmentId),
+  );
+  const canSetSchedule = useAtomValue(
+    projectKnowledgeCommands.wikiSetSchedule.permissionAtom(environmentId),
   );
   const [expanded, setExpanded] = useState(false);
   const [index, setIndex] = useState<WikiIndex | null>(null);
@@ -390,7 +389,7 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
               </div>
               <WikiDailyScheduleSwitch
                 checked={index.schedule === "daily"}
-                disabled={!canWrite || !index.enabled || pending}
+                disabled={!canSetSchedule || !index.enabled || pending}
                 ariaLabel={gt`Compile daily for ${{ project: project.title }}`}
                 onChange={(checked) => void toggleSchedule(checked)}
               />
@@ -487,7 +486,6 @@ export function WikiSettingsPanel() {
 
   const listEnvironmentId = targets.length === 1 ? targets[0]!.environmentId : null;
   const suites = useSuites();
-  const indexes = useSuiteWikiIndexes(suites);
   const projects = useProjects();
   const listedSuites =
     listEnvironmentId === null
@@ -806,7 +804,7 @@ export function WikiSettingsPanel() {
       <SettingsSection id="wiki-suites" title={gt`Suites`}>
         <SettingsRow
           title={gt`Compiled wiki`}
-          description={gt`KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports only when you ask, and nothing changes until you review it.`}
+          description={gt`KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Nothing changes until you review it.`}
         />
         {listEnvironmentId === null ? (
           <SettingsRow
@@ -820,11 +818,7 @@ export function WikiSettingsPanel() {
           />
         ) : (
           wikiSuites.map((suite) => (
-            <SuiteWikiSettingsRow
-              key={`${suite.environmentId}:${suite.id}`}
-              suite={suite}
-              index={indexes.get(suiteWikiKey(suite.environmentId, suite.id))?.index}
-            />
+            <SuiteWikiSettingsRow key={`${suite.environmentId}:${suite.id}`} suite={suite} />
           ))
         )}
       </SettingsSection>
@@ -832,7 +826,7 @@ export function WikiSettingsPanel() {
       <SettingsSection id="wiki-projects" title={gt`Projects`}>
         <SettingsRow
           title={gt`Compiled wiki`}
-          description={gt`KCode compiles a cited wiki from a project's memory and Artifacts only when you ask, and nothing changes until you review it.`}
+          description={gt`KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it.`}
         />
         {wikiProjects.length === 0 ? (
           <SettingsRow

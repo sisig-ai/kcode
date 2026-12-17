@@ -37,6 +37,7 @@ export function useSuiteWikiSource(environmentId: EnvironmentId, suite: ScopedSu
   const undoRunCommand = useAtomCommand(suiteCommands.wikiUndoRun, { reportFailure: false });
 
   const canSetEnabled = useAtomValue(suiteCommands.wikiSetEnabled.permissionAtom(environmentId));
+  const canSetSchedule = useAtomValue(suiteCommands.wikiSetSchedule.permissionAtom(environmentId));
   const canSynthesize = useAtomValue(suiteCommands.wikiSynthesize.permissionAtom(environmentId));
   const canLint = useAtomValue(suiteCommands.wikiLint.permissionAtom(environmentId));
   const canApplyRun = useAtomValue(suiteCommands.wikiApplyRun.permissionAtom(environmentId));
@@ -91,6 +92,7 @@ export function useSuiteWikiSource(environmentId: EnvironmentId, suite: ScopedSu
     environmentId: environmentId,
     scopeKey: `${environmentId}:${suiteId}`,
     refreshKey: suite.wiki?.stamp ?? "",
+    schedule: suite.wiki?.schedule ?? "off",
     commands: {
       index,
       readPage,
@@ -106,11 +108,13 @@ export function useSuiteWikiSource(environmentId: EnvironmentId, suite: ScopedSu
       undoRun,
     },
     canSetEnabled,
+    canSetSchedule,
     canSynthesize,
     canLint,
     canApplyRun,
     canRejectRun,
     canUndoRun,
+    failureStyle: "toast",
     sourceKinds: SUITE_SOURCE_KINDS,
     basePath,
     copy: {

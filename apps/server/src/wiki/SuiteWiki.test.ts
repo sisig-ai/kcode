@@ -1618,6 +1618,28 @@ it.effect("the Suite wiki summary stamp changes after an apply", () => {
   );
 });
 
+it.effect("the Suite wiki summary carries the schedule and moves its stamp when it flips", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, false);
+      const read = () =>
+        readWikiSummary(SUITE).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const before = yield* read();
+      assert.equal(before.schedule, "off");
+      assert.equal(before.pageCount, 0);
+      assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
+      const scheduled = yield* read();
+      assert.equal(scheduled.schedule, "daily");
+      assert.notEqual(before.stamp, scheduled.stamp);
+      assert.equal(yield* wiki.setSchedule(SUITE, "off"), "off");
+      const off = yield* read();
+      assert.equal(off.schedule, "off");
+      assert.notEqual(scheduled.stamp, off.stamp);
+    }),
+  );
+});
+
 it.effect("agentSnapshot derives linksTo and linkedFrom for a three-page wiki", () => {
   const test = makeTest();
   return test.run(({ wiki, sql }) =>

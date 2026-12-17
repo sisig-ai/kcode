@@ -62,6 +62,7 @@ const state = vi.hoisted(() => ({
   undoProjectMemory: vi.fn(),
   writeProjectArtifact: vi.fn(),
   deleteProjectArtifact: vi.fn(),
+  queryCache: new Map<string, unknown>(),
 }));
 
 vi.mock(import("../../state/projectKnowledge"), async (original) => {
@@ -174,12 +175,22 @@ vi.mock(import("../../state/use-atom-command"), async () => {
 });
 
 vi.mock(import("../../state/use-atom-query-runner"), () => ({
-  useAtomQueryRunner: ((family: unknown) =>
-    family === "project-list-memories"
-      ? state.listProjectMemories
-      : family === "project-read-artifact"
-        ? state.readProjectArtifact
-        : vi.fn()) as never,
+  useAtomQueryRunner: ((family: unknown, options?: { readonly refresh?: boolean }) => {
+    if (family !== "project-list-memories" && family !== "project-read-artifact") {
+      return vi.fn();
+    }
+    const execute =
+      family === "project-list-memories" ? state.listProjectMemories : state.readProjectArtifact;
+    return async (target: unknown) => {
+      const key = `${String(family)}:${JSON.stringify(target)}`;
+      if (options?.refresh !== true && state.queryCache.has(key)) {
+        return state.queryCache.get(key);
+      }
+      const result = await execute(target);
+      state.queryCache.set(key, result);
+      return result;
+    };
+  }) as never,
 }));
 
 // The Suite agent's own chat and the sidebar's status indicators have their own tests.
@@ -1041,6 +1052,7 @@ const knowledgeProject = {
 
 function resetProjectKnowledge(enabled = true) {
   vi.clearAllMocks();
+  state.queryCache.clear();
   state.project = knowledgeProject;
   state.projectServerConfig = {
     scratchWorkspaceRoot: null,
@@ -1141,4 +1153,73 @@ it("shows the off state for an ineligible project", async () => {
     .toBeVisible();
   await expect.element(screen.getByRole("link", { name: "Open settings" })).toBeVisible();
   expect(state.listProjectMemories).not.toHaveBeenCalled();
+});
+
+it("shows the not-found state for a missing project", async () => {
+  resetProjectKnowledge();
+  state.project = null;
+  await using screen = await mountProjectKnowledge("memory");
+  await expect.element(screen.getByText("This project does not exist.")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Back to chats" })).toBeVisible();
+  expect(screen.getByText("Project knowledge is off for this project.").query()).toBeNull();
+});
+
+it("rereads project memories after a correction", async () => {
+  resetProjectKnowledge();
+  const entry = {
+    key: "workspace",
+    text: "This project keeps its plan in an Artifact.",
+    kind: "fact" as const,
+    updatedAt: "2026-02-01T00:00:00.000Z",
+    updatedByThreadId: null,
+    origin: "owner" as const,
+    versions: 0,
+  };
+  let text = entry.text;
+  state.listProjectMemories.mockImplementation(async () =>
+    AsyncResult.success({ entries: [{ ...entry, text }], total: 1, hasMore: false }),
+  );
+  state.writeProjectMemory.mockImplementation(async ({ input }: { input: { text: string } }) => {
+    text = input.text;
+    return AsyncResult.success({ entry: { ...entry, text }, total: 1 });
+  });
+  await using screen = await mountProjectKnowledge("memory");
+  await expect.element(screen.getByText(entry.text)).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Correct workspace" }));
+  const input = screen.getByRole("textbox", { name: "Correction for workspace" });
+  await userEvent.clear(input);
+  await userEvent.fill(input, "Updated project memory.");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await expect.element(screen.getByText("Updated project memory.")).toBeVisible();
+});
+
+it("rereads a project Artifact revision after saving", async () => {
+  resetProjectKnowledge();
+  let artifact = { ...state.projectSummary.artifacts[0]!, content: "The project plan." };
+  state.readProjectArtifact.mockImplementation(async ({ input }: { input: { name: string } }) =>
+    AsyncResult.success({ ...artifact, name: input.name }),
+  );
+  state.writeProjectArtifact.mockImplementation(
+    async ({ input }: { input: { name: string; content: string } }) => {
+      artifact = {
+        ...artifact,
+        content: input.content,
+        revision: artifact.revision + 1,
+      };
+      return AsyncResult.success({ ...artifact, name: input.name });
+    },
+  );
+  await using screen = await mountProjectKnowledge("artifacts", "plan.md");
+  await expect
+    .element(screen.getByTestId("artifact-markdown"))
+    .toHaveTextContent("The project plan.");
+
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const editor = screen.getByRole("textbox", { name: "Artifact content" });
+  await userEvent.clear(editor);
+  await userEvent.fill(editor, "Updated plan.");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await expect.element(screen.getByTestId("artifact-markdown")).toHaveTextContent("Updated plan.");
+  await expect.element(screen.getByText("rev 5")).toBeVisible();
 });

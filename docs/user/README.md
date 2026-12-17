@@ -60,6 +60,7 @@ KCode is an open-source control plane for coding agents. It gives the coding age
 - [Advisor](./advisor.md) — Let a thread's agent consult a stronger model mid-task for strategic advice.
 - [Suites](./suites.md) — A goal with its own agent, member threads, shared Artifacts, memory, and archive.
 - [Suite wiki](./suite-wiki.md) — Linked pages built from a Suite's memory, Artifacts, and reports, with a citation on every sentence.
+- [Project knowledge](./project-knowledge.md) — Memory, Artifacts, and a compiled wiki shared by a project's threads, kept on each machine.
 - [Daily refresh](./daily-refresh.md) — A daily checkpoint that starts a Suite agent or Maestro chat in a fresh session.
 - [Moving a Suite to another machine](./suite-transplant.md) — Suite ownership, standby copies, transplants, and force unlock.
 - [Global Skills](./global-skills.md) — Saved procedures any thread can run, managed in Settings → Customization and shared across linked machines.

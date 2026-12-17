@@ -71,6 +71,25 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("offers Project knowledge beside Project settings when the project is eligible", () => {
+    const offers = buildThreadActionMenuItems({ ...baseState, canOpenProjectKnowledge: true });
+    const ids = offers.map((item) => item.id);
+    expect(ids.indexOf("project-knowledge")).toBe(ids.indexOf("project-settings") - 1);
+    expect(offers.find((item) => item.id === "project-knowledge")?.label).toBe("Project knowledge");
+    expect(
+      buildThreadActionMenuItems({ ...baseState, canOpenProjectKnowledge: false }).some(
+        (item) => item.id === "project-knowledge",
+      ),
+    ).toBe(false);
+    expect(
+      buildThreadActionMenuItems({
+        ...baseState,
+        canOpenProjectKnowledge: true,
+        canOperate: false,
+      }).find((item) => item.id === "project-knowledge")?.disabled,
+    ).toBeUndefined();
+  });
+
   it("disables archive, moving and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({
       ...baseState,
