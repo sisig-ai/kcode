@@ -1071,15 +1071,15 @@ describe("sidebar Suites section", () => {
     );
   });
 
-  it("shows standalone threads under the Threads header and collapses them", async () => {
+  it("shows standalone threads under the Projects header and collapses them", async () => {
     await withSidebar(async (screen) => {
       expect(
         screen.container.querySelector('[data-testid="sidebar-threads-header"]'),
       ).not.toBeNull();
       await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
-      await userEvent.click(screen.getByRole("button", { name: "Threads" }));
+      await userEvent.click(screen.getByRole("button", { name: "Projects", exact: true }));
       expect(threadItem(screen, "thread-ordinary")).toBeNull();
-      await userEvent.click(screen.getByRole("button", { name: "Threads" }));
+      await userEvent.click(screen.getByRole("button", { name: "Projects", exact: true }));
       await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
     });
   });

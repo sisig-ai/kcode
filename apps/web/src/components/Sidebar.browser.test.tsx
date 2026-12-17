@@ -655,7 +655,7 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Thread options" }));
+    await userEvent.click(screen.getByRole("button", { name: "Projects options" }));
     await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show settled threads" }));
     await userEvent.keyboard("{Escape}");
     const settledRows = () =>
@@ -1050,7 +1050,7 @@ describe("sidebar project folders", () => {
     expect(folderHeaders(screen.container)).toHaveLength(1);
     expect(folderHeaders(screen.container)[0]!.textContent).toContain("alpha");
 
-    await userEvent.click(screen.getByRole("button", { name: "Thread options" }));
+    await userEvent.click(screen.getByRole("button", { name: "Projects options" }));
     await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show settled threads" }));
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByText("Beta settled")).toBeVisible();

@@ -3221,7 +3221,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           )}
                         />
                         <span className="text-xs font-medium text-sidebar-muted-foreground">
-                          <T>Threads</T>
+                          <T>Projects</T>
                         </span>
                       </button>
                       {scopedProjectGroups.length > 0 ? (
@@ -3268,7 +3268,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <Button
                                 size="icon-micro"
                                 variant="ghost-muted"
-                                aria-label={gt`Thread options`}
+                                aria-label={gt`Projects options`}
                               />
                             }
                           >
