@@ -23,6 +23,7 @@ import { runMigrations } from "../../../persistence/Migrations.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectKnowledge from "../../../projectKnowledge/ProjectKnowledge.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import { loadEncoder, MODEL_ID, quantize } from "../../../search/encoder.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as TextGeneration from "../../../textGeneration/TextGeneration.ts";
 import * as ProjectWiki from "../../../wiki/ProjectWiki.ts";
@@ -163,6 +164,27 @@ const seedWikiPage = (
     `;
   });
 };
+
+const seedWikiSemanticPassage = Effect.fn("ProjectKnowledgeTest.seedWikiSemanticPassage")(
+  function* (sql: SqlClient.SqlClient, id: ProjectId, slug: string, query: string) {
+    const at = "2026-01-01T00:00:00.000Z";
+    const encoder = yield* Effect.promise(() => loadEncoder());
+    if (encoder === null) return yield* Effect.die("search model did not load");
+    const vector = quantize(encoder.embed(query));
+    yield* sql`
+      DELETE FROM semantic_pending
+      WHERE domain = 'project_wiki' AND suite_id = ${id} AND item_id = ${slug}
+    `;
+    yield* sql`
+      INSERT INTO semantic_passages
+        (domain, suite_id, item_id, passage_key, source_hash, body_offset, vector, model_id, updated_at)
+      VALUES (
+        'project_wiki', ${id}, ${slug}, 'head', ${`hash-${slug}`}, 0,
+        ${vector}, ${MODEL_ID}, ${at}
+      )
+    `;
+  },
+);
 
 const makeHarness = (
   options: {
@@ -927,6 +949,7 @@ it.effect(
           body: "# Solar guide\n\nSolar power for every building. [^s1]",
           quote: "Solar power for every building.",
         });
+        yield* seedWikiSemanticPassage(sql, otherProjectId, "beta-strong", "solar");
         const maestro = maestroScopeFor();
 
         const ranked = yield* invoke(tools, maestro, "project_wiki_search", { query: "solar" });
@@ -943,6 +966,10 @@ it.effect(
             }),
           ],
         });
+        yield* sql`
+          DELETE FROM semantic_passages
+          WHERE domain = 'project_wiki' AND suite_id = ${otherProjectId}
+        `;
 
         for (let index = 0; index < 11; index += 1) {
           yield* seedWikiPage(sql, projectId, {
@@ -968,6 +995,59 @@ it.effect(
           note: "1 more match is left out; pass project to narrow it.",
         });
         expect((omitted as { readonly results: ReadonlyArray<unknown> }).results).toHaveLength(20);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "Maestro cross-project wiki search ranks a lexical-only project on the fused score scale",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools, sql) {
+        yield* seedProject(sql, projectId, "Alpha");
+        yield* seedProject(sql, otherProjectId, "Beta");
+        yield* seedWikiPage(sql, projectId, {
+          slug: "alpha-solar",
+          title: "Solar",
+          category: "decisions",
+          body: "# Solar\n\nAlpha note. [^s1]",
+          quote: "Alpha note.",
+        });
+        for (let index = 0; index < 19; index += 1) {
+          yield* seedWikiPage(sql, projectId, {
+            slug: `alpha-weak-${index}`,
+            title: `Solar note ${index}`,
+            category: "decisions",
+            body: `# Note ${index}\n\nNotes. [^s1]`,
+            quote: "Notes.",
+          });
+        }
+        yield* seedWikiPage(sql, otherProjectId, {
+          slug: "beta-solar",
+          title: "Solar guide",
+          category: "decisions",
+          body: "# Solar guide\n\nSolar power for every building. [^s1]",
+          quote: "Solar power for every building.",
+        });
+        yield* seedWikiSemanticPassage(sql, otherProjectId, "beta-solar", "solar");
+        const maestro = maestroScopeFor();
+
+        const ranked = yield* invoke(tools, maestro, "project_wiki_search", { query: "solar" });
+        expect(ranked).toMatchObject({ enabled: true });
+        const results = (ranked as { readonly results: ReadonlyArray<unknown> }).results;
+        expect(results).toHaveLength(20);
+        expect(results.slice(0, 2)).toMatchObject([
+          {
+            slug: "beta-solar",
+            project: { id: otherProjectId, title: "Beta" },
+          },
+          {
+            slug: "alpha-solar",
+            project: { id: projectId, title: "Alpha" },
+          },
+        ]);
       }),
     );
   },

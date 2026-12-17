@@ -367,9 +367,13 @@ export const searchProjectWikiScored = Effect.fn("ProjectSearch.searchWikiScored
       suiteId: input.projectId,
       limit,
     });
+    const results = mergedWikiHits(wiki.pages, input.query, semantic, limit);
     return {
       enabled: true as const,
-      results: mergedWikiHits(wiki.pages, input.query, semantic, limit),
+      results:
+        semantic.length === 0
+          ? results.map((entry, rank) => ({ ...entry, score: 61 / (60 + rank + 1) }))
+          : results,
     };
   },
 );
