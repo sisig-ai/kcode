@@ -28,12 +28,14 @@ import { Spinner } from "../../ui/spinner";
 import { Textarea } from "../../ui/textarea";
 import { toastManager } from "../../ui/toast";
 import { KANBAN_AUTHOR_LABELS, KANBAN_STATUS_LABELS } from "./kanbanLabels";
+import { canNudgeKanbanCard, type KanbanNudgeController } from "./useKanbanNudge";
 import { useKanbanCard } from "./useSuiteKanban";
 
 export function KanbanCardSheet({
   environmentId,
   suite,
   cardRef,
+  nudge,
   onClose,
   onChanged,
   onOpenArtifact,
@@ -41,6 +43,7 @@ export function KanbanCardSheet({
   readonly environmentId: EnvironmentId;
   readonly suite: ScopedSuite;
   readonly cardRef: string;
+  readonly nudge: KanbanNudgeController;
   readonly onClose: () => void;
   readonly onChanged: () => void;
   readonly onOpenArtifact: (name: string) => void;
@@ -227,6 +230,18 @@ export function KanbanCardSheet({
                 </SelectPopup>
               </Select>
               <span className="flex-1" />
+              {canNudgeKanbanCard(card) ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!nudge.canNudge || nudge.pendingCardIds.has(card.id)}
+                  aria-busy={nudge.pendingCardIds.has(card.id)}
+                  onClick={() => void nudge.nudge(card)}
+                >
+                  {nudge.pendingCardIds.has(card.id) ? <Spinner size="xs" aria-hidden /> : null}
+                  <T>Nudge</T>
+                </Button>
+              ) : null}
               <Button
                 size="xs"
                 variant="outline"

@@ -78,6 +78,7 @@ import {
   type KanbanCardsByStatus,
 } from "./kanbanBoard";
 import { KANBAN_STATUS_LABELS } from "./kanbanLabels";
+import { useKanbanNudge, type KanbanNudgeController } from "./useKanbanNudge";
 import { useKanbanBoard } from "./useSuiteKanban";
 
 const collisionDetection: CollisionDetection = (args) => {
@@ -155,6 +156,7 @@ function SuiteKanbanContent({
   const updateCard = useAtomCommand(suiteCommands.kanbanUpdateCard, { reportFailure: false });
   const canCreate = useAtomValue(suiteCommands.kanbanCreateCard.permissionAtom(environmentId));
   const canUpdate = useAtomValue(suiteCommands.kanbanUpdateCard.permissionAtom(environmentId));
+  const nudge = useKanbanNudge({ environmentId, suite, canNudge: canUpdate });
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -350,6 +352,7 @@ function SuiteKanbanContent({
                   cards={grouped[status]}
                   dragDisabled={dragDisabled}
                   canMove={canUpdate}
+                  nudge={nudge}
                   onOpenCard={openCard}
                   onMoveCard={(cardId, next) => void moveCard(cardId, next)}
                 />
@@ -379,6 +382,7 @@ function SuiteKanbanContent({
           environmentId={environmentId}
           suite={suite}
           cardRef={cardRef}
+          nudge={nudge}
           onClose={closeCard}
           onChanged={board.reload}
           onOpenArtifact={openArtifact}
@@ -395,6 +399,7 @@ function KanbanLane({
   cards,
   dragDisabled,
   canMove,
+  nudge,
   onOpenCard,
   onMoveCard,
 }: {
@@ -404,6 +409,7 @@ function KanbanLane({
   readonly cards: ReadonlyArray<KanbanCardSummary>;
   readonly dragDisabled: boolean;
   readonly canMove: boolean;
+  readonly nudge: KanbanNudgeController;
   readonly onOpenCard: (cardKey: string) => void;
   readonly onMoveCard: (cardId: string, status: KanbanCardStatus) => void;
 }) {
@@ -436,6 +442,7 @@ function KanbanLane({
                 card={card}
                 dragDisabled={dragDisabled}
                 canMove={canMove}
+                nudge={nudge}
                 onOpen={() => onOpenCard(card.cardKey)}
                 onMove={(next) => onMoveCard(card.id, next)}
               />

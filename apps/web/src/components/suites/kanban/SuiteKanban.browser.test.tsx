@@ -9,6 +9,7 @@ import {
   type KanbanCardSummary,
 } from "@kcode/contracts";
 import { RegistryContext } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -32,7 +33,13 @@ const state = vi.hoisted(() => ({
   kanbanUpdateCard: vi.fn(),
   kanbanAddComment: vi.fn(),
   kanbanSetArtifactLink: vi.fn(),
+  startTurn: vi.fn(),
 }));
+
+vi.mock(import("../../../state/session"), async (original) => {
+  const actual = await original();
+  return { ...actual, readEnvironmentScope: (() => true) as never };
+});
 
 vi.mock(import("../../../state/suites"), async () => {
   const { Atom } = await import("effect/reactivity");
@@ -56,6 +63,7 @@ vi.mock(import("../../../state/suites"), async () => {
 
 vi.mock(import("../../../state/use-atom-command"), async () => {
   const { suiteCommands } = await import("../../../state/suites");
+  const { threadEnvironment } = await import("../../../state/threads");
   const byCommand = new Map<unknown, unknown>([
     [suiteCommands.kanbanList, state.kanbanList],
     [suiteCommands.kanbanReadCard, state.kanbanReadCard],
@@ -63,6 +71,7 @@ vi.mock(import("../../../state/use-atom-command"), async () => {
     [suiteCommands.kanbanUpdateCard, state.kanbanUpdateCard],
     [suiteCommands.kanbanAddComment, state.kanbanAddComment],
     [suiteCommands.kanbanSetArtifactLink, state.kanbanSetArtifactLink],
+    [threadEnvironment.startTurn, state.startTurn],
   ]);
   return { useAtomCommand: ((command: unknown) => byCommand.get(command)) as never };
 });
@@ -84,6 +93,7 @@ vi.mock(import("../../ChatMarkdown"), () => ({
   default: (({ text }: { readonly text: string }) => <div>{text}</div>) as never,
 }));
 
+import { toastManager } from "../../ui/toast";
 import { SuiteKanbanView } from "./SuiteKanbanView";
 
 function summary(
@@ -183,12 +193,20 @@ function makeSuite(
   };
 }
 
-function reset(options: { readonly canWrite?: boolean; readonly counts?: KanbanCounts } = {}) {
+function reset(
+  options: {
+    readonly canWrite?: boolean;
+    readonly counts?: KanbanCounts;
+    readonly cards?: ReadonlyArray<KanbanCardSummary>;
+    readonly fullCard?: KanbanCard;
+  } = {},
+) {
   vi.clearAllMocks();
   appAtomRegistry.set(state.allowedAtom as never, options.canWrite ?? true);
   state.suite = makeSuite(options.counts);
-  state.cards = CARDS;
-  state.fullCard = fullCard();
+  state.cards = options.cards ?? CARDS;
+  state.fullCard = options.fullCard ?? fullCard();
+  state.startTurn.mockResolvedValue(AsyncResult.success(undefined));
   state.kanbanList.mockImplementation(async ({ input }: { input: Record<string, unknown> }) => {
     const cards =
       input.artifact === undefined
@@ -253,6 +271,8 @@ async function mount(
     readonly canWrite?: boolean;
     readonly cardRef?: string | null;
     readonly counts?: KanbanCounts;
+    readonly cards?: ReadonlyArray<KanbanCardSummary>;
+    readonly fullCard?: KanbanCard;
   } = {},
 ) {
   reset(options);
@@ -274,6 +294,38 @@ function grip(screen: Awaited<ReturnType<typeof mount>>, cardKey: string) {
     `button[aria-label="Drag card ${cardKey}"]`,
   )!;
 }
+
+function tile(screen: Awaited<ReturnType<typeof mount>>, cardId: string) {
+  return screen.container.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`);
+}
+
+function nudgeButtonIn(root: ParentNode | null) {
+  if (root === null) return null;
+  return (
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+      /nudge/i.test(`${button.getAttribute("aria-label") ?? ""} ${button.textContent ?? ""}`),
+    ) ?? null
+  );
+}
+
+function sheetNudgeButton() {
+  return nudgeButtonIn(document.querySelector<HTMLElement>('[data-slot="sheet-popup"]'));
+}
+
+function expectNudgeTurn(text: string) {
+  expect(state.startTurn).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      environmentId,
+      input: expect.objectContaining({
+        threadId: ThreadId.make("suite-coordinator"),
+        message: expect.objectContaining({ role: "user", text }),
+        dispatchMode: "auto",
+      }),
+    }),
+  );
+}
+
+const ARCHIVED_CARD = summary("card-006", "todo", 2, "Archived idea", { archivedAt: ISO });
 
 it("renders four lanes with counts and tiles", async () => {
   await using screen = await mount();
@@ -425,4 +477,131 @@ it("disables sheet write controls without permission", async () => {
   await expect.element(screen.getByRole("combobox", { name: "Card status" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Comment" })).toBeDisabled();
+});
+
+it("offers nudge on active cards in todo, in progress, and blocked lanes only", async () => {
+  await using screen = await mount({ cards: [...CARDS, ARCHIVED_CARD] });
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  for (const cardId of ["card-001", "card-002", "card-003", "card-004"]) {
+    expect(nudgeButtonIn(tile(screen, cardId)), cardId).not.toBeNull();
+  }
+  expect(nudgeButtonIn(tile(screen, "card-005"))).toBeNull();
+  expect(tile(screen, "card-006")).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Show archived" }));
+  await expect.element(screen.getByText("PK-006")).toBeVisible();
+  expect(nudgeButtonIn(tile(screen, "card-006"))).toBeNull();
+});
+
+it("offers nudge in the sheet only while the card is active", async () => {
+  for (const status of ["todo", "in_progress", "blocked"] as const) {
+    await using screen = await mount({
+      cardRef: "PK-001",
+      fullCard: { ...fullCard(), status },
+    });
+
+    await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+    expect(sheetNudgeButton(), status).not.toBeNull();
+  }
+
+  for (const card of [
+    { ...fullCard(), status: "done" as const },
+    { ...fullCard(), archivedAt: ISO },
+  ]) {
+    await using screen = await mount({ cardRef: "PK-001", fullCard: card });
+
+    await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+    expect(sheetNudgeButton()).toBeNull();
+  }
+});
+
+it("nudges the Suite coordinator from a tile without opening or dragging the card", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  using toast = vi.spyOn(toastManager, "add");
+  const button = nudgeButtonIn(tile(screen, "card-001"));
+  expect(button).not.toBeNull();
+  expect(button!.disabled).toBe(false);
+  expect(button!.parentElement?.closest("button")).toBeNull();
+  expect(button).not.toBe(grip(screen, "PK-001"));
+
+  await userEvent.click(button!);
+
+  expect(state.navigate).not.toHaveBeenCalled();
+  expect(state.kanbanUpdateCard).not.toHaveBeenCalled();
+  expectNudgeTurn(
+    'Nudge on PK-001 ("Ship the beta", status: todo): please check on this card and keep the work going.',
+  );
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" })),
+  );
+});
+
+it("nudges from the sheet with the card's current status", async () => {
+  await using screen = await mount({
+    cardRef: "PK-001",
+    fullCard: { ...fullCard(), status: "blocked" },
+  });
+
+  await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+  using toast = vi.spyOn(toastManager, "add");
+  const button = sheetNudgeButton();
+  expect(button).not.toBeNull();
+  button!.click();
+
+  expectNudgeTurn(
+    'Nudge on PK-001 ("Ship the beta", status: blocked): please check on this card and keep the work going.',
+  );
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" })),
+  );
+});
+
+it("shares a pending nudge across the tile and sheet and sends only once", async () => {
+  await using screen = await mount({ cardRef: "PK-001" });
+
+  await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
+  using toast = vi.spyOn(toastManager, "add");
+  const pendingTurn = Promise.withResolvers<AsyncResult.AsyncResult<void, unknown>>();
+  state.startTurn.mockImplementationOnce(() => pendingTurn.promise);
+  const tileButton = nudgeButtonIn(tile(screen, "card-001"));
+  const sheetButton = sheetNudgeButton();
+  expect(tileButton).not.toBeNull();
+  expect(sheetButton).not.toBeNull();
+  expect(sheetButton).not.toBe(tileButton);
+
+  sheetButton!.click();
+  await vi.waitFor(() => expect(sheetButton!.disabled).toBe(true));
+  expect(tileButton!.disabled).toBe(true);
+  tileButton!.click();
+  sheetButton!.click();
+  expect(state.startTurn).toHaveBeenCalledTimes(1);
+
+  pendingTurn.resolve(AsyncResult.success(undefined));
+  await vi.waitFor(() => expect(sheetButton!.disabled).toBe(false));
+  expect(tileButton!.disabled).toBe(false);
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" })),
+  );
+});
+
+it("shows an error toast and re-enables nudge when dispatch fails", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  using toast = vi.spyOn(toastManager, "add");
+  state.startTurn.mockResolvedValueOnce(
+    AsyncResult.failure(Cause.fail(new Error("Coordinator offline"))),
+  );
+  const button = nudgeButtonIn(tile(screen, "card-001"));
+  expect(button).not.toBeNull();
+
+  await userEvent.click(button!);
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" })),
+  );
+  expect(button!.disabled).toBe(false);
 });

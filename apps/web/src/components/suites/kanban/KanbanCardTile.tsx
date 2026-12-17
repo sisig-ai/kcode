@@ -3,25 +3,35 @@ import { CSS } from "@dnd-kit/utilities";
 import type { KanbanCardStatus, KanbanCardSummary } from "@kcode/contracts";
 import { KANBAN_CARD_STATUSES } from "@kcode/contracts";
 import { T, useGT, useMessages } from "gt-react";
-import { GripVerticalIcon, LinkIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import {
+  BellRingIcon,
+  GripVerticalIcon,
+  LinkIcon,
+  MessageSquareIcon,
+  MoreHorizontalIcon,
+} from "lucide-react";
 
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { cn } from "../../../lib/utils";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
+import { Spinner } from "../../ui/spinner";
 import { KANBAN_STATUS_LABELS } from "./kanbanLabels";
+import { canNudgeKanbanCard, type KanbanNudgeController } from "./useKanbanNudge";
 
 export function KanbanCardTile({
   card,
   dragDisabled,
   canMove,
+  nudge,
   onOpen,
   onMove,
 }: {
   readonly card: KanbanCardSummary;
   readonly dragDisabled: boolean;
   readonly canMove: boolean;
+  readonly nudge: KanbanNudgeController;
   readonly onOpen: () => void;
   readonly onMove: (status: KanbanCardStatus) => void;
 }) {
@@ -71,6 +81,29 @@ export function KanbanCardTile({
         >
           <KanbanCardTileContent card={card} />
         </button>
+        {canNudgeKanbanCard(card) ? (
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={gt`Nudge`}
+            title={gt`Nudge`}
+            disabled={!nudge.canNudge || nudge.pendingCardIds.has(card.id)}
+            aria-busy={nudge.pendingCardIds.has(card.id)}
+            onClick={(event) => {
+              event.stopPropagation();
+              void nudge.nudge(card);
+            }}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            {nudge.pendingCardIds.has(card.id) ? (
+              <Spinner size="sm" aria-hidden />
+            ) : (
+              <BellRingIcon aria-hidden />
+            )}
+          </Button>
+        ) : null}
         <Menu>
           <MenuTrigger
             render={
