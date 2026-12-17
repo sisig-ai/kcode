@@ -29,6 +29,7 @@ import {
   managedCapabilityDenial,
   OrchestratorMcpFailure,
   PreviewAutomationError,
+  type ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
   OrchestrationV2LinkedSender,
@@ -51,6 +52,9 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as Keybindings from "../keybindings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import { projectKnowledgeEligible } from "../projectKnowledge/eligibility.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
@@ -139,6 +143,8 @@ import { SuiteCommitmentsToolkit } from "./toolkits/suiteCommitments/tools.ts";
 import * as SuiteCommitmentsHandlers from "./toolkits/suiteCommitments/handlers.ts";
 import { SuiteArtifactsToolkit } from "./toolkits/suiteArtifacts/tools.ts";
 import * as SuiteArtifactsHandlers from "./toolkits/suiteArtifacts/handlers.ts";
+import { ProjectKnowledgeToolkit } from "./toolkits/projectKnowledge/tools.ts";
+import * as ProjectKnowledgeHandlers from "./toolkits/projectKnowledge/handlers.ts";
 import { SuiteWikiToolkit } from "./toolkits/suiteWiki/tools.ts";
 import * as SuiteWikiHandlers from "./toolkits/suiteWiki/handlers.ts";
 import { SuiteKanbanToolkit } from "./toolkits/suiteKanban/tools.ts";
@@ -501,6 +507,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   // briefly. A thread whose Suite lives on a linked machine is known by the mirror kept here.
   const suites = yield* Effect.serviceOption(SuiteService.SuiteService);
   const mirrors = yield* Effect.serviceOption(SuiteMirror.SuiteMirror);
+  const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const folders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
   const lookupSuiteOfThread = Effect.fn("McpHttpServer.suiteOfThread")(function* (
     threadId: ThreadId,
   ) {
@@ -530,6 +538,39 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     capacity: 1_000,
     timeToLive: Duration.seconds(10),
     lookup: lookupSuiteOfThread,
+  });
+  const lookupProjectOfThread = Effect.fn("McpHttpServer.projectOfThread")(function* (
+    threadId: ThreadId,
+  ): Effect.fn.Return<
+    { readonly projectId: ProjectId; readonly title: string } | undefined,
+    never,
+    never
+  > {
+    if (Option.isNone(projections) || Option.isNone(projects) || Option.isNone(folders)) {
+      return undefined;
+    }
+    const thread = yield* projections.value
+      .getThreadShell(threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (thread === null) return undefined;
+    const eligible = yield* projectKnowledgeEligible(thread.projectId).pipe(
+      Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, folders.value),
+      Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!eligible) return undefined;
+    const project = yield* projects.value
+      .getById(thread.projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    return Option.isSome(project) && project.value.deletedAt === null
+      ? { projectId: thread.projectId, title: project.value.title }
+      : undefined;
+  });
+  // Eligibility can change while a thread runs, so the read is reused only briefly.
+  const projectOfThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: Duration.minutes(1),
+    lookup: lookupProjectOfThread,
   });
   // A Suite's background check runs silently, so the shell alone cannot tell whose turn this is.
   const isDirectTurn = (threadId: ThreadId): Effect.Effect<boolean> =>
@@ -659,8 +700,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(suiteOfThread, limited.thread.threadId);
+    const project =
+      limited.thread === undefined
+        ? undefined
+        : yield* Cache.get(projectOfThread, limited.thread.threadId);
     const directTurn =
-      suite?.agent === true && limited.thread !== undefined
+      (suite?.agent === true || project !== undefined) && limited.thread !== undefined
         ? yield* isDirectTurn(limited.thread.threadId)
         : false;
     return {
@@ -678,7 +723,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ...(ownerKind === "suite" ? { reportsToSuite: true } : {}),
       ...(suite === undefined
         ? {}
-        : { suite: directTurn ? { ...suite, directTurn: true as const } : suite }),
+        : {
+            suite:
+              suite.agent === true && directTurn ? { ...suite, directTurn: true as const } : suite,
+          }),
+      ...(project === undefined
+        ? {}
+        : { project: directTurn ? { ...project, directTurn: true as const } : project }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1726,6 +1777,11 @@ const layerSuiteArtifactsToolkit = toolkitRegistration(
   SuiteArtifactsHandlers.layer,
 );
 
+export const layerProjectKnowledgeToolkit = toolkitRegistration(
+  ProjectKnowledgeToolkit,
+  ProjectKnowledgeHandlers.layer,
+);
+
 const layerSuiteWikiToolkit = toolkitRegistration(SuiteWikiToolkit, SuiteWikiHandlers.layer);
 
 const layerSuiteKanbanToolkit = toolkitRegistration(SuiteKanbanToolkit, SuiteKanbanHandlers.layer);
@@ -1850,6 +1906,7 @@ export const layerTools = Layer.mergeAll(
   layerIssuesToolkit,
   layerMaestroToolkits,
   layerSuiteToolkits,
+  layerProjectKnowledgeToolkit,
   layerControlPlaneToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
@@ -2221,7 +2278,9 @@ const layerDeferredListing = McpServer.visibility(
           ? McpToolExposure.MAESTRO_DIRECT_TOOLS
           : scope?.suite?.agent === true
             ? McpToolExposure.SUITE_DIRECT_TOOLS
-            : undefined;
+            : scope?.project !== undefined
+              ? McpToolExposure.PROJECT_DIRECT_TOOLS
+              : undefined;
       return exposure.isListed(providerSessionId, target, mode, directTools);
     });
   }),

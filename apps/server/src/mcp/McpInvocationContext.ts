@@ -7,6 +7,7 @@ import {
   PreviewAutomationUnavailableError,
   type ProviderInstanceId,
   type ProviderInteractionMode,
+  type ProjectId,
   type OrchestrationV2LinkedSender,
   type OrchestrationV2OutsideSender,
   type RuntimeMode,
@@ -218,6 +219,16 @@ export interface McpInvocationScope {
     /** The user typed the message that started this turn, so a Suite agent has their authority. */
     readonly directTurn?: true;
   };
+  /**
+   * The project the calling thread works in, when project knowledge is on for it; `/mcp` reads it
+   * per request. Eligible project threads read and write the project's memory and Artifacts.
+   */
+  readonly project?: {
+    readonly projectId: ProjectId;
+    readonly title: string;
+    /** The user typed the message that started this turn, so a preference write has their authority. */
+    readonly directTurn?: true;
+  };
   /** Set from `kcode-tool-exposure` when an ACP client defers optional KCode MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -427,6 +438,13 @@ export const visibleToSuiteAgentOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.thread !== undefined && scope.suite?.agent === true;
+};
+
+/** `McpSchema.EnabledWhen` for tools every thread in a project with project knowledge can use. */
+export const visibleToProjectThreads = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.project !== undefined;
 };
 
 /** `McpSchema.EnabledWhen` for tools every thread in a Suite can use, its agent included. */

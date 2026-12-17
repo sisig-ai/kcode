@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   McpCapabilityUnavailableError,
   PreviewAutomationUnavailableError,
+  ProjectId,
   ProviderInstanceId,
   SuiteId,
   ThreadId,
@@ -261,6 +262,22 @@ it.effect(
         false,
       );
     }),
+);
+
+it.effect("lists project tools only for a thread with a project scope", () =>
+  Effect.gen(function* () {
+    const projectThread: McpInvocationContext.McpInvocationScope = {
+      ...plainThread,
+      project: { projectId: ProjectId.make("project-1"), title: "Project" },
+    };
+    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, projectThread)).toBe(true);
+    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, plainThread)).toBe(false);
+    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, suiteThread)).toBe(false);
+    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, externalClient())).toBe(
+      false,
+    );
+    expect(yield* enabled(McpInvocationContext.visibleToProjectThreads, linkedClient)).toBe(false);
+  }),
 );
 
 it("frames an outside client's message with its label and authority", () => {

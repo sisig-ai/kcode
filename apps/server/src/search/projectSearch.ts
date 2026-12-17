@@ -411,7 +411,10 @@ export const projectRecall = Effect.fn("ProjectSearch.recall")(function* (input:
   const results = limit === undefined ? [...recalled.results] : recalled.results.slice(0, limit);
   const omitted = recalled.results.length - results.length;
   const notes = [
-    recalled.note,
+    recalled.note?.replace(
+      "this Suite's memory, wiki, commitments, artifacts or journal",
+      "this project's memory, wiki or artifacts",
+    ),
     omitted === 0
       ? undefined
       : `${omitted} more ${omitted === 1 ? "match is" : "matches are"} left out; pass a larger limit.`,

@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   ProviderInteractionMode,
   RuntimeMode,
+  SUITES_PROJECT_ID,
   SuiteId,
   ThreadId,
 } from "@kcode/contracts";
@@ -37,6 +38,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -1620,7 +1622,21 @@ it.effect(
           capabilities: new Set(["pull-requests"]),
           issuedAt: 1,
         });
-        const scopes = new Map([
+        const apiTokenScope: McpInvocationContext.McpInvocationScope = {
+          environmentId,
+          requestNamespace: "apiToken",
+          thread: undefined,
+          client: {
+            sessionId: "api-token:token-1",
+            label: "API token",
+            access: "full-access",
+            apiTokenId: "token-1",
+            authority: "unattended",
+          },
+          capabilities: new Set(["pull-requests"]),
+          issuedAt: 1,
+        };
+        const scopes = new Map<string, McpInvocationContext.McpInvocationScope>([
           ["parentToken", scopeFor("parentToken", false)],
           ["childToken", scopeFor("childToken", true)],
           ["noForgeToken", scopeFor("noForgeToken", false)],
@@ -1629,25 +1645,50 @@ it.effect(
           ["suiteOwnedToken", scopeFor("suiteOwnedToken", false)],
           ["suiteAgentToken", scopeFor("suiteAgentToken", false)],
           ["suiteMemberToken", scopeFor("suiteMemberToken", false)],
+          ["projectToken", scopeFor("projectToken", false)],
+          ["scratchToken", scopeFor("scratchToken", false)],
+          ["deletedProjectToken", scopeFor("deletedProjectToken", false)],
+          ["offProjectToken", scopeFor("offProjectToken", false)],
+          ["offSuiteMemberToken", scopeFor("offSuiteMemberToken", false)],
+          ["apiToken", apiTokenScope],
         ]);
+        const settingsContext = yield* Layer.build(ServerSettings.layerTest());
+        const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
         const serverLayer = McpHttpServer.layerMcpTransport(
           Layer.mergeAll(
             McpHttpServer.layerPullRequestsToolkit,
             McpHttpServer.layerMaestroToolkits,
             McpHttpServer.layerSuiteToolkits,
+            McpHttpServer.layerProjectKnowledgeToolkit,
           ),
         ).pipe(
-          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(Layer.succeedContext(settingsContext)),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "kcode-mcp-maestro-" })),
           Layer.provide(
             Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-              resolve: (token) => Effect.succeed(scopes.get(token)),
+              resolve: (token) =>
+                Effect.succeed(
+                  scopes.get(token) as McpInvocationContext.McpThreadInvocationScope | undefined,
+                ),
             }),
           ),
           Layer.provide(
             Layer.mergeAll(
               McpToolAccessTestkit.liveThreadsLayer,
-              Layer.mock(ProjectService.ProjectService)({}),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: (projectId) =>
+                  Effect.succeed(
+                    projectId === ProjectId.make("project-deletedProjectToken")
+                      ? Option.none()
+                      : Option.some({ id: projectId, title: "Project", deletedAt: null } as never),
+                  ),
+              }),
+              Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+                namedProjectsRoot: "",
+                isScratchProject: (projectId) =>
+                  Effect.succeed(projectId === ProjectId.make("project-scratch")),
+              }),
+              Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
               Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
               Layer.mock(PullRequestService.PullRequestService)({
                 servesProject: (projectId) => Effect.succeed(projectId !== "project-noForgeToken"),
@@ -1672,7 +1713,11 @@ it.effect(
                     projectId:
                       threadId === ThreadId.make("thread-maestroToken")
                         ? MAESTRO_PROJECT_ID
-                        : ProjectId.make(threadId.replace("thread-", "project-")),
+                        : threadId === ThreadId.make("thread-suiteAgentToken")
+                          ? SUITES_PROJECT_ID
+                          : threadId === ThreadId.make("thread-scratchToken")
+                            ? ProjectId.make("project-scratch")
+                            : ProjectId.make(threadId.replace("thread-", "project-")),
                   }),
               }),
               NodeServices.layer,
@@ -1696,7 +1741,8 @@ it.effect(
                   Effect.succeed(
                     threadId === ThreadId.make("thread-suiteAgentToken")
                       ? Option.some({ suite: { id: suiteId }, agent: true } as never)
-                      : threadId === ThreadId.make("thread-suiteMemberToken")
+                      : threadId === ThreadId.make("thread-suiteMemberToken") ||
+                          threadId === ThreadId.make("thread-offSuiteMemberToken")
                         ? Option.some({ suite: { id: suiteId }, agent: false } as never)
                         : Option.none(),
                   ),
@@ -1850,6 +1896,36 @@ it.effect(
         expect(parentTools.filter((name) => name.startsWith("suite_"))).toEqual([]);
         expect(parentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
 
+        const projectToolNames = (names: ReadonlyArray<string>) =>
+          names.filter((name) => name.startsWith("project_")).sort();
+        const allProjectTools = [
+          "project_recall",
+          "project_memory_read",
+          "project_memory_search",
+          "project_memory_write",
+          "project_memory_forget",
+          "project_artifact_list",
+          "project_artifact_read",
+          "project_artifact_search",
+          "project_artifact_write",
+          "project_artifact_delete",
+        ].sort();
+        // An ordinary project thread gets project tools and no Suite tools.
+        const projectTools = yield* listedTools("projectToken");
+        expect(projectToolNames(projectTools)).toEqual(allProjectTools);
+        expect(projectTools.filter((name) => name.startsWith("suite_"))).toEqual([]);
+        // A Suite member in an eligible project gets both sets.
+        expect(projectToolNames(suiteMemberTools)).toEqual(allProjectTools);
+        expect(suiteMemberTools.filter((name) => name.startsWith("suite_")).length).toBeGreaterThan(
+          0,
+        );
+        // Scratch or deleted projects, coordinators, Maestro and API tokens get no project tools.
+        expect(projectToolNames(yield* listedTools("scratchToken"))).toEqual([]);
+        expect(projectToolNames(yield* listedTools("deletedProjectToken"))).toEqual([]);
+        expect(projectToolNames(suiteAgentTools)).toEqual([]);
+        expect(projectToolNames(maestroTools)).toEqual([]);
+        expect(projectToolNames(yield* listedTools("apiToken"))).toEqual([]);
+
         // Maestro starts and reads Suites; nobody else lists those tools.
         expect(maestroTools).toEqual(
           expect.arrayContaining([
@@ -1865,6 +1941,11 @@ it.effect(
           ]),
         );
         expect(suiteAgentTools.filter((name) => name.startsWith("kcode_suite_"))).toEqual([]);
+
+        // Turning project knowledge off hides the project tools from every thread.
+        yield* settings.updateSettings({ projectKnowledge: { enabled: false } });
+        expect(projectToolNames(yield* listedTools("offProjectToken"))).toEqual([]);
+        expect(projectToolNames(yield* listedTools("offSuiteMemberToken"))).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -17,6 +17,12 @@ const READ_NAMES = [
   "suite_memory_search",
   "kcode_thread_list",
   "suite_kanban_list",
+  "project_recall",
+  "project_memory_search",
+  "project_memory_read",
+  "project_artifact_search",
+  "project_artifact_list",
+  "project_artifact_read",
 ];
 const KNOWN_NAMES = [
   ...READ_NAMES,
@@ -28,6 +34,10 @@ const KNOWN_NAMES = [
   "unreviewed_read",
   "maestro_only_read",
   "some_write_tool",
+  "project_memory_write",
+  "project_memory_forget",
+  "project_artifact_write",
+  "project_artifact_delete",
 ];
 const batchTools = (overrides: Partial<ToolBatchTools> = {}): ToolBatchTools => ({
   normalize: (name) =>
@@ -503,6 +513,47 @@ it.effect("interrupts in-flight children when the outer fiber is interrupted", (
     const exit = yield* Fiber.await(fiber);
     expect(yield* Ref.get(interrupted)).toBe(true);
     expect(Exit.isFailure(exit)).toBe(true);
+  }),
+);
+
+it.effect("admits the six project read tools and refuses the four project writes", () =>
+  Effect.gen(function* () {
+    const reads = [
+      "project_recall",
+      "project_memory_search",
+      "project_memory_read",
+      "project_artifact_search",
+      "project_artifact_list",
+      "project_artifact_read",
+    ];
+    const writes = [
+      "project_memory_write",
+      "project_memory_forget",
+      "project_artifact_write",
+      "project_artifact_delete",
+    ];
+    const dispatched: Array<string> = [];
+    const invoke: Invoke = (name) =>
+      Effect.sync(() => {
+        dispatched.push(name);
+        return textResult("ok");
+      });
+    const readResult = yield* runBatch(
+      reads.map((name) => ({ name, arguments: {} })),
+      invoke,
+    );
+    expect(statusesOf(readResult)).toBe("ok,ok,ok,ok,ok,ok");
+    expect(dispatched).toEqual(reads);
+    const writeResult = yield* runBatch(
+      writes.map((name) => ({ name, arguments: {} })),
+      invoke,
+    );
+    const items = resultsOf(writeResult);
+    expect(statusesOf(writeResult)).toBe("error,error,error,error");
+    expect(dispatched).toEqual(reads);
+    for (const [index, name] of writes.entries()) {
+      expect(items[index]?.error).toBe(`'${name}' is not batch-eligible. Call it directly.`);
+    }
   }),
 );
 

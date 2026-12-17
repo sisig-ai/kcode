@@ -83,6 +83,19 @@ export const SUITE_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...THREAD_DIRECT_TOOLS,
 ]);
 
+// The project tools that name their counterparts directly, matching each Suite twin's exposure.
+export const PROJECT_DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "project_recall",
+  "project_memory_read",
+  "project_memory_search",
+  "project_memory_write",
+  "project_artifact_list",
+  "project_artifact_read",
+  "project_artifact_search",
+  "project_artifact_write",
+  "project_artifact_delete",
+]);
+
 const MAX_RESULTS = 10;
 // Antigravity caps inline MCP tool results around 10 KB; stay comfortably under it so JSON schemas never truncate.
 const MAX_PROXY_SCHEMA_BYTES = 8_000;
