@@ -39,6 +39,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
+import * as ProjectWiki from "../wiki/ProjectWiki.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -1689,6 +1690,7 @@ it.effect(
                   Effect.succeed(projectId === ProjectId.make("project-scratch")),
               }),
               Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+              Layer.mock(ProjectWiki.ProjectWiki)({}),
               Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
               Layer.mock(PullRequestService.PullRequestService)({
                 servesProject: (projectId) => Effect.succeed(projectId !== "project-noForgeToken"),
@@ -1909,6 +1911,9 @@ it.effect(
           "project_artifact_search",
           "project_artifact_write",
           "project_artifact_delete",
+          "project_wiki_index",
+          "project_wiki_read",
+          "project_wiki_search",
         ].sort();
         // An ordinary project thread gets project tools and no Suite tools.
         const projectTools = yield* listedTools("projectToken");

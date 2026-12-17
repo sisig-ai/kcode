@@ -13,6 +13,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectKnowledge from "../../../projectKnowledge/ProjectKnowledge.ts";
+import * as ProjectWiki from "../../../wiki/ProjectWiki.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
   SuiteArtifactSearchResult,
@@ -26,6 +27,11 @@ import {
   SuiteMemorySearchResult,
   SuiteMemoryWriteResult,
 } from "../suiteMemory/tools.ts";
+import {
+  SuiteWikiIndexResult,
+  SuiteWikiReadResult,
+  SuiteWikiSearchResult,
+} from "../suiteWiki/tools.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -33,6 +39,8 @@ const dependencies = [
   ThreadManagementService.ThreadManagementService,
   SqlClient.SqlClient,
 ];
+
+const wikiDependencies = [...dependencies, ProjectWiki.ProjectWiki];
 
 const Query = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
 const MemoryKey = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
@@ -132,6 +140,37 @@ export type ProjectArtifactDeleteInput = typeof ProjectArtifactDeleteInput.Type;
 
 export const ProjectArtifactDeleteResult = SuiteArtifactDeleteResult;
 export type ProjectArtifactDeleteResult = typeof ProjectArtifactDeleteResult.Type;
+
+export const ProjectWikiIndexInput = Schema.Struct({
+  category: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
+    description:
+      "Only pages in this category, such as decisions or runbooks. Omit for every category.",
+  }),
+});
+export type ProjectWikiIndexInput = typeof ProjectWikiIndexInput.Type;
+
+export const ProjectWikiIndexResult = SuiteWikiIndexResult;
+export type ProjectWikiIndexResult = typeof ProjectWikiIndexResult.Type;
+
+export const ProjectWikiReadInput = Schema.Struct({
+  slug: TrimmedNonEmptyString.check(Schema.isMaxLength(64)).annotate({
+    description: "The page slug, as listed, such as build-and-test.",
+  }),
+});
+export type ProjectWikiReadInput = typeof ProjectWikiReadInput.Type;
+
+export const ProjectWikiReadResult = SuiteWikiReadResult;
+export type ProjectWikiReadResult = typeof ProjectWikiReadResult.Type;
+
+export const ProjectWikiSearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description: "What to look for, as a few words. Example: 'test setup'.",
+  }),
+});
+export type ProjectWikiSearchInput = typeof ProjectWikiSearchInput.Type;
+
+export const ProjectWikiSearchResult = SuiteWikiSearchResult;
+export type ProjectWikiSearchResult = typeof ProjectWikiSearchResult.Type;
 
 const ProjectRecallTool = Tool.make("project_recall", {
   description:
@@ -290,6 +329,54 @@ const ProjectArtifactDeleteTool = Tool.make("project_artifact_delete", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
 
+const ProjectWikiIndexTool = Tool.make("project_wiki_index", {
+  description:
+    "List this project's wiki pages by category. An inventory; to find something use project_wiki_search.",
+  parameters: ProjectWikiIndexInput,
+  success: ProjectWikiIndexResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: wikiDependencies,
+})
+  .annotate(Tool.Title, "List this project's wiki pages")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+
+const ProjectWikiReadTool = Tool.make("project_wiki_read", {
+  description:
+    "Read one project wiki page in full: markdown, citations with the quote behind each claim, open conflicts, and links. Example: {slug:'build-and-test'}.",
+  parameters: ProjectWikiReadInput,
+  success: ProjectWikiReadResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: wikiDependencies,
+})
+  .annotate(Tool.Title, "Read a project wiki page")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+
+const ProjectWikiSearchTool = Tool.make("project_wiki_search", {
+  description:
+    "Search this project's compiled wiki pages and claims by words and meaning. A page is the project's record: it outranks project memory and Artifacts, and ranks below what the user says now and the user's decisions. Example: {query:'test setup'}.",
+  parameters: ProjectWikiSearchInput,
+  success: ProjectWikiSearchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: wikiDependencies,
+})
+  .annotate(Tool.Title, "Search this project's wiki")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
+
 export const ProjectKnowledgeToolkit = Toolkit.make(
   ProjectRecallTool,
   ProjectMemoryReadTool,
@@ -301,4 +388,7 @@ export const ProjectKnowledgeToolkit = Toolkit.make(
   ProjectArtifactSearchTool,
   ProjectArtifactWriteTool,
   ProjectArtifactDeleteTool,
+  ProjectWikiIndexTool,
+  ProjectWikiReadTool,
+  ProjectWikiSearchTool,
 );

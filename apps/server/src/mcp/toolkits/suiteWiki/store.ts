@@ -47,11 +47,19 @@ export interface SuiteWikiStore {
 export const WIKI_NOT_SHARED =
   "This machine has no copy of the Suite's wiki yet, so nothing was read. The Suite's own machine sends it when it is connected and runs a KCode version that shares the wiki. Use suite_recall, suite_memory_read and the Artifacts meanwhile.";
 
-const WIKI_OFF_NOTE =
-  "The wiki is off for this Suite. Use suite_recall, suite_memory_read and the Artifacts instead.";
+export type WikiNoun = "Suite" | "project";
+
+export const wikiOffNote = (noun: WikiNoun): string =>
+  noun === "Suite"
+    ? "The wiki is off for this Suite. Use suite_recall, suite_memory_read and the Artifacts instead."
+    : "The wiki is off for this project. Use project_recall, project_memory_read and the Artifacts instead.";
+
+export const wikiOffReason = (noun: WikiNoun): string => `The wiki is off for this ${noun}.`;
+
+const WIKI_OFF_NOTE = wikiOffNote("Suite");
 const NO_WIKI_ON_NOTE =
   "No Suite has a wiki turned on. Use maestro_recall for what Maestro itself remembers.";
-const WIKI_OFF_REASON = "The wiki is off for this Suite.";
+const WIKI_OFF_REASON = wikiOffReason("Suite");
 
 const MISSING_SUITE_REF = new OrchestratorMcpFailure({
   code: "invalid_request",
@@ -70,9 +78,13 @@ export const WIKI_NOT_SHARED_FAILURE = new OrchestratorMcpFailure({
   message: WIKI_NOT_SHARED,
 });
 
-const invalidReasons = new Set(["No wiki page with that name.", "That Suite no longer exists."]);
+const invalidReasons = new Set([
+  "No wiki page with that name.",
+  "That Suite no longer exists.",
+  "That project no longer exists.",
+]);
 
-const wikiFailure = (error: SuiteWiki.SuiteWikiError): OrchestratorMcpFailure =>
+export const wikiFailure = (error: SuiteWiki.SuiteWikiError): OrchestratorMcpFailure =>
   new OrchestratorMcpFailure({
     code: invalidReasons.has(error.reason) ? "invalid_request" : "orchestration_error",
     message: error.reason,
@@ -80,7 +92,7 @@ const wikiFailure = (error: SuiteWiki.SuiteWikiError): OrchestratorMcpFailure =>
 
 type SnapshotPage = AgentWikiSnapshot["pages"][number];
 
-const summaryOfPage = (page: SnapshotPage): SuiteWikiIndexResult["pages"][number] => ({
+export const summaryOfPage = (page: SnapshotPage): SuiteWikiIndexResult["pages"][number] => ({
   pageId: page.pageId,
   slug: page.slug,
   title: page.title,
@@ -93,7 +105,11 @@ const summaryOfPage = (page: SnapshotPage): SuiteWikiIndexResult["pages"][number
 });
 
 /** The three answers over a snapshot, shared by the local search and a mirrored copy. */
-const indexOfSnapshot = (snapshot: AgentWikiSnapshot, category?: string): SuiteWikiIndexResult => {
+export const indexOfSnapshot = (
+  snapshot: AgentWikiSnapshot,
+  category?: string,
+  noun: WikiNoun = "Suite",
+): SuiteWikiIndexResult => {
   if (!snapshot.enabled) {
     return {
       enabled: false,
@@ -103,7 +119,7 @@ const indexOfSnapshot = (snapshot: AgentWikiSnapshot, category?: string): SuiteW
       categories: categoryCounts([]),
       pages: [],
       omittedPages: 0,
-      note: WIKI_OFF_NOTE,
+      note: wikiOffNote(noun),
     };
   }
   const listed =
@@ -131,14 +147,35 @@ const indexOfSnapshot = (snapshot: AgentWikiSnapshot, category?: string): SuiteW
   };
 };
 
-const readOfSnapshot = Effect.fn("readOfSnapshot")(function* (
+export const readResultOfPage = (
+  page: AgentWikiSnapshot["pages"][number],
+): SuiteWikiReadResult => ({
+  pageId: page.pageId,
+  slug: page.slug,
+  title: page.title,
+  category: page.category,
+  summary: page.summary,
+  revision: page.revision,
+  updatedAt: page.updatedAt,
+  sourceCount: page.sourceCount,
+  generated: page.generated,
+  body: page.body,
+  compiledThrough: page.compiledThrough,
+  citations: [...page.citations],
+  conflicts: conflictsOf(page.body),
+  linksTo: [...page.linksTo],
+  linkedFrom: [...page.linkedFrom],
+});
+
+export const readOfSnapshot = Effect.fn("readOfSnapshot")(function* (
   snapshot: AgentWikiSnapshot,
   slug: string,
+  noun: WikiNoun = "Suite",
 ) {
   if (!snapshot.enabled) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
-      message: WIKI_OFF_REASON,
+      message: wikiOffReason(noun),
     });
   }
   const page = snapshot.pages.find((candidate) => candidate.slug === slug);
@@ -148,23 +185,7 @@ const readOfSnapshot = Effect.fn("readOfSnapshot")(function* (
       message: "No wiki page with that name.",
     });
   }
-  return {
-    pageId: page.pageId,
-    slug: page.slug,
-    title: page.title,
-    category: page.category,
-    summary: page.summary,
-    revision: page.revision,
-    updatedAt: page.updatedAt,
-    sourceCount: page.sourceCount,
-    generated: page.generated,
-    body: page.body,
-    compiledThrough: page.compiledThrough,
-    citations: [...page.citations],
-    conflicts: conflictsOf(page.body),
-    linksTo: [...page.linksTo],
-    linkedFrom: [...page.linkedFrom],
-  } satisfies SuiteWikiReadResult;
+  return readResultOfPage(page);
 });
 
 const WIKI_SEARCH_LIMIT = 20;
@@ -248,23 +269,7 @@ export const wikiStoreOfCaller = Effect.fn("suite.wikiStoreOfCaller")(function* 
         });
       }
       const page = yield* wiki.readPage(suiteId, slug).pipe(Effect.mapError(wikiFailure));
-      return {
-        pageId: page.pageId,
-        slug: page.slug,
-        title: page.title,
-        category: page.category,
-        summary: page.summary,
-        revision: page.revision,
-        updatedAt: page.updatedAt,
-        sourceCount: page.sourceCount,
-        generated: page.generated,
-        body: page.body,
-        compiledThrough: page.compiledThrough,
-        citations: [...page.citations],
-        conflicts: conflictsOf(page.body),
-        linksTo: [...page.linksTo],
-        linkedFrom: [...page.linkedFrom],
-      } satisfies SuiteWikiReadResult;
+      return readResultOfPage(page);
     }),
     search: Effect.fn("SuiteWikiStore.search")(function* (query: string) {
       const snapshot = yield* wiki.agentSnapshot(suiteId).pipe(Effect.mapError(wikiFailure));

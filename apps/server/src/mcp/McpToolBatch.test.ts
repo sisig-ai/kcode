@@ -23,6 +23,9 @@ const READ_NAMES = [
   "project_artifact_search",
   "project_artifact_list",
   "project_artifact_read",
+  "project_wiki_search",
+  "project_wiki_read",
+  "project_wiki_index",
 ];
 const KNOWN_NAMES = [
   ...READ_NAMES,
@@ -516,7 +519,7 @@ it.effect("interrupts in-flight children when the outer fiber is interrupted", (
   }),
 );
 
-it.effect("admits the six project read tools and refuses the four project writes", () =>
+it.effect("admits the nine project read tools and refuses the four project writes", () =>
   Effect.gen(function* () {
     const reads = [
       "project_recall",
@@ -525,6 +528,9 @@ it.effect("admits the six project read tools and refuses the four project writes
       "project_artifact_search",
       "project_artifact_list",
       "project_artifact_read",
+      "project_wiki_search",
+      "project_wiki_read",
+      "project_wiki_index",
     ];
     const writes = [
       "project_memory_write",
@@ -538,11 +544,17 @@ it.effect("admits the six project read tools and refuses the four project writes
         dispatched.push(name);
         return textResult("ok");
       });
+    const firstReads = reads.slice(0, 8);
     const readResult = yield* runBatch(
-      reads.map((name) => ({ name, arguments: {} })),
+      firstReads.map((name) => ({ name, arguments: {} })),
       invoke,
     );
-    expect(statusesOf(readResult)).toBe("ok,ok,ok,ok,ok,ok");
+    expect(statusesOf(readResult)).toBe("ok,ok,ok,ok,ok,ok,ok,ok");
+    const lastReadResult = yield* runBatch(
+      reads.slice(8).map((name) => ({ name, arguments: {} })),
+      invoke,
+    );
+    expect(statusesOf(lastReadResult)).toBe("ok");
     expect(dispatched).toEqual(reads);
     const writeResult = yield* runBatch(
       writes.map((name) => ({ name, arguments: {} })),

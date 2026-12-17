@@ -8,10 +8,16 @@ import * as Stream from "effect/Stream";
 import type * as Schema from "effect/Schema";
 import type { Toolkit } from "effect/ai";
 
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../../../persistence/Migrations.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectKnowledge from "../../../projectKnowledge/ProjectKnowledge.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as TextGeneration from "../../../textGeneration/TextGeneration.ts";
+import * as ProjectWiki from "../../../wiki/ProjectWiki.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -28,6 +34,7 @@ type Built = Toolkit.WithHandler<typeof ProjectKnowledgeToolkit.tools>;
 
 type HandlerServices =
   | ProjectKnowledge.ProjectKnowledge
+  | ProjectWiki.ProjectWiki
   | SqlClient.SqlClient
   | ThreadManagementService.ThreadManagementService
   | McpInvocationContext.McpInvocationContext;
@@ -88,14 +95,42 @@ const seedProject = (sql: SqlClient.SqlClient, id: ProjectId, title: string) => 
 const makeHarness = () => {
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
-  const knowledge = ProjectKnowledge.layer.pipe(
-    Layer.provide(Layer.mergeAll(ProjectStore.layer, migrations)),
-    Layer.provide(database),
+  const base = Layer.merge(database, migrations);
+  const projectStore = ProjectStore.layer.pipe(Layer.provide(base));
+  const knowledge = ProjectKnowledge.layer.pipe(Layer.provide(Layer.mergeAll(base, projectStore)));
+  const settings = ServerSettings.layerTest({ projectKnowledge: { enabled: true } });
+  const projections = Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+    listActiveThreads: () => Effect.succeed([]),
+    getThreadProjection: () => Effect.succeed(null),
+  } as never);
+  const providers = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+    getProviders: Effect.succeed([]),
+  } as never);
+  const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+    isScratchProject: () => Effect.succeed(false),
+  } as never);
+  const textGeneration = Layer.succeed(TextGeneration.TextGeneration, {
+    generateAdvice: () => Effect.succeed({ advice: "" }),
+  } as never);
+  const wiki = ProjectWiki.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        database,
+        migrations,
+        settings,
+        projectStore,
+        knowledge,
+        projections,
+        providers,
+        managedFolders,
+        textGeneration,
+      ),
+    ),
   );
   const services = Layer.mergeAll(
-    database,
-    migrations,
+    base,
     knowledge,
+    wiki,
     McpToolAccessTestkit.liveThreadsLayer,
     Layer.succeed(McpInvocationContext.McpInvocationContext, scopeFor(projectScope())),
   );
@@ -112,7 +147,7 @@ const makeHarness = () => {
       );
       const sql = yield* SqlClient.SqlClient;
       return yield* body(built, sql);
-    }).pipe(Effect.provide(services));
+    }).pipe(Effect.provide(services), Effect.scoped);
   return { run };
 };
 
@@ -385,6 +420,96 @@ it.effect("two projects and a Suite with the same key stay separate", () => {
   );
 });
 
+it.effect(
+  "project wiki tools index, read, search and recall a seeded wiki and answer when off",
+  () => {
+    const harness = makeHarness();
+    return harness.run(
+      Effect.fnUntraced(function* (tools, sql) {
+        yield* seedProject(sql, projectId, "Alpha");
+        const at = "2026-01-01T00:00:00.000Z";
+        yield* sql`
+        INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
+        VALUES (${projectId}, 1, 'off', ${at})
+      `;
+        yield* sql`
+        INSERT INTO project_wiki_pages
+          (project_id, page_id, slug, title, category, summary, body, revision, state,
+           compiled_through, updated_at, updated_by, created_at)
+        VALUES (
+          ${projectId}, 'page-build', 'build-and-test', 'Build and test', 'runbooks',
+          'Run the test suite.', ${"# Build and test\n\nRun the test suite. [^s1]"}, 1, 'active',
+          ${at}, ${at}, 'seed', ${at}
+        )
+      `;
+        yield* sql`
+        INSERT INTO project_wiki_claims
+          (project_id, claim_id, run_id, source_kind, source_ref, source_version, source_origin,
+           source_at, unit, unit_hash, quote, text, target_slug, target_title, target_category,
+           state, page_id, marker, drop_reason, quote_state, created_at)
+        VALUES (
+          ${projectId}, 'claim-1', 'run-seed', 'memory', 'test-setup', 'v1', 'member',
+          ${at}, NULL, 'hash-1', 'Run the test suite.', 'Run the test suite.', 'build-and-test',
+          NULL, NULL, 'applied', 'page-build', 's1', NULL, 'valid', ${at}
+        )
+      `;
+        const scope = scopeFor(projectScope(projectId, { title: "Alpha" }));
+
+        const index = yield* invoke(tools, scope, "project_wiki_index", { category: "runbooks" });
+        expect(index).toMatchObject({
+          enabled: true,
+          pages: [expect.objectContaining({ slug: "build-and-test", category: "runbooks" })],
+        });
+        const page = yield* invoke(tools, scope, "project_wiki_read", {
+          slug: "build-and-test",
+        });
+        expect(page).toMatchObject({
+          slug: "build-and-test",
+          body: expect.stringContaining("Run the test suite."),
+          citations: [
+            expect.objectContaining({
+              marker: "s1",
+              quote: "Run the test suite.",
+              sourceRef: "test-setup",
+            }),
+          ],
+        });
+        expect(
+          yield* invoke(tools, scope, "project_wiki_search", { query: "test suite" }),
+        ).toMatchObject({
+          enabled: true,
+          results: [expect.objectContaining({ slug: "build-and-test" })],
+        });
+        expect(
+          yield* invoke(tools, scope, "project_recall", { query: "test suite" }),
+        ).toMatchObject({
+          results: [expect.objectContaining({ source: "wiki", ref: "build-and-test" })],
+        });
+
+        yield* sql`UPDATE project_knowledge SET wiki_enabled = 0 WHERE project_id = ${projectId}`;
+        expect(yield* invoke(tools, scope, "project_wiki_index", {})).toMatchObject({
+          enabled: false,
+          pages: [],
+          note: expect.stringContaining("project"),
+        });
+        expect(yield* invoke(tools, scope, "project_wiki_search", { query: "test" })).toMatchObject(
+          {
+            enabled: false,
+            results: [],
+            note: expect.stringContaining("project"),
+          },
+        );
+        expect(
+          yield* invoke(tools, scope, "project_wiki_read", { slug: "build-and-test" }),
+        ).toMatchObject({
+          code: "invalid_request",
+          message: "The wiki is off for this project.",
+        });
+      }),
+    );
+  },
+);
+
 it.effect("calling a project tool without project scope is refused", () => {
   const harness = makeHarness();
   return harness.run(
@@ -401,6 +526,9 @@ it.effect("calling a project tool without project scope is refused", () => {
         ["project_artifact_search", { query: "x" }],
         ["project_artifact_write", { name: "a.md", content: "x" }],
         ["project_artifact_delete", { name: "a.md" }],
+        ["project_wiki_index", {}],
+        ["project_wiki_read", { slug: "build-and-test" }],
+        ["project_wiki_search", { query: "x" }],
       ] as const;
       for (const [name, params] of calls) {
         expect(yield* invoke(tools, unscoped, name, params)).toMatchObject({

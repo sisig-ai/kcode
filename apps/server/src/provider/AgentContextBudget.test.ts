@@ -31,6 +31,7 @@ import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
 import * as SuiteKanban from "../kanban/SuiteKanban.ts";
+import * as ProjectWiki from "../wiki/ProjectWiki.ts";
 import * as SuiteWiki from "../wiki/SuiteWiki.ts";
 import { MaestroThreadReports } from "../maestro/MaestroThreadReports.ts";
 import { RemoteCoordinatorOutbox } from "../maestro/RemoteCoordinatorOutbox.ts";
@@ -134,6 +135,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(GlobalSkillService.GlobalSkillService)({}),
   Layer.mock(SuiteService.SuiteService)({}),
   Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+  Layer.mock(ProjectWiki.ProjectWiki)({}),
   Layer.mock(SuiteWiki.SuiteWiki)({}),
   Layer.mock(SuiteKanban.SuiteKanban)({}),
   Layer.mock(SuiteMirror.SuiteMirror)({

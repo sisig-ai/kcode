@@ -6,10 +6,19 @@ import {
   projectRecall,
   searchProjectArtifacts,
   searchProjectMemory,
+  searchProjectWiki,
 } from "../../../search/projectSearch.ts";
+import * as ProjectWiki from "../../../wiki/ProjectWiki.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { MEMORY_BRIEF_BUDGET_CHARS, readView } from "../memoryBrief.ts";
+import {
+  indexOfSnapshot,
+  readResultOfPage,
+  wikiFailure,
+  wikiOffNote,
+  wikiOffReason,
+} from "../suiteWiki/store.ts";
 import {
   ProjectKnowledgeToolkit,
   type ProjectArtifactDeleteInput,
@@ -22,6 +31,9 @@ import {
   type ProjectMemorySearchInput,
   type ProjectMemoryWriteInput,
   type ProjectRecallInput,
+  type ProjectWikiIndexInput,
+  type ProjectWikiReadInput,
+  type ProjectWikiSearchInput,
 } from "./tools.ts";
 
 const projectFailure = (
@@ -174,6 +186,47 @@ export const layer = McpToolAccess.toLayer(ProjectKnowledgeToolkit, {
       return yield* knowledge
         .deleteArtifact({ projectId: project.projectId, name: input.name })
         .pipe(Effect.mapError(projectFailure));
+    }),
+  ),
+  project_wiki_index: McpToolAccess.readsAsCaller((input: ProjectWikiIndexInput) =>
+    Effect.gen(function* () {
+      const { project } = yield* projectScopeOfCaller();
+      const wiki = yield* ProjectWiki.ProjectWiki;
+      const snapshot = yield* wiki
+        .agentSnapshot(project.projectId)
+        .pipe(Effect.mapError(wikiFailure));
+      return indexOfSnapshot(snapshot, input.category, "project");
+    }),
+  ),
+  project_wiki_read: McpToolAccess.readsAsCaller((input: ProjectWikiReadInput) =>
+    Effect.gen(function* () {
+      const { project } = yield* projectScopeOfCaller();
+      const wiki = yield* ProjectWiki.ProjectWiki;
+      const snapshot = yield* wiki
+        .agentSnapshot(project.projectId)
+        .pipe(Effect.mapError(wikiFailure));
+      if (!snapshot.enabled) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: wikiOffReason("project"),
+        });
+      }
+      const page = yield* wiki
+        .readPage(project.projectId, input.slug)
+        .pipe(Effect.mapError(wikiFailure));
+      return readResultOfPage(page);
+    }),
+  ),
+  project_wiki_search: McpToolAccess.readsAsCaller((input: ProjectWikiSearchInput) =>
+    Effect.gen(function* () {
+      const { project } = yield* projectScopeOfCaller();
+      const result = yield* searchProjectWiki({
+        projectId: project.projectId,
+        query: input.query,
+      });
+      return result.enabled
+        ? { enabled: true, results: result.results }
+        : { enabled: false, results: [], note: wikiOffNote("project") };
     }),
   ),
 });
