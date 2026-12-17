@@ -5,5 +5,11 @@
 
 export const SUITE_WAKE_MESSAGE_ID_PREFIX = "message:suite-wake:";
 
+/**
+ * The id a Kanban nudge gives the visible user message it sends to the Suite coordinator. The
+ * prefix stays distinct from a sweep wake and keeps a nudge from counting as a typed user turn.
+ */
+export const SUITE_NUDGE_MESSAGE_ID_PREFIX = "message:suite-nudge:";
+
 export const isSuiteWakeMessageId = (id: string): boolean =>
   id.startsWith(SUITE_WAKE_MESSAGE_ID_PREFIX);

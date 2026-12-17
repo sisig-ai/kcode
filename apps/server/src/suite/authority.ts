@@ -12,7 +12,10 @@ import {
   type ScheduledTaskId,
   type ThreadId,
 } from "@kcode/contracts";
-import { isSuiteWakeMessageId } from "@kcode/shared/suiteWakeMessage";
+import {
+  isSuiteWakeMessageId,
+  SUITE_NUDGE_MESSAGE_ID_PREFIX,
+} from "@kcode/shared/suiteWakeMessage";
 
 export type SuiteRefusedAction = "approve" | "merge" | "push";
 
@@ -46,15 +49,16 @@ export interface SuitePromptMessage {
 
 /**
  * True when the turn's prompt is one the user typed in the Suite chat, or an outside client sent
- * with the token's delegated authority. A Suite sweep, a scheduled task, another agent's message,
- * an unattended outside client, or a prompt that cannot be read is unattended.
+ * with the token's delegated authority. A Suite sweep, a Kanban nudge, a scheduled task, another
+ * agent's message, an unattended outside client, or a prompt that cannot be read is unattended.
  */
 export const isDirectUserPrompt = (message: SuitePromptMessage): boolean =>
   (message.createdBy === "user" || message.outsideSender?.authority === "delegated") &&
   message.scheduledTaskId === undefined &&
   message.senderThreadId === undefined &&
   message.linkedSender === undefined &&
-  !isSuiteWakeMessageId(message.id);
+  !isSuiteWakeMessageId(message.id) &&
+  !message.id.startsWith(SUITE_NUDGE_MESSAGE_ID_PREFIX);
 
 const REFUSAL_MESSAGES: Record<SuiteRefusedAction, string> = {
   approve: "A Suite may not approve a request during a background check. Ask the user to do it.",

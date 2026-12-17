@@ -75,6 +75,19 @@ describe("isDirectUserPrompt", () => {
     expect(isDirectUserPrompt({ ...typed, createdBy: "agent" })).toBe(false);
   });
 
+  it("is not direct for a Kanban nudge sent from a card", () => {
+    expect(
+      isDirectUserPrompt({ ...typed, id: MessageId.make("message:suite-nudge:card-001") }),
+    ).toBe(false);
+    expect(
+      isDirectUserPrompt({
+        ...typed,
+        id: MessageId.make("message:suite-nudge:card-001"),
+        outsideSender: { label: "Grok Bot", authority: "delegated" },
+      }),
+    ).toBe(false);
+  });
+
   it("is not direct for a scheduled task", () => {
     expect(
       isDirectUserPrompt({ ...typed, scheduledTaskId: ScheduledTaskId.make("task:follow-up") }),

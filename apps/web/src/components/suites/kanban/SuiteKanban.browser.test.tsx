@@ -11,6 +11,7 @@ import {
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { RpcClientError } from "effect/rpc";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -24,6 +25,7 @@ const ISO = "2026-12-09T00:00:00.000Z";
 const state = vi.hoisted(() => ({
   suite: null as unknown,
   allowedAtom: null as unknown,
+  liveScope: true,
   cards: [] as ReadonlyArray<KanbanCardSummary>,
   fullCard: null as unknown,
   navigate: vi.fn(),
@@ -38,7 +40,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("../../../state/session"), async (original) => {
   const actual = await original();
-  return { ...actual, readEnvironmentScope: (() => true) as never };
+  return { ...actual, readEnvironmentScope: (() => state.liveScope) as never };
 });
 
 vi.mock(import("../../../state/suites"), async () => {
@@ -196,6 +198,7 @@ function makeSuite(
 function reset(
   options: {
     readonly canWrite?: boolean;
+    readonly liveScope?: boolean;
     readonly counts?: KanbanCounts;
     readonly cards?: ReadonlyArray<KanbanCardSummary>;
     readonly fullCard?: KanbanCard;
@@ -203,6 +206,7 @@ function reset(
 ) {
   vi.clearAllMocks();
   appAtomRegistry.set(state.allowedAtom as never, options.canWrite ?? true);
+  state.liveScope = options.liveScope ?? true;
   state.suite = makeSuite(options.counts);
   state.cards = options.cards ?? CARDS;
   state.fullCard = options.fullCard ?? fullCard();
@@ -269,6 +273,7 @@ function boardTree(cardRef: string | null) {
 async function mount(
   options: {
     readonly canWrite?: boolean;
+    readonly liveScope?: boolean;
     readonly cardRef?: string | null;
     readonly counts?: KanbanCounts;
     readonly cards?: ReadonlyArray<KanbanCardSummary>;
@@ -318,7 +323,11 @@ function expectNudgeTurn(text: string) {
       environmentId,
       input: expect.objectContaining({
         threadId: ThreadId.make("suite-coordinator"),
-        message: expect.objectContaining({ role: "user", text }),
+        message: expect.objectContaining({
+          messageId: expect.stringMatching(/^message:suite-nudge:/),
+          role: "user",
+          text,
+        }),
         dispatchMode: "auto",
       }),
     }),
@@ -468,6 +477,7 @@ it("disables board write controls without permission", async () => {
     true,
   );
   expect(grip(screen, "PK-001").disabled).toBe(true);
+  await expect.element(screen.getByRole("button", { name: "Nudge PK-001" })).toBeDisabled();
 });
 
 it("disables sheet write controls without permission", async () => {
@@ -476,6 +486,7 @@ it("disables sheet write controls without permission", async () => {
   await expect.element(screen.getByText("Ship the beta plan.")).toBeVisible();
   await expect.element(screen.getByRole("combobox", { name: "Card status" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Archive" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Nudge", exact: true })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Comment" })).toBeDisabled();
 });
 
@@ -521,13 +532,14 @@ it("nudges the Suite coordinator from a tile without opening or dragging the car
 
   await expect.element(screen.getByText("PK-001")).toBeVisible();
   using toast = vi.spyOn(toastManager, "add");
-  const button = nudgeButtonIn(tile(screen, "card-001"));
-  expect(button).not.toBeNull();
-  expect(button!.disabled).toBe(false);
-  expect(button!.parentElement?.closest("button")).toBeNull();
+  const button = screen
+    .getByRole("button", { name: "Nudge PK-001" })
+    .element() as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+  expect(button.parentElement?.closest("button")).toBeNull();
   expect(button).not.toBe(grip(screen, "PK-001"));
 
-  await userEvent.click(button!);
+  await userEvent.click(button);
 
   expect(state.navigate).not.toHaveBeenCalled();
   expect(state.kanbanUpdateCard).not.toHaveBeenCalled();
@@ -587,7 +599,31 @@ it("shares a pending nudge across the tile and sheet and sends only once", async
   );
 });
 
-it("shows an error toast and re-enables nudge when dispatch fails", async () => {
+it("re-enables nudge after the live scope denies dispatch", async () => {
+  await using screen = await mount({ liveScope: false });
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  using toast = vi.spyOn(toastManager, "add");
+  const button = screen
+    .getByRole("button", { name: "Nudge PK-001" })
+    .element() as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+
+  await userEvent.click(button);
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        description: "This connection cannot change threads or projects.",
+      }),
+    ),
+  );
+  expect(state.startTurn).not.toHaveBeenCalled();
+  expect(button.disabled).toBe(false);
+});
+
+it("shows an error toast and retries after failed send", async () => {
   await using screen = await mount();
 
   await expect.element(screen.getByText("PK-001")).toBeVisible();
@@ -601,7 +637,76 @@ it("shows an error toast and re-enables nudge when dispatch fails", async () => 
   await userEvent.click(button!);
 
   await vi.waitFor(() =>
-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" })),
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", description: "Coordinator offline" }),
+    ),
   );
   expect(button!.disabled).toBe(false);
+
+  await userEvent.click(button!);
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" })),
+  );
+  expect(state.startTurn).toHaveBeenCalledTimes(2);
+});
+
+it("clears pending and recovers when the dispatch promise rejects", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  using toast = vi.spyOn(toastManager, "add");
+  state.startTurn.mockRejectedValueOnce(new Error("Connection dropped"));
+  const button = nudgeButtonIn(tile(screen, "card-001"));
+  expect(button).not.toBeNull();
+
+  await userEvent.click(button!);
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", description: "Connection dropped" }),
+    ),
+  );
+  await vi.waitFor(() => expect(button!.disabled).toBe(false));
+
+  await userEvent.click(button!);
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" })),
+  );
+  expect(state.startTurn).toHaveBeenCalledTimes(2);
+});
+
+it("marks a lost transport reply as unconfirmed without retrying", async () => {
+  await using screen = await mount();
+
+  await expect.element(screen.getByText("PK-001")).toBeVisible();
+  using toast = vi.spyOn(toastManager, "add");
+  state.startTurn.mockResolvedValueOnce(
+    AsyncResult.failure(
+      Cause.fail(
+        new RpcClientError.RpcClientError({
+          reason: new RpcClientError.RpcClientDefect({
+            message: "socket closed",
+            cause: new Error("socket closed"),
+          }),
+        }),
+      ),
+    ),
+  );
+  const button = screen
+    .getByRole("button", { name: "Nudge PK-001" })
+    .element() as HTMLButtonElement;
+
+  await userEvent.click(button);
+
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: "Delivery unconfirmed. Check Suite chat before nudging again.",
+      }),
+    ),
+  );
+  expect(state.startTurn).toHaveBeenCalledTimes(1);
+  expect(button.disabled).toBe(false);
 });

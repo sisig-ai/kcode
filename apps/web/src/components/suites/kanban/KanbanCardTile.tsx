@@ -85,7 +85,7 @@ export function KanbanCardTile({
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label={gt`Nudge`}
+            aria-label={gt`Nudge ${{ cardKey: card.cardKey }}`}
             title={gt`Nudge`}
             disabled={!nudge.canNudge || nudge.pendingCardIds.has(card.id)}
             aria-busy={nudge.pendingCardIds.has(card.id)}

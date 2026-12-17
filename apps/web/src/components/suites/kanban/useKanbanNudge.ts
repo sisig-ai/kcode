@@ -1,7 +1,18 @@
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
-import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
+import {
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@kcode/client-runtime/state/runtime";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
-import type { EnvironmentId, KanbanCardStatus, KanbanCardSummary } from "@kcode/contracts";
+import {
+  MessageId,
+  type EnvironmentId,
+  type KanbanCardStatus,
+  type KanbanCardSummary,
+} from "@kcode/contracts";
+import { SUITE_NUDGE_MESSAGE_ID_PREFIX } from "@kcode/shared/suiteWakeMessage";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -65,7 +76,7 @@ export function useKanbanNudge({
       input: {
         threadId: suite.coordinatorThreadId,
         message: {
-          messageId: newMessageId(),
+          messageId: MessageId.make(`${SUITE_NUDGE_MESSAGE_ID_PREFIX}${newMessageId()}`),
           role: "user",
           text: kanbanNudgeMessage(card),
           attachments: [],
@@ -75,7 +86,7 @@ export function useKanbanNudge({
         dispatchMode: "auto",
         createdAt: new Date().toISOString(),
       },
-    });
+    }).catch((error: unknown) => AsyncResult.failure(Cause.die(error)));
     markPending(card.id, false);
     if (result._tag === "Success") {
       toastManager.add({
@@ -84,11 +95,15 @@ export function useKanbanNudge({
       });
       return;
     }
+    const unknownOutcome = isAtomCommandOutcomeUnknown(result);
     toastManager.add({
       type: "error",
-      title: gt`Couldn't nudge ${{ cardKey: card.cardKey }}`,
-      description:
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+      title: unknownOutcome
+        ? gt`Nudge ${{ cardKey: card.cardKey }}`
+        : gt`Couldn't nudge ${{ cardKey: card.cardKey }}`,
+      description: unknownOutcome
+        ? gt`Delivery unconfirmed. Check Suite chat before nudging again.`
+        : (thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`),
     });
   }
 
