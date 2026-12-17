@@ -119,6 +119,46 @@ const fetchPassagePage = Effect.fn("SemanticIndex.fetchPassagePage")(function* (
       ${pageOrder(sql)}
     `;
   }
+  if (input.domain === "project_memory") {
+    return yield* sql<PassageRow>`
+      SELECT ${passageColumns(sql)}
+      FROM semantic_passages AS p
+      INNER JOIN project_memories AS m ON m.project_id = p.suite_id AND m.key = p.item_id
+      INNER JOIN projection_projects AS projects ON projects.project_id = p.suite_id
+      WHERE p.domain = 'project_memory' AND p.suite_id = ${suiteId}
+        AND p.model_id = ${MODEL_ID} AND p.vector IS NOT NULL AND length(p.vector) = ${DIMS}
+        AND projects.deleted_at IS NULL
+        AND ${notPending(sql)} AND ${afterCursor(sql, cursor)}
+      ${pageOrder(sql)}
+    `;
+  }
+  if (input.domain === "project_artifact") {
+    return yield* sql<PassageRow>`
+      SELECT ${passageColumns(sql)}
+      FROM semantic_passages AS p
+      INNER JOIN project_artifacts AS a ON a.project_id = p.suite_id AND a.name = p.item_id
+      INNER JOIN projection_projects AS projects ON projects.project_id = p.suite_id
+      WHERE p.domain = 'project_artifact' AND p.suite_id = ${suiteId}
+        AND p.model_id = ${MODEL_ID} AND p.vector IS NOT NULL AND length(p.vector) = ${DIMS}
+        AND projects.deleted_at IS NULL
+        AND ${notPending(sql)} AND ${afterCursor(sql, cursor)}
+      ${pageOrder(sql)}
+    `;
+  }
+  if (input.domain === "project_wiki") {
+    return yield* sql<PassageRow>`
+      SELECT ${passageColumns(sql)}
+      FROM semantic_passages AS p
+      INNER JOIN project_wiki_pages AS w ON w.project_id = p.suite_id AND w.slug = p.item_id
+      INNER JOIN projection_projects AS projects ON projects.project_id = p.suite_id
+      INNER JOIN project_knowledge AS k ON k.project_id = p.suite_id
+      WHERE p.domain = 'project_wiki' AND p.suite_id = ${suiteId}
+        AND p.model_id = ${MODEL_ID} AND p.vector IS NOT NULL AND length(p.vector) = ${DIMS}
+        AND w.state = 'active' AND k.wiki_enabled = 1 AND projects.deleted_at IS NULL
+        AND ${notPending(sql)} AND ${afterCursor(sql, cursor)}
+      ${pageOrder(sql)}
+    `;
+  }
   const projectId = input.projectId ?? null;
   const allowedJson =
     input.allowedThreadIds === undefined ? null : encodeIds([...input.allowedThreadIds]);

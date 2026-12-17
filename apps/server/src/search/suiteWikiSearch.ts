@@ -132,8 +132,9 @@ export const mergedWikiHits = (
   pages: ReadonlyArray<WikiPage>,
   query: string,
   semantic: ReadonlyArray<SemanticHit>,
+  limit: number = WIKI_SEARCH_LIMIT,
 ): Array<{ readonly hit: AgentSearchHit; readonly score: number }> => {
-  const lexical = searchWikiPagesWithScores(pages, query, WIKI_SEARCH_LIMIT);
+  const lexical = searchWikiPagesWithScores(pages, query, limit);
   if (semantic.length === 0) {
     return lexical.map((entry) => ({ hit: entry.hit, score: entry.score }));
   }
@@ -195,5 +196,5 @@ export const mergedWikiHits = (
       score: hit.score,
     });
   }
-  return out.slice(0, WIKI_SEARCH_LIMIT);
+  return out.slice(0, limit);
 };

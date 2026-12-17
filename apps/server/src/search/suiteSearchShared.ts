@@ -11,7 +11,9 @@ import { cosine, loadEncoder, quantize } from "./encoder.ts";
 import { fuse } from "./fusion.ts";
 import { semanticHits, type Domain } from "./index.ts";
 
-export type SuiteSearchDomain = Exclude<Domain, "thread">;
+export type ProjectSearchDomain = "project_memory" | "project_artifact" | "project_wiki";
+export type SuiteSearchDomain = Exclude<Domain, "thread" | ProjectSearchDomain>;
+export type HomeSearchDomain = SuiteSearchDomain | ProjectSearchDomain;
 
 export interface SuiteSearchHit {
   readonly id: string;
@@ -64,7 +66,7 @@ export const windowAround = (text: string, anchor: number): string => {
  */
 export const homeSemanticHits = (input: {
   readonly query: string;
-  readonly domain: SuiteSearchDomain;
+  readonly domain: HomeSearchDomain;
   readonly suiteId: string;
   readonly limit: number;
 }): Effect.Effect<ReadonlyArray<SemanticHit>, never, SqlClient.SqlClient> =>
@@ -175,8 +177,11 @@ export const fuseHits = (
   }
 };
 
-export const storeFailure = (operation: string): OrchestratorMcpFailure =>
+export const storeFailure = (
+  operation: string,
+  owner: "Suite" | "project" = "Suite",
+): OrchestratorMcpFailure =>
   new OrchestratorMcpFailure({
     code: "orchestration_error",
-    message: `The Suite store failed to ${operation}.`,
+    message: `The ${owner} store failed to ${operation}.`,
   });

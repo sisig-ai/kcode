@@ -62,6 +62,20 @@ const seedSuite = Effect.fn("SemanticCoverageTest.seedSuite")(function* (
   `;
 });
 
+const seedProject = Effect.fn("SemanticCoverageTest.seedProject")(function* (
+  sql: SqlClient.SqlClient,
+  projectId: string,
+) {
+  yield* sql`
+    INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES (${projectId}, ${projectId}, '/tmp/project', '[]', ${at}, ${at})
+  `;
+  yield* sql`
+    INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
+    VALUES (${projectId}, 1, 'off', ${at})
+  `;
+});
+
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("semantic index coverage", (it) => {
   it("chunks past the former 128-chunk cap, tail included, with and without whitespace", () => {
     const spaced = passagesOf(
@@ -186,5 +200,70 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("semantic index cover
         );
         assert.strictEqual(passageKeyOf(comment[0]), "comment:comment-cov-2:0");
       }),
+  );
+
+  it.effect("indexes project memory, Artifacts and wiki pages under the project id", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = "project-cov";
+      yield* seedProject(sql, projectId);
+      yield* sql`
+        INSERT INTO project_memories (project_id, key, text, kind, origin, updated_at)
+        VALUES (${projectId}, 'long-tail',
+                ${`${"filler words here ".repeat(5000)}we mend the bicycle chain`},
+                'fact', 'member', ${at})
+      `;
+      yield* sql`
+        INSERT INTO project_artifacts (project_id, name, content, revision, updated_at)
+        VALUES (${projectId}, 'parser-notes.md',
+                'when the parser drops lines, mend the tokenizer loop', 1, ${at})
+      `;
+      yield* sql`
+        INSERT INTO project_wiki_pages
+          (project_id, page_id, slug, title, category, summary, body, revision, state,
+           compiled_through, updated_at, updated_by, created_at)
+        VALUES (${projectId}, 'page-cov', 'release-guide', 'Release guide', 'guide',
+                'how releases ship', 'every release ships after the full test suite passes',
+                1, 'active', ${at}, ${at}, 'seed', ${at})
+      `;
+      yield* drainIndex(fakeEncoder);
+
+      const domains = yield* sql<{ readonly domain: string; readonly suiteId: string }>`
+        SELECT DISTINCT domain, suite_id AS "suiteId" FROM semantic_passages
+        WHERE suite_id = ${projectId}
+        ORDER BY domain
+      `;
+      assert.deepStrictEqual(
+        domains.map((row) => row.domain),
+        ["project_artifact", "project_memory", "project_wiki"],
+      );
+      assert.isTrue(domains.every((row) => row.suiteId === projectId));
+
+      const memory = yield* semanticHits(
+        { query: "fix bicycle", domain: "project_memory", suiteId: projectId, limit: 10 },
+        fakeEncoder,
+      );
+      assert.deepStrictEqual(
+        memory.map((hit) => hit.id),
+        ["long-tail"],
+      );
+      assert.isTrue((memory[0]?.offset ?? 0) > 84_000, `offset ${memory[0]?.offset}`);
+      const artifact = yield* semanticHits(
+        { query: "fix tokenizer", domain: "project_artifact", suiteId: projectId, limit: 10 },
+        fakeEncoder,
+      );
+      assert.deepStrictEqual(
+        artifact.map((hit) => hit.id),
+        ["parser-notes.md"],
+      );
+      const wiki = yield* semanticHits(
+        { query: "release guide", domain: "project_wiki", suiteId: projectId, limit: 10 },
+        fakeEncoder,
+      );
+      assert.deepStrictEqual(
+        wiki.map((hit) => hit.id),
+        ["release-guide"],
+      );
+    }),
   );
 });

@@ -1,4 +1,12 @@
-export type Domain = "memory" | "artifact" | "wiki" | "kanban" | "thread";
+export type Domain =
+  | "memory"
+  | "artifact"
+  | "wiki"
+  | "kanban"
+  | "thread"
+  | "project_memory"
+  | "project_artifact"
+  | "project_wiki";
 
 const CHUNK_CHARS = 700;
 const CHUNK_OVERLAP = 150;

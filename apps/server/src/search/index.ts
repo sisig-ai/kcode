@@ -29,7 +29,10 @@ export interface SemanticHit {
 export interface SemanticHitsInput {
   readonly query: string;
   readonly domain: Domain;
-  /** Required for every domain except thread. For thread it restricts to Suite member threads. */
+  /**
+   * Required for every domain except thread. For thread it restricts to Suite member threads.
+   * For `project_memory`, `project_artifact` and `project_wiki`, this field carries the project id.
+   */
   readonly suiteId?: string;
   readonly projectId?: string;
   readonly limit: number;

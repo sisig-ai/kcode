@@ -20,7 +20,16 @@ const BACKFILL_BATCH = 50;
 // schedule stays deterministic under a test clock and bounds work between retries under load.
 const FAILURE_BACKOFF_CAP_SLICES = 32;
 const FAILURE_STATE_CAP = 1024;
-const DOMAINS: ReadonlyArray<Domain> = ["memory", "artifact", "wiki", "kanban", "thread"];
+const DOMAINS: ReadonlyArray<Domain> = [
+  "memory",
+  "artifact",
+  "wiki",
+  "kanban",
+  "thread",
+  "project_memory",
+  "project_artifact",
+  "project_wiki",
+];
 
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
@@ -99,6 +108,9 @@ const BACKFILL_SOURCES: Record<
   wiki: { table: "wiki_pages", suite: "suite_id", item: "slug" },
   kanban: { table: "suite_kanban_cards", suite: "suite_id", item: "id" },
   thread: { table: "orchestration_v2_projection_threads", suite: "''", item: "thread_id" },
+  project_memory: { table: "project_memories", suite: "project_id", item: "key" },
+  project_artifact: { table: "project_artifacts", suite: "project_id", item: "name" },
+  project_wiki: { table: "project_wiki_pages", suite: "project_id", item: "slug" },
 };
 
 const backfillBatch = Effect.fn("SemanticIndex.backfillBatch")(function* (

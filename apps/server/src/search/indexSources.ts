@@ -63,6 +63,15 @@ interface ThreadTitleRow {
   readonly title: string | null;
   readonly projectId: string;
 }
+
+const wikiPassagesOf = (row: WikiHeadRow): DesiredPassage[] => {
+  const passages: DesiredPassage[] = [];
+  const head = `${row.title}\n${row.summary}`.trim();
+  if (head.length > 0)
+    passages.push({ key: "head", text: head, offset: 0, messageId: null, projectId: null });
+  passages.push(...passagesOf("chunk", row.text ?? "", null, null));
+  return passages;
+};
 export interface ThreadMessageRow {
   readonly messageId: string;
   readonly createdAt: string;
@@ -103,13 +112,37 @@ export const loadSnapshot = Effect.fn("SemanticIndex.loadSnapshot")(function* (
         AND s.wiki_enabled = 1 AND s.archived_at IS NULL
     `;
     const row = rows[0];
-    if (row === undefined) return null;
-    const passages: DesiredPassage[] = [];
-    const head = `${row.title}\n${row.summary}`.trim();
-    if (head.length > 0)
-      passages.push({ key: "head", text: head, offset: 0, messageId: null, projectId: null });
-    passages.push(...passagesOf("chunk", row.text ?? "", null, null));
-    return passages;
+    return row === undefined ? null : wikiPassagesOf(row);
+  }
+  if (domain === "project_memory") {
+    const rows = yield* sql<TextRow>`
+      SELECT m.text AS text FROM project_memories AS m
+      INNER JOIN projection_projects AS p ON p.project_id = m.project_id
+      WHERE m.project_id = ${suiteId} AND m.key = ${itemId} AND p.deleted_at IS NULL
+    `;
+    const row = rows[0];
+    return row === undefined ? null : passagesOf("chunk", row.text ?? "", null, null);
+  }
+  if (domain === "project_artifact") {
+    const rows = yield* sql<TextRow>`
+      SELECT a.content AS text FROM project_artifacts AS a
+      INNER JOIN projection_projects AS p ON p.project_id = a.project_id
+      WHERE a.project_id = ${suiteId} AND a.name = ${itemId} AND p.deleted_at IS NULL
+    `;
+    const row = rows[0];
+    return row === undefined ? null : passagesOf("chunk", row.text ?? "", null, null);
+  }
+  if (domain === "project_wiki") {
+    const rows = yield* sql<WikiHeadRow>`
+      SELECT w.title AS title, w.summary AS summary, w.body AS text
+      FROM project_wiki_pages AS w
+      INNER JOIN projection_projects AS p ON p.project_id = w.project_id
+      INNER JOIN project_knowledge AS k ON k.project_id = w.project_id
+      WHERE w.project_id = ${suiteId} AND w.slug = ${itemId} AND w.state = 'active'
+        AND k.wiki_enabled = 1 AND p.deleted_at IS NULL
+    `;
+    const row = rows[0];
+    return row === undefined ? null : wikiPassagesOf(row);
   }
   if (domain === "kanban") {
     const rows = yield* sql<CardRow>`
