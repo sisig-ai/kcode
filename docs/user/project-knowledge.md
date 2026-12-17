@@ -41,7 +41,9 @@ A snapshot is one `.json` file with a project's memory, Artifacts, and wiki. It 
 Choose how to import:
 
 - **Merge** adds the memory entries and Artifacts the project does not have yet. Everything already there stays as it is, entries you forgot stay forgotten, and the wiki is not changed.
-- **Replace** removes the project's memory, Artifacts, and wiki, then writes the snapshot's. Leave **Download a backup of this project's current knowledge first** checked to keep a way back: importing that backup with Replace restores the project.
+- **Replace** removes the project's memory, Artifacts, and wiki, then writes the snapshot's. It also takes the snapshot's wiki on/off and **Compile daily** settings, so check them after importing.
+
+Keep a way back before you replace. On the web and desktop apps, leave **Download a backup of this project's current knowledge first** checked: the first **Replace knowledge** saves the backup, and you choose it again to import once the file is saved. On mobile, use **Export a backup first**, then confirm the replace. Importing that backup with Replace restores the project.
 
 A file that was damaged or edited is refused, and so is an import while a wiki run is in progress. Search catches up with imported knowledge in the background.
 
