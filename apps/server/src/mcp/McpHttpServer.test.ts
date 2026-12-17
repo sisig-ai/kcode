@@ -2219,6 +2219,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             issuedAt: 1,
           },
         ],
+        [
+          "projectSuiteMemberToken",
+          {
+            ...scopeFor("projectSuiteMemberToken"),
+            suite: { suiteId, agent: false, title: "Batch" },
+            project: { projectId: ProjectId.make("project-batch"), title: "Batch project" },
+          },
+        ],
       ]);
       const tool = (name: string, description: string) =>
         Tool.make(name, {
@@ -2249,6 +2257,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Tool.Readonly,
         true,
       );
+      const projectMemoryReadTool = tool("project_memory_read", "Reads project memory.")
+        .annotate(Tool.Readonly, true)
+        .annotate(McpSchema.EnabledWhen, McpInvocationContext.visibleToProjectThreads);
       const maestroSearchTool = tool("maestro_search", "Searches Maestro memory.").annotate(
         Tool.Readonly,
         true,
@@ -2307,6 +2318,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         suiteMemorySearchTool,
         suiteArtifactSearchTool,
         suiteKanbanSearchTool,
+        projectMemoryReadTool,
         maestroSearchTool,
         threadLaunchTool,
       );
@@ -2361,6 +2373,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               suite_memory_search: recordedReads("suite_memory_search"),
               suite_artifact_search: recordedReads("suite_artifact_search"),
               suite_kanban_search: recordedReads("suite_kanban_search"),
+              project_memory_read: recordedReads("project_memory_read"),
               maestro_search: recordedReads("maestro_search"),
               kcode_thread_launch: recordedReads("kcode_thread_launch"),
             }),
@@ -2527,6 +2540,24 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "tool_call",
         "tool_search",
       ]);
+      // A Suite member thread in a project lists neither Suite nor project tools up front;
+      // tool_search finds both sets.
+      const projectSuiteMember = yield* session("projectSuiteMemberToken", "deferred");
+      const projectSuiteMemberTools = yield* projectSuiteMember.listed;
+      expect(
+        projectSuiteMemberTools.filter(
+          (name) => name.startsWith("suite_") || name.startsWith("project_"),
+        ),
+      ).toEqual([]);
+      const foundForProjectSuiteMember = yield* projectSuiteMember.call("tool_search", {
+        query: "suite project",
+      });
+      expect(foundForProjectSuiteMember.result?.structuredContent).toEqual({
+        tools: expect.arrayContaining([
+          expect.objectContaining({ name: "suite_wiki_search" }),
+          expect.objectContaining({ name: "project_memory_read" }),
+        ]),
+      });
       // A Maestro chat gets its persona's everyday tools up front, not behind tool search.
       expect(yield* maestro.listed).toEqual([
         "delegate_task",

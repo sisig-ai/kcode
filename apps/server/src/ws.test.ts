@@ -3901,6 +3901,18 @@ const makeProjectKnowledgeMock = () =>
     const writeArtifactInputs: Array<
       Parameters<ProjectKnowledge.ProjectKnowledge["Service"]["writeArtifact"]>[0]
     > = [];
+    let subscribed = false;
+    let beforeNextSummaryRead:
+      | ((
+          projectId: ProjectId,
+        ) => Effect.Effect<void, ProjectKnowledge.ProjectKnowledgeNotFoundError>)
+      | undefined;
+    const changesStream = Stream.unwrap(
+      Effect.sync(() => {
+        subscribed = true;
+        return Stream.fromPubSub(changes);
+      }),
+    );
 
     const stateOf = (
       projectId: ProjectId,
@@ -3921,17 +3933,23 @@ const makeProjectKnowledgeMock = () =>
       );
 
     const layer = Layer.mock(ProjectKnowledge.ProjectKnowledge)({
-      changes: Stream.fromPubSub(changes),
+      changes: changesStream,
       readSummary: (projectId) =>
         stateOf(projectId).pipe(
-          Effect.map((state) => ({
-            projectId,
-            memoryCount: state.memories.size,
-            artifacts: [...state.artifacts.values()].map(projectArtifactSummary),
-            wikiEnabled: state.wikiEnabled,
-            wikiSchedule: state.wikiSchedule,
-            revision: state.revision,
-          })),
+          Effect.flatMap((state) => {
+            const summary: ProjectKnowledgeSummary = {
+              projectId,
+              memoryCount: state.memories.size,
+              artifacts: [...state.artifacts.values()].map(projectArtifactSummary),
+              wikiEnabled: state.wikiEnabled,
+              wikiSchedule: state.wikiSchedule,
+              revision: state.revision,
+            };
+            const hook = beforeNextSummaryRead;
+            if (hook === undefined) return Effect.succeed(summary);
+            beforeNextSummaryRead = undefined;
+            return hook(projectId).pipe(Effect.as(summary));
+          }),
         ),
       listMemories: (input) =>
         stateOf(input.projectId).pipe(
@@ -4068,7 +4086,21 @@ const makeProjectKnowledgeMock = () =>
       for (const artifact of input.artifacts ?? []) state.artifacts.set(artifact.name, artifact);
     };
 
-    return { layer, seed, writeMemoryInputs, writeArtifactInputs };
+    return {
+      layer,
+      seed,
+      writeMemoryInputs,
+      writeArtifactInputs,
+      notify,
+      isSubscribed: () => subscribed,
+      beforeNextSummaryRead: (
+        hook: (
+          projectId: ProjectId,
+        ) => Effect.Effect<void, ProjectKnowledge.ProjectKnowledgeNotFoundError>,
+      ) => {
+        beforeNextSummaryRead = hook;
+      },
+    };
   });
 
 const layerProjectKnowledgeRpcMocks = (
@@ -4459,6 +4491,71 @@ it.effect("project knowledge subscription streams a summary without text or cont
       assert.equal(second.revision, first.revision + 1);
       assert.notInclude(JSON.stringify(second), "New secret memory text");
 
+      const collected = yield* Fiber.join(fiber);
+      assert.lengthOf([...collected], 2);
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+it.effect("project knowledge subscription listens before reading the first summary", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const watchedId = ProjectId.make("project:knowledge-watched-order");
+    const projectKnowledge = yield* makeProjectKnowledgeMock();
+    projectKnowledge.seed(watchedId);
+    let subscribedAtFirstRead: boolean | undefined;
+    projectKnowledge.beforeNextSummaryRead((id) =>
+      Effect.gen(function* () {
+        subscribedAtFirstRead = projectKnowledge.isSubscribed();
+        yield* projectKnowledge.notify(id);
+      }),
+    );
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      projectKnowledge.layer,
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("project-knowledge-subscription-order-test"),
+        subject: "project-knowledge-subscription-order-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(projectKnowledgeRpcs);
+      const events = yield* Queue.unbounded<ProjectKnowledgeSummary>();
+      const fiber = yield* client[WS_METHODS.projectKnowledgeSubscribe]({
+        projectId: watchedId,
+      }).pipe(
+        Stream.tap((event) => Queue.offer(events, event)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      const first = yield* Queue.take(events);
+      assert.equal(subscribedAtFirstRead, true);
+      const second = yield* Queue.take(events);
+      assert.equal(second.revision, first.revision + 1);
       const collected = yield* Fiber.join(fiber);
       assert.lengthOf([...collected], 2);
     }).pipe(Effect.provide(rpcLayer));

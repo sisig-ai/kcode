@@ -2278,9 +2278,7 @@ const layerDeferredListing = McpServer.visibility(
           ? McpToolExposure.MAESTRO_DIRECT_TOOLS
           : scope?.suite?.agent === true
             ? McpToolExposure.SUITE_DIRECT_TOOLS
-            : scope?.project !== undefined
-              ? McpToolExposure.PROJECT_DIRECT_TOOLS
-              : undefined;
+            : undefined;
       return exposure.isListed(providerSessionId, target, mode, directTools);
     });
   }),

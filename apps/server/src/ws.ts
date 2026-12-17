@@ -4108,12 +4108,25 @@ export const layerWsRpc = (
           Stream.unwrap(
             requireProjectKnowledgeEligible(input.projectId).pipe(
               Effect.map(() =>
-                Stream.concat(
-                  Stream.fromEffect(projectKnowledge.readSummary(input.projectId)),
-                  projectKnowledge.changes.pipe(
-                    Stream.filter((change) => change.projectId === input.projectId),
-                    Stream.mapEffect(() => projectKnowledge.readSummary(input.projectId)),
-                  ),
+                Stream.unwrap(
+                  Effect.gen(function* () {
+                    const changes = yield* Queue.unbounded<{ readonly projectId: ProjectId }>();
+                    // Buffer changes before reading the snapshot so a change between the two is not lost.
+                    yield* Effect.forkScoped(
+                      projectKnowledge.changes.pipe(
+                        Stream.filter((change) => change.projectId === input.projectId),
+                        Stream.runForEach((change) => Queue.offer(changes, change)),
+                      ),
+                      { startImmediately: true },
+                    );
+                    const current = yield* projectKnowledge.readSummary(input.projectId);
+                    return Stream.concat(
+                      rpcInitialItems([current]),
+                      Stream.fromQueue(changes).pipe(
+                        Stream.mapEffect(() => projectKnowledge.readSummary(input.projectId)),
+                      ),
+                    );
+                  }),
                 ),
               ),
             ),
