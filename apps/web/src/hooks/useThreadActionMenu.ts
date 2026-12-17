@@ -54,7 +54,7 @@ import {
   useProjects,
   useServerConfigs,
 } from "../state/entities";
-import { projectKnowledgeEligible } from "../state/projectKnowledgeEligibility";
+import { projectKnowledgeEligible } from "@kcode/client-runtime/state/projectKnowledgeEligibility";
 import { projectKnowledgeRoute } from "../components/knowledge/wiki/wikiRoutes";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";

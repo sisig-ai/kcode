@@ -492,6 +492,10 @@
       "types": "./src/state/projectKnowledge.ts",
       "default": "./src/state/projectKnowledge.ts"
     },
+    "./state/projectKnowledgeEligibility": {
+      "types": "./src/state/projectKnowledgeEligibility.ts",
+      "default": "./src/state/projectKnowledgeEligibility.ts"
+    },
     "./state/mcp-api-tokens": {
       "types": "./src/state/mcpApiTokens.ts",
       "default": "./src/state/mcpApiTokens.ts"

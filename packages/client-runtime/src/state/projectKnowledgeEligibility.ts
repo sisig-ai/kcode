@@ -1,11 +1,18 @@
-import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
-import { isScratchProject } from "@kcode/client-runtime/state/projects";
+import type { EnvironmentServerConfig } from "../connection/index.ts";
 import { isCoordinatorProjectId, type ProjectId } from "@kcode/contracts";
+
+import { isScratchProject } from "./projects.ts";
 
 export interface ProjectKnowledgeEligibilityProject {
   readonly id: ProjectId;
   readonly workspaceRoot: string;
   readonly isScratch?: true;
+}
+
+export function projectKnowledgeEnabled(
+  serverConfig: Pick<EnvironmentServerConfig, "settings"> | null | undefined,
+): boolean {
+  return serverConfig?.settings?.projectKnowledge?.enabled === true;
 }
 
 export function projectKnowledgeEligible(
@@ -16,7 +23,7 @@ export function projectKnowledgeEligible(
     | undefined,
 ): boolean {
   if (serverConfig == null) return false;
-  if (serverConfig.settings?.projectKnowledge?.enabled !== true) return false;
+  if (!projectKnowledgeEnabled(serverConfig)) return false;
   if (isCoordinatorProjectId(project.id)) return false;
   return !isScratchProject(project, serverConfig.scratchWorkspaceRoot ?? null);
 }

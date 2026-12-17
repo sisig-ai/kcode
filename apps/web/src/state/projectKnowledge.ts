@@ -4,14 +4,14 @@ import {
   createProjectKnowledgeEnvironmentAtoms,
   type ProjectKnowledgeTarget,
 } from "@kcode/client-runtime/state/projectKnowledge";
+import { projectKnowledgeEligible } from "@kcode/client-runtime/state/projectKnowledgeEligibility";
 import type { EnvironmentId, ProjectId, ProjectKnowledgeSummary } from "@kcode/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentPresentations } from "./presentation";
-import { projectKnowledgeEligible } from "./projectKnowledgeEligibility";
 
-export { projectKnowledgeEligible } from "./projectKnowledgeEligibility";
+export { projectKnowledgeEligible } from "@kcode/client-runtime/state/projectKnowledgeEligibility";
 
 const projectKnowledgeEnvironment = createProjectKnowledgeEnvironmentAtoms(connectionAtomRuntime, {
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
