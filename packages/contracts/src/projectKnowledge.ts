@@ -2,7 +2,17 @@
 import * as Schema from "effect/Schema";
 
 import {
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+  TrimmedString,
+} from "./baseSchemas.ts";
+import { MaestroMemoryKey, MaestroMemoryKind, MaestroMemoryText } from "./maestro.ts";
+import {
   SuiteArtifact,
+  SuiteArtifactContent,
+  SuiteArtifactName,
   SuiteArtifactSummary,
   SuiteMemoryEntry,
   SuiteMemoryOrigin,
@@ -20,14 +30,133 @@ export type ProjectArtifact = SuiteArtifact;
 export const ProjectArtifactSummary = SuiteArtifactSummary;
 export type ProjectArtifactSummary = SuiteArtifactSummary;
 
+export const ProjectKnowledgeWikiSchedule = Schema.Literals(["off", "daily"]);
+export type ProjectKnowledgeWikiSchedule = typeof ProjectKnowledgeWikiSchedule.Type;
+
+/** The first event and every later event of the project knowledge subscription. */
+export const ProjectKnowledgeSummary = Schema.Struct({
+  projectId: ProjectId,
+  memoryCount: Schema.Number,
+  artifacts: Schema.Array(ProjectArtifactSummary),
+  wikiEnabled: Schema.Boolean,
+  wikiSchedule: ProjectKnowledgeWikiSchedule,
+  /** Changes on every change to the project's knowledge. */
+  revision: Schema.Number,
+});
+export type ProjectKnowledgeSummary = typeof ProjectKnowledgeSummary.Type;
+
+export const ProjectKnowledgeSubscribeInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectKnowledgeSubscribeInput = typeof ProjectKnowledgeSubscribeInput.Type;
+
+const PROJECT_MEMORY_FILTER_MAX_LENGTH = 200;
+const PROJECT_MEMORY_PAGE_MAX = 200;
+
+export const ProjectKnowledgeListMemoriesInput = Schema.Struct({
+  projectId: ProjectId,
+  limit: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(PROJECT_MEMORY_PAGE_MAX))),
+  offset: Schema.optionalKey(NonNegativeInt),
+  query: Schema.optionalKey(
+    TrimmedString.check(Schema.isMaxLength(PROJECT_MEMORY_FILTER_MAX_LENGTH)),
+  ),
+});
+export type ProjectKnowledgeListMemoriesInput = typeof ProjectKnowledgeListMemoriesInput.Type;
+
+export const ProjectKnowledgeListMemoriesResult = Schema.Struct({
+  entries: Schema.Array(ProjectMemoryEntry),
+  total: Schema.Number,
+  hasMore: Schema.Boolean,
+});
+export type ProjectKnowledgeListMemoriesResult = typeof ProjectKnowledgeListMemoriesResult.Type;
+
+export const ProjectKnowledgeWriteMemoryInput = Schema.Struct({
+  projectId: ProjectId,
+  key: MaestroMemoryKey,
+  text: MaestroMemoryText,
+  kind: Schema.optionalKey(MaestroMemoryKind),
+});
+export type ProjectKnowledgeWriteMemoryInput = typeof ProjectKnowledgeWriteMemoryInput.Type;
+
+export const ProjectKnowledgeWriteMemoryResult = Schema.Struct({
+  entry: ProjectMemoryEntry,
+  total: Schema.Number,
+});
+export type ProjectKnowledgeWriteMemoryResult = typeof ProjectKnowledgeWriteMemoryResult.Type;
+
+export const ProjectKnowledgeForgetMemoryInput = Schema.Struct({
+  projectId: ProjectId,
+  key: MaestroMemoryKey,
+});
+export type ProjectKnowledgeForgetMemoryInput = typeof ProjectKnowledgeForgetMemoryInput.Type;
+
+export const ProjectKnowledgeForgetMemoryResult = Schema.Struct({
+  removed: Schema.Boolean,
+  total: Schema.Number,
+});
+export type ProjectKnowledgeForgetMemoryResult = typeof ProjectKnowledgeForgetMemoryResult.Type;
+
+export const ProjectKnowledgeUndoMemoryInput = Schema.Struct({
+  projectId: ProjectId,
+  key: MaestroMemoryKey,
+});
+export type ProjectKnowledgeUndoMemoryInput = typeof ProjectKnowledgeUndoMemoryInput.Type;
+
+export const ProjectKnowledgeUndoMemoryResult = Schema.Struct({
+  entry: Schema.NullOr(ProjectMemoryEntry),
+});
+export type ProjectKnowledgeUndoMemoryResult = typeof ProjectKnowledgeUndoMemoryResult.Type;
+
+export const ProjectKnowledgeListArtifactsInput = Schema.Struct({
+  projectId: ProjectId,
+});
+export type ProjectKnowledgeListArtifactsInput = typeof ProjectKnowledgeListArtifactsInput.Type;
+
+export const ProjectKnowledgeListArtifactsResult = Schema.Struct({
+  artifacts: Schema.Array(ProjectArtifactSummary),
+});
+export type ProjectKnowledgeListArtifactsResult = typeof ProjectKnowledgeListArtifactsResult.Type;
+
+export const ProjectKnowledgeReadArtifactInput = Schema.Struct({
+  projectId: ProjectId,
+  name: SuiteArtifactName,
+});
+export type ProjectKnowledgeReadArtifactInput = typeof ProjectKnowledgeReadArtifactInput.Type;
+
+export const ProjectKnowledgeWriteArtifactInput = Schema.Struct({
+  projectId: ProjectId,
+  name: SuiteArtifactName,
+  content: SuiteArtifactContent,
+  expectedRevision: Schema.optionalKey(Schema.Number),
+});
+export type ProjectKnowledgeWriteArtifactInput = typeof ProjectKnowledgeWriteArtifactInput.Type;
+
+export const ProjectKnowledgeDeleteArtifactInput = Schema.Struct({
+  projectId: ProjectId,
+  name: SuiteArtifactName,
+});
+export type ProjectKnowledgeDeleteArtifactInput = typeof ProjectKnowledgeDeleteArtifactInput.Type;
+
+export const ProjectKnowledgeDeleteArtifactResult = Schema.Struct({
+  removed: Schema.Boolean,
+});
+export type ProjectKnowledgeDeleteArtifactResult = typeof ProjectKnowledgeDeleteArtifactResult.Type;
+
 export const ProjectKnowledgeSnapshot = Schema.Struct({
   version: Schema.Literal(1),
   kind: Schema.Literal("project-knowledge"),
-  sourceProjectId: Schema.String,
   title: Schema.String,
-  repository: Schema.NullOr(Schema.Struct({ remoteUrl: Schema.String })),
+  repository: Schema.NullOr(Schema.Struct({ canonicalKey: Schema.String })),
   exportedAt: Schema.String,
   tables: Schema.Record(Schema.String, Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
   digest: Schema.String,
 });
 export type ProjectKnowledgeSnapshot = typeof ProjectKnowledgeSnapshot.Type;
+
+export class ProjectKnowledgeError extends Schema.TaggedError<ProjectKnowledgeError>()(
+  "ProjectKnowledgeError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}

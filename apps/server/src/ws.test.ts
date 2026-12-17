@@ -36,6 +36,7 @@ import {
   MessageId,
   mcpClientScopes,
   ProjectId,
+  SUITES_PROJECT_ID,
   SuiteId,
   ThreadId,
   TurnItemId,
@@ -72,6 +73,9 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
+  type ProjectArtifact,
+  type ProjectKnowledgeSummary,
+  type ProjectMemoryEntry,
   type ProviderOptionDescriptor,
   type ServerProvider,
   UsageLimitSourceId,
@@ -206,6 +210,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as MaestroMemory from "./maestro/MaestroMemory.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
+import * as ProjectKnowledge from "./projectKnowledge/ProjectKnowledge.ts";
 import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
 import * as SuiteWiki from "./wiki/SuiteWiki.ts";
 import * as SuiteKanban from "./kanban/SuiteKanban.ts";
@@ -1709,6 +1714,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(MaestroService.MaestroService)({ workspaceRoot: "/tmp/kcode-maestro-test" }),
   Layer.mock(MaestroMemory.MaestroMemory)({}),
   Layer.mock(SuiteService.SuiteService)({}),
+  Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
   Layer.mock(MemoryConsolidation.MemoryConsolidation)({}),
   Layer.mock(SuiteWiki.SuiteWiki)({}),
   Layer.mock(SuiteKanban.SuiteKanban)({}),
@@ -3835,6 +3841,626 @@ it.effect("kanban RPCs create a card, comment as the user and read it back", () 
       });
       assert.equal(read.comments[0]?.authorRole, "user");
       assert.equal(read.comments[0]?.body, "Hello board");
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+const projectKnowledgeTags = [
+  WS_METHODS.projectKnowledgeSubscribe,
+  WS_METHODS.projectKnowledgeListMemories,
+  WS_METHODS.projectKnowledgeWriteMemory,
+  WS_METHODS.projectKnowledgeForgetMemory,
+  WS_METHODS.projectKnowledgeUndoMemory,
+  WS_METHODS.projectKnowledgeListArtifacts,
+  WS_METHODS.projectKnowledgeReadArtifact,
+  WS_METHODS.projectKnowledgeWriteArtifact,
+  WS_METHODS.projectKnowledgeDeleteArtifact,
+] as const;
+type ProjectKnowledgeRpcTag = (typeof projectKnowledgeTags)[number];
+const projectKnowledgeRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, ProjectKnowledgeRpcTag> =>
+      !(projectKnowledgeTags as ReadonlyArray<string>).includes(tag),
+  ),
+);
+
+interface MockProjectKnowledgeState {
+  readonly memories: Map<string, ProjectMemoryEntry>;
+  readonly history: Map<string, Array<ProjectMemoryEntry>>;
+  readonly artifacts: Map<string, ProjectArtifact>;
+  revision: number;
+  wikiEnabled: boolean;
+  wikiSchedule: "off" | "daily";
+}
+
+const projectArtifactSummary = (artifact: ProjectArtifact) => ({
+  name: artifact.name,
+  revision: artifact.revision,
+  updatedAt: artifact.updatedAt,
+  updatedByThreadId: artifact.updatedByThreadId,
+  size: artifact.size,
+});
+
+const makeProjectKnowledgeMock = () =>
+  Effect.gen(function* () {
+    const changes = yield* PubSub.unbounded<{ readonly projectId: ProjectId }>();
+    const states = new Map<ProjectId, MockProjectKnowledgeState>();
+    const writeMemoryInputs: Array<
+      Parameters<ProjectKnowledge.ProjectKnowledge["Service"]["writeMemory"]>[0]
+    > = [];
+    const writeArtifactInputs: Array<
+      Parameters<ProjectKnowledge.ProjectKnowledge["Service"]["writeArtifact"]>[0]
+    > = [];
+
+    const stateOf = (
+      projectId: ProjectId,
+    ): Effect.Effect<MockProjectKnowledgeState, ProjectKnowledge.ProjectKnowledgeNotFoundError> =>
+      Effect.gen(function* () {
+        const state = states.get(projectId);
+        if (state === undefined) {
+          return yield* new ProjectKnowledge.ProjectKnowledgeNotFoundError({ projectId });
+        }
+        return state;
+      });
+    const notify = (projectId: ProjectId) =>
+      stateOf(projectId).pipe(
+        Effect.flatMap((state) => {
+          state.revision += 1;
+          return PubSub.publish(changes, { projectId });
+        }),
+      );
+
+    const layer = Layer.mock(ProjectKnowledge.ProjectKnowledge)({
+      changes: Stream.fromPubSub(changes),
+      readSummary: (projectId) =>
+        stateOf(projectId).pipe(
+          Effect.map((state) => ({
+            projectId,
+            memoryCount: state.memories.size,
+            artifacts: [...state.artifacts.values()].map(projectArtifactSummary),
+            wikiEnabled: state.wikiEnabled,
+            wikiSchedule: state.wikiSchedule,
+            revision: state.revision,
+          })),
+        ),
+      listMemories: (input) =>
+        stateOf(input.projectId).pipe(
+          Effect.map((state) => {
+            const query = input.query?.trim().toLowerCase();
+            const matching = [...state.memories.values()].filter(
+              (entry) =>
+                query === undefined ||
+                query.length === 0 ||
+                entry.key.toLowerCase().includes(query) ||
+                entry.text.toLowerCase().includes(query),
+            );
+            const offset = Math.max(0, input.offset ?? 0);
+            const page =
+              input.limit === undefined
+                ? matching.slice(offset)
+                : matching.slice(offset, offset + input.limit);
+            return {
+              entries: page,
+              total: matching.length,
+              hasMore: offset + page.length < matching.length,
+            };
+          }),
+        ),
+      writeMemory: (input) =>
+        Effect.gen(function* () {
+          writeMemoryInputs.push(input);
+          const state = yield* stateOf(input.projectId);
+          const previous = state.memories.get(input.key);
+          if (previous !== undefined) {
+            const history = state.history.get(input.key) ?? [];
+            history.push(previous);
+            state.history.set(input.key, history);
+          }
+          const entry: ProjectMemoryEntry = {
+            key: input.key,
+            text: input.text,
+            kind: input.kind ?? "fact",
+            origin: input.origin,
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            updatedByThreadId: input.threadId ?? null,
+          };
+          state.memories.set(entry.key, entry);
+          yield* notify(input.projectId);
+          return { entry, total: state.memories.size };
+        }),
+      forgetMemory: (input) =>
+        Effect.gen(function* () {
+          const state = yield* stateOf(input.projectId);
+          const removed = state.memories.delete(input.key);
+          yield* notify(input.projectId);
+          return { removed, total: state.memories.size };
+        }),
+      undoMemory: (input) =>
+        Effect.gen(function* () {
+          const state = yield* stateOf(input.projectId);
+          const history = state.history.get(input.key) ?? [];
+          const entry = history.pop() ?? null;
+          if (entry === null) {
+            state.history.delete(input.key);
+          } else {
+            state.history.set(input.key, history);
+            state.memories.set(entry.key, entry);
+          }
+          yield* notify(input.projectId);
+          return { entry };
+        }),
+      listArtifacts: (projectId) =>
+        stateOf(projectId).pipe(
+          Effect.map((state) => [...state.artifacts.values()].map(projectArtifactSummary)),
+        ),
+      readArtifact: (input) =>
+        stateOf(input.projectId).pipe(
+          Effect.flatMap((state) => {
+            const artifact = state.artifacts.get(input.name);
+            return artifact === undefined
+              ? Effect.fail(
+                  new ProjectKnowledge.ProjectKnowledgeInputError({
+                    reason: `No artifact named '${input.name}'.`,
+                  }),
+                )
+              : Effect.succeed(artifact);
+          }),
+        ),
+      writeArtifact: (input) =>
+        Effect.gen(function* () {
+          writeArtifactInputs.push(input);
+          const state = yield* stateOf(input.projectId);
+          const existing = state.artifacts.get(input.name);
+          const currentRevision = existing?.revision ?? 0;
+          if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
+            return yield* new ProjectKnowledge.ProjectKnowledgeInputError({
+              reason: `The artifact changed (now revision ${currentRevision}).`,
+            });
+          }
+          const artifact: ProjectArtifact = {
+            name: input.name,
+            content: input.content,
+            revision: currentRevision + 1,
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            updatedByThreadId: input.threadId ?? null,
+            size: input.content.length,
+          };
+          state.artifacts.set(input.name, artifact);
+          yield* notify(input.projectId);
+          return artifact;
+        }),
+      deleteArtifact: (input) =>
+        Effect.gen(function* () {
+          const state = yield* stateOf(input.projectId);
+          const removed = state.artifacts.delete(input.name);
+          yield* notify(input.projectId);
+          return { removed };
+        }),
+    });
+
+    const seed = (
+      projectId: ProjectId,
+      input: {
+        readonly memories?: ReadonlyArray<ProjectMemoryEntry>;
+        readonly artifacts?: ReadonlyArray<ProjectArtifact>;
+      } = {},
+    ) => {
+      const state: MockProjectKnowledgeState = states.get(projectId) ?? {
+        memories: new Map(),
+        history: new Map(),
+        artifacts: new Map(),
+        revision: 0,
+        wikiEnabled: false,
+        wikiSchedule: "off",
+      };
+      states.set(projectId, state);
+      for (const memory of input.memories ?? []) state.memories.set(memory.key, memory);
+      for (const artifact of input.artifacts ?? []) state.artifacts.set(artifact.name, artifact);
+    };
+
+    return { layer, seed, writeMemoryInputs, writeArtifactInputs };
+  });
+
+const layerProjectKnowledgeRpcMocks = (
+  managedFolders: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>,
+) =>
+  Layer.mergeAll(
+    Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+    Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+    Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+    Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+    managedFolders,
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+  );
+
+it.effect("project knowledge RPCs read and edit memory and Artifacts as the owner", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const projectId = ProjectId.make("project:knowledge-rpc");
+    const projectKnowledge = yield* makeProjectKnowledgeMock();
+    projectKnowledge.seed(projectId);
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      projectKnowledge.layer,
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("project-knowledge-rpc-test"),
+        subject: "project-knowledge-rpc-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(projectKnowledgeRpcs);
+
+      const written = yield* client[WS_METHODS.projectKnowledgeWriteMemory]({
+        projectId,
+        key: "merge-policy",
+        text: "Never merge on Fridays.",
+        kind: "preference",
+      });
+      assert.equal(written.entry.origin, "owner");
+      assert.equal(written.total, 1);
+      assert.equal(projectKnowledge.writeMemoryInputs[0]?.origin, "owner");
+      assert.isFalse(Object.hasOwn(projectKnowledge.writeMemoryInputs[0] ?? {}, "threadId"));
+
+      yield* client[WS_METHODS.projectKnowledgeWriteMemory]({
+        projectId,
+        key: "merge-policy",
+        text: "Merge on Fridays after review.",
+      });
+      const undone = yield* client[WS_METHODS.projectKnowledgeUndoMemory]({
+        projectId,
+        key: "merge-policy",
+      });
+      assert.equal(undone.entry?.text, "Never merge on Fridays.");
+
+      const listed = yield* client[WS_METHODS.projectKnowledgeListMemories]({
+        projectId,
+        query: "merge",
+        limit: 10,
+        offset: 0,
+      });
+      assert.equal(listed.entries[0]?.key, "merge-policy");
+      assert.equal(listed.total, 1);
+      assert.equal(listed.hasMore, false);
+
+      const forgotten = yield* client[WS_METHODS.projectKnowledgeForgetMemory]({
+        projectId,
+        key: "merge-policy",
+      });
+      assert.deepEqual(forgotten, { removed: true, total: 0 });
+
+      const artifact = yield* client[WS_METHODS.projectKnowledgeWriteArtifact]({
+        projectId,
+        name: "plan.md",
+        content: "# Plan",
+      });
+      assert.equal(artifact.revision, 1);
+      assert.isFalse(Object.hasOwn(projectKnowledge.writeArtifactInputs[0] ?? {}, "threadId"));
+      const read = yield* client[WS_METHODS.projectKnowledgeReadArtifact]({
+        projectId,
+        name: "plan.md",
+      });
+      assert.equal(read.content, "# Plan");
+      const artifacts = yield* client[WS_METHODS.projectKnowledgeListArtifacts]({ projectId });
+      assert.equal(artifacts.artifacts[0]?.name, "plan.md");
+      assert.equal(artifacts.artifacts[0]?.size, 6);
+
+      const conflict = yield* client[WS_METHODS.projectKnowledgeWriteArtifact]({
+        projectId,
+        name: "plan.md",
+        content: "# Stale",
+        expectedRevision: 0,
+      }).pipe(Effect.flip);
+      assert.equal(conflict._tag, "ProjectKnowledgeError");
+      assert.include(conflict.message, "The artifact changed");
+
+      const deleted = yield* client[WS_METHODS.projectKnowledgeDeleteArtifact]({
+        projectId,
+        name: "plan.md",
+      });
+      assert.deepEqual(deleted, { removed: true });
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+it.effect("refuses project knowledge RPCs when the project is ineligible", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = ProjectId.make("project:knowledge-eligible");
+    const scratchId = ProjectId.make("project:knowledge-scratch");
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: (id) => Effect.succeed(id === scratchId),
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("project-knowledge-eligibility-test"),
+        subject: "project-knowledge-eligibility-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(projectKnowledgeRpcs);
+      const expectRefused = (targetProjectId: ProjectId) =>
+        Effect.gen(function* () {
+          const expectError = <A, E extends { readonly _tag: string }>(
+            effect: Effect.Effect<A, E>,
+          ) =>
+            Effect.gen(function* () {
+              const failure = yield* effect.pipe(Effect.flip);
+              assert.equal(failure._tag, "ProjectKnowledgeError");
+              const error = failure as unknown as { readonly message: string };
+              assert.equal(error.message, "Project knowledge is off for this project.");
+            });
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeSubscribe]({ projectId: targetProjectId }).pipe(
+              Stream.runDrain,
+            ),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeListMemories]({ projectId: targetProjectId }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWriteMemory]({
+              projectId: targetProjectId,
+              key: "k",
+              text: "v",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeForgetMemory]({
+              projectId: targetProjectId,
+              key: "k",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeUndoMemory]({ projectId: targetProjectId, key: "k" }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeListArtifacts]({ projectId: targetProjectId }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeReadArtifact]({
+              projectId: targetProjectId,
+              name: "a.md",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeWriteArtifact]({
+              projectId: targetProjectId,
+              name: "a.md",
+              content: "Body.",
+            }),
+          );
+          yield* expectError(
+            client[WS_METHODS.projectKnowledgeDeleteArtifact]({
+              projectId: targetProjectId,
+              name: "a.md",
+            }),
+          );
+        });
+
+      yield* settings.updateSettings({ projectKnowledge: { enabled: false } });
+      yield* expectRefused(projectId);
+      yield* settings.updateSettings({ projectKnowledge: { enabled: true } });
+      yield* expectRefused(scratchId);
+      yield* expectRefused(SUITES_PROJECT_ID);
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+it.effect("refuses project knowledge RPCs for a deleted project", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const deletedId = ProjectId.make("project:knowledge-deleted");
+    const projectKnowledge = yield* makeProjectKnowledgeMock();
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      projectKnowledge.layer,
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("project-knowledge-deleted-test"),
+        subject: "project-knowledge-deleted-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(projectKnowledgeRpcs);
+      const expectError = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
+        Effect.gen(function* () {
+          const failure = yield* effect.pipe(Effect.flip);
+          assert.equal(failure._tag, "ProjectKnowledgeError");
+          const error = failure as unknown as { readonly message: string };
+          assert.equal(error.message, "That project no longer exists.");
+        });
+      yield* expectError(
+        client[WS_METHODS.projectKnowledgeSubscribe]({ projectId: deletedId }).pipe(
+          Stream.runDrain,
+        ),
+      );
+      yield* expectError(client[WS_METHODS.projectKnowledgeListMemories]({ projectId: deletedId }));
+      yield* expectError(
+        client[WS_METHODS.projectKnowledgeWriteMemory]({
+          projectId: deletedId,
+          key: "k",
+          text: "v",
+        }),
+      );
+      yield* expectError(
+        client[WS_METHODS.projectKnowledgeListArtifacts]({ projectId: deletedId }),
+      );
+      yield* expectError(
+        client[WS_METHODS.projectKnowledgeReadArtifact]({ projectId: deletedId, name: "a.md" }),
+      );
+    }).pipe(Effect.provide(rpcLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+it.effect("project knowledge subscription streams a summary without text or content", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+    const watchedId = ProjectId.make("project:knowledge-watched");
+    const otherId = ProjectId.make("project:knowledge-other");
+    const projectKnowledge = yield* makeProjectKnowledgeMock();
+    projectKnowledge.seed(watchedId, {
+      memories: [
+        {
+          key: "existing-key",
+          text: "Secret memory text.",
+          kind: "fact",
+          origin: "owner",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          updatedByThreadId: null,
+        },
+      ],
+      artifacts: [
+        {
+          name: "existing.md",
+          content: "Secret artifact content.",
+          revision: 1,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          updatedByThreadId: null,
+          size: 24,
+        },
+      ],
+    });
+    projectKnowledge.seed(otherId);
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      projectKnowledge.layer,
+      layerProjectKnowledgeRpcMocks(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const rpcLayer = layerWsRpc(
+      {
+        sessionId: AuthSessionId.make("project-knowledge-subscription-test"),
+        subject: "project-knowledge-subscription-test",
+        method: "browser-session-cookie",
+        scopes,
+      },
+      serverBrowser,
+      () => Effect.void,
+      { secretReferences: true },
+    ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes)));
+
+    yield* Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(projectKnowledgeRpcs);
+      const events = yield* Queue.unbounded<ProjectKnowledgeSummary>();
+      const fiber = yield* client[WS_METHODS.projectKnowledgeSubscribe]({
+        projectId: watchedId,
+      }).pipe(
+        Stream.tap((event) => Queue.offer(events, event)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      const first = yield* Queue.take(events);
+      assert.equal(first.memoryCount, 1);
+      assert.deepEqual(
+        first.artifacts.map((artifact) => artifact.name),
+        ["existing.md"],
+      );
+      assert.notInclude(JSON.stringify(first), "Secret memory text");
+      assert.notInclude(JSON.stringify(first), "Secret artifact content");
+
+      yield* client[WS_METHODS.projectKnowledgeWriteMemory]({
+        projectId: otherId,
+        key: "other-key",
+        text: "Other secret.",
+      });
+      yield* client[WS_METHODS.projectKnowledgeWriteMemory]({
+        projectId: watchedId,
+        key: "new-key",
+        text: "New secret memory text.",
+      });
+      const second = yield* Queue.take(events);
+      assert.equal(second.memoryCount, 2);
+      assert.equal(second.revision, first.revision + 1);
+      assert.notInclude(JSON.stringify(second), "New secret memory text");
+
+      const collected = yield* Fiber.join(fiber);
+      assert.lengthOf([...collected], 2);
     }).pipe(Effect.provide(rpcLayer));
   }).pipe(
     Effect.provide(

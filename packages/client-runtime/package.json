@@ -488,6 +488,10 @@
       "types": "./src/state/suites.ts",
       "default": "./src/state/suites.ts"
     },
+    "./state/projectKnowledge": {
+      "types": "./src/state/projectKnowledge.ts",
+      "default": "./src/state/projectKnowledge.ts"
+    },
     "./state/mcp-api-tokens": {
       "types": "./src/state/mcpApiTokens.ts",
       "default": "./src/state/mcpApiTokens.ts"

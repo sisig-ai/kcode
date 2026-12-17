@@ -6,6 +6,8 @@ import {
   McpApiTokenError,
   MemoryConsolidationError,
   OrchestrationDispatchCommandError,
+  ProjectId,
+  ProjectKnowledgeError,
   SuiteError,
 } from "@kcode/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
@@ -279,6 +281,8 @@ import * as MaestroConsolidation from "./consolidation/MaestroConsolidation.ts";
 import * as MemoryConsolidation from "./consolidation/MemoryConsolidation.ts";
 import * as MaestroService from "./maestro/MaestroService.ts";
 import * as SuiteService from "./suite/SuiteService.ts";
+import * as ProjectKnowledge from "./projectKnowledge/ProjectKnowledge.ts";
+import { projectKnowledgeEligible } from "./projectKnowledge/eligibility.ts";
 import * as SuiteWiki from "./wiki/SuiteWiki.ts";
 import * as SuiteKanban from "./kanban/SuiteKanban.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
@@ -1226,6 +1230,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
+  "projectKnowledge",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -1976,6 +1981,28 @@ const toSuiteRpcError = (
   }
 };
 
+const toProjectKnowledgeRpcError = (
+  cause:
+    | ProjectKnowledge.ProjectKnowledgeStoreError
+    | ProjectKnowledge.ProjectKnowledgeNotFoundError
+    | ProjectKnowledge.ProjectKnowledgeInputError
+    | ProjectKnowledgeError,
+): ProjectKnowledgeError => {
+  switch (cause._tag) {
+    case "ProjectKnowledgeError":
+      return cause;
+    case "ProjectKnowledgeInputError":
+      return new ProjectKnowledgeError({ message: cause.reason, cause });
+    case "ProjectKnowledgeNotFoundError":
+      return new ProjectKnowledgeError({ message: cause.message, cause });
+    case "ProjectKnowledgeStoreError":
+      return new ProjectKnowledgeError({
+        message: "Failed to read or save project knowledge data.",
+        cause,
+      });
+  }
+};
+
 const toMemoryConsolidationRpcError = (
   cause:
     | SuiteService.SuiteStoreError
@@ -2040,6 +2067,7 @@ export const layerWsRpc = (
       const maestro = yield* MaestroService.MaestroService;
       const maestroMemory = yield* MaestroMemory.MaestroMemory;
       const suiteService = yield* SuiteService.SuiteService;
+      const projectKnowledge = yield* ProjectKnowledge.ProjectKnowledge;
       const memoryConsolidation = yield* MemoryConsolidation.MemoryConsolidation;
       const suiteWiki = yield* SuiteWiki.SuiteWiki;
       const suiteKanban = yield* SuiteKanban.SuiteKanban;
@@ -2176,6 +2204,20 @@ export const layerWsRpc = (
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
       const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;
+      const requireProjectKnowledgeEligible = (projectId: ProjectId) =>
+        projectKnowledgeEligible(projectId).pipe(
+          Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+          Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, managedFolders),
+          Effect.flatMap((eligible) =>
+            eligible
+              ? Effect.void
+              : Effect.fail(
+                  new ProjectKnowledgeError({
+                    message: "Project knowledge is off for this project.",
+                  }),
+                ),
+          ),
+        );
       const withPullRequestViewer = pullRequests.withRoutingCredential;
       // The panel's reads for a pull request the user opened go out during a rate-limit pause.
       const openedPullRequestRead = Effect.provideService(SourceControlRateLimit.Interactive, true);
@@ -4062,6 +4104,96 @@ export const layerWsRpc = (
           suiteService.setCommitmentStateByUser(input).pipe(Effect.mapError(toSuiteRpcError)),
         [WS_METHODS.suitesDismissNeedsYou]: (input) =>
           suiteService.dismissNeedsYou(input).pipe(Effect.mapError(toSuiteRpcError)),
+        [WS_METHODS.projectKnowledgeSubscribe]: (input) =>
+          Stream.unwrap(
+            requireProjectKnowledgeEligible(input.projectId).pipe(
+              Effect.map(() =>
+                Stream.concat(
+                  Stream.fromEffect(projectKnowledge.readSummary(input.projectId)),
+                  projectKnowledge.changes.pipe(
+                    Stream.filter((change) => change.projectId === input.projectId),
+                    Stream.mapEffect(() => projectKnowledge.readSummary(input.projectId)),
+                  ),
+                ),
+              ),
+            ),
+          ).pipe(Stream.mapError(toProjectKnowledgeRpcError)),
+        [WS_METHODS.projectKnowledgeListMemories]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectKnowledge.listMemories(input)),
+            Effect.map(({ entries, total, hasMore }) => ({
+              entries: [...entries],
+              total,
+              hasMore,
+            })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWriteMemory]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.writeMemory({
+                projectId: input.projectId,
+                key: input.key,
+                text: input.text,
+                ...(input.kind === undefined ? {} : { kind: input.kind }),
+                origin: "owner",
+              }),
+            ),
+            Effect.map(({ entry, total }) => ({ entry, total })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeForgetMemory]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.forgetMemory({
+                projectId: input.projectId,
+                key: input.key,
+                origin: "owner",
+              }),
+            ),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeUndoMemory]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.undoMemory({ projectId: input.projectId, key: input.key }),
+            ),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeListArtifacts]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(projectKnowledge.listArtifacts(input.projectId)),
+            Effect.map((artifacts) => ({ artifacts: [...artifacts] })),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeReadArtifact]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.readArtifact({ projectId: input.projectId, name: input.name }),
+            ),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeWriteArtifact]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.writeArtifact({
+                projectId: input.projectId,
+                name: input.name,
+                content: input.content,
+                ...(input.expectedRevision === undefined
+                  ? {}
+                  : { expectedRevision: input.expectedRevision }),
+              }),
+            ),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
+        [WS_METHODS.projectKnowledgeDeleteArtifact]: (input) =>
+          requireProjectKnowledgeEligible(input.projectId).pipe(
+            Effect.andThen(
+              projectKnowledge.deleteArtifact({ projectId: input.projectId, name: input.name }),
+            ),
+            Effect.mapError(toProjectKnowledgeRpcError),
+          ),
         [WS_METHODS.memoryConsolidationListRuns]: (input) =>
           memoryConsolidation.listRuns(input.scope).pipe(
             Effect.map((runs) => ({ runs: [...runs] })),

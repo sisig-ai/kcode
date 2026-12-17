@@ -155,7 +155,7 @@ export const exportProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
     const repository = Option.isSome(resolver)
       ? yield* resolver.value.resolve(project.value.workspaceRoot).pipe(
           Effect.map((identity) =>
-            identity === null ? null : { remoteUrl: identity.locator.remoteUrl },
+            identity === null ? null : { canonicalKey: identity.canonicalKey },
           ),
           Effect.orElseSucceed(() => null),
         )
@@ -165,7 +165,6 @@ export const exportProjectKnowledgeSnapshot = Effect.fn("ProjectKnowledgeSnapsho
       version: 1 as const,
       kind: "project-knowledge" as const,
       // The bundle carries no local project identity, so it moves to any project id or machine.
-      sourceProjectId: "",
       title: project.value.title,
       repository,
       exportedAt: DateTime.formatIso(yield* DateTime.now),

@@ -8,6 +8,8 @@ import {
   type ProjectArtifactSummary,
   ProjectId,
   type ProjectKnowledgeSnapshot,
+  type ProjectKnowledgeSummary,
+  type ProjectKnowledgeWikiSchedule,
   type ProjectMemoryEntry,
   type ProjectMemoryOrigin,
   SUITE_ARTIFACT_CONTENT_MAX_LENGTH,
@@ -25,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -93,7 +96,7 @@ export class ProjectKnowledgeSnapshotError extends Schema.TaggedError<ProjectKno
   }
 }
 
-type ProjectWikiSchedule = "off" | "daily";
+type ProjectWikiSchedule = ProjectKnowledgeWikiSchedule;
 
 interface ProjectKnowledgeSettings {
   readonly wikiEnabled: boolean;
@@ -217,6 +220,12 @@ export class ProjectKnowledge extends Context.Service<
       ProjectKnowledgeSettings,
       ProjectKnowledgeNotFoundError | ProjectKnowledgeStoreError
     >;
+    readonly readSummary: (
+      projectId: ProjectId,
+    ) => Effect.Effect<
+      ProjectKnowledgeSummary,
+      ProjectKnowledgeNotFoundError | ProjectKnowledgeStoreError
+    >;
     readonly setWikiSchedule: (input: {
       readonly projectId: ProjectId;
       readonly schedule: ProjectWikiSchedule;
@@ -246,6 +255,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const changesPubSub = yield* PubSub.unbounded<{ readonly projectId: ProjectId }>();
+  const revision = yield* Ref.make(0);
   const memoryPermit = yield* Semaphore.make(1);
   const artifactPermit = yield* Semaphore.make(1);
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -254,14 +264,17 @@ const make = Effect.gen(function* () {
     new ProjectKnowledgeStoreError({ operation, cause });
 
   const requireProject = Effect.fnUntraced(function* (projectId: ProjectId) {
-    const project = yield* projects.get(projectId).pipe(Effect.mapError(storeError("project")));
-    if (Option.isNone(project)) {
+    const project = yield* projects
+      .get(projectId, { includeDeleted: true })
+      .pipe(Effect.mapError(storeError("project")));
+    if (Option.isNone(project) || project.value.deletedAt !== null) {
       return yield* new ProjectKnowledgeNotFoundError({ projectId });
     }
     return project.value;
   });
 
   const notify = Effect.fn("ProjectKnowledge.notify")(function* (projectId: ProjectId) {
+    yield* Ref.update(revision, (value) => value + 1);
     yield* PubSub.publish(changesPubSub, { projectId });
   });
 
@@ -518,6 +531,29 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const readSummary: ProjectKnowledge["Service"]["readSummary"] = Effect.fn(
+    "ProjectKnowledge.readSummary",
+  )(function* (projectId) {
+    yield* requireProject(projectId).pipe(Effect.asVoid);
+    const settings = yield* Store.readProjectKnowledgeSettings(sql, projectId).pipe(
+      Effect.mapError(storeError("read-settings")),
+    );
+    const memoryCount = yield* Store.countMemories(sql, projectId).pipe(
+      Effect.mapError(storeError("read-memory")),
+    );
+    const artifacts = yield* Store.listArtifactSummaries(sql, projectId).pipe(
+      Effect.mapError(storeError("list-artifact")),
+    );
+    return {
+      projectId,
+      memoryCount,
+      artifacts,
+      wikiEnabled: settings.wikiEnabled,
+      wikiSchedule: settings.wikiSchedule,
+      revision: yield* Ref.get(revision),
+    };
+  });
+
   const setWikiSchedule: ProjectKnowledge["Service"]["setWikiSchedule"] = Effect.fn(
     "ProjectKnowledge.setWikiSchedule",
   )(function* (input) {
@@ -566,6 +602,7 @@ const make = Effect.gen(function* () {
     writeArtifact,
     deleteArtifact,
     readSettings,
+    readSummary,
     setWikiSchedule,
     changes: Stream.fromPubSub(changesPubSub),
     notify,

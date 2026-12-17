@@ -363,6 +363,34 @@ it.effect("reads default wiki settings and upserts only the schedule", () => {
         wikiEnabled: false,
         wikiSchedule: "off",
       });
+      const before = yield* service.readSummary(PROJECT);
+      assert.deepEqual(before, {
+        projectId: PROJECT,
+        memoryCount: 0,
+        artifacts: [],
+        wikiEnabled: false,
+        wikiSchedule: "off",
+        revision: 0,
+      });
+      yield* service.writeMemory({
+        projectId: PROJECT,
+        key: "summary-key",
+        text: "Summary fact.",
+        origin: "owner",
+      });
+      const afterWrite = yield* service.readSummary(PROJECT);
+      assert.equal(afterWrite.memoryCount, 1);
+      assert.equal(afterWrite.revision, 1);
+      yield* service.writeArtifact({
+        projectId: PROJECT,
+        name: "summary.md",
+        content: "# Summary",
+      });
+      const afterArtifact = yield* service.readSummary(PROJECT);
+      assert.equal(afterArtifact.artifacts[0]?.name, "summary.md");
+      assert.equal(afterArtifact.revision, 2);
+      yield* service.setWikiSchedule({ projectId: PROJECT, schedule: "daily" });
+      assert.equal((yield* service.readSummary(PROJECT)).revision, 3);
       assert.deepEqual(yield* service.setWikiSchedule({ projectId: PROJECT, schedule: "daily" }), {
         wikiEnabled: false,
         wikiSchedule: "daily",
@@ -384,31 +412,31 @@ it.effect("refuses unknown and deleted projects on every operation", () => {
     Effect.fnUntraced(function* ({ service, sql }) {
       yield* seedProject(sql, PROJECT, { deletedAt: "2026-01-02T00:00:00.000Z" });
       for (const projectId of [ProjectId.make("missing"), PROJECT]) {
-        const notFound = yield* service.readMemories({ projectId }).pipe(Effect.flip);
-        assert.equal(notFound._tag, "ProjectKnowledgeNotFoundError");
-        assert.equal(notFound.message, "That project no longer exists.");
-        assert.equal(
-          (yield* service
-            .writeMemory({ projectId, key: "k", text: "v", origin: "owner" })
-            .pipe(Effect.flip))._tag,
-          "ProjectKnowledgeNotFoundError",
+        const expectNotFound = <A, E extends { readonly _tag: string }>(
+          effect: Effect.Effect<A, E>,
+        ) =>
+          Effect.gen(function* () {
+            const notFound = yield* effect.pipe(Effect.flip);
+            assert.equal(notFound._tag, "ProjectKnowledgeNotFoundError");
+            const domain = notFound as unknown as { readonly message: string };
+            assert.equal(domain.message, "That project no longer exists.");
+          });
+        yield* expectNotFound(service.readMemories({ projectId }));
+        yield* expectNotFound(service.listMemories({ projectId, limit: 10, query: "k" }));
+        yield* expectNotFound(
+          service.writeMemory({ projectId, key: "k", text: "v", origin: "owner" }),
         );
-        assert.equal(
-          (yield* service.listArtifacts(projectId).pipe(Effect.flip))._tag,
-          "ProjectKnowledgeNotFoundError",
-        );
-        assert.equal(
-          (yield* service.readSettings(projectId).pipe(Effect.flip))._tag,
-          "ProjectKnowledgeNotFoundError",
-        );
-        assert.equal(
-          (yield* service.setWikiSchedule({ projectId, schedule: "off" }).pipe(Effect.flip))._tag,
-          "ProjectKnowledgeNotFoundError",
-        );
-        assert.equal(
-          (yield* service.exportSnapshot(projectId).pipe(Effect.flip))._tag,
-          "ProjectKnowledgeNotFoundError",
-        );
+        yield* expectNotFound(service.forgetMemory({ projectId, key: "k", origin: "owner" }));
+        yield* expectNotFound(service.undoMemory({ projectId, key: "k" }));
+        yield* expectNotFound(service.listArtifacts(projectId));
+        yield* expectNotFound(service.readArtifact({ projectId, name: "a.md" }));
+        yield* expectNotFound(service.writeArtifact({ projectId, name: "a.md", content: "Body." }));
+        yield* expectNotFound(service.deleteArtifact({ projectId, name: "a.md" }));
+        yield* expectNotFound(service.readSettings(projectId));
+        yield* expectNotFound(service.readSummary(projectId));
+        yield* expectNotFound(service.setWikiSchedule({ projectId, schedule: "off" }));
+        yield* expectNotFound(service.exportSnapshot(projectId));
+        yield* expectNotFound(service.importSnapshot({ snapshot: {}, targetProjectId: projectId }));
       }
     }),
   );

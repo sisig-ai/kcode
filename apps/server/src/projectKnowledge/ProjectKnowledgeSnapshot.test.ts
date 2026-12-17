@@ -1,4 +1,8 @@
-import { ProjectId, type ProjectKnowledgeSnapshot } from "@kcode/contracts";
+import {
+  ProjectId,
+  type ProjectKnowledgeSnapshot,
+  type RepositoryIdentity,
+} from "@kcode/contracts";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Test-side SHA-256 over a fixture table object.
@@ -10,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { canonicalJson } from "../controlPlane/SuiteSnapshot.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
 import { PROJECT_KNOWLEDGE_SNAPSHOT_TABLES } from "./ProjectKnowledgeSnapshot.ts";
 
@@ -348,4 +353,37 @@ it.effect("teleports all project knowledge to another project id and another mac
       }
     }
   });
+});
+
+it.effect("exports the repository canonical key and never a credentialed remote URL", () => {
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  const migrations = Layer.effectDiscard(runMigrations()).pipe(Layer.provide(database));
+  const service = ProjectKnowledge.layer.pipe(
+    Layer.provide(Layer.mergeAll(ProjectStore.layer, migrations)),
+    Layer.provide(database),
+  );
+  const credential = "secret-token-value";
+  const identity = {
+    canonicalKey: "github.com/acme/alpha",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: `https://bot:${credential}@github.com/acme/alpha.git`,
+    },
+    rootPath: WORKSPACE_A,
+  } satisfies RepositoryIdentity;
+  const resolver = Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+    resolve: () => Effect.succeed(identity),
+  });
+  return Effect.gen(function* () {
+    const projectKnowledge = yield* ProjectKnowledge.ProjectKnowledge;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+    const snapshot = yield* projectKnowledge.exportSnapshot(PROJECT_A);
+    assert.deepEqual(snapshot.repository, { canonicalKey: "github.com/acme/alpha" });
+    const serialized = JSON.stringify(snapshot);
+    assert.notInclude(serialized, credential);
+    assert.notInclude(serialized, "https://bot");
+    assert.notInclude(serialized, "sourceProjectId");
+  }).pipe(Effect.provide(Layer.mergeAll(database, service, resolver)));
 });

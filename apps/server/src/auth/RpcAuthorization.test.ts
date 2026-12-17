@@ -106,6 +106,26 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("reads project knowledge with read scope and changes it only with operate scope", () => {
+    for (const method of [
+      WS_METHODS.projectKnowledgeSubscribe,
+      WS_METHODS.projectKnowledgeListMemories,
+      WS_METHODS.projectKnowledgeListArtifacts,
+      WS_METHODS.projectKnowledgeReadArtifact,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+    for (const method of [
+      WS_METHODS.projectKnowledgeWriteMemory,
+      WS_METHODS.projectKnowledgeForgetMemory,
+      WS_METHODS.projectKnowledgeUndoMemory,
+      WS_METHODS.projectKnowledgeWriteArtifact,
+      WS_METHODS.projectKnowledgeDeleteArtifact,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });

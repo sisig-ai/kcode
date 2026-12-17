@@ -57,6 +57,26 @@ import {
   SuitesSnapshot,
 } from "./suite.ts";
 import {
+  ProjectArtifact,
+  ProjectKnowledgeDeleteArtifactInput,
+  ProjectKnowledgeDeleteArtifactResult,
+  ProjectKnowledgeError,
+  ProjectKnowledgeForgetMemoryInput,
+  ProjectKnowledgeForgetMemoryResult,
+  ProjectKnowledgeListArtifactsInput,
+  ProjectKnowledgeListArtifactsResult,
+  ProjectKnowledgeListMemoriesInput,
+  ProjectKnowledgeListMemoriesResult,
+  ProjectKnowledgeReadArtifactInput,
+  ProjectKnowledgeSubscribeInput,
+  ProjectKnowledgeSummary,
+  ProjectKnowledgeUndoMemoryInput,
+  ProjectKnowledgeUndoMemoryResult,
+  ProjectKnowledgeWriteArtifactInput,
+  ProjectKnowledgeWriteMemoryInput,
+  ProjectKnowledgeWriteMemoryResult,
+} from "./projectKnowledge.ts";
+import {
   MemoryApproveAllProposalsInput,
   MemoryApproveAllProposalsResult,
   MemoryApproveProposalInput,
@@ -694,6 +714,15 @@ export const WS_METHODS = {
   suitesUndoMemory: "suites.undoMemory",
   suitesUpdateCommitment: "suites.updateCommitment",
   suitesDismissNeedsYou: "suites.dismissNeedsYou",
+  projectKnowledgeSubscribe: "projectKnowledge.subscribe",
+  projectKnowledgeListMemories: "projectKnowledge.listMemories",
+  projectKnowledgeWriteMemory: "projectKnowledge.writeMemory",
+  projectKnowledgeForgetMemory: "projectKnowledge.forgetMemory",
+  projectKnowledgeUndoMemory: "projectKnowledge.undoMemory",
+  projectKnowledgeListArtifacts: "projectKnowledge.listArtifacts",
+  projectKnowledgeReadArtifact: "projectKnowledge.readArtifact",
+  projectKnowledgeWriteArtifact: "projectKnowledge.writeArtifact",
+  projectKnowledgeDeleteArtifact: "projectKnowledge.deleteArtifact",
   memoryConsolidationListRuns: "memoryConsolidation.listRuns",
   memoryConsolidationGetRun: "memoryConsolidation.getRun",
   memoryConsolidationListProposals: "memoryConsolidation.listProposals",
@@ -2076,6 +2105,61 @@ const WsSuitesDismissNeedsYouRpc = Rpc.make(WS_METHODS.suitesDismissNeedsYou, {
   error: Schema.Union([SuiteError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectKnowledgeSubscribeRpc = Rpc.make(WS_METHODS.projectKnowledgeSubscribe, {
+  payload: ProjectKnowledgeSubscribeInput,
+  success: ProjectKnowledgeSummary,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsProjectKnowledgeListMemoriesRpc = Rpc.make(WS_METHODS.projectKnowledgeListMemories, {
+  payload: ProjectKnowledgeListMemoriesInput,
+  success: ProjectKnowledgeListMemoriesResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWriteMemoryRpc = Rpc.make(WS_METHODS.projectKnowledgeWriteMemory, {
+  payload: ProjectKnowledgeWriteMemoryInput,
+  success: ProjectKnowledgeWriteMemoryResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeForgetMemoryRpc = Rpc.make(WS_METHODS.projectKnowledgeForgetMemory, {
+  payload: ProjectKnowledgeForgetMemoryInput,
+  success: ProjectKnowledgeForgetMemoryResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeUndoMemoryRpc = Rpc.make(WS_METHODS.projectKnowledgeUndoMemory, {
+  payload: ProjectKnowledgeUndoMemoryInput,
+  success: ProjectKnowledgeUndoMemoryResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeListArtifactsRpc = Rpc.make(WS_METHODS.projectKnowledgeListArtifacts, {
+  payload: ProjectKnowledgeListArtifactsInput,
+  success: ProjectKnowledgeListArtifactsResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeReadArtifactRpc = Rpc.make(WS_METHODS.projectKnowledgeReadArtifact, {
+  payload: ProjectKnowledgeReadArtifactInput,
+  success: ProjectArtifact,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeWriteArtifactRpc = Rpc.make(WS_METHODS.projectKnowledgeWriteArtifact, {
+  payload: ProjectKnowledgeWriteArtifactInput,
+  success: ProjectArtifact,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectKnowledgeDeleteArtifactRpc = Rpc.make(WS_METHODS.projectKnowledgeDeleteArtifact, {
+  payload: ProjectKnowledgeDeleteArtifactInput,
+  success: ProjectKnowledgeDeleteArtifactResult,
+  error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
+});
+
 const WsMemoryConsolidationListRunsRpc = Rpc.make(WS_METHODS.memoryConsolidationListRuns, {
   payload: MemoryConsolidationListRunsInput,
   success: MemoryConsolidationListRunsResult,
@@ -3280,6 +3364,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsSuitesUndoMemoryRpc,
   WsSuitesUpdateCommitmentRpc,
   WsSuitesDismissNeedsYouRpc,
+  WsProjectKnowledgeSubscribeRpc,
+  WsProjectKnowledgeListMemoriesRpc,
+  WsProjectKnowledgeWriteMemoryRpc,
+  WsProjectKnowledgeForgetMemoryRpc,
+  WsProjectKnowledgeUndoMemoryRpc,
+  WsProjectKnowledgeListArtifactsRpc,
+  WsProjectKnowledgeReadArtifactRpc,
+  WsProjectKnowledgeWriteArtifactRpc,
+  WsProjectKnowledgeDeleteArtifactRpc,
   WsMemoryConsolidationListRunsRpc,
   WsMemoryConsolidationGetRunRpc,
   WsMemoryConsolidationListProposalsRpc,
