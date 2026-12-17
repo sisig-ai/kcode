@@ -79,7 +79,9 @@ import {
   reportUnit,
   splitArtifactUnits,
 } from "./units.ts";
+import * as SuiteWikiSources from "./SuiteWikiSources.ts";
 import * as WikiStore from "./WikiStore.ts";
+import { SUITE_WIKI_TABLES, suiteWikiScope } from "./WikiTables.ts";
 
 const STALE_CLAIM_MS = 30 * 60_000;
 
@@ -346,7 +348,7 @@ const make = Effect.gen(function* () {
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   // A claimed row from a previous process has no fiber behind it, so no run can resume it.
-  yield* WikiStore.failAllClaimed("Interrupted by a server restart.").pipe(
+  yield* WikiStore.failAllClaimed(SUITE_WIKI_TABLES, "Interrupted by a server restart.").pipe(
     Effect.catchCause((cause) => Effect.logWarning("SuiteWiki.startup-sweep-failed", { cause })),
   );
 
@@ -428,6 +430,7 @@ const make = Effect.gen(function* () {
     const written = yield* fenceWritable(
       suiteId,
       WikiStore.setRunState({
+        scope: suiteWikiScope(suiteId),
         runId,
         state: "failed",
         summary: "This Suite moved to another machine.",
@@ -453,7 +456,7 @@ const make = Effect.gen(function* () {
   });
 
   const listPagesOrFail = Effect.fnUntraced(function* (suiteId: SuiteId) {
-    return yield* WikiStore.listActivePages(suiteId).pipe(
+    return yield* WikiStore.listActivePages(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki pages." })),
     );
   });
@@ -463,8 +466,8 @@ const make = Effect.gen(function* () {
     pages: ReadonlyArray<WikiStore.WikiPageRow>,
   ) {
     const result = yield* Effect.gen(function* () {
-      const counts = yield* WikiStore.countAppliedSources(suiteId);
-      const pendingClaims = yield* WikiStore.countPendingClaims(suiteId);
+      const counts = yield* WikiStore.countAppliedSources(suiteWikiScope(suiteId));
+      const pendingClaims = yield* WikiStore.countPendingClaims(suiteWikiScope(suiteId));
       const summaries = pages.map((page) => toSummary(page, counts.get(page.pageId) ?? 0));
       const openConflicts = pages.reduce(
         (total, page) =>
@@ -493,7 +496,7 @@ const make = Effect.gen(function* () {
   });
 
   const ownerEntries = Effect.fnUntraced(function* (suiteId: SuiteId) {
-    const memories = yield* WikiStore.listMemoryRows(suiteId).pipe(
+    const memories = yield* SuiteWikiSources.listMemoryRows(suiteId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the Suite's memories." })),
     );
     return memories
@@ -525,7 +528,7 @@ const make = Effect.gen(function* () {
     });
 
   const index = Effect.fn("SuiteWiki.index")(function* (suiteId: SuiteId) {
-    const suite = yield* WikiStore.readSuiteRow(suiteId).pipe(
+    const suite = yield* SuiteWikiSources.readSuiteRow(suiteId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "That Suite no longer exists." })),
     );
     if (suite === null) {
@@ -540,13 +543,13 @@ const make = Effect.gen(function* () {
       settings.dailyRollover.time,
       settings.dailyRollover.timeZone,
     );
-    const callsToday = yield* WikiStore.callsOnDate(suiteId, localDate).pipe(
+    const callsToday = yield* WikiStore.callsOnDate(suiteWikiScope(suiteId), localDate).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
-    const active = yield* WikiStore.claimedRun(suiteId).pipe(
+    const active = yield* WikiStore.claimedRun(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
-    const runs = yield* WikiStore.listAllRuns(suiteId).pipe(
+    const runs = yield* WikiStore.listAllRuns(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
     return {
@@ -588,15 +591,16 @@ const make = Effect.gen(function* () {
         linkedFrom: linkedFrom(counts.pages, slug),
       } satisfies WikiPage;
     }
-    const page = yield* WikiStore.readPageBySlug(suiteId, slug).pipe(
+    const page = yield* WikiStore.readPageBySlug(suiteWikiScope(suiteId), slug).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki page." })),
     );
     if (page === null || page.state !== "active") {
       return yield* new SuiteWikiError({ reason: "No wiki page with that name." });
     }
-    const applied = yield* WikiStore.listAppliedClaimsForPage(page.pageId).pipe(
-      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki page." })),
-    );
+    const applied = yield* WikiStore.listAppliedClaimsForPage(
+      suiteWikiScope(suiteId),
+      page.pageId,
+    ).pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki page." })));
     return {
       ...toSummary(page, new Set(applied.map((claim) => claim.sourceRef)).size),
       body: page.body,
@@ -620,7 +624,7 @@ const make = Effect.gen(function* () {
     if (needle === "") return [];
     const escaped = needle.replace(/[\\%_]/g, (character) => `\\${character}`);
     const rows = yield* WikiStore.searchPages({
-      suiteId,
+      scope: suiteWikiScope(suiteId),
       pattern: `%${escaped}%`,
       limit: MAX_SEARCH_HITS,
     }).pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not search the wiki." })));
@@ -647,7 +651,7 @@ const make = Effect.gen(function* () {
   });
 
   const agentSnapshot = Effect.fn("SuiteWiki.agentSnapshot")(function* (suiteId: SuiteId) {
-    const suite = yield* WikiStore.readSuiteRow(suiteId).pipe(
+    const suite = yield* SuiteWikiSources.readSuiteRow(suiteId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "That Suite no longer exists." })),
     );
     if (suite === null) {
@@ -655,7 +659,7 @@ const make = Effect.gen(function* () {
     }
     const counts = yield* readPageCounts(suiteId);
     const entries = yield* ownerEntries(suiteId);
-    const applied = yield* WikiStore.listAppliedClaims(suiteId).pipe(
+    const applied = yield* WikiStore.listAppliedClaims(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki pages." })),
     );
     const claimsByPage = new Map<string, WikiStore.WikiClaimRow[]>();
@@ -711,7 +715,7 @@ const make = Effect.gen(function* () {
   });
 
   const listRuns = Effect.fn("SuiteWiki.listRuns")(function* (suiteId: SuiteId) {
-    const rows = yield* WikiStore.listRuns(suiteId, MAX_RUNS).pipe(
+    const rows = yield* WikiStore.listRuns(suiteWikiScope(suiteId), MAX_RUNS).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
     return rows.map(toRunSummary);
@@ -723,7 +727,7 @@ const make = Effect.gen(function* () {
   });
 
   const readRunDetail = Effect.fnUntraced(function* (suiteId: SuiteId, runId: string) {
-    const run = yield* WikiStore.readRun(suiteId, runId).pipe(
+    const run = yield* WikiStore.readRun(suiteWikiScope(suiteId), runId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
     if (run === null) {
@@ -732,11 +736,11 @@ const make = Effect.gen(function* () {
     const plans = parsePlans(run.planJson);
     const result = parseResult(run.resultJson);
     const claimIds = plans.flatMap((plan) => plan.used.map((used) => used.claimId));
-    const claims = yield* WikiStore.listClaimsByIds(claimIds).pipe(
+    const claims = yield* WikiStore.listClaimsByIds(suiteWikiScope(suiteId), claimIds).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
     const claimById = new Map(claims.map((claim) => [claim.claimId, claim]));
-    const pendingClaims = yield* WikiStore.countPendingClaims(suiteId).pipe(
+    const pendingClaims = yield* WikiStore.countPendingClaims(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
     return {
@@ -757,7 +761,7 @@ const make = Effect.gen(function* () {
     const written = yield* fence(
       suiteId,
       epoch,
-      WikiStore.setWikiEnabled({ suiteId, enabled }),
+      SuiteWikiSources.setWikiEnabled({ suiteId, enabled }),
     ).pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not change the wiki." })));
     if (!written.owned) {
       return yield* new SuiteWikiError({ reason: "This Suite moved to another machine." });
@@ -767,7 +771,7 @@ const make = Effect.gen(function* () {
   });
 
   const synthesize = Effect.fn("SuiteWiki.synthesize")(function* (suiteId: SuiteId) {
-    const suite = yield* WikiStore.readSuiteRow(suiteId).pipe(
+    const suite = yield* SuiteWikiSources.readSuiteRow(suiteId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "That Suite no longer exists." })),
     );
     if (suite === null) {
@@ -791,18 +795,20 @@ const make = Effect.gen(function* () {
       settings.dailyRollover.time,
       settings.dailyRollover.timeZone,
     );
-    const liveClaimed = yield* WikiStore.claimedRun(suiteId).pipe(
+    const liveClaimed = yield* WikiStore.claimedRun(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
     );
     if (liveClaimed !== null && liveRunIds.has(liveClaimed.runId)) return liveClaimed.runId;
     const staleBefore = DateTime.formatIso(DateTime.makeUnsafe(Date.parse(now) - STALE_CLAIM_MS));
-    yield* WikiStore.failStaleClaims({ suiteId, before: staleBefore, now }).pipe(
-      Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
-    );
+    yield* WikiStore.failStaleClaims({
+      scope: suiteWikiScope(suiteId),
+      before: staleBefore,
+      now,
+    }).pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })));
     const runId = yield* randomUuidV4;
     const claimed = yield* WikiStore.claimRun({
+      scope: suiteWikiScope(suiteId),
       runId,
-      suiteId,
       trigger: "user",
       localDate,
       epoch,
@@ -810,7 +816,7 @@ const make = Effect.gen(function* () {
       now,
     }).pipe(Effect.as(true), Effect.catchTags({ SqlError: () => Effect.succeed(false) }));
     if (!claimed) {
-      const existing = yield* WikiStore.claimedRun(suiteId).pipe(
+      const existing = yield* WikiStore.claimedRun(suiteWikiScope(suiteId)).pipe(
         Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
       );
       if (existing !== null) return existing.runId;
@@ -897,7 +903,7 @@ const make = Effect.gen(function* () {
     });
     const written = yield* fenceWritable(
       input.suiteId,
-      WikiStore.failRun({ runId: input.runId, summary }),
+      WikiStore.failRun({ scope: suiteWikiScope(input.suiteId), runId: input.runId, summary }),
     ).pipe(Effect.catchCause(() => Effect.succeed({ owned: false as const })));
     if (!written.owned) {
       yield* Effect.logWarning("SuiteWiki.write-refused", {
@@ -908,13 +914,18 @@ const make = Effect.gen(function* () {
   });
 
   const askModel = Effect.fn("SuiteWiki.askModel")(function* (input: {
+    readonly suiteId: SuiteId;
     readonly runId: string;
     readonly cwd: string;
     readonly prompt: string;
     readonly modelSelection: ModelSelection;
     readonly callTimeoutSeconds: number;
   }) {
-    yield* WikiStore.addRunInputChars({ runId: input.runId, chars: input.prompt.length }).pipe(
+    yield* WikiStore.addRunInputChars({
+      scope: suiteWikiScope(input.suiteId),
+      runId: input.runId,
+      chars: input.prompt.length,
+    }).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not record the wiki run." })),
     );
     return yield* textGeneration
@@ -968,7 +979,7 @@ const make = Effect.gen(function* () {
     readonly coordinatorThreadId: string;
   }) {
     const suiteId = input.suiteId;
-    const run = yield* WikiStore.readRun(suiteId, input.runId).pipe(
+    const run = yield* WikiStore.readRun(suiteWikiScope(suiteId), input.runId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
     if (run === null) return;
@@ -978,26 +989,26 @@ const make = Effect.gen(function* () {
     const cwd = yield* resolveCwd(input.coordinatorThreadId);
     const nowAtStart = yield* nowIso;
 
-    const memories = yield* WikiStore.listMemoryRows(suiteId).pipe(
+    const memories = yield* SuiteWikiSources.listMemoryRows(suiteId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the Suite's memories." })),
     );
-    const artifacts = (yield* WikiStore.listArtifactRows(suiteId).pipe(
+    const artifacts = (yield* SuiteWikiSources.listArtifactRows(suiteId).pipe(
       Effect.mapError(
         () => new SuiteWikiError({ reason: "Could not read the Suite's artifacts." }),
       ),
     )).filter((artifact) => !isSkippedArtifact(artifact.name, []));
-    const kanbanCards = yield* WikiStore.listDoneKanbanCards(suiteId).pipe(
+    const kanbanCards = yield* SuiteWikiSources.listDoneKanbanCards(suiteId).pipe(
       Effect.mapError(
         () => new SuiteWikiError({ reason: "Could not read the Suite's Kanban cards." }),
       ),
     );
-    const reportRows = (yield* WikiStore.listReportRows(input.coordinatorThreadId).pipe(
+    const reportRows = (yield* SuiteWikiSources.listReportRows(input.coordinatorThreadId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the Suite's reports." })),
     )).filter(
-      (report): report is WikiStore.WikiReportRow & { readonly text: string } =>
+      (report): report is SuiteWikiSources.WikiReportRow & { readonly text: string } =>
         report.text !== null && isFinishedReport(report.text),
     );
-    const states = yield* WikiStore.listSourceStates(suiteId).pipe(
+    const states = yield* WikiStore.listSourceStates(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki state." })),
     );
     const stateByKey = new Map(
@@ -1085,7 +1096,7 @@ const make = Effect.gen(function* () {
     const entries = yield* ownerEntries(suiteId);
 
     const changedUnits = allUnitEntries.filter((entry) => entry.changed).map((entry) => entry.unit);
-    const callsBefore = yield* WikiStore.callsOnDate(suiteId, localDate).pipe(
+    const callsBefore = yield* WikiStore.callsOnDate(suiteWikiScope(suiteId), localDate).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );
     const limits = runLimits(run.trigger, callsBefore, wiki);
@@ -1094,9 +1105,8 @@ const make = Effect.gen(function* () {
     let claimsExtracted = 0;
 
     const reserve = () =>
-      WikiStore.reserveCall({
+      WikiStore.reserveCall(suiteWikiScope(suiteId), {
         runId: input.runId,
-        suiteId,
         localDate,
         cap: limits.callCap,
         scope: limits.scope,
@@ -1128,6 +1138,7 @@ const make = Effect.gen(function* () {
       });
       const reply = yield* askModel({
         runId: input.runId,
+        suiteId,
         cwd,
         prompt,
         modelSelection: input.modelSelection,
@@ -1147,6 +1158,7 @@ const make = Effect.gen(function* () {
         extractUsed += 1;
         const retryReply = yield* askModel({
           runId: input.runId,
+          suiteId,
           cwd,
           prompt: rewrittenPrompt(prompt, parsed.problem),
           modelSelection: input.modelSelection,
@@ -1185,7 +1197,6 @@ const make = Effect.gen(function* () {
           const category = claim.newPage?.category ?? null;
           claimsToInsert.push({
             claimId: yield* randomUuidV4,
-            suiteId,
             runId: input.runId,
             sourceKind: entry.sourceKind,
             sourceRef: entry.sourceRef,
@@ -1233,7 +1244,7 @@ const make = Effect.gen(function* () {
         input.epoch,
         Effect.gen(function* () {
           for (const claim of claimsToInsert) {
-            yield* WikiStore.insertClaim(claim);
+            yield* WikiStore.insertClaim(suiteWikiScope(suiteId), claim);
           }
           for (const state of batchStates.values()) {
             if (state.sourceKind !== "artifact" && state.sourceKind !== "kanban") continue;
@@ -1249,7 +1260,7 @@ const make = Effect.gen(function* () {
           }
           for (const state of batchStates.values()) {
             yield* WikiStore.upsertSourceState({
-              suiteId,
+              scope: suiteWikiScope(suiteId),
               sourceKind: state.sourceKind,
               sourceRef: state.sourceRef,
               version: state.version,
@@ -1287,7 +1298,7 @@ const make = Effect.gen(function* () {
     }
 
     const plans: PagePlanRecord[] = [];
-    const pendingClaims = yield* WikiStore.listPendingClaims(suiteId).pipe(
+    const pendingClaims = yield* WikiStore.listPendingClaims(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
     const bySlug = new Map<string, WikiStore.WikiClaimRow[]>();
@@ -1330,7 +1341,10 @@ const make = Effect.gen(function* () {
       const appliedRows =
         existing === null
           ? []
-          : yield* WikiStore.listAppliedClaimsForPage(existing.pageId).pipe(
+          : yield* WikiStore.listAppliedClaimsForPage(
+              suiteWikiScope(suiteId),
+              existing.pageId,
+            ).pipe(
               Effect.mapError(
                 () => new SuiteWikiError({ reason: "Could not read the wiki claims." }),
               ),
@@ -1381,6 +1395,7 @@ const make = Effect.gen(function* () {
       });
       const reply = yield* askModel({
         runId: input.runId,
+        suiteId,
         cwd,
         prompt,
         modelSelection: input.modelSelection,
@@ -1398,6 +1413,7 @@ const make = Effect.gen(function* () {
         }
         const retryReply = yield* askModel({
           runId: input.runId,
+          suiteId,
           cwd,
           prompt: rewrittenPrompt(prompt, parsed.problem),
           modelSelection: input.modelSelection,
@@ -1480,7 +1496,7 @@ const make = Effect.gen(function* () {
       reportUnits,
       stateByKey,
     );
-    const pendingAfter = yield* WikiStore.countPendingClaims(suiteId).pipe(
+    const pendingAfter = yield* WikiStore.countPendingClaims(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
     const state: WikiRunState = pendingPlans.length > 0 ? "planned" : "noop";
@@ -1500,10 +1516,12 @@ const make = Effect.gen(function* () {
       input.epoch,
       Effect.gen(function* () {
         yield* WikiStore.updateRunPlan({
+          scope: suiteWikiScope(suiteId),
           runId: input.runId,
           planJson,
         });
         yield* WikiStore.finishRun({
+          scope: suiteWikiScope(suiteId),
           runId: input.runId,
           state,
           resultJson: encodeJson(finalResult),
@@ -1531,7 +1549,7 @@ const make = Effect.gen(function* () {
     runId: string,
     slugs?: ReadonlyArray<string>,
   ) {
-    const run = yield* WikiStore.readRun(suiteId, runId).pipe(
+    const run = yield* WikiStore.readRun(suiteWikiScope(suiteId), runId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
     if (run === null) {
@@ -1553,17 +1571,20 @@ const make = Effect.gen(function* () {
           const usedRows: WikiStore.WikiClaimRow[] = [];
           let problem: string | null = null;
           if (plan.isNew) {
-            const existing = yield* WikiStore.readPageBySlug(suiteId, plan.slug);
+            const existing = yield* WikiStore.readPageBySlug(suiteWikiScope(suiteId), plan.slug);
             if (existing !== null) problem = "The page changed after this plan was made.";
           } else {
-            const page = plan.pageId === null ? null : yield* WikiStore.readPageById(plan.pageId);
+            const page =
+              plan.pageId === null
+                ? null
+                : yield* WikiStore.readPageById(suiteWikiScope(suiteId), plan.pageId);
             if (page === null || page.revision !== plan.baseRevision || page.state !== "active") {
               problem = "The page changed after this plan was made.";
             }
           }
           if (problem === null) {
             for (const used of plan.used) {
-              const claim = yield* WikiStore.readClaim(used.claimId);
+              const claim = yield* WikiStore.readClaim(suiteWikiScope(suiteId), used.claimId);
               if (claim === null || claim.state !== "pending") {
                 problem = "A cited claim is no longer waiting.";
                 break;
@@ -1586,9 +1607,13 @@ const make = Effect.gen(function* () {
             continue;
           }
           const currentPage =
-            plan.pageId === null ? null : yield* WikiStore.readPageById(plan.pageId);
+            plan.pageId === null
+              ? null
+              : yield* WikiStore.readPageById(suiteWikiScope(suiteId), plan.pageId);
           const currentApplied =
-            plan.pageId === null ? [] : yield* WikiStore.listAppliedClaimsForPage(plan.pageId);
+            plan.pageId === null
+              ? []
+              : yield* WikiStore.listAppliedClaimsForPage(suiteWikiScope(suiteId), plan.pageId);
           const maxSourceAt = maxIso([
             ...usedRows.map((claim) => claim.sourceAt),
             ...currentApplied.map((claim) => claim.sourceAt),
@@ -1597,9 +1622,9 @@ const make = Effect.gen(function* () {
           const updates: Array<WikiStore.ClaimUpdate> = [];
           if (currentPage !== null) {
             yield* WikiStore.insertPageRevision({
+              scope: suiteWikiScope(suiteId),
               pageId: currentPage.pageId,
               revision: currentPage.revision,
-              suiteId,
               runId,
               title: currentPage.title,
               category: currentPage.category,
@@ -1609,10 +1634,12 @@ const make = Effect.gen(function* () {
               now,
             });
             yield* WikiStore.trimPageRevisions({
+              scope: suiteWikiScope(suiteId),
               pageId: currentPage.pageId,
               keep: KEPT_REVISIONS,
             });
             yield* WikiStore.updatePage({
+              scope: suiteWikiScope(suiteId),
               pageId: currentPage.pageId,
               title: plan.title,
               category: plan.category,
@@ -1626,8 +1653,8 @@ const make = Effect.gen(function* () {
           } else {
             const pageId = yield* randomUuidV4;
             yield* WikiStore.insertPage({
+              scope: suiteWikiScope(suiteId),
               pageId,
-              suiteId,
               slug: plan.slug,
               title: plan.title,
               category: plan.category,
@@ -1669,20 +1696,25 @@ const make = Effect.gen(function* () {
               dropReason: unused.reason,
             });
           }
-          yield* WikiStore.updateClaims(updates);
+          yield* WikiStore.updateClaims(suiteWikiScope(suiteId), updates);
           plan.outcome = "applied";
         }
         const pending = plans.some((plan) => plan.outcome === "pending");
         if (!pending) {
           const applied = plans.some((plan) => plan.outcome === "applied");
           yield* WikiStore.setRunState({
+            scope: suiteWikiScope(suiteId),
             runId,
             state: applied ? "applied" : "rejected",
             planJson: encodeJson(plans),
             appliedAt: applied ? now : null,
           });
         } else {
-          yield* WikiStore.setRunPlanJson({ runId, planJson: encodeJson(plans) });
+          yield* WikiStore.setRunPlanJson({
+            scope: suiteWikiScope(suiteId),
+            runId,
+            planJson: encodeJson(plans),
+          });
         }
       }),
     ).pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not apply the wiki run." })));
@@ -1699,7 +1731,7 @@ const make = Effect.gen(function* () {
     runId: string,
     slugs?: ReadonlyArray<string>,
   ) {
-    const run = yield* WikiStore.readRun(suiteId, runId).pipe(
+    const run = yield* WikiStore.readRun(suiteWikiScope(suiteId), runId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
     if (run === null) {
@@ -1725,13 +1757,18 @@ const make = Effect.gen(function* () {
         if (!pending) {
           const applied = plans.some((plan) => plan.outcome === "applied");
           yield* WikiStore.setRunState({
+            scope: suiteWikiScope(suiteId),
             runId,
             state: applied ? "applied" : "rejected",
             planJson: encodeJson(plans),
             appliedAt: applied ? now : null,
           });
         } else {
-          yield* WikiStore.setRunPlanJson({ runId, planJson: encodeJson(plans) });
+          yield* WikiStore.setRunPlanJson({
+            scope: suiteWikiScope(suiteId),
+            runId,
+            planJson: encodeJson(plans),
+          });
         }
       }),
     ).pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not reject the wiki run." })));
@@ -1744,7 +1781,7 @@ const make = Effect.gen(function* () {
   });
 
   const undoRun = Effect.fn("SuiteWiki.undoRun")(function* (suiteId: SuiteId, runId: string) {
-    const run = yield* WikiStore.readRun(suiteId, runId).pipe(
+    const run = yield* WikiStore.readRun(suiteWikiScope(suiteId), runId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
     if (run === null) {
@@ -1764,7 +1801,7 @@ const make = Effect.gen(function* () {
       const page =
         plan.pageId === null
           ? null
-          : yield* WikiStore.readPageById(plan.pageId).pipe(
+          : yield* WikiStore.readPageById(suiteWikiScope(suiteId), plan.pageId).pipe(
               Effect.mapError(
                 () => new SuiteWikiError({ reason: "Could not read the wiki page." }),
               ),
@@ -1774,7 +1811,11 @@ const make = Effect.gen(function* () {
         continue;
       }
       if (!plan.isNew) {
-        const previous = yield* WikiStore.readPageRevision(page.pageId, page.revision - 1).pipe(
+        const previous = yield* WikiStore.readPageRevision(
+          suiteWikiScope(suiteId),
+          page.pageId,
+          page.revision - 1,
+        ).pipe(
           Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki page." })),
         );
         if (previous === null) missingRevisions.push(plan.slug);
@@ -1805,21 +1846,23 @@ const make = Effect.gen(function* () {
         for (const plan of plans) {
           if (plan.pageId === null) continue;
           const usedClaims = yield* WikiStore.listClaimsByIds(
+            suiteWikiScope(suiteId),
             plan.used.map((used) => used.claimId),
           );
           if (plan.isNew) {
-            yield* WikiStore.deletePage(plan.pageId);
+            yield* WikiStore.deletePage(suiteWikiScope(suiteId), plan.pageId);
           } else {
-            const page = yield* WikiStore.readPageById(plan.pageId);
+            const page = yield* WikiStore.readPageById(suiteWikiScope(suiteId), plan.pageId);
             const previous = yield* WikiStore.readPageRevision(
+              suiteWikiScope(suiteId),
               plan.pageId,
               (plan.revisionAfter ?? 1) - 1,
             );
             if (page !== null && previous !== null) {
               yield* WikiStore.insertPageRevision({
+                scope: suiteWikiScope(suiteId),
                 pageId: page.pageId,
                 revision: page.revision,
-                suiteId,
                 runId,
                 title: page.title,
                 category: page.category,
@@ -1829,6 +1872,7 @@ const make = Effect.gen(function* () {
                 now,
               });
               yield* WikiStore.updatePage({
+                scope: suiteWikiScope(suiteId),
                 pageId: page.pageId,
                 title: previous.title,
                 category: previous.category,
@@ -1838,7 +1882,11 @@ const make = Effect.gen(function* () {
                 updatedBy: `undo:${runId}`,
                 now,
               });
-              yield* WikiStore.trimPageRevisions({ pageId: page.pageId, keep: KEPT_REVISIONS });
+              yield* WikiStore.trimPageRevisions({
+                scope: suiteWikiScope(suiteId),
+                pageId: page.pageId,
+                keep: KEPT_REVISIONS,
+              });
             }
           }
           const updates: Array<WikiStore.ClaimUpdate> = [];
@@ -1852,7 +1900,7 @@ const make = Effect.gen(function* () {
             });
           }
           for (const claimId of plan.superseded) {
-            const claim = yield* WikiStore.readClaim(claimId);
+            const claim = yield* WikiStore.readClaim(suiteWikiScope(suiteId), claimId);
             updates.push({
               claimId,
               state: "applied",
@@ -1870,14 +1918,18 @@ const make = Effect.gen(function* () {
               dropReason: null,
             });
           }
-          yield* WikiStore.updateClaims(updates);
+          yield* WikiStore.updateClaims(suiteWikiScope(suiteId), updates);
           plan.outcome = "undone";
         }
-        yield* WikiStore.setRunPlanJson({ runId, planJson: encodeJson(allPlans) });
-        yield* WikiStore.setRunUndone({ runId, now });
+        yield* WikiStore.setRunPlanJson({
+          scope: suiteWikiScope(suiteId),
+          runId,
+          planJson: encodeJson(allPlans),
+        });
+        yield* WikiStore.setRunUndone({ scope: suiteWikiScope(suiteId), runId, now });
         yield* WikiStore.insertRunRow({
+          scope: suiteWikiScope(suiteId),
           runId: undoRunId,
-          suiteId,
           kind: "undo",
           trigger: "user",
           localDate,
@@ -1907,10 +1959,10 @@ const make = Effect.gen(function* () {
       settings.dailyRollover.time,
       settings.dailyRollover.timeZone,
     );
-    const pages = yield* WikiStore.listActivePages(suiteId).pipe(
+    const pages = yield* WikiStore.listActivePages(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki pages." })),
     );
-    const claims = yield* WikiStore.listAppliedClaims(suiteId).pipe(
+    const claims = yield* WikiStore.listAppliedClaims(suiteWikiScope(suiteId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
     const pageById = new Map(pages.map((page) => [page.pageId, page]));
@@ -1930,21 +1982,21 @@ const make = Effect.gen(function* () {
       ];
     });
     const memoryTexts = new Map(
-      (yield* WikiStore.listMemoryRows(suiteId).pipe(
+      (yield* SuiteWikiSources.listMemoryRows(suiteId).pipe(
         Effect.mapError(
           () => new SuiteWikiError({ reason: "Could not read the Suite's memories." }),
         ),
       )).map((row) => [row.key, row]),
     );
     const artifactTexts = new Map(
-      (yield* WikiStore.listArtifactRows(suiteId).pipe(
+      (yield* SuiteWikiSources.listArtifactRows(suiteId).pipe(
         Effect.mapError(
           () => new SuiteWikiError({ reason: "Could not read the Suite's artifacts." }),
         ),
       )).map((row) => [row.name, row]),
     );
     const kanbanTexts = new Map(
-      (yield* WikiStore.listDoneKanbanCards(suiteId).pipe(
+      (yield* SuiteWikiSources.listDoneKanbanCards(suiteId).pipe(
         Effect.mapError(
           () => new SuiteWikiError({ reason: "Could not read the Suite's Kanban cards." }),
         ),
@@ -1964,7 +2016,7 @@ const make = Effect.gen(function* () {
     ];
     const reportTexts = new Map<string, CurrentSource>();
     for (const ref of reportRefs) {
-      const row = yield* WikiStore.readReportText(ref).pipe(
+      const row = yield* SuiteWikiSources.readReportText(ref).pipe(
         Effect.mapError(
           () => new SuiteWikiError({ reason: "Could not read the Suite's reports." }),
         ),
@@ -2013,10 +2065,10 @@ const make = Effect.gen(function* () {
       suiteId,
       epoch,
       Effect.gen(function* () {
-        yield* WikiStore.updateQuoteStates(lintResult.quoteStates);
+        yield* WikiStore.updateQuoteStates(suiteWikiScope(suiteId), lintResult.quoteStates);
         yield* WikiStore.insertRunRow({
+          scope: suiteWikiScope(suiteId),
           runId,
-          suiteId,
           kind: "lint",
           trigger: "user",
           localDate,
@@ -2042,19 +2094,19 @@ const make = Effect.gen(function* () {
     ref: string,
   ) {
     if (kind === "memory") {
-      const row = yield* WikiStore.readMemoryText(suiteId, ref);
+      const row = yield* SuiteWikiSources.readMemoryText(suiteId, ref);
       return row === null ? null : { text: `${ref}: ${row.text}` };
     }
     if (kind === "artifact") {
-      const row = yield* WikiStore.readArtifactContent(suiteId, ref);
+      const row = yield* SuiteWikiSources.readArtifactContent(suiteId, ref);
       return row === null ? null : { text: row.content };
     }
     if (kind === "report") {
-      const row = yield* WikiStore.readReportText(ref);
+      const row = yield* SuiteWikiSources.readReportText(ref);
       return row === null || row.text === null ? null : { text: reportBody(row.text) };
     }
     if (kind === "kanban") {
-      const row = yield* WikiStore.readDoneKanbanCard(suiteId, ref);
+      const row = yield* SuiteWikiSources.readDoneKanbanCard(suiteId, ref);
       return row === null
         ? null
         : { text: renderKanbanCardSource(row, row.artifactNames, row.comments) };

@@ -19,7 +19,9 @@ import { toMemoryKind, toMemoryOrigin } from "../suite/SuiteService.ts";
 import { searchWikiPagesWithScores } from "../wiki/agentView.ts";
 import { renderStandingOrders } from "../wiki/render.ts";
 import { STANDING_ORDERS_SLUG } from "../wiki/types.ts";
+import * as SuiteWikiSources from "../wiki/SuiteWikiSources.ts";
 import * as WikiStore from "../wiki/WikiStore.ts";
+import { suiteWikiScope } from "../wiki/WikiTables.ts";
 import { selectArtifactCandidateNames } from "./suiteArtifactSearch.ts";
 import { searchKanbanSuite } from "./suiteKanbanSearch.ts";
 import {
@@ -207,8 +209,8 @@ const toWikiCitation = (row: WikiStore.WikiClaimRow, marker: string): WikiCitati
 
 /** The wiki pages a home Suite search ranks: active compiled pages plus the generated standing page. */
 const wikiPagesOfSuite = Effect.fn("SuiteSearch.wikiPages")(function* (suiteId: SuiteId) {
-  const rows = yield* WikiStore.listActivePages(suiteId);
-  const applied = yield* WikiStore.listAppliedClaims(suiteId);
+  const rows = yield* WikiStore.listActivePages(suiteWikiScope(suiteId));
+  const applied = yield* WikiStore.listAppliedClaims(suiteWikiScope(suiteId));
   const claimsByPage = new Map<string, Array<WikiStore.WikiClaimRow>>();
   for (const claim of applied) {
     if (claim.pageId === null) continue;
@@ -238,7 +240,7 @@ const wikiPagesOfSuite = Effect.fn("SuiteSearch.wikiPages")(function* (suiteId: 
       linkedFrom: [],
     } satisfies WikiPage;
   });
-  const memories = yield* WikiStore.listMemoryRows(suiteId);
+  const memories = yield* SuiteWikiSources.listMemoryRows(suiteId);
   const ownerEntries = memories
     .filter((memory) => memory.origin === "owner")
     .map((memory) => ({ key: memory.key, text: memory.text, updatedAt: memory.updatedAt }));
@@ -271,7 +273,7 @@ const searchWikiDomain = Effect.fn("SuiteSearch.wiki")(function* (input: {
   readonly limit: number;
 }) {
   const suiteId = input.suiteId as SuiteId;
-  const suite = yield* WikiStore.readSuiteRow(suiteId).pipe(
+  const suite = yield* SuiteWikiSources.readSuiteRow(suiteId).pipe(
     Effect.mapError(() => storeFailure("search the wiki")),
   );
   if (suite === null) {

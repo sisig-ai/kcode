@@ -28,7 +28,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SuiteWiki from "./SuiteWiki.ts";
-import { readWikiSummary, reserveCall } from "./WikiStore.ts";
+import { readWikiSummary } from "./SuiteWikiSources.ts";
+import { reserveCall } from "./WikiStore.ts";
+import { suiteWikiScope } from "./WikiTables.ts";
 
 const BASE_MS = Date.parse("2026-07-10T04:30:00.000Z");
 const CODEX: ModelSelection = {
@@ -825,27 +827,24 @@ it.effect("reserveCall day scope refuses at the daily cap, run scope checks the 
         VALUES ('run-b', 'suite-1', 'ingest', 'user', '2026-07-10', 'claimed', 0,
                 ${iso(BASE_MS)}, 0, ${iso(BASE_MS)})
       `;
-      const dayReserved = yield* reserveCall({
+      const dayReserved = yield* reserveCall(suiteWikiScope(SUITE), {
         runId: "run-b",
-        suiteId: SUITE,
         localDate: "2026-07-10",
         cap: 24,
         scope: "day",
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       assert.isFalse(dayReserved);
       assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 0);
-      const runReserved = yield* reserveCall({
+      const runReserved = yield* reserveCall(suiteWikiScope(SUITE), {
         runId: "run-b",
-        suiteId: SUITE,
         localDate: "2026-07-10",
         cap: Number.POSITIVE_INFINITY,
         scope: "run",
       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       assert.isTrue(runReserved);
       assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 1);
-      const runOverCap = yield* reserveCall({
+      const runOverCap = yield* reserveCall(suiteWikiScope(SUITE), {
         runId: "run-b",
-        suiteId: SUITE,
         localDate: "2026-07-10",
         cap: 1,
         scope: "run",

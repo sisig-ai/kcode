@@ -87,7 +87,7 @@ import * as Stream from "effect/Stream";
 import { deleteArtifactLinks, readKanbanSummary } from "../kanban/KanbanStore.ts";
 import { memoryFullReason } from "../maestro/memoryLimit.ts";
 import { memoryStamp, type ConsolidationEntry, type VerifiedOp } from "../consolidation/plan.ts";
-import { readWikiSummary } from "../wiki/WikiStore.ts";
+import { readWikiSummary } from "../wiki/SuiteWikiSources.ts";
 import {
   COMMITMENT_COLUMNS,
   type CommitmentRow,
