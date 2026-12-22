@@ -9266,6 +9266,7 @@
   "99f461386ef60b26": "Preparing report…",
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "9a1a91bc2415efcd": "Compiler chaque jour",
+  "c59eca64cc5aec8f": "Une fois par jour, KCode compile la nouvelle mémoire et les nouveaux Artefacts en modifications de wiki et applique les pages qui passent toutes les vérifications. Utilise des appels au modèle.",
   "9a26c77caf8469e4": "Aucun agent actif",
   "9a2772060dcbd67b": [
     [

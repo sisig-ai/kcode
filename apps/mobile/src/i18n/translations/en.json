@@ -9118,6 +9118,7 @@
   "99f461386ef60b26": "Preparing report…",
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "9a1a91bc2415efcd": "Compile daily",
+  "c59eca64cc5aec8f": "Once a day KCode compiles new memory and Artifacts into wiki changes and applies the pages that pass every check. Uses model calls.",
   "9a26c77caf8469e4": "No active agents",
   "9a2772060dcbd67b": [
     [

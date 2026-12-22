@@ -9167,6 +9167,7 @@
   "99f461386ef60b26": "Preparing report…",
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
   "9a1a91bc2415efcd": "Kompilera dagligen",
+  "c59eca64cc5aec8f": "En gång om dagen kompilerar KCode nytt minne och nya artefakter till wikiändringar och tillämpar sidorna som klarar alla kontroller. Använder modellanrop.",
   "9a26c77caf8469e4": "Inga aktiva agenter",
   "9a2772060dcbd67b": [
     [

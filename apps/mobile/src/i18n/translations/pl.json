@@ -9876,6 +9876,7 @@
   "99f461386ef60b26": "Preparing report…",
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "9a1a91bc2415efcd": "Kompiluj codziennie",
+  "c59eca64cc5aec8f": "Raz dziennie KCode kompiluje nową pamięć i artefakty w zmiany wiki i stosuje strony, które pomyślnie przejdą wszystkie kontrole. Używa wywołań modelu.",
   "9a26c77caf8469e4": "Brak aktywnych agentów",
   "9a2772060dcbd67b": [
     [

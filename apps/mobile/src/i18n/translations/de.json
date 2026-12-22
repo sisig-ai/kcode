@@ -9239,6 +9239,7 @@
   "99f461386ef60b26": "Preparing report…",
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "9a1a91bc2415efcd": "Täglich kompilieren",
+  "c59eca64cc5aec8f": "Einmal am Tag kompiliert KCode neue Erinnerungen und Artefakte zu Wiki-Änderungen und wendet die Seiten an, die alle Prüfungen bestehen. Verwendet Modellaufrufe.",
   "9a26c77caf8469e4": "Keine aktiven Agenten",
   "9a2772060dcbd67b": [
     [

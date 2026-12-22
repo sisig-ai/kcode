@@ -132,7 +132,11 @@ export function WikiSettingsSheet(props: {
           <ListToggleRow
             icon="calendar.badge.clock"
             label={gt`Compile daily`}
-            description={gt`Once a day KCode compiles new memory and Artifacts into proposed wiki changes and waits for your review. Uses model calls.`}
+            description={
+              autoApply.value
+                ? gt`Once a day KCode compiles new memory and Artifacts into wiki changes and applies the pages that pass every check. Uses model calls.`
+                : gt`Once a day KCode compiles new memory and Artifacts into proposed wiki changes and waits for your review. Uses model calls.`
+            }
             value={scheduleValue === "daily"}
             disabled={!props.canSetSchedule || !enabledValue || pending !== null}
             onValueChange={(next) => void changeSchedule(next)}
