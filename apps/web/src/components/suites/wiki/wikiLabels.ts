@@ -58,10 +58,15 @@ export const WIKI_RUN_PAGES_HELD_LABEL = ({ count }: { count: number }) =>
 export const WIKI_PAGE_HELD_TITLE = msg("Held for review");
 
 export const WIKI_PAGE_HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, Label> = {
-  owner: msg("This change touches one of your decisions, so it was not applied automatically."),
+  owner: msg("This page cites one of your decisions, so the change was not applied automatically."),
   contradiction: msg("Sources disagree here, so it was not applied automatically."),
   checks: msg("Part of this change failed a check, so it was not applied automatically."),
-  undone: msg("This change brings back one you undid, so it was not applied automatically."),
+  undone: msg(
+    "This change brings back one you undid or rejected, so it was not applied automatically.",
+  ),
+  waiting: msg(
+    "An earlier run already left this change for your review, so it was not applied automatically.",
+  ),
 };
 
 export const WIKI_FINDING_KIND_LABELS: Record<WikiFindingKind, Label> = {
@@ -118,6 +123,8 @@ export function wikiRunSummaryText(
   } else if (run.kind === "ingest") {
     if (counts.sources > 0) parts.push(resolve(SOURCE_PART({ count: counts.sources })));
     if (run.state === "planned") {
+      if (counts.pagesApplied > 0)
+        parts.push(resolve(PAGE_UPDATED_PART({ count: counts.pagesApplied })));
       if (counts.pagesPlanned > 0)
         parts.push(resolve(PAGE_PLANNED_PART({ count: counts.pagesPlanned })));
       if (counts.pagesRejected > 0)

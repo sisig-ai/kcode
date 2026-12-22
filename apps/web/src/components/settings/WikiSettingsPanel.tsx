@@ -225,7 +225,7 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
       return;
     }
     setScheduleOverride(result.value.schedule);
-    setAutoApplyOverride(result.value.autoApply ?? next);
+    setAutoApplyOverride(result.value.autoApply ?? false);
   };
 
   return (
@@ -390,7 +390,7 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
     setIndex({
       ...index,
       schedule: result.value.schedule,
-      autoApply: result.value.autoApply ?? next,
+      autoApply: result.value.autoApply ?? false,
     });
   };
 

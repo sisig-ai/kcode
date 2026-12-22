@@ -7296,7 +7296,7 @@
   "4afab85ec995a8cb": "Coincidencia actual",
   "4afd8160a8fd8615": "Una vez al día, KCode compila nueva memoria y Artefactos en cambios propuestos para el wiki y espera tu revisión. Usa llamadas al modelo.",
   "dd019b12c9275539": "Aplicar automáticamente",
-  "80412333a894faca": "Las ejecuciones diarias aplican las páginas que superan todas las comprobaciones. Una página que toca una de tus decisiones, cuyas fuentes no coinciden o que no supera una comprobación espera tu revisión. Puedes deshacer cualquier ejecución.",
+  "bb9bdbc608f1e2ca": "Las ejecuciones diarias aplican las páginas que superan todas las comprobaciones. Una página que cita una de tus decisiones, cuyas fuentes no coinciden o que no supera una comprobación espera tu revisión. Puedes deshacer una ejecución hasta que un cambio posterior toque sus páginas.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -19177,10 +19177,11 @@
   "6454e5d76e22158f": "Autoaplicado",
   "a2263909be76576d": [["count"], " en espera de revisión"],
   "b9ec4ef8cef47ae9": "En espera de revisión",
-  "e2934e26b707d22b": "Este cambio toca una de tus decisiones, así que no se aplicó automáticamente.",
+  "8ca544a2811cbcb9": "Esta página cita una de tus decisiones, así que el cambio no se aplicó automáticamente.",
   "4dbe2495194c59aa": "Las fuentes no coinciden aquí, así que no se aplicó automáticamente.",
   "03340e4ecac6214b": "Parte de este cambio no superó una comprobación, así que no se aplicó automáticamente.",
-  "df8eb389adbfd0d6": "Este cambio recupera uno que deshiciste, así que no se aplicó automáticamente.",
+  "2cf98b9a9900857f": "Este cambio recupera uno que deshiciste o rechazaste, así que no se aplicó automáticamente.",
+  "6ebafc319f8869fc": "Una ejecución anterior ya dejó este cambio para tu revisión, así que no se aplicó automáticamente.",
   "c1e424b1544bf550": "Detalles",
   "c1f54d3646d691c0": "Buscando skills del espacio de trabajo...",
   "c20dc0afc7217fec": "pull automático rama predeterminada checkout actual fast forward upstream",

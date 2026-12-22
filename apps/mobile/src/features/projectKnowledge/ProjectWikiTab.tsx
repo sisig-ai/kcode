@@ -52,10 +52,11 @@ const RUN_STATE_LABELS = {
 };
 
 const HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, string | Msg> = {
-  owner: msg("Touches one of your decisions."),
+  owner: msg("The page cites one of your decisions."),
   contradiction: msg("Sources disagree."),
   checks: msg("Failed a check."),
-  undone: msg("Brings back a change you undid."),
+  undone: msg("Brings back a change you undid or rejected."),
+  waiting: msg("An earlier run left this for your review."),
 };
 
 type RunAction = "apply" | "reject" | "undo";
@@ -545,7 +546,7 @@ function WikiRunSection(props: {
                   {gt`Held for review`}
                 </Text>
                 <Text className="text-xs text-foreground-muted">
-                  {gt`KCode applied the pages that passed every check. These pages wait for you because they touch one of your decisions, have sources that disagree, bring back a change you undid, or failed a check.`}
+                  {gt`KCode applied the pages that passed every check. The other pages wait for your review.`}
                 </Text>
               </View>
             ) : null}

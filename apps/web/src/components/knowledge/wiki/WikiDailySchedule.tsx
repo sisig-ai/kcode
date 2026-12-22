@@ -74,9 +74,9 @@ export function WikiAutoApplySwitch({
       }
       label={
         <T>
-          Daily runs apply the pages that pass every check. A page that touches one of your
-          decisions, has sources that disagree, or fails a check waits for your review. You can undo
-          any run.
+          Daily runs apply the pages that pass every check. A page that cites one of your decisions,
+          has sources that disagree, or fails a check waits for your review. You can undo a run
+          until a later change touches its pages.
         </T>
       }
       side="bottom"

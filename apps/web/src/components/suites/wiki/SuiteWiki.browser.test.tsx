@@ -731,7 +731,7 @@ it("shows a held page notice and undo for a planned auto run", async () => {
   await expect
     .element(
       screen.getByText(
-        "This change touches one of your decisions, so it was not applied automatically.",
+        "This page cites one of your decisions, so the change was not applied automatically.",
       ),
     )
     .toBeVisible();
@@ -758,9 +758,56 @@ it("shows the undone held reason on a pending page", async () => {
   await expect
     .element(
       screen.getByText(
-        "This change brings back one you undid, so it was not applied automatically.",
+        "This change brings back one you undid or rejected, so it was not applied automatically.",
       ),
     )
+    .toBeVisible();
+});
+
+it("shows the waiting held reason on a pending page", async () => {
+  const detail: WikiRunDetail = {
+    ...HELD_DETAIL,
+    pages: HELD_DETAIL.pages.map((page) =>
+      page.outcome === "pending" ? { ...page, heldReason: "waiting" } : page,
+    ),
+  };
+  await using screen = await mount({ runDetail: detail }, { slug: null, runId: "run-1" });
+
+  await expect
+    .element(
+      screen.getByText(
+        "An earlier run already left this change for your review, so it was not applied automatically.",
+      ),
+    )
+    .toBeVisible();
+});
+
+it("shows both applied and planned pages for a planned auto run in the activity list", async () => {
+  const plannedRun: WikiRunSummary = {
+    runId: "run-planned-auto",
+    kind: "ingest",
+    trigger: "daily",
+    state: "planned",
+    localDate: "2026-12-09",
+    calls: 2,
+    createdAt: ISO,
+    appliedAt: ISO,
+    summary: null,
+    undoesRunId: null,
+    counts: {
+      sources: 2,
+      pagesPlanned: 1,
+      pagesApplied: 3,
+      pagesRejected: 0,
+      pagesRestored: 0,
+      claimsWaiting: 0,
+      pagesHeld: 1,
+    },
+  };
+  await using screen = await mount({ runs: [plannedRun] });
+
+  await expect
+    .element(screen.getByText("2 sources, 3 pages updated, 1 page planned"))
     .toBeVisible();
 });
 

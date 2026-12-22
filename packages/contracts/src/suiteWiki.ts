@@ -133,6 +133,7 @@ export const WikiPagePlanHeldReason = Schema.Literals([
   "contradiction",
   "checks",
   "undone",
+  "waiting",
 ]);
 export type WikiPagePlanHeldReason = typeof WikiPagePlanHeldReason.Type;
 
