@@ -27,7 +27,7 @@ The **Wiki** tab holds cited pages built from the project's memory and Artifacts
 
 Turn on **Compile daily** in the Wiki tab or in **Settings → Wiki** to build once a day. A daily run stops at review and waits for your approval; it uses model calls and counts toward the unattended limits in **Settings → Wiki**.
 
-Turn on **Apply automatically**, next to **Compile daily** (on mobile, in **Wiki settings**), to let a daily run apply the pages that pass every check. A page that would change a paragraph citing one of your own memory entries, a page where sources disagree, and a page with a failed check wait for your review, and the run shows as **Auto-applied** with the number of pages held. **Undo** reverts what the run applied. See [Apply daily runs automatically](./suite-wiki.md#apply-daily-runs-automatically) for the full rules. By default the wiki uses the model of the project's newest thread. You can pin a model for all wikis in **Settings → Wiki**.
+Turn on **Apply automatically**, next to **Compile daily** (on mobile, in **Wiki settings**), to let a daily run apply the pages that pass every check. A page that cites one of your own memory entries, a page where sources disagree, a change you undid or rejected before, and a page with a failed check wait for your review, and the run shows as **Auto-applied** with the number of pages held. **Undo** reverts what the run applied, until a later change touches those pages. See [Apply daily runs automatically](./suite-wiki.md#apply-daily-runs-automatically) for the full rules. By default the wiki uses the model of the project's newest thread. You can pin a model for all wikis in **Settings → Wiki**.
 
 ## Projects on other machines
 

@@ -22,14 +22,17 @@ Turn on **Apply automatically**, next to **Compile daily**, to let a daily run a
 
 A daily run applies a page by itself only when every check passed. A page waits for your review instead when:
 
-- it would change a paragraph that cites one of your decisions,
+- the page cites one of your decisions and the change comes from another source, or the change would rewrite a paragraph that cites your decision,
 - two sources disagree about it,
-- it brings back a change you undid, or
+- it brings back a change you undid or rejected,
+- an earlier run already left the same change for your review, or
 - part of the change failed a check, such as a sentence with no citation.
 
-The run list marks these runs **Auto-applied** and shows how many pages are held for review. Open the run to approve or reject the held pages. A page that changed while the run was compiling is skipped, and its claims wait for the next run.
+The run list marks these runs **Auto-applied** and shows how many pages are held for review. Open the run to see why each page was held, then approve or reject it. A page that changed while the run was compiling is skipped, and its claims wait for the next run.
 
-**Undo this run** reverts everything an automatic run applied, even while some of its pages still wait for review. A plan that was already waiting when you turned the switch on stays in review.
+**Undo this run** reverts everything an automatic run applied, even while some of its pages still wait for review. Undo works until a later change touches one of the run's pages. A change you undo or reject is never applied automatically again; it comes back only as a page for you to review.
+
+A plan that was already waiting when you turned the switch on stays in review. An automatic run cannot tell that a new page disagrees with one of your decisions unless a page already cites that decision, so check **Standing orders** when a new page looks wrong.
 
 On a Suite shared with a linked machine, only the machine that currently runs the Suite compiles and applies.
 
