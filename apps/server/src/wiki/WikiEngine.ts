@@ -262,27 +262,40 @@ const parsePlans = (json: string | null): PagePlanRecord[] => {
   }
 };
 
-// Claims only a person may apply: they sit in a plan the user undid or rejected, or in a plan still waiting for review.
+// Claims a person owns: used and unused claims of undone or rejected plans, and of plans waiting for review.
+// Only pending plans are reviewable; a skipped plan that keeps its hold must be planned again.
 const reviewOwnedClaims = (
   runs: ReadonlyArray<WikiStore.WikiRunRow>,
   exceptRunId: string | null,
-): { readonly undone: ReadonlySet<string>; readonly waiting: ReadonlySet<string> } => {
+): {
+  readonly undone: ReadonlySet<string>;
+  readonly waiting: ReadonlySet<string>;
+  readonly reviewable: ReadonlySet<string>;
+} => {
   const undone = new Set<string>();
   const waiting = new Set<string>();
+  const reviewable = new Set<string>();
   for (const run of runs) {
     if (run.kind !== "ingest" || run.runId === exceptRunId) continue;
     for (const plan of parsePlans(run.planJson)) {
+      const claimIds = [
+        ...plan.used.map((used) => used.claimId),
+        ...plan.unused.map((unused) => unused.claimId),
+      ];
       if (plan.outcome === "undone" || plan.outcome === "rejected") {
-        for (const used of plan.used) undone.add(used.claimId);
+        for (const claimId of claimIds) undone.add(claimId);
       } else if (
         plan.outcome === "pending" ||
         (plan.outcome === "skipped" && plan.heldReason !== undefined)
       ) {
-        for (const used of plan.used) waiting.add(used.claimId);
+        for (const claimId of claimIds) waiting.add(claimId);
+        if (plan.outcome === "pending") {
+          for (const claimId of claimIds) reviewable.add(claimId);
+        }
       }
     }
   }
-  return { undone, waiting };
+  return { undone, waiting, reviewable };
 };
 
 const parseResult = (json: string | null): RunResult => {
@@ -954,7 +967,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           if (
             open.every(
               (claim) =>
-                reviewOwned.undone.has(claim.claimId) || reviewOwned.waiting.has(claim.claimId),
+                reviewOwned.undone.has(claim.claimId) || reviewOwned.reviewable.has(claim.claimId),
             )
           ) {
             return { runId: null, started: false };
@@ -1656,7 +1669,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           ),
           runId,
         )
-      : { undone: new Set<string>(), waiting: new Set<string>() };
+      : { undone: new Set<string>(), waiting: new Set<string>(), reviewable: new Set<string>() };
     const committed = yield* adapter
       .fence(
         scopeId,
@@ -1666,6 +1679,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           for (const plan of plans) {
             if (!selected(plan)) continue;
             if (options.auto) {
+              const claimIds = [
+                ...plan.used.map((used) => used.claimId),
+                ...plan.unused.map((unused) => unused.claimId),
+              ];
               const referenced = yield* WikiStore.listClaimsByIds(scopeOf(scopeId), [
                 ...plan.superseded,
                 ...plan.earlier,
@@ -1675,18 +1692,29 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                 scopeOf(scopeId),
                 plan.used.map((used) => used.claimId),
               );
-              const addsToOwnerPage =
+              const unusedClaims = yield* WikiStore.listClaimsByIds(
+                scopeOf(scopeId),
+                plan.unused.map((unused) => unused.claimId),
+              );
+              const pageHasOwnerClaim =
                 !plan.isNew &&
                 plan.pageId !== null &&
-                usedClaims.some((claim) => claim.sourceOrigin !== "owner") &&
                 (yield* WikiStore.listAppliedClaimsForPage(scopeOf(scopeId), plan.pageId)).some(
                   (claim) => claim.sourceOrigin === "owner",
                 );
+              const leavesOutOwnerClaim = unusedClaims.some(
+                (claim) => claim.sourceOrigin === "owner",
+              );
+              const mixesOwnerWithOther =
+                usedClaims.some((claim) => claim.sourceOrigin !== "owner") &&
+                (pageHasOwnerClaim || usedClaims.some((claim) => claim.sourceOrigin === "owner"));
               const heldReason = autoHoldReason(plan, {
                 removedOwnerClaim,
-                addsToOwnerPage,
-                usesUndoneClaim: plan.used.some((used) => reviewOwned.undone.has(used.claimId)),
-                usesWaitingClaim: plan.used.some((used) => reviewOwned.waiting.has(used.claimId)),
+                leavesOutOwnerClaim,
+                mixesOwnerWithOther,
+                pageHasOwnerClaim,
+                usesUndoneClaim: claimIds.some((claimId) => reviewOwned.undone.has(claimId)),
+                usesWaitingClaim: claimIds.some((claimId) => reviewOwned.waiting.has(claimId)),
               });
               if (heldReason !== null) {
                 plan.heldReason = heldReason;

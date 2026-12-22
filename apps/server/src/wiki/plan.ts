@@ -95,15 +95,19 @@ export function autoHoldReason(
   plan: { findings: ReadonlyArray<Finding>; droppedParagraphs: number },
   context: {
     removedOwnerClaim: boolean;
-    addsToOwnerPage: boolean;
+    leavesOutOwnerClaim: boolean;
+    mixesOwnerWithOther: boolean;
+    pageHasOwnerClaim: boolean;
     usesUndoneClaim: boolean;
     usesWaitingClaim: boolean;
   },
 ): HeldReason | null {
   if (
     context.removedOwnerClaim ||
-    context.addsToOwnerPage ||
-    plan.findings.some((finding) => finding.kind === "owner_conflict")
+    context.leavesOutOwnerClaim ||
+    context.mixesOwnerWithOther ||
+    (context.pageHasOwnerClaim &&
+      plan.findings.some((finding) => finding.kind === "owner_conflict"))
   ) {
     return "owner";
   }

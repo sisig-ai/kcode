@@ -80,6 +80,13 @@ const weaveReply = (input: {
     unused: input.unused ?? [],
   });
 
+const pendingLabelFor = (prompt: string, text: string): string => {
+  const line = prompt.split("\n").find((candidate) => candidate.includes(`): ${text}`));
+  const match = line === undefined ? null : /^\[\^(c\d+)\]/.exec(line);
+  if (match === null) throw new Error(`No pending claim for ${text}`);
+  return match[1]!;
+};
+
 const projectionOf = (threadId: ThreadId, model: ModelSelection | null) =>
   ({
     thread: {
@@ -3063,6 +3070,530 @@ it.effect(
           `)[0]?.body ?? "";
         assert.include(sBody, "The cache is cold.");
         assert.notInclude(sBody, "The cache is warm.");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "an auto run starts no later daily run when a held plan used one claim and left a sibling unused",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-held-unused-skip");
+    const THREAD = ThreadId.make("thread:suite-held-unused-skip");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedPageWithAppliedClaim(sql, {
+          tables: SUITE_WIKI_TEST_TABLES,
+          scopeId: String(SUITE),
+          pageId: "page-facts",
+          slug: "facts",
+          body: "## Facts\n\nThe cache is cold. [^s1]",
+          quote: "The cache is cold.",
+          claimId: "seed-claim-facts",
+        });
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is warm.");
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-b", "The cache is lukewarm.");
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, text }) => ({
+                unit: id,
+                claims: [claim({ text, quote: text, target: "facts" })],
+              })),
+            );
+          }
+          const used = pendingLabelFor(prompt, "The cache is warm.");
+          const unused = pendingLabelFor(prompt, "The cache is lukewarm.");
+          return weaveReply({
+            edits: [
+              { op: "replace_section", path: "Facts", text: `The cache is warm. [^${used}]` },
+            ],
+            uses: [{ marker: used, claim: used }],
+            unused: [{ claim: unused, reason: "duplicate_of_existing" }],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        const detail = yield* suiteWiki.readRun(SUITE, day1.runId);
+        const held = detail.pages.find((page) => page.slug === "facts");
+        assert.equal(held?.outcome, "pending");
+        assert.equal(held?.heldReason, "contradiction");
+        const callsAfterDay1 = harness.calls.length;
+        for (let day = 1; day <= 3; day += 1) {
+          yield* TestClock.setTime(BASE_MS + day * 86_400_000);
+          yield* WikiDailyPass.runDailyWikiPass();
+          yield* drain();
+        }
+        assert.equal(harness.calls.length, callsAfterDay1);
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 1);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a daily run after undo holds a plan that cites the previously unused claim as undone",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-undo-unused");
+    const THREAD = ThreadId.make("thread:suite-undo-unused");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is warm.");
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-b", "The cache is warm today.");
+        let reapply = false;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, ref, text }) => ({
+                unit: id,
+                claims: [
+                  claim({
+                    text,
+                    quote: text,
+                    newPage: {
+                      slug: ref === "suite-other" ? "other" : "facts",
+                      title: ref === "suite-other" ? "Other" : "Facts",
+                      category: "entities",
+                    },
+                  }),
+                ],
+              })),
+            );
+          }
+          if (prompt.includes('"slug":"other"')) {
+            return weaveReply({
+              edits: [{ op: "add_section", path: "Notes", text: "Other fact is durable. [^c1]" }],
+            });
+          }
+          const warm = pendingLabelFor(prompt, "The cache is warm.");
+          const today = pendingLabelFor(prompt, "The cache is warm today.");
+          const used = reapply ? today : warm;
+          const unused = reapply ? warm : today;
+          return weaveReply({
+            edits: [
+              {
+                op: "add_section",
+                path: "Facts",
+                text: reapply
+                  ? `The cache is warm today. [^${used}]`
+                  : `The cache is warm. [^${used}]`,
+              },
+            ],
+            uses: [{ marker: used, claim: used }],
+            unused: [{ claim: unused, reason: "duplicate_of_existing" }],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        assert.equal(day1.state, "applied");
+        yield* suiteWiki.undoRun(SUITE, day1.runId);
+        assert.lengthOf(
+          yield* sql<{ readonly slug: string }>`
+            SELECT slug FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'facts'
+          `,
+          0,
+        );
+        reapply = true;
+        yield* seedSuiteMemory(sql, SUITE, "suite-other", "Other fact is durable.");
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const runs = (yield* suiteRuns(sql, SUITE)).filter((run) => run.trigger === "daily");
+        assert.lengthOf(runs, 2);
+        const day2 = yield* suiteWiki.readRun(SUITE, runs[1]!.runId);
+        const held = day2.pages.find((page) => page.slug === "facts");
+        assert.equal(held?.outcome, "pending");
+        assert.equal(held?.heldReason, "undone");
+        assert.lengthOf(
+          yield* sql<{ readonly slug: string }>`
+            SELECT slug FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'facts'
+          `,
+          0,
+        );
+        const factClaims = yield* sql<{ readonly state: string }>`
+          SELECT state FROM wiki_claims
+          WHERE suite_id = ${SUITE} AND target_slug = 'facts'
+        `;
+        assert.lengthOf(factClaims, 2);
+        assert.isTrue(factClaims.every((row) => row.state === "pending"));
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a later weave that cites a sibling and lists a held contradiction claim as unused is held waiting",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-held-claim-unused");
+    const THREAD = ThreadId.make("thread:suite-held-claim-unused");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedPageWithAppliedClaim(sql, {
+          tables: SUITE_WIKI_TEST_TABLES,
+          scopeId: String(SUITE),
+          pageId: "page-facts",
+          slug: "facts",
+          body: "## Facts\n\nThe cache is cold. [^s1]",
+          quote: "The cache is cold.",
+          claimId: "seed-claim-facts",
+        });
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is warm.");
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-b", "The cache is lukewarm.");
+        let second = false;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, ref, text }) => ({
+                unit: id,
+                claims: [
+                  claim({
+                    text,
+                    quote: text,
+                    ...(ref === "suite-other"
+                      ? { newPage: { slug: "other", title: "Other", category: "entities" } }
+                      : { target: "facts" }),
+                  }),
+                ],
+              })),
+            );
+          }
+          if (prompt.includes('"slug":"other"')) {
+            return weaveReply({
+              edits: [{ op: "add_section", path: "Notes", text: "Other fact is durable. [^c1]" }],
+            });
+          }
+          const warm = pendingLabelFor(prompt, "The cache is warm.");
+          const lukewarm = pendingLabelFor(prompt, "The cache is lukewarm.");
+          if (!second) {
+            return weaveReply({
+              edits: [
+                { op: "replace_section", path: "Facts", text: `The cache is warm. [^${warm}]` },
+              ],
+              uses: [{ marker: warm, claim: warm }],
+              unused: [{ claim: lukewarm, reason: "duplicate_of_existing" }],
+            });
+          }
+          return weaveReply({
+            edits: [
+              {
+                op: "append_to_section",
+                path: "Facts",
+                text: `The cache is lukewarm. [^${lukewarm}]`,
+              },
+            ],
+            uses: [{ marker: lukewarm, claim: lukewarm }],
+            unused: [{ claim: warm, reason: "duplicate_of_existing" }],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        const day1Detail = yield* suiteWiki.readRun(SUITE, day1.runId);
+        assert.equal(
+          day1Detail.pages.find((page) => page.slug === "facts")?.heldReason,
+          "contradiction",
+        );
+        second = true;
+        yield* seedSuiteMemory(sql, SUITE, "suite-other", "Other fact is durable.");
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const runs = yield* suiteRuns(sql, SUITE);
+        assert.lengthOf(runs, 2);
+        const day2 = yield* suiteWiki.readRun(SUITE, runs[1]!.runId);
+        const held = day2.pages.find((page) => page.slug === "facts");
+        assert.equal(held?.outcome, "pending");
+        assert.equal(held?.heldReason, "waiting");
+        const claimRows = yield* sql<{ readonly text: string; readonly state: string }>`
+          SELECT text, state FROM wiki_claims
+          WHERE suite_id = ${SUITE} AND target_slug = 'facts'
+        `;
+        assert.lengthOf(
+          claimRows.filter((row) => row.state === "pending"),
+          2,
+        );
+        const body =
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'facts'
+          `)[0]?.body ?? "";
+        assert.include(body, "The cache is cold.");
+        assert.notInclude(body, "The cache is lukewarm.");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a skipped plan that kept its hold lets the next daily run re-plan the claim and then stops",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-skipped-held-replan");
+    const THREAD = ThreadId.make("thread:suite-skipped-held-replan");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedPageWithAppliedClaim(sql, {
+          tables: SUITE_WIKI_TEST_TABLES,
+          scopeId: String(SUITE),
+          pageId: "page-facts",
+          slug: "facts",
+          body: "## Facts\n\nThe cache is cold. [^s1]",
+          quote: "The cache is cold.",
+          claimId: "seed-claim-facts",
+        });
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is warm.");
+        let append = false;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, text }) => ({
+                unit: id,
+                claims: [claim({ text, quote: text, target: "facts" })],
+              })),
+            );
+          }
+          return weaveReply({
+            edits: [
+              {
+                op: append ? "append_to_section" : "replace_section",
+                path: "Facts",
+                text: "The cache is warm. [^c1]",
+              },
+            ],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        const day1Detail = yield* suiteWiki.readRun(SUITE, day1.runId);
+        assert.equal(
+          day1Detail.pages.find((page) => page.slug === "facts")?.heldReason,
+          "contradiction",
+        );
+        yield* sql`
+          UPDATE wiki_pages
+          SET revision = revision + 1, body = '## Facts\n\nChanged page body. [^s1]'
+          WHERE suite_id = ${SUITE} AND slug = 'facts'
+        `;
+        yield* suiteWiki.applyRun(SUITE, day1.runId, ["facts"]);
+        const rawPlan =
+          (yield* sql<{ readonly planJson: string | null }>`
+            SELECT plan_json AS "planJson" FROM wiki_runs WHERE run_id = ${day1.runId}
+          `)[0]?.planJson ?? "";
+        assert.include(rawPlan, '"outcome":"skipped"');
+        assert.include(rawPlan, '"heldReason":"contradiction"');
+        append = true;
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const runs = yield* suiteRuns(sql, SUITE);
+        assert.lengthOf(runs, 2);
+        const day2 = yield* suiteWiki.readRun(SUITE, runs[1]!.runId);
+        const replanned = day2.pages.find((page) => page.slug === "facts");
+        assert.equal(replanned?.outcome, "pending");
+        assert.equal(replanned?.heldReason, "waiting");
+        const callsAfterDay2 = harness.calls.length;
+        yield* TestClock.setTime(BASE_MS + 2 * 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.equal(harness.calls.length, callsAfterDay2);
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 2);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "an owner_conflict finding on a page with only non-owner claims is held as checks",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-owner-conflict-checks");
+    const THREAD = ThreadId.make("thread:suite-owner-conflict-checks");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedPageWithAppliedClaim(sql, {
+          tables: SUITE_WIKI_TEST_TABLES,
+          scopeId: String(SUITE),
+          pageId: "page-facts",
+          slug: "facts",
+          body: "## Facts\n\nThe cache is cold. [^s1]",
+          quote: "The cache is cold.",
+          claimId: "seed-claim-facts",
+        });
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is warm.");
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, text }) => ({
+                unit: id,
+                claims: [claim({ text, quote: text, target: "facts" })],
+              })),
+            );
+          }
+          return weaveReply({
+            edits: [
+              { op: "replace_section", path: "Facts", text: "" },
+              { op: "add_section", path: "Notes", text: "Other fact. [^c1]" },
+            ],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        const detail = yield* suiteWiki.readRun(SUITE, day1.runId);
+        const held = detail.pages.find((page) => page.slug === "facts");
+        assert.equal(held?.outcome, "pending");
+        assert.equal(held?.heldReason, "checks");
+        assert.isTrue(detail.findings.some((finding) => finding.kind === "owner_conflict"));
+        const body =
+          (yield* sql<{ readonly body: string }>`
+          SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'facts'
+        `)[0]?.body ?? "";
+        assert.include(body, "The cache is cold.");
+        assert.notInclude(body, "Other fact.");
+      }),
+    );
+  },
+);
+
+it.effect(
+  "an auto run holds mixed or owner-leaving plans and applies a new owner-only page",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-owner-claims");
+    const THREAD = ThreadId.make("thread:suite-owner-claims");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedSuiteMemory(sql, SUITE, "suite-owner-mixed", "Owner rule for mixed.");
+        yield* seedSuiteArtifact(sql, SUITE, "suite-member-mixed", "Member note for mixed.");
+        yield* seedSuiteMemory(sql, SUITE, "suite-owner-leaves", "Owner rule for leaves.");
+        yield* seedSuiteArtifact(sql, SUITE, "suite-member-leaves", "Member note for leaves.");
+        yield* seedSuiteMemory(sql, SUITE, "suite-owner-orders", "Owner orders are final.");
+        const slugFor = (ref: string): string => {
+          if (ref.includes("mixed")) return "mixed";
+          if (ref.includes("leaves")) return "leaves";
+          return "orders";
+        };
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, ref, text }) => {
+                const slug = slugFor(ref);
+                return {
+                  unit: id,
+                  claims: [
+                    claim({
+                      text,
+                      quote: text,
+                      ...(ref.includes("owner")
+                        ? { newPage: { slug, title: slug, category: "decisions" } }
+                        : { target: slug }),
+                    }),
+                  ],
+                };
+              }),
+            );
+          }
+          if (prompt.includes('"slug":"mixed"')) {
+            const owner = pendingLabelFor(prompt, "Owner rule for mixed.");
+            const member = pendingLabelFor(prompt, "Member note for mixed.");
+            return weaveReply({
+              edits: [
+                {
+                  op: "add_section",
+                  path: "Rules",
+                  text: `Owner rule for mixed. [^${owner}]\n\nMember note for mixed. [^${member}]`,
+                },
+              ],
+              uses: [
+                { marker: owner, claim: owner },
+                { marker: member, claim: member },
+              ],
+              unused: [],
+            });
+          }
+          if (prompt.includes('"slug":"leaves"')) {
+            const owner = pendingLabelFor(prompt, "Owner rule for leaves.");
+            const member = pendingLabelFor(prompt, "Member note for leaves.");
+            return weaveReply({
+              edits: [
+                {
+                  op: "add_section",
+                  path: "Rules",
+                  text: `Member note for leaves. [^${member}]`,
+                },
+              ],
+              uses: [{ marker: member, claim: member }],
+              unused: [{ claim: owner, reason: "off_topic" }],
+            });
+          }
+          if (prompt.includes('"slug":"orders"')) {
+            const owner = pendingLabelFor(prompt, "Owner orders are final.");
+            return weaveReply({
+              edits: [
+                { op: "add_section", path: "Rules", text: `Owner orders are final. [^${owner}]` },
+              ],
+              uses: [{ marker: owner, claim: owner }],
+              unused: [],
+            });
+          }
+          return fallbackReply(prompt);
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        const detail = yield* suiteWiki.readRun(SUITE, day1.runId);
+        assert.equal(day1.state, "planned");
+        const mixed = detail.pages.find((page) => page.slug === "mixed");
+        const leaves = detail.pages.find((page) => page.slug === "leaves");
+        const orders = detail.pages.find((page) => page.slug === "orders");
+        assert.equal(mixed?.outcome, "pending");
+        assert.equal(mixed?.heldReason, "owner");
+        assert.equal(leaves?.outcome, "pending");
+        assert.equal(leaves?.heldReason, "owner");
+        assert.equal(orders?.outcome, "applied");
+        const pages = yield* sql<{ readonly slug: string; readonly body: string }>`
+        SELECT slug, body FROM wiki_pages WHERE suite_id = ${SUITE}
+      `;
+        assert.deepEqual(
+          pages.map((page) => page.slug),
+          ["orders"],
+        );
+        assert.include(pages[0]?.body ?? "", "Owner orders are final.");
       }),
     );
   },
