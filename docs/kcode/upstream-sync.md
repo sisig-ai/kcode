@@ -1,6 +1,6 @@
 # Upstream sync
 
-KCode is a private fork of T3 Code (`upstream`, https://github.com/pingdotgg/t3code). Upstream has no `stable` branch. A stable release is a tag `vX.Y.Z` with no `-nightly` or `-preview` suffix. KCode last merged `v0.1.14`, then `v0.1.16`.
+KCode is a private fork of T3 Code (`upstream`, https://github.com/pingdotgg/t3code). Upstream has no `stable` branch. A stable release is a tag `vX.Y.Z` with no `-nightly` or `-preview` suffix. KCode last merged `v0.1.14`, `v0.1.16`, and `v0.1.17`.
 
 The procedure lives in `.agents/skills/update-from-upstream/SKILL.md`. This page records the decisions behind it and the traps to check.
 
@@ -46,6 +46,42 @@ Mapping for the `v0.1.16` merge:
 | 135 ScheduledTaskGateScript         | 158      |
 
 KCode ids 131 to 153 (131 Suites through 153 SemanticSearch) are unchanged. The next upstream migration (upstream id 136) becomes KCode id 159. The offset stays 23 until KCode adds its own migration. That migration takes the next free id and raises the offset by one.
+
+Mapping for the `v0.1.17` merge (offset +24):
+
+KCode's own `159_ProjectKnowledge` migration preceded the upstream batch and took id 159. Upstream's id 134 (`RefreshLinkLabelSearchText`) rowid performance update was ported to KCode id 157. Upstream ids 136 to 164 map to KCode ids 160 to 188 with the same names.
+
+| Upstream id and name                 | KCode id |
+| ------------------------------------ | -------- |
+| 136 DropUnusedNodeAndTurnItemIndexes | 160      |
+| 137 EffectClaimIndex                 | 161      |
+| 138 ActiveShellIndexDelegatedFrom    | 162      |
+| 139 TurnItemFoldPlanningIndexes      | 163      |
+| 140 LimitRecoveryWakeIndex           | 164      |
+| 141 PendingHandoffIndex              | 165      |
+| 142 ThreadWorktreeLookupIndex        | 166      |
+| 143 IssueThreadIndex                 | 167      |
+| 144 ScheduledTaskSendMode            | 168      |
+| 145 SubagentResultTransferIndex      | 169      |
+| 146 EffectOutboxPruneIndex           | 170      |
+| 147 WorkflowStepThreadIndex          | 171      |
+| 148 HomeWidgets                      | 172      |
+| 149 HomeWidgetInlineWorkOutput       | 173      |
+| 150 ActiveThreadGroupIndex           | 174      |
+| 151 WebhookTaskDueIndex              | 175      |
+| 152 GuestShareLookupIndex            | 176      |
+| 153 RunUpdatedEventIndex             | 177      |
+| 154 WorkflowRunsByWorkflowIndex      | 178      |
+| 155 WorkflowExpiryIndexes            | 179      |
+| 156 WorkflowRunningStepIndex         | 180      |
+| 157 FreshContextRunIndex             | 181      |
+| 158 WorkflowRunsParentWaitIndex      | 182      |
+| 159 LiveRunForkIndex                 | 183      |
+| 160 ProjectSettledThreadsIndex       | 184      |
+| 161 TimelineHistoryReadIndexes       | 185      |
+| 162 LegacyCommandReceiptsIndex       | 186      |
+| 163 ThreadMessageCjkSearch           | 187      |
+| 164 ProviderThreadNativeIdIndex      | 188      |
 
 ## Rename script trap
 

@@ -21,6 +21,7 @@ import {
   MAESTRO_PROJECT_ID,
   ProjectId,
   ProviderInstanceId,
+  SourceControlProviderKind,
   ThreadId,
   type ScopedThreadRef,
 } from "@kcode/contracts";
@@ -29,6 +30,7 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
+import type { ReactNode } from "react";
 
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -39,6 +41,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
+import { useEnvironmentIdentities } from "../state/environments";
 import {
   readEnvironmentServerConfigLoaded,
   readThreadShell,
@@ -56,6 +59,7 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { NESTED_ROW_HEIGHT_REM, SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -102,7 +106,7 @@ vi.mock("../commandPaletteBus", () => ({
 }));
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
-  SidebarChromeFooter: () => null,
+  SidebarChromeFooter: (props: { projects?: ReactNode }) => props.projects ?? null,
 }));
 
 function project(id: string): Project {
@@ -153,6 +157,57 @@ describe("sidebar header new thread", () => {
     expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
     expect(startThread).not.toHaveBeenCalled();
   });
+});
+
+it("hides and restores an environment's threads and drafts from the project picker", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const ui = useUiStateStore.getState();
+  const drafts = useComposerDraftStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  stack.defer(() => useComposerDraftStore.setState(drafts, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  const local = project("web");
+  const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Laptop" },
+    { environmentId: remote.environmentId, label: "Studio" },
+  ]);
+  vi.mocked(useProjects).mockReturnValue([local, remote]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threadShell(local.id, 0),
+    { ...threadShell(remote.id, 1), environmentId: remote.environmentId },
+  ]);
+  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  const draftId = DraftId.make("studio-draft");
+  drafts.setProjectDraftThreadId(scopeProjectRef(remote.environmentId, remote.id), draftId, {
+    threadId: ThreadId.make("studio-thread"),
+  });
+  drafts.setPrompt(draftId, "Unsent on Studio");
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const draft = screen.getByTestId("sidebar-draft-row");
+  const remoteThread = screen.getByText("Thread 1").first();
+  await expect.element(draft).toBeInTheDocument();
+  await expect.element(remoteThread).toBeInTheDocument();
+  await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "All environments" }).click();
+  await page.getByRole("checkbox", { name: "Studio" }).click();
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(remoteThread).not.toBeInTheDocument();
+  await expect.element(draft).not.toBeInTheDocument();
+  await page.getByRole("checkbox", { name: "All environments" }).click();
+  await expect.element(remoteThread).toBeInTheDocument();
+  await expect.element(draft).toBeInTheDocument();
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
@@ -650,6 +705,7 @@ describe("sidebar settled pagination", () => {
         ],
       ]),
     );
+    stack.defer(() => vi.mocked(useServerConfigs).mockReset());
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -682,6 +738,97 @@ describe("sidebar settled pagination", () => {
     await act(() => (retryButton.element() as HTMLButtonElement).click());
     await expect.element(moreButton).toBeInTheDocument();
     expect(settledRows()).toBe(35);
+  });
+
+  // regression: #55393 one offline environment's failed page blocked revealing rows other environments already loaded
+  it("reveals loaded rows while another environment's page has failed", async () => {
+    using stack = new DisposableStack();
+    const showSettledKey = preserveShowSettledThreads(stack);
+    localStorage.setItem(showSettledKey, "false");
+    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+      ...originalShelf(input),
+      isListed: () => true,
+      failed: true,
+      retry: () => {},
+    }));
+    const activeProject = project("active");
+    const threads = Array.from({ length: 70 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`settled-${String(index).padStart(2, "0")}`),
+        title: `Settled thread ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockReset());
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Projects options" }));
+    await userEvent.click(page.getByRole("menuitemcheckbox", { name: "Show settled threads" }));
+    await userEvent.keyboard("{Escape}");
+    const settledRows = () =>
+      screen.container.querySelectorAll('[data-testid="sidebar-row-folder"]').length;
+    const more = () =>
+      screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
+    await userEvent.click(screen.getByRole("button", { name: "Show 4 more", exact: true }));
+    await expect.poll(() => more()).not.toBeNull();
+    expect(settledRows()).toBe(10);
+
+    await act(() => more().click());
+
+    await expect.poll(settledRows).toBe(35);
+  });
+});
+
+describe("sidebar settled placement", () => {
+  // regression: #57384 a settled thread showed in Active while its environment's config was missing
+  it("keeps a settled thread in Settled while its environment's config has not loaded", async () => {
+    using stack = new DisposableStack();
+    const showSettledKey = preserveShowSettledThreads(stack);
+    localStorage.setItem(showSettledKey, "false");
+    const activeProject = project("active");
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    stack.defer(() => vi.mocked(useServerConfigs).mockReset());
+    await using screen = await renderSidebar(
+      [activeProject],
+      [
+        makeThreadFixture({
+          environmentId: activeProject.environmentId,
+          projectId: activeProject.id,
+          id: ThreadId.make("settled-thread"),
+          title: "Settled thread",
+          settledOverride: "settled",
+          settledAt: "2026-01-01T00:00:00.000Z",
+        }),
+      ],
+    );
+    await expect.element(screen.getByText("No threads yet")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Settled thread");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show settled threads", exact: true }),
+    );
+
+    await expect.element(screen.getByText("Settled thread")).toBeVisible();
   });
 });
 
@@ -1037,6 +1184,18 @@ describe("sidebar project folders", () => {
       settledOverride: "settled",
       settledAt: "2026-01-01T00:00:00.000Z",
     });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          alpha.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockReset());
     await using screen = await renderSidebar(
       [alpha, beta],
       [alphaActive, alphaSettled, betaSettled],
@@ -1096,5 +1255,79 @@ describe("sidebar project folders", () => {
       screen.getByRole("button", { name: "Show settled threads", exact: true }),
     );
     await expect.element(screen.getByText("Alpha settled only")).toBeVisible();
+  });
+});
+
+describe("sidebar thread hover card", () => {
+  it("lays a right-to-left machine name out right to left", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const machineName = "حاسوب المكتب الرئيسي في الطابق الثاني";
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: activeProject.environmentId, label: machineName },
+      // A single environment's name stays out of the card, so a second one keeps the line present.
+      { environmentId: EnvironmentId.make("other"), label: "Other" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+
+    await userEvent.hover(screen.getByText("Thread 0").first());
+
+    const cardLine = () =>
+      Array.from(document.querySelectorAll('[data-slot="tooltip-popup"] .truncate')).find(
+        (element) => element.textContent === machineName,
+      );
+    await expect.poll(() => cardLine()?.getAttribute("dir")).toBe("rtl");
+  });
+});
+
+describe("sidebar thread project name", () => {
+  // regression: #57096 a thread in a repository's subfolder project showed the repository's name
+  it("names a subfolder project, not its repository group, on the thread row", async () => {
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example-org/demo-repo",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example-org/demo-repo.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+      owner: "example-org",
+      name: "demo-repo",
+      displayName: "example-org/demo-repo",
+      rootPath: "/projects/demo-repo",
+    };
+    const root = {
+      ...project("demo-repo"),
+      workspaceRoot: "/projects/demo-repo",
+      repositoryIdentity,
+    };
+    const storefront = {
+      ...project("storefront"),
+      workspaceRoot: "/projects/demo-repo/apps/storefront",
+      repositoryIdentity,
+    };
+    vi.mocked(useProjects).mockReturnValue([root, storefront]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(storefront.id, 0)]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
+      .toBeInTheDocument();
   });
 });

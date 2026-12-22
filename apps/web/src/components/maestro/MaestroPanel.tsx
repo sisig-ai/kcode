@@ -16,19 +16,14 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
-import { T, msg } from "gt-react";
+import { T, msg, useMessages } from "gt-react";
 import { environmentCatalog } from "~/connection/catalog";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { m } from "~/i18n/messages";
 import { isElectron } from "~/env";
 import { orchestrationEnvironment } from "~/state/orchestration";
-import { threadEnvironment } from "~/state/threads";
+import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useEnvironment } from "~/state/environments";
-import {
-  useQuietThreadShells,
-  useThreadShell,
-  useThreadShellsForProjectRefs,
-} from "~/state/entities";
+import { useQuietThreadShells, useThreadShell } from "~/state/entities";
 import { useEnvironmentShellHasSnapshot } from "~/state/shell";
 import { useArchivedThreadSnapshots } from "~/lib/archivedThreadsState";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
@@ -112,6 +107,7 @@ function reportMaestroFailure(title: string) {
  * the environment's durable Maestro conversation.
  */
 export function MaestroPanel(props: MaestroPanelProps) {
+  const m = useMessages();
   const { environmentId, environments, onEnvironmentChange } = props;
   const presentation = props.presentation ?? "floating";
   const viewportWidth = props.presentation === "embedded" ? 0 : props.viewportWidth;
@@ -255,7 +251,9 @@ export function MaestroPanel(props: MaestroPanelProps) {
   }, [connectionGeneration, ensureKey, ensureMaestro, environmentId, setThreadRef]);
 
   const projectRefs = [{ environmentId, projectId: MAESTRO_PROJECT_ID }];
-  const conversationShells = useThreadShellsForProjectRefs(projectRefs);
+  const conversationShells = useAtomValue(
+    environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs),
+  );
   const conversations: ReadonlyArray<MaestroChatEntry> = conversationShells
     .filter((shell) => shell.archivedAt === null)
     .map((shell) => ({

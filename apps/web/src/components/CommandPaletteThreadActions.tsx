@@ -63,6 +63,7 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
   "rename",
   "project-settings",
   "project-knowledge",
+  "copy-thread",
 ]);
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {

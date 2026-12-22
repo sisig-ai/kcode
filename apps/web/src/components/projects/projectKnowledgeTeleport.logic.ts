@@ -1,8 +1,8 @@
 import { projectKnowledgeErrorCode } from "@kcode/client-runtime/state/project-knowledge-snapshot-file";
 import type { ProjectKnowledgeSnapshot } from "@kcode/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function serializeProjectKnowledgeSnapshot(snapshot: ProjectKnowledgeSnapshot): string {
   return JSON.stringify(snapshot, null, 2);
@@ -18,7 +18,7 @@ function snapshotErrorMessage(error: unknown): string | null {
 
 export function inspectProjectKnowledgeSnapshotErrorMessage(
   error: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const message = snapshotErrorMessage(error);
   switch (projectKnowledgeErrorCode(error)) {
@@ -41,7 +41,7 @@ export function inspectProjectKnowledgeSnapshotErrorMessage(
 
 export function importProjectKnowledgeSnapshotErrorMessage(
   error: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const message = snapshotErrorMessage(error);
   switch (projectKnowledgeErrorCode(error)) {

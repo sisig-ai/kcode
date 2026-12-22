@@ -1,12 +1,13 @@
 import { foldSearchText } from "@kcode/shared/path";
 import {
   displayedPlanMarkdown,
+  planCodeFenceOpenAfterLine,
   proposedPlanTitle,
   proposedPlanTitleMarkdown,
 } from "@kcode/shared/proposedPlanText";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 import { downloadTextFile } from "./lib/downloadFile";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
@@ -14,7 +15,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   options?: {
     maxLines?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
@@ -22,7 +23,6 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   const previewLines: string[] = [];
   let visibleLineCount = 0;
   let hasMoreContent = false;
-  let openFence: { marker: string; indent: string } | null = null;
 
   for (const [index, line] of lines.entries()) {
     const isVisibleLine = index !== separatorLine && line.trim().length > 0;
@@ -34,20 +34,6 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
     if (isVisibleLine) {
       visibleLineCount += 1;
     }
-    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(line);
-    const fence = match?.[2] ?? match?.[3];
-    if (match === null || fence === undefined) {
-      continue;
-    }
-    if (openFence === null) {
-      openFence = { marker: fence, indent: match[1] ?? "" };
-    } else if (
-      fence[0] === openFence.marker[0] &&
-      fence.length >= openFence.marker.length &&
-      line.trim() === fence
-    ) {
-      openFence = null;
-    }
   }
 
   while (previewLines.length > 0 && previewLines.at(-1)?.trim().length === 0) {
@@ -58,11 +44,11 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
     return proposedPlanTitleMarkdown(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
   }
 
-  if (openFence !== null) {
-    previewLines.push(openFence.indent + openFence.marker);
-  }
-
   if (hasMoreContent) {
+    if (previewLines.some((line) => line.includes("```") || line.includes("~~~"))) {
+      const closingFence = planCodeFenceOpenAfterLine(markdown, previewLines.length - 1);
+      if (closingFence !== null) previewLines.push(closingFence);
+    }
     previewLines.push("", "...");
   }
 
@@ -90,6 +76,8 @@ function sanitizePlanFileSegment(input: string): string {
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
     .replace(/^-+/, "");
   const sanitized = truncateUtf8(slug, MAX_PLAN_FILE_SEGMENT_BYTES).replace(/-+$/, "");
+  // Windows reserves device names even when followed by .md.
+  if (/^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/.test(sanitized)) return `${sanitized}-plan`;
   return sanitized.length > 0 ? sanitized : "plan";
 }
 

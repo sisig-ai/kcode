@@ -130,6 +130,8 @@ export function MaestroThreadSurface(props: {
     };
   })();
 
+  const detailError = Option.getOrNull(detailState.error);
+
   const onStopThread = useCallback(() => {
     if (selectedThread === null || composer.interruptibleRunId === null) return;
     return interruptTurn({
@@ -147,7 +149,10 @@ export function MaestroThreadSurface(props: {
           <View className="flex-1 justify-center px-6">
             <EmptyState
               title={props.labels.unreachableTitle}
-              detail={Option.getOrNull(detailState.error) ?? props.labels.unreachableDetail}
+              detail={
+                (detailError === null ? null : threadErrorText(detailError, messages)) ??
+                props.labels.unreachableDetail
+              }
               actionLabel={gt`Reconnect environment`}
               onAction={() => onReconnectEnvironment(environmentId)}
             />
@@ -165,7 +170,7 @@ export function MaestroThreadSurface(props: {
   };
   const contentPresentation = projectThreadContentPresentation({
     hasDetail: selectedThreadDetail !== null,
-    detailError: Option.getOrNull(detailState.error),
+    detailError: detailError === null ? null : threadErrorText(detailError, messages),
     detailDeleted: detailState.status === "deleted",
     connectionState,
     resolve: messages,
@@ -184,7 +189,6 @@ export function MaestroThreadSurface(props: {
         environmentLabel={selection.selectedEnvironmentConnection?.environmentLabel ?? null}
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
-        selectedThreadFeed={composer.selectedThreadFeed}
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={composer.activeWorkStartedAt}

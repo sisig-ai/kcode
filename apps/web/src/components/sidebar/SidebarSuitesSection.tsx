@@ -24,7 +24,6 @@ import { Fragment, type MouseEvent as ReactMouseEvent, type ReactNode, useState 
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { m } from "../../i18n/messages";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
@@ -345,7 +344,7 @@ function SuiteRow({
         type: "error",
         title: gt`Failed to update the Suite`,
         description:
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+          thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? gt`An error occurred.`,
       });
     }
   };

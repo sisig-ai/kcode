@@ -1,6 +1,6 @@
 import { isCoordinatorRole, type AgentFeedbackMode, type AgentRole } from "@kcode/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
-import type { ProviderAdapterV2RuntimePolicy } from "@kcode/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterRuntimePolicy } from "@kcode/provider-core/server/ProviderAdapter";
 import {
   buildAdvisorBlock,
   buildAgentInstructionsBlock,
@@ -23,6 +23,7 @@ export interface KCodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
+  readonly homeWidgets?: boolean;
 }
 
 const normalizeAvailability = (
@@ -52,7 +53,7 @@ export interface CodexRuntimeInfo {
   readonly agentInstructions?: string | undefined;
   readonly replaceGlobalAgentInstructions?: boolean | undefined;
   /** The thread's advisor guidance, when one resolves active. */
-  readonly advisor?: ProviderAdapterV2RuntimePolicy["advisor"];
+  readonly advisor?: ProviderAdapterRuntimePolicy["advisor"];
   /** This project shares standing knowledge through the project_* tools. */
   readonly projectKnowledge?: boolean | undefined;
 }
@@ -150,12 +151,13 @@ export function buildCodexAdditionalContext(
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      KCodeOrchestrationSections(availability.nativeSubagents, { themeRouting: true }).map(
-        (section, index) => [
-          `kcode_code_orchestration_${String(index + 1).padStart(2, "0")}`,
-          entry(section),
-        ],
-      ),
+      KCodeOrchestrationSections(availability.nativeSubagents, {
+        themeRouting: true,
+        widgetRouting: availability.homeWidgets === true,
+      }).map((section, index) => [
+        `kcode_code_orchestration_${String(index + 1).padStart(2, "0")}`,
+        entry(section),
+      ]),
     ),
     ...Object.fromEntries(
       splitAcrossEntries(

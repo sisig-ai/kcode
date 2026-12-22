@@ -74,7 +74,8 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  useVisibleThreadShells: () => entities.threads,
+  usePaletteThreadShells: () => entities.threads,
+  readVisibleThreadShells: () => entities.threads,
 }));
 vi.mock("../state/use-atom-command", async (original) => {
   const actual = await original<typeof import("../state/use-atom-command")>();

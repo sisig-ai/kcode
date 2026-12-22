@@ -82,7 +82,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("150 Suite Wiki", (it
         before.set(table, yield* sql.unsafe<Record<string, unknown>>(`SELECT * FROM "${table}"`));
       }
 
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 150 });
 
       // The only changes to an existing row are the new columns, and wiki_enabled starts at 0.
       const stripNewColumn = (row: Record<string, unknown>) =>
@@ -142,7 +142,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("150 Suite Wiki", (it
             .pipe(Effect.map((rows) => [table, rows] as const)),
         { concurrency: 1 },
       );
-      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 150 }), []);
       for (const [table, rows] of wikiRows) {
         assert.deepStrictEqual(yield* sql.unsafe(`SELECT * FROM "${table}"`), rows, table);
       }

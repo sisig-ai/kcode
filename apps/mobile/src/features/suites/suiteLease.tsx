@@ -11,7 +11,7 @@ import type {
   ControlPlaneTransfer,
   EnvironmentId,
 } from "@kcode/contracts";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { mSource, msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -22,7 +22,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { controlPlaneCommands, useControlPlaneSnapshot } from "../../state/controlPlane";
 import { useEnvironments } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -60,7 +60,7 @@ export function transferTargetEnvironmentId(lease: ControlPlaneLease): Environme
 
 export function controlPlaneTransferStatusLabel(
   transfer: Pick<ControlPlaneTransfer, "status" | "error">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (transfer.status) {
     case "preparing":
@@ -97,7 +97,7 @@ const OWNERSHIP_TONE_CLASS_NAME = {
 export function suiteOwnershipLabel(
   lease: ControlPlaneLease,
   targetLabel: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (lease.state) {
     case "active":

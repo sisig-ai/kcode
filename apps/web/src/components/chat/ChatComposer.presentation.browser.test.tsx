@@ -190,7 +190,7 @@ function composerProps(
     composerFilesRef: { current: [] },
     composerTerminalContextsRef: { current: [] },
     composerRef: { current: null },
-    onPageScrollKeyDown: noop,
+    onPageScrollKeyDown: () => false,
     onPageScrollKeyUp: noop,
     onPageScrollRelease: noop,
     editingQueuedAttachments: null,

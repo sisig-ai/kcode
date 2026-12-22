@@ -20,6 +20,7 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
+import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import {
@@ -272,6 +273,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
+  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -317,7 +319,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   };
 
   return (
-    <SidebarMenu className="flex-row flex-wrap items-center">
+    <SidebarMenu className="flex-row flex-wrap items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
       {projects !== undefined ? (
         <SidebarMenuItem className="shrink-0">{projects}</SidebarMenuItem>
       ) : null}
@@ -356,7 +358,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             onClick={handleEnvironmentsClick}
           />
           <SidebarUtilityItem
-            icon={<SettingsIcon />}
+            icon={
+              <>
+                <SettingsIcon />
+                {hasMcpFailures ? (
+                  <span
+                    aria-hidden
+                    className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
+                  />
+                ) : null}
+              </>
+            }
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
@@ -395,7 +407,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   projects?: ReactNode;
 }) {
   return (
-    <SidebarFooter>
+    <SidebarFooter className="@container">
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarHostPressureWarning />

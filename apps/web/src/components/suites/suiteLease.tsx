@@ -11,11 +11,11 @@ import type {
   ControlPlaneTransfer,
   EnvironmentId,
 } from "@kcode/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import { LockIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { controlPlaneCommands, useControlPlaneSnapshot } from "~/state/controlPlane";
 import { useEnvironments } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -75,7 +75,7 @@ export function transferTargetEnvironmentId(lease: ControlPlaneLease): Environme
 
 export function controlPlaneTransferStatusLabel(
   transfer: Pick<ControlPlaneTransfer, "status" | "error">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (transfer.status) {
     case "preparing":

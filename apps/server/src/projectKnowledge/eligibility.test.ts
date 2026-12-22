@@ -22,7 +22,7 @@ const layerManagedFolders = (
   Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
     scratchRoot: Effect.succeedNone,
     settledScratchRoot: Effect.succeedNone,
-    ensureScratchProject: Effect.die("unused ensureScratchProject"),
+    ensureScratchProject: Effect.succeed({ projectId: ordinary }),
     isScratchProject: (projectId) => Effect.succeed(scratchProjects.has(projectId)),
     scratchProjectState: (projectId) =>
       Effect.succeed(
@@ -34,7 +34,8 @@ const layerManagedFolders = (
       ),
     folderForThread: () => Effect.succeedNone,
     namedProjectsRoot: "/projects",
-    createNamedProject: () => Effect.die("unused createNamedProject"),
+    createNamedProject: () =>
+      Effect.succeed({ projectId: ordinary, workspaceRoot: "/projects/ordinary" }),
   });
 
 const layerTest = (

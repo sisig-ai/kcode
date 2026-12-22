@@ -73,7 +73,7 @@ test(
       } as typeof WebSocket.prototype.addEventListener;
     });
 
-    await kcode.open("/");
+    await kcode.open("/", { threadDetailsItems: { gitActions: true } });
     const actions = screen.getByRole("button", "Git action options");
     await actions.tap();
     await screen.getByRole("menuitem", "Commit", { exact: true }).tap();

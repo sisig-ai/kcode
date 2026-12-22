@@ -1,17 +1,21 @@
+import * as AWS from "@alchemy.run/aws";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Alchemy from "alchemy";
+import * as Layer from "effect/Layer";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as Secrets from "alchemy/Secrets";
-import { WriterSecrets } from "./src/deploymentConfig.ts";
 import * as Worker from "./src/worker.ts";
 
 export default Alchemy.Stack(
   "KCodeTaskCache",
   {
     providers: Cloudflare.providers(),
-    state: Cloudflare.state(),
-    secrets: [Secrets.DotEnv(), Secrets.ProcessEnv(), WriterSecrets],
+    // Secrets are sealed client-side under infra/state-key's KMS key before they reach the store.
+    state: Cloudflare.state().pipe(
+      Layer.provide(AWS.stateEncryption({ kmsKeyId: "alias/kcode-alchemy-state" })),
+    ),
+    secrets: [Secrets.DotEnv(), Secrets.ProcessEnv()],
   },
   Effect.gen(function* () {
     const worker = yield* Worker.Worker;

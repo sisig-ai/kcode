@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import {
   CommandId,
   isCoordinatorProjectId,
+  sameThreadGroup,
   type ThreadGroup,
   type ThreadId,
 } from "@kcode/contracts";
@@ -11,7 +12,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { newGroupFor } from "../orchestration-v2/threadGroups.ts";
+import { canShareGroup, newGroupFor } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
@@ -130,7 +131,8 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
     Effect.orElseSucceed(() => undefined),
   );
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
-  if (parent === null || isCoordinatorProjectId(parent.projectId)) return;
+  // A subagent made before subagents stopped inheriting groups still carries its parent's.
+  if (parent === null || isCoordinatorProjectId(parent.projectId) || !canShareGroup(parent)) return;
   const made = parent.group ? undefined : newGroupFor(parent);
   let group = parent.group ?? made;
   if (group === undefined) return;
@@ -162,7 +164,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
       // Another launch or the user changed the parent's group first. The new thread follows it.
       // An unchanged group was refused for another reason, such as Thread groups turned off.
       const current = yield* groupOfParent;
-      if (current?.id === parent.group?.id && current?.name === parent.group?.name) return;
+      if (sameThreadGroup(current, parent.group)) return;
       group = current;
     }
     if (group === undefined) return;

@@ -8,6 +8,7 @@ Open the command palette (`Cmd/Ctrl+K`) and run **Use KCode in another app (MCP)
 
 - Cloud assistants (like ChatGPT or Claude) require **KCode Connect** enabled on the environment.
 - To also reach other machines through the same connection, [link them](./remote-access.md#link-another-environment).
+- On a headless host, run `kcode mcp url` to print the running server's MCP endpoint. Use `kcode mcp url --json` to also see whether the URL uses KCode Connect.
 - To copy the raw MCP endpoint (`https://<environment-address>/mcp`) of the machine you are on, use **MCP URL** in **Settings → Sharing & access**: it is the KCode Connect address when the tunnel is on, otherwise a `localhost` or `https://` address. For a saved remote environment, open its menu in **Settings → Environments → Copy MCP URL**. OAuth requires `https://` or `localhost` (plain `http://` LAN/Tailscale addresses cannot complete OAuth).
 
 ### CLI clients and ChatGPT
@@ -103,6 +104,7 @@ A static API token skips this sign-in: its authority is set when you create it, 
 Tools that act as a running KCode thread (`delegate_task`, `create_threads`, `request_secret`, `html_render`, `preview_*`, `device_*`, `kcode_worktree_handoff`) only work for agents running **inside** KCode.
 
 - Use `kcode_thread_launch` + `kcode_thread_wait` / `kcode_thread_read` to run and follow work.
+- If a launch reply is lost, call `kcode_thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `kcode_thread_launch` can start work if the first request never arrived.
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `kcode_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `KCODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
 

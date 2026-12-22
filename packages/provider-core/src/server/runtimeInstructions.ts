@@ -1,6 +1,6 @@
 import { isCoordinatorRole, type AgentFeedbackMode } from "@kcode/contracts";
 
-import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
 const AGENT_FEEDBACK_INSTRUCTIONS = {
@@ -108,7 +108,7 @@ In a Suite thread the Suite comes first: search suite_recall before project_reca
 
 /** Coordinator guidance on saving and looking up knowledge; "" for every other thread. */
 export function buildCoordinatorKnowledgeBlock(
-  role: ProviderAdapterV2RuntimePolicy["agentRole"],
+  role: ProviderAdapterRuntimePolicy["agentRole"],
   projectKnowledge = false,
 ): string {
   return role === "maestro"
@@ -122,7 +122,7 @@ export function buildCoordinatorKnowledgeBlock(
 
 /** Project guidance for an eligible ordinary thread; "" otherwise. */
 export function buildProjectKnowledgeBlock(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "projectKnowledge" | "agentRole"> | undefined,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "projectKnowledge" | "agentRole"> | undefined,
 ): string {
   return runtimePolicy?.projectKnowledge === true && !isCoordinatorRole(runtimePolicy.agentRole)
     ? PROJECT_KNOWLEDGE_BLOCK
@@ -145,7 +145,7 @@ export function buildRuntimeInstructions(runtime: {
   /** Adds the folder list of a multi-folder thread and selects the agent's persona. */
   readonly runtimePolicy?:
     | Pick<
-        ProviderAdapterV2RuntimePolicy,
+        ProviderAdapterRuntimePolicy,
         | "cwd"
         | "workspace"
         | "agentRole"
@@ -159,9 +159,9 @@ export function buildRuntimeInstructions(runtime: {
   /** The harness already skips its user-global instruction file, so the block only explains. */
   readonly globalInstructionsSkipped?: boolean;
   /** Codex carries the role beside its separate workspace entry. */
-  readonly agentRole?: ProviderAdapterV2RuntimePolicy["agentRole"];
+  readonly agentRole?: ProviderAdapterRuntimePolicy["agentRole"];
   /** The thread's advisor guidance, sent beside its separate workspace entry. */
-  readonly advisor?: ProviderAdapterV2RuntimePolicy["advisor"];
+  readonly advisor?: ProviderAdapterRuntimePolicy["advisor"];
   /** Standing instructions for Maestro, sent in their own entry where the persona has a byte cap. */
   readonly maestroInstructions?: string | undefined;
 }): string {
@@ -237,7 +237,7 @@ export function buildRuntimeInstructions(runtime: {
  * pays no context for it.
  */
 export function buildAdvisorBlock(
-  advisor: Pick<ProviderAdapterV2RuntimePolicy, "advisor">["advisor"],
+  advisor: Pick<ProviderAdapterRuntimePolicy, "advisor">["advisor"],
 ): string {
   if (advisor === undefined) return "";
   return `<advisor>
@@ -321,7 +321,7 @@ export function buildSuiteBlock(suite: {
 
 /** Standing text for a coordinator role, wrapped per role; empty for every other thread. */
 export function buildCoordinatorUserInstructions(
-  role: ProviderAdapterV2RuntimePolicy["agentRole"],
+  role: ProviderAdapterRuntimePolicy["agentRole"],
   text: string | undefined,
 ): string {
   return role === "maestro"
@@ -372,7 +372,7 @@ const folderPath = (value: string) =>
 
 /** Lists a multi-folder thread's folders. Empty for single-folder threads, so their text is unchanged. */
 export function buildWorkspaceInstructions(
-  runtimePolicy: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace">,
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace">,
 ): string {
   const workspace = runtimePolicy.workspace;
   if (workspace === undefined || workspace.folders.length === 0) return "";

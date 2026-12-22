@@ -1,19 +1,15 @@
 import { MAESTRO_PROJECT_ID } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, msg, useGT } from "gt-react";
+import { T, msg, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
-import {
-  useQuietThreadShells,
-  useThreadShell,
-  useThreadShellsForProjectRefs,
-} from "~/state/entities";
+import { useQuietThreadShells, useThreadShell } from "~/state/entities";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { environmentThreadShells } from "~/state/threads";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
-import { m } from "~/i18n/messages";
 import { useMaestroStore } from "~/maestroStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
@@ -226,6 +222,7 @@ function MaestroPill({
  * `maestro.toggle` shortcut.
  */
 export function MaestroDock() {
+  const m = useMessages();
   const dockState = useMaestroStore((state) => state.dockState);
   const applyDockAction = useMaestroStore((state) => state.applyDockAction);
   const pillPosition = useMaestroStore((state) => state.pillPosition);
@@ -244,7 +241,9 @@ export function MaestroDock() {
 
   const projectRefs =
     environmentId === null ? [] : [{ environmentId, projectId: MAESTRO_PROJECT_ID }];
-  const maestroShells = useThreadShellsForProjectRefs(projectRefs);
+  const maestroShells = useAtomValue(
+    environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs),
+  );
   const runningThreadCount = maestroShells.filter(
     (shell) => shell.latestRun?.status === "running",
   ).length;

@@ -46,7 +46,7 @@ node apps/server/dist/bin.mjs
 
 ## Desktop app
 
-Download from [GitHub Releases](https://github.com/kcode/kcode/releases) or install via a package manager:
+Choose your installer on the [download page](https://kcode.local/download) or install via a package manager:
 
 | Platform                | Command                                                      |
 | ----------------------- | ------------------------------------------------------------ |
@@ -58,7 +58,9 @@ Download from [GitHub Releases](https://github.com/kcode/kcode/releases) or inst
 
 If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
 
-- **Linux AppImage**: `chmod +x ./KCode-*.AppImage && ./KCode-*.AppImage` (x86_64 and ARM64). `.deb` self-updates with a password prompt; update AUR packages via your AUR helper (`yay -Syu`).
+- **Ubuntu and Debian**: Install the `.deb` package. KCode asks for your password when it installs an update.
+- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./KCode-*.AppImage && ./KCode-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
+- **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
 - **NixOS / Home Manager**: Add `pkgs.kcode` to `environment.systemPackages` or `home.packages` (`kcode-desktop` launches the app; `kcode` is included). Update via Nix rather than the in-app updater.
 
 ### The `kcode` command
@@ -69,7 +71,7 @@ The desktop app bundles `kcode` and sets it up on first launch (manage anytime u
 
 ### Windows Subsystem for Linux
 
-Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). KCode manages its own server runtime inside WSL automatically.
+Select a WSL distro in **Settings → Sharing & access** to run agents and projects inside WSL (install provider CLIs inside that distro). KCode manages its own server runtime inside WSL automatically. With **WSL only** on, the `kcode` command installs inside that distro, where it uses the same server and data as the app.
 
 ## Mobile app
 

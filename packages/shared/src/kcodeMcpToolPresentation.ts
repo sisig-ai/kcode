@@ -63,6 +63,9 @@ export type KCodeMcpToolSummaryAction =
   | "skill-update"
   | "skill-delete"
   | "skill-run"
+  | "widget-set"
+  | "widget-list"
+  | "widget-delete"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
@@ -98,7 +101,9 @@ export type KCodeMcpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "feedback"
+  | "tool-search";
 
 export interface KCodeMcpToolDefinition {
   readonly displayName: string;
@@ -143,7 +148,7 @@ export const KCODE_MAESTRO_SEND_TOOL = "kcode_maestro_send";
 /** The agent's tool, and the row the server writes when it reports a thread to its Suite. */
 export const KCODE_SUITE_SEND_TOOL = "kcode_suite_send";
 
-const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
+const KCODE_MCP_TOOL_DEFINITIONS = {
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",
@@ -274,6 +279,10 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
     "background-wait",
   ),
   kcode_thread_interrupt: tool(
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a KCode thread"],
+    "thread-interrupt",
+  ),
+  kcode_thread_force_stop: tool(
     ["Interrupt", "Interrupting", "Requested an interrupt of", "a KCode thread"],
     "thread-interrupt",
   ),
@@ -444,6 +453,7 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
     ["Organize", "Organizing", "Organized", "a thread"],
     "thread-organize",
   ),
+  kcode_thread_group: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
   kcode_thread_update: tool(
     ["Update", "Updating", "Updated", "KCode thread metadata"],
     "thread-update",
@@ -483,6 +493,12 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
   kcode_skill_update: tool(["Update", "Updating", "Updated", "a Global Skill"], "skill-update"),
   kcode_skill_delete: tool(["Delete", "Deleting", "Deleted", "a Global Skill"], "skill-delete"),
   kcode_skill_execute: tool(["Run", "Running", "Ran", "a Global Skill"], "skill-run"),
+  kcode_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
+  kcode_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
+  kcode_widget_delete: tool(
+    ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
+    "widget-delete",
+  ),
   kcode_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   kcode_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
@@ -517,7 +533,15 @@ const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-};
+  kcode_feedback: tool(["Write", "Writing", "Wrote", "KCode feedback"], "feedback"),
+  tool_search: tool(["Search", "Searching", "Searched", "KCode tools"], "tool-search"),
+} satisfies Record<string, KCodeMcpToolDefinition>;
+
+/** Every KCode MCP tool with row and summary copy; the server type-checks its toolkits against it. */
+export type KCodeMcpToolId = keyof typeof KCODE_MCP_TOOL_DEFINITIONS;
+
+const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> =
+  KCODE_MCP_TOOL_DEFINITIONS;
 
 export const KCODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(KCODE_MCP_TOOLS));
 
@@ -572,6 +596,10 @@ function parseKCodeMcpToolName(value: string): string | null {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
+}
+
+export function isKCodeMcpServerName(server: string): boolean {
+  return KCODE_MCP_SERVER_ALIASES.has(server.toLowerCase());
 }
 
 export function resolveKCodeMcpToolId(toolName: string | null | undefined): string | null {

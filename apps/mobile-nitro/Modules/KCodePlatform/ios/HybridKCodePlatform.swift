@@ -141,17 +141,32 @@ final class HybridKCodePlatform: HybridKCodePlatformSpec {
   }
 
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
-    return .async {
-      let url = try Self.cacheURL(path)
-      try FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try Data(contents.utf8).write(to: url, options: .atomic)
-    }
+    return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
+  }
+
+  func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<Void> {
+    let data = contents.toData(copyIfNeeded: true)
+    return .async { try Self.writeCacheData(path, data) }
+  }
+
+  private static func writeCacheData(_ path: String, _ data: Data) throws {
+    let url = try Self.cacheURL(path)
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: url, options: .atomic)
   }
 
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
+    }
+  }
+
+  func copyCacheFile(path: String, destination: String) throws -> any Promise<String> {
+    return .async {
+      let copy = try Self.cacheURL(destination)
+      try FileManager.default.copyItem(at: Self.cacheURL(path), to: copy)
+      return copy.absoluteString
     }
   }
 
@@ -415,6 +430,28 @@ final class HybridKCodePlatform: HybridKCodePlatformSpec {
   func setAppShortcutListener(listener: (any Callback<(String), Void>)?) throws {
     KCodeAppEvents.shared.setAppShortcutListener(listener)
   }
+
+  func setIntentCatalog(json: String) throws {
+    KCodeAppEvents.shared.setIntentCatalog(json)
+  }
+
+  func setIntentListener(listener: (any Callback<(String), Void>)?) throws {
+    KCodeAppEvents.shared.setIntentListener(listener)
+  }
+
+  func resolveIntent(id: String, replyJson: String) throws {
+    KCodeAppEvents.shared.resolveIntent(id, replyJson)
+  }
+
+  func readHomeWidgetEdits() throws -> String {
+    KCodeAppGroupStore.readHomeWidgetEdits()
+  }
+
+  func removeHomeWidgetEdits(keys: [String], revs: [Double]) throws {
+    KCodeAppGroupStore.removeHomeWidgetEdits(keys, revs: revs)
+  }
+
+  func requestPinHomeWidget(key: String) throws -> Bool { false }
 
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {

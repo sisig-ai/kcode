@@ -20,7 +20,7 @@ export function globalSkillSlashInsertion(slug: string): string {
   return `/${GLOBAL_SKILL_SLASH_NAMESPACE}${slug} `;
 }
 
-/** Provider commands, `/side`, `/btw`, `/clear` and Global Skills work only at the message start. */
+/** Only skills and the model picker work inside a message; Global Skills and provider commands need the message start. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -29,12 +29,7 @@ export function slashCommandItemsForPromptPosition(
     return [...items];
   }
   return items.filter(
-    (item) =>
-      item.type === "skill" ||
-      (item.type === "slash-command" &&
-        item.command !== "side" &&
-        item.command !== "btw" &&
-        item.command !== "clear"),
+    (item) => item.type === "skill" || (item.type === "slash-command" && item.command === "model"),
   );
 }
 

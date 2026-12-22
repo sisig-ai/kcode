@@ -33,15 +33,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as MaestroService from "./MaestroService.ts";
@@ -53,10 +52,10 @@ const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("These tests start no provider process"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 
 /** The Suite rows these tests do not need a database for: a Suite agent chat id and its title. */
 class TestSuiteAgents extends Context.Service<
@@ -73,21 +72,14 @@ const makeLayer = () => {
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     RemoteCoordinatorOutbox.layer.pipe(Layer.provide(layerDatabase)),
     IdAllocator.layer,
-    Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
-      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
-    }),
-    ControlPlane.layer.pipe(
-      Layer.provide(layerDatabase),
-      Layer.provide(
-        Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("environment")),
-        }),
-      ),
-    ),
     ProviderReplayHarness.layerWithRegistry(
       { name: "maestro-thread-reports" },
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
-      { databaseLayer: layerDatabase, runEffectWorker: false },
+      {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        environmentId: EnvironmentId.make("environment"),
+      },
     ),
   ).pipe(Layer.provideMerge(NodeCrypto.layer));
   const suiteAgents = new Map<ThreadId, string>();

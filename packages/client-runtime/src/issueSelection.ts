@@ -1,5 +1,6 @@
 import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@kcode/contracts";
 import { foldSearchText } from "@kcode/shared/path";
+import { foldPullRequestCompletionSearch } from "@kcode/shared/pullRequestComposerTrigger";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 
@@ -59,10 +60,10 @@ export function matchingIssueLabels<T extends Pick<IssueLabelCandidate, "name" |
   labels: ReadonlyArray<T>,
   query: string,
 ): ReadonlyArray<T> {
-  const needle = foldSearchText(query.trim());
+  const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return labels;
   return labels.filter((label) =>
-    foldSearchText(`${label.name} ${label.description ?? ""}`).includes(needle),
+    foldPullRequestCompletionSearch(`${label.name} ${label.description ?? ""}`).includes(needle),
   );
 }
 

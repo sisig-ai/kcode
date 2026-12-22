@@ -1,9 +1,9 @@
+import { pullRequestReferenceHostTarget } from "@kcode/client-runtime/change-request-links";
 import { scopeProjectRef } from "@kcode/client-runtime/environment";
 import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@kcode/contracts";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
 import {
-  pullRequestReferenceHostTarget,
   readPullRequestDetailSnapshot,
   resolvePullRequestReferenceHost,
 } from "../components/pullRequest/pullRequestDetail.logic";

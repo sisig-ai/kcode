@@ -54,6 +54,20 @@ vi.mock("@kcode/client-runtime/text-paste", () => ({
   pastedTextDisposition: () => "insert",
 }));
 vi.mock("@kcode/client-runtime/state/threads", () => ({
+  EMPTY_ENVIRONMENT_THREAD_STATE: {
+    data: Option.none(),
+    status: "empty",
+    error: Option.none(),
+    history: {
+      historyCursor: null,
+      hasMoreHistory: false,
+      loading: false,
+      error: null,
+      expanded: false,
+      latestLocalTurnOrdinal: null,
+    },
+    sequence: 0,
+  },
   parseCodexFeedbackCommand: () => null,
   submitCodexFeedback: async () => undefined,
 }));

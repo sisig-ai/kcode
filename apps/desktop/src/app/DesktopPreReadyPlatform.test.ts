@@ -119,6 +119,7 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                KCODE_HOME: " /home/alice/.kcode-desktop ",
               }),
             ),
           ),
@@ -127,6 +128,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "com.kcode.KCode.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.kcode.KCode/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+        assert.include(identity.handler ?? "", "KCODE_HOME='/home/alice/.kcode-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=KCode (Beta)");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/kcode;");
         assert.include(identity.desktopEntry ?? "", "Icon=/xdg/icons/com.kcode.KCode.desktop.png");

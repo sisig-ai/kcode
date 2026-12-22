@@ -126,6 +126,19 @@ and 0.1.16 brought back more around the earlier removals. Removed again:
   `docs/operations/05_relay-observability.md`; `docs/operations/04_observability.md`
   rewritten local-only, marketing privacy copy updated.
 
+## Re-applied at the v0.1.17 merge
+
+Upstream `v0.1.17` reintroduced telemetry files and configuration. Removed again:
+
+- Axiom deploy annotation, relay story, and `.github/workflows/deploy-relay.yml`
+  `AXIOM_TOKEN` / `AXIOM_ORG_ID` references.
+- `apps/server/src/feedback/FeedbackService.test.ts`,
+  `apps/server/src/serverLogger.test.ts`,
+  `apps/server/src/telemetry/ProviderUsageAnalytics.test.ts`, and the
+  `TelemetryExportSettings*` settings UI.
+- `AnalyticsService` wiring in `apps/server/src/guest/http.test.ts`.
+- Mobile `expo-observe` crash reporting and the upstream welcome splash flow.
+
 ## Re-check after every upstream merge
 
 ```sh

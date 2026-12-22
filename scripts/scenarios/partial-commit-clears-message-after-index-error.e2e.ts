@@ -37,7 +37,7 @@ test(
       }),
     );
 
-    await kcode.open(thread);
+    await kcode.open(thread, { threadDetailsItems: { gitActions: true } });
     const openCommit = async () => {
       await screen.getByRole("button", "Git action options").tap();
       await screen.getByRole("menuitem", "Commit", { exact: true }).tap();

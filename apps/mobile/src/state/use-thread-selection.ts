@@ -10,16 +10,27 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@kcode/contracts";
+import type {
+  EnvironmentThreadStructure,
+  ThreadStructure,
+} from "@kcode/client-runtime/state/models";
+import {
+  EMPTY_THREAD_HISTORY_META,
+  type EnvironmentThreadState,
+  type EnvironmentThreadStatus,
+  type ThreadSyncError,
+} from "@kcode/client-runtime/state/threads";
+import * as Option from "effect/Option";
 import { presentThreadShell, type EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
 import {
   deriveLatestThreadRun,
-  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
 } from "@kcode/client-runtime/state/thread-execution";
-import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useQuietThreadShell, useThreadShell } from "./entities";
-import { useEnvironmentThread } from "./threads";
+import { environmentThreadDetails } from "./threads";
 import {
   resolvePendingThreadCreation,
   pendingThreadCreationOutcomesAtom,
@@ -42,8 +53,16 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
   return first === undefined || first.trim().length === 0 ? null : first;
 }
 
+const EMPTY_QUIET_THREAD_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
+  Atom.withLabel("mobile-thread-selection-quiet:empty"),
+);
+const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty");
+const EMPTY_THREAD_ERROR_ATOM = Atom.make<Option.Option<ThreadSyncError>>(Option.none());
+const EMPTY_THREAD_HISTORY_ATOM = Atom.make(EMPTY_THREAD_HISTORY_META);
+const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
+
 function latestUserMessageAt(
-  projection: OrchestrationV2ThreadProjection,
+  projection: ThreadStructure,
 ): OrchestrationV2ThreadShell["latestUserMessageAt"] {
   for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
     const message = projection.messages[index];
@@ -57,13 +76,14 @@ function latestUserMessageAt(
 
 function threadDetailToShell(
   environmentId: EnvironmentId,
-  projection: OrchestrationV2ThreadProjection,
+  projection: ThreadStructure,
 ): EnvironmentThreadShell {
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadRuntime(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
   const pendingRequest =
     projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
+  const latestRunRecord = projection.runs.at(-1);
   return presentThreadShell(environmentId, {
     id: thread.id,
     projectId: thread.projectId,
@@ -95,7 +115,11 @@ function threadDetailToShell(
     itemCount: projection.turnItems.length,
     visibleItemCount: projection.visibleTurnItems.length,
     createdAt: thread.createdAt,
-    updatedAt: thread.updatedAt,
+    updatedAt:
+      latestRunRecord?.completedAt ??
+      latestRunRecord?.startedAt ??
+      latestRunRecord?.requestedAt ??
+      thread.createdAt,
     archivedAt: thread.archivedAt,
     settledOverride: thread.settledOverride,
     settledAt: thread.settledAt,
@@ -166,11 +190,42 @@ function useResolvedThreadSelection(
   const [previousCreation, setPreviousCreation] = useState<PendingThreadCreation | null>(null);
   const needsDetail =
     selectedThreadShell === null || pendingCreation !== null || previousCreation !== null;
-  const selectedThreadDetailState = useEnvironmentThread(
-    needsDetail ? (selectedThreadDetailRef?.environmentId ?? null) : null,
-    needsDetail ? (selectedThreadDetailRef?.threadId ?? null) : null,
+  const detailRef = needsDetail ? selectedThreadDetailRef : null;
+  const selectedThreadDetailStructure = useAtomValue(
+    detailRef === null
+      ? EMPTY_QUIET_THREAD_ATOM
+      : environmentThreadDetails.quietThreadAtom(detailRef),
   );
-  const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const selectedThreadDetail = selectedThreadDetailStructure?.projection ?? null;
+  const selectedThreadDetailStatus = useAtomValue(
+    detailRef === null ? EMPTY_THREAD_STATUS_ATOM : environmentThreadDetails.statusAtom(detailRef),
+  );
+  const selectedThreadDetailError = useAtomValue(
+    detailRef === null
+      ? EMPTY_THREAD_ERROR_ATOM
+      : environmentThreadDetails.errorOptionAtom(detailRef),
+  );
+  const selectedThreadDetailHistory = useAtomValue(
+    detailRef === null
+      ? EMPTY_THREAD_HISTORY_ATOM
+      : environmentThreadDetails.historyAtom(detailRef),
+  );
+  const selectedThreadDetailSequence = useAtomValue(
+    detailRef === null
+      ? EMPTY_THREAD_SEQUENCE_ATOM
+      : environmentThreadDetails.sequenceAtom(detailRef),
+  );
+  // Maestro reads the route-shaped state; derive it from quiet atoms so streamed text stays out.
+  const selectedThreadDetailState: EnvironmentThreadState = {
+    data:
+      selectedThreadDetail === null
+        ? Option.none()
+        : Option.some(selectedThreadDetail as unknown as OrchestrationV2ThreadProjection),
+    status: selectedThreadDetailStatus,
+    error: selectedThreadDetailError,
+    history: selectedThreadDetailHistory,
+    sequence: selectedThreadDetailSequence,
+  };
   const selectedThread =
     selectedThreadShell ??
     (selectedThreadRef !== null && selectedThreadDetail !== null

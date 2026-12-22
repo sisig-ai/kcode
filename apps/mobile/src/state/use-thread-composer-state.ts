@@ -27,7 +27,7 @@ import {
   deriveLatestThreadRun,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
-  deriveThreadRuntime,
+  deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@kcode/client-runtime/state/thread-execution";
 import { useEffect, useRef, useState } from "react";
@@ -76,18 +76,13 @@ import {
 } from "../lib/composerImages";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { buildThreadFeed, createThreadFeedCache } from "@kcode/client-runtime/work-log/thread-feed";
 import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
-import {
-  appendAcceptedThreadMessages,
-  selectPendingAcknowledgedMessages,
-} from "../features/threads/pending-thread-feed";
+import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
-import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
   composerAttachmentUploadBlockReason,
@@ -135,8 +130,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { msg, useLocale, useMessages, plural, part } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { type M, getMessages, msg, useMessages, plural, part } from "gt-react-native";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
 import { useThreadProjectionForRef, useThreadVisibleTurnItemsForRef } from "./use-thread-detail";
@@ -164,12 +158,15 @@ function setKeepFullHistory(threadKey: string, keep: boolean) {
 
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
 
-export function appendReviewCommentToDraft(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly draft: UpgradedLegacyContext;
-  readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
-}): boolean {
+export function appendReviewCommentToDraft(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly draft: UpgradedLegacyContext;
+    readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
+  },
+  m: M,
+): boolean {
   const threadKey = scopedThreadKey(input.environmentId, input.threadId);
   if (
     !insertComposerDraftContext(
@@ -279,7 +276,6 @@ function useThreadComposerStateForSelection(
   } = selection;
   const selectedThreadDetailRef = selection.selectedThreadDetailRef ?? null;
   const resolve = useMessages();
-  const locale = useLocale();
   const selectedThreadProjection = useThreadProjectionForRef(selectedThreadDetailRef);
   const selectedThreadVisibleTurnItems =
     useThreadVisibleTurnItemsForRef(selectedThreadDetailRef) ?? [];
@@ -323,53 +319,33 @@ function useThreadComposerStateForSelection(
     }));
   };
   const selectedThreadMessages = selectedThreadProjection?.projection.messages;
-  const selectedThreadAttempts = selectedThreadProjection?.projection.attempts;
-  const selectedThreadNodes = selectedThreadProjection?.projection.nodes;
+  const hasAcknowledgedForThread =
+    selectedThreadKey !== null &&
+    acknowledgedMessages.some(
+      (entry) => scopedThreadKey(entry.environmentId, entry.threadId) === selectedThreadKey,
+    );
   const selectedThreadSequence = useAtomValue(
-    selectedThreadDetailRef === null
+    selectedThreadDetailRef === null || !hasAcknowledgedForThread
       ? EMPTY_THREAD_SEQUENCE_ATOM
       : environmentThreadDetails.sequenceAtom(selectedThreadDetailRef),
   );
-  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- prunes the app-wide acknowledged atom when the mounted thread catches up
-  useEffect(() => {
-    if (selectedThreadKey === null || acknowledgedMessages.length === 0) return;
-    pruneCaughtUpAcknowledgedThreadMessages(selectedThreadKey, {
-      sequence: selectedThreadSequence,
-      messages: selectedThreadMessages,
-    });
-  }, [acknowledgedMessages, selectedThreadKey, selectedThreadSequence, selectedThreadMessages]);
-  // A thread whose creation has not delivered its turn yet: the prompt only
-  // exists in the outbox, so it is appended to whatever the server has. The
-  // detail is usually present but empty during a worktree checkout, so this
-  // cannot be an either/or with the loaded messages.
-  const pendingCreationMessage = selectedThreadCreation?.message ?? null;
-  const [feedCache] = useState(createThreadFeedCache);
-  const selectedThreadFeed = (() => {
-    const pendingCreation =
-      pendingCreationMessage !== null &&
-      !selectedThreadMessages?.some((message) => message.id === pendingCreationMessage.messageId)
-        ? [pendingThreadCreationMessage(pendingCreationMessage)]
-        : [];
-    const feed = buildThreadFeed(selectedThreadVisibleTurnItems, {
-      anchoredMessages: pendingCreation,
-      attempts: selectedThreadAttempts,
-      nodes: selectedThreadNodes,
-      cache: feedCache,
-      resolve,
-      locale,
-    });
-    const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
+  const selectedThreadPendingAcknowledgedMessages = selectPendingAcknowledgedMessages(
+    acknowledgedMessages,
+    {
       threadKey: selectedThreadKey,
       queuedMessages: selectedThreadQueuedMessages,
       sequence: selectedThreadSequence,
       projectedMessages: selectedThreadMessages,
+    },
+  );
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- prunes the app-wide acknowledged atom when the mounted thread catches up
+  useEffect(() => {
+    if (selectedThreadKey === null || !hasAcknowledgedForThread) return;
+    pruneCaughtUpAcknowledgedThreadMessages(selectedThreadKey, {
+      sequence: selectedThreadSequence,
+      messages: selectedThreadMessages,
     });
-    return appendAcceptedThreadMessages(
-      feed,
-      pendingAcknowledgments,
-      pendingCreation.length > 0 ? pendingCreationMessage : null,
-    );
-  })();
+  }, [hasAcknowledgedForThread, selectedThreadKey, selectedThreadSequence, selectedThreadMessages]);
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
@@ -417,7 +393,7 @@ function useThreadComposerStateForSelection(
     projection: selectedThreadProjection?.projection,
   });
   const selectedThreadRuntime = selectedThreadProjection
-    ? deriveThreadRuntime(selectedThreadProjection.projection)
+    ? deriveThreadStructureRuntime(selectedThreadProjection.projection)
     : (selectedThreadShell?.runtime ?? null);
   const selectedThreadActivityRun = selectedThreadProjection
     ? deriveThreadActivityRun(selectedThreadProjection.projection, serverConfig?.providers)
@@ -542,8 +518,11 @@ function useThreadComposerStateForSelection(
       : null,
   );
   // A fresh session cannot see what the suggestion refers to; a queued edit owns the composer.
+  // A sent message is not yet a run, so the last run's suggestion would return until it starts.
   const promptSuggestion =
     activeThreadBusy ||
+    selectedThreadQueuedMessages.length > 0 ||
+    selectedThreadPendingAcknowledgedMessages.length > 0 ||
     isCompacting ||
     queuedRunEdit !== null ||
     selectedDraft.freshContext === true
@@ -584,8 +563,8 @@ function useThreadComposerStateForSelection(
     const draftKey = queuedEditDraftKey(threadKey, edit.runId);
     if (hasComposerDraftOperations(draftKey)) {
       Dialog.alert(
-        m(msg("Could not save the queued message")),
-        m(msg("Wait for draft changes to finish before saving.")),
+        resolve(msg("Could not save the queued message")),
+        resolve(msg("Wait for draft changes to finish before saving.")),
       );
       return;
     }
@@ -593,13 +572,16 @@ function useThreadComposerStateForSelection(
     const text = trimMessageText(draft.text);
     const keptAttachments = keptQueuedEditAttachments(edit, draft.context);
     if (text.length === 0 && keptAttachments.length === 0 && draft.attachments.length === 0) {
-      Dialog.alert(m(msg("Add a message")), m(msg("A queued message cannot be left empty.")));
+      Dialog.alert(
+        resolve(msg("Add a message")),
+        resolve(msg("A queued message cannot be left empty.")),
+      );
       return;
     }
     if (keptAttachments.length + draft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       Dialog.alert(
-        m(msg("Too many attachments")),
-        m(
+        resolve(msg("Too many attachments")),
+        resolve(
           msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
         ),
       );
@@ -608,8 +590,8 @@ function useThreadComposerStateForSelection(
     // A queued message stays in its thread, so saving `/side` would send it to main.
     if (parseSideChatCommand(text)) {
       Dialog.alert(
-        m(msg("Queued message not updated")),
-        m(
+        resolve(msg("Queued message not updated")),
+        resolve(
           msg`A queued message can't move to a side chat. Remove ${{ side: "/side" }} or ${{ btw: "/btw" }} to save it.`,
         ),
       );
@@ -637,8 +619,8 @@ function useThreadComposerStateForSelection(
       finishSave(false);
       const error = squashAtomCommandFailure(prepared);
       Dialog.alert(
-        m(msg("Could not save the queued message")),
-        errorDisplayMessage(error, m) ?? m(msg("Your edit is still in the composer.")),
+        resolve(msg("Could not save the queued message")),
+        errorDisplayMessage(error, resolve) ?? resolve(msg("Your edit is still in the composer.")),
       );
       return;
     }
@@ -676,8 +658,8 @@ function useThreadComposerStateForSelection(
       // The run left the queue during the save; its exit already told the composer what happened.
       if (!finishSave(false)) return;
       Dialog.alert(
-        m(msg("Could not save the queued message")),
-        m(msg("It may have already started. Your edit is still in the composer.")),
+        resolve(msg("Could not save the queued message")),
+        resolve(msg("It may have already started. Your edit is still in the composer.")),
       );
       return;
     }
@@ -728,13 +710,16 @@ function useThreadComposerStateForSelection(
     const text = trimMessageText(draft.text);
     const attachments = draft.attachments;
     if (
-      composerAttachmentUploadBlockReason({
-        environmentId: selectedThreadShell.environmentId,
-        attachments,
-        connected: selectedEnvironmentRuntime?.connectionState === "connected",
-        serverConfig: selectedEnvironmentRuntime?.serverConfig ?? null,
-        states: appAtomRegistry.get(composerAttachmentUploadsAtom),
-      }) !== null
+      composerAttachmentUploadBlockReason(
+        {
+          environmentId: selectedThreadShell.environmentId,
+          attachments,
+          connected: selectedEnvironmentRuntime?.connectionState === "connected",
+          serverConfig: selectedEnvironmentRuntime?.serverConfig ?? null,
+          states: appAtomRegistry.get(composerAttachmentUploadsAtom),
+        },
+        resolve,
+      ) !== null
     )
       return null;
     if (text.length === 0 && attachments.length === 0) {
@@ -751,23 +736,24 @@ function useThreadComposerStateForSelection(
         serverConfig,
         modelSelection,
         thread.projectId,
+        resolve,
       );
       Dialog.alert(title, detail);
     };
     // Recovery preserves over-cap attachments; require trimming or outbox delivery would reject indefinitely.
     if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       Dialog.alert(
-        m(msg("Too many attachments")),
-        m(
+        resolve(msg("Too many attachments")),
+        resolve(
           msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
         ),
       );
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context);
+    const contextBlockReason = composerContextSendBlockReason(draft.context, resolve);
     if (contextBlockReason) {
-      Dialog.alert(m(msg("Too much context")), contextBlockReason);
+      Dialog.alert(resolve(msg("Too much context")), contextBlockReason);
       return null;
     }
 
@@ -775,15 +761,15 @@ function useThreadComposerStateForSelection(
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
-        Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
+        Dialog.alert(resolve(msg("Side chat not started")), sideChatUnavailableReason);
       } else if (
         sideChatCommand.prompt.length === 0 &&
         attachments.length === 0 &&
         (draft.context?.records.length ?? 0) === 0
       ) {
         Dialog.alert(
-          m(msg("Ask a side question")),
-          m(msg`Type the question after ${{ command: "/side" }}, then send it.`),
+          resolve(msg("Ask a side question")),
+          resolve(msg`Type the question after ${{ command: "/side" }}, then send it.`),
         );
       } else if (modelUnavailable) {
         alertModelUnavailable();
@@ -817,7 +803,10 @@ function useThreadComposerStateForSelection(
                 uploadedComposerContext(draft.context, attachments, prepared.attachments),
               ),
               attachments: prepared.attachments,
-              titleSeed: deriveThreadTitleSeed({ text: sideChatCommand.prompt, attachments }, m),
+              titleSeed: deriveThreadTitleSeed(
+                { text: sideChatCommand.prompt, attachments },
+                resolve,
+              ),
             },
             {
               runtimeMode: input.forcedRuntimeMode ?? draft.runtimeMode ?? thread.runtimeMode,
@@ -838,9 +827,10 @@ function useThreadComposerStateForSelection(
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);
+            const m = await getMessages();
             Dialog.alert(
               m(msg("Side chat not started")),
-              error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
+              errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
             );
           }
         }
@@ -879,8 +869,8 @@ function useThreadComposerStateForSelection(
         return null;
       if (thread.activeProviderThreadId === null) {
         Dialog.alert(
-          m(msg`Start a ${{ provider: "Codex" }} thread first`),
-          m(msg("Send a message before you submit feedback.")),
+          resolve(msg`Start a ${{ provider: "Codex" }} thread first`),
+          resolve(msg("Send a message before you submit feedback.")),
         );
         return null;
       }
@@ -911,7 +901,7 @@ function useThreadComposerStateForSelection(
               input: { threadId: thread.id, ...feedbackCommand },
             }),
         },
-        m,
+        resolve,
       );
       return null;
     }
@@ -1010,7 +1000,7 @@ function useThreadComposerStateForSelection(
         if (freshContext) setFreshSessionPending(threadKey, true);
         setThreadComposerError(
           threadKey,
-          errorDisplayMessage(error, m) ?? m(msg("Failed to save the queued message.")),
+          errorDisplayMessage(error, resolve) ?? resolve(msg("Failed to save the queued message.")),
         );
       },
     );
@@ -1070,6 +1060,7 @@ function useThreadComposerStateForSelection(
         serverConfig,
         modelSelection,
         thread.projectId,
+        resolve,
       );
       Dialog.alert(title, detail);
       return null;
@@ -1128,12 +1119,12 @@ function useThreadComposerStateForSelection(
     dismissFeedback,
     draftMessage: selectedDraftContent.text,
     draftAttachments: selectedDraftContent.attachments,
-    selectedThreadFeed,
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,
     selectedThreadQueuedMessages,
+    selectedThreadPendingAcknowledgedMessages,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,
@@ -1173,7 +1164,7 @@ function useThreadComposerStateForSelection(
     onNativePasteImages,
     onAttachPreviewFile: async (loadFile: Parameters<typeof onAttachPreviewFile>[0]) => {
       if (selectedThreadKey !== null && isQueuedRunEditSaving(selectedThreadKey)) {
-        Dialog.alert(m(msg("Could not attach photo or video")), m(msg("Try again.")));
+        Dialog.alert(resolve(msg("Could not attach photo or video")), resolve(msg("Try again.")));
         return;
       }
       await onAttachPreviewFile(loadFile);

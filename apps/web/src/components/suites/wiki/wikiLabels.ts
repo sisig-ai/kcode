@@ -8,9 +8,9 @@ import type {
   WikiSourceKind,
   WikiSourceOrigin,
 } from "@kcode/contracts";
-import { msg, part, plural, type Msg } from "gt-react";
+import { mSource, msg, part, plural, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 type Label = string | Msg;
 
@@ -92,7 +92,7 @@ const CLAIM_WAITING_PART = ({ count }: { count: number }) =>
 /** Live summary from run counts; null means the caller shows the stored summary. */
 export function wikiRunSummaryText(
   run: WikiRunSummary,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const counts = run.counts;
   if (counts === undefined || run.state === "failed") return null;

@@ -11,10 +11,9 @@ import {
 } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openSuite } from "../../suiteRoutes";
@@ -42,6 +41,7 @@ export function NewSuiteDialog({
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const router = useRouter();
   const titleId = useId();
   const goalId = useId();
@@ -68,7 +68,8 @@ export function NewSuiteDialog({
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       setError(
-        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Could not create the Suite`,
+        thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+          gt`Could not create the Suite`,
       );
       return;
     }

@@ -1,22 +1,22 @@
 import { errorDisplayMessage } from "@kcode/client-runtime/errors";
 import { projectKnowledgeErrorCode } from "@kcode/client-runtime/state/project-knowledge-snapshot-file";
 import type { ProjectKnowledgeSnapshotImportResult } from "@kcode/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type SnapshotFileError = "invalid-json" | "not-snapshot";
 
 export function snapshotFileErrorMessage(
   error: SnapshotFileError,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return error === "invalid-json"
     ? resolve(msg("That file is not valid JSON."))
     : resolve(msg("That file is not a project knowledge snapshot."));
 }
 
-export function snapshotErrorMessage(error: unknown, resolve: MessageResolver = m): string {
+export function snapshotErrorMessage(error: unknown, resolve: MessageResolver = mSource): string {
   switch (projectKnowledgeErrorCode(error)) {
     case "not-found":
       return resolve(msg("That project no longer exists."));
@@ -41,7 +41,7 @@ export function snapshotErrorMessage(error: unknown, resolve: MessageResolver = 
 
 export function snapshotImportConfirmation(
   result: Pick<ProjectKnowledgeSnapshotImportResult, "memories" | "artifacts" | "wikiPages">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(
     msg`Memory entries: ${{ memories: result.memories }}. Artifacts: ${{ artifacts: result.artifacts }}. Wiki pages: ${{ wikiPages: result.wikiPages }}. Search indexing continues in the background.`,

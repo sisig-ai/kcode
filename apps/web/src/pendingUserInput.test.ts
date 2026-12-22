@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { formatInlineContextReference } from "./lib/composerContextReferences";
+import { formatInlineContextReference } from "@kcode/client-runtime/composer-editor/inline-context-references";
 import { threadContextRecord } from "@kcode/shared/composerContextReferences";
 
 import {

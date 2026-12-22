@@ -18,7 +18,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `com.kcode.kcode.dev.${devBundleIdSuffix || "local"}`
   : "com.kcode.kcode";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["kcode-dev"] : ["kcode"];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

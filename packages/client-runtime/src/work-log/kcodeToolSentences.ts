@@ -2028,4 +2028,38 @@ const KCODE_TOOL_SENTENCES: ReadonlyMap<string, KCodeToolSentence> = new Map<
         )}`,
     },
   ],
+  [
+    "Write\nWriting\nWrote\nKCode feedback",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Writing KCode feedback",
+            completed: "Wrote KCode feedback",
+            failed: "Failed to write KCode feedback",
+            declined: "Declined to write KCode feedback",
+            stopped: "Stopped writing KCode feedback",
+            other: "Writing KCode feedback",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Search\nSearching\nSearched\nKCode tools",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Searching KCode tools",
+            completed: "Searched KCode tools",
+            failed: "Failed to search KCode tools",
+            declined: "Declined to search KCode tools",
+            stopped: "Stopped searching KCode tools",
+            other: "Searching KCode tools",
+          },
+        )}`,
+    },
+  ],
 ]);

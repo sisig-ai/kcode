@@ -18,8 +18,8 @@ import {
   resolveThreadListStatus,
   type ThreadListStatusInput,
 } from "@kcode/client-runtime/state/thread-status";
-import { msg, part, plural } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource, msg, part, plural } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 
 /** Three-state dock persisted per window. */
 const MAESTRO_DOCK_STATES = ["hidden", "collapsed", "expanded"] as const;
@@ -407,7 +407,7 @@ export function maestroChatIsAvailable(
 
 export function resolveMaestroChatTitle(
   title: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const trimmed = title?.trim() ?? "";
   if (trimmed.length === 0 || trimmed === MAESTRO_THREAD_TITLE) return resolve(msg("New chat"));
@@ -443,7 +443,7 @@ export function summarizeMaestroThreads(
 
 export function buildMaestroStatusSentence(
   status: MaestroThreadStatusSummary,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (status.running === 0 && status.waitingOnYou === 0) {
     return resolve(msg("All quiet. What should we start?"));
@@ -481,7 +481,7 @@ export function buildMaestroStatusSentence(
   );
 }
 
-export function maestroGreeting(now: Date | number, resolve: MessageResolver = m): string {
+export function maestroGreeting(now: Date | number, resolve: MessageResolver = mSource): string {
   const hour = (typeof now === "number" ? new Date(now) : now).getHours();
   if (hour < 12) return resolve(msg("Morning."));
   if (hour < 18) return resolve(msg("Afternoon."));

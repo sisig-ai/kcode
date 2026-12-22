@@ -15,7 +15,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPanel, DialogPopup, DialogTitle, DialogHeader } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { useThreadSearch } from "~/state/queries";
-import { useThreadShells } from "~/state/entities";
+import { useVisibleThreadShells } from "~/state/entities";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import {
@@ -160,7 +160,7 @@ export function MaestroThreadFinder({
 }) {
   const navigate = useNavigate();
   const gt = useGT();
-  const shells = maestroFinderThreads(useThreadShells());
+  const shells = maestroFinderThreads(useVisibleThreadShells());
   const [query, setQuery] = useState("");
   const [steeringThreadKey, setSteeringThreadKey] = useState<string | null>(null);
 

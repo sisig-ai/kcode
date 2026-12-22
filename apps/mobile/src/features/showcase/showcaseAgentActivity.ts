@@ -1,6 +1,5 @@
-import { msg } from "gt-react-native";
+import { type M, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
 
 import type {
@@ -42,6 +41,7 @@ export function buildShowcaseAgentActivity(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   projects: ReadonlyArray<EnvironmentProject>,
   now: number,
+  m: M,
 ): AgentActivityProps | null {
   const rows: AgentActivityRowProps[] = [];
   for (const definition of SHOWCASE_AGENT_ACTIVITY_ROWS) {
