@@ -362,6 +362,7 @@ it.effect("reads default wiki settings and summary", () => {
       assert.deepEqual(yield* service.readSettings(PROJECT), {
         wikiEnabled: false,
         wikiSchedule: "off",
+        wikiAutoApply: false,
       });
       const before = yield* service.readSummary(PROJECT);
       assert.deepEqual(before, {
@@ -370,6 +371,7 @@ it.effect("reads default wiki settings and summary", () => {
         artifacts: [],
         wikiEnabled: false,
         wikiSchedule: "off",
+        wikiAutoApply: false,
         revision: 0,
       });
       yield* service.writeMemory({

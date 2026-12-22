@@ -516,22 +516,42 @@ it.effect("setSchedule stores the schedule without clearing enabled", () => {
       harness.setThread(PROJECT, THREAD, CODEX);
       yield* TestClock.setTime(BASE_MS);
       yield* wiki.setEnabled(PROJECT, true);
+      const readRow = () =>
+        sql<{
+          readonly wikiEnabled: number;
+          readonly wikiSchedule: string;
+        }>`
+          SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule"
+          FROM project_knowledge WHERE project_id = ${PROJECT}
+        `;
       assert.equal(yield* wiki.setSchedule(PROJECT, "daily"), "daily");
       const index = yield* wiki.index(PROJECT);
       assert.equal(index.schedule, "daily");
+      assert.equal(index.autoApply, false);
       assert.isTrue(index.enabled);
+      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily" }]);
+
+      assert.equal(yield* wiki.setSchedule(PROJECT, "daily", true), "daily");
+      const autoIndex = yield* wiki.index(PROJECT);
+      assert.equal(autoIndex.schedule, "daily");
+      assert.equal(autoIndex.autoApply, true);
+      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily-apply" }]);
+
+      assert.equal(yield* wiki.setSchedule(PROJECT, "daily"), "daily");
+      const reviewIndex = yield* wiki.index(PROJECT);
+      assert.equal(reviewIndex.schedule, "daily");
+      assert.equal(reviewIndex.autoApply, false);
+      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily" }]);
+
       yield* wiki.setEnabled(PROJECT, false);
       yield* wiki.setEnabled(PROJECT, true);
-      const rows = yield* sql<{
-        readonly wikiEnabled: number;
-        readonly wikiSchedule: string;
-      }>`
-        SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule"
-        FROM project_knowledge WHERE project_id = ${PROJECT}
-      `;
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0]?.wikiEnabled, 1);
-      assert.equal(rows[0]?.wikiSchedule, "daily");
+      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily" }]);
+
+      assert.equal(yield* wiki.setSchedule(PROJECT, "off", true), "off");
+      const offIndex = yield* wiki.index(PROJECT);
+      assert.equal(offIndex.schedule, "off");
+      assert.equal(offIndex.autoApply, false);
+      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "off" }]);
     }),
   );
 });

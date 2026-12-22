@@ -20,7 +20,7 @@ export const runDailyWikiPass = Effect.fn("WikiDailyPass.run")(function* () {
       SELECT s.suite_id AS "suiteId"
       FROM suites s
       JOIN suite_wiki_schedules w ON w.suite_id = s.suite_id
-      WHERE w.schedule = 'daily' AND s.wiki_enabled = 1 AND s.archived_at IS NULL
+      WHERE w.schedule IN ('daily', 'daily-apply') AND s.wiki_enabled = 1 AND s.archived_at IS NULL
       ORDER BY s.created_at, s.suite_id
     `;
   for (const row of suites) {
@@ -36,7 +36,7 @@ export const runDailyWikiPass = Effect.fn("WikiDailyPass.run")(function* () {
       SELECT p.project_id AS "projectId"
       FROM projection_projects p
       JOIN project_knowledge k ON k.project_id = p.project_id
-      WHERE k.wiki_schedule = 'daily' AND k.wiki_enabled = 1 AND p.deleted_at IS NULL
+      WHERE k.wiki_schedule IN ('daily', 'daily-apply') AND k.wiki_enabled = 1 AND p.deleted_at IS NULL
       ORDER BY p.created_at, p.project_id
     `;
   for (const row of projects) {

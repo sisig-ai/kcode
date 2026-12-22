@@ -3699,15 +3699,15 @@ const projectKnowledgeRpcs = WsRpcGroup.omit(
       !(projectKnowledgeTags as ReadonlyArray<string>).includes(tag),
   ),
 );
-const suitesWikiSetScheduleRpcTag = WS_METHODS.suitesWikiSetSchedule;
+type SuiteWikiScheduleRpcTag =
+  | typeof WS_METHODS.suitesWikiSetSchedule
+  | typeof WS_METHODS.suitesWikiIndex;
 const suitesWikiSetScheduleRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
     (
       tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      typeof suitesWikiSetScheduleRpcTag
-    > => tag !== suitesWikiSetScheduleRpcTag,
+    ): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, SuiteWikiScheduleRpcTag> =>
+      tag !== WS_METHODS.suitesWikiSetSchedule && tag !== WS_METHODS.suitesWikiIndex,
   ),
 );
 
@@ -3718,6 +3718,7 @@ interface MockProjectKnowledgeState {
   revision: number;
   wikiEnabled: boolean;
   wikiSchedule: "off" | "daily";
+  wikiAutoApply: boolean;
 }
 
 const projectArtifactSummary = (artifact: ProjectArtifact) => ({
@@ -3780,6 +3781,7 @@ const makeProjectKnowledgeMock = () =>
               artifacts: [...state.artifacts.values()].map(projectArtifactSummary),
               wikiEnabled: state.wikiEnabled,
               wikiSchedule: state.wikiSchedule,
+              wikiAutoApply: state.wikiAutoApply,
               revision: state.revision,
             };
             const hook = beforeNextSummaryRead;
@@ -3917,6 +3919,7 @@ const makeProjectKnowledgeMock = () =>
         revision: 0,
         wikiEnabled: false,
         wikiSchedule: "off",
+        wikiAutoApply: false,
       };
       states.set(projectId, state);
       for (const memory of input.memories ?? []) state.memories.set(memory.key, memory);
@@ -3942,11 +3945,14 @@ const makeProjectKnowledgeMock = () =>
 
 const makeProjectWikiMock = () => {
   const at = "2026-01-01T00:00:00.000Z";
-  const states = new Map<ProjectId, { enabled: boolean; schedule: WikiSchedule }>();
+  const states = new Map<
+    ProjectId,
+    { enabled: boolean; schedule: WikiSchedule; autoApply: boolean }
+  >();
   const stateOf = (projectId: ProjectId) => {
     const existing = states.get(projectId);
     if (existing !== undefined) return existing;
-    const created = { enabled: false, schedule: "off" as WikiSchedule };
+    const created = { enabled: false, schedule: "off" as WikiSchedule, autoApply: false };
     states.set(projectId, created);
     return created;
   };
@@ -3991,6 +3997,7 @@ const makeProjectWikiMock = () => {
     return {
       enabled: state.enabled,
       schedule: state.schedule,
+      autoApply: state.autoApply,
       indexMarkdown: "",
       logMarkdown: "",
       pages: [],
@@ -4014,9 +4021,11 @@ const makeProjectWikiMock = () => {
         stateOf(projectId).enabled = enabled;
         return enabled;
       }),
-    setSchedule: (projectId, schedule) =>
+    setSchedule: (projectId, schedule, autoApply) =>
       Effect.sync(() => {
-        stateOf(projectId).schedule = schedule;
+        const state = stateOf(projectId);
+        state.schedule = schedule;
+        state.autoApply = schedule === "daily" && autoApply === true;
         return schedule;
       }),
     synthesize: ((_projectId: ProjectId, options?: { readonly trigger?: "user" | "daily" }) =>
@@ -4400,9 +4409,33 @@ it.effect("project wiki RPCs enable, read, search, schedule and review a project
         projectId,
         schedule: "daily",
       });
-      assert.deepEqual(scheduled, { schedule: "daily" });
+      assert.deepEqual(scheduled, { schedule: "daily", autoApply: false });
       const afterSchedule = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({ projectId });
       assert.equal(afterSchedule.schedule, "daily");
+      assert.equal(afterSchedule.autoApply, false);
+
+      const autoScheduled = yield* client[WS_METHODS.projectKnowledgeWikiSetSchedule]({
+        projectId,
+        schedule: "daily",
+        autoApply: true,
+      });
+      assert.deepEqual(autoScheduled, { schedule: "daily", autoApply: true });
+      const afterAutoSchedule = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({
+        projectId,
+      });
+      assert.equal(afterAutoSchedule.schedule, "daily");
+      assert.equal(afterAutoSchedule.autoApply, true);
+
+      const reviewScheduled = yield* client[WS_METHODS.projectKnowledgeWikiSetSchedule]({
+        projectId,
+        schedule: "daily",
+      });
+      assert.deepEqual(reviewScheduled, { schedule: "daily", autoApply: false });
+      const afterReviewSchedule = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({
+        projectId,
+      });
+      assert.equal(afterReviewSchedule.schedule, "daily");
+      assert.equal(afterReviewSchedule.autoApply, false);
 
       const page = yield* client[WS_METHODS.projectKnowledgeWikiReadPage]({
         projectId,
@@ -4467,14 +4500,41 @@ it.effect("suites.wiki.setSchedule stores a Suite's wiki schedule", () =>
   Effect.gen(function* () {
     const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
     const suiteId = SuiteId.make("suite:wiki-schedule");
-    const calls: Array<{ readonly suiteId: SuiteId; readonly schedule: WikiSchedule }> = [];
+    const calls: Array<{
+      readonly suiteId: SuiteId;
+      readonly schedule: WikiSchedule;
+      readonly autoApply?: boolean;
+    }> = [];
+    const state = { schedule: "off" as WikiSchedule, autoApply: false };
     const services = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.mock(SuiteWiki.SuiteWiki)({
-        setSchedule: (id, schedule) =>
+        setSchedule: (id, schedule, autoApply) =>
           Effect.sync(() => {
-            calls.push({ suiteId: id, schedule });
+            calls.push({
+              suiteId: id,
+              schedule,
+              ...(autoApply === undefined ? {} : { autoApply }),
+            });
+            state.schedule = schedule;
+            state.autoApply = schedule === "daily" && autoApply === true;
             return schedule;
+          }),
+        index: () =>
+          Effect.succeed({
+            enabled: true,
+            schedule: state.schedule,
+            autoApply: state.autoApply,
+            indexMarkdown: "",
+            logMarkdown: "",
+            pages: [],
+            categories: [],
+            pendingClaims: 0,
+            openConflicts: 0,
+            compiledThrough: null,
+            callsToday: 0,
+            callCap: 24,
+            activeRunId: null,
           }),
       }),
       layerProjectKnowledgeRpcMocks(
@@ -4498,12 +4558,26 @@ it.effect("suites.wiki.setSchedule stores a Suite's wiki schedule", () =>
 
     yield* Effect.gen(function* () {
       const client = yield* RpcTest.makeClient(suitesWikiSetScheduleRpcs);
+      const autoResult = yield* client[WS_METHODS.suitesWikiSetSchedule]({
+        suiteId,
+        schedule: "daily",
+        autoApply: true,
+      });
+      assert.deepEqual(autoResult, { schedule: "daily", autoApply: true });
+      assert.deepEqual(calls, [{ suiteId, schedule: "daily", autoApply: true }]);
+      const autoIndex = yield* client[WS_METHODS.suitesWikiIndex]({ suiteId });
+      assert.equal(autoIndex.schedule, "daily");
+      assert.equal(autoIndex.autoApply, true);
+
       const result = yield* client[WS_METHODS.suitesWikiSetSchedule]({
         suiteId,
         schedule: "daily",
       });
-      assert.deepEqual(result, { schedule: "daily" });
-      assert.deepEqual(calls, [{ suiteId, schedule: "daily" }]);
+      assert.deepEqual(result, { schedule: "daily", autoApply: false });
+      assert.deepEqual(calls.at(-1), { suiteId, schedule: "daily" });
+      const reviewIndex = yield* client[WS_METHODS.suitesWikiIndex]({ suiteId });
+      assert.equal(reviewIndex.schedule, "daily");
+      assert.equal(reviewIndex.autoApply, false);
     }).pipe(Effect.provide(rpcLayer));
   }).pipe(
     Effect.provide(

@@ -117,6 +117,7 @@ export interface WikiScopeInfo {
   readonly archived: boolean;
   readonly wikiEnabled: boolean;
   readonly schedule: WikiSchedule;
+  readonly autoApply: boolean;
   readonly anchorThreadId: string | null;
 }
 
@@ -153,6 +154,7 @@ export interface WikiScopeAdapter {
   readonly setScheduleRow: (
     scopeId: string,
     schedule: WikiSchedule,
+    autoApply: boolean,
   ) => Effect.Effect<void, SqlError.SqlError>;
   readonly startEpoch: (scopeId: string) => Effect.Effect<number, SuiteWikiError>;
   readonly markMovedAway: (scopeId: string, runId: string) => Effect.Effect<void>;
@@ -601,6 +603,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     return {
       enabled: info.wikiEnabled,
       schedule: info.schedule,
+      autoApply: info.autoApply,
       indexMarkdown: indexMarkdownOf(counts, counts.pendingClaims),
       logMarkdown: renderLog(
         runs.map((run) => ({
@@ -821,6 +824,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
   const setSchedule = Effect.fn(`${adapter.name}.setSchedule`)(function* (
     scopeId: string,
     schedule: WikiSchedule,
+    autoApply = false,
   ) {
     const info = yield* adapter
       .readScope(scopeId)
@@ -837,7 +841,11 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     }
     const epoch = yield* adapter.startEpoch(scopeId);
     const written = yield* adapter
-      .fence(scopeId, epoch, adapter.setScheduleRow(scopeId, schedule))
+      .fence(
+        scopeId,
+        epoch,
+        adapter.setScheduleRow(scopeId, schedule, schedule === "daily" && autoApply),
+      )
       .pipe(
         Effect.mapError(
           () => new SuiteWikiError({ reason: "Could not change the wiki schedule." }),
@@ -2002,7 +2010,13 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const info = yield* adapter.readScope(scopeId).pipe(Effect.orElseSucceed(() => null));
     const extraSources = yield* adapter.listExtraSources(
       scopeId,
-      info ?? { archived: false, wikiEnabled: false, schedule: "off", anchorThreadId: null },
+      info ?? {
+        archived: false,
+        wikiEnabled: false,
+        schedule: "off",
+        autoApply: false,
+        anchorThreadId: null,
+      },
     );
     const kanbanTexts = new Map(
       extraSources
@@ -2127,8 +2141,12 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     setEnabled: Effect.fnUntraced(function* (scopeId: string, enabled: boolean) {
       return yield* withSql(setEnabled(scopeId, enabled));
     }),
-    setSchedule: Effect.fnUntraced(function* (scopeId: string, schedule: WikiSchedule) {
-      return yield* withSql(setSchedule(scopeId, schedule));
+    setSchedule: Effect.fnUntraced(function* (
+      scopeId: string,
+      schedule: WikiSchedule,
+      autoApply = false,
+    ) {
+      return yield* withSql(setSchedule(scopeId, schedule, autoApply));
     }),
     synthesize: (
       scopeId: string,

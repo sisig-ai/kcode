@@ -4970,8 +4970,13 @@ export const layerWsRpc = (
             ),
           [WS_METHODS.projectKnowledgeWikiSetSchedule]: (input) =>
             requireProjectKnowledgeEligible(input.projectId).pipe(
-              Effect.andThen(projectWiki.setSchedule(input.projectId, input.schedule)),
-              Effect.map((schedule) => ({ schedule })),
+              Effect.andThen(
+                projectWiki.setSchedule(input.projectId, input.schedule, input.autoApply),
+              ),
+              Effect.map((schedule) => ({
+                schedule,
+                autoApply: schedule === "daily" && input.autoApply === true,
+              })),
               Effect.mapError(toProjectKnowledgeRpcError),
             ),
           [WS_METHODS.projectKnowledgeWikiSynthesize]: (input) =>
@@ -5072,8 +5077,11 @@ export const layerWsRpc = (
               Effect.mapError(toSuiteRpcError),
             ),
           [WS_METHODS.suitesWikiSetSchedule]: (input) =>
-            suiteWiki.setSchedule(input.suiteId, input.schedule).pipe(
-              Effect.map((schedule) => ({ schedule })),
+            suiteWiki.setSchedule(input.suiteId, input.schedule, input.autoApply).pipe(
+              Effect.map((schedule) => ({
+                schedule,
+                autoApply: schedule === "daily" && input.autoApply === true,
+              })),
               Effect.mapError(toSuiteRpcError),
             ),
           [WS_METHODS.suitesWikiSynthesize]: (input) =>

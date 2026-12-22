@@ -32,6 +32,7 @@ import { MODEL_UNSUITABLE_DRIVERS } from "../rollover/modelSelection.ts";
 import type { AgentWikiSnapshot } from "./agentView.ts";
 import { renderKanbanCardSource } from "./kanbanSource.ts";
 import * as SuiteWikiSources from "./SuiteWikiSources.ts";
+import { parseStoredSchedule } from "./schedule.ts";
 import { isFinishedReport, reportBody } from "./units.ts";
 import type { SourceOrigin } from "./types.ts";
 import * as WikiStore from "./WikiStore.ts";
@@ -72,6 +73,7 @@ export class SuiteWiki extends Context.Service<
     readonly setSchedule: (
       suiteId: SuiteId,
       schedule: WikiSchedule,
+      autoApply?: boolean,
     ) => Effect.Effect<WikiSchedule, SuiteWikiError>;
     /** Claims a run synchronously and returns its id once the extract and weave work is forked. */
     readonly synthesize: {
@@ -212,25 +214,31 @@ const make = Effect.gen(function* () {
     movedAwayReason: "This Suite moved to another machine.",
     readScope: (scopeId) =>
       withSql(SuiteWikiSources.readSuiteRow(SuiteId.make(scopeId))).pipe(
-        Effect.map((row) =>
-          row === null
-            ? null
-            : {
-                archived: row.archivedAt !== null,
-                wikiEnabled: row.wikiEnabled === 1,
-                schedule: row.schedule === "daily" ? ("daily" as const) : ("off" as const),
-                anchorThreadId: row.coordinatorThreadId,
-              },
-        ),
+        Effect.map((row) => {
+          if (row === null) return null;
+          const { schedule, autoApply } = parseStoredSchedule(row.schedule);
+          return {
+            archived: row.archivedAt !== null,
+            wikiEnabled: row.wikiEnabled === 1,
+            schedule,
+            autoApply,
+            anchorThreadId: row.coordinatorThreadId,
+          };
+        }),
       ),
     setEnabledRow: (scopeId, enabled) =>
       withSql(SuiteWikiSources.setWikiEnabled({ suiteId: SuiteId.make(scopeId), enabled })),
-    setScheduleRow: Effect.fnUntraced(function* (scopeId: string, schedule: WikiSchedule) {
+    setScheduleRow: Effect.fnUntraced(function* (
+      scopeId: string,
+      schedule: WikiSchedule,
+      autoApply: boolean,
+    ) {
       const updatedAt = yield* nowIso;
       yield* withSql(
         SuiteWikiSources.setWikiSchedule({
           suiteId: SuiteId.make(scopeId),
           schedule,
+          autoApply,
           updatedAt,
         }),
       );
@@ -399,8 +407,12 @@ const make = Effect.gen(function* () {
     setEnabled: Effect.fnUntraced(function* (suiteId: SuiteId, enabled: boolean) {
       return yield* engine.setEnabled(suiteId, enabled);
     }),
-    setSchedule: Effect.fnUntraced(function* (suiteId: SuiteId, schedule: WikiSchedule) {
-      return yield* engine.setSchedule(suiteId, schedule);
+    setSchedule: Effect.fnUntraced(function* (
+      suiteId: SuiteId,
+      schedule: WikiSchedule,
+      autoApply = false,
+    ) {
+      return yield* engine.setSchedule(suiteId, schedule, autoApply);
     }),
     synthesize: synthesizeFor as SuiteWiki["Service"]["synthesize"],
     lint: Effect.fnUntraced(function* (suiteId: SuiteId) {

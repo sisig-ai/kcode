@@ -700,6 +700,35 @@ it.effect("inspects a snapshot and merges only missing memories and artifacts", 
   );
 });
 
+it.effect("round-trips daily build-and-apply settings through a snapshot", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.gen(function* () {
+      const service = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedProject(sql, PROJECT_A, "Alpha", WORKSPACE_A);
+      yield* seedProject(sql, PROJECT_B, "Beta", WORKSPACE_B);
+      yield* sql`
+        INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
+        VALUES (${PROJECT_A}, 1, 'daily-apply', '2026-01-05T00:00:00.000Z')
+      `;
+      const snapshot = yield* service.exportSnapshot(PROJECT_A);
+      yield* service.importSnapshot({
+        snapshot,
+        targetProjectId: PROJECT_B,
+        mode: "replace",
+      });
+      const settings = yield* service.readSettings(PROJECT_B);
+      assert.equal(settings.wikiEnabled, true);
+      assert.equal(settings.wikiSchedule, "daily");
+      assert.equal(settings.wikiAutoApply, true);
+      const summary = yield* service.readSummary(PROJECT_B);
+      assert.equal(summary.wikiSchedule, "daily");
+      assert.equal(summary.wikiAutoApply, true);
+    }),
+  );
+});
+
 it.effect("enforces memory and artifact caps on bundles and merge results", () => {
   const test = makeTest();
   return test.run(

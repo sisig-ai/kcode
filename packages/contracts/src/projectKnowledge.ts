@@ -49,6 +49,7 @@ export const ProjectKnowledgeSummary = Schema.Struct({
   artifacts: Schema.Array(ProjectArtifactSummary),
   wikiEnabled: Schema.Boolean,
   wikiSchedule: ProjectKnowledgeWikiSchedule,
+  wikiAutoApply: Schema.optionalKey(Schema.Boolean),
   /** Changes on every change to the project's knowledge. */
   revision: Schema.Number,
 });
@@ -203,11 +204,13 @@ export type ProjectKnowledgeWikiSetEnabledResult = typeof ProjectKnowledgeWikiSe
 export const ProjectKnowledgeWikiSetScheduleInput = Schema.Struct({
   projectId: ProjectId,
   schedule: WikiSchedule,
+  autoApply: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectKnowledgeWikiSetScheduleInput = typeof ProjectKnowledgeWikiSetScheduleInput.Type;
 
 export const ProjectKnowledgeWikiSetScheduleResult = Schema.Struct({
   schedule: WikiSchedule,
+  autoApply: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectKnowledgeWikiSetScheduleResult =
   typeof ProjectKnowledgeWikiSetScheduleResult.Type;

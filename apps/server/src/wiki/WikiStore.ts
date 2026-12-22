@@ -152,6 +152,7 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
   scope: WikiScope,
   enabled: boolean,
   schedule: WikiSchedule,
+  autoApply: boolean,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
@@ -187,12 +188,14 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
   return {
     enabled,
     schedule,
+    autoApply,
     pageCount,
     lastRunAt,
     lastRunState,
     stamp: [
       enabled ? "1" : "0",
       schedule,
+      autoApply ? "1" : "0",
       pageCount,
       lastRunAt ?? "",
       lastRunState ?? "",

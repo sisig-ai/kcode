@@ -15,6 +15,7 @@ import {
   toMemoryKind,
   toMemoryOrigin,
 } from "../suite/SuiteService.ts";
+import { parseStoredSchedule } from "../wiki/schedule.ts";
 
 interface MemoryRow {
   readonly key: string;
@@ -44,6 +45,7 @@ interface ArtifactRow extends ArtifactSummaryRow {
 interface ProjectKnowledgeSettings {
   readonly wikiEnabled: boolean;
   readonly wikiSchedule: "off" | "daily";
+  readonly wikiAutoApply: boolean;
 }
 
 const toMemoryEntry = (row: MemoryRow): ProjectMemoryEntry => ({
@@ -307,9 +309,11 @@ export const readProjectKnowledgeSettings = (
   `.pipe(
     Effect.map((rows) => {
       const row = rows[0];
+      const { schedule, autoApply } = parseStoredSchedule(row?.wikiSchedule);
       return {
         wikiEnabled: row?.wikiEnabled === 1,
-        wikiSchedule: row?.wikiSchedule === "daily" ? ("daily" as const) : ("off" as const),
+        wikiSchedule: schedule,
+        wikiAutoApply: autoApply,
       };
     }),
   );

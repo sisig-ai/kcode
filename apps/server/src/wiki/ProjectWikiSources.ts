@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as WikiStore from "./WikiStore.ts";
+import { toStoredSchedule } from "./schedule.ts";
 
 export interface WikiProjectRow {
   readonly workspaceRoot: string;
@@ -58,12 +59,14 @@ export const setWikiEnabled = Effect.fn("ProjectWikiStore.setWikiEnabled")(funct
 export const setWikiSchedule = Effect.fn("ProjectWikiStore.setWikiSchedule")(function* (input: {
   readonly projectId: ProjectId;
   readonly schedule: "off" | "daily";
+  readonly autoApply: boolean;
   readonly updatedAt: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
+  const stored = toStoredSchedule(input.schedule, input.autoApply);
   yield* sql`
       INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
-      VALUES (${input.projectId}, 0, ${input.schedule}, ${input.updatedAt})
+      VALUES (${input.projectId}, 0, ${stored}, ${input.updatedAt})
       ON CONFLICT (project_id) DO UPDATE SET
         wiki_schedule = excluded.wiki_schedule,
         updated_at = excluded.updated_at

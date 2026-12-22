@@ -48,9 +48,12 @@ import {
 import {
   SuiteWikiSetScheduleInput,
   SuiteWikiSetScheduleResult,
+  SuiteWikiSummary,
   WikiIndex,
   WikiPage,
+  WikiPagePlanView,
   WikiRunDetail,
+  WikiRunSummary,
 } from "./suiteWiki.ts";
 
 const projectId = ProjectId.make("project-one");
@@ -85,6 +88,20 @@ const roundTrip = <A>(schema: Schema.Codec<A>, value: A): A => {
   return Schema.decodeUnknownSync(codec)(JSON.parse(JSON.stringify(encoded)));
 };
 
+const decodeProjectKnowledgeSummary = Schema.decodeUnknownSync(
+  Schema.toCodecJson(ProjectKnowledgeSummary),
+);
+const decodeWikiIndex = Schema.decodeUnknownSync(Schema.toCodecJson(WikiIndex));
+const decodeSuiteWikiSummary = Schema.decodeUnknownSync(Schema.toCodecJson(SuiteWikiSummary));
+const decodeWikiRunSummary = Schema.decodeUnknownSync(Schema.toCodecJson(WikiRunSummary));
+const decodeWikiPagePlanView = Schema.decodeUnknownSync(Schema.toCodecJson(WikiPagePlanView));
+const decodeProjectKnowledgeWikiSetScheduleInput = Schema.decodeUnknownSync(
+  Schema.toCodecJson(ProjectKnowledgeWikiSetScheduleInput),
+);
+const decodeSuiteWikiSetScheduleInput = Schema.decodeUnknownSync(
+  Schema.toCodecJson(SuiteWikiSetScheduleInput),
+);
+
 describe("project knowledge RPC schemas", () => {
   it("round-trips the subscription summary without memory text or artifact content", () => {
     const summary = {
@@ -99,6 +116,133 @@ describe("project knowledge RPC schemas", () => {
     expect(decoded).toEqual(summary);
     expect(JSON.stringify(decoded)).not.toContain("Never merge");
     expect(JSON.stringify(decoded)).not.toContain("# Plan");
+  });
+
+  it("decodes payloads without the auto-apply fields and round-trips payloads with them", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+
+    const summary = {
+      projectId,
+      memoryCount: 0,
+      artifacts: [],
+      wikiEnabled: true,
+      wikiSchedule: "daily" as const,
+      revision: 1,
+    };
+    expect(decodeProjectKnowledgeSummary(summary)).toEqual(summary);
+    const autoSummary = { ...summary, wikiAutoApply: true };
+    expect(roundTrip(ProjectKnowledgeSummary, autoSummary)).toEqual(autoSummary);
+
+    const index = {
+      enabled: true,
+      schedule: "daily" as const,
+      indexMarkdown: "",
+      logMarkdown: "",
+      pages: [],
+      categories: [],
+      pendingClaims: 0,
+      openConflicts: 0,
+      compiledThrough: null,
+      callsToday: 0,
+      callCap: 24,
+      activeRunId: null,
+    };
+    expect(decodeWikiIndex(index)).toEqual(index);
+    const autoIndex = { ...index, autoApply: true };
+    expect(roundTrip(WikiIndex, autoIndex)).toEqual(autoIndex);
+
+    const suiteSummary = {
+      enabled: true,
+      schedule: "daily" as const,
+      pageCount: 2,
+      lastRunAt: null,
+      lastRunState: null,
+      stamp: "stamp",
+    };
+    expect(decodeSuiteWikiSummary(suiteSummary)).toEqual(suiteSummary);
+    const autoSuiteSummary = { ...suiteSummary, autoApply: true };
+    expect(roundTrip(SuiteWikiSummary, autoSuiteSummary)).toEqual(autoSuiteSummary);
+
+    const runSummary = {
+      runId: "run-1",
+      kind: "ingest" as const,
+      trigger: "daily" as const,
+      state: "applied" as const,
+      localDate: "2026-01-01",
+      calls: 1,
+      createdAt: at,
+      appliedAt: at,
+      summary: null,
+      undoesRunId: null,
+      counts: {
+        sources: 1,
+        pagesPlanned: 0,
+        pagesApplied: 1,
+        pagesRejected: 0,
+        pagesRestored: 0,
+        claimsWaiting: 0,
+      },
+    };
+    expect(decodeWikiRunSummary(runSummary)).toEqual(runSummary);
+    const autoRun = {
+      ...runSummary,
+      autoApplied: true,
+      counts: { ...runSummary.counts, pagesHeld: 1 },
+    };
+    expect(roundTrip(WikiRunSummary, autoRun)).toEqual(autoRun);
+
+    const plan = {
+      slug: "build-and-test",
+      title: "Build and test",
+      category: "guide",
+      pageId: null,
+      isNew: true,
+      baseRevision: 0,
+      beforeBody: "",
+      afterBody: "Body. [^c1]",
+      summary: "Summary.",
+      citations: [],
+      outcome: "pending" as const,
+      problems: [],
+    };
+    expect(decodeWikiPagePlanView(plan)).toEqual(plan);
+    const heldPlan = { ...plan, heldReason: "contradiction" as const };
+    expect(roundTrip(WikiPagePlanView, heldPlan)).toEqual(heldPlan);
+    expect(roundTrip(WikiPagePlanView, { ...plan, heldReason: "owner" as const })).toEqual({
+      ...plan,
+      heldReason: "owner",
+    });
+    expect(roundTrip(WikiPagePlanView, { ...plan, heldReason: "checks" as const })).toEqual({
+      ...plan,
+      heldReason: "checks",
+    });
+
+    const suiteId = SuiteId.make("suite-one");
+    expect(decodeProjectKnowledgeWikiSetScheduleInput({ projectId, schedule: "daily" })).toEqual({
+      projectId,
+      schedule: "daily",
+    });
+    expect(
+      roundTrip(ProjectKnowledgeWikiSetScheduleInput, {
+        projectId,
+        schedule: "daily",
+        autoApply: true,
+      }),
+    ).toEqual({ projectId, schedule: "daily", autoApply: true });
+    expect(
+      roundTrip(ProjectKnowledgeWikiSetScheduleResult, { schedule: "daily", autoApply: true }),
+    ).toEqual({ schedule: "daily", autoApply: true });
+    expect(decodeSuiteWikiSetScheduleInput({ suiteId, schedule: "off" })).toEqual({
+      suiteId,
+      schedule: "off",
+    });
+    expect(
+      roundTrip(SuiteWikiSetScheduleInput, { suiteId, schedule: "daily", autoApply: true }),
+    ).toEqual({ suiteId, schedule: "daily", autoApply: true });
+    expect(roundTrip(SuiteWikiSetScheduleResult, { schedule: "daily", autoApply: true })).toEqual({
+      schedule: "daily",
+      autoApply: true,
+    });
   });
 
   it("round-trips every request and result payload", () => {

@@ -112,6 +112,7 @@ type ProjectWikiSchedule = ProjectKnowledgeWikiSchedule;
 interface ProjectKnowledgeSettings {
   readonly wikiEnabled: boolean;
   readonly wikiSchedule: ProjectWikiSchedule;
+  readonly wikiAutoApply?: boolean;
 }
 
 const PROJECT_MEMORY_INPUT_REASON =
@@ -562,6 +563,7 @@ const make = Effect.gen(function* () {
       artifacts,
       wikiEnabled: settings.wikiEnabled,
       wikiSchedule: settings.wikiSchedule,
+      wikiAutoApply: settings.wikiAutoApply ?? false,
       revision: yield* Ref.get(revision),
     };
   });

@@ -107,6 +107,7 @@ export const WikiRunCounts = Schema.Struct({
   pagesRejected: Schema.Number,
   pagesRestored: Schema.Number,
   claimsWaiting: Schema.Number,
+  pagesHeld: Schema.optionalKey(Schema.Number),
 });
 export type WikiRunCounts = typeof WikiRunCounts.Type;
 
@@ -122,8 +123,13 @@ export const WikiRunSummary = Schema.Struct({
   summary: Schema.NullOr(Schema.String),
   undoesRunId: Schema.NullOr(Schema.String),
   counts: Schema.optional(WikiRunCounts),
+  /** True when a daily run applied at least one page without a review. */
+  autoApplied: Schema.optionalKey(Schema.Boolean),
 });
 export type WikiRunSummary = typeof WikiRunSummary.Type;
+
+export const WikiPagePlanHeldReason = Schema.Literals(["owner", "contradiction", "checks"]);
+export type WikiPagePlanHeldReason = typeof WikiPagePlanHeldReason.Type;
 
 export const WikiPagePlanOutcome = Schema.Literals([
   "pending",
@@ -148,6 +154,8 @@ export const WikiPagePlanView = Schema.Struct({
   citations: Schema.Array(WikiCitation),
   outcome: WikiPagePlanOutcome,
   problems: Schema.Array(Schema.String),
+  /** Set on a pending page that an auto-apply run left for review. */
+  heldReason: Schema.optionalKey(WikiPagePlanHeldReason),
 });
 export type WikiPagePlanView = typeof WikiPagePlanView.Type;
 
@@ -167,6 +175,7 @@ export type WikiRunDetail = typeof WikiRunDetail.Type;
 export const WikiIndex = Schema.Struct({
   enabled: Schema.Boolean,
   schedule: Schema.optionalKey(WikiSchedule),
+  autoApply: Schema.optionalKey(Schema.Boolean),
   indexMarkdown: Schema.String,
   logMarkdown: Schema.String,
   pages: Schema.Array(WikiPageSummary),
@@ -191,6 +200,7 @@ export type WikiSearchHit = typeof WikiSearchHit.Type;
 export const SuiteWikiSummary = Schema.Struct({
   enabled: Schema.Boolean,
   schedule: Schema.optionalKey(WikiSchedule),
+  autoApply: Schema.optionalKey(Schema.Boolean),
   pageCount: Schema.Number,
   lastRunAt: Schema.NullOr(Schema.String),
   lastRunState: Schema.NullOr(WikiRunState),
@@ -237,10 +247,14 @@ export type SuiteWikiSetEnabledResult = typeof SuiteWikiSetEnabledResult.Type;
 export const SuiteWikiSetScheduleInput = Schema.Struct({
   suiteId: SuiteId,
   schedule: WikiSchedule,
+  autoApply: Schema.optionalKey(Schema.Boolean),
 });
 export type SuiteWikiSetScheduleInput = typeof SuiteWikiSetScheduleInput.Type;
 
-export const SuiteWikiSetScheduleResult = Schema.Struct({ schedule: WikiSchedule });
+export const SuiteWikiSetScheduleResult = Schema.Struct({
+  schedule: WikiSchedule,
+  autoApply: Schema.optionalKey(Schema.Boolean),
+});
 export type SuiteWikiSetScheduleResult = typeof SuiteWikiSetScheduleResult.Type;
 
 export const SuiteWikiSynthesizeInput = Schema.Struct({ suiteId: SuiteId });

@@ -515,6 +515,47 @@ it.effect(
   },
 );
 
+it.effect("the daily pass picks up scopes stored as daily-apply", () => {
+  const test = makeTest();
+  const SUITE = SuiteId.make("suite-daily-apply");
+  const PROJECT = ProjectId.make("project-daily-apply");
+  const SUITE_THREAD = ThreadId.make("thread:suite-daily-apply");
+  const PROJECT_THREAD = ThreadId.make("thread:project-daily-apply");
+  return test.run(({ sql, harness, suiteWiki, projectWiki }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, SUITE);
+      yield* seedProject(sql, PROJECT);
+      harness.setSuiteThread(SUITE_THREAD, CODEX);
+      harness.setThread(PROJECT, PROJECT_THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* suiteWiki.setEnabled(SUITE, true);
+      yield* projectWiki.setEnabled(PROJECT, true);
+      yield* suiteWiki.setSchedule(SUITE, "daily", true);
+      yield* projectWiki.setSchedule(PROJECT, "daily", true);
+      yield* seedSuiteMemory(
+        sql,
+        SUITE,
+        "suite-fact",
+        "Suite auto-apply fact is durable and recorded.",
+      );
+      yield* seedProjectMemory(
+        sql,
+        PROJECT,
+        "project-fact",
+        "Project auto-apply fact is durable and recorded.",
+      );
+      yield* WikiDailyPass.runDailyWikiPass();
+      yield* drain();
+      const sRuns = yield* suiteRuns(sql, SUITE);
+      const pRuns = yield* projectRuns(sql, PROJECT);
+      assert.lengthOf(sRuns, 1);
+      assert.equal(sRuns[0]?.trigger, "daily");
+      assert.lengthOf(pRuns, 1);
+      assert.equal(pRuns[0]?.trigger, "daily");
+    }),
+  );
+});
+
 it.effect("off by default: no schedule runs nothing and makes no model call", () => {
   const test = makeTest();
   const SUITE = SuiteId.make("suite-off");

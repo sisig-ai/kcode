@@ -1293,6 +1293,38 @@ it.effect("setSchedule refuses unknown, archived and read-only Suites", () => {
   );
 });
 
+it.effect(
+  "setSchedule stores daily build-and-apply and clears it when autoApply is omitted",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* TestClock.setTime(BASE_MS);
+        const stored = () =>
+          sql<{ readonly schedule: string }>`
+          SELECT schedule FROM suite_wiki_schedules WHERE suite_id = 'suite-1'
+        `;
+        assert.equal(yield* wiki.setSchedule(SUITE, "daily", true), "daily");
+        assert.deepEqual(yield* stored(), [{ schedule: "daily-apply" }]);
+        const auto = yield* wiki.index(SUITE);
+        assert.equal(auto.schedule, "daily");
+        assert.equal(auto.autoApply, true);
+        assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
+        assert.deepEqual(yield* stored(), [{ schedule: "daily" }]);
+        const review = yield* wiki.index(SUITE);
+        assert.equal(review.schedule, "daily");
+        assert.equal(review.autoApply, false);
+        assert.equal(yield* wiki.setSchedule(SUITE, "off", true), "off");
+        assert.deepEqual(yield* stored(), [{ schedule: "off" }]);
+        const off = yield* wiki.index(SUITE);
+        assert.equal(off.schedule, "off");
+        assert.equal(off.autoApply, false);
+      }),
+    );
+  },
+);
+
 it.effect("an epoch bump during the model call fails the run and writes no page", () => {
   const test = makeTest();
   return test.run(({ wiki, sql, harness }) =>
@@ -1627,14 +1659,27 @@ it.effect("the Suite wiki summary carries the schedule and moves its stamp when 
         readWikiSummary(SUITE).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       const before = yield* read();
       assert.equal(before.schedule, "off");
+      assert.equal(before.autoApply, false);
       assert.equal(before.pageCount, 0);
       assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
       const scheduled = yield* read();
       assert.equal(scheduled.schedule, "daily");
+      assert.equal(scheduled.autoApply, false);
       assert.notEqual(before.stamp, scheduled.stamp);
-      assert.equal(yield* wiki.setSchedule(SUITE, "off"), "off");
+      assert.equal(yield* wiki.setSchedule(SUITE, "daily", true), "daily");
+      const auto = yield* read();
+      assert.equal(auto.schedule, "daily");
+      assert.equal(auto.autoApply, true);
+      assert.notEqual(scheduled.stamp, auto.stamp);
+      assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
+      const review = yield* read();
+      assert.equal(review.schedule, "daily");
+      assert.equal(review.autoApply, false);
+      assert.notEqual(auto.stamp, review.stamp);
+      assert.equal(yield* wiki.setSchedule(SUITE, "off", true), "off");
       const off = yield* read();
       assert.equal(off.schedule, "off");
+      assert.equal(off.autoApply, false);
       assert.notEqual(scheduled.stamp, off.stamp);
     }),
   );

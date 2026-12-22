@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as WikiStore from "./WikiStore.ts";
+import { parseStoredSchedule, toStoredSchedule } from "./schedule.ts";
 import { suiteWikiScope } from "./WikiTables.ts";
 
 export interface WikiSuiteRow {
@@ -60,8 +61,8 @@ export const readWikiSummary = Effect.fnUntraced(function* (suiteId: SuiteId) {
       WHERE s.suite_id = ${suiteId}
     `;
   const enabled = rows[0]?.enabled === 1;
-  const schedule = rows[0]?.schedule === "daily" ? ("daily" as const) : ("off" as const);
-  return yield* WikiStore.readWikiSummary(suiteWikiScope(suiteId), enabled, schedule);
+  const { schedule, autoApply } = parseStoredSchedule(rows[0]?.schedule);
+  return yield* WikiStore.readWikiSummary(suiteWikiScope(suiteId), enabled, schedule, autoApply);
 });
 
 export const readSuiteRow = Effect.fn("WikiStore.readSuiteRow")(function* (suiteId: SuiteId) {
@@ -221,12 +222,14 @@ export const setWikiEnabled = Effect.fn("WikiStore.setWikiEnabled")(function* (i
 export const setWikiSchedule = Effect.fn("WikiStore.setWikiSchedule")(function* (input: {
   readonly suiteId: SuiteId;
   readonly schedule: "off" | "daily";
+  readonly autoApply: boolean;
   readonly updatedAt: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
+  const stored = toStoredSchedule(input.schedule, input.autoApply);
   yield* sql`
       INSERT INTO suite_wiki_schedules (suite_id, schedule, updated_at)
-      VALUES (${input.suiteId}, ${input.schedule}, ${input.updatedAt})
+      VALUES (${input.suiteId}, ${stored}, ${input.updatedAt})
       ON CONFLICT (suite_id) DO UPDATE SET
         schedule = excluded.schedule,
         updated_at = excluded.updated_at
