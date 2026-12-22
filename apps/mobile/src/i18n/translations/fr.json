@@ -2582,7 +2582,7 @@
   "2ed828f101ee52bf": "Filtrer par libellé",
   "2edf612e1024f060": "Une fois par jour, KCode compile la nouvelle mémoire et les nouveaux Artefacts en modifications de wiki proposées et attend votre relecture. Utilise des appels au modèle.",
   "8b01c2e2bea116e2": "Appliquer automatiquement",
-  "2f0a2f6f754a0635": "Les exécutions quotidiennes appliquent les pages qui passent toutes les vérifications. Une page qui cite l'une de vos décisions, dont les sources se contredisent ou qui échoue à une vérification attend votre revue. Vous pouvez annuler une exécution jusqu'à ce qu'une modification ultérieure touche ses pages.",
+  "e4607152e6dcce79": "Les exécutions quotidiennes appliquent les pages qui passent toutes les vérifications. Une modification qui pourrait écraser l'une de vos décisions, dont les sources se contredisent ou qui échoue à une vérification attend votre revue. Vous pouvez annuler une exécution jusqu'à ce qu'une modification ultérieure touche ses pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11525,7 +11525,7 @@
   "c1dbf43fec2363f8": "Enregistre chaque image qui manque le rafraîchissement de l’écran, avec les lignes de liste construites pendant celle-ci. Maintient l’écran à 120 Hz tant que c’est activé, alors désactivez-le une fois terminé.",
   "c1e039b61ec84041": "Les paramètres Claude de votre organisation désactivent le mode Auto.",
   "c1e34dbee6fcc5d3": "Annulé",
-  "a1bc6947094b38d8": "La page cite l'une de vos décisions.",
+  "c1481ad61d55be50": "Pourrait écraser l'une de vos décisions.",
   "4c6dbd7019dbcde2": "Les sources se contredisent.",
   "3ae29270011e0eaa": "A échoué à une vérification.",
   "a07bc7af31b701f8": "Rétablit une modification que vous avez annulée ou rejetée.",

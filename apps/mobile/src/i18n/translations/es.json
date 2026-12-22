@@ -2566,7 +2566,7 @@
   "2ed828f101ee52bf": "Filtrar por etiqueta",
   "2edf612e1024f060": "Una vez al día, KCode compila nueva memoria y Artefactos en cambios propuestos para el wiki y espera tu revisión. Usa llamadas al modelo.",
   "8b01c2e2bea116e2": "Aplicar automáticamente",
-  "2f0a2f6f754a0635": "Las ejecuciones diarias aplican las páginas que superan todas las comprobaciones. Una página que cita una de tus decisiones, cuyas fuentes no coinciden o que no supera una comprobación espera tu revisión. Puedes deshacer una ejecución hasta que un cambio posterior toque sus páginas.",
+  "e4607152e6dcce79": "Las ejecuciones diarias aplican las páginas que superan todas las comprobaciones. Un cambio que podría anular una de tus decisiones, cuyas fuentes no coinciden o que no supera una comprobación espera tu revisión. Puedes deshacer una ejecución hasta que un cambio posterior toque sus páginas.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11509,7 +11509,7 @@
   "c1dbf43fec2363f8": "Registra cada fotograma que no llega a la actualización de la pantalla, con las filas de la lista creadas durante él. Mantiene la pantalla a 120 Hz mientras está activo, así que desactívalo al terminar.",
   "c1e039b61ec84041": "La configuración de Claude de tu organización desactiva el modo automático.",
   "c1e34dbee6fcc5d3": "Deshecho",
-  "a1bc6947094b38d8": "La página cita una de tus decisiones.",
+  "c1481ad61d55be50": "Podría anular una de tus decisiones.",
   "4c6dbd7019dbcde2": "Las fuentes no coinciden.",
   "3ae29270011e0eaa": "No superó una comprobación.",
   "a07bc7af31b701f8": "Recupera un cambio que deshiciste o rechazaste.",

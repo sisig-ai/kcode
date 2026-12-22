@@ -265,6 +265,7 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
           checked={schedule === "daily"}
           disabled={!canSetSchedule || !enabled || schedulePending}
           ariaLabel={gt`Compile daily for ${{ suite: suite.title }}`}
+          autoApply={autoApply && schedule === "daily"}
           onChange={(checked) => void toggleSchedule(checked)}
         />
         <WikiAutoApplySwitch
@@ -452,6 +453,7 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
                   checked={index.schedule === "daily"}
                   disabled={!canSetSchedule || !index.enabled || pending}
                   ariaLabel={gt`Compile daily for ${{ project: project.title }}`}
+                  autoApply={index.schedule === "daily" && (index.autoApply ?? false)}
                   onChange={(checked) => void toggleSchedule(checked)}
                 />
                 <WikiAutoApplySwitch

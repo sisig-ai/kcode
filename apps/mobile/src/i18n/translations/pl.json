@@ -2655,7 +2655,7 @@
   "2ed828f101ee52bf": "Filtruj według etykiety",
   "2edf612e1024f060": "Raz dziennie KCode kompiluje nową pamięć i artefakty w proponowane zmiany wiki i czeka na twoją recenzję. Używa wywołań modelu.",
   "8b01c2e2bea116e2": "Stosuj automatycznie",
-  "2f0a2f6f754a0635": "Codzienne uruchomienia stosują strony, które przejdą wszystkie kontrole. Strona, która cytuje jedną z Twoich decyzji, ma sprzeczne źródła lub nie przeszła kontroli, czeka na Twój przegląd. Możesz cofnąć uruchomienie, dopóki późniejsza zmiana nie dotknie jego stron.",
+  "e4607152e6dcce79": "Codzienne uruchomienia stosują strony, które przejdą wszystkie kontrole. Zmiana, która może nadpisać jedną z Twoich decyzji, ma sprzeczne źródła lub nie przeszła kontroli, czeka na Twój przegląd. Możesz cofnąć uruchomienie, dopóki późniejsza zmiana nie dotknie jego stron.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -12294,7 +12294,7 @@
   "c1dbf43fec2363f8": "Records every frame that misses the display's refresh, with the list rows built during it. Keeps the screen at 120 Hz while on, so turn it off when done.",
   "c1e039b61ec84041": "Ustawienia Claude Twojej organizacji wyłączają tryb automatyczny.",
   "c1e34dbee6fcc5d3": "Cofnięto",
-  "a1bc6947094b38d8": "Strona cytuje jedną z Twoich decyzji.",
+  "c1481ad61d55be50": "Może nadpisać jedną z Twoich decyzji.",
   "4c6dbd7019dbcde2": "Źródła są sprzeczne.",
   "3ae29270011e0eaa": "Nie przeszła kontroli.",
   "a07bc7af31b701f8": "Przywraca cofniętą lub odrzuconą zmianę.",

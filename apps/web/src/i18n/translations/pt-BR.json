@@ -7284,7 +7284,7 @@
   "4afab85ec995a8cb": "Resultado atual",
   "4afd8160a8fd8615": "Uma vez por dia, o KCode compila nova memória e Artefatos em alterações propostas do wiki e aguarda sua revisão. Usa chamadas ao modelo.",
   "dd019b12c9275539": "Aplicar automaticamente",
-  "bb9bdbc608f1e2ca": "Execuções diárias aplicam as páginas que passam em todas as verificações. Uma página que cita uma de suas decisões, cujas fontes discordam ou que falha em uma verificação aguarda sua revisão. Você pode desfazer uma execução até que uma alteração posterior toque em suas páginas.",
+  "0c8c4cf1757e1d14": "Execuções diárias aplicam as páginas que passam em todas as verificações. Uma alteração que pode sobrescrever uma de suas decisões, cujas fontes discordam ou que falha em uma verificação aguarda sua revisão. Você pode desfazer uma execução até que uma alteração posterior toque em suas páginas.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -19153,7 +19153,7 @@
   "6454e5d76e22158f": "Aplicado automaticamente",
   "a2263909be76576d": [["count"], " aguardando revisão"],
   "b9ec4ef8cef47ae9": "Aguardando revisão",
-  "8ca544a2811cbcb9": "Esta página cita uma de suas decisões, por isso a alteração não foi aplicada automaticamente.",
+  "9df03f8cde9af06d": "Esta alteração pode sobrescrever uma de suas decisões, por isso não foi aplicada automaticamente.",
   "4dbe2495194c59aa": "As fontes discordam aqui, por isso não foi aplicada automaticamente.",
   "03340e4ecac6214b": "Parte desta alteração falhou em uma verificação, por isso não foi aplicada automaticamente.",
   "2cf98b9a9900857f": "Esta alteração reintroduz uma alteração que você desfez ou rejeitou, por isso não foi aplicada automaticamente.",

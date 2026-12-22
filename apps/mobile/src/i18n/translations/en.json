@@ -2528,7 +2528,7 @@
   "2ed828f101ee52bf": "Filter by label",
   "2edf612e1024f060": "Once a day KCode compiles new memory and Artifacts into proposed wiki changes and waits for your review. Uses model calls.",
   "8b01c2e2bea116e2": "Apply automatically",
-  "2f0a2f6f754a0635": "Daily runs apply the pages that pass every check. A page that cites one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo a run until a later change touches its pages.",
+  "e4607152e6dcce79": "Daily runs apply the pages that pass every check. A change that could override one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11337,7 +11337,7 @@
   "c1dbf43fec2363f8": "Records every frame that misses the display's refresh, with the list rows built during it. Keeps the screen at 120 Hz while on, so turn it off when done.",
   "c1e039b61ec84041": "Your organization's Claude settings turn auto mode off.",
   "c1e34dbee6fcc5d3": "Undone",
-  "a1bc6947094b38d8": "The page cites one of your decisions.",
+  "c1481ad61d55be50": "Could override one of your decisions.",
   "4c6dbd7019dbcde2": "Sources disagree.",
   "3ae29270011e0eaa": "Failed a check.",
   "a07bc7af31b701f8": "Brings back a change you undid or rejected.",

@@ -52,7 +52,7 @@ const RUN_STATE_LABELS = {
 };
 
 const HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, string | Msg> = {
-  owner: msg("The page cites one of your decisions."),
+  owner: msg("Could override one of your decisions."),
   contradiction: msg("Sources disagree."),
   checks: msg("Failed a check."),
   undone: msg("Brings back a change you undid or rejected."),

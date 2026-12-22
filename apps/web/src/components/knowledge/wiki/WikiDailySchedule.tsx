@@ -8,12 +8,14 @@ export function WikiDailyScheduleSwitch({
   disabled,
   ariaLabel,
   onChange,
+  autoApply = false,
   size = "sm",
 }: {
   readonly checked: boolean;
   readonly disabled: boolean;
   readonly ariaLabel: string;
   readonly onChange: (checked: boolean) => void;
+  readonly autoApply?: boolean;
   readonly size?: "default" | "sm";
 }) {
   return (
@@ -33,10 +35,17 @@ export function WikiDailyScheduleSwitch({
         </label>
       }
       label={
-        <T>
-          Once a day KCode compiles new memory and Artifacts into proposed wiki changes and waits
-          for your review. Uses model calls.
-        </T>
+        autoApply ? (
+          <T>
+            Once a day KCode compiles new memory and Artifacts into wiki changes and applies the
+            pages that pass every check. Uses model calls.
+          </T>
+        ) : (
+          <T>
+            Once a day KCode compiles new memory and Artifacts into proposed wiki changes and waits
+            for your review. Uses model calls.
+          </T>
+        )
       }
       side="bottom"
     />
@@ -74,9 +83,9 @@ export function WikiAutoApplySwitch({
       }
       label={
         <T>
-          Daily runs apply the pages that pass every check. A page that cites one of your decisions,
-          has sources that disagree, or fails a check waits for your review. You can undo a run
-          until a later change touches its pages.
+          Daily runs apply the pages that pass every check. A change that could override one of your
+          decisions, has sources that disagree, or fails a check waits for your review. You can undo
+          a run until a later change touches its pages.
         </T>
       }
       side="bottom"

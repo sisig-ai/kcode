@@ -7744,7 +7744,7 @@
   "4afab85ec995a8cb": "Bieżące dopasowanie",
   "4afd8160a8fd8615": "Raz dziennie KCode kompiluje nową pamięć i artefakty w proponowane zmiany wiki i czeka na twoją recenzję. Używa wywołań modelu.",
   "dd019b12c9275539": "Stosuj automatycznie",
-  "bb9bdbc608f1e2ca": "Codzienne uruchomienia stosują strony, które przejdą każdą kontrolę. Strona, która cytuje jedną z twoich decyzji, której źródła się różnią lub która nie przeszła kontroli, czeka na twoją recenzję. Możesz cofnąć uruchomienie, dopóki późniejsza zmiana nie dotknie jego stron.",
+  "0c8c4cf1757e1d14": "Codzienne uruchomienia stosują strony, które przejdą każdą kontrolę. Zmiana, która może nadpisać jedną z twoich decyzji, której źródła się różnią lub która nie przeszła kontroli, czeka na twoją recenzję. Możesz cofnąć uruchomienie, dopóki późniejsza zmiana nie dotknie jego stron.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -20478,7 +20478,7 @@
   "6454e5d76e22158f": "Zastosowano automatycznie",
   "a2263909be76576d": [["count"], " wstrzymano do przeglądu"],
   "b9ec4ef8cef47ae9": "Wstrzymano do przeglądu",
-  "8ca544a2811cbcb9": "Ta strona cytuje jedną z twoich decyzji, więc zmiana nie została zastosowana automatycznie.",
+  "9df03f8cde9af06d": "Ta zmiana może nadpisać jedną z twoich decyzji, więc nie została zastosowana automatycznie.",
   "4dbe2495194c59aa": "Źródła się tu różnią, więc zmiana nie została zastosowana automatycznie.",
   "03340e4ecac6214b": "Część tej zmiany nie przeszła kontroli, więc nie została zastosowana automatycznie.",
   "2cf98b9a9900857f": "Ta zmiana przywraca zmianę, którą cofnięto lub odrzucono, więc nie została zastosowana automatycznie.",

@@ -833,7 +833,7 @@
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
   "10264c12d025db14": "Diese App kann nicht bestätigen, dass es einer deiner Rechner ist. Der eingefügte Kopplungscode wird dorthin gesendet.",
   "102cd42779ef957d": "Dadurch werden die vorgeschlagenen Seiten aus diesem Lauf verworfen.",
-  "b9ec4ef8cef47ae9": "Für Review zurückgehalten",
+  "b9ec4ef8cef47ae9": "Zur Prüfung zurückgehalten",
   "b0f988928195247c": "KCode hat die Seiten angewendet, die alle Prüfungen bestanden haben. Die übrigen Seiten warten auf deine Prüfung.",
   "10521545b6e92148": "Das ausgewählte Projekt ist nicht verfügbar. Verbinde dich erneut und versuch es noch einmal.",
   "1055bdbfa8f7525f": "Threads einer Gruppe stehen zusammen, auch über Projekte und Rechner hinweg.",
@@ -2568,7 +2568,7 @@
   "2ed828f101ee52bf": "Nach Label filtern",
   "2edf612e1024f060": "Einmal am Tag kompiliert KCode neue Erinnerungen und Artefakte zu vorgeschlagenen Wiki-Änderungen und wartet auf deine Prüfung. Verwendet Modellaufrufe.",
   "8b01c2e2bea116e2": "Automatisch anwenden",
-  "2f0a2f6f754a0635": "Tägliche Läufe wenden die Seiten an, die jede Prüfung bestehen. Eine Seite, die eine deiner Entscheidungen zitiert, deren Quellen sich widersprechen oder die eine Prüfung nicht besteht, wartet auf deine Prüfung. Du kannst einen Lauf rückgängig machen, bis eine spätere Änderung seine Seiten betrifft.",
+  "e4607152e6dcce79": "Tägliche Läufe wenden die Seiten an, die jede Prüfung bestehen. Eine Änderung, die eine deiner Entscheidungen überschreiben könnte, deren Quellen sich widersprechen oder die eine Prüfung nicht besteht, wartet auf deine Prüfung. Du kannst einen Lauf rückgängig machen, bis eine spätere Änderung seine Seiten betrifft.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11512,7 +11512,7 @@
   "c1dbf43fec2363f8": "Zeichnet jeden Frame auf, der die Bildwiederholung des Displays verpasst, samt der dabei gebauten Listenzeilen. Hält den Bildschirm währenddessen auf 120 Hz, also schalte es danach aus.",
   "c1e039b61ec84041": "Die Claude-Einstellungen deiner Organisation schalten den Auto-Modus ab.",
   "c1e34dbee6fcc5d3": "Rückgängig gemacht",
-  "a1bc6947094b38d8": "Die Seite zitiert eine deiner Entscheidungen.",
+  "c1481ad61d55be50": "Könnte eine deiner Entscheidungen überschreiben.",
   "4c6dbd7019dbcde2": "Quellen widersprechen sich.",
   "3ae29270011e0eaa": "Eine Prüfung ist fehlgeschlagen.",
   "a07bc7af31b701f8": "Bringt eine Änderung zurück, die du rückgängig gemacht oder abgelehnt hast.",
@@ -12456,7 +12456,7 @@
   "d1a74724f70edb0b": "Diese Aufgabe existiert nicht mehr.",
   "d1ae06d118e8dfc1": "Diese Bereinigung rückgängig machen",
   "6454e5d76e22158f": "Automatisch angewendet",
-  "a2263909be76576d": [["count"], " für Review zurückgehalten"],
+  "a2263909be76576d": [["count"], " zur Prüfung zurückgehalten"],
   "d1b3eb8864c7054e": "Fähigkeit erstellen",
   "d1b3f4aa69283c36": [
     "Verbunden als ",

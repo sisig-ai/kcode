@@ -2578,7 +2578,7 @@
   "2ed828f101ee52bf": "Filtrar por rótulo",
   "2edf612e1024f060": "Uma vez por dia, o KCode compila nova memória e Artefatos em alterações propostas do wiki e aguarda sua revisão. Usa chamadas ao modelo.",
   "8b01c2e2bea116e2": "Aplicar automaticamente",
-  "2f0a2f6f754a0635": "Execuções diárias aplicam as páginas que passam em todas as verificações. Uma página que cita uma de suas decisões, tem fontes que discordam ou falha em uma verificação aguarda sua revisão. Você pode desfazer uma execução até que uma alteração posterior toque em suas páginas.",
+  "e4607152e6dcce79": "Execuções diárias aplicam as páginas que passam em todas as verificações. Uma alteração que pode sobrescrever uma de suas decisões, tem fontes que discordam ou falha em uma verificação aguarda sua revisão. Você pode desfazer uma execução até que uma alteração posterior toque em suas páginas.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11495,7 +11495,7 @@
   "c1dbf43fec2363f8": "Registra cada quadro que perde a atualização da tela, com as linhas da lista criadas durante ele. Mantém a tela em 120 Hz enquanto ativo; desative quando terminar.",
   "c1e039b61ec84041": "As configurações do Claude da sua organização desativam o modo automático.",
   "c1e34dbee6fcc5d3": "Desfeito",
-  "a1bc6947094b38d8": "A página cita uma de suas decisões.",
+  "c1481ad61d55be50": "Pode sobrescrever uma de suas decisões.",
   "4c6dbd7019dbcde2": "As fontes discordam.",
   "3ae29270011e0eaa": "Falhou em uma verificação.",
   "a07bc7af31b701f8": "Traz de volta uma alteração que você desfez ou rejeitou.",

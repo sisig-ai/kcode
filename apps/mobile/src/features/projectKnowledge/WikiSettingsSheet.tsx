@@ -140,7 +140,7 @@ export function WikiSettingsSheet(props: {
           <ListToggleRow
             icon="bolt.circle"
             label={gt`Apply automatically`}
-            description={gt`Daily runs apply the pages that pass every check. A page that cites one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo a run until a later change touches its pages.`}
+            description={gt`Daily runs apply the pages that pass every check. A change that could override one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo a run until a later change touches its pages.`}
             value={autoApply.value}
             disabled={autoApply.disabled}
             onValueChange={(next) => void changeAutoApply(next)}

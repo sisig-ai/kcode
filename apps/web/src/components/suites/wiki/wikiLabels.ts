@@ -58,7 +58,9 @@ export const WIKI_RUN_PAGES_HELD_LABEL = ({ count }: { count: number }) =>
 export const WIKI_PAGE_HELD_TITLE = msg("Held for review");
 
 export const WIKI_PAGE_HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, Label> = {
-  owner: msg("This page cites one of your decisions, so the change was not applied automatically."),
+  owner: msg(
+    "This change could override one of your decisions, so it was not applied automatically.",
+  ),
   contradiction: msg("Sources disagree here, so it was not applied automatically."),
   checks: msg("Part of this change failed a check, so it was not applied automatically."),
   undone: msg(
@@ -125,6 +127,8 @@ export function wikiRunSummaryText(
     if (run.state === "planned") {
       if (counts.pagesApplied > 0)
         parts.push(resolve(PAGE_UPDATED_PART({ count: counts.pagesApplied })));
+      if (counts.pagesRestored > 0)
+        parts.push(resolve(PAGE_RESTORED_PART({ count: counts.pagesRestored })));
       if (counts.pagesPlanned > 0)
         parts.push(resolve(PAGE_PLANNED_PART({ count: counts.pagesPlanned })));
       if (counts.pagesRejected > 0)

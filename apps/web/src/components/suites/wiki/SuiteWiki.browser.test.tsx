@@ -731,7 +731,7 @@ it("shows a held page notice and undo for a planned auto run", async () => {
   await expect
     .element(
       screen.getByText(
-        "This page cites one of your decisions, so the change was not applied automatically.",
+        "This change could override one of your decisions, so it was not applied automatically.",
       ),
     )
     .toBeVisible();
@@ -799,7 +799,7 @@ it("shows both applied and planned pages for a planned auto run in the activity 
       pagesPlanned: 1,
       pagesApplied: 3,
       pagesRejected: 0,
-      pagesRestored: 0,
+      pagesRestored: 1,
       claimsWaiting: 0,
       pagesHeld: 1,
     },
@@ -807,7 +807,7 @@ it("shows both applied and planned pages for a planned auto run in the activity 
   await using screen = await mount({ runs: [plannedRun] });
 
   await expect
-    .element(screen.getByText("2 sources, 3 pages updated, 1 page planned"))
+    .element(screen.getByText("2 sources, 3 pages updated, 1 page restored, 1 page planned"))
     .toBeVisible();
 });
 

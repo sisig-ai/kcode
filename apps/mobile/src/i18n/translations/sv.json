@@ -2556,7 +2556,7 @@
   "2ed828f101ee52bf": "Filtrera efter etikett",
   "2edf612e1024f060": "En gång om dagen kompilerar KCode nytt minne och nya artefakter till föreslagna wikiändringar och väntar på din granskning. Använder modellanrop.",
   "8b01c2e2bea116e2": "Använd automatiskt",
-  "2f0a2f6f754a0635": "Dagliga körningar använder sidorna som klarar alla kontroller. En sida som citerar ett av dina beslut, har källor som säger emot varandra eller misslyckas med en kontroll väntar på din granskning. Du kan ångra en körning tills en senare ändring berör dess sidor.",
+  "e4607152e6dcce79": "Dagliga körningar använder sidorna som klarar alla kontroller. En ändring som kan åsidosätta ett av dina beslut, har källor som säger emot varandra eller misslyckas med en kontroll väntar på din granskning. Du kan ångra en körning tills en senare ändring berör dess sidor.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11407,7 +11407,7 @@
   "c1dbf43fec2363f8": "Registrerar varje bildruta som missar skärmens uppdatering, med listraderna som byggdes under den. Håller skärmen på 120 Hz medan det är på, så stäng av det när du är klar.",
   "c1e039b61ec84041": "Din organisations Claude-inställningar stänger av autoläget.",
   "c1e34dbee6fcc5d3": "Ångrad",
-  "a1bc6947094b38d8": "Sidan citerar ett av dina beslut.",
+  "c1481ad61d55be50": "Kan åsidosätta ett av dina beslut.",
   "4c6dbd7019dbcde2": "Källorna säger emot varandra.",
   "3ae29270011e0eaa": "Misslyckades med en kontroll.",
   "a07bc7af31b701f8": "Tar tillbaka en ändring som du ångrade eller avvisade.",

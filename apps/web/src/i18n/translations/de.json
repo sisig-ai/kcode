@@ -7312,7 +7312,7 @@
   "4afab85ec995a8cb": "Aktueller Treffer",
   "4afd8160a8fd8615": "Einmal am Tag kompiliert KCode neue Erinnerungen und Artefakte zu vorgeschlagenen Wiki-Änderungen und wartet auf deine Prüfung. Verwendet Modellaufrufe.",
   "dd019b12c9275539": "Automatisch anwenden",
-  "bb9bdbc608f1e2ca": "Tägliche Läufe wenden die Seiten an, die jede Prüfung bestehen. Eine Seite, die eine deiner Entscheidungen zitiert, deren Quellen sich widersprechen oder die eine Prüfung nicht besteht, wartet auf deine Prüfung. Du kannst einen Lauf rückgängig machen, bis eine spätere Änderung seine Seiten betrifft.",
+  "0c8c4cf1757e1d14": "Tägliche Läufe wenden die Seiten an, die jede Prüfung bestehen. Eine Änderung, die eine deiner Entscheidungen überschreiben könnte, deren Quellen sich widersprechen oder die eine Prüfung nicht besteht, wartet auf deine Prüfung. Du kannst einen Lauf rückgängig machen, bis eine spätere Änderung seine Seiten betrifft.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -19190,7 +19190,7 @@
   "6454e5d76e22158f": "Automatisch angewendet",
   "a2263909be76576d": [["count"], " zur Prüfung zurückgehalten"],
   "b9ec4ef8cef47ae9": "Zur Prüfung zurückgehalten",
-  "8ca544a2811cbcb9": "Diese Seite zitiert eine deiner Entscheidungen, deshalb wurde die Änderung nicht automatisch angewendet.",
+  "9df03f8cde9af06d": "Diese Änderung könnte eine deiner Entscheidungen überschreiben, deshalb wurde sie nicht automatisch angewendet.",
   "4dbe2495194c59aa": "Die Quellen widersprechen sich hier, deshalb wurde die Änderung nicht automatisch angewendet.",
   "03340e4ecac6214b": "Ein Teil dieser Änderung hat eine Prüfung nicht bestanden, deshalb wurde sie nicht automatisch angewendet.",
   "2cf98b9a9900857f": "Diese Änderung bringt eine Änderung zurück, die du rückgängig gemacht oder abgelehnt hast, deshalb wurde sie nicht automatisch angewendet.",

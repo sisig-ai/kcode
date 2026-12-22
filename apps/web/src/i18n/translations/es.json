@@ -7296,7 +7296,7 @@
   "4afab85ec995a8cb": "Coincidencia actual",
   "4afd8160a8fd8615": "Una vez al día, KCode compila nueva memoria y Artefactos en cambios propuestos para el wiki y espera tu revisión. Usa llamadas al modelo.",
   "dd019b12c9275539": "Aplicar automáticamente",
-  "bb9bdbc608f1e2ca": "Las ejecuciones diarias aplican las páginas que superan todas las comprobaciones. Una página que cita una de tus decisiones, cuyas fuentes no coinciden o que no supera una comprobación espera tu revisión. Puedes deshacer una ejecución hasta que un cambio posterior toque sus páginas.",
+  "0c8c4cf1757e1d14": "Las ejecuciones diarias aplican las páginas que superan todas las comprobaciones. Un cambio que podría anular una de tus decisiones, cuyas fuentes no coinciden o que no supera una comprobación espera tu revisión. Puedes deshacer una ejecución hasta que un cambio posterior toque sus páginas.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -19177,7 +19177,7 @@
   "6454e5d76e22158f": "Autoaplicado",
   "a2263909be76576d": [["count"], " en espera de revisión"],
   "b9ec4ef8cef47ae9": "En espera de revisión",
-  "8ca544a2811cbcb9": "Esta página cita una de tus decisiones, así que el cambio no se aplicó automáticamente.",
+  "9df03f8cde9af06d": "Este cambio podría anular una de tus decisiones, así que no se aplicó automáticamente.",
   "4dbe2495194c59aa": "Las fuentes no coinciden aquí, así que no se aplicó automáticamente.",
   "03340e4ecac6214b": "Parte de este cambio no superó una comprobación, así que no se aplicó automáticamente.",
   "2cf98b9a9900857f": "Este cambio recupera uno que deshiciste o rechazaste, así que no se aplicó automáticamente.",

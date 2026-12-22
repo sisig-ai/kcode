@@ -7246,7 +7246,7 @@
   "4afab85ec995a8cb": "Aktuell träff",
   "4afd8160a8fd8615": "En gång om dagen kompilerar KCode nytt minne och nya artefakter till föreslagna wikiändringar och väntar på din granskning. Använder modellanrop.",
   "dd019b12c9275539": "Tillämpa automatiskt",
-  "bb9bdbc608f1e2ca": "Dagliga körningar tillämpar sidorna som klarar alla kontroller. En sida som citerar ett av dina beslut, har källor som är oeniga eller misslyckas med en kontroll väntar på din granskning. Du kan ångra en körning tills en senare ändring berör dess sidor.",
+  "0c8c4cf1757e1d14": "Dagliga körningar tillämpar sidorna som klarar alla kontroller. En ändring som kan åsidosätta ett av dina beslut, har källor som är oeniga eller misslyckas med en kontroll väntar på din granskning. Du kan ångra en körning tills en senare ändring berör dess sidor.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -19029,7 +19029,7 @@
   "6454e5d76e22158f": "Tillämpad automatiskt",
   "a2263909be76576d": [["count"], " väntar på granskning"],
   "b9ec4ef8cef47ae9": "Väntar på granskning",
-  "8ca544a2811cbcb9": "Den här sidan citerar ett av dina beslut, så ändringen tillämpades inte automatiskt.",
+  "9df03f8cde9af06d": "Den här ändringen kan åsidosätta ett av dina beslut, så den tillämpades inte automatiskt.",
   "4dbe2495194c59aa": "Källorna är oeniga här, så ändringen tillämpades inte automatiskt.",
   "03340e4ecac6214b": "En del av den här ändringen misslyckades med en kontroll, så den tillämpades inte automatiskt.",
   "2cf98b9a9900857f": "Den här ändringen återställer en ändring som du ångrade eller avvisade, så den tillämpades inte automatiskt.",

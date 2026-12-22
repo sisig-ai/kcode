@@ -7228,7 +7228,7 @@
   "4afab85ec995a8cb": "Current match",
   "4afd8160a8fd8615": "Once a day KCode compiles new memory and Artifacts into proposed wiki changes and waits for your review. Uses model calls.",
   "dd019b12c9275539": "Apply automatically",
-  "bb9bdbc608f1e2ca": "Daily runs apply the pages that pass every check. A page that cites one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo a run until a later change touches its pages.",
+  "0c8c4cf1757e1d14": "Daily runs apply the pages that pass every check. A change that could override one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo a run until a later change touches its pages.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -18926,7 +18926,7 @@
   "6454e5d76e22158f": "Auto-applied",
   "a2263909be76576d": [["count"], " held for review"],
   "b9ec4ef8cef47ae9": "Held for review",
-  "8ca544a2811cbcb9": "This page cites one of your decisions, so the change was not applied automatically.",
+  "9df03f8cde9af06d": "This change could override one of your decisions, so it was not applied automatically.",
   "4dbe2495194c59aa": "Sources disagree here, so it was not applied automatically.",
   "03340e4ecac6214b": "Part of this change failed a check, so it was not applied automatically.",
   "2cf98b9a9900857f": "This change brings back one you undid or rejected, so it was not applied automatically.",

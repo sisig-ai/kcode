@@ -279,6 +279,7 @@ export function WikiView({
               checked={schedule === "daily"}
               disabled={!source.canSetSchedule || changingSchedule || !index.enabled}
               ariaLabel={gt`Compile daily`}
+              autoApply={source.autoApply && schedule === "daily"}
               onChange={(checked) => void changeSchedule(checked)}
             />
             <WikiAutoApplySwitch
@@ -290,7 +291,7 @@ export function WikiView({
               onChange={(checked) => void changeAutoApply(checked)}
             />
           </div>
-          <span className="min-w-0 flex-1 text-pretty">
+          <span className="min-w-0 grow basis-64 text-pretty">
             {source.autoApply ? (
               <T>
                 Once a day KCode compiles new memory and Artifacts into wiki changes and applies the

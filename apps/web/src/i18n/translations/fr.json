@@ -7318,7 +7318,7 @@
   "4afab85ec995a8cb": "Résultat actuel",
   "4afd8160a8fd8615": "Une fois par jour, KCode compile la nouvelle mémoire et les nouveaux Artefacts en modifications de wiki proposées et attend votre relecture. Utilise des appels au modèle.",
   "dd019b12c9275539": "Appliquer automatiquement",
-  "bb9bdbc608f1e2ca": "Les exécutions quotidiennes appliquent les pages qui passent toutes les vérifications. Une page qui cite l’une de vos décisions, dont les sources se contredisent ou qui échoue à une vérification attend votre relecture. Vous pouvez annuler une exécution jusqu’à ce qu’une modification ultérieure touche ses pages.",
+  "0c8c4cf1757e1d14": "Les exécutions quotidiennes appliquent les pages qui passent toutes les vérifications. Une modification qui pourrait écraser l’une de vos décisions, dont les sources se contredisent ou qui échoue à une vérification attend votre relecture. Vous pouvez annuler une exécution jusqu’à ce qu’une modification ultérieure touche ses pages.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -19225,7 +19225,7 @@
   "6454e5d76e22158f": "Appliqué automatiquement",
   "a2263909be76576d": [["count"], " en attente de validation"],
   "b9ec4ef8cef47ae9": "En attente de validation",
-  "8ca544a2811cbcb9": "Cette page cite l’une de vos décisions, la modification n’a donc pas été appliquée automatiquement.",
+  "9df03f8cde9af06d": "Cette modification pourrait écraser l’une de vos décisions, elle n’a donc pas été appliquée automatiquement.",
   "4dbe2495194c59aa": "Les sources se contredisent ici, la modification n’a donc pas été appliquée automatiquement.",
   "03340e4ecac6214b": "Une partie de cette modification a échoué à une vérification, elle n’a donc pas été appliquée automatiquement.",
   "2cf98b9a9900857f": "Cette modification rétablit une modification que vous avez annulée ou rejetée, elle n’a donc pas été appliquée automatiquement.",
