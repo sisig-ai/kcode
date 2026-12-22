@@ -56,12 +56,12 @@ const quickExitWindowMs = 10_000;
 const maxQuickExits = 3;
 const quickExitBackoffMs = 1_000;
 // Tags our launches; the app's second-instance handler does not focus the running window for them.
-const devSupervisedLaunchFlag = "--t3code-dev-supervised";
+const devSupervisedLaunchFlag = "--kcode-dev-supervised";
 // DesktopLifecycle exits with this code in development to ask us for a relaunch.
 const devRelaunchExitCode = 75;
 const childTreeGracePeriodMs = 1_200;
-const remoteDebuggingPort = process.env.T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
-// oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone dev script has no Effect runtime.
+const remoteDebuggingPort = process.env.KCODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
+// oxlint-disable-next-line kcode/no-global-process-runtime -- Standalone dev script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 const parentPid = process.ppid;
 const parentWatchIntervalMs = 1_000;
@@ -88,8 +88,8 @@ const childEnv = { ...process.env };
 delete childEnv.ELECTRON_RUN_AS_NODE;
 const devProtocolClient = resolveDevProtocolClient();
 if (devProtocolClient) {
-  childEnv.T3CODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
-  childEnv.T3CODE_DESKTOP_PROTOCOL_REGISTRATION_MANAGED = "1";
+  childEnv.KCODE_DESKTOP_APP_USER_MODEL_ID = devProtocolClient.appBundleId;
+  childEnv.KCODE_DESKTOP_PROTOCOL_REGISTRATION_MANAGED = "1";
 }
 
 let shuttingDown = false;
@@ -138,7 +138,7 @@ function startApp() {
   ];
   const launchArgs = devProtocolClient
     ? electronArgs
-    : [...electronArgs, `--t3code-dev-root=${desktopDir}`, "dist-electron/main.cjs"];
+    : [...electronArgs, `--kcode-dev-root=${desktopDir}`, "dist-electron/main.cjs"];
   const electronCommand = resolveElectronLaunchCommand(launchArgs);
   const app = NodeChildProcess.spawn(electronCommand.electronPath, electronCommand.args, {
     cwd: desktopDir,
@@ -197,17 +197,17 @@ async function restartAfterUnexpectedExit(reason) {
   }
   const holderNote =
     holders.length > 0
-      ? `; T3 Code (Dev) pid ${holders.join(", ")} is still running and holds the single-instance lock`
+      ? `; KCode (Dev) pid ${holders.join(", ")} is still running and holds the single-instance lock`
       : "";
   if (quickExits >= maxQuickExits) {
     log(
-      `T3 Code (Dev) ${reason} ${quickExits} times within ${quickExitWindowMs / 1000}s of starting${holderNote}. ` +
+      `KCode (Dev) ${reason} ${quickExits} times within ${quickExitWindowMs / 1000}s of starting${holderNote}. ` +
         "Not relaunching until the next rebuild.",
     );
     return;
   }
   const delay = quickExitBackoffMs * 2 ** (quickExits - 1);
-  log(`T3 Code (Dev) ${reason}${holderNote}; relaunching in ${delay / 1000}s`);
+  log(`KCode (Dev) ${reason}${holderNote}; relaunching in ${delay / 1000}s`);
   scheduleRestart(delay);
 }
 

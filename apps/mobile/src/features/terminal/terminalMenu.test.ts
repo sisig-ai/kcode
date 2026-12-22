@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@kcode/contracts";
 
-import { getTerminalLabel } from "@t3tools/shared/terminalLabels";
+import { getTerminalLabel } from "@kcode/shared/terminalLabels";
 
 import { menuActionsFromAppBarItems } from "../../components/ui/menuActionItems";
 import {
@@ -58,14 +58,14 @@ describe("buildThreadTerminalMenu", () => {
     {
       id: "setup",
       name: "Setup Worktree",
-      command: "bash scripts/t3-setup.sh",
+      command: "bash scripts/kcode-setup.sh",
       icon: "configure",
       runOnWorktreeCreate: true,
     },
     {
       id: "archive",
       name: "Archive Worktree",
-      command: "bash scripts/t3-archive.sh",
+      command: "bash scripts/kcode-archive.sh",
       icon: "configure",
       runOnWorktreeCreate: false,
       runOnSettle: true,

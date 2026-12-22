@@ -4,9 +4,9 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   RUN_STOPPED_BY_PROVIDER_REASON,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import type * as DateTime from "effect/DateTime";
-import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import type * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 
 export function makeInterruptResultTurnItem(input: {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];

@@ -2,10 +2,10 @@ import {
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
-} from "@t3tools/shared/mobileTheme";
+} from "@kcode/shared/mobileTheme";
 import { Platform } from "nitro-ui-core";
 
-import { t3Platform } from "../platform/native.ts";
+import { kcodePlatform } from "../platform/native.ts";
 
 export interface MaterialYouPalette {
   readonly primary: string;
@@ -41,7 +41,7 @@ export interface MaterialYouPalettes {
 export function isSystemColorsAvailable(): boolean {
   if (Platform.OS !== "android") return false;
   try {
-    return t3Platform().isSystemColorsAvailable();
+    return kcodePlatform().isSystemColorsAvailable();
   } catch {
     return false;
   }
@@ -50,7 +50,7 @@ export function isSystemColorsAvailable(): boolean {
 export function readSystemColorPalettes(): MaterialYouPalettes | null {
   if (!isSystemColorsAvailable()) return null;
   try {
-    const raw = t3Platform().getSystemColorPalettesJson();
+    const raw = kcodePlatform().getSystemColorPalettesJson();
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<MaterialYouPalettes>;
     if (!parsed.light || !parsed.dark) return null;

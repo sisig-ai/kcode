@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@kcode/client-runtime/errors";
 import { T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { ListRow } from "../../components/ui/ListRow";
@@ -13,7 +13,7 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
@@ -114,7 +114,7 @@ function PairingForm({
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
   const mountedRef = useRef(true);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- records unmount so a pairing that settles after this form is gone does not update or navigate
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -231,7 +231,7 @@ function PairingForm({
       <Button
         fullWidth
         tone="primary"
-        label={gt`Sign in to ${{ product: "T3 Connect" }}`}
+        label={gt`Sign in to ${{ product: "KCode Connect" }}`}
         disabled={account === "loading"}
         onPress={() => navigation.navigate("SettingsAuth")}
       />
@@ -282,7 +282,7 @@ function PairingForm({
           />
 
           <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+            <Text className="px-4 text-sm font-kcode-medium text-foreground-muted">
               {gt`Or enter the address and code`}
             </Text>
             <View
@@ -320,12 +320,12 @@ function PairingForm({
             >
               {pairingConnectionError ??
                 (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`kcode auth pairing create\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
           </View>
 
-          {account === "signed-in" ? <T3ConnectSection /> : null}
+          {account === "signed-in" ? <KCodeConnectSection /> : null}
           {!signInFirst ? signIn : null}
         </View>
       </ScrollView>
@@ -346,7 +346,7 @@ function PairingScanCard(props: {
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
-  const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
+  const hint = gt`On desktop, open Sharing & access or run ${{ command: "kcode pair" }}.`;
   if (props.compact && !props.cameraActive) {
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">
@@ -425,7 +425,7 @@ function PairingScanCard(props: {
                 weight="light"
               />
               <Text
-                className={cn("font-t3-medium text-sm", light ? "text-black/70" : "text-white/80")}
+                className={cn("font-kcode-medium text-sm", light ? "text-black/70" : "text-white/80")}
               >
                 <T>Tap to scan</T>
               </Text>
@@ -440,7 +440,7 @@ function PairingScanCard(props: {
   );
 }
 
-function T3ConnectSection() {
+function KCodeConnectSection() {
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
   const { connectedCloudEnvironments } = splitEnvironmentSections({
@@ -450,7 +450,7 @@ function T3ConnectSection() {
 
   return (
     <View collapsable={false} className="gap-2">
-      <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+      <Text className="px-4 text-sm font-kcode-medium text-foreground-muted">
         <T>Or use the managed relay</T>
       </Text>
       <CloudEnvironmentRows

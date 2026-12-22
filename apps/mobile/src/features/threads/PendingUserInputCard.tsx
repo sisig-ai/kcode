@@ -1,12 +1,12 @@
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
-import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
-import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@kcode/contracts";
+import type { ThreadUserInputQuestion } from "@kcode/client-runtime/state/thread-requests";
 import {
   markdownProseDirection,
   textDirection,
   type TextDirection,
-} from "@t3tools/shared/textDirection";
+} from "@kcode/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { Plural, T, useGT, Var, plural, part } from "gt-react-native";
 import { useRef } from "react";
@@ -36,8 +36,8 @@ import { useLiveThreadLinkLabels } from "../../state/entities";
 import {
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
-import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
+} from "@kcode/client-runtime/state/pending-user-input";
+import type { PendingUserInput } from "@kcode/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
@@ -205,7 +205,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         onPress={props.onToggleCollapsed}
         className="min-h-10 flex-1 flex-row items-center gap-2 active:opacity-70"
       >
-        <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+        <Text className="font-kcode-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
           <T>User input needed</T>
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
@@ -274,7 +274,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
               {question.header.trim() && question.header.trim() !== question.question.trim() ? (
                 <Text
                   textRole="footnote"
-                  className="font-t3-medium text-foreground-secondary"
+                  className="font-kcode-medium text-foreground-secondary"
                   style={proseDirectionStyle(question.header, setDirection)}
                 >
                   {question.header}

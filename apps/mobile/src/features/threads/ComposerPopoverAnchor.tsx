@@ -10,7 +10,7 @@ export function ComposerPopoverAnchor(props: {
   readonly passthrough?: boolean;
 }) {
   const popoverHeight = useComposerPopoverHost()?.popoverHeight;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the popover host's shared height value when the anchor unmounts
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- resets the popover host's shared height value when the anchor unmounts
   useEffect(
     () => () => {
       popoverHeight?.set(0);

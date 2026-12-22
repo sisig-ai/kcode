@@ -4,7 +4,7 @@ import {
   ProjectId,
   ThreadId,
   type ThreadIssueLink,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { expect, it } from "vite-plus/test";
 
 import "~/index.css";

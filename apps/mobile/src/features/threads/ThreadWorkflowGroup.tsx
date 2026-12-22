@@ -1,14 +1,14 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { scopeThreadRef } from "@kcode/client-runtime/environment";
+import { resolveProviderInstanceDisplayName } from "@kcode/client-runtime/state/provider-instance-display";
 import {
   isActiveSubagentStatus,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
-} from "@t3tools/client-runtime/state/subagentRuntime";
-import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
-import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
-import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+} from "@kcode/client-runtime/state/subagentRuntime";
+import type { ThreadSubagentOverviewRow } from "@kcode/client-runtime/state/thread-subagents";
+import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@kcode/contracts";
+import { deriveSubagentElapsedMs } from "@kcode/shared/orchestrationTiming";
+import { formatDuration } from "@kcode/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -80,7 +80,7 @@ export function ThreadWorkflowGroup(props: {
           <>
             <Text
               textRole="label"
-              className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
+              className={cn("shrink-0 font-kcode-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
             >
               {statusLabel}
             </Text>
@@ -227,7 +227,7 @@ function WorkflowMemberRow(props: {
         <>
           <Text
             textRole="label"
-            className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
+            className={cn("shrink-0 font-kcode-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
           >
             {presentation.statusLabel}
           </Text>

@@ -8,10 +8,10 @@ import {
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
-} from "@t3tools/shared/hostClassification";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { QrCode } from "@t3tools/shared/qrCode";
-import { buildPairingAppLink } from "@t3tools/shared/remote";
+} from "@kcode/shared/hostClassification";
+import * as HostProcess from "@kcode/shared/HostProcess";
+import { QrCode } from "@kcode/shared/qrCode";
+import { buildPairingAppLink } from "@kcode/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -257,7 +257,7 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
 
 const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
   [
-    "T3 Code server is ready.",
+    "KCode server is ready.",
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
@@ -333,7 +333,7 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
 });
 
 /**
- * What `t3 serve` prints once it is ready. A terminal gets pairing details. The background
+ * What `kcode serve` prints once it is ready. A terminal gets pairing details. The background
  * service's output is its log file, so it gets the address and the command that pairs a device.
  */
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
@@ -349,9 +349,9 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
     );
   }
   return [
-    "T3 Code server is ready.",
+    "KCode server is ready.",
     `Connection string: ${yield* resolveServeConnectionString}`,
-    "Run `t3 pair` on this machine to connect a device.",
+    "Run `kcode pair` on this machine to connect a device.",
     "",
   ].join("\n");
 });

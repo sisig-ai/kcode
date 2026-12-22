@@ -2,19 +2,19 @@ import {
   scopedProjectKey,
   scopedThreadKey,
   scopeProjectRef,
-} from "@t3tools/client-runtime/environment";
+} from "@kcode/client-runtime/environment";
 import {
   type EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
   type ScopedProjectRef,
   type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-import { isWildcardHost } from "@t3tools/shared/hostClassification";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { isWildcardHost } from "@kcode/shared/hostClassification";
+import { normalizePreviewUrl } from "@kcode/shared/preview";
 import {
   previewStateAtom,
   previewThreadRefsAtom,
@@ -45,7 +45,7 @@ import {
   derivePhysicalProjectKey,
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
-} from "@t3tools/client-runtime/state/project-grouping";
+} from "@kcode/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -177,7 +177,7 @@ export function migratePersistedBrowserHistoryState(persistedState: unknown): {
   return { byProjectKey: evictExcessProjects(byProjectKey) };
 }
 
-const BROWSER_HISTORY_STORAGE_KEY = "t3code:browser-history:v1";
+const BROWSER_HISTORY_STORAGE_KEY = "kcode:browser-history:v1";
 
 const MAX_PERSISTED_THREAD_MAPPINGS = 100;
 const PENDING_MAX_PER_THREAD = 10;

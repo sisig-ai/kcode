@@ -3,12 +3,12 @@ import { translatableDetail } from "../errors/translatable.ts";
 import type {
   RelayClientEnvironmentRecord,
   RelayEnvironmentStatusResponse,
-} from "@t3tools/contracts/relay";
-import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
+} from "@kcode/contracts/relay";
+import { decodeRelayJwt } from "@kcode/shared/relayJwt";
 import {
   RelayEnvironmentConnectScope,
   RelayEnvironmentStatusScope,
-} from "@t3tools/contracts/relay";
+} from "@kcode/contracts/relay";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,7 +49,7 @@ export class RelayEnvironmentDiscovery extends Context.Service<
     readonly state: SubscriptionRef.SubscriptionRef<RelayEnvironmentDiscoveryState>;
     readonly refresh: Effect.Effect<void>;
   }
->()("@t3tools/client-runtime/relay/discovery/RelayEnvironmentDiscovery") {}
+>()("@kcode/client-runtime/relay/discovery/RelayEnvironmentDiscovery") {}
 
 export const EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE: RelayEnvironmentDiscoveryState = {
   environments: new Map(),
@@ -203,7 +203,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       const live = result.success.descriptor;
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
         ...current,
-        // T3 Connect keeps the name from the last link; the host's signed answer has its current one.
+        // KCode Connect keeps the name from the last link; the host's signed answer has its current one.
         environment: live === undefined ? environment : { ...environment, label: live.label },
         availability: result.success.status,
         status: Option.some(result.success),

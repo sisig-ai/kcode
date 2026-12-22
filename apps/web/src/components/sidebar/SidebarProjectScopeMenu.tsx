@@ -1,10 +1,10 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
+import { groupIconFallbacks } from "@kcode/client-runtime/state/project-grouping";
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { T, useGT } from "gt-react";
 import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
 import {

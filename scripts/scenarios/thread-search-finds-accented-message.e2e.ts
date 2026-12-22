@@ -1,14 +1,14 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./kcode.ts";
 
 test(
   "Thread search finds an accented message by a short unaccented word",
   WEB,
-  async ({ t3, app, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Weekly notes", messages: ["Start"] });
-    await t3.open(thread);
+  async ({ kcode, app, screen }) => {
+    const project = await kcode.project("demo");
+    const thread = await kcode.thread({ project, title: "Weekly notes", messages: ["Start"] });
+    await kcode.open(thread);
 
     // Search reads what the user wrote; messages the CLI sends count as an agent's.
     const composer = screen.getByRole("textbox");

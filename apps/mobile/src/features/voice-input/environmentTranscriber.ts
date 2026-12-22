@@ -5,8 +5,8 @@ import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
-} from "@t3tools/client-runtime/voice-input";
-import type { SpeechPcm } from "@t3tools/shared/speech";
+} from "@kcode/client-runtime/voice-input";
+import type { SpeechPcm } from "@kcode/shared/speech";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;

@@ -23,7 +23,7 @@ describe("resolveNewTaskBranchWorktreePath", () => {
       resolveNewTaskBranchWorktreePath({
         workspaceMode: "worktree",
         projectCwd: "/repo",
-        branchWorktreePath: "/repo/.t3/worktrees/feature",
+        branchWorktreePath: "/repo/.kcode/worktrees/feature",
       }),
     ).toBeNull();
   });

@@ -3,14 +3,14 @@ import {
   createThreadFeedCache,
   deriveThreadFeedPresentation,
   type ThreadFeedEntry,
-} from "@t3tools/client-runtime/work-log/thread-feed";
+} from "@kcode/client-runtime/work-log/thread-feed";
 import {
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 

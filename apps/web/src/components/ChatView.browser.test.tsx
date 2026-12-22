@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { scopeProjectRef, scopeThreadRef } from "@kcode/client-runtime/environment";
+import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@kcode/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@kcode/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -793,7 +793,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   }
   await vi.waitFor(() =>
     expect(readComposerDraftPrompt(threadRef)).toMatch(
-      /^check this \[note\.txt\]\(t3-context:\/\/v1\/file\/[^)]+\) \[Fight Night Round 3 \(USA\)\.7z\]\(\/tmp\/Fight%20Night%20Round%203%20%28USA%29\.7z\) please$/,
+      /^check this \[note\.txt\]\(kcode-context:\/\/v1\/file\/[^)]+\) \[Fight Night Round 3 \(USA\)\.7z\]\(\/tmp\/Fight%20Night%20Round%203%20%28USA%29\.7z\) please$/,
     ),
   );
   await act(() => {
@@ -907,7 +907,7 @@ it("a delegated thread names its source by the environment's current name in bot
   // The source was renamed after it delegated, and this client is connected to it.
   const delegated = {
     ...threadWithHistory("thread-delegated", 1),
-    linkOrigin: { sessionId: "session-source", label: "T3 Code · old-name", access: "full-access" },
+    linkOrigin: { sessionId: "session-source", label: "KCode · old-name", access: "full-access" },
     delegatedFrom: {
       environmentId: ENVIRONMENT_ID,
       threadId: ThreadId.make("parent"),

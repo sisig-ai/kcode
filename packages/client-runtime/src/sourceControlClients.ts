@@ -1,16 +1,16 @@
-import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
+import { builtInSourceControlDefinitions } from "@kcode/source-control-definitions/registry";
 import {
   HostCredentialSettings,
   readSourceControlHostSettings,
   type SourceControlAppSignIn,
   type SourceControlDefinition,
-} from "@t3tools/source-control-core/shared/definition";
+} from "@kcode/source-control-core/shared/definition";
 import type {
   ServerSettings,
   SourceControlAppAccessInput,
   SourceControlProviderDiscoveryItem,
-} from "@t3tools/contracts";
-import { parseGitRemoteRepository } from "@t3tools/shared/git";
+} from "@kcode/contracts";
+import { parseGitRemoteRepository } from "@kcode/shared/git";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mFallback, msg, type M } from "gt-i18n";
@@ -30,7 +30,7 @@ export {
   type SourceControlDefinition,
   type SourceControlHostCredentials,
   type SourceControlIcon,
-} from "@t3tools/source-control-core/shared/definition";
+} from "@kcode/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
 

@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type ProviderAuthState, ProviderInstanceId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { type ProviderAuthState, ProviderInstanceId } from "@kcode/contracts";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -54,7 +54,7 @@ const makeHarness = Effect.fn("ClaudeAuth.test.makeHarness")(function* (
   options: { readonly statusSaysSignedOut?: boolean } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-auth-" });
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-claude-auth-" });
   const binaryPath = `${dir}/claude`;
   const script = fakeClaude(dir);
   yield* fs.writeFileString(

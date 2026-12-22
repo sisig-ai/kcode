@@ -2,7 +2,7 @@ import { T, useGT } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 
 import { useNavigation } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@kcode/contracts";
 import { Fragment, useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -74,7 +74,7 @@ export function ConnectionsRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <View collapsable={false} className="gap-3">
               <View className="px-1">
-                <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
+                <Text className="text-sm font-kcode-bold uppercase text-foreground-muted">
                   <T context="section heading for pinned environments">Pinned</T>
                 </Text>
               </View>
@@ -99,7 +99,7 @@ export function ConnectionsRouteScreen() {
             >
               {pinnedEnvironments.length > 0 ? (
                 <View className="px-1">
-                  <Text className="text-sm font-t3-bold uppercase text-foreground-muted">
+                  <Text className="text-sm font-kcode-bold uppercase text-foreground-muted">
                     <T context="section heading for unpinned environments">Other environments</T>
                   </Text>
                 </View>

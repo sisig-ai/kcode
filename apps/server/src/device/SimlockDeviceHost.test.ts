@@ -6,9 +6,9 @@ import {
   SecretProviderId,
   ThreadId,
   type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@kcode/contracts";
+import * as SecretResolver from "@kcode/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -56,7 +56,7 @@ const CATALOG = {
   ],
 };
 
-/** The gateway's HTTP API and T3's agent-device CLI, recording what was asked of them. */
+/** The gateway's HTTP API and KCode's agent-device CLI, recording what was asked of them. */
 const fakePool = (
   options: {
     /** What the agent-device CLI prints before exiting 1 from `open`. */
@@ -186,7 +186,7 @@ const makeSecretResolver = (values: Record<string, string> = {}) =>
 
 const layerWith = (secrets: Layer.Layer<SecretResolver.SecretResolver>) =>
   Layer.mergeAll(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-simlock-host-" }),
+    ServerConfig.layerTest(process.cwd(), { prefix: "kcode-simlock-host-" }),
     secrets,
   ).pipe(Layer.provideMerge(NodeServices.layer));
 

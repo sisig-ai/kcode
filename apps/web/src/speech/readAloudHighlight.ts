@@ -1,17 +1,17 @@
-import type { ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
-import { fileLinkLabelParts } from "@t3tools/shared/fileLinks";
+import type { ReadAloudHighlight } from "@kcode/client-runtime/read-aloud";
+import { fileLinkLabelParts } from "@kcode/shared/fileLinks";
 import {
   readAloudFileParts,
   readAloudShownText,
   readAloudSourceAtShown,
   spokenWordAt,
   type ReadAloudCue,
-} from "@t3tools/shared/read-aloud";
+} from "@kcode/shared/read-aloud";
 import { readAloudController } from "./readAloud";
 
-const BLOCK_HIGHLIGHT = "t3-read-aloud-block";
-const WORD_HIGHLIGHT = "t3-read-aloud-word";
-const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
+const BLOCK_HIGHLIGHT = "kcode-read-aloud-block";
+const WORD_HIGHLIGHT = "kcode-read-aloud-word";
+const HOVER_HIGHLIGHT = "kcode-read-aloud-hover";
 /** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
 const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
 /** Text a listener never hears: controls, icons, labels the UI adds, footnote links, and math markup. */

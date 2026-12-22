@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as Net from "@t3tools/shared/Net";
+import * as Net from "@kcode/shared/Net";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -17,7 +17,7 @@ import * as DeviceHost from "./DeviceHost.ts";
 import * as SshDeviceHost from "./SshDeviceHost.ts";
 
 // What the tunnel's remote command prints once ssh holds every forwarded port.
-const FORWARDS_HELD = "t3-device-forwards-held\n";
+const FORWARDS_HELD = "kcode-device-forwards-held\n";
 
 it.effect("preserves installed status after probes and cleans failed agent activation", () =>
   Effect.gen(function* () {
@@ -174,7 +174,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     expect((yield* host.summary).agentDeviceInstalled).toBe(true);
     // Close releases agent sessions through the forwarded daemon.
     const agentReady = yield* host.current;
-    yield* agentReady!.releaseAgentSession!("t3-session", "device");
+    yield* agentReady!.releaseAgentSession!("kcode-session", "device");
     expect(releases).toEqual(["Bearer fixture"]);
     yield* host.stopAgent;
     expect(forwards).toBe(1);
@@ -193,7 +193,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
       expect(args.slice(args.indexOf("test.example") + 1)).toEqual([
         "sh",
         "-c",
-        "'echo t3-device-forwards-held; exec cat >/dev/null'",
+        "'echo kcode-device-forwards-held; exec cat >/dev/null'",
       ]);
     }
     expect(tunnelStdins).toEqual(tunnelArgs.map(() => "pipe"));

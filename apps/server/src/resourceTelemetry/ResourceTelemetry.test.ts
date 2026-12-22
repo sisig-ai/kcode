@@ -1,7 +1,7 @@
 import type {
   ResourceMonitorProcessSample,
   ResourceMonitorSnapshotEvent,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -78,8 +78,8 @@ function nativeSnapshot(input: {
       pid: MONITOR_PID,
       ppid: SERVER_PID,
       startTimeMs: 400,
-      name: "t3-resource-monitor",
-      command: "t3-resource-monitor",
+      name: "kcode-resource-monitor",
+      command: "kcode-resource-monitor",
       cpuTimeMs: input.sequence * 5,
     }),
   ];

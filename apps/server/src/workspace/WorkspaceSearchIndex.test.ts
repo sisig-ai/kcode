@@ -1,7 +1,7 @@
 import { FileFinder, type GrepResult } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { ChildProcessSpawner } from "effect/process";
 import * as FileSystem from "effect/FileSystem";
@@ -23,7 +23,7 @@ it.live("answers content searches with git grep while a slow content index build
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const vcsProcess = yield* VcsProcess.VcsProcess;
-    const repoRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-warmup-" });
+    const repoRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-content-warmup-" });
     yield* vcsProcess.run({
       operation: "test.gitInit",
       command: "git",
@@ -368,7 +368,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.realPath(
-          yield* fs.makeTempDirectoryScoped({ prefix: "t3-search-home-" }),
+          yield* fs.makeTempDirectoryScoped({ prefix: "kcode-search-home-" }),
         );
         yield* fs.makeDirectory(path.join(home, "OneDrive", "Remix"), { recursive: true });
         yield* fs.writeFileString(path.join(home, "OneDrive", "Remix", "part.stl"), "solid part\n");
@@ -398,7 +398,7 @@ it.live.each([
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-whole-word-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-search-whole-word-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.ts"),
       "needleSuffix\nneedle, needle.\n\u00e9needle\n",
@@ -439,7 +439,7 @@ it.live("finds indexed whole-word hits past the line preview", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-line-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-search-long-line-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "long.ts"),
       [
@@ -487,7 +487,7 @@ it.live("finds plain whole-word phrase hits past the line preview", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-long-phrase-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-search-long-phrase-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "long.ts"),
       `${" ".repeat(600)}user.id\n${" ".repeat(600)}user.idle\n${" ".repeat(600)}User.Id here\n`,
@@ -509,7 +509,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
       "Über alles\nÜBER\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\n",
@@ -583,7 +583,7 @@ it.live(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-cap-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-search-regex-cap-" });
       yield* fileSystem.writeFileString(
         path.join(cwd, "words.ts"),
         `${"getUserName\n".repeat(110)}getUser\n`,
@@ -607,7 +607,7 @@ it.live("maps fff content match ranges on non-UTF-8 lines", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-non-utf8-" });
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-search-non-utf8-" });
     yield* fileSystem.writeFile(
       path.join(cwd, "latin1.ts"),
       Buffer.concat([
@@ -650,7 +650,7 @@ it.live(
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const vcsProcess = yield* VcsProcess.VcsProcess;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-content-file-cap-" });
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-content-file-cap-" });
       yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
       yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\n");
       yield* fileSystem.makeDirectory(path.join(cwd, "out"));

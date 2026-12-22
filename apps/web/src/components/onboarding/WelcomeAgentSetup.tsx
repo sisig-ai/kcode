@@ -5,15 +5,15 @@ import type {
   ProviderInstanceId,
   ServerProvider,
   ServerSettings,
-} from "@t3tools/contracts";
-import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+} from "@kcode/contracts";
+import { resolveProviderInstanceDisplayName as agentName } from "@kcode/client-runtime/state/provider-instance-display";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
+} from "@kcode/client-runtime/state/runtime";
+import { vendorCliInstallCommand } from "@kcode/shared/vendorCliInstall";
 import type { Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
@@ -195,7 +195,7 @@ export function useWelcomeSetup({
   const closedRef = useRef(false);
   // The sign-in method the user picked under Other ways to sign in.
   const [methods, setMethods] = useState<ReadonlyMap<ProviderInstanceId, string>>(() => new Map());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
   useEffect(() => {
     const controllers = controllersRef.current;
     closedRef.current = false;
@@ -565,7 +565,7 @@ export function SetupAgentRow({
   const name = agentName(provider);
   const state = welcomeAgentState(provider, settings);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
   useEffect(() => {
     if (open && phase === "signIn" && authQuery.isSuccess && !isAuthRunning(auth)) {
       setup.beginSignIn(provider);

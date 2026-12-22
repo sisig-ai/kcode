@@ -1,4 +1,4 @@
-import * as ThreadOrder from "@t3tools/client-runtime/state/thread-order";
+import * as ThreadOrder from "@kcode/client-runtime/state/thread-order";
 
 import { m } from "../../i18n/messages";
 
@@ -15,7 +15,7 @@ export {
   type ThreadDragSection,
   type ThreadMoveAvailability,
   type ThreadMoveDestination,
-} from "@t3tools/client-runtime/state/thread-order";
+} from "@kcode/client-runtime/state/thread-order";
 
 export function threadDragAction(
   source: ThreadOrder.ThreadDragSection,

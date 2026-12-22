@@ -1,4 +1,4 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@kcode/client-runtime/environment";
 import {
   type DesktopBridge,
   type DesktopSnapShotEvent,
@@ -6,8 +6,8 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+} from "@kcode/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@kcode/contracts/settings";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

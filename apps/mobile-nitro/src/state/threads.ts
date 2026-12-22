@@ -1,15 +1,15 @@
 import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+} from "@kcode/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
+import { parseScopedThreadKey, scopedThreadKey } from "@kcode/client-runtime/environment";
+import { createEnvironmentProjectAtoms } from "@kcode/client-runtime/state/projects";
 import {
   createSteadyShellAtoms,
   type EnvironmentProject,
-} from "@t3tools/client-runtime/state/shell";
-import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+} from "@kcode/client-runtime/state/shell";
+import { createChildThreadApprovalsAtom } from "@kcode/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -17,8 +17,8 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
-} from "@t3tools/client-runtime/state/threads";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/threads";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import {
   type ChatAttachment,
   type EnvironmentId,
@@ -28,9 +28,9 @@ import {
   type ProjectId,
   type RuntimeMode,
   type ThreadId,
-} from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+} from "@kcode/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@kcode/shared/composerContextReferences";
+import { modelSelectionsEqual } from "@kcode/shared/model";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";

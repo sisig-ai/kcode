@@ -16,7 +16,7 @@ import {
   type ThreadHandoffProjectChoice,
   type ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -116,7 +116,7 @@ export class ThreadHandoff extends Context.Service<
     /** Settles one thread's move now: what the follower does when its turn ends. */
     readonly settle: (threadId: ThreadId) => Effect.Effect<void>;
   }
->()("t3/peer/handoff/ThreadHandoff") {}
+>()("kcode/peer/handoff/ThreadHandoff") {}
 
 const STILL_FENCED =
   "This thread arrived over a limited link. Its user here makes it a normal thread before it can move on.";
@@ -141,7 +141,7 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
 // An older peer can omit the group, but must not silently lose the branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
-  /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
+  /^Invalid parameters for tool 'kcode_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
     .exec(failure.message)?.[1]
     ?.split(", ")
     .includes(`"${name}"`) === true;
@@ -150,7 +150,7 @@ const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
     message: refusesArgument(cause, "subagentBranches")
-      ? "Update T3 Code on the other machine before moving a thread with subagent branches."
+      ? "Update KCode on the other machine before moving a thread with subagent branches."
       : cause.message,
     cause,
   });
@@ -341,7 +341,7 @@ const make = Effect.gen(function* () {
         >;
         readonly nextCursor: number | null;
       } = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
+        .call(scope, ProjectToolkit.tools.kcode_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
       for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
         if (repositoryIdentity?.canonicalKey === key) {
@@ -464,7 +464,7 @@ const make = Effect.gen(function* () {
         ? [
             names.length <= 4_000
               ? `Branches carried by this move: ${names}.`
-              : `This move carried ${branches.length} branches. List them with git branch --list 't3code/moved/*'.`,
+              : `This move carried ${branches.length} branches. List them with git branch --list 'kcode/moved/*'.`,
           ]
         : []),
       ...(missing.length
@@ -534,7 +534,7 @@ const make = Effect.gen(function* () {
     packed: HandoffGit.HandoffPackage,
   ) {
     const prepared = yield* forwarding
-      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
+      .call(scope, AttachmentToolkit.tools.kcode_attachment_prepare_upload, environmentId, {
         upload: {
           type: "file",
           name: `${packed.snapshot.slice(0, 12)}.bundle`,
@@ -569,7 +569,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.mapError(
           () =>
-            // oxlint-disable-next-line t3code/require-error-cause -- the request error names the signed upload URL
+            // oxlint-disable-next-line kcode/require-error-cause -- the request error names the signed upload URL
             new ThreadHandoffError({
               reason: "failed",
               message: "The linked environment stopped answering mid-upload.",
@@ -644,7 +644,7 @@ const make = Effect.gen(function* () {
                   Effect.provideService(Path.Path, path),
                 )
               : [];
-      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
+      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-handoff-" }).pipe(
         Effect.mapError(
           (cause) =>
             new ThreadHandoffError({
@@ -737,7 +737,7 @@ const make = Effect.gen(function* () {
         ...(bundle === undefined ? {} : { bundle }),
       };
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
-        forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
+        forwarding.call(scope, ProjectToolkit.tools.kcode_thread_import, handoff.environmentId, args);
       const group = thread.group;
       const importThere = group
         ? importWith({ ...importArgs, group }).pipe(
@@ -967,7 +967,7 @@ const make = Effect.gen(function* () {
       if (scope.thread === undefined) {
         return yield* new ThreadHandoffError({
           reason: "refused",
-          message: "Only an agent running in a T3 thread can ask to move it.",
+          message: "Only an agent running in a KCode thread can ask to move it.",
         });
       }
       const threadId = scope.thread.threadId;

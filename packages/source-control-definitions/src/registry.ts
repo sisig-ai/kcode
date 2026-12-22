@@ -1,14 +1,14 @@
-import * as AzureDevOps from "@t3tools/source-control-azure-devops/shared/definition";
-import * as Bitbucket from "@t3tools/source-control-bitbucket/shared/definition";
-import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-core/shared/definition";
-import * as CursorOrigin from "@t3tools/source-control-cursor-origin/shared/definition";
-import * as Forgejo from "@t3tools/source-control-forgejo/shared/definition";
-import * as GitCafe from "@t3tools/source-control-gitcafe/shared/definition";
-import * as GitHub from "@t3tools/source-control-github/shared/definition";
-import * as GitLab from "@t3tools/source-control-gitlab/shared/definition";
-import * as TanStackSource from "@t3tools/source-control-tanstack-source/shared/definition";
+import * as AzureDevOps from "@kcode/source-control-azure-devops/shared/definition";
+import * as Bitbucket from "@kcode/source-control-bitbucket/shared/definition";
+import { makeSourceControlDefinitionRegistry } from "@kcode/source-control-core/shared/definition";
+import * as CursorOrigin from "@kcode/source-control-cursor-origin/shared/definition";
+import * as Forgejo from "@kcode/source-control-forgejo/shared/definition";
+import * as GitCafe from "@kcode/source-control-gitcafe/shared/definition";
+import * as GitHub from "@kcode/source-control-github/shared/definition";
+import * as GitLab from "@kcode/source-control-gitlab/shared/definition";
+import * as TanStackSource from "@kcode/source-control-tanstack-source/shared/definition";
 
-export { canonicalizePullRequestUrl as canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-gitcafe/shared/definition";
+export { canonicalizePullRequestUrl as canonicalizeGitCafePullRequestUrl } from "@kcode/source-control-gitcafe/shared/definition";
 
 /**
  * GitHub comes first as the client default for unknown hosts. GitCafe, TanStack Source and Origin

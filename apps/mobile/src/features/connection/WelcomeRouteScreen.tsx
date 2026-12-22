@@ -17,7 +17,7 @@ export function WelcomeRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
+  const signIn = gt`Sign in to ${{ product: "KCode Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
@@ -26,7 +26,7 @@ export function WelcomeRouteScreen() {
     (catalog) => catalog.entries.size > 0,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
   useEffect(() => {
     if (focused) {
       if (isSignedIn || paired) navigation.goBack();
@@ -66,10 +66,10 @@ export function WelcomeRouteScreen() {
         <WelcomeIntro>
           <Text
             accessibilityRole="header"
-            className="text-center font-t3-bold text-white"
+            className="text-center font-kcode-bold text-white"
             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25 }}
           >
-            {gt`Welcome to ${{ product: "T3 Code" }}`}
+            {gt`Welcome to ${{ product: "KCode" }}`}
           </Text>
           <Text
             className="mt-3 max-w-[246px] text-center"
@@ -83,7 +83,7 @@ export function WelcomeRouteScreen() {
             onPress={() => navigation.navigate("SettingsAuth")}
             className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] bg-white px-4 py-3 active:opacity-75"
           >
-            <Text className="shrink text-center font-t3-bold text-black" style={{ fontSize: 17 }}>
+            <Text className="shrink text-center font-kcode-bold text-black" style={{ fontSize: 17 }}>
               {signIn}
             </Text>
             <SymbolView name="arrow.right" size={17} weight="semibold" tintColor="#000000" />

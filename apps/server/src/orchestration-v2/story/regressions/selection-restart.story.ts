@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, TurnItemId } from "@t3tools/contracts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { ProviderInstanceId, TurnItemId } from "@kcode/contracts";
+import { checkpointWorkspace } from "@kcode/provider-testing/replayWorkspace";
 import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -51,7 +51,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
                     id: handoffToolId,
                     type: "dynamic_tool",
                     status: "running",
-                    toolName: "t3-code.t3_worktree_handoff",
+                    toolName: "kcode.kcode_worktree_handoff",
                     input: {},
                     output: null,
                   }),

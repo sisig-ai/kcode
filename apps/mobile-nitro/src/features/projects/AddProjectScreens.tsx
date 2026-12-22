@@ -25,18 +25,18 @@ import {
   resolveAddProjectEnvironment,
   resolveAddProjectPath,
   sortAddProjectProviderSources,
-} from "@t3tools/client-runtime/operations/projects";
+} from "@kcode/client-runtime/operations/projects";
 import {
   filterFilesystemBrowseEntries,
   getFilesystemBrowsePath,
-} from "@t3tools/client-runtime/state/filesystem";
+} from "@kcode/client-runtime/state/filesystem";
 import {
   appendBrowsePathSegment,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isWindowsPlatform,
-} from "@t3tools/client-runtime/state/projects";
-import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/projects";
+import { executeAtomQuery, runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -44,8 +44,8 @@ import {
   type EnvironmentId,
   ProjectId,
   type SourceControlProviderKind,
-} from "@t3tools/contracts";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@kcode/contracts";
+import { resolvePastedPath } from "@kcode/shared/path";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";

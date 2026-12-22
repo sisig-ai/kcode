@@ -1,14 +1,14 @@
 import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
-import { INLINE_CODE_FILE_LINK_REGEX } from "@t3tools/shared/markdownLinks";
+} from "@kcode/client-runtime/source-control-clients";
+import { INLINE_CODE_FILE_LINK_REGEX } from "@kcode/shared/markdownLinks";
 import {
   flattenThemeColor,
   isDarkThemeColor,
   themeAccentWithContrast,
   themeColorWithContrast,
-} from "@t3tools/shared/mobileTheme";
+} from "@kcode/shared/mobileTheme";
 
 import { msg } from "gt-i18n";
 
@@ -25,7 +25,7 @@ const TRANSPARENT = "#00000000";
 const HAIRLINE = 1 / 3;
 // apps/mobile's "mention" chip accent, the color file links take.
 const FILE_LINK_ACCENT = "#0096af";
-// Bundled with the T3Markdown module (scripts/vendor.sh copies apps/mobile's link icons).
+// Bundled with the KCodeMarkdown module (scripts/vendor.sh copies apps/mobile's link icons).
 const LINK_ICON_KINDS = new Set([
   "azure-devops",
   "bitbucket",

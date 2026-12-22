@@ -1,5 +1,5 @@
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId } from "@t3tools/contracts";
+import type { AtomCommandResult } from "@kcode/client-runtime/state/runtime";
+import { EnvironmentId } from "@kcode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";

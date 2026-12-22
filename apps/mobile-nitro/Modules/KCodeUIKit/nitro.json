@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "kcodeuikit"],
+  "apple": {
+    "moduleName": "KCodeUIKit"
+  },
+  "android": {
+    "namespace": ["app", "kcodeuikit"],
+    "cxxLibName": "KCodeUIKit"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

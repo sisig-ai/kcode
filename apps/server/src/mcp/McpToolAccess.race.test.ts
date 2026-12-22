@@ -7,7 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -28,7 +28,7 @@ import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderRepl
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -123,7 +123,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
               .pipe(
                 Effect.mapError(
                   () =>
-                    // oxlint-disable-next-line t3code/require-error-cause -- test stub tool; the MCP wire failure has no cause field
+                    // oxlint-disable-next-line kcode/require-error-cause -- test stub tool; the MCP wire failure has no cause field
                     new OrchestratorMcpFailure({
                       code: "orchestration_error",
                       message: "The rename failed.",

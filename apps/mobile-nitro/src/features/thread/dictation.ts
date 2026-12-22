@@ -2,7 +2,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputState,
-} from "@t3tools/client-runtime/voice-input";
+} from "@kcode/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 

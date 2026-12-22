@@ -7,14 +7,14 @@ import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentThreadShell } from "@kcode/client-runtime/state/shell";
+import { pickableProjectGroups } from "@kcode/client-runtime/state/project-grouping";
 import {
   enterThreadSelection,
   exitThreadSelection,
   IDLE_THREAD_SELECTION,
   type ThreadSelectionState,
-} from "@t3tools/client-runtime/state/thread-selection";
+} from "@kcode/client-runtime/state/thread-selection";
 import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
@@ -203,7 +203,7 @@ export function HomeRouteScreen() {
   return (
     <>
       <WorkspaceListHeader
-        accessibilityLabel={gt`T3 Code, Threads`}
+        accessibilityLabel={gt`KCode, Threads`}
         onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
         search={{
           value: searchQuery,

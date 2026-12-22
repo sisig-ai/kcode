@@ -2,7 +2,7 @@ import {
   isDroppableRoutineOtlpRecord,
   type TraceRecord,
   type TraceSink,
-} from "@t3tools/shared/observability";
+} from "@kcode/shared/observability";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +12,7 @@ export class BrowserTraceCollector extends Context.Service<
   {
     readonly record: (records: ReadonlyArray<TraceRecord>) => Effect.Effect<void>;
   }
->()("t3/observability/BrowserTraceCollector") {}
+>()("kcode/observability/BrowserTraceCollector") {}
 
 /** @public */
 export const make = (

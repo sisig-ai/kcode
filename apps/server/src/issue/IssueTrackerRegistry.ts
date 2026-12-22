@@ -4,12 +4,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import { IssueTrackerKind, SourceControlProviderKind } from "@t3tools/contracts";
+import { IssueTrackerKind, SourceControlProviderKind } from "@kcode/contracts";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
-} from "@t3tools/source-control-core/server/IssueTracker";
+} from "@kcode/source-control-core/server/IssueTracker";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
@@ -23,7 +23,7 @@ export class IssueTrackerRegistry extends Context.Service<
     readonly standalone: Effect.Effect<ReadonlyArray<StandaloneIssueTrackerApi>>;
     readonly standaloneKinds: ReadonlyArray<IssueTrackerKind>;
   }
->()("t3/issue/IssueTrackerRegistry") {}
+>()("kcode/issue/IssueTrackerRegistry") {}
 
 /** Exported for tests, which stand a registry up from trackers they supply themselves. */
 export function fromTrackers(
@@ -39,8 +39,8 @@ export function fromTrackers(
 
 /** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
 const STANDALONE_TRACKERS = new Map([
-  [IssueTrackerKind.make("linear"), () => import("@t3tools/issue-tracker-linear/server/driver")],
-  [IssueTrackerKind.make("jira"), () => import("@t3tools/issue-tracker-jira/server/driver")],
+  [IssueTrackerKind.make("linear"), () => import("@kcode/issue-tracker-linear/server/driver")],
+  [IssueTrackerKind.make("jira"), () => import("@kcode/issue-tracker-jira/server/driver")],
 ]);
 
 const make = Effect.gen(function* () {

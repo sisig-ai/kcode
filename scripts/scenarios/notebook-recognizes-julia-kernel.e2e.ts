@@ -1,11 +1,11 @@
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./kcode.ts";
 
 test(
   "A notebook with a Julia kernelspec shows Julia code cells",
   WEB,
-  async ({ t3, app, browser, screen }) => {
+  async ({ kcode, app, browser, screen }) => {
     const notebook = {
       nbformat: 4,
       nbformat_minor: 5,
@@ -21,8 +21,8 @@ test(
         },
       ],
     };
-    await t3.project("demo", { "calculations.ipynb": JSON.stringify(notebook) });
-    await t3.open();
+    await kcode.project("demo", { "calculations.ipynb": JSON.stringify(notebook) });
+    await kcode.open();
     await screen.getByRole("button", "New thread in demo", { exact: true }).tap();
     await screen.getByTestId("composer-editor").waitFor();
     await browser.keyboard.press("Control+p");

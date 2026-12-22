@@ -59,7 +59,7 @@ describe("AcpMcpOverAcpBridge", () => {
         },
       });
 
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "kcode" });
       expect(connected).toEqual({ connectionId: "connection-1" });
       const initialize = yield* bridge
         .message({ connectionId: connected.connectionId, method: "initialize" })
@@ -97,7 +97,7 @@ describe("AcpMcpOverAcpBridge", () => {
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[1]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
-      expect(requests[1]?.headers.get("t3-tool-exposure")).toBe("deferred-proxy");
+      expect(requests[1]?.headers.get("kcode-tool-exposure")).toBe("deferred-proxy");
       expect(requests.at(-1)?.method).toBe("DELETE");
       expect(requests.at(-1)?.headers.get("mcp-session-id")).toBe("session-42");
     }),
@@ -116,7 +116,7 @@ describe("AcpMcpOverAcpBridge", () => {
           return new Promise<Response>(() => {});
         },
       });
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "kcode" });
       const request = yield* bridge
         .message({ connectionId: connected.connectionId, method: "tools/list" })
         .pipe(Effect.forkChild);
@@ -153,11 +153,11 @@ describe("AcpMcpOverAcpBridge", () => {
           return Promise.resolve(reply(request.id, { tools: [] }));
         },
       });
-      const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+      const { connectionId } = yield* bridge.connect({ serverId: "kcode" });
       yield* bridge.message({ connectionId, method: "initialize" });
 
       const wait = yield* bridge
-        .message({ connectionId, method: "tools/call", params: { name: "t3_thread_wait" } })
+        .message({ connectionId, method: "tools/call", params: { name: "kcode_thread_wait" } })
         .pipe(Effect.forkChild);
       yield* Effect.promise(() => waitStarted.promise);
       expect(yield* bridge.message({ connectionId, method: "tools/list" })).toEqual({ tools: [] });

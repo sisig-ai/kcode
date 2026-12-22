@@ -11,9 +11,9 @@ import {
   type ThreadPullRequestLink,
   type ThreadId,
   type ThreadPullRequestWatch,
-} from "@t3tools/contracts";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
-import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
+} from "@kcode/contracts";
+import { resolveKCodeMcpToolId } from "@kcode/shared/kcodeMcpToolPresentation";
+import { commandIndicatesFailure, compactDynamicToolOutput } from "@kcode/shared/toolOutput";
 import {
   changeRequestsClosedBy,
   isChangeRequestCloseCommand,
@@ -42,7 +42,7 @@ import * as Stream from "effect/Stream";
 import {
   type ProviderChangeRequestWatchFingerprint,
   PullRequestProviderError,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@kcode/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -64,7 +64,7 @@ const changeRequestsMergedByTool = (
   toolName: string | null,
   input: unknown,
 ): ReadonlySet<number> | "any" | undefined => {
-  if (resolveT3McpToolId(toolName) !== "pull_request_merge") return undefined;
+  if (resolveKCodeMcpToolId(toolName) !== "pull_request_merge") return undefined;
   const fields = Predicate.isObject(input)
     ? Predicate.isObject(input.args)
       ? input.args
@@ -264,7 +264,7 @@ export class PullRequestWatchReactor extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly sweep: Effect.Effect<void>;
   }
->()("t3/orchestration-v2/PullRequestWatchReactor") {}
+>()("kcode/orchestration-v2/PullRequestWatchReactor") {}
 
 export class PullRequestWatchSource extends Context.Service<
   PullRequestWatchSource,
@@ -272,7 +272,7 @@ export class PullRequestWatchSource extends Context.Service<
     PullRequestService.PullRequestService["Service"],
     "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
   >
->()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
+>()("kcode/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
 
 /** @public */
 export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource")(function* (
@@ -401,8 +401,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     return record(target, null, {
       text:
         unusable === null
-          ? `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${READ_FAILURE_LIMIT} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`
-          : `T3 Code stopped watching pull request #${target.link.number} (${target.link.url}) because the T3 Code server cannot use the host: ${unusable} Fix that on the server, then call watch_pull_request only if it is still open.`,
+          ? `KCode stopped watching pull request #${target.link.number} (${target.link.url}) because it failed to read it from the host ${READ_FAILURE_LIMIT} times in a row. Check it yourself, and call watch_pull_request only if it is still open.`
+          : `KCode stopped watching pull request #${target.link.number} (${target.link.url}) because the KCode server cannot use the host: ${unusable} Fix that on the server, then call watch_pull_request only if it is still open.`,
       notification: {
         source: { kind: "monitor" },
         outcome: "failed",

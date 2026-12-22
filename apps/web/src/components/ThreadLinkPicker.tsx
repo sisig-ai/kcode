@@ -1,6 +1,6 @@
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedProjectKey, scopeProjectRef } from "@kcode/client-runtime/environment";
+import { filterSearchableThreads } from "@kcode/client-runtime/state/thread-search";
+import type { EnvironmentId, ThreadId } from "@kcode/contracts";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";

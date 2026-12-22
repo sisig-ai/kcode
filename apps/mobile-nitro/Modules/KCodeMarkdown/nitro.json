@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "kcodemarkdown"],
+  "apple": {
+    "moduleName": "KCodeMarkdown"
+  },
+  "android": {
+    "namespace": ["app", "kcodemarkdown"],
+    "cxxLibName": "KCodeMarkdown"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/vendor"]
+}

@@ -7,16 +7,16 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
   yieldToHostTimer,
-} from "@t3tools/client-runtime/platform";
-import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
-import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts";
+} from "@kcode/client-runtime/platform";
+import { EnvironmentQueryStore } from "@kcode/client-runtime/state/query-persistence";
+import { decodeStoredShellSnapshot } from "@kcode/client-runtime/state/shell";
+import { EnvironmentId, ServerConfig, ServerProviders } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { t3Platform } from "../platform/native.ts";
+import { kcodePlatform } from "../platform/native.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { createEnvironmentQueryStore } from "./queryCache.ts";
 
@@ -94,8 +94,8 @@ const paths = {
 };
 
 const sharedQueryStore = createEnvironmentQueryStore({
-  readFile: (path) => t3Platform().readCacheFile(path),
-  writeFile: (path, contents) => t3Platform().writeCacheFile(path, contents),
+  readFile: (path) => kcodePlatform().readCacheFile(path),
+  writeFile: (path, contents) => kcodePlatform().writeCacheFile(path, contents),
   waitUntilIdle: waitUntilScrollIdle,
 });
 
@@ -103,23 +103,23 @@ export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryS
 
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
 export const environmentCacheSize = (environmentId: EnvironmentId): Promise<number> =>
-  t3Platform()
+  kcodePlatform()
     .cacheFilesSize(paths.environment(environmentId))
     .catch(() => 0);
 
 const read = (path: string, operation: Operation) =>
   Effect.tryPromise({
-    try: () => t3Platform().readCacheFile(path),
+    try: () => kcodePlatform().readCacheFile(path),
     catch: persistenceError(operation),
   });
 const write = (path: string, contents: string, operation: Operation) =>
   Effect.tryPromise({
-    try: () => t3Platform().writeCacheFile(path, contents),
+    try: () => kcodePlatform().writeCacheFile(path, contents),
     catch: persistenceError(operation),
   });
 const remove = (path: string, operation: Operation) =>
   Effect.tryPromise({
-    try: () => t3Platform().removeCacheFiles(path),
+    try: () => kcodePlatform().removeCacheFiles(path),
     catch: persistenceError(operation),
   });
 

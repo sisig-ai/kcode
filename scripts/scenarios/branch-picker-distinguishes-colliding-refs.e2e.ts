@@ -1,19 +1,19 @@
 import { expect } from "e2e";
 
 import { run } from "./shell.ts";
-import { runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./kcode.ts";
 
 test(
   "The composer branch picker keeps a local branch with the same name as a remote ref",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
+  async ({ kcode, app, browser, screen }) => {
+    const project = await kcode.project("demo");
     const git = (...args: string[]) => runPromise(run("git", args, { cwd: project }));
     await git("remote", "add", "origin", ".");
     await git("branch", "origin/topic");
     await git("update-ref", "refs/remotes/origin/topic", "HEAD");
 
-    await t3.open("/");
+    await kcode.open("/");
     await browser
       .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
       .first()

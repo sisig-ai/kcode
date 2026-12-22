@@ -3,14 +3,14 @@ import {
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
-} from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+} from "@kcode/client-runtime/connection";
+import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@kcode/contracts";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
-} from "@t3tools/shared/keybindings";
+} from "@kcode/shared/keybindings";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

@@ -5,10 +5,10 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as AcpRegistryRuntimeCoordinator from "@kcode/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
+import * as AcpRegistrySupport from "@kcode/provider-acp-registry/server/AcpRegistrySupport";
+import * as ProviderLatestVersions from "@kcode/provider-core/server/ProviderLatestVersions";
+import * as SecretResolver from "@kcode/secret-provider-core/server/SecretResolver";
 import {
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
@@ -66,12 +66,12 @@ import {
   type VcsStatusRemoteResult,
   type VcsStatusStreamEvent,
   type WsSubscribeServerConfigRpc,
-} from "@t3tools/contracts";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
-import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
-import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import * as RelayClient from "@t3tools/shared/relayClient";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+} from "@kcode/contracts";
+import * as FeatureFlags from "@kcode/shared/FeatureFlags";
+import { KEYBINDINGS_DEFAULTS_DIGEST } from "@kcode/shared/keybindings";
+import * as PtyAdapter from "@kcode/shared/PtyAdapter";
+import * as RelayClient from "@kcode/shared/relayClient";
+import { SpawnExecutableResolution } from "@kcode/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -207,7 +207,7 @@ import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
 import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../src/workflows/Workflows.ts";
-// oxlint-disable-next-line t3code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
+// oxlint-disable-next-line kcode/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
 import * as LayoutCommandApprovalWrites from "../src/workspace/LayoutCommandApprovalWrites.ts";
 import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
@@ -344,7 +344,7 @@ const FOLDED_THREAD_ID = ThreadId.make("bench-folded-thread");
 const RUNNING_THREAD_ID = ThreadId.make("bench-running-thread");
 const STREAM_THREAD_ID = ThreadId.make("bench-stream-thread");
 const TERMINAL_THREAD_ID = ThreadId.make("bench-terminal-thread");
-const BENCH_WORKSPACE_ROOT = "/workspace/t3code-bench";
+const BENCH_WORKSPACE_ROOT = "/workspace/kcode-bench";
 const FIXED_ISO: IsoDateTime = "2026-06-01T12:00:00.000Z";
 const FIXED_TIME = DateTime.makeUnsafe("2026-06-01T12:00:00.000Z");
 const REFRESHED_ISO_A: IsoDateTime = "2026-06-01T12:01:00.000Z";
@@ -842,7 +842,7 @@ const VCS_REMOTE_STATUS: VcsStatusRemoteResult = {
   pr: {
     number: 48500,
     title: "perf(wire): benchmark bidirectional RX+TX transfer across real handlers",
-    url: "https://github.com/pingdotgg/t3code/pull/48500",
+    url: "https://github.com/kcode/kcode/pull/48500",
     baseRef: "main",
     headRef: "feat/wire-transfer-benchmarks",
     state: "open",
@@ -1002,7 +1002,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: `t3-wire-bench-${mode}-` });
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: `kcode-wire-bench-${mode}-` });
       const terminalCwd = path.join(tempDir, "workspace");
       const terminalLogsDir = path.join(tempDir, "terminal-logs");
       yield* fs.makeDirectory(terminalCwd, { recursive: true });
@@ -1054,7 +1054,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const layerCoreServices = Layer.mergeAll(
         layerPersistence,
         ProjectStore.layer.pipe(Layer.provide(layerPersistence)),
-        ServerConfigModule.layerTest(terminalCwd, { prefix: `t3-wire-bench-cfg-${mode}-` }),
+        ServerConfigModule.layerTest(terminalCwd, { prefix: `kcode-wire-bench-cfg-${mode}-` }),
         NodeCrypto.layer,
       ).pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -1592,7 +1592,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         payload: {
           environment: lifecycleEnvironment,
           cwd: BENCH_WORKSPACE_ROOT,
-          projectName: "t3code",
+          projectName: "kcode",
           bootstrapStatus: "complete",
           bootstrapProjectId: BENCH_PROJECT_ID,
           bootstrapThreadId: STREAM_THREAD_ID,
@@ -2742,7 +2742,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       // Real PullRequestHttp.layer POST /api/pull-requests/diff.
       const prDiffPayload: PullRequestDiffInput = {
         projectId: BENCH_PROJECT_ID,
-        repository: "pingdotgg/t3code",
+        repository: "kcode/kcode",
         number: 48500,
       };
       const prDiffHttp = yield* measureHttpPost({
@@ -2845,8 +2845,8 @@ it.live("enforces bidirectional RX+TX wire transfer benchmarks across real serve
 
     const fs = yield* FileSystem.FileSystem;
     const outputPaths = yield* Config.all({
-      report: Config.String("T3CODE_WIRE_BENCHMARK_REPORT_PATH").pipe(Config.withDefault("")),
-      result: Config.String("T3CODE_WIRE_BENCHMARK_RESULT_PATH").pipe(Config.withDefault("")),
+      report: Config.String("KCODE_WIRE_BENCHMARK_REPORT_PATH").pipe(Config.withDefault("")),
+      result: Config.String("KCODE_WIRE_BENCHMARK_RESULT_PATH").pipe(Config.withDefault("")),
     });
     if (outputPaths.report !== "") {
       yield* fs.writeFileString(outputPaths.report, markdown);

@@ -1,14 +1,14 @@
-import { T3WebSocket } from "app-t3platform";
+import { KCodeWebSocket } from "app-kcodeplatform";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
-import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@kcode/contracts";
 import { WebSocket as NitroWebSocket } from "nitro-networking";
 import { markStartupPhase, startupTraceIsActive } from "./startupTrace.ts";
 
 import { makeConstructor, type NativeSocket } from "./webSocketConnection.ts";
 
 function openHeaderSocket(url: string, headers: Readonly<Record<string, string>>): NativeSocket {
-  const socket = new T3WebSocket(url, { ...headers });
+  const socket = new KCodeWebSocket(url, { ...headers });
   return {
     send: (data) => socket.send(data),
     close: () => socket.close(),

@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
-import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/contracts";
+import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -22,7 +22,7 @@ const firstRunId = RunId.make("run:checkpoint-diff-v2:1");
 const secondRunId = RunId.make("run:checkpoint-diff-v2:2");
 const firstScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:1");
 const secondScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:2");
-const secondRef = CheckpointRef.make("refs/t3/test/second");
+const secondRef = CheckpointRef.make("refs/kcode/test/second");
 
 function makeProjection(): ProjectionCheckpointContext {
   return {
@@ -82,7 +82,7 @@ it.effect("excludes ready checkpoints from rolled-back runs", () => {
           scopeId: firstScopeId,
           runId: firstRunId,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/test/first"),
+          ref: CheckpointRef.make("refs/kcode/test/first"),
         },
         ...projection.checkpoints,
       ],
@@ -117,7 +117,7 @@ function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
     ordinalWithinScope,
     appRunOrdinal: runId === null ? null : ordinalWithinScope,
     status: "ready",
-    ref: CheckpointRef.make(`refs/t3/test/ordinal/${ordinalWithinScope}`),
+    ref: CheckpointRef.make(`refs/kcode/test/ordinal/${ordinalWithinScope}`),
   });
   return {
     runs: [
@@ -133,7 +133,7 @@ function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
       {
         ...checkpoint(2, null),
         scopeId: secondScopeId,
-        ref: CheckpointRef.make("refs/t3/test/tool/2"),
+        ref: CheckpointRef.make("refs/kcode/test/tool/2"),
       },
       checkpoint(0, null),
       checkpoint(1, firstRunId),
@@ -167,14 +167,14 @@ it.effect.each([false, true])(
           to: input.toCheckpointRef,
         })),
         [
-          { from: "refs/t3/test/ordinal/2", to: "refs/t3/test/ordinal/3" },
-          { from: "refs/t3/test/ordinal/1", to: "refs/t3/test/ordinal/3" },
+          { from: "refs/kcode/test/ordinal/2", to: "refs/kcode/test/ordinal/3" },
+          { from: "refs/kcode/test/ordinal/1", to: "refs/kcode/test/ordinal/3" },
           {
             from: yield* checkpointRefForScopeOrdinal({
               scopeId: firstScopeId,
               ordinalWithinScope: 0,
             }),
-            to: "refs/t3/test/ordinal/3",
+            to: "refs/kcode/test/ordinal/3",
           },
         ],
       );
@@ -185,7 +185,7 @@ it.effect.each([false, true])(
         const [stoppedInput] = diffCheckpoints.mock.calls.at(-1)!;
         assert.deepEqual(
           { from: stoppedInput.fromCheckpointRef, to: stoppedInput.toCheckpointRef },
-          { from: "refs/t3/test/ordinal/1", to: "refs/t3/test/ordinal/2" },
+          { from: "refs/kcode/test/ordinal/1", to: "refs/kcode/test/ordinal/2" },
         );
         return;
       }
@@ -215,7 +215,7 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
     const path = yield* Path.Path;
     const process = yield* VcsProcess.VcsProcess;
     const store = yield* CheckpointStore.CheckpointStore;
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-diff-aggregate-" });
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-diff-aggregate-" });
     const git = (args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
       process.run({
         operation: "CheckpointDiffQuery.test.git",
@@ -238,7 +238,7 @@ it.effect("shares the turn and full-thread diff budget across real Git batches",
       scopeId,
       ordinalWithinScope: 0,
     });
-    const toCheckpointRef = CheckpointRef.make("refs/t3/test/aggregate-after");
+    const toCheckpointRef = CheckpointRef.make("refs/kcode/test/aggregate-after");
     yield* store.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
     // The old commit models files imported by a pull after the baseline was captured.
     yield* fs.writeFileString(path.join(cwd, "upstream.ts"), "imported\n");
@@ -336,7 +336,7 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
         ordinalWithinScope,
         appRunOrdinal: null,
         status: "ready" as const,
-        ref: CheckpointRef.make(`refs/t3/test/${name}/${ordinalWithinScope}`),
+        ref: CheckpointRef.make(`refs/kcode/test/${name}/${ordinalWithinScope}`),
       })),
     };
   };
@@ -381,7 +381,7 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
           scopeId: firstScopeId,
           runId: firstRunId,
           appRunOrdinal: 1,
-          ref: CheckpointRef.make("refs/t3/test/first"),
+          ref: CheckpointRef.make("refs/kcode/test/first"),
         },
         ...projection.checkpoints,
         ...sibling.checkpoints,
@@ -400,13 +400,13 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
         name: "shared",
         repositoryPath: "/work/shared",
         relativePath: "../shared",
-        diff: "patch of /work/shared (refs/t3/test/shared/1..refs/t3/test/shared/2)",
+        diff: "patch of /work/shared (refs/kcode/test/shared/1..refs/kcode/test/shared/2)",
       },
       {
         name: "earlier",
         repositoryPath: "/work/earlier",
         relativePath: "../earlier",
-        diff: "patch of /work/earlier (refs/t3/test/earlier/0..refs/t3/test/earlier/1)",
+        diff: "patch of /work/earlier (refs/kcode/test/earlier/0..refs/kcode/test/earlier/1)",
       },
     ]);
     // The thread's own patch leaves the folder of the repository inside it alone.

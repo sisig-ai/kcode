@@ -3,7 +3,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";

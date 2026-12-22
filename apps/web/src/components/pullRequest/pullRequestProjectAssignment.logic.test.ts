@@ -2,7 +2,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type PullRequestProviderSummary,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

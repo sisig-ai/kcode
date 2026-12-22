@@ -1,6 +1,6 @@
 import * as NodeNet from "node:net";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tools/shared/shell";
+import * as HostProcess from "@kcode/shared/HostProcess";
+import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@kcode/shared/shell";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -177,7 +177,7 @@ describe("ConnectReachability stale connector recovery", () => {
 });
 
 describe("ConnectReachability latest result", () => {
-  // Turning T3 Connect off and on stores the same config but starts a new connector.
+  // Turning KCode Connect off and on stores the same config but starts a new connector.
   it.effect("hides a result checked against a connector that has since been replaced", () =>
     Effect.gen(function* () {
       using _connect = mockEdgeConnect();

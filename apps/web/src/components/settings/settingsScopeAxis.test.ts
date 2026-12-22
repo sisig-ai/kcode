@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@kcode/contracts";
 import {
   selectEnvironmentAxis,
   selectProjectAxis,

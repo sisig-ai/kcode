@@ -1,12 +1,12 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
+import type { EnvironmentId, ScopedThreadRef } from "@kcode/contracts";
+import { normalizeMarkdownLinkDestination } from "@kcode/shared/markdownLinks";
 import {
   flattenThemeColor,
   isDarkThemeColor,
   themeAccentWithContrast,
-} from "@t3tools/shared/mobileTheme";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { relabelThreadLinks } from "@t3tools/shared/threadLinksCopy";
+} from "@kcode/shared/mobileTheme";
+import { parseThreadLinkHref } from "@kcode/shared/threadLinks";
+import { relabelThreadLinks } from "@kcode/shared/threadLinksCopy";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";

@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@kcode/client-runtime/environment";
 import {
   CheckpointRef,
   DEFAULT_CLIENT_SETTINGS,
@@ -17,7 +17,7 @@ import {
   type ScopedThreadRef,
   type VcsListRefsResult,
   type VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -618,7 +618,7 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
     {
       runId: RunId.make("run-1"),
       checkpointTurnCount: 1,
-      checkpointRef: CheckpointRef.make("refs/t3/root-1"),
+      checkpointRef: CheckpointRef.make("refs/kcode/root-1"),
       status: "ready",
       files: [],
       assistantMessageId: null,

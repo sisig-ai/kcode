@@ -26,14 +26,14 @@ import {
   DesktopTelemetryControlMessage,
   type DesktopTelemetryControlMessage as DesktopTelemetryControlMessageValue,
   type DatabaseMigrationProgress,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
-} from "@t3tools/shared/databaseMigrationLog";
-import * as NetService from "@t3tools/shared/Net";
-import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import { manageTailscaleServe } from "@t3tools/tailscale";
+} from "@kcode/shared/databaseMigrationLog";
+import * as NetService from "@kcode/shared/Net";
+import { waitForHttpReady as waitForHttpReadyShared } from "@kcode/shared/httpReadiness";
+import { manageTailscaleServe } from "@kcode/tailscale";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -56,7 +56,7 @@ export const BACKEND_QUIT_STOP_TIMEOUT = Duration.sum(
   Duration.seconds(2),
 );
 const DEFAULT_BACKEND_OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
-const BACKEND_READINESS_PATH = "/.well-known/t3/environment";
+const BACKEND_READINESS_PATH = "/.well-known/kcode/environment";
 // Three restarts without readiness is about 2 s of backoff: past a blip, early enough to help.
 const STARTUP_FAILURE_RESTART_ATTEMPTS = 3;
 const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
@@ -90,7 +90,7 @@ export interface BackendReadinessProbe {
 export interface DesktopBackendStartConfig extends BackendProcessContext {
   readonly args: ReadonlyArray<string>;
   readonly env: Record<string, string | undefined>;
-  /** False passes env verbatim, preventing the Windows T3CODE_HOME from leaking into WSL. */
+  /** False passes env verbatim, preventing the Windows KCODE_HOME from leaking into WSL. */
   readonly extendEnv: boolean;
   readonly bootstrap: DesktopBackendBootstrapValue;
   readonly bootstrapDelivery: DesktopBackendBootstrapDelivery;
@@ -105,7 +105,7 @@ export interface DesktopBackendStartConfig extends BackendProcessContext {
   };
   readonly runningDistro?: string;
   readonly wslRuntimeId?: string;
-  readonly wslT3Home?: string | null;
+  readonly wslKCodeHome?: string | null;
 }
 
 export interface PreflightFailure {
@@ -1124,7 +1124,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 yield* wslEnvironment.pruneRuntimes(
                   config.value.runningDistro,
                   config.value.wslRuntimeId,
-                  config.value.wslT3Home ?? null,
+                  config.value.wslKCodeHome ?? null,
                 );
               }
             }),

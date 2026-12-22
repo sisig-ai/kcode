@@ -3,23 +3,23 @@ import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ServerConfig,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   isDirectUploadConnection,
   type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
+} from "@kcode/client-runtime/connection";
 import {
   directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
-} from "@t3tools/client-runtime/state/attachments";
+} from "@kcode/client-runtime/state/attachments";
 import { msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { isSvgAttachment } from "@t3tools/shared/image";
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { isSvgAttachment } from "@kcode/shared/image";
+import { isWorkspaceImagePreviewPath } from "@kcode/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 

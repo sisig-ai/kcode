@@ -19,9 +19,9 @@ import {
   type OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+} from "@kcode/contracts";
+import { chatMarkdownImageSources } from "@kcode/shared/markdownPipeline";
+import { htmlRenderFromToolItem } from "@kcode/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -204,7 +204,7 @@ export class GuestShareService extends Context.Service<
       path: string,
     ) => Effect.Effect<{ readonly path: string; readonly mimeType: string }, GuestShareAccessError>;
   }
->()("t3/guest/GuestShareService") {}
+>()("kcode/guest/GuestShareService") {}
 
 /** A reply a guest's stream sent, with its image sources once a media request parsed them. */
 interface SentReply {
@@ -375,11 +375,11 @@ const make = Effect.gen(function* () {
         expiresAt,
       })
       .pipe(
-        // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
+        // oxlint-disable-next-line kcode/require-error-cause -- RPC wire error that carries only a reason code clients match on
         Effect.mapError(() => new GuestShareCreateError({ reason: "thread_unavailable" })),
       );
     const { thread } = yield* orchestrator.getThreadRecords(input.threadId, []).pipe(
-      // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
+      // oxlint-disable-next-line kcode/require-error-cause -- RPC wire error that carries only a reason code clients match on
       Effect.mapError(() => new GuestShareCreateError({ reason: "read_failed" })),
     );
     if (!thread.guestShare || thread.guestShare.id !== shareId) {
@@ -646,7 +646,7 @@ const make = Effect.gen(function* () {
         }),
       ),
       Stream.takeUntil((event) => event.type === "ended"),
-      // Unlinking T3 Connect closes it quietly, so a tunnel that comes back on the same host
+      // Unlinking KCode Connect closes it quietly, so a tunnel that comes back on the same host
       // keeps the guest in. Turning the beta off closes it the same way. Closing and expiry end
       // it above, with `ended`.
       Stream.interruptWhen(

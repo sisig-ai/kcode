@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS } from "@kcode/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -33,7 +33,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 
 const first = threadWithHistory("search-first", 1);
 const second = threadWithHistory("search-second", 1);
-const storageKey = "t3code:thread-search-history:v1";
+const storageKey = "kcode:thread-search-history:v1";
 
 // Mounts the whole app on the second thread with `history` as the saved recent searches.
 // Each test mounts its own app: one long flow overran the per-test timeout on slow CI runners.

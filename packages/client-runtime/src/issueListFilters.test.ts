@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentId, IssueListInput, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, IssueListInput, ProjectId } from "@kcode/contracts";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 

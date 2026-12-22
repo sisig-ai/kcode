@@ -3,8 +3,8 @@ import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   EnvironmentId,
   type EnvironmentSpeechModel,
-} from "@t3tools/contracts";
-import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+} from "@kcode/contracts";
+import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@kcode/shared/speech";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 

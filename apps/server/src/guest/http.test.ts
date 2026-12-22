@@ -11,7 +11,7 @@ import {
   OrchestrationV2TurnItem,
   ThreadId,
   guestSessionCookieName,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

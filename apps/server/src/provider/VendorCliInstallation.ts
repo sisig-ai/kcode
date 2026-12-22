@@ -1,16 +1,16 @@
-import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ProviderDriverKind, type ProviderInstallState } from "@kcode/contracts";
+import { collectUint8StreamText } from "@kcode/provider-core/server/collectStreamText";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import {
   CommandResolutionCache,
   resolveCommandPath,
   resolveSpawnCommand,
-} from "@t3tools/shared/shell";
+} from "@kcode/shared/shell";
 import {
   type VendorCliInstallDriver,
   vendorCliBinary,
   vendorCliInstallCommand,
-} from "@t3tools/shared/vendorCliInstall";
+} from "@kcode/shared/vendorCliInstall";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -77,7 +77,7 @@ export class VendorCliInstallation extends Context.Service<
     readonly state: (driver: VendorCliInstallDriver) => Effect.Effect<ProviderInstallState>;
     readonly changes: (driver: VendorCliInstallDriver) => Stream.Stream<ProviderInstallState>;
   }
->()("t3/provider/VendorCliInstallation") {}
+>()("kcode/provider/VendorCliInstallation") {}
 
 const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
   claudeAgent: "Claude Code",
@@ -188,7 +188,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
   ) {
     const name = DISPLAY_NAMES[driver];
     const missing = () =>
-      failure(driver, "verify", `The ${name} installer finished, but T3 Code cannot find the CLI.`);
+      failure(driver, "verify", `The ${name} installer finished, but KCode cannot find the CLI.`);
     const executablePath = yield* resolveCommandPath(vendorCliBinary(driver), { env }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

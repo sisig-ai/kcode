@@ -4,14 +4,14 @@ import {
   canEditPullRequestComment,
   canEditPullRequestMaintainerEdits,
   canResolvePullRequestThread,
-} from "@t3tools/client-runtime/pull-request-editing";
-import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
+} from "@kcode/client-runtime/pull-request-editing";
+import { canReactPullRequestComment } from "@kcode/client-runtime/pull-request-reactions";
 import type {
   EnvironmentId,
   PullRequestComment,
   PullRequestDetail,
   PullRequestReviewThread,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 import { useMemo } from "react";
 

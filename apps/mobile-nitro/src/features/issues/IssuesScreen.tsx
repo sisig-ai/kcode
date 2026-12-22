@@ -10,17 +10,17 @@ import {
   issueProjectChoiceKey,
   issueProjectChoices,
   type IssueProjectFilter,
-} from "@t3tools/client-runtime/issue-list";
-import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
-import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/issue-list";
+import type { MergedIssueList } from "@kcode/client-runtime/state/issues";
+import { issueTrackerDetailText } from "@kcode/client-runtime/state/issue-trackers";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   IssueInvolvement,
   IssueListInput,
   IssueListSort,
   IssueListState,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { msg, type Msg } from "gt-i18n";
 import {
   createContext,
@@ -255,7 +255,7 @@ function issueListModel(input: {
               ? {
                   icon: "git.issue",
                   title: m(msg("Issues unavailable")),
-                  detail: m(msg("Update the environment's T3 Code server to browse issues.")),
+                  detail: m(msg("Update the environment's KCode server to browse issues.")),
                 }
               : {
                   icon: "git.issue",

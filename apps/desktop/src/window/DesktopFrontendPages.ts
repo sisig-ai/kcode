@@ -4,8 +4,8 @@ import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE = "https://t3.codes/docs/custom-frontends";
-export const TERMS = "https://t3.codes/terms-of-service#liability";
+export const GUIDE = "https://kcode.local/docs/custom-frontends";
+export const TERMS = "https://kcode.local/terms-of-service#liability";
 
 const escapeHtml = (value: string) =>
   value.replace(
@@ -77,7 +77,7 @@ footer a:hover { color: var(--text); text-decoration: underline; }
 <form action="${PICKER_ORIGIN}/use">
 <header>
 <h1>${escapeHtml(m(msg("Custom frontend")))}</h1>
-<p>${escapeHtml(m(msg("T3 Code will load this frontend at startup. Switch back anytime from View.")))}</p>
+<p>${escapeHtml(m(msg("KCode will load this frontend at startup. Switch back anytime from View.")))}</p>
 </header>
 <div>
 <div class="field">
@@ -98,7 +98,7 @@ ${error ? `<p class="error" id="error" role="alert">${escapeHtml(error)}</p>` : 
 <div>
 <strong>${escapeHtml(m(msg("Only use code you trust.")))}</strong>
 <p>${escapeHtml(m(msg("This frontend and future edits can access your connected environments and run commands with your permissions.")))}</p>
-<p>${escapeHtml(m(msg("Use at your own risk. T3 Tools’ liability is limited.")))} <a href="${TERMS}">${escapeHtml(m(msg("Terms of Service")))}</a></p>
+<p>${escapeHtml(m(msg("Use at your own risk. KCode Tools’ liability is limited.")))} <a href="${TERMS}">${escapeHtml(m(msg("Terms of Service")))}</a></p>
 </div>
 </aside>
 <footer>

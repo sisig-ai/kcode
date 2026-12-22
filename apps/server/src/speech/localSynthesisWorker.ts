@@ -6,7 +6,7 @@ import {
   type AudioCppAlignedWord,
   type AudioCppAudio,
   type AudioCppSynthesisRequest,
-} from "@t3tools/audio-cpp";
+} from "@kcode/audio-cpp";
 import {
   ENCODE_SLICE_SAMPLES,
   mp3Kbps,
@@ -42,12 +42,12 @@ const entry = `
     return createRequire(koffiPath)(dirname(koffiPath));
   };
   let cancelled = false;
-  const reply = (message) => process.send({ type: "t3-synthesis-reply", ...message });
+  const reply = (message) => process.send({ type: "kcode-synthesis-reply", ...message });
   // lamejs returns Int8Array, which the parent would not recognize as audio bytes.
   const chunk = (bytes) => {
     if (bytes.length)
       process.send({
-        type: "t3-synthesis-chunk",
+        type: "kcode-synthesis-chunk",
         bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length),
       });
   };
@@ -84,7 +84,7 @@ const entry = `
         const emit = async (samples) => {
           const pcm = pcm16Mono(samples, format.channels);
           if (pcm.length)
-            process.send({ type: "t3-synthesis-pcm", pcm, rate: format.sampleRate, span });
+            process.send({ type: "kcode-synthesis-pcm", pcm, rate: format.sampleRate, span });
           // Encoding a text chunk takes longer than synthesizing it, so send it slice by slice.
           for (let start = 0; start < pcm.length && !cancelled; start += ${ENCODE_SLICE_SAMPLES}) {
             chunk(encoder.encodeBuffer(pcm.subarray(start, start + ${ENCODE_SLICE_SAMPLES})));
@@ -157,7 +157,7 @@ const workerArgs = () =>
     : ["--input-type=module", "-e", `const baseUrl = ${JSON.stringify(import.meta.url)};${entry}`];
 
 type Reply = {
-  readonly type: "t3-synthesis-reply";
+  readonly type: "kcode-synthesis-reply";
   readonly ok: boolean;
   readonly error?: string;
   readonly backend?: string;
@@ -220,12 +220,12 @@ function startWorker(options: WorkerOptions) {
   });
   child.on("message", (message: unknown) => {
     if (typeof message !== "object" || message === null || !("type" in message)) return;
-    if (message.type === "t3-synthesis-chunk") {
+    if (message.type === "kcode-synthesis-chunk") {
       if ("bytes" in message && message.bytes instanceof Uint8Array)
         receivers.bytes?.(message.bytes);
       return;
     }
-    if (message.type === "t3-synthesis-pcm") {
+    if (message.type === "kcode-synthesis-pcm") {
       if (
         "pcm" in message &&
         message.pcm instanceof Int16Array &&
@@ -245,7 +245,7 @@ function startWorker(options: WorkerOptions) {
         });
       return;
     }
-    if (message.type !== "t3-synthesis-reply") return;
+    if (message.type !== "kcode-synthesis-reply") return;
     const reply = message as Reply;
     const request = pending;
     pending = undefined;

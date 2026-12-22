@@ -28,7 +28,7 @@ export class Bindings extends Context.Service<
     readonly readLimit: Cloudflare.RateLimit;
     readonly storeLimit: Cloudflare.RateLimit;
   }
->()("@t3tools/task-cache/Cache/Bindings") {}
+>()("@kcode/task-cache/Cache/Bindings") {}
 
 export class Cache extends Context.Service<
   Cache,
@@ -39,7 +39,7 @@ export class Cache extends Context.Service<
     ) => Effect.Effect<Response>;
     readonly cleanup: Effect.Effect<void, CacheError>;
   }
->()("@t3tools/task-cache/Cache") {}
+>()("@kcode/task-cache/Cache") {}
 
 const make = Effect.gen(function* () {
   const bindings = yield* Bindings;
@@ -78,7 +78,7 @@ const make = Effect.gen(function* () {
   const checkLimit = Effect.fn("TaskCache.checkLimit")(function* (operation: string) {
     const allowed = yield* protocol("rate_limit", () =>
       (operation === "store" ? bindings.storeLimit : bindings.readLimit).limit({
-        key: `t3code:${operation.startsWith("blob/") ? "blob" : operation}`,
+        key: `kcode:${operation.startsWith("blob/") ? "blob" : operation}`,
       }),
     );
     if (!allowed.success) return yield* new CacheError({ status: 429, reason: "rate_limit" });
@@ -87,7 +87,7 @@ const make = Effect.gen(function* () {
   const handle = Effect.fn("TaskCache.handle")(
     function* (request: Request, context: Pick<Cloudflare.ExecutionContext, "waitUntil">) {
       const url = new URL(request.url);
-      const route = /^\/projects\/t3code\/(fetch|store|telemetry|blob\/([0-9a-f-]{36}))$/.exec(
+      const route = /^\/projects\/kcode\/(fetch|store|telemetry|blob\/([0-9a-f-]{36}))$/.exec(
         url.pathname,
       );
       const operation = route?.[1] ?? "unknown";
@@ -146,7 +146,7 @@ const make = Effect.gen(function* () {
               );
               if (!writing && operation !== "telemetry") yield* checkLimit(operation);
               const scope = yield* protocol("scope", () =>
-                getScope(bindings.INDEX, "t3code", stats),
+                getScope(bindings.INDEX, "kcode", stats),
               );
               if (operation === "telemetry") {
                 let identity = developer ?? undefined;
@@ -207,12 +207,12 @@ const make = Effect.gen(function* () {
               }
               if (operation === "fetch") {
                 const result = yield* protocol("fetch", () =>
-                  fetchMetadata(request, bindings, context, "t3code", defaults, deadline, stats),
+                  fetchMetadata(request, bindings, context, "kcode", defaults, deadline, stats),
                 );
                 return result.response;
               }
               const selected = yield* protocol("blob_select", () =>
-                selectBlob(bindings.INDEX, "t3code", route[2]!, stats),
+                selectBlob(bindings.INDEX, "kcode", route[2]!, stats),
               );
               if (!selected) return yield* new CacheError({ status: 404, reason: "blob_missing" });
               stats.r2_operations++;

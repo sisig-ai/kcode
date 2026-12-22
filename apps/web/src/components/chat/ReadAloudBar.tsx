@@ -1,4 +1,4 @@
-import { READ_ALOUD_SPEEDS } from "@t3tools/contracts";
+import { READ_ALOUD_SPEEDS } from "@kcode/contracts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
@@ -30,9 +30,9 @@ export function ReadAloudBar() {
   const shown =
     state.status === "loading" || state.status === "playing" || state.status === "paused";
   const [level, setLevel] = useState(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the playing audio's loudness, which only the player reports.
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- Follows the playing audio's loudness, which only the player reports.
   useEffect(() => (shown ? readAloudController.subscribeLevel(setLevel) : undefined), [shown]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds a document listener that pauses reading when a page video or audio starts.
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- Holds a document listener that pauses reading when a page video or audio starts.
   useEffect(() => {
     if (!shown) return;
     // Media events do not bubble, so only a capture listener hears every page video start.

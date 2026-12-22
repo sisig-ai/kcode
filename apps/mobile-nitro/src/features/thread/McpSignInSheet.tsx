@@ -1,12 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { errorDisplayMessage } from "@kcode/client-runtime/errors";
+import { writeAgentMcpServerOff } from "@kcode/client-runtime/state/server";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@kcode/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
@@ -14,9 +14,9 @@ import {
   type ProviderThreadId,
   type ServerSettings,
   type ThreadId,
-} from "@t3tools/contracts";
-import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
-import { T3UIKit } from "app-t3uikit";
+} from "@kcode/contracts";
+import { isAgentMcpServerOff, isKCodeMcpServer } from "@kcode/shared/agentTools";
+import { KCodeUIKit } from "app-kcodeuikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { Atom } from "effect/reactivity";
@@ -24,7 +24,7 @@ import { useRef, useState } from "react";
 import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import { t3Platform } from "../../platform/native.ts";
+import { kcodePlatform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { threadEnvironment } from "../../state/threads.ts";
@@ -81,9 +81,9 @@ const sheetTargetAtom = Atom.make<(SheetTarget & { readonly session: number }) |
   Atom.keepAlive,
 );
 let sheet: ViewController | undefined;
-let native: T3UIKit | undefined;
+let native: KCodeUIKit | undefined;
 let sessions = 0;
-const uikit = () => (native ??= new T3UIKit());
+const uikit = () => (native ??= new KCodeUIKit());
 
 function openMcpSignInSheet(target: SheetTarget) {
   const session = ++sessions;
@@ -138,11 +138,11 @@ function McpSignIn(props: {
   const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
-  // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
+  // A server KCode gives agents is switched in Settings; the agent's own one is turned off.
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
   const ownServer =
     settings != null &&
-    !isT3McpServer(settings, props.target.server) &&
+    !isKCodeMcpServer(settings, props.target.server) &&
     !props.target.server.includes(".");
   const [url, setUrl] = useState<string | null>(null);
   const callbackUrl = useRef("");
@@ -194,7 +194,7 @@ function McpSignIn(props: {
       setUrl(page);
     }
     setBusy(false);
-    if (!(await t3Platform().openURL(page)))
+    if (!(await kcodePlatform().openURL(page)))
       setError(mNow(msg("Could not open the sign-in page.")));
   };
   const finish = async () => {

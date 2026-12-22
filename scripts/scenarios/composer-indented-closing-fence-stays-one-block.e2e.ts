@@ -1,17 +1,17 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
 
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./kcode.ts";
 
 const BLOCK = "```markdown\nExample:\n  ```ts\n  const x = 1;\n  ```\nAfter inner block\n```";
 
 test(
   "A sent code block holding an indented closing fence stays one block",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const thread = await t3.thread({ project, title: "Indented fence", messages: ["first"] });
-    await t3.open(thread);
+  async ({ kcode, app, browser, screen }) => {
+    const project = await kcode.project("demo");
+    const thread = await kcode.thread({ project, title: "Indented fence", messages: ["first"] });
+    await kcode.open(thread);
     await screen.getByRole("textbox").tap();
 
     await browser.evaluate((text) => {

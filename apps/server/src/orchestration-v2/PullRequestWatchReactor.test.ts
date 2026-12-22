@@ -15,8 +15,8 @@ import {
   PullRequestOperationError,
   SourceControlProviderKind,
   ThreadId,
-} from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@kcode/contracts";
+import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -130,11 +130,11 @@ const watchedPullRequestDetail = (input: {
   projectId: input.projectId,
   projectTitle: "Watch wake",
   workspaceRoot: "/workspace/watch",
-  repository: "pingdotgg/t3code",
+  repository: "kcode/kcode",
   number: input.number,
   title: "Watched pull request",
   body: "",
-  url: `https://github.com/pingdotgg/t3code/pull/${input.number}`,
+  url: `https://github.com/kcode/kcode/pull/${input.number}`,
   author: { login: "agent-user", name: null, avatarUrl: null },
   state: "open",
   isDraft: false,
@@ -211,7 +211,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const key = {
         tracker: IssueTrackerKind.make("github"),
         host: "GitHub.com",
-        scope: "Pingdotgg/T3code",
+        scope: "Pingdotgg/KCode",
         key: "42",
       };
       yield* orchestrator.dispatch({
@@ -220,7 +220,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         threadId,
         ...key,
         projectId,
-        url: "https://github.com/pingdotgg/t3code/issues/42",
+        url: "https://github.com/kcode/kcode/issues/42",
         displayKey: "#42",
         title: "Issue links",
         source: "manual",
@@ -232,9 +232,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         threadId,
         ...key,
         host: "github.com",
-        scope: "pingdotgg/t3code",
+        scope: "kcode/kcode",
         projectId,
-        url: "https://github.com/pingdotgg/t3code/issues/42",
+        url: "https://github.com/kcode/kcode/issues/42",
         displayKey: "#42",
         title: "Issue links, renamed",
         source: "agent",
@@ -252,7 +252,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         [
           {
             host: "github.com",
-            scope: "Pingdotgg/T3code",
+            scope: "Pingdotgg/KCode",
             key: "42",
             source: "manual",
             title: "Issue links",
@@ -290,8 +290,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         branch: null,
         worktreePath: null,
       });
-      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
-      const url = "https://github.com/pingdotgg/t3code/pull/7";
+      const key = { host: "github.com", repository: "kcode/kcode", number: 7 };
+      const url = "https://github.com/kcode/kcode/pull/7";
       const watchOf = Effect.map(
         orchestrator.getThreadShell(threadId),
         (thread) => thread?.pullRequests?.[0]?.watch,
@@ -412,10 +412,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         type: "thread.pull-request.watch" as const,
         threadId,
         host: "github.com",
-        repository: "pingdotgg/t3code",
+        repository: "kcode/kcode",
         number: 7,
         watching: true,
-        link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" as const },
+        link: { url: "https://github.com/kcode/kcode/pull/7", source: "agent" as const },
       };
       const watched = Effect.map(
         orchestrator.getThreadShell(threadId),
@@ -478,10 +478,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         commandId: CommandId.make("pr-watch-merged-start"),
         threadId,
         host: "github.com",
-        repository: "pingdotgg/t3code",
+        repository: "kcode/kcode",
         number: 15,
         watching: true,
-        link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+        link: { url: "https://github.com/kcode/kcode/pull/15", source: "agent" },
       });
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
@@ -562,10 +562,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           commandId: CommandId.make(`pr-watch-told-${id}`),
           threadId,
           host: "github.com",
-          repository: "pingdotgg/t3code",
+          repository: "kcode/kcode",
           number: 12,
           watching: on,
-          link: { url: "https://github.com/pingdotgg/t3code/pull/12", source: "agent" },
+          link: { url: "https://github.com/kcode/kcode/pull/12", source: "agent" },
         });
       yield* watch(true, "start");
 
@@ -677,16 +677,16 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           commandId: CommandId.make(`pr-watch-owed-${initialStatus}-${id}`),
           threadId,
           host: "github.com",
-          repository: "pingdotgg/t3code",
+          repository: "kcode/kcode",
           number: 12,
           watching: on,
-          link: { url: "https://github.com/pingdotgg/t3code/pull/12", source: "agent" },
+          link: { url: "https://github.com/kcode/kcode/pull/12", source: "agent" },
         });
       yield* watch(true, "start");
 
       let remainingStatus: "pending" | "action-required" | "success" = initialStatus;
       const approval = initialStatus === "action-required";
-      const runUrl = "https://github.com/pingdotgg/t3code/actions/runs/123";
+      const runUrl = "https://github.com/kcode/kcode/actions/runs/123";
       const host = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -806,14 +806,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           branch: null,
           worktreePath: null,
         });
-        const key = { host: "github.com", repository: "pingdotgg/t3code", number: 15 };
+        const key = { host: "github.com", repository: "kcode/kcode", number: 15 };
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
           commandId: CommandId.make("pr-watch-host-event-start"),
           threadId,
           ...key,
           watching: true,
-          link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "agent" },
+          link: { url: "https://github.com/kcode/kcode/pull/15", source: "agent" },
         });
 
         let checks: PullRequestDetail["checks"] = [
@@ -923,8 +923,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         branch: null,
         worktreePath: null,
       });
-      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
-      const url = "https://github.com/pingdotgg/t3code/pull/7";
+      const key = { host: "github.com", repository: "kcode/kcode", number: 7 };
+      const url = "https://github.com/kcode/kcode/pull/7";
       yield* orchestrator.dispatch({
         type: "thread.pull-request.link",
         commandId: CommandId.make(`pr-watch-wake-link-${mode}`),
@@ -1096,14 +1096,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       branch: null,
       worktreePath: process.cwd(),
     });
-    const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+    const key = { host: "github.com", repository: "kcode/kcode", number: 7 };
     yield* orchestrator.dispatch({
       type: "thread.pull-request.watch",
       commandId: CommandId.make(`${threadId}-watch`),
       threadId,
       ...key,
       watching: true,
-      link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
+      link: { url: "https://github.com/kcode/kcode/pull/7", source: "agent" },
     });
     let watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
     assert.isDefined(watch);

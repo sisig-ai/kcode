@@ -15,7 +15,7 @@ import {
   layers,
   maxLoadWait,
   motion,
-} from "@t3tools/client-runtime/welcome-motion";
+} from "@kcode/client-runtime/welcome-motion";
 
 const sources = {
   horizon: require("../../../assets/welcome-motion/horizon.jpg"),
@@ -88,7 +88,7 @@ export function WelcomeIntro({ children }: { children: ReactNode }) {
   const waiting = useRef(layers.length);
   const [ready, setReady] = useState(false);
   const contentStyle = useAnimatedStyle(() => ({ opacity: contentOpacity(clock.get()) }));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Start the native clock when the images load or the timer expires, whichever comes first.
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- Start the native clock when the images load or the timer expires, whichever comes first.
   useEffect(() => {
     if (reduced) return;
     if (ready) {

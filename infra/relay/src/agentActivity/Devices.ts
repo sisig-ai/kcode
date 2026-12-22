@@ -1,7 +1,7 @@
 import type {
   RelayClientDeviceRecord,
   RelayDeviceRegistrationRequest,
-} from "@t3tools/contracts/relay";
+} from "@kcode/contracts/relay";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -84,7 +84,7 @@ export class Devices extends Context.Service<
     /** Deletes devices left with no way to reach them; returns how many were removed. */
     readonly pruneTokenless: Effect.Effect<number, DevicePrunePersistenceError>;
   }
->()("t3code-relay/agentActivity/Devices") {}
+>()("kcode-relay/agentActivity/Devices") {}
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;

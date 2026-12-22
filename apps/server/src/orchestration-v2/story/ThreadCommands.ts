@@ -16,7 +16,7 @@ import {
   type RuntimeMode,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../Orchestrator.ts";
@@ -573,10 +573,10 @@ export const Thread = {
         commandId: ctx.nextCommandId("watch-pr"),
         threadId: tid,
         host: "github.com",
-        repository: "pingdotgg/t3code",
+        repository: "kcode/kcode",
         number,
         watching: true,
-        link: { url: `https://github.com/pingdotgg/t3code/pull/${number}`, source: "agent" },
+        link: { url: `https://github.com/kcode/kcode/pull/${number}`, source: "agent" },
       }),
   }),
 

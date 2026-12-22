@@ -15,8 +15,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+} from "@kcode/contracts";
+import type * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 
 import {

@@ -2,8 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import { spawnMspConnection, type MspHandshake, type SpawnedMspConnection } from "@muse-code/sdk";
 import { it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as HostProcess from "@kcode/shared/HostProcess";
+import { SpawnExecutableResolution } from "@kcode/shared/shell";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, onTestFinished, vi } from "vite-plus/test";
 import {
@@ -121,7 +121,7 @@ describe("Muse SDK host", () => {
         require("node:readline").createInterface({ input: process.stdin }).on("line", async line => {
           const frame = JSON.parse(line);
           if (!("id" in frame)) return;
-          let result = { schema: { version: 1, fingerprint: "t3-native-fixture" }, grantedCapabilities: [] };
+          let result = { schema: { version: 1, fingerprint: "kcode-native-fixture" }, grantedCapabilities: [] };
           if (frame.method === "fixture/exit") {
             const holder = spawn(process.execPath, ["-e", ${JSON.stringify(holderSource)}], {
               detached: true, stdio: ["ignore", 1, 2, "ipc"]

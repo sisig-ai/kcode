@@ -1,14 +1,14 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import { pullRequestComposerContext } from "@kcode/client-runtime/pull-request-agent-tasks";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
-} from "@t3tools/shared/composerContextReferences";
+} from "@kcode/shared/composerContextReferences";
 import {
   isFileQuoteReviewComment,
   isUserAuthoredReviewComment,
-} from "@t3tools/shared/reviewCommentFormat";
+} from "@kcode/shared/reviewCommentFormat";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -356,7 +356,7 @@ describe("review comment context parsing", () => {
     const prMetadata = {
       number: 42,
       title: "Fix $x^2$ parsing",
-      url: "https://github.com/pingdotgg/t3code/pull/42",
+      url: "https://github.com/kcode/kcode/pull/42",
       headBranch: "fix/math",
       baseBranch: "main",
       state: "open" as const,
@@ -374,7 +374,7 @@ describe("review comment context parsing", () => {
           author: { login: "reviewer", name: null, avatarUrl: null },
           body: "Formula $x^2$ should render.",
           createdAt: "2026-12-06T00:00:00.000Z",
-          url: "https://github.com/pingdotgg/t3code/pull/42#issuecomment-1",
+          url: "https://github.com/kcode/kcode/pull/42#issuecomment-1",
           path: null,
           reviewState: null,
         },

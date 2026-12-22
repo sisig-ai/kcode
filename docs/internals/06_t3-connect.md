@@ -1,6 +1,6 @@
-# T3 Connect
+# KCode Connect
 
-T3 Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
+KCode Connect uses Clerk for cloud identity. The relay manages environment links, bootstrap
 credentials, and managed tunnel allocations. Regular HTTP and WebSocket traffic goes directly from
 clients to the environment's tunnel hostname—the relay Worker is not in the data path.
 
@@ -46,7 +46,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
-  marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
+  marks the route `pairedOver: "kcode-connect"` so a Connect sign-out or account switch removes it.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,
@@ -70,7 +70,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 
 ## Host requests
 
-`t3 connect --for <email>` lets a host wait for approval after the CLI exits. The usual device
+`kcode connect --for <email>` lets a host wait for approval after the CLI exits. The usual device
 grant expires too soon for unattended setup and would sign the host into the account.
 
 The relay matches a verified account address and binds approval to the host key the user saw.
@@ -78,10 +78,10 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
-## T3 Chat plan cap link
+## KCode Chat plan cap link
 
-T3 Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. T3 Chat
-owns the link and plan state; the relay stores no copy and queries T3 Chat only when an account hits
+KCode Chat uses WorkOS rather than Clerk, so accounts link by user consent via a shared secret. KCode Chat
+owns the link and plan state; the relay stores no copy and queries KCode Chat only when an account hits
 its default cap for a new environment, failing closed to the default cap without disrupting existing
 slots.
 

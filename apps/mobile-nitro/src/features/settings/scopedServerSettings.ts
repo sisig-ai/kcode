@@ -1,8 +1,8 @@
 import type {
   EnvironmentConnectionPhase,
   EnvironmentServerConfig,
-} from "@t3tools/client-runtime/connection";
-import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
+} from "@kcode/client-runtime/connection";
+import { supportsSharedSettingsSync } from "@kcode/client-runtime/state/shared-settings";
 import {
   isManagedSettingPath,
   isNullableProjectSettingsOverride,
@@ -14,11 +14,11 @@ import {
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
-} from "@t3tools/shared/projectSettings";
+} from "@kcode/shared/projectSettings";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";

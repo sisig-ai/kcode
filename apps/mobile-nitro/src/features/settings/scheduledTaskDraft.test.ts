@@ -8,7 +8,7 @@ import {
   ScheduledTaskId,
   type ServerConfig,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 import {
   changeDraftProject,

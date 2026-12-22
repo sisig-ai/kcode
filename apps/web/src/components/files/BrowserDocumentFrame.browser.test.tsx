@@ -3,9 +3,9 @@ import {
   HTML_RENDER_ESCAPE_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
-} from "@t3tools/shared/htmlRender";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+} from "@kcode/shared/htmlRender";
+import { EnvironmentId, ThreadId } from "@kcode/contracts";
+import { scopeThreadRef } from "@kcode/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -28,7 +28,7 @@ vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueL
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const { compileResolvedKeybindingsConfig } = await import("@kcode/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next" },
   ]);
@@ -104,7 +104,7 @@ describe("HtmlRenderDocument", () => {
   });
 
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {
-    const issueUrl = "https://github.com/pingdotgg/t3code/issues/41939";
+    const issueUrl = "https://github.com/kcode/kcode/issues/41939";
     const html = injectHtmlRenderBootstrap(
       `<!doctype html><html><body><a href="${issueUrl}">Issue #41939</a></body></html>`,
     );

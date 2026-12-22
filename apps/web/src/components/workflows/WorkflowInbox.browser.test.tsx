@@ -5,7 +5,7 @@ import {
   WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 

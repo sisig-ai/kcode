@@ -4,8 +4,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { readFilePreviewSize } from "@kcode/client-runtime/file-preview";
+import { formatAttachmentSize } from "@kcode/client-runtime/state/attachments";
 
 import { T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -150,7 +150,7 @@ function FilePreviewDownloadSize({ src, sizeBytes }: FileDownloadSize) {
   const messages = useMessages();
   const locale = useFormattingLocale();
   const [headerSize, setHeaderSize] = useState<number>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read missing file metadata without downloading the body.
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- Read missing file metadata without downloading the body.
   useEffect(() => {
     if ((sizeBytes ?? 0) > 0 || !src) return;
     const controller = new AbortController();

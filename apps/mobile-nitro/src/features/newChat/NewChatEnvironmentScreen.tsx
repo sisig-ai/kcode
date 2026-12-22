@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { readRefExists } from "@t3tools/client-runtime/state/vcs";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { readRefExists } from "@kcode/client-runtime/state/vcs";
+import { type EnvironmentId, resolveEnvironmentMachineKind } from "@kcode/contracts";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";

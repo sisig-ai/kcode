@@ -13,7 +13,7 @@ import {
   type PullRequestListInput,
   type PullRequestListEntry,
   type PullRequestRefreshSignal,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import * as Deferred from "effect/Deferred";

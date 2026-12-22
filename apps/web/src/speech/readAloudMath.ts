@@ -1,5 +1,5 @@
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { speakTex, type SpeakMath } from "@t3tools/shared/read-aloud";
+import { markdownMathRanges } from "@kcode/shared/markdownMath";
+import { speakTex, type SpeakMath } from "@kcode/shared/read-aloud";
 import baseRules from "speech-rule-engine/lib/mathmaps/base.json?url";
 import deRules from "speech-rule-engine/lib/mathmaps/de.json?url";
 import enRules from "speech-rule-engine/lib/mathmaps/en.json?url";

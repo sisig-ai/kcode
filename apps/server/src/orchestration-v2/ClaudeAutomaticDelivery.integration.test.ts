@@ -14,7 +14,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -31,15 +31,15 @@ import * as Stream from "effect/Stream";
 import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
+import * as ProviderContinuationRequests from "@kcode/provider-core/server/ProviderContinuationRequests";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { checkpointWorkspace } from "@kcode/provider-testing/replayWorkspace";
 
 const sessionId = "automatic-delivery-session";
 const settings = Schema.decodeSync(ClaudeSettings)({});
@@ -70,7 +70,7 @@ const batch = frame({
       ...statusIds.map((id) => ({
         type: "tool_use",
         id,
-        name: "mcp__t3-code__task_status",
+        name: "mcp__kcode__task_status",
         input: { taskId: id },
       })),
     ],
@@ -1241,7 +1241,7 @@ const exitWhileIdle = (options: {
               : [emptyRoster, notification, killed],
           );
         }
-        // The CLI exits while the thread is idle, after its last frames; the T3 server keeps running.
+        // The CLI exits while the thread is idle, after its last frames; the KCode server keeps running.
         yield* Queue.end(firstProcess);
         yield* Fiber.join(recorded);
         yield* worker.drain();

@@ -54,7 +54,7 @@ function processHandle(
 }
 
 // `fx status --json` and `fx models --json` from fx 0.0.15, trimmed to the
-// fields T3 reads plus a few it ignores.
+// fields KCode reads plus a few it ignores.
 const status = (auth: string, fields: Record<string, unknown> = {}) =>
   JSON.stringify({ kind: "status", model: "default", auth, auth_refreshable: false, ...fields });
 const models = (ids: ReadonlyArray<string>) =>
@@ -93,7 +93,7 @@ const check = (
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-status-" });
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-fx-status-" });
     const profile = path.join(home, profileInFxHome ? "fx-home" : ".fx");
     yield* fileSystem.makeDirectory(profile);
     yield* fileSystem.writeFileString(
@@ -355,7 +355,7 @@ describe("checkFxProviderStatus", () => {
       assert.equal(signedOut.draft.auth.status, "unauthenticated");
       assert.equal(signedOut.draft.message, "Run `fx login` to sign in.");
 
-      // An fx whose status output T3 cannot read is not reported as signed out.
+      // An fx whose status output KCode cannot read is not reported as signed out.
       const unknown = yield* check({ " status --json": "not json" });
       assert.equal(unknown.draft.status, "warning");
       assert.equal(unknown.draft.auth.status, "unknown");

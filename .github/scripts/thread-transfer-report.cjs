@@ -8,7 +8,7 @@ const WIRE_ARTIFACT_NAME = "wire-transfer-benchmark-results";
 const WIRE_RESULT_FILE = "wire-transfer-benchmark.json";
 const CLIENT_WIRE_ARTIFACT_NAME = "client-wire-benchmark-results";
 const CLIENT_WIRE_RESULT_FILE = "client-wire-benchmark.json";
-const COMMENT_MARKER = "<!-- t3-thread-transfer-report -->";
+const COMMENT_MARKER = "<!-- kcode-thread-transfer-report -->";
 const PROVIDERS = ["codex", "claudeAgent"];
 const WIRE_MODES = ["remote", "uncompressed"];
 const MAX_COMMENT_CHARS = 60_000;
@@ -108,18 +108,18 @@ const MAX_WIRE_SCENARIOS_PER_BUCKET = 50;
 const MAX_CLIENT_WIRE_METRICS = 50;
 
 function resultShaMarker(sha) {
-  return `<!-- t3-thread-transfer-result-sha:${sha} -->`;
+  return `<!-- kcode-thread-transfer-result-sha:${sha} -->`;
 }
 
 function resultCoverageMarker(sha, coverage) {
-  return `<!-- t3-thread-transfer-coverage:${sha}:${coverage.thread ? 1 : 0}${coverage.wire ? 1 : 0}${coverage.client ? 1 : 0} -->`;
+  return `<!-- kcode-thread-transfer-coverage:${sha}:${coverage.thread ? 1 : 0}${coverage.wire ? 1 : 0}${coverage.client ? 1 : 0} -->`;
 }
 
 function parseCoverageFromBody(body, sha) {
   if (!body) return null;
   const escapedSha = sha.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = new RegExp(
-    `<!-- t3-thread-transfer-coverage:${escapedSha}:([01])([01])([01]) -->`,
+    `<!-- kcode-thread-transfer-coverage:${escapedSha}:([01])([01])([01]) -->`,
   ).exec(body);
   if (match) {
     return { thread: match[1] === "1", wire: match[2] === "1", client: match[3] === "1" };

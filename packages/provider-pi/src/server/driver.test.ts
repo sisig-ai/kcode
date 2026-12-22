@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@kcode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,11 +15,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@kcode/shared/HostProcess";
+import * as ProviderLatestVersions from "@kcode/provider-core/server/ProviderLatestVersions";
+import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
+import * as TestProviderHost from "@kcode/provider-testing/TestProviderHost";
 import type { PiSettings } from "../settings.ts";
 import { PiDriver } from "./driver.ts";
 
@@ -243,7 +243,7 @@ it.layer(layerTest)("PiDriver maintenance", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-package-" });
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "kcode-pi-package-" });
         const releaseDir = path.join(root, "usr", "lib", "pi-coding-agent");
         const releaseBinary = path.join(releaseDir, "pi");
         yield* fileSystem.makeDirectory(path.join(releaseDir, "export-html"), { recursive: true });

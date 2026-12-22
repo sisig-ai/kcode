@@ -2,17 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
-} from "@t3tools/client-runtime/queued-run-edit";
-import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+} from "@kcode/client-runtime/queued-run-edit";
+import { resumeThread } from "@kcode/client-runtime/state/resume-thread";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@kcode/client-runtime/state/shell";
 import {
   canResumeThread,
   deriveResumableRunId,
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
-} from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
+} from "@kcode/client-runtime/state/thread-execution";
+import { runStopRequested } from "@kcode/client-runtime/state/thread-workflows";
 import {
   type ChatAttachment,
   type ComposerContextRecord,
@@ -23,9 +23,9 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+} from "@kcode/contracts";
+import { restoreAttachmentOnlyBootstrapPrompt } from "@kcode/shared/composerContextReferences";
+import { trimMessageText } from "@kcode/shared/model";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 

@@ -1,16 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@kcode/client-runtime/state/runtime";
 import {
   resolveOverviewSubagentStopTarget,
   type OverviewSubagentStopTarget,
-} from "@t3tools/client-runtime/state/thread-subagents";
+} from "@kcode/client-runtime/state/thread-subagents";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 

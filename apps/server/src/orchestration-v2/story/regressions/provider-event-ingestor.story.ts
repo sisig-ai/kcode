@@ -5,8 +5,8 @@ import {
   MessageId,
   type OrchestrationV2ThreadProjection,
   ProviderInstanceId,
-} from "@t3tools/contracts";
-import { toolOutputImages } from "@t3tools/shared/toolOutput";
+} from "@kcode/contracts";
+import { toolOutputImages } from "@kcode/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -24,7 +24,7 @@ const layerGit = GitVcsDriver.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
-/** A real git worktree on `branch`, as T3 creates for a thread before renaming its branch. */
+/** A real git worktree on `branch`, as KCode creates for a thread before renaming its branch. */
 const makeWorktree = Effect.fn("ProviderEventIngestorRegressions.makeWorktree")(function* (
   branch: string,
 ) {
@@ -107,7 +107,7 @@ describe("Regressions: Provider Event Ingestion", () => {
             id: "screenshot",
             type: "dynamic_tool",
             status: "completed",
-            toolName: "mcp__t3-code__device_screenshot",
+            toolName: "mcp__kcode__device_screenshot",
             input: {},
             output: {
               content: [
@@ -308,9 +308,9 @@ describe("Regressions: Provider Event Ingestion", () => {
     Effect.gen(function* () {
       const parent = Thread.ref(`worktree-parent-${renamed ? "renamed" : "kept"}`);
       const child = Thread.ref(`worktree-child-${renamed ? "renamed" : "kept"}`);
-      const branch = renamed ? "t3/abcd1234" : "child-feature";
+      const branch = renamed ? "kcode/abcd1234" : "child-feature";
       const worktree = yield* makeWorktree(branch);
-      // T3 renamed the temporary branch before this child's creation committed.
+      // KCode renamed the temporary branch before this child's creation committed.
       if (renamed) yield* worktree.renameBranch("generated-branch");
       return yield* story(
         Story.when(Thread.create(parent, { branch, worktreePath: worktree.worktreePath })),

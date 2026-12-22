@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
-import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
-import { resolveThreadProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
-import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { relativeTime } from "@kcode/client-runtime/state/thread-list";
+import type { ThreadListProvider } from "@kcode/client-runtime/state/thread-list-environments";
+import { resolveThreadProviderInstance } from "@kcode/client-runtime/state/thread-provider-instance";
+import { resolveThreadActivityTimestamp } from "@kcode/client-runtime/state/thread-sort";
 import {
   findSidebarRowToken,
   insertSidebarRowSpacer,
@@ -20,12 +20,12 @@ import {
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
-} from "@t3tools/client-runtime/thread-row-layout";
+} from "@kcode/client-runtime/thread-row-layout";
 import {
   previewThreads,
   seededPreviewRandom,
-} from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+} from "@kcode/client-runtime/thread-row-preview-threads";
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@kcode/contracts";
 import { msg } from "gt-i18n";
 import { Fragment, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";

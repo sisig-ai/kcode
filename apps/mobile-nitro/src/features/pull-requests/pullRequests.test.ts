@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_PR_LIST_CONTROLS,
   filterPullRequestList,
-} from "@t3tools/client-runtime/pull-request-list";
+} from "@kcode/client-runtime/pull-request-list";
 import {
   EnvironmentId,
   ProjectId,
@@ -11,7 +11,7 @@ import {
   type PullRequestListEntry,
   type PullRequestListResult,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import { mFallback } from "gt-i18n";
 
 import {
@@ -36,7 +36,7 @@ import {
 
 const projectId = ProjectId.make("project");
 
-function entry(number: number, updatedAt: string, repository = "t3/code"): PullRequestListEntry {
+function entry(number: number, updatedAt: string, repository = "kcode/code"): PullRequestListEntry {
   return {
     provider: SourceControlProviderKind.make("github"),
     host: "github.com",
@@ -183,13 +183,13 @@ describe("pull request list pagination and stats cache", () => {
     const pr2 = entry(2, "2026-11-01T00:00:00Z");
     const listed = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, [pr1, pr2]);
     const statsInput = {
-      refs: [{ projectId, host: "github.com", repository: "t3/code", number: 1 }],
+      refs: [{ projectId, host: "github.com", repository: "kcode/code", number: 1 }],
     };
     const cached = withAnsweredPullRequestStats(listed.cache, statsInput, [
       {
         projectId,
         host: "github.com",
-        repository: "t3/code",
+        repository: "kcode/code",
         number: 1,
         additions: 12,
         deletions: 4,

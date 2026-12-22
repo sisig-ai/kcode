@@ -1,4 +1,4 @@
-import type { HostDiskSnapshot, HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostDiskSnapshot, HostResourcesSnapshot } from "@kcode/contracts";
 
 export const percentOf = (fraction: number) => Math.round(Math.max(0, Math.min(1, fraction)) * 100);
 
@@ -22,19 +22,19 @@ interface HostDiskEntry {
   readonly usedBytes: number;
   readonly totalBytes: number;
   readonly usedPercent: number;
-  readonly isT3Storage: boolean;
+  readonly isKCodeStorage: boolean;
 }
 
 export interface HostStorageSummary {
-  /** Volume shown by the card's Disk gauge: T3's active volume, or local host totals if that path was unreadable. */
+  /** Volume shown by the card's Disk gauge: KCode's active volume, or local host totals if that path was unreadable. */
   readonly primary: {
     readonly freeBytes: number;
     readonly usedBytes: number;
     readonly totalBytes: number;
     readonly usedPercent: number;
   };
-  readonly primarySource: "t3" | "disks";
-  /** All mounted local disks reported by the server, sorted with T3 storage first. */
+  readonly primarySource: "kcode" | "disks";
+  /** All mounted local disks reported by the server, sorted with KCode storage first. */
   readonly disks: ReadonlyArray<HostDiskEntry>;
   readonly totalAllBytes: number;
   readonly freeAllBytes: number;
@@ -61,7 +61,7 @@ export function summarizeHostStorage(
       usedBytes,
       totalBytes: entry.totalBytes,
       usedPercent: percentUsed(usedBytes, entry.totalBytes),
-      isT3Storage: entry.isT3Storage === true,
+      isKCodeStorage: entry.isKCodeStorage === true,
     });
   }
   const usedAllBytes = Math.max(0, totalAllBytes - freeAllBytes);
@@ -79,7 +79,7 @@ export function summarizeHostStorage(
         totalBytes: diskTotal,
         usedPercent: percentUsed(primaryUsed, diskTotal),
       },
-      primarySource: "t3",
+      primarySource: "kcode",
       disks,
       totalAllBytes,
       freeAllBytes,

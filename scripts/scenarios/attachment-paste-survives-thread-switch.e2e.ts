@@ -2,7 +2,7 @@
 import { expect } from "e2e";
 
 import { pasteWideScreenshot } from "./image-compression-hold.ts";
-import { test, WEB } from "./t3.ts";
+import { test, WEB } from "./kcode.ts";
 
 declare global {
   interface Window {
@@ -17,10 +17,10 @@ declare global {
 test(
   "A pasted screenshot finishes attaching after switching away from its draft",
   WEB,
-  async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo");
-    const source = await t3.thread({ project, title: "Screenshot work", messages: ["first"] });
-    await t3.thread({ project, title: "Other work", messages: ["Other thread prompt"] });
+  async ({ kcode, app, browser, screen }) => {
+    const project = await kcode.project("demo");
+    const source = await kcode.thread({ project, title: "Screenshot work", messages: ["first"] });
+    await kcode.thread({ project, title: "Other work", messages: ["Other thread prompt"] });
 
     await browser.addInitScript(() => {
       const copied = Promise.withResolvers<ClipboardItem>();
@@ -60,7 +60,7 @@ test(
       };
     });
 
-    await t3.open(source);
+    await kcode.open(source);
     await screen.getByText("first fixture turn complete").waitFor();
     const editor = screen.getByRole("textbox");
     await editor.tap();

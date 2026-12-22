@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
+import { fileQuotePreview } from "@kcode/client-runtime/user-message";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
@@ -8,12 +8,12 @@ import {
   type MessageId,
   type ReviewCommentContextRecord,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import {
   createAssistantTextSelector,
   withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
-import { T3UIKit } from "app-t3uikit";
+} from "@kcode/shared/assistantCitations";
+import { KCodeUIKit } from "app-kcodeuikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useMemo, useState } from "react";
@@ -77,9 +77,9 @@ type CitationSheetTarget =
 
 const sheetTargetAtom = Atom.make<CitationSheetTarget | null>(null).pipe(Atom.keepAlive);
 let sheet: ViewController | undefined;
-let native: T3UIKit | undefined;
+let native: KCodeUIKit | undefined;
 let sessions = 0;
-const uikit = () => (native ??= new T3UIKit());
+const uikit = () => (native ??= new KCodeUIKit());
 
 function presentCitationSheet(target: CitationSheetTarget, title: string) {
   appAtomRegistry.set(sheetTargetAtom, target);

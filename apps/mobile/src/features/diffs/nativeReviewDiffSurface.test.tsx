@@ -54,7 +54,7 @@ function RawView({
       mocks.rows(value);
       if (mocks.registrationFailures > 0) {
         mocks.registrationFailures -= 1;
-        throw new Error("Unable to find the 'T3ReviewDiffSurface' view for this native tag");
+        throw new Error("Unable to find the 'KCodeReviewDiffSurface' view for this native tag");
       }
       if (resetKey !== undefined) setContentResetKey(resetKey);
       setContent((current) => ({ ...current, rows: value }));
@@ -124,7 +124,7 @@ vi.mock("../../components/ui/EmptyState", () => ({
 vi.mock("./nativeReviewDiffHighlighter", () => ({
   highlightNativeReviewDiffVisibleRows: mocks.highlight,
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+vi.mock("@kcode/client-runtime/state/runtime", () => ({
   settlePromise: async (execute: () => Promise<unknown>) => {
     try {
       return AsyncResult.success(await execute());

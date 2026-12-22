@@ -15,7 +15,7 @@ import * as EnvironmentCredentials from "./EnvironmentCredentials.ts";
 describe("EnvironmentCredentials", () => {
   it.effect("does not retain credential tokens when lookup persistence fails", () => {
     const cause = new Error("database unavailable");
-    const token = "t3env_sensitive-credential-token";
+    const token = "kcodeenv_sensitive-credential-token";
     const whereConditions: Array<unknown> = [];
     const fakeDb = {
       select: () => ({
@@ -108,7 +108,7 @@ describe("EnvironmentCredentials", () => {
         });
         const [, credentialId, secret] = token.split("_");
 
-        expect(token).toMatch(/^t3env_[0-9a-f]{64}_[0-9a-f]{96}$/);
+        expect(token).toMatch(/^kcodeenv_[0-9a-f]{64}_[0-9a-f]{96}$/);
         expect(credentialId).toHaveLength(64);
         expect(secret).toHaveLength(96);
         expect(insertedValues).toHaveLength(1);
@@ -169,15 +169,15 @@ describe("EnvironmentCredentials", () => {
       EnvironmentCredentials.__resetCredentialCachesForTest();
       const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
 
-      yield* credentials.authenticate("t3env_live");
-      yield* credentials.authenticate("t3env_live");
+      yield* credentials.authenticate("kcodeenv_live");
+      yield* credentials.authenticate("kcodeenv_live");
       valid = false;
-      expect(Option.isSome(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      expect(Option.isSome(yield* credentials.authenticate("kcodeenv_live"))).toBe(true);
       yield* TestClock.adjust("31 seconds");
-      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      expect(Option.isNone(yield* credentials.authenticate("kcodeenv_live"))).toBe(true);
       valid = true;
       yield* TestClock.adjust("5 minutes");
-      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      expect(Option.isNone(yield* credentials.authenticate("kcodeenv_live"))).toBe(true);
 
       expect(lookups).toEqual(["valid", "rejected"]);
     }).pipe(

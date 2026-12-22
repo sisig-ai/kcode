@@ -2,7 +2,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type UsageProviderKind,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "codex",

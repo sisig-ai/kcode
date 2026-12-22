@@ -1,6 +1,6 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { AssistantCitation, ScopedThreadRef } from "@t3tools/contracts";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { scopedThreadKey } from "@kcode/client-runtime/environment";
+import type { AssistantCitation, ScopedThreadRef } from "@kcode/contracts";
+import { isMacPlatform } from "@kcode/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
@@ -276,7 +276,7 @@ export async function openThreadPopout(threadRef: ScopedThreadRef): Promise<bool
   cancelPendingOpens.add(cancel);
   try {
     openedPopouts += 1;
-    const name = `t3-thread-popout:${openedPopouts}`;
+    const name = `kcode-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");

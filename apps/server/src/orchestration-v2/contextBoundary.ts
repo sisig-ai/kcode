@@ -2,7 +2,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ScheduledTaskId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 

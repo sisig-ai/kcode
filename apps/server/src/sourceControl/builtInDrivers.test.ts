@@ -2,12 +2,12 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
-import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { SourceControlProviderKind } from "@kcode/contracts";
+import type { SourceControlDriverInstance } from "@kcode/source-control-core/server/driver";
+import * as SourceControlRateLimit from "@kcode/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@kcode/source-control-testing/TestSourceControlHost";
+import { fakeSourceControlDriverInstance } from "@kcode/source-control-testing/fakeSourceControlDriver";
+import * as FeatureFlags from "@kcode/shared/FeatureFlags";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -28,11 +28,11 @@ const mock = vi.hoisted(() => ({
       >)
     | undefined,
 }));
-vi.mock("@t3tools/source-control-github/server/driver", async () => {
+vi.mock("@kcode/source-control-github/server/driver", async () => {
   const Effect = await import("effect/Effect");
   return { driver: { make: Effect.suspend(() => mock.make!("github")) } };
 });
-vi.mock("@t3tools/source-control-gitlab/server/driver", async () => {
+vi.mock("@kcode/source-control-gitlab/server/driver", async () => {
   const Effect = await import("effect/Effect");
   return { driver: { make: Effect.suspend(() => mock.make!("gitlab")) } };
 });

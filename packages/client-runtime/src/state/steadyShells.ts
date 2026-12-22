@@ -4,7 +4,7 @@ import type {
   OrchestrationV2ShellSnapshot,
   ServerConfig,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@kcode/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
