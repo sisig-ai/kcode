@@ -76,7 +76,7 @@ Two hold rules exist because the plan checks alone are not enough for an unatten
 
 Both rules count a plan's unused claims as well as the ones it cites. Applying a plan drops its unused claims and undo returns them to `pending`, so a rule that read only cited claims let a later weave drop a held claim or bring back an undone page by citing a sibling claim.
 
-The daily skip rule differs with auto-apply on: a `planned` run with held pages must not block claims that were never woven, so the pass skips only when every pending claim was undone or rejected, or sits in a plan a person can still review. A claim left in a stale held plan is in neither group, so the next pass plans it again and holds it.
+The daily skip rule differs with auto-apply on: a `planned` run with held pages must not block claims that were never woven, so the pass skips only when every pending claim was undone or rejected, sits in a plan a person can still review, or belongs to a slug the newest `planned` run already attempted. The last group stops a weave that failed from being retried every day while that run waits for review, which matches what review-first mode spends. A claim left in a stale held plan of a run that is no longer `planned` is in none of these groups, so the next pass plans it again and holds it.
 
 Undo covers one ingest run: every page it applied, or none. It refuses when any of those pages has a newer revision than the one the run wrote. It also accepts a `planned` run that has applied pages, which is how an auto-applied run with held pages is reverted; the run then stays `planned` with its held pages.
 
