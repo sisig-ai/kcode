@@ -128,7 +128,12 @@ export const WikiRunSummary = Schema.Struct({
 });
 export type WikiRunSummary = typeof WikiRunSummary.Type;
 
-export const WikiPagePlanHeldReason = Schema.Literals(["owner", "contradiction", "checks"]);
+export const WikiPagePlanHeldReason = Schema.Literals([
+  "owner",
+  "contradiction",
+  "checks",
+  "undone",
+]);
 export type WikiPagePlanHeldReason = typeof WikiPagePlanHeldReason.Type;
 
 export const WikiPagePlanOutcome = Schema.Literals([

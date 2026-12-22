@@ -89,17 +89,23 @@ export type ParsePagePlanResult =
   | { ok: true; plan: ParsedPagePlan }
   | { ok: false; problem: string };
 
-export type HeldReason = "owner" | "contradiction" | "checks";
+export type HeldReason = "owner" | "contradiction" | "checks" | "undone";
 
 export function autoHoldReason(
   plan: { findings: ReadonlyArray<Finding>; droppedParagraphs: number },
-  removedOwnerClaim: boolean,
+  context: { removedOwnerClaim: boolean; usesUndoneClaim: boolean },
 ): HeldReason | null {
-  if (removedOwnerClaim || plan.findings.some((finding) => finding.kind === "owner_conflict")) {
+  if (
+    context.removedOwnerClaim ||
+    plan.findings.some((finding) => finding.kind === "owner_conflict")
+  ) {
     return "owner";
   }
   if (plan.findings.some((finding) => finding.kind === "contradiction")) {
     return "contradiction";
+  }
+  if (context.usesUndoneClaim) {
+    return "undone";
   }
   if (plan.findings.length > 0 || plan.droppedParagraphs > 0) {
     return "checks";

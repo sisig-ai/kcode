@@ -1609,6 +1609,17 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         run.epoch,
         Effect.gen(function* () {
           const now = yield* nowIso;
+          const undoneClaimIds = options.auto
+            ? new Set(
+                (yield* WikiStore.listAllRuns(scopeOf(scopeId)))
+                  .filter((candidate) => candidate.kind === "ingest")
+                  .flatMap((candidate) =>
+                    parsePlans(candidate.planJson)
+                      .filter((plan) => plan.outcome === "undone")
+                      .flatMap((plan) => plan.used.map((used) => used.claimId)),
+                  ),
+              )
+            : new Set<string>();
           for (const plan of plans) {
             if (!selected(plan)) continue;
             if (options.auto) {
@@ -1617,7 +1628,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                 ...plan.earlier,
               ]);
               const removedOwnerClaim = referenced.some((claim) => claim.sourceOrigin === "owner");
-              const heldReason = autoHoldReason(plan, removedOwnerClaim);
+              const heldReason = autoHoldReason(plan, {
+                removedOwnerClaim,
+                usesUndoneClaim: plan.used.some((used) => undoneClaimIds.has(used.claimId)),
+              });
               if (heldReason !== null) {
                 plan.heldReason = heldReason;
                 continue;

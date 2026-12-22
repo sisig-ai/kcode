@@ -414,39 +414,50 @@ it("rejects malformed plans", () => {
   assert.include(oversize.problem, "16000");
 });
 
-it("autoHoldReason maps owner, contradiction and checks in order", () => {
+it("autoHoldReason maps owner, contradiction, undone and checks in order", () => {
   const finding = (kind: "owner_conflict" | "contradiction" | "gap") => ({
     kind,
     slug: "page",
     detail: "detail",
   });
-  assert.isNull(autoHoldReason({ findings: [], droppedParagraphs: 0 }, false));
-  assert.equal(autoHoldReason({ findings: [], droppedParagraphs: 0 }, true), "owner");
+  const context = (overrides: { removedOwnerClaim?: boolean; usesUndoneClaim?: boolean } = {}) => ({
+    removedOwnerClaim: false,
+    usesUndoneClaim: false,
+    ...overrides,
+  });
+  const plan = (findings: ReadonlyArray<ReturnType<typeof finding>>, droppedParagraphs = 0) => ({
+    findings,
+    droppedParagraphs,
+  });
+  assert.isNull(autoHoldReason(plan([]), context()));
+  assert.equal(autoHoldReason(plan([]), context({ removedOwnerClaim: true })), "owner");
+  assert.equal(autoHoldReason(plan([finding("owner_conflict")]), context()), "owner");
+  assert.equal(autoHoldReason(plan([finding("contradiction")]), context()), "contradiction");
   assert.equal(
-    autoHoldReason({ findings: [finding("owner_conflict")], droppedParagraphs: 0 }, false),
+    autoHoldReason(plan([finding("owner_conflict"), finding("contradiction")]), context()),
     "owner",
   );
   assert.equal(
-    autoHoldReason({ findings: [finding("contradiction")], droppedParagraphs: 0 }, false),
+    autoHoldReason(plan([finding("contradiction"), finding("gap")]), context()),
     "contradiction",
   );
+  assert.equal(autoHoldReason(plan([]), context({ usesUndoneClaim: true })), "undone");
   assert.equal(
-    autoHoldReason(
-      { findings: [finding("owner_conflict"), finding("contradiction")], droppedParagraphs: 0 },
-      false,
-    ),
+    autoHoldReason(plan([]), context({ removedOwnerClaim: true, usesUndoneClaim: true })),
     "owner",
   );
   assert.equal(
-    autoHoldReason(
-      { findings: [finding("contradiction"), finding("gap")], droppedParagraphs: 0 },
-      false,
-    ),
+    autoHoldReason(plan([finding("contradiction")]), context({ usesUndoneClaim: true })),
     "contradiction",
   );
   assert.equal(
-    autoHoldReason({ findings: [finding("gap")], droppedParagraphs: 0 }, false),
-    "checks",
+    autoHoldReason(plan([finding("gap")]), context({ usesUndoneClaim: true })),
+    "undone",
   );
-  assert.equal(autoHoldReason({ findings: [], droppedParagraphs: 1 }, false), "checks");
+  assert.equal(autoHoldReason(plan([finding("gap")]), context()), "checks");
+  assert.equal(autoHoldReason(plan([], 1), context()), "checks");
+  assert.equal(
+    autoHoldReason(plan([finding("gap")], 1), context({ usesUndoneClaim: true })),
+    "undone",
+  );
 });
