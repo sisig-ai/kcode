@@ -16,6 +16,23 @@ The wiki uses the Suite chat's own model by default. A build you start yourself 
 
 Turn on **Compile daily** in the Suite's Wiki view or in **Settings → Wiki** to compile new sources once a day; a daily run stops at review and waits for your approval.
 
+## Apply daily runs automatically
+
+Turn on **Apply automatically**, next to **Compile daily**, to let a daily run apply its pages without waiting for you. It is off by default, and turning **Compile daily** off and on again turns it off. A build you start with **Synthesize now** always waits for your review.
+
+A daily run applies a page by itself only when every check passed. A page waits for your review instead when:
+
+- it would change a paragraph that cites one of your decisions,
+- two sources disagree about it,
+- it brings back a change you undid, or
+- part of the change failed a check, such as a sentence with no citation.
+
+The run list marks these runs **Auto-applied** and shows how many pages are held for review. Open the run to approve or reject the held pages. A page that changed while the run was compiling is skipped, and its claims wait for the next run.
+
+**Undo this run** reverts everything an automatic run applied, even while some of its pages still wait for review. A plan that was already waiting when you turned the switch on stays in review.
+
+On a Suite shared with a linked machine, only the machine that currently runs the Suite compiles and applies.
+
 In **Settings → Wiki**, you can choose a different model for wiki building and add style guidance for the pages. If the model you chose is off, missing, or cannot answer text requests, KCode stops and asks you to pick another model. It never silently switches to another model. You can also adjust the limits for unattended runs there, including how many model calls a Suite may make in a day.
 
 ## Read a page

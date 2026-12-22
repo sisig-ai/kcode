@@ -23,9 +23,11 @@ On your phone or tablet, open **Knowledge** from a thread's menu or from the pro
 
 ## Wiki
 
-The **Wiki** tab holds cited pages built from the project's memory and Artifacts. Turn it on there or in **Settings → Wiki**. **Synthesize now** proposes page changes for you to review, **Lint wiki** finds stale or unmatched pages, and **Undo** reverts an applied run. Nothing changes until you approve it. On mobile you apply or reject a run as a whole.
+The **Wiki** tab holds cited pages built from the project's memory and Artifacts. Turn it on there or in **Settings → Wiki**. **Synthesize now** proposes page changes for you to review, **Lint wiki** finds stale or unmatched pages, and **Undo** reverts an applied run. Nothing changes until you approve it, unless **Apply automatically** is on. On mobile you apply or reject a run as a whole.
 
-Turn on **Compile daily** in the Wiki tab or in **Settings → Wiki** to build once a day. A daily run stops at review and waits for your approval; it uses model calls and counts toward the unattended limits in **Settings → Wiki**. By default the wiki uses the model of the project's newest thread. You can pin a model for all wikis in **Settings → Wiki**.
+Turn on **Compile daily** in the Wiki tab or in **Settings → Wiki** to build once a day. A daily run stops at review and waits for your approval; it uses model calls and counts toward the unattended limits in **Settings → Wiki**.
+
+Turn on **Apply automatically**, next to **Compile daily** (on mobile, in **Wiki settings**), to let a daily run apply the pages that pass every check. A page that would change a paragraph citing one of your own memory entries, a page where sources disagree, and a page with a failed check wait for your review, and the run shows as **Auto-applied** with the number of pages held. **Undo** reverts what the run applied. See [Apply daily runs automatically](./suite-wiki.md#apply-daily-runs-automatically) for the full rules. By default the wiki uses the model of the project's newest thread. You can pin a model for all wikis in **Settings → Wiki**.
 
 ## Projects on other machines
 
@@ -41,7 +43,7 @@ A snapshot is one `.json` file with a project's memory, Artifacts, and wiki. It 
 Choose how to import:
 
 - **Merge** adds the memory entries and Artifacts the project does not have yet. Everything already there stays as it is, entries you forgot stay forgotten, and the wiki is not changed.
-- **Replace** removes the project's memory, Artifacts, and wiki, then writes the snapshot's. It also takes the snapshot's wiki on/off and **Compile daily** settings, so check them after importing.
+- **Replace** removes the project's memory, Artifacts, and wiki, then writes the snapshot's. It also takes the snapshot's wiki on/off, **Compile daily** and **Apply automatically** settings, so check them after importing.
 
 Keep a way back before you replace. On the web and desktop apps, leave **Download a backup of this project's current knowledge first** checked: the first **Replace knowledge** saves the backup, and you choose it again to import once the file is saved. On mobile, use **Export a backup first**, then confirm the replace. Importing that backup with Replace restores the project.
 
@@ -49,4 +51,4 @@ A file that was damaged or edited is refused, and so is an import while a wiki r
 
 ## Settings
 
-**Settings → Wiki** lists each Suite and eligible project with a **Compile daily** switch. Project knowledge is turned on per environment in **Settings → General → Knowledge**.
+**Settings → Wiki** lists each Suite and eligible project with its **Compile daily** and **Apply automatically** switches. Project knowledge is turned on per environment in **Settings → General → Knowledge**.
