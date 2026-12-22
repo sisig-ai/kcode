@@ -963,11 +963,20 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             ),
             null,
           );
+          const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
+            Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+          );
+          const attemptedSlugs =
+            latestIngest?.state === "planned"
+              ? new Set(parsePlans(latestIngest.planJson).map((plan) => plan.slug))
+              : new Set<string>();
           const open = pending.filter((claim) => claim.targetSlug !== STANDING_ORDERS_SLUG);
           if (
             open.every(
               (claim) =>
-                reviewOwned.undone.has(claim.claimId) || reviewOwned.reviewable.has(claim.claimId),
+                reviewOwned.undone.has(claim.claimId) ||
+                reviewOwned.reviewable.has(claim.claimId) ||
+                attemptedSlugs.has(claim.targetSlug),
             )
           ) {
             return { runId: null, started: false };
