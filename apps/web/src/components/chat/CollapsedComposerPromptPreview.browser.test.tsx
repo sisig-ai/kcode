@@ -4,11 +4,9 @@ import { EnvironmentId, MessageId, ThreadId } from "@kcode/contracts";
 import { serializeAssistantCitation } from "@kcode/shared/assistantCitations";
 import { expect, it } from "vite-plus/test";
 
-import { formatInlineContextReference } from "~/lib/composerContextReferences";
-import {
-  environmentContextRecord,
-  environmentContextReference,
-} from "~/lib/composerContextRecords";
+import { formatInlineContextReference } from "@kcode/client-runtime/composer-editor/inline-context-references";
+import { environmentContextRecord } from "@kcode/shared/composerContextReferences";
+import { environmentContextReference } from "~/lib/composerContextRecords";
 import { composerContextRecordsFromDraft } from "../composerContextPresentation";
 import { render } from "../../../test/render";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";

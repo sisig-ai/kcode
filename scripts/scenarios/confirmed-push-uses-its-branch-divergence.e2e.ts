@@ -40,7 +40,7 @@ test(
         throw error;
       return kcode.thread(input);
     });
-    await kcode.open(thread);
+    await kcode.open(thread, { threadDetailsItems: { gitActions: true } });
     await screen.getByRole("button", "Git action options").tap();
     await screen.getByRole("menuitem", "Push", { exact: true }).tap();
     const confirm = screen.getByRole("button", "Push to main", { exact: true });

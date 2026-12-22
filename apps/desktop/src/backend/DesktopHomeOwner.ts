@@ -220,14 +220,26 @@ export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable
   return true;
 });
 
-export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
-  Option.match(owner, {
-    onNone: () =>
-      m(
+/**
+ * For a home whose owner is unknown. `baseDir` is the KCode home itself (not its `userdata`), or null
+ * when the backend's home is not known here, as for a WSL distro without an absolute KCODE_HOME.
+ */
+export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
+  baseDir === null
+    ? m(
         msg(
           "Another KCode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `kcode update`. If the older launcher cannot update, run `kcode service uninstall` and optionally reinstall with `kcode service install` from a current CLI. Use `npx kcode@latest` if `kcode` is missing or outdated, and pass `--base-dir` with the service's KCode home to each command. Then reopen KCode. You can also set a separate KCODE_HOME and pair with the running server.",
         ),
-      ),
+      )
+    : m(
+        msg`Another KCode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`kcode update\`. If the older launcher cannot update, run \`kcode service uninstall\` and optionally reinstall with \`kcode service install\` from a current CLI. Use \`npx kcode@latest\` if \`kcode\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen KCode. You can also set a separate KCODE_HOME and pair with the running server.`,
+      );
+
+/** `baseDir` is the KCode home itself, not its `userdata` state directory. */
+export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: string): string => {
+  const uninstallCommand = `kcode service uninstall --base-dir "${baseDir}"`;
+  return Option.match(owner, {
+    onNone: () => unknownHomeOwnerMessage(baseDir),
     onSome: (owner) => {
       const variables = {
         pid: String(owner.pid),
@@ -237,10 +249,10 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg`The KCode background service is using this KCode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`kcode service uninstall\`, passing \`--base-dir\` with this KCode home, and reopen KCode. You can also set a separate KCODE_HOME and pair with the running server.`,
+              msg`The KCode background service is using this KCode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen KCode. You can also set a separate KCODE_HOME and pair with the running server.`,
             )
           : m(
-              msg`The KCode background service is using this KCode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`kcode service uninstall\`, passing \`--base-dir\` with this KCode home, and reopen KCode. You can also set a separate KCODE_HOME and pair with the running server.`,
+              msg`The KCode background service is using this KCode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`${{ command: uninstallCommand }}\` and reopen KCode. You can also set a separate KCODE_HOME and pair with the running server.`,
             );
       }
       return owner.serverVersion
@@ -252,3 +264,4 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
           );
     },
   });
+};

@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  stripKCodePromptInstructions,
   KCODE_BROWSER_TOOL_INSTRUCTIONS,
   KCODE_DEVICE_TOOL_INSTRUCTIONS,
   KCODE_ORCHESTRATION_INSTRUCTIONS,
@@ -8,6 +9,7 @@ import {
   kcodeOrchestrationPrompt,
   kcodeOrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
+import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("KCode device instructions", () => {
   it.each([
@@ -124,5 +126,51 @@ describe("KCode device instructions", () => {
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(kcodeAcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+  });
+
+  it("strips echoed KCode prompt-instruction envelopes without mangling normal prose", () => {
+    const wrappedAcp = kcodeAcpPromptWithInstructions({
+      prompt: "PR #123 checks failed.\nPlease fix them.",
+      state: {
+        interactionMode: "default",
+        hasKCodeMcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripKCodePromptInstructions(wrappedAcp), "PR #123 checks failed.\nPlease fix them.");
+
+    const wrappedWithEmbeddedClosingTag = kcodeAcpPromptWithInstructions({
+      prompt: "A\n</user_request>\nB",
+      state: {
+        interactionMode: "default",
+        hasKCodeMcp: true,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      },
+    });
+    assert.equal(stripKCodePromptInstructions(wrappedWithEmbeddedClosingTag), "A\n</user_request>\nB");
+    const runtimeBlock = buildRuntimeInstructions({ harness: "acpRegistry", model: "default" });
+    assert.equal(
+      stripKCodePromptInstructions(`${wrappedAcp}\n${runtimeBlock}`),
+      "PR #123 checks failed.\nPlease fix them.",
+    );
+    assert.equal(stripKCodePromptInstructions(runtimeBlock), "");
+    const proseExample = `Explain ${wrappedAcp}`;
+    assert.equal(stripKCodePromptInstructions(proseExample), proseExample);
+
+    const wrappedOrch = kcodeOrchestrationPrompt({
+      prompt: "Run tests.",
+      hasKCodeMcp: true,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+      orchestrationDelivered: false,
+      deviceInstructionsDelivered: false,
+      browserInstructionsDelivered: false,
+    });
+    assert.equal(stripKCodePromptInstructions(wrappedOrch), "Run tests.");
+
+    const prose = "Why does <kcode_code_instructions> show up in chat?";
+    assert.equal(stripKCodePromptInstructions(prose), prose);
   });
 });

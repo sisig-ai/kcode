@@ -1,10 +1,10 @@
 import { KCodeCHAT_PLAN_TUNNEL_LIMITS } from "@kcode/contracts/relay";
 import { TriangleAlertIcon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { mSource, msg, T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import type { ManagedTunnelUpgrade } from "../../cloud/managedRelayState";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
@@ -18,7 +18,7 @@ export const KCodeCHAT_SUBSCRIPTION_URL = "https://kcode.local/settings/subscrip
 /** Components pass `useMessages()` so the copy follows a language switch. */
 export function tunnelUpgradeCopy(
   upgrade: Exclude<ManagedTunnelUpgrade, null>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const { pro, premier } = KCodeCHAT_PLAN_TUNNEL_LIMITS;
   switch (upgrade) {

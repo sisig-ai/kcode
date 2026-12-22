@@ -236,6 +236,9 @@ class KCodeComposerEditorModule : Module() {
       AsyncFunction("blur") { view: KCodeComposerEditorView ->
         view.blurEditor()
       }
+      AsyncFunction("readState") { view: KCodeComposerEditorView ->
+        view.readState()
+      }
       AsyncFunction("setSelection") { view: KCodeComposerEditorView, start: Int, end: Int ->
         view.setSelection(start, end)
       }

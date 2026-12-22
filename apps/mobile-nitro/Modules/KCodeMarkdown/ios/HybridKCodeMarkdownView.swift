@@ -25,7 +25,7 @@ final class HybridKCodeMarkdownView: HybridKCodeMarkdownViewSpec {
       return measurer.measure(width: width, widthMode: widthMode, height: height, heightMode: heightMode)
     }
     view.onContentSizeInvalidated = { [weak self] in
-      self?.invalidateLayout()
+      self?.handleContentSizeInvalidated()
     }
   }
 
@@ -142,9 +142,9 @@ final class HybridKCodeMarkdownView: HybridKCodeMarkdownViewSpec {
     )
   }
 
-  // A prop change is laid out by the commit that set it; anything else asks JS for a layout pass.
-  private func invalidateLayout() {
-    NLMarkDirty(layoutNode.ref)
+  // A prop change is laid out by the commit that set it; anything else schedules a native layout pass.
+  private func handleContentSizeInvalidated() {
+    invalidateLayout()
     guard let layoutListener else { return }
     layoutListener.callAndForget(())
   }
