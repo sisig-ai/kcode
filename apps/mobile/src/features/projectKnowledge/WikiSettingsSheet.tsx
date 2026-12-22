@@ -14,12 +14,19 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
 import { projectKnowledgeCommands } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  autoApplyToggleState,
+  wikiAutoApplyAfterChange,
+  wikiScheduleAfterChange,
+  wikiScheduleInput,
+} from "./projectWiki";
 
 export function WikiSettingsSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly enabled: boolean;
   readonly schedule: WikiSchedule;
+  readonly autoApply: boolean;
   readonly canSetEnabled: boolean;
   readonly canSetSchedule: boolean;
   readonly onClose: () => void;
@@ -33,9 +40,10 @@ export function WikiSettingsSheet(props: {
   const setSchedule = useAtomCommand(projectKnowledgeCommands.wikiSetSchedule, {
     reportFailure: false,
   });
-  const [pending, setPending] = useState<"enabled" | "schedule" | null>(null);
+  const [pending, setPending] = useState<"enabled" | "schedule" | "autoApply" | null>(null);
   const [enabledValue, setEnabledValue] = useState(props.enabled);
   const [scheduleValue, setScheduleValue] = useState<WikiSchedule>(props.schedule);
+  const [autoApplyValue, setAutoApplyValue] = useState(props.autoApply);
 
   const changeEnabled = async (next: boolean) => {
     if (pending !== null) return;
@@ -62,11 +70,13 @@ export function WikiSettingsSheet(props: {
     setPending("schedule");
     const result = await setSchedule({
       environmentId: props.environmentId,
-      input: { projectId: props.projectId, schedule: next ? "daily" : "off" },
+      input: wikiScheduleInput(props.projectId, next ? "daily" : "off"),
     });
     setPending(null);
     if (result._tag === "Success") {
-      setScheduleValue(result.value.schedule);
+      const state = wikiScheduleAfterChange(result.value);
+      setScheduleValue(state.schedule);
+      setAutoApplyValue(state.autoApply);
       props.onChanged();
       return;
     }
@@ -77,6 +87,36 @@ export function WikiSettingsSheet(props: {
     );
   };
 
+  const changeAutoApply = async (next: boolean) => {
+    if (pending !== null) return;
+    setPending("autoApply");
+    const result = await setSchedule({
+      environmentId: props.environmentId,
+      input: wikiScheduleInput(props.projectId, "daily", next),
+    });
+    setPending(null);
+    if (result._tag === "Success") {
+      const state = wikiAutoApplyAfterChange(result.value);
+      setScheduleValue(state.schedule);
+      setAutoApplyValue(state.autoApply);
+      props.onChanged();
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
+    Dialog.alert(
+      gt`Couldn't change the wiki schedule.`,
+      thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again in a moment.`,
+    );
+  };
+
+  const autoApply = autoApplyToggleState({
+    schedule: scheduleValue,
+    autoApply: autoApplyValue,
+    canSetSchedule: props.canSetSchedule,
+    enabled: enabledValue,
+    pending: pending !== null,
+  });
+
   return (
     <Sheet title={gt`Wiki settings`} onClose={props.onClose} dismissDisabled={pending !== null}>
       <View className="gap-4 px-4 pt-4">
@@ -84,7 +124,7 @@ export function WikiSettingsSheet(props: {
           <ListToggleRow
             icon="brain"
             label={gt`Wiki`}
-            description={gt`KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it.`}
+            description={gt`KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it unless Apply automatically is on.`}
             value={enabledValue}
             disabled={!props.canSetEnabled || pending !== null}
             onValueChange={(next) => void changeEnabled(next)}
@@ -96,6 +136,14 @@ export function WikiSettingsSheet(props: {
             value={scheduleValue === "daily"}
             disabled={!props.canSetSchedule || !enabledValue || pending !== null}
             onValueChange={(next) => void changeSchedule(next)}
+          />
+          <ListToggleRow
+            icon="bolt.circle"
+            label={gt`Apply automatically`}
+            description={gt`Daily runs apply the pages that pass every check. A page that touches one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo any run.`}
+            value={autoApply.value}
+            disabled={autoApply.disabled}
+            onValueChange={(next) => void changeAutoApply(next)}
           />
         </ListSection>
       </View>

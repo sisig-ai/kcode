@@ -1,4 +1,10 @@
-import type { WikiIndex, WikiPageSummary, WikiRunSummary } from "@kcode/contracts";
+import type {
+  ProjectId,
+  WikiIndex,
+  WikiPageSummary,
+  WikiRunSummary,
+  WikiSchedule,
+} from "@kcode/contracts";
 
 export const WIKI_PAGE_LINK_PREFIX = "kcode-wiki://page";
 const STANDING_ORDERS_SLUG = "standing-orders";
@@ -54,12 +60,88 @@ export function groupWikiPages(index: WikiIndex): WikiPageGroups {
   };
 }
 
+/** True when Undo can reverse this run: an applied ingest run, or an auto run that applied pages and held the rest. */
+export function canUndoWikiRun(run: WikiRunSummary): boolean {
+  return (
+    run.kind === "ingest" &&
+    (run.state === "applied" || (run.state === "planned" && (run.counts?.pagesApplied ?? 0) > 0))
+  );
+}
+
+export interface WikiRunBadges {
+  readonly autoApplied: boolean;
+  readonly heldCount: number;
+}
+
+/** The run badges to show: Auto-applied for an auto run, and the count of pages held for review. */
+export function wikiRunBadges(run: WikiRunSummary): WikiRunBadges {
+  const held = run.counts?.pagesHeld ?? 0;
+  return {
+    autoApplied: run.autoApplied === true,
+    heldCount: held > 0 ? held : 0,
+  };
+}
+
+export interface AutoApplyToggleState {
+  readonly value: boolean;
+  readonly disabled: boolean;
+}
+
+/** The Apply automatically row shows daily && autoApply, and needs daily on and schedule permission. */
+export function autoApplyToggleState(input: {
+  readonly schedule: WikiSchedule;
+  readonly autoApply: boolean;
+  readonly canSetSchedule: boolean;
+  readonly enabled: boolean;
+  readonly pending: boolean;
+}): AutoApplyToggleState {
+  const daily = input.schedule === "daily";
+  return {
+    value: daily && input.autoApply,
+    disabled: !input.canSetSchedule || !input.enabled || !daily || input.pending,
+  };
+}
+
+/** The setSchedule input for Compile daily (no autoApply key) or Apply automatically (autoApply set). */
+export function wikiScheduleInput(
+  projectId: ProjectId,
+  schedule: WikiSchedule,
+  autoApply?: boolean,
+): {
+  readonly projectId: ProjectId;
+  readonly schedule: WikiSchedule;
+  readonly autoApply?: boolean;
+} {
+  return autoApply === undefined ? { projectId, schedule } : { projectId, schedule, autoApply };
+}
+
+export interface WikiScheduleState {
+  readonly schedule: WikiSchedule;
+  readonly autoApply: boolean;
+}
+
+/** A Compile daily change turns auto-apply off, even when daily is turned back on. */
+export function wikiScheduleAfterChange(value: {
+  readonly schedule: WikiSchedule;
+  readonly autoApply?: boolean;
+}): WikiScheduleState {
+  return { schedule: value.schedule, autoApply: false };
+}
+
+/** An Apply automatically change stores the autoApply value the server returns, absent meaning off. */
+export function wikiAutoApplyAfterChange(value: {
+  readonly schedule: WikiSchedule;
+  readonly autoApply?: boolean;
+}): WikiScheduleState {
+  return { schedule: value.schedule, autoApply: value.autoApply ?? false };
+}
+
 /** The server returns runs newest first. */
 export function selectWikiRuns(runs: ReadonlyArray<WikiRunSummary>): WikiRunSelection {
   return {
     latest: runs[0] ?? null,
     planned: runs.find((run) => run.state === "planned") ?? null,
-    latestApplied: runs.find((run) => run.kind === "ingest" && run.state === "applied") ?? null,
+    latestApplied: runs.find(canUndoWikiRun) ?? null,
   };
 }
 

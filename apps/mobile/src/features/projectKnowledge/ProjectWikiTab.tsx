@@ -28,7 +28,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { relativeTime } from "../../lib/time";
 import { projectKnowledgeCommands, useProjectKnowledgeSummary } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { groupWikiPages, selectWikiRuns } from "./projectWiki";
+import { canUndoWikiRun, groupWikiPages, selectWikiRuns, wikiRunBadges } from "./projectWiki";
 import { useWikiIndex, useWikiRun, useWikiRuns, type WikiLoadState } from "./useProjectWiki";
 import { WikiSettingsSheet } from "./WikiSettingsSheet";
 
@@ -48,6 +48,12 @@ const RUN_STATE_LABELS = {
   failed: msg("Failed"),
   rejected: msg("Rejected"),
   undone: msg("Undone"),
+};
+
+const HELD_REASON_LABELS = {
+  owner: msg("Touches one of your decisions."),
+  contradiction: msg("Sources disagree."),
+  checks: msg("Failed a check."),
 };
 
 type RunAction = "apply" | "reject" | "undo";
@@ -472,6 +478,7 @@ export function ProjectWikiTab(props: {
           projectId={projectId}
           enabled={wikiIndex.enabled}
           schedule={wikiIndex.schedule ?? summary.wikiSchedule}
+          autoApply={wikiIndex.autoApply ?? summary.wikiAutoApply ?? false}
           canSetEnabled={canSetEnabled}
           canSetSchedule={canSetSchedule}
           onClose={() => setSettingsOpen(false)}
@@ -504,6 +511,8 @@ function WikiRunSection(props: {
       : [];
   const busy = action !== null;
   const showLatestSeparately = plannedRun === null || latestRun.runId !== plannedRun.runId;
+  const plannedPagesHeld = plannedRun?.counts?.pagesHeld ?? 0;
+  const plannedCanUndo = plannedRun !== null && canUndoWikiRun(plannedRun);
   const confirmApply = (runId: string) =>
     Dialog.confirm({
       title: gt`Apply this run?`,
@@ -528,6 +537,16 @@ function WikiRunSection(props: {
           </Text>
           <View className="gap-2 rounded-2xl bg-grouped-card p-4">
             <WikiRunMeta run={plannedRun} showState={plannedRun.runId === latestRun.runId} />
+            {plannedPagesHeld > 0 ? (
+              <View className="gap-1 rounded-xl bg-subtle p-3">
+                <Text className="text-sm font-kcode-medium text-foreground">
+                  {gt`Held for review`}
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  {gt`KCode applied the pages that passed every check. These pages wait for you because they touch one of your decisions, have sources that disagree, or failed a check.`}
+                </Text>
+              </View>
+            ) : null}
             {detail.status === "loading" ? (
               <Text className="text-sm text-foreground-muted">
                 <T>Loading</T>
@@ -546,6 +565,11 @@ function WikiRunSection(props: {
                     <Text className="text-xs text-foreground-muted">
                       {page.isNew ? gt`New page` : gt`Updated page`}
                     </Text>
+                    {page.heldReason === undefined ? null : (
+                      <Text className="text-xs text-foreground-muted">
+                        {m(HELD_REASON_LABELS[page.heldReason])}
+                      </Text>
+                    )}
                   </View>
                 ))}
                 <View className="flex-row flex-wrap gap-2 pt-1">
@@ -568,6 +592,18 @@ function WikiRunSection(props: {
                 </View>
               </View>
             )}
+            {plannedCanUndo ? (
+              <View className="flex-row">
+                <Button
+                  label={gt`Undo this run`}
+                  tone="secondary"
+                  size="compact"
+                  loading={action === "undo"}
+                  disabled={!props.canUndo || busy}
+                  onPress={() => props.onUndo(plannedRun.runId)}
+                />
+              </View>
+            ) : null}
           </View>
         </View>
       )}
@@ -578,7 +614,7 @@ function WikiRunSection(props: {
           </Text>
           <View className="gap-2 rounded-2xl bg-grouped-card p-4">
             <WikiRunMeta run={latestRun} />
-            {latestRun.state === "applied" && latestAppliedRun?.runId === latestRun.runId ? (
+            {latestAppliedRun?.runId === latestRun.runId && canUndoWikiRun(latestRun) ? (
               <View className="flex-row">
                 <Button
                   label={gt`Undo this run`}
@@ -594,6 +630,7 @@ function WikiRunSection(props: {
         </View>
       ) : null}
       {latestAppliedRun !== null &&
+      canUndoWikiRun(latestAppliedRun) &&
       latestAppliedRun.runId !== plannedRun?.runId &&
       latestAppliedRun.runId !== latestRun.runId ? (
         <View className="gap-2 rounded-2xl bg-grouped-card p-4">
@@ -615,7 +652,9 @@ function WikiRunSection(props: {
 }
 
 function WikiRunMeta(props: { readonly run: WikiRunSummary; readonly showState?: boolean }) {
+  const gt = useGT();
   const m = useMessages();
+  const badges = wikiRunBadges(props.run);
   return (
     <View className="flex-row flex-wrap items-center gap-2">
       <Text className="text-sm font-kcode-medium text-foreground">
@@ -626,6 +665,14 @@ function WikiRunMeta(props: { readonly run: WikiRunSummary; readonly showState?:
           {m(RUN_STATE_LABELS[props.run.state])}
         </Text>
       )}
+      {badges.autoApplied ? (
+        <Text className="text-xs font-kcode-medium text-foreground-muted">{gt`Auto-applied`}</Text>
+      ) : null}
+      {badges.heldCount > 0 ? (
+        <Text className="text-xs text-foreground-muted">
+          {gt`${{ count: badges.heldCount }} held for review`}
+        </Text>
+      ) : null}
       <Text className="text-xs text-foreground-muted">
         {relativeTime(props.run.createdAt, undefined, m)}
       </Text>
