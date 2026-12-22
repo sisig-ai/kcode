@@ -37,6 +37,9 @@ interface Harness {
     readonly modelSelection: ModelSelection;
     readonly timeoutMs: number | undefined;
   }>;
+  replies: string[];
+  fallback: ((prompt: string) => string) | null;
+  duringGenerate: ((prompt: string) => Effect.Effect<void>) | null;
   readonly threadIds: Map<string, ThreadId[]>;
   readonly projections: Map<string, unknown>;
   readonly scratchProjects: Set<ProjectId>;
@@ -115,6 +118,21 @@ const drain = (turns = 400) =>
     }
   });
 
+const promptUnits = (prompt: string) =>
+  [
+    ...prompt.matchAll(/<unit id="(u\d+)" kind="[^"]+" ref="([^"]+)"[^>]*>\n([\s\S]*?)\n<\/unit>/g),
+  ].map((match) => {
+    const id = match[1]!;
+    const ref = match[2]!;
+    const full = match[3]!.trim();
+    const separator = full.indexOf(": ");
+    const text = separator >= 0 ? full.slice(separator + 2).trim() : full;
+    return { id, ref, text };
+  });
+
+const slugOf = (ref: string): string =>
+  `page-${ref.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 50).replace(/-+$/g, "");
+
 const fallbackReply = (prompt: string): string => {
   if (prompt.startsWith("# Extract claims")) {
     const units = [
@@ -150,6 +168,9 @@ const fallbackReply = (prompt: string): string => {
 const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}) => {
   const harness: Harness = {
     calls: [],
+    replies: [],
+    fallback: null,
+    duringGenerate: null,
     threadIds: new Map(),
     projections: new Map(),
     scratchProjects: new Set(),
@@ -220,13 +241,21 @@ const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}
       readonly modelSelection: ModelSelection;
       readonly timeoutMs?: number | undefined;
     }) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         harness.calls.push({
           prompt: input.prompt,
           modelSelection: input.modelSelection,
           timeoutMs: input.timeoutMs,
         });
-        return { advice: fallbackReply(input.prompt) };
+        if (harness.duringGenerate !== null) yield* harness.duringGenerate(input.prompt);
+        const scripted = harness.replies.shift();
+        return {
+          advice:
+            scripted ??
+            (harness.fallback === null
+              ? fallbackReply(input.prompt)
+              : harness.fallback(input.prompt)),
+        };
       })) as never,
   } as never);
   const suiteWikiLayer = SuiteWiki.layer.pipe(
@@ -332,6 +361,30 @@ const seedProjectMemory = (
   sql`
     INSERT INTO project_memories (project_id, key, text, kind, origin, updated_at)
     VALUES (${projectId}, ${key}, ${text}, 'fact', 'owner', ${iso(BASE_MS - 3_600_000)})
+  `;
+
+const seedSuiteArtifact = (
+  sql: SqlClient.SqlClient,
+  suiteId: SuiteId,
+  name: string,
+  content: string,
+) =>
+  sql`
+    INSERT INTO suite_artifacts
+      (suite_id, name, content, revision, updated_at, updated_by_thread_id)
+    VALUES (${suiteId}, ${name}, ${content}, 1, ${iso(BASE_MS)}, NULL)
+  `;
+
+const seedProjectArtifact = (
+  sql: SqlClient.SqlClient,
+  projectId: ProjectId,
+  name: string,
+  content: string,
+) =>
+  sql`
+    INSERT INTO project_artifacts
+      (project_id, name, content, revision, updated_at, updated_by_thread_id)
+    VALUES (${projectId}, ${name}, ${content}, 1, ${iso(BASE_MS)}, NULL)
   `;
 
 const suiteRuns = (sql: SqlClient.SqlClient, suiteId?: SuiteId) =>
@@ -550,8 +603,81 @@ it.effect("the daily pass picks up scopes stored as daily-apply", () => {
       const pRuns = yield* projectRuns(sql, PROJECT);
       assert.lengthOf(sRuns, 1);
       assert.equal(sRuns[0]?.trigger, "daily");
+      assert.equal(sRuns[0]?.state, "applied");
+      assert.equal(
+        sRuns[0]?.summary,
+        "1 source, 1 page auto-applied, 0 pages held for review, 0 claims waiting",
+      );
       assert.lengthOf(pRuns, 1);
       assert.equal(pRuns[0]?.trigger, "daily");
+      assert.equal(pRuns[0]?.state, "applied");
+      assert.equal(
+        pRuns[0]?.summary,
+        "1 source, 1 page auto-applied, 0 pages held for review, 0 claims waiting",
+      );
+      const sPages = yield* sql<{ readonly slug: string; readonly body: string }>`
+        SELECT slug, body FROM wiki_pages WHERE suite_id = ${SUITE}
+      `;
+      const pPages = yield* sql<{ readonly slug: string; readonly body: string }>`
+        SELECT slug, body FROM project_wiki_pages WHERE project_id = ${PROJECT}
+      `;
+      assert.lengthOf(sPages, 1);
+      assert.equal(sPages[0]?.slug, "page-suite-fact");
+      assert.include(sPages[0]?.body ?? "", "Durable wiki fact.");
+      assert.lengthOf(pPages, 1);
+      assert.equal(pPages[0]?.slug, "page-project-fact");
+      assert.include(pPages[0]?.body ?? "", "Durable wiki fact.");
+      const sList = yield* suiteWiki.listRuns(SUITE);
+      const pList = yield* projectWiki.listRuns(PROJECT);
+      assert.equal(sList[0]?.autoApplied, true);
+      assert.equal(sList[0]?.counts?.pagesHeld, 0);
+      assert.equal(pList[0]?.autoApplied, true);
+      assert.equal(pList[0]?.counts?.pagesHeld, 0);
+      const sDetail = yield* suiteWiki.readRun(SUITE, sRuns[0]!.runId);
+      const pDetail = yield* projectWiki.readRun(PROJECT, pRuns[0]!.runId);
+      assert.equal(sDetail.run.autoApplied, true);
+      assert.equal(sDetail.run.counts?.pagesHeld, 0);
+      assert.equal(sDetail.pages[0]?.outcome, "applied");
+      assert.equal(pDetail.run.autoApplied, true);
+      assert.equal(pDetail.run.counts?.pagesHeld, 0);
+      assert.equal(pDetail.pages[0]?.outcome, "applied");
+      const sIndex = yield* suiteWiki.index(SUITE);
+      const pIndex = yield* projectWiki.index(PROJECT);
+      assert.include(
+        sIndex.logMarkdown,
+        "1 source, 1 page auto-applied, 0 pages held for review, 0 claims waiting",
+      );
+      assert.include(sIndex.indexMarkdown, "page-suite-fact");
+      assert.include(
+        pIndex.logMarkdown,
+        "1 source, 1 page auto-applied, 0 pages held for review, 0 claims waiting",
+      );
+      assert.include(pIndex.indexMarkdown, "page-project-fact");
+      const semantic = yield* sql<{
+        readonly domain: string;
+        readonly suiteId: string;
+        readonly itemId: string;
+      }>`
+        SELECT domain, suite_id AS "suiteId", item_id AS "itemId" FROM semantic_pending
+        WHERE (domain = 'wiki' AND suite_id = ${SUITE})
+           OR (domain = 'project_wiki' AND suite_id = ${PROJECT})
+      `;
+      assert.isTrue(
+        semantic.some(
+          (row) =>
+            row.domain === "wiki" &&
+            row.suiteId === String(SUITE) &&
+            row.itemId === "page-suite-fact",
+        ),
+      );
+      assert.isTrue(
+        semantic.some(
+          (row) =>
+            row.domain === "project_wiki" &&
+            row.suiteId === String(PROJECT) &&
+            row.itemId === "page-project-fact",
+        ),
+      );
     }),
   );
 });
@@ -804,6 +930,813 @@ it.effect("the daily run uses the unattended call cap", () => {
       const detail = yield* suiteWiki.readRun(SUITE, runs[0]!.runId);
       assert.lengthOf(detail.pages, 3);
       assert.equal(yield* pageCount(sql, "wiki_pages"), 0);
+    }),
+  );
+});
+
+it.effect("the unattended call cap still limits a daily auto-apply run", () => {
+  const test = makeTest({ wiki: { unattendedDailyCallCap: 4 } });
+  const SUITE = SuiteId.make("suite-auto-capped");
+  const SUITE_THREAD = ThreadId.make("thread:suite-auto-capped");
+  return test.run(({ sql, harness, suiteWiki }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, SUITE);
+      harness.setSuiteThread(SUITE_THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* suiteWiki.setEnabled(SUITE, true);
+      yield* suiteWiki.setSchedule(SUITE, "daily", true);
+      for (let index = 1; index <= 5; index += 1) {
+        yield* seedSuiteMemory(
+          sql,
+          SUITE,
+          `fact-${index}`,
+          `Durable auto capped fact number ${index} is recorded here.`,
+        );
+      }
+      yield* WikiDailyPass.runDailyWikiPass();
+      yield* drain();
+      assert.equal(harness.calls.length, 4);
+      const runs = yield* suiteRuns(sql, SUITE);
+      assert.lengthOf(runs, 1);
+      assert.equal(runs[0]?.state, "applied");
+      assert.equal(
+        runs[0]?.summary,
+        "5 sources, 3 pages auto-applied, 0 pages held for review, 2 claims waiting; daily cap reached",
+      );
+      const detail = yield* suiteWiki.readRun(SUITE, runs[0]!.runId);
+      assert.lengthOf(detail.pages, 3);
+      assert.isTrue(detail.pages.every((page) => page.outcome === "applied"));
+      assert.equal(yield* pageCount(sql, "wiki_pages"), 3);
+    }),
+  );
+});
+
+it.effect(
+  "a second day revises the existing page automatically, keeps revision history, and undo restores it",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-daily-revise");
+    const PROJECT = ProjectId.make("project-daily-revise");
+    const SUITE_THREAD = ThreadId.make("thread:suite-daily-revise");
+    const PROJECT_THREAD = ThreadId.make("thread:project-daily-revise");
+    return test.run(({ sql, harness, suiteWiki, projectWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        yield* seedProject(sql, PROJECT);
+        harness.setSuiteThread(SUITE_THREAD, CODEX);
+        harness.setThread(PROJECT, PROJECT_THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* projectWiki.setEnabled(PROJECT, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* projectWiki.setSchedule(PROJECT, "daily", true);
+        yield* seedSuiteMemory(
+          sql,
+          SUITE,
+          "suite-fact",
+          "Suite daily fact is durable and recorded.",
+        );
+        yield* seedProjectMemory(
+          sql,
+          PROJECT,
+          "project-fact",
+          "Project daily fact is durable and recorded.",
+        );
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, ref, text }) => {
+                const slug = slugOf(ref);
+                return {
+                  unit: id,
+                  claims: [
+                    claim({
+                      text,
+                      quote: text,
+                      ...(text.includes("revised")
+                        ? { target: slug }
+                        : { newPage: { slug, title: ref, category: "entities" } }),
+                    }),
+                  ],
+                };
+              }),
+            );
+          }
+          const existing = prompt.includes("Page: [[");
+          return weaveReply({
+            edits: [
+              {
+                op: existing ? "append_to_section" : "add_section",
+                path: "Notes",
+                text: existing ? "Revised durable fact. [^c1]" : "Durable wiki fact. [^c1]",
+              },
+            ],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1Suite = (yield* suiteRuns(sql, SUITE))[0]!;
+        const day1Project = (yield* projectRuns(sql, PROJECT))[0]!;
+        assert.equal(day1Suite.state, "applied");
+        assert.equal(day1Project.state, "applied");
+        assert.include(
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'page-suite-fact'
+          `)[0]?.body ?? "",
+          "Durable wiki fact.",
+        );
+        assert.include(
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM project_wiki_pages
+            WHERE project_id = ${PROJECT} AND slug = 'page-project-fact'
+          `)[0]?.body ?? "",
+          "Durable wiki fact.",
+        );
+
+        yield* sql`
+          UPDATE suite_memories SET text = 'Suite revised fact is durable and recorded.',
+            updated_at = ${iso(BASE_MS + 86_400_000)}
+          WHERE suite_id = ${SUITE} AND key = 'suite-fact'
+        `;
+        yield* sql`
+          UPDATE project_memories SET text = 'Project revised fact is durable and recorded.',
+            updated_at = ${iso(BASE_MS + 86_400_000)}
+          WHERE project_id = ${PROJECT} AND key = 'project-fact'
+        `;
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const sRuns = yield* suiteRuns(sql, SUITE);
+        const pRuns = yield* projectRuns(sql, PROJECT);
+        assert.lengthOf(sRuns, 2);
+        assert.lengthOf(pRuns, 2);
+        const day2Suite = sRuns[1]!;
+        const day2Project = pRuns[1]!;
+        assert.equal(day2Suite.state, "applied");
+        assert.equal(
+          day2Suite.summary,
+          "1 source, 1 page auto-applied, 0 pages held for review, 0 claims waiting",
+        );
+        assert.equal(day2Project.state, "applied");
+        assert.equal(
+          day2Project.summary,
+          "1 source, 1 page auto-applied, 0 pages held for review, 0 claims waiting",
+        );
+        const suitePage = (yield* sql<{ readonly body: string; readonly revision: number }>`
+          SELECT body, revision FROM wiki_pages
+          WHERE suite_id = ${SUITE} AND slug = 'page-suite-fact'
+        `)[0];
+        assert.equal(suitePage?.revision, 2);
+        assert.include(suitePage?.body ?? "", "Durable wiki fact.");
+        assert.include(suitePage?.body ?? "", "Revised durable fact.");
+        const projectPage = (yield* sql<{ readonly body: string; readonly revision: number }>`
+          SELECT body, revision FROM project_wiki_pages
+          WHERE project_id = ${PROJECT} AND slug = 'page-project-fact'
+        `)[0];
+        assert.equal(projectPage?.revision, 2);
+        assert.include(projectPage?.body ?? "", "Durable wiki fact.");
+        assert.include(projectPage?.body ?? "", "Revised durable fact.");
+        const suitePrev = yield* sql<{ readonly body: string }>`
+          SELECT r.body FROM wiki_page_revisions r
+          JOIN wiki_pages p ON p.page_id = r.page_id AND p.suite_id = r.suite_id
+          WHERE r.suite_id = ${SUITE} AND p.slug = 'page-suite-fact' AND r.revision = 1
+        `;
+        assert.lengthOf(suitePrev, 1);
+        assert.include(suitePrev[0]?.body ?? "", "Durable wiki fact.");
+        assert.notInclude(suitePrev[0]?.body ?? "", "Revised durable fact.");
+        const projectPrev = yield* sql<{ readonly body: string }>`
+          SELECT r.body FROM project_wiki_page_revisions r
+          JOIN project_wiki_pages p ON p.page_id = r.page_id AND p.project_id = r.project_id
+          WHERE r.project_id = ${PROJECT} AND p.slug = 'page-project-fact' AND r.revision = 1
+        `;
+        assert.lengthOf(projectPrev, 1);
+        assert.include(projectPrev[0]?.body ?? "", "Durable wiki fact.");
+        assert.notInclude(projectPrev[0]?.body ?? "", "Revised durable fact.");
+
+        yield* suiteWiki.undoRun(SUITE, day2Suite.runId);
+        yield* projectWiki.undoRun(PROJECT, day2Project.runId);
+        const suiteAfterUndo = (yield* sql<{ readonly body: string }>`
+          SELECT body FROM wiki_pages
+          WHERE suite_id = ${SUITE} AND slug = 'page-suite-fact'
+        `)[0];
+        assert.include(suiteAfterUndo?.body ?? "", "Durable wiki fact.");
+        assert.notInclude(suiteAfterUndo?.body ?? "", "Revised durable fact.");
+        const projectAfterUndo = (yield* sql<{ readonly body: string }>`
+          SELECT body FROM project_wiki_pages
+          WHERE project_id = ${PROJECT} AND slug = 'page-project-fact'
+        `)[0];
+        assert.include(projectAfterUndo?.body ?? "", "Durable wiki fact.");
+        assert.notInclude(projectAfterUndo?.body ?? "", "Revised durable fact.");
+        const suiteDay2Claims = yield* sql<{ readonly state: string }>`
+          SELECT state FROM wiki_claims
+          WHERE suite_id = ${SUITE} AND run_id = ${day2Suite.runId}
+        `;
+        assert.lengthOf(suiteDay2Claims, 1);
+        assert.isTrue(suiteDay2Claims.every((row) => row.state === "pending"));
+        const projectDay2Claims = yield* sql<{ readonly state: string }>`
+          SELECT state FROM project_wiki_claims
+          WHERE project_id = ${PROJECT} AND run_id = ${day2Project.runId}
+        `;
+        assert.lengthOf(projectDay2Claims, 1);
+        assert.isTrue(projectDay2Claims.every((row) => row.state === "pending"));
+        assert.equal((yield* suiteWiki.readRun(SUITE, day2Suite.runId)).run.state, "undone");
+        assert.equal((yield* projectWiki.readRun(PROJECT, day2Project.runId)).run.state, "undone");
+      }),
+    );
+  },
+);
+
+it.effect("a user-triggered synthesize with auto-apply on still stops at planned", () => {
+  const test = makeTest();
+  const SUITE = SuiteId.make("suite-user-auto");
+  const PROJECT = ProjectId.make("project-user-auto");
+  const SUITE_THREAD = ThreadId.make("thread:suite-user-auto");
+  const PROJECT_THREAD = ThreadId.make("thread:project-user-auto");
+  return test.run(({ sql, harness, suiteWiki, projectWiki }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, SUITE);
+      yield* seedProject(sql, PROJECT);
+      harness.setSuiteThread(SUITE_THREAD, CODEX);
+      harness.setThread(PROJECT, PROJECT_THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* suiteWiki.setEnabled(SUITE, true);
+      yield* projectWiki.setEnabled(PROJECT, true);
+      yield* suiteWiki.setSchedule(SUITE, "daily", true);
+      yield* projectWiki.setSchedule(PROJECT, "daily", true);
+      yield* seedSuiteMemory(sql, SUITE, "suite-fact", "Suite user fact is durable and recorded.");
+      yield* seedProjectMemory(
+        sql,
+        PROJECT,
+        "project-fact",
+        "Project user fact is durable and recorded.",
+      );
+      yield* suiteWiki.synthesize(SUITE);
+      yield* projectWiki.synthesize(PROJECT);
+      yield* drain();
+      const sRuns = yield* suiteRuns(sql, SUITE);
+      const pRuns = yield* projectRuns(sql, PROJECT);
+      assert.lengthOf(sRuns, 1);
+      assert.equal(sRuns[0]?.trigger, "user");
+      assert.equal(sRuns[0]?.state, "planned");
+      assert.lengthOf(pRuns, 1);
+      assert.equal(pRuns[0]?.trigger, "user");
+      assert.equal(pRuns[0]?.state, "planned");
+      assert.equal(yield* pageCount(sql, "wiki_pages"), 0);
+      assert.equal(yield* pageCount(sql, "project_wiki_pages"), 0);
+    }),
+  );
+});
+
+it.effect(
+  "an auto run holds an owner-protected page, applies the clean page, undoes the clean page, and skips replanning the held page",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-owner-auto");
+    const PROJECT = ProjectId.make("project-owner-auto");
+    const SUITE_THREAD = ThreadId.make("thread:suite-owner-auto");
+    const PROJECT_THREAD = ThreadId.make("thread:project-owner-auto");
+    return test.run(({ sql, harness, suiteWiki, projectWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        yield* seedProject(sql, PROJECT);
+        harness.setSuiteThread(SUITE_THREAD, CODEX);
+        harness.setThread(PROJECT, PROJECT_THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* projectWiki.setEnabled(PROJECT, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* projectWiki.setSchedule(PROJECT, "daily", true);
+        yield* seedSuiteMemory(sql, SUITE, "suite-deploy-policy", "Suite never deploy on Fridays.");
+        yield* seedProjectMemory(
+          sql,
+          PROJECT,
+          "project-deploy-policy",
+          "Project never deploy on Fridays.",
+        );
+        const pageSlugForRef = (ref: string): string => {
+          if (ref === "suite-deploy-policy" || ref === "suite-deploy-update") return "deploy";
+          if (ref === "project-deploy-policy" || ref === "project-deploy-update")
+            return "project-deploy";
+          if (ref === "suite-release-note") return "release-note";
+          return "project-release-note";
+        };
+        const isNewPageRef = (ref: string): boolean =>
+          ref.endsWith("-policy") || ref.endsWith("-note");
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, ref, text }) => {
+                const slug = pageSlugForRef(ref);
+                return {
+                  unit: id,
+                  claims: [
+                    claim({
+                      text,
+                      quote: text,
+                      ...(isNewPageRef(ref)
+                        ? { newPage: { slug, title: slug, category: "decisions" } }
+                        : { target: slug }),
+                    }),
+                  ],
+                };
+              }),
+            );
+          }
+          if (prompt.includes("Page: [[deploy]]")) {
+            return weaveReply({
+              edits: [
+                {
+                  op: "replace_section",
+                  path: "Rules",
+                  text: "Deploys happen on Fridays. [^c1]",
+                },
+                { op: "add_section", path: "Notes", text: "Member note. [^c1]" },
+              ],
+            });
+          }
+          if (prompt.includes("Page: [[project-deploy]]")) {
+            return weaveReply({
+              edits: [
+                {
+                  op: "replace_section",
+                  path: "Rules",
+                  text: "Deploys happen on Fridays. [^c1]",
+                },
+                { op: "add_section", path: "Notes", text: "Member note. [^c1]" },
+              ],
+            });
+          }
+          if (prompt.includes('"slug":"release-note"')) {
+            return weaveReply({
+              edits: [
+                {
+                  op: "add_section",
+                  path: "Notes",
+                  text: "Release checklist is required. [^c1]",
+                },
+              ],
+            });
+          }
+          if (prompt.includes('"slug":"project-release-note"')) {
+            return weaveReply({
+              edits: [
+                {
+                  op: "add_section",
+                  path: "Notes",
+                  text: "Release checklist is required. [^c1]",
+                },
+              ],
+            });
+          }
+          if (prompt.includes('"slug":"deploy"')) {
+            return weaveReply({
+              edits: [{ op: "add_section", path: "Rules", text: "Never deploy on Fridays. [^c1]" }],
+            });
+          }
+          if (prompt.includes('"slug":"project-deploy"')) {
+            return weaveReply({
+              edits: [{ op: "add_section", path: "Rules", text: "Never deploy on Fridays. [^c1]" }],
+            });
+          }
+          return fallbackReply(prompt);
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.include(
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'deploy'
+          `)[0]?.body ?? "",
+          "Never deploy on Fridays. [^s1]",
+        );
+        assert.include(
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM project_wiki_pages
+            WHERE project_id = ${PROJECT} AND slug = 'project-deploy'
+          `)[0]?.body ?? "",
+          "Never deploy on Fridays. [^s1]",
+        );
+
+        yield* seedSuiteArtifact(
+          sql,
+          SUITE,
+          "suite-deploy-update",
+          "Suite deploys happen on Fridays.",
+        );
+        yield* seedProjectArtifact(
+          sql,
+          PROJECT,
+          "project-deploy-update",
+          "Project deploys happen on Fridays.",
+        );
+        yield* seedSuiteMemory(
+          sql,
+          SUITE,
+          "suite-release-note",
+          "Suite release checklist is required.",
+        );
+        yield* seedProjectMemory(
+          sql,
+          PROJECT,
+          "project-release-note",
+          "Project release checklist is required.",
+        );
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const sRuns = yield* suiteRuns(sql, SUITE);
+        const pRuns = yield* projectRuns(sql, PROJECT);
+        assert.lengthOf(sRuns, 2);
+        assert.lengthOf(pRuns, 2);
+        const sDay2 = sRuns[1]!;
+        const pDay2 = pRuns[1]!;
+        assert.equal(sDay2.state, "planned");
+        assert.equal(pDay2.state, "planned");
+        assert.equal(
+          sDay2.summary,
+          "3 sources, 1 page auto-applied, 1 page held for review, 1 claim waiting",
+        );
+        assert.equal(
+          pDay2.summary,
+          "3 sources, 1 page auto-applied, 1 page held for review, 1 claim waiting",
+        );
+        const deployBody =
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'deploy'
+          `)[0]?.body ?? "";
+        assert.include(deployBody, "Never deploy on Fridays. [^s1]");
+        assert.notInclude(deployBody, "Member note.");
+        assert.notInclude(deployBody, "Deploys happen on Fridays.");
+        const projectDeployBody =
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM project_wiki_pages
+            WHERE project_id = ${PROJECT} AND slug = 'project-deploy'
+          `)[0]?.body ?? "";
+        assert.include(projectDeployBody, "Never deploy on Fridays. [^s1]");
+        assert.notInclude(projectDeployBody, "Member note.");
+        assert.notInclude(projectDeployBody, "Deploys happen on Fridays.");
+        assert.include(
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'release-note'
+          `)[0]?.body ?? "",
+          "Release checklist is required.",
+        );
+        assert.include(
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM project_wiki_pages
+            WHERE project_id = ${PROJECT} AND slug = 'project-release-note'
+          `)[0]?.body ?? "",
+          "Release checklist is required.",
+        );
+        const sDetail = yield* suiteWiki.readRun(SUITE, sDay2.runId);
+        const pDetail = yield* projectWiki.readRun(PROJECT, pDay2.runId);
+        assert.equal(sDetail.pages.find((page) => page.slug === "deploy")?.outcome, "pending");
+        assert.equal(sDetail.pages.find((page) => page.slug === "deploy")?.heldReason, "owner");
+        assert.equal(
+          sDetail.pages.find((page) => page.slug === "release-note")?.outcome,
+          "applied",
+        );
+        assert.equal(sDetail.run.autoApplied, true);
+        assert.equal(sDetail.run.counts?.pagesHeld, 1);
+        assert.equal(
+          pDetail.pages.find((page) => page.slug === "project-deploy")?.outcome,
+          "pending",
+        );
+        assert.equal(
+          pDetail.pages.find((page) => page.slug === "project-deploy")?.heldReason,
+          "owner",
+        );
+        assert.equal(
+          pDetail.pages.find((page) => page.slug === "project-release-note")?.outcome,
+          "applied",
+        );
+        assert.equal(pDetail.run.autoApplied, true);
+        assert.equal(pDetail.run.counts?.pagesHeld, 1);
+
+        const callsBeforeNextDay = harness.calls.length;
+        yield* TestClock.setTime(BASE_MS + 2 * 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.equal(harness.calls.length, callsBeforeNextDay);
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 2);
+        assert.lengthOf(yield* projectRuns(sql, PROJECT), 2);
+
+        yield* suiteWiki.undoRun(SUITE, sDay2.runId);
+        yield* projectWiki.undoRun(PROJECT, pDay2.runId);
+        assert.lengthOf(
+          yield* sql<{ readonly slug: string }>`
+            SELECT slug FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'release-note'
+          `,
+          0,
+        );
+        assert.lengthOf(
+          yield* sql<{ readonly slug: string }>`
+            SELECT slug FROM project_wiki_pages
+            WHERE project_id = ${PROJECT} AND slug = 'project-release-note'
+          `,
+          0,
+        );
+        const sAfterUndo = yield* suiteWiki.readRun(SUITE, sDay2.runId);
+        const pAfterUndo = yield* projectWiki.readRun(PROJECT, pDay2.runId);
+        assert.equal(sAfterUndo.run.state, "planned");
+        assert.equal(sAfterUndo.pages.find((page) => page.slug === "deploy")?.outcome, "pending");
+        assert.equal(sAfterUndo.pages.find((page) => page.slug === "deploy")?.heldReason, "owner");
+        assert.equal(pAfterUndo.run.state, "planned");
+        assert.equal(
+          pAfterUndo.pages.find((page) => page.slug === "project-deploy")?.outcome,
+          "pending",
+        );
+        assert.equal(
+          pAfterUndo.pages.find((page) => page.slug === "project-deploy")?.heldReason,
+          "owner",
+        );
+
+        const sApplied = yield* suiteWiki.applyRun(SUITE, sDay2.runId, ["deploy"]);
+        const pApplied = yield* projectWiki.applyRun(PROJECT, pDay2.runId, ["project-deploy"]);
+        const sDeployApplied = sApplied.pages.find((page) => page.slug === "deploy");
+        const pDeployApplied = pApplied.pages.find((page) => page.slug === "project-deploy");
+        assert.equal(sDeployApplied?.outcome, "applied");
+        assert.isUndefined(sDeployApplied?.heldReason);
+        assert.equal(sApplied.run.state, "applied");
+        assert.equal(pDeployApplied?.outcome, "applied");
+        assert.isUndefined(pDeployApplied?.heldReason);
+        assert.equal(pApplied.run.state, "applied");
+        const deployAfterApply =
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'deploy'
+          `)[0]?.body ?? "";
+        assert.include(deployAfterApply, "Never deploy on Fridays. [^s1]");
+        assert.include(deployAfterApply, "Member note.");
+        const projectDeployAfterApply =
+          (yield* sql<{ readonly body: string }>`
+            SELECT body FROM project_wiki_pages
+            WHERE project_id = ${PROJECT} AND slug = 'project-deploy'
+          `)[0]?.body ?? "";
+        assert.include(projectDeployAfterApply, "Never deploy on Fridays. [^s1]");
+        assert.include(projectDeployAfterApply, "Member note.");
+      }),
+    );
+  },
+);
+
+it.effect("an auto run holds a contradiction between non-owner sources for review", () => {
+  const test = makeTest();
+  const SUITE = SuiteId.make("suite-contradiction-auto");
+  const PROJECT = ProjectId.make("project-contradiction-auto");
+  const SUITE_THREAD = ThreadId.make("thread:suite-contradiction-auto");
+  const PROJECT_THREAD = ThreadId.make("thread:project-contradiction-auto");
+  return test.run(({ sql, harness, suiteWiki, projectWiki }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, SUITE);
+      yield* seedProject(sql, PROJECT);
+      harness.setSuiteThread(SUITE_THREAD, CODEX);
+      harness.setThread(PROJECT, PROJECT_THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* suiteWiki.setEnabled(SUITE, true);
+      yield* projectWiki.setEnabled(PROJECT, true);
+      yield* suiteWiki.setSchedule(SUITE, "daily", true);
+      yield* projectWiki.setSchedule(PROJECT, "daily", true);
+      yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is cold.");
+      yield* seedProjectArtifact(sql, PROJECT, "project-facts-a", "The project cache is cold.");
+      const slugFor = (ref: string): string =>
+        ref.startsWith("suite-") ? "facts" : "project-facts";
+      harness.fallback = (prompt) => {
+        if (prompt.startsWith("# Extract claims")) {
+          return extractReply(
+            promptUnits(prompt).map(({ id, ref, text }) => ({
+              unit: id,
+              claims: [
+                claim({
+                  text,
+                  quote: text,
+                  ...(ref.endsWith("-a")
+                    ? { newPage: { slug: slugFor(ref), title: "Facts", category: "entities" } }
+                    : { target: slugFor(ref) }),
+                }),
+              ],
+            })),
+          );
+        }
+        if (prompt.includes("Page: [[facts]]")) {
+          return weaveReply({
+            edits: [{ op: "replace_section", path: "Facts", text: "The cache is warm. [^c1]" }],
+          });
+        }
+        if (prompt.includes("Page: [[project-facts]]")) {
+          return weaveReply({
+            edits: [
+              {
+                op: "replace_section",
+                path: "Facts",
+                text: "The project cache is warm. [^c1]",
+              },
+            ],
+          });
+        }
+        if (prompt.includes('"slug":"facts"')) {
+          return weaveReply({
+            edits: [{ op: "add_section", path: "Facts", text: "The cache is cold. [^c1]" }],
+          });
+        }
+        if (prompt.includes('"slug":"project-facts"')) {
+          return weaveReply({
+            edits: [{ op: "add_section", path: "Facts", text: "The project cache is cold. [^c1]" }],
+          });
+        }
+        return fallbackReply(prompt);
+      };
+      yield* WikiDailyPass.runDailyWikiPass();
+      yield* drain();
+      assert.include(
+        (yield* sql<{ readonly body: string }>`
+          SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'facts'
+        `)[0]?.body ?? "",
+        "The cache is cold.",
+      );
+      assert.include(
+        (yield* sql<{ readonly body: string }>`
+          SELECT body FROM project_wiki_pages
+          WHERE project_id = ${PROJECT} AND slug = 'project-facts'
+        `)[0]?.body ?? "",
+        "The project cache is cold.",
+      );
+
+      yield* seedSuiteArtifact(sql, SUITE, "suite-facts-b", "The cache is warm.");
+      yield* seedProjectArtifact(sql, PROJECT, "project-facts-b", "The project cache is warm.");
+      yield* TestClock.setTime(BASE_MS + 86_400_000);
+      yield* WikiDailyPass.runDailyWikiPass();
+      yield* drain();
+      const sRuns = yield* suiteRuns(sql, SUITE);
+      const pRuns = yield* projectRuns(sql, PROJECT);
+      assert.lengthOf(sRuns, 2);
+      assert.lengthOf(pRuns, 2);
+      assert.equal(sRuns[1]?.state, "planned");
+      assert.equal(
+        sRuns[1]?.summary,
+        "2 sources, 0 pages auto-applied, 1 page held for review, 1 claim waiting",
+      );
+      assert.equal(pRuns[1]?.state, "planned");
+      assert.equal(
+        pRuns[1]?.summary,
+        "2 sources, 0 pages auto-applied, 1 page held for review, 1 claim waiting",
+      );
+      const sDetail = yield* suiteWiki.readRun(SUITE, sRuns[1]!.runId);
+      const pDetail = yield* projectWiki.readRun(PROJECT, pRuns[1]!.runId);
+      assert.equal(sDetail.pages[0]?.outcome, "pending");
+      assert.equal(sDetail.pages[0]?.heldReason, "contradiction");
+      assert.equal(pDetail.pages[0]?.outcome, "pending");
+      assert.equal(pDetail.pages[0]?.heldReason, "contradiction");
+      const suiteBody =
+        (yield* sql<{ readonly body: string }>`
+          SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'facts'
+        `)[0]?.body ?? "";
+      assert.include(suiteBody, "The cache is cold.");
+      assert.notInclude(suiteBody, "> [!conflict]");
+      const projectBody =
+        (yield* sql<{ readonly body: string }>`
+          SELECT body FROM project_wiki_pages
+          WHERE project_id = ${PROJECT} AND slug = 'project-facts'
+        `)[0]?.body ?? "";
+      assert.include(projectBody, "The project cache is cold.");
+      assert.notInclude(projectBody, "> [!conflict]");
+    }),
+  );
+});
+
+it.effect("an auto run skips a page whose revision moved before the auto step", () => {
+  const test = makeTest();
+  const SUITE = SuiteId.make("suite-stale-auto");
+  const PROJECT = ProjectId.make("project-stale-auto");
+  const SUITE_THREAD = ThreadId.make("thread:suite-stale-auto");
+  const PROJECT_THREAD = ThreadId.make("thread:project-stale-auto");
+  return test.run(({ sql, harness, suiteWiki, projectWiki }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, SUITE);
+      yield* seedProject(sql, PROJECT);
+      harness.setSuiteThread(SUITE_THREAD, CODEX);
+      harness.setThread(PROJECT, PROJECT_THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* suiteWiki.setEnabled(SUITE, true);
+      yield* projectWiki.setEnabled(PROJECT, true);
+      yield* suiteWiki.setSchedule(SUITE, "daily", true);
+      yield* projectWiki.setSchedule(PROJECT, "daily", true);
+      yield* seedSuiteMemory(sql, SUITE, "suite-fact", "Suite stale fact is durable and recorded.");
+      yield* seedProjectMemory(
+        sql,
+        PROJECT,
+        "project-fact",
+        "Project stale fact is durable and recorded.",
+      );
+      harness.fallback = (prompt) => {
+        if (prompt.startsWith("# Extract claims")) {
+          return extractReply(
+            promptUnits(prompt).map(({ id, ref, text }) => {
+              const slug = slugOf(ref);
+              return {
+                unit: id,
+                claims: [
+                  claim({
+                    text,
+                    quote: text,
+                    ...(text.includes("changed")
+                      ? { target: slug }
+                      : { newPage: { slug, title: ref, category: "entities" } }),
+                  }),
+                ],
+              };
+            }),
+          );
+        }
+        const existing = prompt.includes("Page: [[");
+        return weaveReply({
+          edits: [
+            {
+              op: existing ? "append_to_section" : "add_section",
+              path: "Notes",
+              text: existing ? "Changed durable fact. [^c1]" : "Durable wiki fact. [^c1]",
+            },
+          ],
+        });
+      };
+      yield* WikiDailyPass.runDailyWikiPass();
+      yield* drain();
+      assert.equal((yield* suiteRuns(sql, SUITE))[0]?.state, "applied");
+      assert.equal((yield* projectRuns(sql, PROJECT))[0]?.state, "applied");
+
+      yield* sql`
+        UPDATE suite_memories SET text = 'Suite changed fact is durable and recorded.',
+          updated_at = ${iso(BASE_MS + 86_400_000)}
+        WHERE suite_id = ${SUITE} AND key = 'suite-fact'
+      `;
+      yield* sql`
+        UPDATE project_memories SET text = 'Project changed fact is durable and recorded.',
+          updated_at = ${iso(BASE_MS + 86_400_000)}
+        WHERE project_id = ${PROJECT} AND key = 'project-fact'
+      `;
+      harness.duringGenerate = (prompt) => {
+        if (prompt.includes("Page: [[page-suite-fact]]")) {
+          return sql`
+            UPDATE wiki_pages
+            SET revision = revision + 1, body = '## Notes\n\nConcurrent suite edit.'
+            WHERE suite_id = ${SUITE} AND slug = 'page-suite-fact'
+          `.pipe(Effect.orDie);
+        }
+        if (prompt.includes("Page: [[page-project-fact]]")) {
+          return sql`
+            UPDATE project_wiki_pages
+            SET revision = revision + 1, body = '## Notes\n\nConcurrent project edit.'
+            WHERE project_id = ${PROJECT} AND slug = 'page-project-fact'
+          `.pipe(Effect.orDie);
+        }
+        return Effect.void;
+      };
+      yield* TestClock.setTime(BASE_MS + 86_400_000);
+      yield* WikiDailyPass.runDailyWikiPass();
+      yield* drain();
+      const sRuns = yield* suiteRuns(sql, SUITE);
+      const pRuns = yield* projectRuns(sql, PROJECT);
+      assert.lengthOf(sRuns, 2);
+      assert.lengthOf(pRuns, 2);
+      assert.equal(sRuns[1]?.state, "rejected");
+      assert.equal(
+        sRuns[1]?.summary,
+        "1 source, 0 pages auto-applied, 0 pages held for review, 1 claim waiting",
+      );
+      assert.equal(pRuns[1]?.state, "rejected");
+      assert.equal(
+        pRuns[1]?.summary,
+        "1 source, 0 pages auto-applied, 0 pages held for review, 1 claim waiting",
+      );
+      const sDetail = yield* suiteWiki.readRun(SUITE, sRuns[1]!.runId);
+      const pDetail = yield* projectWiki.readRun(PROJECT, pRuns[1]!.runId);
+      assert.equal(sDetail.pages[0]?.outcome, "skipped");
+      assert.deepEqual(sDetail.pages[0]?.problems, ["The page changed after this plan was made."]);
+      assert.equal(pDetail.pages[0]?.outcome, "skipped");
+      assert.deepEqual(pDetail.pages[0]?.problems, ["The page changed after this plan was made."]);
+      const suiteBody =
+        (yield* sql<{ readonly body: string }>`
+          SELECT body FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'page-suite-fact'
+        `)[0]?.body ?? "";
+      assert.include(suiteBody, "Concurrent suite edit.");
+      assert.notInclude(suiteBody, "Changed durable fact.");
+      const projectBody =
+        (yield* sql<{ readonly body: string }>`
+          SELECT body FROM project_wiki_pages
+          WHERE project_id = ${PROJECT} AND slug = 'page-project-fact'
+        `)[0]?.body ?? "";
+      assert.include(projectBody, "Concurrent project edit.");
+      assert.notInclude(projectBody, "Changed durable fact.");
+      const suiteDay2Claims = yield* sql<{ readonly state: string }>`
+        SELECT state FROM wiki_claims
+        WHERE suite_id = ${SUITE} AND run_id = ${sRuns[1]!.runId}
+      `;
+      assert.lengthOf(suiteDay2Claims, 1);
+      assert.isTrue(suiteDay2Claims.every((row) => row.state === "pending"));
+      const projectDay2Claims = yield* sql<{ readonly state: string }>`
+        SELECT state FROM project_wiki_claims
+        WHERE project_id = ${PROJECT} AND run_id = ${pRuns[1]!.runId}
+      `;
+      assert.lengthOf(projectDay2Claims, 1);
+      assert.isTrue(projectDay2Claims.every((row) => row.state === "pending"));
     }),
   );
 });

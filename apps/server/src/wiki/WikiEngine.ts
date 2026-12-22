@@ -36,7 +36,14 @@ import { localDateOf } from "../rollover/rolloverDay.ts";
 import { categoryCounts, type AgentWikiSnapshot } from "./agentView.ts";
 import { lintWiki, type CurrentSource, type LintAppliedClaim } from "./lint.ts";
 import { markersIn, wikilinksIn } from "./markdown.ts";
-import { parsePagePlan, verifyPagePlan, type AppliedClaim, type PendingClaim } from "./plan.ts";
+import {
+  autoHoldReason,
+  parsePagePlan,
+  verifyPagePlan,
+  type AppliedClaim,
+  type HeldReason,
+  type PendingClaim,
+} from "./plan.ts";
 import {
   DEFAULT_WIKI_RULES,
   extractPrompt,
@@ -221,6 +228,8 @@ interface PagePlanRecord {
   outcome: WikiPagePlanOutcome;
   problems: string[];
   revisionAfter: number | null;
+  heldReason?: HeldReason;
+  autoApplied?: boolean;
 }
 
 interface RunResult {
@@ -317,22 +326,27 @@ const countsOfRun = (row: WikiStore.WikiRunRow): WikiRunCounts => {
       (waiting, plan) => waiting + plan.used.length + plan.unused.length,
       0,
     ),
+    pagesHeld: pending.filter((plan) => plan.heldReason !== undefined).length,
   };
 };
 
-const toRunSummary = (row: WikiStore.WikiRunRow): WikiRunSummary => ({
-  runId: row.runId,
-  kind: row.kind as WikiRunKind,
-  trigger: row.trigger as WikiRunTrigger,
-  state: row.state as WikiRunState,
-  localDate: row.localDate,
-  calls: row.calls,
-  createdAt: row.createdAt,
-  appliedAt: row.appliedAt,
-  summary: row.summary,
-  undoesRunId: row.undoesRunId,
-  counts: countsOfRun(row),
-});
+const toRunSummary = (row: WikiStore.WikiRunRow): WikiRunSummary => {
+  const autoApplied = parsePlans(row.planJson).some((plan) => plan.autoApplied === true);
+  return {
+    runId: row.runId,
+    kind: row.kind as WikiRunKind,
+    trigger: row.trigger as WikiRunTrigger,
+    state: row.state as WikiRunState,
+    localDate: row.localDate,
+    calls: row.calls,
+    createdAt: row.createdAt,
+    appliedAt: row.appliedAt,
+    summary: row.summary,
+    undoesRunId: row.undoesRunId,
+    ...(autoApplied ? { autoApplied: true } : {}),
+    counts: countsOfRun(row),
+  };
+};
 
 const toPagePlanView = (
   plan: PagePlanRecord,
@@ -353,6 +367,9 @@ const toPagePlanView = (
   }),
   outcome: plan.outcome,
   problems: plan.problems,
+  ...(plan.outcome === "pending" && plan.heldReason !== undefined
+    ? { heldReason: plan.heldReason }
+    : {}),
 });
 
 interface PageCounts {
@@ -1542,12 +1559,35 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       pendingUnits,
       startedAt: nowAtStart,
     });
+    if (run.trigger === "daily" && state === "planned") {
+      const info = yield* adapter.readScope(scopeId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(`${adapter.name}.auto-apply-scope-read-failed`, {
+            scopeId,
+            runId: input.runId,
+            cause,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      if (info !== null && info.autoApply && info.wikiEnabled && !info.archived) {
+        yield* applyRunWith(scopeId, input.runId, { auto: true }).pipe(
+          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            Effect.logWarning(`${adapter.name}.auto-apply-failed`, {
+              scopeId,
+              runId: input.runId,
+              cause,
+            }),
+          ),
+        );
+      }
+    }
   });
 
-  const applyRun = Effect.fn(`${adapter.name}.applyRun`)(function* (
+  const applyRunWith = Effect.fnUntraced(function* (
     scopeId: string,
     runId: string,
-    slugs?: ReadonlyArray<string>,
+    options: { readonly slugs?: ReadonlyArray<string>; readonly auto: boolean },
   ) {
     const run = yield* WikiStore.readRun(scopeOf(scopeId), runId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
@@ -1559,8 +1599,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       return yield* new SuiteWikiError({ reason: "This run is not ready to apply." });
     }
     const plans = parsePlans(run.planJson);
+    const result = parseResult(run.resultJson);
     const selected = (plan: PagePlanRecord) =>
-      plan.outcome === "pending" && (slugs === undefined || slugs.includes(plan.slug));
+      plan.outcome === "pending" &&
+      (options.slugs === undefined || options.slugs.includes(plan.slug));
     const committed = yield* adapter
       .fence(
         scopeId,
@@ -1569,6 +1611,20 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           const now = yield* nowIso;
           for (const plan of plans) {
             if (!selected(plan)) continue;
+            if (options.auto) {
+              const referenced = yield* WikiStore.listClaimsByIds(scopeOf(scopeId), [
+                ...plan.superseded,
+                ...plan.earlier,
+              ]);
+              const removedOwnerClaim = referenced.some((claim) => claim.sourceOrigin === "owner");
+              const heldReason = autoHoldReason(plan, removedOwnerClaim);
+              if (heldReason !== null) {
+                plan.heldReason = heldReason;
+                continue;
+              }
+            } else if (plan.heldReason !== undefined) {
+              delete plan.heldReason;
+            }
             const usedRows: WikiStore.WikiClaimRow[] = [];
             let problem: string | null = null;
             if (plan.isNew) {
@@ -1699,9 +1755,36 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             }
             yield* WikiStore.updateClaims(scopeOf(scopeId), updates);
             plan.outcome = "applied";
+            if (options.auto) plan.autoApplied = true;
           }
           const pending = plans.some((plan) => plan.outcome === "pending");
-          if (!pending) {
+          if (options.auto) {
+            const pendingClaimsAfter = yield* WikiStore.countPendingClaims(scopeOf(scopeId));
+            const appliedCount = plans.filter((plan) => plan.outcome === "applied").length;
+            const heldCount = plans.filter(
+              (plan) => plan.outcome === "pending" && plan.heldReason !== undefined,
+            ).length;
+            const summary = `${counted(result.sourcesRead, "source", "sources")}, ${counted(appliedCount, "page auto-applied", "pages auto-applied")}, ${counted(heldCount, "page held for review", "pages held for review")}, ${counted(pendingClaimsAfter, "claim waiting", "claims waiting")}${result.capped ? "; daily cap reached" : ""}`;
+            if (!pending) {
+              const applied = plans.some((plan) => plan.outcome === "applied");
+              yield* WikiStore.setRunState({
+                scope: scopeOf(scopeId),
+                runId,
+                state: applied ? "applied" : "rejected",
+                planJson: encodeJson(plans),
+                summary,
+                appliedAt: applied ? now : null,
+              });
+            } else {
+              yield* WikiStore.setRunState({
+                scope: scopeOf(scopeId),
+                runId,
+                state: "planned",
+                planJson: encodeJson(plans),
+                summary,
+              });
+            }
+          } else if (!pending) {
             const applied = plans.some((plan) => plan.outcome === "applied");
             yield* WikiStore.setRunState({
               scope: scopeOf(scopeId),
@@ -1726,6 +1809,17 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     }
     yield* adapter.refresh(scopeId);
     return yield* readRunDetail(scopeId, runId);
+  });
+
+  const applyRun = Effect.fn(`${adapter.name}.applyRun`)(function* (
+    scopeId: string,
+    runId: string,
+    slugs?: ReadonlyArray<string>,
+  ) {
+    return yield* applyRunWith(scopeId, runId, {
+      ...(slugs === undefined ? {} : { slugs }),
+      auto: false,
+    });
   });
 
   const rejectRun = Effect.fn(`${adapter.name}.rejectRun`)(function* (
@@ -1755,6 +1849,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             if (!selected(plan)) continue;
             plan.outcome = "rejected";
             plan.problems = [];
+            delete plan.heldReason;
           }
           const pending = plans.some((plan) => plan.outcome === "pending");
           if (!pending) {
@@ -1793,11 +1888,14 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     if (run === null) {
       return yield* new SuiteWikiError({ reason: "No wiki run with that id." });
     }
-    if (run.state !== "applied" || run.kind !== "ingest") {
-      return yield* new SuiteWikiError({ reason: "Only an applied run can be undone." });
-    }
     const allPlans = parsePlans(run.planJson);
     const plans = allPlans.filter((plan) => plan.outcome === "applied");
+    if (
+      run.kind !== "ingest" ||
+      (run.state !== "applied" && !(run.state === "planned" && plans.length > 0))
+    ) {
+      return yield* new SuiteWikiError({ reason: "Only an applied run can be undone." });
+    }
     if (plans.length === 0) {
       return yield* new SuiteWikiError({ reason: "This run applied no pages." });
     }
@@ -1933,7 +2031,9 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             runId,
             planJson: encodeJson(allPlans),
           });
-          yield* WikiStore.setRunUndone({ scope: scopeOf(scopeId), runId, now });
+          if (!allPlans.some((plan) => plan.outcome === "pending")) {
+            yield* WikiStore.setRunUndone({ scope: scopeOf(scopeId), runId, now });
+          }
           yield* WikiStore.insertRunRow({
             scope: scopeOf(scopeId),
             runId: undoRunId,

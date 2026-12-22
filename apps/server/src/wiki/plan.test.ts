@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
 import {
+  autoHoldReason,
   parsePagePlan,
   verifyPagePlan,
   type AppliedClaim,
@@ -411,4 +412,41 @@ it("rejects malformed plans", () => {
   assert.isFalse(oversize.ok);
   if (oversize.ok) return;
   assert.include(oversize.problem, "16000");
+});
+
+it("autoHoldReason maps owner, contradiction and checks in order", () => {
+  const finding = (kind: "owner_conflict" | "contradiction" | "gap") => ({
+    kind,
+    slug: "page",
+    detail: "detail",
+  });
+  assert.isNull(autoHoldReason({ findings: [], droppedParagraphs: 0 }, false));
+  assert.equal(autoHoldReason({ findings: [], droppedParagraphs: 0 }, true), "owner");
+  assert.equal(
+    autoHoldReason({ findings: [finding("owner_conflict")], droppedParagraphs: 0 }, false),
+    "owner",
+  );
+  assert.equal(
+    autoHoldReason({ findings: [finding("contradiction")], droppedParagraphs: 0 }, false),
+    "contradiction",
+  );
+  assert.equal(
+    autoHoldReason(
+      { findings: [finding("owner_conflict"), finding("contradiction")], droppedParagraphs: 0 },
+      false,
+    ),
+    "owner",
+  );
+  assert.equal(
+    autoHoldReason(
+      { findings: [finding("contradiction"), finding("gap")], droppedParagraphs: 0 },
+      false,
+    ),
+    "contradiction",
+  );
+  assert.equal(
+    autoHoldReason({ findings: [finding("gap")], droppedParagraphs: 0 }, false),
+    "checks",
+  );
+  assert.equal(autoHoldReason({ findings: [], droppedParagraphs: 1 }, false), "checks");
 });

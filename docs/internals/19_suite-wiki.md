@@ -2,7 +2,7 @@
 
 The wiki compiles a scope's sources into linked pages: Suite memory, Suite Artifacts, done Kanban cards, and finished member reports for a Suite, and project memory and project Artifacts for a project. [WikiEngine.ts](../../apps/server/src/wiki/WikiEngine.ts) runs the pipeline behind a scope adapter, [SuiteWiki.ts](../../apps/server/src/wiki/SuiteWiki.ts) and [ProjectWiki.ts](../../apps/server/src/wiki/ProjectWiki.ts) wire Suites and projects, [WikiStore.ts](../../apps/server/src/wiki/WikiStore.ts) owns the tables, [prompts.ts](../../apps/server/src/wiki/prompts.ts) holds the model-facing text, and [plan.ts](../../apps/server/src/wiki/plan.ts) verifies a plan before it can apply. Each scope's wiki is off by default.
 
-A scope can opt in to a `daily` schedule. The daily pass runs each scheduled Suite and project once per local day, on the first scheduler tick after a server start (the last pass date is kept in memory, not persisted) and on the first tick in each later local day, even when daily rollover is off. The per-scope daily uniqueness stops a second daily run that day. It uses the unattended limits and stops at the reviewable plan: it never applies pages. It starts no run and spends no model calls when no source changed and the newest ingest run is still waiting for review (`planned`), or when no source changed and no claims are pending. A new or changed source starts a run.
+A scope can opt in to a `daily` schedule. The daily pass runs each scheduled Suite and project once per local day, on the first scheduler tick after a server start (the last pass date is kept in memory, not persisted) and on the first tick in each later local day, even when daily rollover is off. The per-scope daily uniqueness stops a second daily run that day. It uses the unattended limits. With review-first (`daily`) it stops at the reviewable plan and never applies pages. With build-and-apply (`daily-apply`, `autoApply`) a daily run applies clean pages by itself and holds risky pages for review; a user-triggered run never auto-applies. It starts no run and spends no model calls when no source changed and the newest ingest run is still waiting for review (`planned`), or when no source changed and no claims are pending. A new or changed source starts a run.
 
 ## Sources are read-only
 
@@ -63,9 +63,9 @@ Both checks are needed. A seal changes the state and keeps the epoch; a takeover
 
 ## Review gates apply
 
-A page never applies without a person. Apply and reject work per page. Reject leaves the page's claims pending, so a later run can propose them again. Agents read the pages that passed this gate, through the tools below.
+A daily run with auto-apply on applies a pending page only when its plan is clean: no owner citation is removed, no contradiction or other finding is present, and no paragraph was dropped. A held page stays pending with its `heldReason` (`owner`, `contradiction` or `checks`) and waits for a person. Apply and reject work per page. Reject leaves the page's claims pending, so a later run can propose them again. Agents read the pages that passed this gate, through the tools below.
 
-Undo is all-or-nothing for one applied ingest run. It refuses when any page in the run has a newer revision than the one the run wrote.
+Undo covers an applied ingest run and a partly applied planned run. It refuses when any applied page in the run has a newer revision than the one the run wrote. A partly applied run stays planned after undo while held pages remain pending.
 
 ## Rendered views
 

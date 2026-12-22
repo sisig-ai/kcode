@@ -53,6 +53,7 @@ interface Harness {
   failGeneration: boolean;
   generationErrorDetail: string | null;
   duringGenerate: Effect.Effect<void> | null;
+  duringRefresh: Effect.Effect<void> | null;
   refreshCount: number;
 }
 
@@ -155,6 +156,7 @@ const makeTest = (options: MakeTestOptions = {}) => {
     failGeneration: false,
     generationErrorDetail: null,
     duringGenerate: null,
+    duringRefresh: null,
     refreshCount: 0,
   };
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -171,8 +173,9 @@ const makeTest = (options: MakeTestOptions = {}) => {
     ...(options.wiki === undefined ? {} : { wiki: options.wiki }),
   });
   const suites = Layer.mock(SuiteService.SuiteService)({
-    refresh: Effect.sync(() => {
+    refresh: Effect.gen(function* () {
       harness.refreshCount += 1;
+      if (harness.duringRefresh !== null) yield* harness.duringRefresh;
     }) as never,
   });
   const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -695,6 +698,7 @@ it.effect(
             : "";
         harness.replies.push("not json", extractReply(units));
         yield* TestClock.setTime(BASE_MS);
+        yield* wiki.setSchedule(SUITE, "daily", true);
         yield* wiki.synthesize(SUITE);
         yield* drain(300);
         const localDate = "2026-07-10";
@@ -1371,6 +1375,70 @@ it.effect("an epoch bump during the model call fails the run and writes no page"
     }),
   );
 });
+
+it.effect(
+  "a daily auto-apply run writes nothing when the lease is standby or moves before the auto step",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* seedMemory(sql, "fact", "One durable fact goes here.");
+        yield* TestClock.setTime(BASE_MS);
+        assert.equal(yield* wiki.setSchedule(SUITE, "daily", true), "daily");
+        yield* sql`
+        INSERT INTO control_plane_leases (scope_id, epoch, owner_environment_id, state, updated_at)
+        VALUES ('suite:suite-1', 1, 'environment', 'standby', ${iso(BASE_MS)})
+      `;
+        const refused = yield* Effect.flip(wiki.synthesize(SUITE, { trigger: "daily" }));
+        assert.equal(refused._tag, "SuiteWikiError");
+        assert.lengthOf(yield* pageRows(sql), 0);
+        assert.lengthOf(yield* runRows(sql), 0);
+        assert.lengthOf(harness.calls, 0);
+
+        yield* sql`DELETE FROM control_plane_leases WHERE scope_id = 'suite:suite-1'`;
+        const scopeId = suiteScopeId(SUITE);
+        yield* sql`
+        INSERT INTO control_plane_leases (scope_id, epoch, owner_environment_id, state, updated_at)
+        VALUES (${scopeId}, 1, 'environment', 'active', ${iso(BASE_MS)})
+      `;
+        harness.duringRefresh = sql`
+        UPDATE control_plane_leases SET epoch = epoch + 1
+        WHERE scope_id = ${scopeId}
+          AND EXISTS (SELECT 1 FROM wiki_runs WHERE suite_id = ${SUITE} AND state = 'planned')
+      `.pipe(Effect.orDie);
+        harness.replies.push(
+          extractReply([
+            {
+              unit: "u1",
+              claims: [
+                claim({
+                  text: "One durable fact goes here.",
+                  quote: "One durable fact goes here.",
+                  newPage: newPage("fact", "Fact", "entities"),
+                }),
+              ],
+            },
+          ]),
+          weaveReply({
+            edits: [{ op: "add_section", path: "Notes", text: "Fact text. [^c1]" }],
+          }),
+        );
+        const started = yield* wiki.synthesize(SUITE, { trigger: "daily" });
+        assert.isTrue(started.started);
+        yield* drain();
+        assert.lengthOf(yield* pageRows(sql), 0);
+        const runs = yield* runRows(sql);
+        assert.lengthOf(runs, 1);
+        assert.equal(runs[0]?.state, "failed");
+        assert.equal(runs[0]?.summary, "This Suite moved to another machine.");
+        const claims = yield* claimRows(sql);
+        assert.lengthOf(claims, 1);
+        assert.equal(claims[0]?.state, "pending");
+      }),
+    );
+  },
+);
 
 it.effect("rejects one page, applies the other, and undoes it", () => {
   const test = makeTest();
