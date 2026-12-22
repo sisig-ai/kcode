@@ -1514,12 +1514,23 @@ it.effect("rejects one page, applies the other, and undoes it", () => {
       assert.equal(undoneDetail.run.counts?.pagesRestored, 1);
       assert.equal(undoneDetail.run.counts?.claimsWaiting, 0);
       const runs = yield* wiki.listRuns(SUITE);
-      const undoRun = runs.find((run) => run.kind === "undo");
-      assert.isDefined(undoRun);
-      assert.equal(undoRun?.counts?.pagesRestored, 1);
-      assert.equal(undoRun?.counts?.pagesApplied, 0);
-      assert.equal(undoRun?.counts?.claimsWaiting, 0);
-      assert.equal(undoRun?.summary, `Undid ${runId.slice(0, 8)}: 1 page restored`);
+      const undoRuns = runs.filter((run) => run.kind === "undo");
+      assert.lengthOf(undoRuns, 1);
+      assert.equal(undoRuns[0]?.counts?.pagesRestored, 1);
+      assert.equal(undoRuns[0]?.counts?.pagesApplied, 0);
+      assert.equal(undoRuns[0]?.counts?.claimsWaiting, 0);
+      assert.equal(undoRuns[0]?.summary, `Undid ${runId.slice(0, 8)}: 1 page restored`);
+
+      const runsBeforeSecondUndo = yield* runRows(sql);
+      const pagesBeforeSecondUndo = yield* pageRows(sql);
+      const claimsBeforeSecondUndo = yield* claimRows(sql);
+      const secondUndo = yield* Effect.flip(wiki.undoRun(SUITE, runId));
+      assert.equal(secondUndo._tag, "SuiteWikiError");
+      assert.include(secondUndo.message, "Only an applied run can be undone.");
+      assert.deepEqual(yield* runRows(sql), runsBeforeSecondUndo);
+      assert.deepEqual(yield* pageRows(sql), pagesBeforeSecondUndo);
+      assert.deepEqual(yield* claimRows(sql), claimsBeforeSecondUndo);
+      assert.deepEqual(yield* wiki.readRun(SUITE, runId), undoneDetail);
 
       // A later revision of the page refuses the whole undo.
       yield* seedMemory(sql, "gamma", "Gamma page fact is durable.");

@@ -262,6 +262,29 @@ const parsePlans = (json: string | null): PagePlanRecord[] => {
   }
 };
 
+// Claims only a person may apply: they sit in a plan the user undid or rejected, or in a plan still waiting for review.
+const reviewOwnedClaims = (
+  runs: ReadonlyArray<WikiStore.WikiRunRow>,
+  exceptRunId: string | null,
+): { readonly undone: ReadonlySet<string>; readonly waiting: ReadonlySet<string> } => {
+  const undone = new Set<string>();
+  const waiting = new Set<string>();
+  for (const run of runs) {
+    if (run.kind !== "ingest" || run.runId === exceptRunId) continue;
+    for (const plan of parsePlans(run.planJson)) {
+      if (plan.outcome === "undone" || plan.outcome === "rejected") {
+        for (const used of plan.used) undone.add(used.claimId);
+      } else if (
+        plan.outcome === "pending" ||
+        (plan.outcome === "skipped" && plan.heldReason !== undefined)
+      ) {
+        for (const used of plan.used) waiting.add(used.claimId);
+      }
+    }
+  }
+  return { undone, waiting };
+};
+
 const parseResult = (json: string | null): RunResult => {
   if (json === null) return emptyResult();
   try {
@@ -915,10 +938,33 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
         );
         if (pendingClaims === 0) return { runId: null, started: false };
-        const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
-          Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
-        );
-        if (latestIngest?.state === "planned") return { runId: null, started: false };
+        if (info.autoApply) {
+          const pending = yield* WikiStore.listPendingClaims(scopeOf(scopeId)).pipe(
+            Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+          );
+          const reviewOwned = reviewOwnedClaims(
+            yield* WikiStore.listAllRuns(scopeOf(scopeId)).pipe(
+              Effect.mapError(
+                () => new SuiteWikiError({ reason: "Could not start the wiki run." }),
+              ),
+            ),
+            null,
+          );
+          const open = pending.filter((claim) => claim.targetSlug !== STANDING_ORDERS_SLUG);
+          if (
+            open.every(
+              (claim) =>
+                reviewOwned.undone.has(claim.claimId) || reviewOwned.waiting.has(claim.claimId),
+            )
+          ) {
+            return { runId: null, started: false };
+          }
+        } else {
+          const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
+            Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+          );
+          if (latestIngest?.state === "planned") return { runId: null, started: false };
+        }
       }
     }
     const epoch = yield* adapter.startEpoch(scopeId);
@@ -1603,23 +1649,20 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const selected = (plan: PagePlanRecord) =>
       plan.outcome === "pending" &&
       (options.slugs === undefined || options.slugs.includes(plan.slug));
+    const reviewOwned = options.auto
+      ? reviewOwnedClaims(
+          yield* WikiStore.listAllRuns(scopeOf(scopeId)).pipe(
+            Effect.mapError(() => new SuiteWikiError({ reason: "Could not apply the wiki run." })),
+          ),
+          runId,
+        )
+      : { undone: new Set<string>(), waiting: new Set<string>() };
     const committed = yield* adapter
       .fence(
         scopeId,
         run.epoch,
         Effect.gen(function* () {
           const now = yield* nowIso;
-          const undoneClaimIds = options.auto
-            ? new Set(
-                (yield* WikiStore.listAllRuns(scopeOf(scopeId)))
-                  .filter((candidate) => candidate.kind === "ingest")
-                  .flatMap((candidate) =>
-                    parsePlans(candidate.planJson)
-                      .filter((plan) => plan.outcome === "undone")
-                      .flatMap((plan) => plan.used.map((used) => used.claimId)),
-                  ),
-              )
-            : new Set<string>();
           for (const plan of plans) {
             if (!selected(plan)) continue;
             if (options.auto) {
@@ -1628,16 +1671,27 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                 ...plan.earlier,
               ]);
               const removedOwnerClaim = referenced.some((claim) => claim.sourceOrigin === "owner");
+              const usedClaims = yield* WikiStore.listClaimsByIds(
+                scopeOf(scopeId),
+                plan.used.map((used) => used.claimId),
+              );
+              const addsToOwnerPage =
+                !plan.isNew &&
+                plan.pageId !== null &&
+                usedClaims.some((claim) => claim.sourceOrigin !== "owner") &&
+                (yield* WikiStore.listAppliedClaimsForPage(scopeOf(scopeId), plan.pageId)).some(
+                  (claim) => claim.sourceOrigin === "owner",
+                );
               const heldReason = autoHoldReason(plan, {
                 removedOwnerClaim,
-                usesUndoneClaim: plan.used.some((used) => undoneClaimIds.has(used.claimId)),
+                addsToOwnerPage,
+                usesUndoneClaim: plan.used.some((used) => reviewOwned.undone.has(used.claimId)),
+                usesWaitingClaim: plan.used.some((used) => reviewOwned.waiting.has(used.claimId)),
               });
               if (heldReason !== null) {
                 plan.heldReason = heldReason;
                 continue;
               }
-            } else if (plan.heldReason !== undefined) {
-              delete plan.heldReason;
             }
             const usedRows: WikiStore.WikiClaimRow[] = [];
             let problem: string | null = null;
@@ -1769,6 +1823,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             }
             yield* WikiStore.updateClaims(scopeOf(scopeId), updates);
             plan.outcome = "applied";
+            delete plan.heldReason;
             if (options.auto) plan.autoApplied = true;
           }
           const pending = plans.some((plan) => plan.outcome === "pending");
@@ -1784,7 +1839,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
               yield* WikiStore.setRunState({
                 scope: scopeOf(scopeId),
                 runId,
-                state: applied ? "applied" : "rejected",
+                state: applied ? "applied" : "noop",
                 planJson: encodeJson(plans),
                 summary,
                 appliedAt: applied ? now : null,

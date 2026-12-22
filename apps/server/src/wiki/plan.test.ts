@@ -414,15 +414,24 @@ it("rejects malformed plans", () => {
   assert.include(oversize.problem, "16000");
 });
 
-it("autoHoldReason maps owner, contradiction, undone and checks in order", () => {
+it("autoHoldReason maps owner, contradiction, undone, waiting and checks in order", () => {
   const finding = (kind: "owner_conflict" | "contradiction" | "gap") => ({
     kind,
     slug: "page",
     detail: "detail",
   });
-  const context = (overrides: { removedOwnerClaim?: boolean; usesUndoneClaim?: boolean } = {}) => ({
+  const context = (
+    overrides: {
+      removedOwnerClaim?: boolean;
+      addsToOwnerPage?: boolean;
+      usesUndoneClaim?: boolean;
+      usesWaitingClaim?: boolean;
+    } = {},
+  ) => ({
     removedOwnerClaim: false,
+    addsToOwnerPage: false,
     usesUndoneClaim: false,
+    usesWaitingClaim: false,
     ...overrides,
   });
   const plan = (findings: ReadonlyArray<ReturnType<typeof finding>>, droppedParagraphs = 0) => ({
@@ -431,6 +440,7 @@ it("autoHoldReason maps owner, contradiction, undone and checks in order", () =>
   });
   assert.isNull(autoHoldReason(plan([]), context()));
   assert.equal(autoHoldReason(plan([]), context({ removedOwnerClaim: true })), "owner");
+  assert.equal(autoHoldReason(plan([]), context({ addsToOwnerPage: true })), "owner");
   assert.equal(autoHoldReason(plan([finding("owner_conflict")]), context()), "owner");
   assert.equal(autoHoldReason(plan([finding("contradiction")]), context()), "contradiction");
   assert.equal(
@@ -438,12 +448,21 @@ it("autoHoldReason maps owner, contradiction, undone and checks in order", () =>
     "owner",
   );
   assert.equal(
+    autoHoldReason(plan([finding("owner_conflict")]), context({ addsToOwnerPage: true })),
+    "owner",
+  );
+  assert.equal(
     autoHoldReason(plan([finding("contradiction"), finding("gap")]), context()),
     "contradiction",
   );
   assert.equal(autoHoldReason(plan([]), context({ usesUndoneClaim: true })), "undone");
+  assert.equal(autoHoldReason(plan([]), context({ usesWaitingClaim: true })), "waiting");
   assert.equal(
     autoHoldReason(plan([]), context({ removedOwnerClaim: true, usesUndoneClaim: true })),
+    "owner",
+  );
+  assert.equal(
+    autoHoldReason(plan([]), context({ addsToOwnerPage: true, usesWaitingClaim: true })),
     "owner",
   );
   assert.equal(
@@ -454,6 +473,22 @@ it("autoHoldReason maps owner, contradiction, undone and checks in order", () =>
     autoHoldReason(plan([finding("gap")]), context({ usesUndoneClaim: true })),
     "undone",
   );
+  assert.equal(
+    autoHoldReason(plan([], 1), context({ usesUndoneClaim: true, usesWaitingClaim: true })),
+    "undone",
+  );
+  assert.equal(
+    autoHoldReason(
+      plan([finding("gap")]),
+      context({ usesUndoneClaim: true, usesWaitingClaim: true }),
+    ),
+    "undone",
+  );
+  assert.equal(
+    autoHoldReason(plan([finding("gap")]), context({ usesWaitingClaim: true })),
+    "waiting",
+  );
+  assert.equal(autoHoldReason(plan([], 1), context({ usesWaitingClaim: true })), "waiting");
   assert.equal(autoHoldReason(plan([finding("gap")]), context()), "checks");
   assert.equal(autoHoldReason(plan([], 1), context()), "checks");
   assert.equal(
