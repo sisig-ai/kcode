@@ -22,7 +22,7 @@ Turn on **Apply automatically**, next to **Compile daily**, to let a daily run a
 
 A daily run applies a page by itself only when every check passed. A page waits for your review instead when:
 
-- the page cites one of your decisions and the change comes from another source, or the change would rewrite a paragraph that cites your decision,
+- the change would put another source on a page that cites one of your decisions, or would rewrite or leave out one of your decisions,
 - two sources disagree about it,
 - it brings back a change you undid or rejected,
 - an earlier run already left the same change for your review, or
@@ -32,7 +32,7 @@ The run list marks these runs **Auto-applied** and shows how many pages are held
 
 **Undo this run** reverts everything an automatic run applied, even while some of its pages still wait for review. Undo works until a later change touches one of the run's pages. A change you undo or reject is never applied automatically again; it comes back only as a page for you to review.
 
-A plan that was already waiting when you turned the switch on stays in review. An automatic run cannot tell that a new page disagrees with one of your decisions unless a page already cites that decision, so check **Standing orders** when a new page looks wrong.
+A plan that was already waiting when you turned the switch on stays in review. A page built only from your own decisions is applied. An automatic run cannot tell that a page disagrees with one of your decisions when the page cites none of them, so check **Standing orders** when a page looks wrong.
 
 On a Suite shared with a linked machine, only the machine that currently runs the Suite compiles and applies.
 
