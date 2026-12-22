@@ -747,7 +747,6 @@
   "08570ee0982df89d": "Wird gekoppelt...",
   "085aec0fdfd19427": "Commits & Pull Requests",
   "086390aaf8ac8864": "Skills im Slash-Menü anzeigen",
-  "08639a14f534cbd7": "KCode kompiliert ein belegtes Wiki aus den Erinnerungen, Artifacts und abgeschlossenen Thread-Berichten dieser Suite. Nichts ändert sich, bis du es prüfst.",
   "0868ef671189f03c": "Fehlgeschlagen",
   "086b6cef06dbbd41": "Diese Titel passen bereits zu ihren Threads.",
   "086f5a6d6476d383": [
@@ -780,6 +779,7 @@
     " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."
   ],
   "08a28ed80a139ef7": "Diese Suite hat noch kein Wiki",
+  "ee519992acccd2aa": "KCode kompiliert ein belegtes Wiki aus den Erinnerungen, Artifacts und abgeschlossenen Thread-Berichten dieser Suite. Nichts ändert sich, bis du es prüfst, außer Automatisch anwenden ist eingeschaltet.",
   "08a29ac62ed7b44d": "Loslösen",
   "08a52827eb121ee5": "Erweiterung installiert",
   "08a665e9d68c0120": "Verbindung zur Live-Transkription fehlgeschlagen.",
@@ -1224,6 +1224,8 @@
   ],
   "0d056a98f0a43182": "Der Zusammenfassungsschlüssel muss einen gültigen Anfrage-Platzhalter enthalten.",
   "0d0cbeed36c0889b": "Kompiliertes Wiki",
+  "806e04bda4618e77": "KCode kompiliert ein belegtes Wiki aus den Erinnerungen, Artefakten und abgeschlossenen Thread-Berichten einer Suite, wenn du es anforderst, oder einmal täglich, wenn Täglich kompilieren eingeschaltet ist. Nichts ändert sich, bis du es prüfst, außer Automatisch anwenden ist eingeschaltet.",
+  "1fcf872934f06ff5": "KCode kompiliert ein belegtes Wiki aus den Erinnerungen und Artefakten eines Projekts, wenn du es anforderst, oder einmal täglich, wenn Täglich kompilieren eingeschaltet ist. Nichts ändert sich, bis du es prüfst, außer Automatisch anwenden ist eingeschaltet.",
   "0d0ebe731397aaf5": "Ausgabe",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -4456,6 +4458,7 @@
   "30744965b7824336": "Aus",
   "3077560fdab78024": "Geplante Aufgaben verwalten",
   "307e1b04261c572e": ["Täglich kompilieren für ", ["suite"]],
+  "6b1aca4d9bc9a620": ["Automatisch anwenden für ", ["suite"]],
   "3086508951da85a5": "Dateien auschecken",
   "3086b6040d9dca6a": "Was kann die App?",
   "308e55392bd026ba": [
@@ -7308,6 +7311,8 @@
   "4af9ddcb8e34d86e": "Diese Design-Erweiterung ist zu groß für einen sicheren Import.",
   "4afab85ec995a8cb": "Aktueller Treffer",
   "4afd8160a8fd8615": "Einmal am Tag kompiliert KCode neue Erinnerungen und Artefakte zu vorgeschlagenen Wiki-Änderungen und wartet auf deine Prüfung. Verwendet Modellaufrufe.",
+  "dd019b12c9275539": "Automatisch anwenden",
+  "80412333a894faca": "Tägliche Läufe wenden die Seiten an, die jede Prüfung bestehen. Eine Seite, die eine deiner Entscheidungen betrifft, deren Quellen sich widersprechen oder die eine Prüfung nicht besteht, wartet auf deine Prüfung. Du kannst jeden Lauf rückgängig machen.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -11727,7 +11732,6 @@
   "7695b309fcb3dad0": "Video nicht verfügbar",
   "769900ef67f85f5f": "Die Hintergrundarbeit dieser Suite konnte nicht pausiert werden.",
   "769c0da063acca07": "Drücke Enter, um diesen Ordner zu erstellen und als Projekt hinzuzufügen.",
-  "769d0caac461d7c9": "KCode kompiliert aus den Erinnerungen und Artefakten dieses Projekts ein belegtes Wiki und nutzt dabei das Modell des neuesten Threads des Projekts, sofern in Einstellungen → Wiki kein Wiki-Modell festgelegt ist; nichts ändert sich, bis du es prüfst.",
   "76a2280b1b70b042": "Oder eigene Anmeldedaten verwenden",
   "76a265aaea458a65": "Automatische Aufnahme ist nicht verfügbar",
   "76a47af86c88471b": "Diese Arbeitsmappe überschreitet das Vorschaulimit: 2 Millionen Zellen oder 8 Millionen Rasterpositionen.",
@@ -12410,6 +12414,7 @@
     ]
   ],
   "7c72f9ef33578246": ["Täglich kompilieren für ", ["project"]],
+  "183e65b02b3c0aa9": ["Automatisch anwenden für ", ["project"]],
   "7c77c69eb7aa0d05": "Verbinde eine Umgebung, um die Nutzung zu sehen.",
   "7c785ec68fc205f5": "Wird gespeichert…",
   "7c7b5c33688f7dbc": [
@@ -12712,6 +12717,7 @@
   "7f8baa751c911108": "Hinweisdetails",
   "7f9082282b6178fe": "Warnung",
   "7f950e8526e232e5": "Wiki ausschalten",
+  "5a6326717a20ee5b": "Einmal am Tag kompiliert KCode neue Erinnerungen und Artefakte zu Wiki-Änderungen und wendet die Seiten an, die alle Prüfungen bestehen. Verwendet Modellaufrufe.",
   "7f9ba1635ae9dda1": "Workflow-Ausführungen",
   "7fa9827113b721e0": "Erweiterung aktualisieren",
   "7faa182e9651f8ac": [
@@ -15149,6 +15155,7 @@
   "9a12ec418f919ea5": "Programmpfad",
   "9a1a13a767a542fd": "Verlinkt von",
   "9a1a91bc2415efcd": "Täglich kompilieren",
+  "8b01c2e2bea116e2": "Automatisch anwenden",
   "9a22583e41ed17bc": [
     "KCode cannot install the relay client automatically on ",
     ["platform"],
@@ -16814,7 +16821,6 @@
   "a97964cc6a5c7b10": "Farben für Hinzufügungen und Löschungen wählen, einschließlich Änderungszahlen.",
   "a97d902d2ae15d65": [["count"], " Min."],
   "a98430e73239726f": "Projekt hinzufügen",
-  "a9863400ed901fe0": "KCode kompiliert ein belegtes Wiki aus den Erinnerungen und Artefakten eines Projekts, wenn du es anforderst, oder einmal täglich, wenn Täglich kompilieren eingeschaltet ist. Nichts ändert sich, bis du es prüfst.",
   "a995ac8a302b6845": "Farben & Designs",
   "a9985abc10c7d5b5": "Programmdatei ist erforderlich.",
   "a99a4d9b381db58c": "Expo-Host nicht überall gespeichert",
@@ -19181,6 +19187,12 @@
   "c1e039b61ec84041": "Die Claude-Einstellungen deiner Organisation schalten den Auto-Modus ab.",
   "c1e21a2592faaa88": "Tippe, um dein Projekt zu durchsuchen.",
   "c1e34dbee6fcc5d3": "Rückgängig gemacht",
+  "6454e5d76e22158f": "Automatisch angewendet",
+  "a2263909be76576d": [["count"], " zur Prüfung zurückgehalten"],
+  "b9ec4ef8cef47ae9": "Zur Prüfung zurückgehalten",
+  "e2934e26b707d22b": "Diese Änderung betrifft eine deiner Entscheidungen und wurde daher nicht automatisch angewendet.",
+  "4dbe2495194c59aa": "Die Quellen widersprechen sich hier, deshalb wurde die Änderung nicht automatisch angewendet.",
+  "03340e4ecac6214b": "Ein Teil dieser Änderung hat eine Prüfung nicht bestanden, deshalb wurde sie nicht automatisch angewendet.",
   "c1e424b1544bf550": "Details",
   "c1f54d3646d691c0": "Skills im Arbeitsbereich werden durchsucht...",
   "c20dc0afc7217fec": "automatisch pullen standard-branch aktueller checkout fast forward upstream",
@@ -22933,7 +22945,6 @@
       }
     ]
   ],
-  "e6ae0873e6b6c3bf": "KCode kompiliert ein belegtes Wiki aus den Erinnerungen, Artefakten und abgeschlossenen Thread-Berichten einer Suite, wenn du es anforderst, oder einmal täglich, wenn Täglich kompilieren eingeschaltet ist. Nichts ändert sich, bis du es prüfst.",
   "e6aeb62f76f62ea7": "Repository-Name unvollständig",
   "e6ba20b59a594ac7": "Nach Host filtern",
   "e6bd6b5bd5f8b71a": "Verwaiste Seiten",
@@ -24187,6 +24198,7 @@
   "f376b78c2218f894": "Öffne die Anbietereinrichtung, um dich anzumelden.",
   "f37e463f2a53cc01": "Deine installierten Designs haben sich während des Downloads dieses Pakets geändert. Versuche es erneut.",
   "f385e5871956257c": "Dieses Projekt hat noch kein Wiki",
+  "8f0b9c768d05e46a": "KCode kompiliert aus den Erinnerungen und Artefakten dieses Projekts ein belegtes Wiki und nutzt dabei das Modell des neuesten Threads des Projekts, sofern in Einstellungen → Wiki kein Wiki-Modell festgelegt ist; nichts ändert sich, bis du es prüfst, außer Automatisch anwenden ist eingeschaltet.",
   "f3867dc4375508d8": "Nebenchats",
   "f3884f4e29e50718": "Mit GitHub anmelden",
   "f38cfff76578bff1": "Meine Projekte finden",

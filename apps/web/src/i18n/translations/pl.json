@@ -801,7 +801,6 @@
   "08570ee0982df89d": "Parowanie...",
   "085aec0fdfd19427": "Commity i pull requesty",
   "086390aaf8ac8864": "Pokazuj umiejętności w menu slash",
-  "08639a14f534cbd7": "KCode kompiluje wiki z cytatami z pamięci, Artifacts i zakończonych raportów wątków tej Suite. Nic nie zmienia się, dopóki tego nie przejrzysz.",
   "0868ef671189f03c": "Niepowodzenie",
   "086b6cef06dbbd41": "Te tytuły już pasują do swoich wątków.",
   "086f5a6d6476d383": [
@@ -837,6 +836,7 @@
     ". Otwórz nowy terminal, aby z niego korzystać."
   ],
   "08a28ed80a139ef7": "Ta Suite nie ma jeszcze wiki",
+  "ee519992acccd2aa": "KCode kompiluje wiki z cytatami z pamięci, Artifacts i zakończonych raportów wątków tej Suite. Nic nie zmienia się, dopóki tego nie przejrzysz, chyba że włączono Stosuj automatycznie.",
   "08a29ac62ed7b44d": "Odepnij",
   "08a52827eb121ee5": "Rozszerzenie zainstalowane",
   "08a665e9d68c0120": "Nie udało się połączyć z transkrypcją na żywo.",
@@ -1318,6 +1318,8 @@
   ],
   "0d056a98f0a43182": "Klucz scalania musi zawierać prawidłowy placeholder żądania.",
   "0d0cbeed36c0889b": "Skompilowane wiki",
+  "806e04bda4618e77": "KCode kompiluje wiki z cytatami z pamięci, artefaktów i zakończonych raportów wątków Suite, gdy o to poprosisz, lub raz dziennie, gdy włączono Kompiluj codziennie. Nic nie zmienia się, dopóki tego nie przejrzysz, chyba że włączono Stosuj automatycznie.",
+  "1fcf872934f06ff5": "KCode kompiluje cytowane wiki z pamięci i artefaktów projektu, gdy o to poprosisz, lub raz dziennie, gdy włączono Kompiluj codziennie. Nic się nie zmienia, dopóki nie sprawdzisz, chyba że włączono Stosuj automatycznie.",
   "0d0ebe731397aaf5": "Wyjście",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -4716,6 +4718,7 @@
   "30744965b7824336": "Wyłączone",
   "3077560fdab78024": "Zarządzaj zaplanowanymi zadaniami",
   "307e1b04261c572e": ["Kompiluj codziennie dla ", ["suite"]],
+  "6b1aca4d9bc9a620": ["Stosuj automatycznie dla ", ["suite"]],
   "3086508951da85a5": "Checkout plików",
   "3086b6040d9dca6a": "Co może aplikacja?",
   "308e55392bd026ba": [
@@ -7740,6 +7743,8 @@
   "4af9ddcb8e34d86e": "To rozszerzenie motywu jest za duże, aby zaimportować je bezpiecznie.",
   "4afab85ec995a8cb": "Bieżące dopasowanie",
   "4afd8160a8fd8615": "Raz dziennie KCode kompiluje nową pamięć i artefakty w proponowane zmiany wiki i czeka na twoją recenzję. Używa wywołań modelu.",
+  "dd019b12c9275539": "Stosuj automatycznie",
+  "80412333a894faca": "Codzienne uruchomienia stosują strony, które przejdą każdą kontrolę. Strona, która dotyczy jednej z twoich decyzji, której źródła się różnią lub która nie przeszła kontroli, czeka na twoją recenzję. Możesz cofnąć każde uruchomienie.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -12468,7 +12473,6 @@
   "7695b309fcb3dad0": "Wideo niedostępne",
   "769900ef67f85f5f": "Nie udało się wstrzymać pracy w tle tego Suite.",
   "769c0da063acca07": "Naciśnij Enter, aby utworzyć ten folder i dodać go jako projekt.",
-  "769d0caac461d7c9": "KCode kompiluje cytowane wiki z pamięci i artefaktów tego projektu, używając modelu najnowszego wątku projektu, chyba że model wiki jest przypięty w Ustawienia → Wiki; nic się nie zmienia, dopóki nie sprawdzisz.",
   "76a2280b1b70b042": "Albo użyj własnych poświadczeń",
   "76a265aaea458a65": "Automatyczne przechwytywanie jest niedostępne",
   "76a47af86c88471b": "Ten skoroszyt przekracza limit podglądu: 2 miliony komórek lub 8 milionów pozycji siatki.",
@@ -13197,6 +13201,7 @@
     " otwarty"
   ],
   "7c72f9ef33578246": ["Kompiluj codziennie dla ", ["project"]],
+  "183e65b02b3c0aa9": ["Stosuj automatycznie dla ", ["project"]],
   "7c77c69eb7aa0d05": "Połącz środowisko, aby zobaczyć użycie.",
   "7c785ec68fc205f5": "Zapisywanie…",
   "7c7b5c33688f7dbc": [
@@ -13522,6 +13527,7 @@
   "7f8baa751c911108": "Szczegóły informacji",
   "7f9082282b6178fe": "Ostrzeżenie",
   "7f950e8526e232e5": "Wyłącz wiki",
+  "5a6326717a20ee5b": "Raz dziennie KCode kompiluje nową pamięć i artefakty w zmiany wiki i stosuje strony, które pomyślnie przejdą wszystkie kontrole. Używa wywołań modelu.",
   "7f9ba1635ae9dda1": "Uruchomienia workflowów",
   "7fa9827113b721e0": "Zaktualizuj rozszerzenie",
   "7faa182e9651f8ac": [
@@ -16096,6 +16102,7 @@
   "9a12ec418f919ea5": "Ścieżka pliku binarnego",
   "9a1a13a767a542fd": "Linkowane z",
   "9a1a91bc2415efcd": "Kompiluj codziennie",
+  "8b01c2e2bea116e2": "Stosuj automatycznie",
   "9a22583e41ed17bc": [
     "KCode cannot install the relay client automatically on ",
     ["platform"],
@@ -17905,7 +17912,6 @@
   "a97964cc6a5c7b10": "Wybierz kolory dla dodatków i usunięć, w tym liczników zmian.",
   "a97d902d2ae15d65": [["count"], "m"],
   "a98430e73239726f": "Dodaj projekt",
-  "a9863400ed901fe0": "KCode kompiluje cytowane wiki z pamięci i artefaktów projektu, gdy o to poprosisz, lub raz dziennie, gdy włączono Kompiluj codziennie. Nic się nie zmienia, dopóki nie sprawdzisz.",
   "a995ac8a302b6845": "Kolory i motywy",
   "a9985abc10c7d5b5": "Plik wykonywalny jest wymagany.",
   "a99a4d9b381db58c": "Host Expo nie został zapisany wszędzie",
@@ -20469,6 +20475,12 @@
   "c1e039b61ec84041": "Ustawienia Claude Twojej organizacji wyłączają tryb automatyczny.",
   "c1e21a2592faaa88": "Pisz, aby przeszukać cały projekt.",
   "c1e34dbee6fcc5d3": "Cofnięto",
+  "6454e5d76e22158f": "Zastosowano automatycznie",
+  "a2263909be76576d": [["count"], " wstrzymano do przeglądu"],
+  "b9ec4ef8cef47ae9": "Wstrzymano do przeglądu",
+  "e2934e26b707d22b": "Ta zmiana dotyczy jednej z twoich decyzji, więc nie została zastosowana automatycznie.",
+  "4dbe2495194c59aa": "Źródła się tu różnią, więc zmiana nie została zastosowana automatycznie.",
+  "03340e4ecac6214b": "Część tej zmiany nie przeszła kontroli, więc nie została zastosowana automatycznie.",
   "c1e424b1544bf550": "Szczegóły",
   "c1f54d3646d691c0": "Przeszukiwanie umiejętności obszaru roboczego...",
   "c20dc0afc7217fec": "automatyczny pull domyślna gałąź bieżący checkout fast forward upstream",
@@ -24472,7 +24484,6 @@
     ],
     "..."
   ],
-  "e6ae0873e6b6c3bf": "KCode kompiluje wiki z cytatami z pamięci, artefaktów i zakończonych raportów wątków Suite, gdy o to poprosisz, lub raz dziennie, gdy włączono Kompiluj codziennie. Nic nie zmienia się, dopóki tego nie przejrzysz.",
   "e6aeb62f76f62ea7": "Niekompletna nazwa repozytorium",
   "e6ba20b59a594ac7": "Filtruj według hosta",
   "e6bd6b5bd5f8b71a": "Strony osierocone",
@@ -25801,6 +25812,7 @@
   "f376b78c2218f894": "Otwórz konfigurację dostawcy, aby się zalogować.",
   "f37e463f2a53cc01": "Twoje zainstalowane motywy zmieniły się podczas pobierania tego pakietu. Spróbuj ponownie.",
   "f385e5871956257c": "Ten projekt nie ma jeszcze wiki",
+  "8f0b9c768d05e46a": "KCode kompiluje cytowane wiki z pamięci i artefaktów tego projektu, używając modelu najnowszego wątku projektu, chyba że model wiki jest przypięty w Ustawienia → Wiki; nic się nie zmienia, dopóki nie sprawdzisz, chyba że włączono Stosuj automatycznie.",
   "f3867dc4375508d8": "Czaty boczne",
   "f3884f4e29e50718": "Zaloguj się przez GitHub",
   "f38cfff76578bff1": "Znajdź moje projekty",

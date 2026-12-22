@@ -744,7 +744,6 @@
   "08570ee0982df89d": "Pareando...",
   "085aec0fdfd19427": "Commits e pull requests",
   "086390aaf8ac8864": "Mostrar skills no menu de barra",
-  "08639a14f534cbd7": "O KCode compila um wiki com citações a partir da memória, dos Artifacts e dos relatórios de threads concluídas desta Suite. Nada muda até você revisar.",
   "0868ef671189f03c": "Falhou",
   "086b6cef06dbbd41": "Esses títulos já combinam com as threads.",
   "086f5a6d6476d383": [
@@ -778,6 +777,7 @@
     ". Abra um novo terminal para usá-lo."
   ],
   "08a28ed80a139ef7": "Esta Suite ainda não tem wiki",
+  "ee519992acccd2aa": "O KCode compila um wiki com citações a partir da memória, dos Artifacts e dos relatórios de threads concluídas desta Suite. Nada muda até você revisar, a menos que Aplicar automaticamente esteja ativado.",
   "08a29ac62ed7b44d": "Desafixar",
   "08a52827eb121ee5": "Extensão instalada",
   "08a665e9d68c0120": "Não foi possível conectar à transcrição ao vivo.",
@@ -1225,6 +1225,8 @@
   ],
   "0d056a98f0a43182": "A chave de agrupamento deve conter um placeholder de requisição válido.",
   "0d0cbeed36c0889b": "Wiki compilado",
+  "806e04bda4618e77": "O KCode compila um wiki com citações a partir da memória, dos Artefatos e dos relatórios de threads concluídas de uma Suite quando você pede, ou uma vez por dia quando Compilar diariamente está ativado. Nada muda até você revisar, a menos que Aplicar automaticamente esteja ativado.",
+  "1fcf872934f06ff5": "O KCode compila um wiki citado a partir da memória e dos Artefatos de um projeto quando você pede, ou uma vez por dia quando Compilar diariamente está ativado. Nada muda até você revisar, a menos que Aplicar automaticamente esteja ativado.",
   "0d0ebe731397aaf5": "Saída",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -4470,6 +4472,7 @@
   "30744965b7824336": "Desativado",
   "3077560fdab78024": "Gerenciar tarefas agendadas",
   "307e1b04261c572e": ["Compilar diariamente para ", ["suite"]],
+  "6b1aca4d9bc9a620": ["Aplicar automaticamente para ", ["suite"]],
   "3086508951da85a5": "Fazer checkout dos arquivos",
   "3086b6040d9dca6a": "O que o app pode fazer?",
   "308e55392bd026ba": [
@@ -7280,6 +7283,8 @@
   "4af9ddcb8e34d86e": "Essa extensão de tema é grande demais para importar com segurança.",
   "4afab85ec995a8cb": "Resultado atual",
   "4afd8160a8fd8615": "Uma vez por dia, o KCode compila nova memória e Artefatos em alterações propostas do wiki e aguarda sua revisão. Usa chamadas ao modelo.",
+  "dd019b12c9275539": "Aplicar automaticamente",
+  "80412333a894faca": "Execuções diárias aplicam as páginas que passam em todas as verificações. Uma página que toca uma de suas decisões, cujas fontes discordam ou que falha em uma verificação aguarda sua revisão. Você pode desfazer qualquer execução.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -11705,7 +11710,6 @@
   "7695b309fcb3dad0": "Vídeo indisponível",
   "769900ef67f85f5f": "Não foi possível pausar o trabalho em segundo plano deste Suite.",
   "769c0da063acca07": "Pressione Enter para criar esta pasta e adicioná-la como projeto.",
-  "769d0caac461d7c9": "O KCode compila um wiki citado a partir da memória e dos Artefatos deste projeto, usando o modelo da thread mais recente do projeto, a menos que um modelo de wiki esteja fixado em Configurações → Wiki; nada muda até você revisar.",
   "76a2280b1b70b042": "Ou use suas próprias credenciais",
   "76a265aaea458a65": "A captura automática não está disponível",
   "76a47af86c88471b": "Esta pasta de trabalho excede o limite de pré-visualização: 2 milhões de células ou 8 milhões de posições na grade.",
@@ -12384,6 +12388,7 @@
     ]
   ],
   "7c72f9ef33578246": ["Compilar diariamente para ", ["project"]],
+  "183e65b02b3c0aa9": ["Aplicar automaticamente para ", ["project"]],
   "7c77c69eb7aa0d05": "Conecte um ambiente para ver o uso.",
   "7c785ec68fc205f5": "Salvando…",
   "7c7b5c33688f7dbc": [
@@ -12690,6 +12695,7 @@
   "7f8baa751c911108": "Detalhes do aviso",
   "7f9082282b6178fe": "Aviso",
   "7f950e8526e232e5": "Desativar wiki",
+  "5a6326717a20ee5b": "Uma vez por dia, o KCode compila nova memória e Artefatos em alterações do wiki e aplica as páginas que passam em todas as verificações. Usa chamadas ao modelo.",
   "7f9ba1635ae9dda1": "Execuções de workflow",
   "7fa9827113b721e0": "Atualizar a extensão",
   "7faa182e9651f8ac": [
@@ -15137,6 +15143,7 @@
   "9a12ec418f919ea5": "Caminho do binário",
   "9a1a13a767a542fd": "Vinculado de",
   "9a1a91bc2415efcd": "Compilar diariamente",
+  "8b01c2e2bea116e2": "Aplicar automaticamente",
   "9a22583e41ed17bc": [
     "KCode cannot install the relay client automatically on ",
     ["platform"],
@@ -16800,7 +16807,6 @@
   "a97964cc6a5c7b10": "Escolha as cores de adições e exclusões, incluindo as contagens de alterações.",
   "a97d902d2ae15d65": [["count"], "min"],
   "a98430e73239726f": "Adicionar projeto",
-  "a9863400ed901fe0": "O KCode compila um wiki citado a partir da memória e dos Artefatos de um projeto quando você pede, ou uma vez por dia quando Compilar diariamente está ativado. Nada muda até você revisar.",
   "a995ac8a302b6845": "Cores e temas",
   "a9985abc10c7d5b5": "O executável é obrigatório.",
   "a99a4d9b381db58c": "Host Expo não salvo em todos os ambientes",
@@ -19144,6 +19150,12 @@
   "c1e039b61ec84041": "As configurações do Claude da sua organização desativam o modo automático.",
   "c1e21a2592faaa88": "Digite para pesquisar em todo o projeto.",
   "c1e34dbee6fcc5d3": "Desfeito",
+  "6454e5d76e22158f": "Aplicado automaticamente",
+  "a2263909be76576d": [["count"], " aguardando revisão"],
+  "b9ec4ef8cef47ae9": "Aguardando revisão",
+  "e2934e26b707d22b": "Esta alteração toca uma de suas decisões, por isso não foi aplicada automaticamente.",
+  "4dbe2495194c59aa": "As fontes discordam aqui, por isso não foi aplicada automaticamente.",
+  "03340e4ecac6214b": "Parte desta alteração falhou em uma verificação, por isso não foi aplicada automaticamente.",
   "c1e424b1544bf550": "Detalhes",
   "c1f54d3646d691c0": "Pesquisando skills do workspace...",
   "c20dc0afc7217fec": "pull automático branch padrão checkout atual fast forward upstream",
@@ -22872,7 +22884,6 @@
     ],
     "..."
   ],
-  "e6ae0873e6b6c3bf": "O KCode compila um wiki com citações a partir da memória, dos Artefatos e dos relatórios de threads concluídas de uma Suite quando você pede, ou uma vez por dia quando Compilar diariamente está ativado. Nada muda até você revisar.",
   "e6aeb62f76f62ea7": "Nome do repositório incompleto",
   "e6ba20b59a594ac7": "Filtrar por host",
   "e6bd6b5bd5f8b71a": "Órfãs",
@@ -24137,6 +24148,7 @@
   "f376b78c2218f894": "Abra a configuração do provedor para entrar.",
   "f37e463f2a53cc01": "Seus temas instalados mudaram enquanto este pacote era baixado. Tente novamente.",
   "f385e5871956257c": "Este projeto ainda não tem wiki",
+  "8f0b9c768d05e46a": "O KCode compila um wiki citado a partir da memória e dos Artefatos deste projeto, usando o modelo da thread mais recente do projeto, a menos que um modelo de wiki esteja fixado em Configurações → Wiki; nada muda até você revisar, a menos que Aplicar automaticamente esteja ativado.",
   "f3867dc4375508d8": "Chats paralelos",
   "f3884f4e29e50718": "Entrar com o GitHub",
   "f38cfff76578bff1": "Encontrar meus projetos",

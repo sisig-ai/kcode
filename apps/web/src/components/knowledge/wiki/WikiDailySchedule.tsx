@@ -42,3 +42,44 @@ export function WikiDailyScheduleSwitch({
     />
   );
 }
+
+export function WikiAutoApplySwitch({
+  checked,
+  disabled,
+  ariaLabel,
+  onChange,
+  size = "sm",
+}: {
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly ariaLabel: string;
+  readonly onChange: (checked: boolean) => void;
+  readonly size?: "default" | "sm";
+}) {
+  return (
+    <SharedTooltipTrigger
+      render={
+        <label className="flex shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap text-muted-foreground text-xs">
+          <Switch
+            size={size}
+            checked={checked}
+            disabled={disabled}
+            onCheckedChange={(value) => onChange(Boolean(value))}
+            aria-label={ariaLabel}
+          />
+          <span>
+            <T>Apply automatically</T>
+          </span>
+        </label>
+      }
+      label={
+        <T>
+          Daily runs apply the pages that pass every check. A page that touches one of your
+          decisions, has sources that disagree, or fails a check waits for your review. You can undo
+          any run.
+        </T>
+      }
+      side="bottom"
+    />
+  );
+}

@@ -62,8 +62,11 @@ export function useSuiteWikiSource(environmentId: EnvironmentId, suite: ScopedSu
   const setEnabled = useStableCallback((enabled: boolean) =>
     setEnabledCommand({ environmentId: environmentId, input: { suiteId, enabled } }),
   );
-  const setSchedule = useStableCallback((schedule: "off" | "daily") =>
-    setScheduleCommand({ environmentId: environmentId, input: { suiteId, schedule } }),
+  const setSchedule = useStableCallback((schedule: "off" | "daily", autoApply?: boolean) =>
+    setScheduleCommand({
+      environmentId: environmentId,
+      input: { suiteId, schedule, ...(autoApply === undefined ? {} : { autoApply }) },
+    }),
   );
   const synthesize = useStableCallback(() =>
     synthesizeCommand({ environmentId: environmentId, input: { suiteId } }),
@@ -93,6 +96,7 @@ export function useSuiteWikiSource(environmentId: EnvironmentId, suite: ScopedSu
     scopeKey: `${environmentId}:${suiteId}`,
     refreshKey: suite.wiki?.stamp ?? "",
     schedule: suite.wiki?.schedule ?? "off",
+    autoApply: suite.wiki?.autoApply ?? false,
     commands: {
       index,
       readPage,
@@ -122,7 +126,7 @@ export function useSuiteWikiSource(environmentId: EnvironmentId, suite: ScopedSu
       emptyDescription: (
         <T>
           KCode compiles a cited wiki from this Suite's memory, Artifacts and finished thread
-          reports. Nothing changes until you review it.
+          reports. Nothing changes until you review it, unless Apply automatically is on.
         </T>
       ),
       loadErrorTitle: <T>I couldn't load this Suite's wiki.</T>,

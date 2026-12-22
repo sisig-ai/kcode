@@ -504,14 +504,15 @@ it("shows and toggles a Suite's stored daily wiki schedule with no pages", async
   });
 });
 
-it("gates Compile daily by the schedule permission", async () => {
+it("gates Compile daily and Apply automatically by the schedule permission", async () => {
   setup();
   state.canSetWikiSchedule = false;
   state.suites = [
     suite({
       wiki: {
         enabled: true,
-        schedule: "off",
+        schedule: "daily",
+        autoApply: true,
         pageCount: 0,
         lastRunAt: null,
         lastRunState: null,
@@ -524,6 +525,51 @@ it("gates Compile daily by the schedule permission", async () => {
   await expect
     .element(screen.getByRole("switch", { name: "Compile daily for Active suite" }))
     .toBeDisabled();
+  await expect
+    .element(screen.getByRole("switch", { name: "Apply automatically for Active suite" }))
+    .toBeDisabled();
+});
+
+it("shows and toggles a Suite's Apply automatically setting", async () => {
+  setup();
+  state.suites = [
+    suite({
+      wiki: {
+        enabled: true,
+        schedule: "daily",
+        autoApply: false,
+        pageCount: 0,
+        lastRunAt: null,
+        lastRunState: null,
+        stamp: "stamp-1",
+      },
+    }),
+  ];
+  state.wikiSetSchedule
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { schedule: "daily", autoApply: true },
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { schedule: "daily", autoApply: false },
+    });
+  await using screen = await render(panel());
+
+  const toggle = screen.getByRole("switch", { name: "Apply automatically for Active suite" });
+  await expect.element(toggle).not.toBeChecked();
+  await userEvent.click(toggle);
+  expect(state.wikiSetSchedule).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId: SuiteId.make("suite-1"), schedule: "daily", autoApply: true },
+  });
+  await expect.element(toggle).toBeChecked();
+  await userEvent.click(toggle);
+  expect(state.wikiSetSchedule).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { suiteId: SuiteId.make("suite-1"), schedule: "daily", autoApply: false },
+  });
+  await expect.element(toggle).not.toBeChecked();
 });
 
 it("lists eligible projects and fetches a project's wiki state only when expanded", async () => {
@@ -596,4 +642,79 @@ it("lists eligible projects and fetches a project's wiki state only when expande
     `#wiki-projects a[href="/projects/${environmentId}/${ProjectId.make("project-1")}/knowledge/wiki"]`,
   );
   expect(link?.textContent).toBe("Open wiki");
+});
+
+const project = {
+  id: ProjectId.make("project-1"),
+  environmentId,
+  title: "Web App",
+  workspaceRoot: "/code/web-app",
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  createdAt: "2026-03-01T00:00:00.000Z",
+  updatedAt: "2026-03-01T00:00:00.000Z",
+  scripts: [],
+};
+
+function projectWikiIndex(autoApply: boolean) {
+  return {
+    enabled: true,
+    schedule: "daily" as const,
+    autoApply,
+    indexMarkdown: "",
+    logMarkdown: "",
+    pages: [],
+    categories: [],
+    pendingClaims: 0,
+    openConflicts: 0,
+    compiledThrough: null,
+    callsToday: 0,
+    callCap: 24,
+    activeRunId: null,
+  };
+}
+
+it("shows and toggles a Project's Apply automatically setting", async () => {
+  setup();
+  state.projects = [project];
+  state.projectWikiIndex.mockResolvedValue(AsyncResult.success(projectWikiIndex(true)));
+  state.projectWikiSetSchedule
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { schedule: "daily", autoApply: false },
+    })
+    .mockResolvedValueOnce({
+      _tag: "Success",
+      value: { schedule: "daily", autoApply: true },
+    });
+  await using screen = await render(panel());
+
+  await userEvent.click(screen.getByRole("button", { name: "Show wiki controls" }));
+  const toggle = screen.getByRole("switch", { name: "Apply automatically for Web App" });
+  await expect.element(toggle).toBeChecked();
+  await userEvent.click(toggle);
+  expect(state.projectWikiSetSchedule).toHaveBeenCalledWith({
+    environmentId,
+    input: { projectId: ProjectId.make("project-1"), schedule: "daily", autoApply: false },
+  });
+  await expect.element(toggle).not.toBeChecked();
+  await userEvent.click(toggle);
+  expect(state.projectWikiSetSchedule).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { projectId: ProjectId.make("project-1"), schedule: "daily", autoApply: true },
+  });
+  await expect.element(toggle).toBeChecked();
+});
+
+it("gates a Project's Apply automatically switch by the schedule permission", async () => {
+  setup();
+  state.canSetWikiSchedule = false;
+  state.projects = [project];
+  state.projectWikiIndex.mockResolvedValue(AsyncResult.success(projectWikiIndex(true)));
+  await using screen = await render(panel());
+
+  await userEvent.click(screen.getByRole("button", { name: "Show wiki controls" }));
+  await expect
+    .element(screen.getByRole("switch", { name: "Apply automatically for Web App" }))
+    .toBeDisabled();
 });

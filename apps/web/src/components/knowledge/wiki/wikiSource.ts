@@ -29,7 +29,10 @@ export interface WikiBoundCommands {
   ) => Promise<AtomCommandResult<{ readonly enabled: boolean }, unknown>>;
   readonly setSchedule: (
     schedule: WikiSchedule,
-  ) => Promise<AtomCommandResult<{ readonly schedule: WikiSchedule }, unknown>>;
+    autoApply?: boolean,
+  ) => Promise<
+    AtomCommandResult<{ readonly schedule: WikiSchedule; readonly autoApply?: boolean }, unknown>
+  >;
   readonly synthesize: () => Promise<AtomCommandResult<{ readonly runId: string }, unknown>>;
   readonly lint: () => Promise<
     AtomCommandResult<
@@ -63,6 +66,7 @@ export interface WikiSource {
   readonly scopeKey: string;
   readonly refreshKey: string | number;
   readonly schedule: WikiSchedule;
+  readonly autoApply: boolean;
   readonly commands: WikiBoundCommands;
   readonly canSetEnabled: boolean;
   readonly canSetSchedule: boolean;

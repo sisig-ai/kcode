@@ -49,12 +49,24 @@ const state = vi.hoisted(() => ({
   wikiUndoRun: vi.fn(),
   synthesisModel: null as unknown,
   providers: [] as ReadonlyArray<unknown>,
+  canSetSchedule: true,
 }));
 
 vi.mock(import("../../../state/suites"), async () => {
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
+  const scheduleAtoms = new Map<boolean, ReturnType<typeof Atom.make<boolean>>>();
+  const schedulePermission = () => {
+    const key = state.canSetSchedule;
+    let atom = scheduleAtoms.get(key);
+    if (atom === undefined) {
+      atom = Atom.make(key);
+      scheduleAtoms.set(key, atom);
+    }
+    return atom;
+  };
   const command = () => ({ permissionAtom: () => allowed });
+  const scheduleCommand = () => ({ permissionAtom: schedulePermission });
   return {
     useSuite: (() => state.suite) as never,
     useSuiteSnapshotReceived: (() => true) as never,
@@ -66,7 +78,7 @@ vi.mock(import("../../../state/suites"), async () => {
       wikiListRuns: command(),
       wikiReadRun: command(),
       wikiSetEnabled: command(),
-      wikiSetSchedule: command(),
+      wikiSetSchedule: scheduleCommand(),
       wikiSynthesize: command(),
       wikiLint: command(),
       wikiApplyRun: command(),
@@ -291,7 +303,45 @@ const UNDONE_DETAIL: WikiRunDetail = {
   pages: [{ ...RUN_DETAIL.pages[0]!, outcome: "undone" }],
 };
 
-function makeSuite(): ScopedSuite {
+const HELD_DETAIL: WikiRunDetail = {
+  ...RUN_DETAIL,
+  run: {
+    ...RUN_DETAIL.run,
+    trigger: "daily",
+    state: "planned",
+    autoApplied: true,
+    counts: {
+      sources: 2,
+      pagesPlanned: 2,
+      pagesApplied: 1,
+      pagesRejected: 0,
+      pagesRestored: 0,
+      claimsWaiting: 0,
+      pagesHeld: 1,
+    },
+  },
+  pages: [
+    { ...RUN_DETAIL.pages[0]!, outcome: "applied" },
+    {
+      ...RUN_DETAIL.pages[0]!,
+      slug: "ops",
+      title: "Ops",
+      category: "open",
+      pageId: "page-ops",
+      isNew: false,
+      baseRevision: 1,
+      beforeBody: "Open ops",
+      afterBody: "Updated ops",
+      outcome: "pending",
+      heldReason: "owner",
+    },
+  ],
+  pendingUnits: 0,
+};
+
+function makeSuite(
+  options: { readonly schedule?: WikiSchedule; readonly autoApply?: boolean } = {},
+): ScopedSuite {
   return {
     id: suiteId,
     title: "Ship the beta",
@@ -316,7 +366,8 @@ function makeSuite(): ScopedSuite {
     environmentId,
     wiki: {
       enabled: true,
-      schedule: "off",
+      schedule: options.schedule ?? "off",
+      ...(options.autoApply === undefined ? {} : { autoApply: options.autoApply }),
       pageCount: 2,
       lastRunAt: ISO,
       lastRunState: "planned",
@@ -330,9 +381,14 @@ function reset(
     readonly enabled?: boolean;
     readonly activeRunId?: string | null;
     readonly synthesisModel?: unknown;
+    readonly schedule?: WikiSchedule;
+    readonly autoApply?: boolean;
+    readonly canSetSchedule?: boolean;
+    readonly runs?: ReadonlyArray<WikiRunSummary>;
   } = {},
 ) {
   vi.clearAllMocks();
+  state.canSetSchedule = options.canSetSchedule ?? true;
   state.synthesisModel = options.synthesisModel ?? { mode: "chat" };
   state.providers = [
     {
@@ -350,13 +406,13 @@ function reset(
       ],
     },
   ];
-  state.suite = makeSuite();
+  state.suite = makeSuite(options);
   state.index = {
     ...INDEX,
     enabled: options.enabled ?? true,
     activeRunId: options.activeRunId ?? null,
   };
-  state.runs = RUNS;
+  state.runs = options.runs ?? RUNS;
   state.page = PAGE;
   state.run = RUN_DETAIL;
   state.wikiIndex.mockResolvedValue(AsyncResult.success(state.index));
@@ -380,6 +436,11 @@ async function mount(
     readonly applied?: boolean;
     readonly undone?: boolean;
     readonly synthesisModel?: unknown;
+    readonly schedule?: WikiSchedule;
+    readonly autoApply?: boolean;
+    readonly canSetSchedule?: boolean;
+    readonly runs?: ReadonlyArray<WikiRunSummary>;
+    readonly runDetail?: WikiRunDetail;
   } = {},
   view: { readonly slug: string | null; readonly runId: string | null } = {
     slug: null,
@@ -394,6 +455,10 @@ async function mount(
   if (options.undone === true) {
     state.run = UNDONE_DETAIL;
     state.wikiReadRun.mockResolvedValue(AsyncResult.success(UNDONE_DETAIL));
+  }
+  if (options.runDetail !== undefined) {
+    state.run = options.runDetail;
+    state.wikiReadRun.mockResolvedValue(AsyncResult.success(options.runDetail));
   }
   return render(
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -544,6 +609,143 @@ it("undoes an applied run", async () => {
   });
 });
 
+it("toggles a Suite wiki's Apply automatically and reflects the refreshed schedule", async () => {
+  const rerenderView = () => (
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteWikiView environmentId={environmentId} suiteId={suiteId} slug={null} runId={null} />
+    </RegistryContext.Provider>
+  );
+  await using screen = await mount({ schedule: "daily", autoApply: false });
+  state.wikiSetSchedule.mockImplementation(
+    async (request: {
+      readonly input: { readonly schedule: WikiSchedule; readonly autoApply?: boolean };
+    }) => {
+      const nextAutoApply = request.input.autoApply ?? false;
+      const current = state.suite as ScopedSuite;
+      state.suite = {
+        ...current,
+        wiki: {
+          ...current.wiki!,
+          schedule: request.input.schedule,
+          autoApply: nextAutoApply,
+        },
+      };
+      return AsyncResult.success({
+        schedule: request.input.schedule,
+        autoApply: nextAutoApply,
+      });
+    },
+  );
+
+  const toggle = screen.getByRole("switch", { name: "Apply automatically" });
+  await expect.element(toggle).toBeEnabled();
+  await expect.element(toggle).not.toBeChecked();
+
+  await userEvent.click(toggle);
+  expect(state.wikiSetSchedule).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, schedule: "daily", autoApply: true },
+  });
+  await screen.rerender(rerenderView());
+  await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeChecked();
+
+  await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
+  expect(state.wikiSetSchedule).toHaveBeenLastCalledWith({
+    environmentId,
+    input: { suiteId, schedule: "daily", autoApply: false },
+  });
+  await screen.rerender(rerenderView());
+  await expect
+    .element(screen.getByRole("switch", { name: "Apply automatically" }))
+    .not.toBeChecked();
+});
+
+it("disables Apply automatically while Compile daily is off", async () => {
+  await using screen = await mount({ schedule: "off", autoApply: false });
+
+  await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeDisabled();
+});
+
+it("turning Compile daily on does not send Apply automatically", async () => {
+  await using screen = await mount({ schedule: "off", autoApply: false });
+
+  await userEvent.click(screen.getByRole("switch", { name: "Compile daily" }));
+  expect(state.wikiSetSchedule).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, schedule: "daily" },
+  });
+  const request = state.wikiSetSchedule.mock.calls[0]?.[0] as
+    | { readonly input?: Record<string, unknown> }
+    | undefined;
+  expect(request?.input).not.toHaveProperty("autoApply");
+});
+
+it("gates the Apply automatically switch by the schedule permission", async () => {
+  await using screen = await mount({
+    schedule: "daily",
+    autoApply: false,
+    canSetSchedule: false,
+  });
+
+  await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeDisabled();
+});
+
+it("shows auto-applied and held badges only on runs that carry them", async () => {
+  const autoRun: WikiRunSummary = {
+    runId: "run-auto",
+    kind: "ingest",
+    trigger: "daily",
+    state: "planned",
+    localDate: "2026-12-09",
+    calls: 2,
+    createdAt: ISO,
+    appliedAt: ISO,
+    summary: null,
+    undoesRunId: null,
+    autoApplied: true,
+    counts: {
+      sources: 2,
+      pagesPlanned: 2,
+      pagesApplied: 1,
+      pagesRejected: 0,
+      pagesRestored: 0,
+      claimsWaiting: 0,
+      pagesHeld: 1,
+    },
+  };
+  await using screen = await mount({ runs: [autoRun, RUNS[0]!] });
+
+  await expect.element(screen.getByText("Auto-applied")).toBeVisible();
+  await expect.element(screen.getByText("1 held for review")).toBeVisible();
+  const text = screen.container.textContent ?? "";
+  expect(text.split("Auto-applied").length - 1).toBe(1);
+  expect(text.split("1 held for review").length - 1).toBe(1);
+});
+
+it("shows a held page notice and undo for a planned auto run", async () => {
+  await using screen = await mount({ runDetail: HELD_DETAIL }, { slug: null, runId: "run-1" });
+
+  await expect.element(screen.getByText("Auto-applied")).toBeVisible();
+  await expect.element(screen.getByText("1 held for review")).toBeVisible();
+  await expect.element(screen.getByText("Held for review")).toBeVisible();
+  await expect
+    .element(
+      screen.getByText(
+        "This change touches one of your decisions, so it was not applied automatically.",
+      ),
+    )
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Reject" })).toBeVisible();
+  const undo = screen.getByRole("button", { name: "Undo this run" });
+  await expect.element(undo).toBeVisible();
+  await userEvent.click(undo);
+  expect(state.wikiUndoRun).toHaveBeenCalledWith({
+    environmentId,
+    input: { suiteId, runId: "run-1" },
+  });
+});
+
 it("shows the Undone badge and a singular restored summary for an undone run", async () => {
   await using screen = await mount({ undone: true }, { slug: null, runId: "run-1" });
 
@@ -630,13 +832,17 @@ function makeProjectSource(commands: {
   ) => Promise<AtomCommandResult<{ readonly enabled: boolean }, unknown>>;
   readonly setSchedule?: (
     schedule: "off" | "daily",
-  ) => Promise<AtomCommandResult<{ readonly schedule: "off" | "daily" }, unknown>>;
+    autoApply?: boolean,
+  ) => Promise<
+    AtomCommandResult<{ readonly schedule: "off" | "daily"; readonly autoApply?: boolean }, unknown>
+  >;
   readonly synthesize?: () => Promise<AtomCommandResult<{ readonly runId: string }, unknown>>;
   readonly applyRun?: (
     runId: string,
     slugs?: ReadonlyArray<string>,
   ) => Promise<AtomCommandResult<WikiRunDetail, unknown>>;
   readonly schedule?: WikiSchedule;
+  readonly autoApply?: boolean;
   readonly getSchedule?: () => WikiSchedule;
   readonly canSetSchedule?: boolean;
   readonly failureStyle?: "toast" | "inline";
@@ -646,6 +852,7 @@ function makeProjectSource(commands: {
     scopeKey: `${environmentId}:${projectId}`,
     refreshKey: 1,
     schedule: commands.getSchedule?.() ?? commands.schedule ?? "off",
+    autoApply: commands.autoApply ?? false,
     commands: {
       index: commands.index,
       readPage: commands.readPage ?? (async () => AsyncResult.success(PROJECT_PAGE)),
@@ -895,6 +1102,50 @@ it("toggles a project wiki's Compile daily and reflects the refreshed schedule",
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByRole("switch", { name: "Compile daily" })).toBeChecked();
+});
+
+it("toggles a project wiki's Apply automatically and reflects the stored flag after reload", async () => {
+  reset();
+  let schedule: WikiSchedule = "daily";
+  let autoApply = false;
+  const setSchedule = vi.fn(async (next: WikiSchedule, nextAutoApply?: boolean) => {
+    schedule = next;
+    autoApply = nextAutoApply ?? false;
+    return AsyncResult.success({ schedule, autoApply });
+  });
+  const source = () =>
+    makeProjectSource({
+      index: async () => AsyncResult.success({ ...INDEX, schedule, autoApply }),
+      setSchedule,
+      getSchedule: () => schedule,
+      autoApply,
+    });
+  await using screen = await mountProjectWiki(source());
+
+  await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeEnabled();
+  await expect
+    .element(screen.getByRole("switch", { name: "Apply automatically" }))
+    .not.toBeChecked();
+
+  await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
+  expect(setSchedule).toHaveBeenCalledWith("daily", true);
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WikiView source={source()} slug={null} runId={null} embedded />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeChecked();
+
+  await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
+  expect(setSchedule).toHaveBeenLastCalledWith("daily", false);
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WikiView source={source()} slug={null} runId={null} embedded />
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByRole("switch", { name: "Apply automatically" }))
+    .not.toBeChecked();
 });
 
 it("gates the Compile daily switch by the schedule permission", async () => {

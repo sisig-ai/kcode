@@ -750,7 +750,6 @@
   "08570ee0982df89d": "Pairing...",
   "085aec0fdfd19427": "Commits & pull requests",
   "086390aaf8ac8864": "Show skills in slash menu",
-  "08639a14f534cbd7": "KCode compiles a cited wiki from this Suite's memory, Artifacts and finished thread reports. Nothing changes until you review it.",
   "0868ef671189f03c": "Failed",
   "086b6cef06dbbd41": "Those titles already fit their threads.",
   "086f5a6d6476d383": [
@@ -784,6 +783,7 @@
     ". Open a new terminal to use it."
   ],
   "08a28ed80a139ef7": "This Suite has no wiki yet",
+  "ee519992acccd2aa": "KCode compiles a cited wiki from this Suite's memory, Artifacts and finished thread reports. Nothing changes until you review it, unless Apply automatically is on.",
   "08a29ac62ed7b44d": "Unpin",
   "08a52827eb121ee5": "Extension installed",
   "08a665e9d68c0120": "Could not connect to live transcription.",
@@ -1221,6 +1221,8 @@
   ],
   "0d056a98f0a43182": "Coalesce key must contain a valid request placeholder.",
   "0d0cbeed36c0889b": "Compiled wiki",
+  "806e04bda4618e77": "KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Nothing changes until you review it, unless Apply automatically is on.",
+  "1fcf872934f06ff5": "KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it, unless Apply automatically is on.",
   "0d0ebe731397aaf5": "Output",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -4431,6 +4433,7 @@
   "30744965b7824336": "Off",
   "3077560fdab78024": "Manage scheduled tasks",
   "307e1b04261c572e": ["Compile daily for ", ["suite"]],
+  "6b1aca4d9bc9a620": ["Apply automatically for ", ["suite"]],
   "3086508951da85a5": "Check out files",
   "3086b6040d9dca6a": "What can the app do?",
   "308e55392bd026ba": [
@@ -7224,6 +7227,8 @@
   "4af9ddcb8e34d86e": "That theme extension is too large to import safely.",
   "4afab85ec995a8cb": "Current match",
   "4afd8160a8fd8615": "Once a day KCode compiles new memory and Artifacts into proposed wiki changes and waits for your review. Uses model calls.",
+  "dd019b12c9275539": "Apply automatically",
+  "80412333a894faca": "Daily runs apply the pages that pass every check. A page that touches one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo any run.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -11578,7 +11583,6 @@
   "7695b309fcb3dad0": "Video unavailable",
   "769900ef67f85f5f": "Couldn't pause this Suite's background work.",
   "769c0da063acca07": "Press Enter to create this folder and add it as a project.",
-  "769d0caac461d7c9": "KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings → Wiki; nothing changes until you review it.",
   "76a2280b1b70b042": "Or use your own credentials",
   "76a265aaea458a65": "Automatic capture isn't available",
   "76a47af86c88471b": "This workbook exceeds the preview limit: 2 million cells or 8 million grid positions.",
@@ -12256,6 +12260,7 @@
     " open"
   ],
   "7c72f9ef33578246": ["Compile daily for ", ["project"]],
+  "183e65b02b3c0aa9": ["Apply automatically for ", ["project"]],
   "7c77c69eb7aa0d05": "Connect an environment to see usage.",
   "7c785ec68fc205f5": "Saving…",
   "7c7b5c33688f7dbc": [
@@ -12555,6 +12560,7 @@
   "7f8baa751c911108": "Notice details",
   "7f9082282b6178fe": "Warning",
   "7f950e8526e232e5": "Turn off wiki",
+  "5a6326717a20ee5b": "Once a day KCode compiles new memory and Artifacts into wiki changes and applies the pages that pass every check. Uses model calls.",
   "7f9ba1635ae9dda1": "Workflow runs",
   "7fa9827113b721e0": "Update the extension",
   "7faa182e9651f8ac": [
@@ -14968,6 +14974,7 @@
   "9a12ec418f919ea5": "Binary path",
   "9a1a13a767a542fd": "Linked from",
   "9a1a91bc2415efcd": "Compile daily",
+  "8b01c2e2bea116e2": "Apply automatically",
   "9a22583e41ed17bc": [
     "KCode cannot install the relay client automatically on ",
     ["platform"],
@@ -16609,7 +16616,6 @@
   "a97964cc6a5c7b10": "Choose colors for additions and deletions, including change counts.",
   "a97d902d2ae15d65": [["count"], "m"],
   "a98430e73239726f": "Add project",
-  "a9863400ed901fe0": "KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it.",
   "a995ac8a302b6845": "Colors & themes",
   "a9985abc10c7d5b5": "Executable is required.",
   "a99a4d9b381db58c": "Expo host not saved everywhere",
@@ -18917,6 +18923,12 @@
   "c1e039b61ec84041": "Your organization's Claude settings turn auto mode off.",
   "c1e21a2592faaa88": "Type to search across your project.",
   "c1e34dbee6fcc5d3": "Undone",
+  "6454e5d76e22158f": "Auto-applied",
+  "a2263909be76576d": [["count"], " held for review"],
+  "b9ec4ef8cef47ae9": "Held for review",
+  "e2934e26b707d22b": "This change touches one of your decisions, so it was not applied automatically.",
+  "4dbe2495194c59aa": "Sources disagree here, so it was not applied automatically.",
+  "03340e4ecac6214b": "Part of this change failed a check, so it was not applied automatically.",
   "c1e424b1544bf550": "Details",
   "c1f54d3646d691c0": "Searching workspace skills...",
   "c20dc0afc7217fec": "auto pull default branch current checkout fast forward upstream",
@@ -22608,7 +22620,6 @@
     ],
     " diff..."
   ],
-  "e6ae0873e6b6c3bf": "KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Nothing changes until you review it.",
   "e6aeb62f76f62ea7": "Repository name incomplete",
   "e6ba20b59a594ac7": "Filter by host",
   "e6bd6b5bd5f8b71a": "Orphans",
@@ -23855,6 +23866,7 @@
   "f376b78c2218f894": "Open provider setup to sign in.",
   "f37e463f2a53cc01": "Your installed themes changed while this package was downloading. Try again.",
   "f385e5871956257c": "This project has no wiki yet",
+  "8f0b9c768d05e46a": "KCode compiles a cited wiki from this project's memory and Artifacts, using the model of the project's newest thread unless a wiki model is pinned in Settings → Wiki; nothing changes until you review it, unless Apply automatically is on.",
   "f3867dc4375508d8": "Side chats",
   "f3884f4e29e50718": "Sign in with GitHub",
   "f38cfff76578bff1": "Find my projects",

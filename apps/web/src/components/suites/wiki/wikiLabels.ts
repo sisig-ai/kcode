@@ -1,5 +1,6 @@
 import type {
   WikiFindingKind,
+  WikiPagePlanHeldReason,
   WikiPagePlanOutcome,
   WikiQuoteState,
   WikiRunKind,
@@ -47,6 +48,19 @@ export const WIKI_RUN_STATE_LABELS: Record<WikiRunState, Label> = {
   failed: msg("Failed"),
   rejected: msg("Rejected"),
   undone: msg("Undone"),
+};
+
+export const WIKI_RUN_AUTO_APPLIED_LABEL = msg("Auto-applied");
+
+export const WIKI_RUN_PAGES_HELD_LABEL = ({ count }: { count: number }) =>
+  msg`${{ count }} held for review`;
+
+export const WIKI_PAGE_HELD_TITLE = msg("Held for review");
+
+export const WIKI_PAGE_HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, Label> = {
+  owner: msg("This change touches one of your decisions, so it was not applied automatically."),
+  contradiction: msg("Sources disagree here, so it was not applied automatically."),
+  checks: msg("Part of this change failed a check, so it was not applied automatically."),
 };
 
 export const WIKI_FINDING_KIND_LABELS: Record<WikiFindingKind, Label> = {

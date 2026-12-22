@@ -26,7 +26,7 @@ import { projectKnowledgeCommands, projectKnowledgeEligible } from "../../state/
 import { suiteCommands, useSuites } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { WikiDailyScheduleSwitch } from "../knowledge/wiki/WikiDailySchedule";
+import { WikiAutoApplySwitch, WikiDailyScheduleSwitch } from "../knowledge/wiki/WikiDailySchedule";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -160,9 +160,11 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
   const [pending, setPending] = useState(false);
   const [schedulePending, setSchedulePending] = useState(false);
   const [scheduleOverride, setScheduleOverride] = useState<WikiSchedule | null>(null);
+  const [autoApplyOverride, setAutoApplyOverride] = useState<boolean | null>(null);
   const enabled = suite.wiki?.enabled === true;
   const pageCount = suite.wiki?.pageCount ?? 0;
   const schedule = scheduleOverride ?? suite.wiki?.schedule ?? "off";
+  const autoApply = autoApplyOverride ?? suite.wiki?.autoApply ?? false;
 
   const toggle = async (next: boolean) => {
     if (pending) return;
@@ -201,6 +203,29 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
       return;
     }
     setScheduleOverride(result.value.schedule);
+    setAutoApplyOverride(result.value.autoApply ?? false);
+  };
+
+  const toggleAutoApply = async (next: boolean) => {
+    if (schedulePending) return;
+    setSchedulePending(true);
+    const result = await setSchedule({
+      environmentId: suite.environmentId,
+      input: { suiteId: suite.id, schedule: "daily", autoApply: next },
+    });
+    setSchedulePending(false);
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't change the wiki schedule.`,
+        description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
+      });
+      return;
+    }
+    setScheduleOverride(result.value.schedule);
+    setAutoApplyOverride(result.value.autoApply ?? next);
   };
 
   return (
@@ -235,12 +260,18 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
         </div>
       }
     >
-      <div className="flex flex-wrap items-center gap-3 pb-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1">
         <WikiDailyScheduleSwitch
           checked={schedule === "daily"}
           disabled={!canSetSchedule || !enabled || schedulePending}
           ariaLabel={gt`Compile daily for ${{ suite: suite.title }}`}
           onChange={(checked) => void toggleSchedule(checked)}
+        />
+        <WikiAutoApplySwitch
+          checked={schedule === "daily" && autoApply}
+          disabled={!canSetSchedule || !enabled || schedulePending || schedule !== "daily"}
+          ariaLabel={gt`Apply automatically for ${{ suite: suite.title }}`}
+          onChange={(checked) => void toggleAutoApply(checked)}
         />
       </div>
     </SettingsRow>
@@ -331,7 +362,36 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
       });
       return;
     }
-    setIndex({ ...index, schedule: result.value.schedule });
+    setIndex({
+      ...index,
+      schedule: result.value.schedule,
+      autoApply: result.value.autoApply ?? false,
+    });
+  };
+
+  const toggleProjectAutoApply = async (next: boolean) => {
+    if (index === null || pending) return;
+    setPending(true);
+    const result = await setSchedule({
+      environmentId,
+      input: { projectId, schedule: "daily", autoApply: next },
+    });
+    setPending(false);
+    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't change the wiki schedule.`,
+        description: thrownErrorMessage(error, m) ?? gt`Try again in a moment.`,
+      });
+      return;
+    }
+    setIndex({
+      ...index,
+      schedule: result.value.schedule,
+      autoApply: result.value.autoApply ?? next,
+    });
   };
 
   return (
@@ -387,12 +447,22 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
                   aria-label={gt`Wiki for ${{ project: project.title }}`}
                 />
               </div>
-              <WikiDailyScheduleSwitch
-                checked={index.schedule === "daily"}
-                disabled={!canSetSchedule || !index.enabled || pending}
-                ariaLabel={gt`Compile daily for ${{ project: project.title }}`}
-                onChange={(checked) => void toggleSchedule(checked)}
-              />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <WikiDailyScheduleSwitch
+                  checked={index.schedule === "daily"}
+                  disabled={!canSetSchedule || !index.enabled || pending}
+                  ariaLabel={gt`Compile daily for ${{ project: project.title }}`}
+                  onChange={(checked) => void toggleSchedule(checked)}
+                />
+                <WikiAutoApplySwitch
+                  checked={index.schedule === "daily" && (index.autoApply ?? false)}
+                  disabled={
+                    !canSetSchedule || !index.enabled || pending || index.schedule !== "daily"
+                  }
+                  ariaLabel={gt`Apply automatically for ${{ project: project.title }}`}
+                  onChange={(checked) => void toggleProjectAutoApply(checked)}
+                />
+              </div>
             </div>
           )}
         </div>
@@ -804,7 +874,7 @@ export function WikiSettingsPanel() {
       <SettingsSection id="wiki-suites" title={gt`Suites`}>
         <SettingsRow
           title={gt`Compiled wiki`}
-          description={gt`KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Nothing changes until you review it.`}
+          description={gt`KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Nothing changes until you review it, unless Apply automatically is on.`}
         />
         {listEnvironmentId === null ? (
           <SettingsRow
@@ -826,7 +896,7 @@ export function WikiSettingsPanel() {
       <SettingsSection id="wiki-projects" title={gt`Projects`}>
         <SettingsRow
           title={gt`Compiled wiki`}
-          description={gt`KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it.`}
+          description={gt`KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it, unless Apply automatically is on.`}
         />
         {wikiProjects.length === 0 ? (
           <SettingsRow

@@ -13,7 +13,9 @@ import { Badge } from "../../ui/badge";
 import { Input } from "../../ui/input";
 import {
   WIKI_FINDING_KIND_LABELS,
+  WIKI_RUN_AUTO_APPLIED_LABEL,
   WIKI_RUN_KIND_LABELS,
+  WIKI_RUN_PAGES_HELD_LABEL,
   WIKI_RUN_STATE_LABELS,
   wikiRunSummaryText,
 } from "../../suites/wiki/wikiLabels";
@@ -177,6 +179,7 @@ export function WikiCatalog({
           <ul className="flex flex-col gap-0.5">
             {runs.map((run) => {
               const summary = wikiRunSummaryText(run, m) ?? run.summary;
+              const held = run.counts?.pagesHeld ?? 0;
               return (
                 <li key={run.runId}>
                   <button
@@ -188,6 +191,16 @@ export function WikiCatalog({
                       <span className="min-w-0 flex-1 truncate text-foreground text-xs">
                         {m(WIKI_RUN_KIND_LABELS[run.kind])}
                       </span>
+                      {run.autoApplied ? (
+                        <Badge size="sm" variant="success">
+                          {m(WIKI_RUN_AUTO_APPLIED_LABEL)}
+                        </Badge>
+                      ) : null}
+                      {held > 0 ? (
+                        <Badge size="sm" variant="warning">
+                          {m(WIKI_RUN_PAGES_HELD_LABEL({ count: held }))}
+                        </Badge>
+                      ) : null}
                       <Badge size="sm" variant={RUN_STATE_VARIANTS[run.state]}>
                         {m(WIKI_RUN_STATE_LABELS[run.state])}
                       </Badge>

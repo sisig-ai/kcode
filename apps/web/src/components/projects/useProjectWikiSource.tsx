@@ -97,8 +97,11 @@ export function useProjectWikiSource(
   const setEnabled = useStableCallback((enabled: boolean) =>
     setEnabledCommand({ environmentId, input: { projectId, enabled } }),
   );
-  const setSchedule = useStableCallback((schedule: "off" | "daily") =>
-    setScheduleCommand({ environmentId, input: { projectId, schedule } }),
+  const setSchedule = useStableCallback((schedule: "off" | "daily", autoApply?: boolean) =>
+    setScheduleCommand({
+      environmentId,
+      input: { projectId, schedule, ...(autoApply === undefined ? {} : { autoApply }) },
+    }),
   );
   const synthesize = useStableCallback(() =>
     synthesizeCommand({ environmentId, input: { projectId } }),
@@ -125,6 +128,7 @@ export function useProjectWikiSource(
     scopeKey: projectKnowledgeScopeKey(environmentId, projectId),
     refreshKey: summary.revision,
     schedule: summary.wikiSchedule,
+    autoApply: summary.wikiAutoApply ?? false,
     commands: {
       index,
       readPage,
@@ -155,7 +159,7 @@ export function useProjectWikiSource(
         <T>
           KCode compiles a cited wiki from this project's memory and Artifacts, using the model of
           the project's newest thread unless a wiki model is pinned in Settings → Wiki; nothing
-          changes until you review it.
+          changes until you review it, unless Apply automatically is on.
         </T>
       ),
       loadErrorTitle: <T>I couldn't load this project's wiki.</T>,

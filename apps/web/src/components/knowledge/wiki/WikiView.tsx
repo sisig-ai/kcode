@@ -18,7 +18,7 @@ import { Skeleton } from "../../ui/skeleton";
 import { toastManager } from "../../ui/toast";
 import { WikiCatalog } from "./WikiCatalog";
 import { WikiContextPanel } from "./WikiContextPanel";
-import { WikiDailyScheduleSwitch } from "./WikiDailySchedule";
+import { WikiAutoApplySwitch, WikiDailyScheduleSwitch } from "./WikiDailySchedule";
 import { WikiReader } from "./WikiReader";
 import { WikiRunPanel } from "./WikiRunPanel";
 import type { WikiSource } from "./wikiSource";
@@ -154,6 +154,19 @@ export function WikiView({
     wiki.reload();
   };
 
+  const changeAutoApply = async (next: boolean) => {
+    if (changingSchedule) return;
+    setFailure(null);
+    setChangingSchedule(true);
+    const result = await setScheduleCommand("daily", next);
+    setChangingSchedule(false);
+    if (result._tag === "Failure") {
+      fail(gt`Couldn't change the wiki schedule.`, result);
+      return;
+    }
+    wiki.reload();
+  };
+
   const reloadOpenPage = () => {
     wiki.reload();
     page.reload();
@@ -261,17 +274,34 @@ export function WikiView({
       )}
       {index === null ? null : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/60 px-3 py-1.5 text-muted-foreground text-xs">
-          <WikiDailyScheduleSwitch
-            checked={schedule === "daily"}
-            disabled={!source.canSetSchedule || changingSchedule || !index.enabled}
-            ariaLabel={gt`Compile daily`}
-            onChange={(checked) => void changeSchedule(checked)}
-          />
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <WikiDailyScheduleSwitch
+              checked={schedule === "daily"}
+              disabled={!source.canSetSchedule || changingSchedule || !index.enabled}
+              ariaLabel={gt`Compile daily`}
+              onChange={(checked) => void changeSchedule(checked)}
+            />
+            <WikiAutoApplySwitch
+              checked={schedule === "daily" && source.autoApply}
+              disabled={
+                !source.canSetSchedule || changingSchedule || !index.enabled || schedule !== "daily"
+              }
+              ariaLabel={gt`Apply automatically`}
+              onChange={(checked) => void changeAutoApply(checked)}
+            />
+          </div>
           <span className="min-w-0 flex-1 text-pretty">
-            <T>
-              Once a day KCode compiles new memory and Artifacts into proposed wiki changes and
-              waits for your review. Uses model calls.
-            </T>
+            {source.autoApply ? (
+              <T>
+                Once a day KCode compiles new memory and Artifacts into wiki changes and applies the
+                pages that pass every check. Uses model calls.
+              </T>
+            ) : (
+              <T>
+                Once a day KCode compiles new memory and Artifacts into proposed wiki changes and
+                waits for your review. Uses model calls.
+              </T>
+            )}
           </span>
         </div>
       )}

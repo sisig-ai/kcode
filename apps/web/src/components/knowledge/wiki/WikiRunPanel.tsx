@@ -18,8 +18,12 @@ import { toastManager } from "../../ui/toast";
 import { wikiLineDiff } from "../../suites/wiki/wikiDiff";
 import {
   WIKI_FINDING_KIND_LABELS,
+  WIKI_PAGE_HELD_REASON_LABELS,
+  WIKI_PAGE_HELD_TITLE,
   WIKI_PLAN_OUTCOME_LABELS,
+  WIKI_RUN_AUTO_APPLIED_LABEL,
   WIKI_RUN_KIND_LABELS,
+  WIKI_RUN_PAGES_HELD_LABEL,
   WIKI_RUN_STATE_LABELS,
   WIKI_SOURCE_KIND_LABELS,
   WIKI_SOURCE_ORIGIN_LABELS,
@@ -176,6 +180,11 @@ function RunBody({
   const findingGroups = groupFindings(detail.findings);
   const waiting = detail.pendingUnits > 0 ? detail.pendingUnits : detail.pendingClaims;
   const summary = wikiRunSummaryText(detail.run, m) ?? detail.run.summary;
+  const held = detail.run.counts?.pagesHeld ?? 0;
+  const canUndoRun =
+    detail.run.kind === "ingest" &&
+    (detail.run.state === "applied" ||
+      (detail.run.state === "planned" && (detail.run.counts?.pagesApplied ?? 0) > 0));
 
   return (
     <>
@@ -186,6 +195,16 @@ function RunBody({
         <Badge size="sm" variant="secondary">
           {m(WIKI_RUN_STATE_LABELS[detail.run.state])}
         </Badge>
+        {detail.run.autoApplied ? (
+          <Badge size="sm" variant="success">
+            {m(WIKI_RUN_AUTO_APPLIED_LABEL)}
+          </Badge>
+        ) : null}
+        {held > 0 ? (
+          <Badge size="sm" variant="warning">
+            {m(WIKI_RUN_PAGES_HELD_LABEL({ count: held }))}
+          </Badge>
+        ) : null}
         <span className="text-muted-foreground text-xs">
           {formatRelativeTimeLabel(detail.run.createdAt, undefined, m)}
         </span>
@@ -212,7 +231,7 @@ function RunBody({
         </div>
       ) : null}
 
-      {detail.run.state === "applied" ? (
+      {canUndoRun ? (
         <div className="flex items-center gap-1">
           <Button size="xs" variant="outline" disabled={busy || !canUndo} onClick={onUndo}>
             <RotateCcwIcon />
@@ -380,6 +399,14 @@ function WikiPagePlan({
           ))}
         </ul>
       )}
+      {page.outcome === "pending" && page.heldReason !== undefined ? (
+        <div className="flex flex-col gap-0.5 rounded-md border border-warning/40 bg-warning/8 px-2 py-1.5 text-xs">
+          <p className="font-medium text-foreground">{m(WIKI_PAGE_HELD_TITLE)}</p>
+          <p className="text-muted-foreground">
+            {m(WIKI_PAGE_HELD_REASON_LABELS[page.heldReason])}
+          </p>
+        </div>
+      ) : null}
       {page.outcome === "pending" ? (
         <div className="flex items-center gap-1">
           <Button size="xs" disabled={busy || !canApply} onClick={() => onApply([page.slug])}>

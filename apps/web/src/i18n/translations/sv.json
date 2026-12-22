@@ -741,7 +741,6 @@
   "08570ee0982df89d": "Parkopplar...",
   "085aec0fdfd19427": "Commits och pull requests",
   "086390aaf8ac8864": "Visa färdigheter i snedstrecksmenyn",
-  "08639a14f534cbd7": "KCode kompilerar en citerad wiki från den här Suite:s minne, Artifacts och avslutade trådrapporter. Inget ändras förrän du granskar.",
   "0868ef671189f03c": "Misslyckades",
   "086b6cef06dbbd41": "De titlarna passar redan sina trådar.",
   "086f5a6d6476d383": [
@@ -775,6 +774,7 @@
     ". Öppna en ny terminal för att använda den."
   ],
   "08a28ed80a139ef7": "Den här Suite:n har ingen wiki än",
+  "ee519992acccd2aa": "KCode kompilerar en citerad wiki från den här Suite:s minne, Artifacts och avslutade trådrapporter. Inget ändras förrän du granskar, om inte Tillämpa automatiskt är på.",
   "08a29ac62ed7b44d": "Lossa",
   "08a52827eb121ee5": "Tillägget är installerat",
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
@@ -1216,6 +1216,8 @@
   ],
   "0d056a98f0a43182": "Sammanslagningsnyckeln måste innehålla en giltig platshållare för begäran.",
   "0d0cbeed36c0889b": "Kompilerad wiki",
+  "806e04bda4618e77": "KCode kompilerar en citerad wiki från en Suite:s minne, artefakter och avslutade trådrapporter när du ber om det, eller en gång om dagen när Kompilera dagligen är på. Inget ändras förrän du granskar, om inte Tillämpa automatiskt är på.",
+  "1fcf872934f06ff5": "KCode kompilerar en citerad wiki från ett projekts minne och artefakter när du ber om det, eller en gång om dagen när Kompilera dagligen är på. Inget ändras förrän du granskar, om inte Tillämpa automatiskt är på.",
   "0d0ebe731397aaf5": "Utdata",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -4452,6 +4454,7 @@
   "30744965b7824336": "Av",
   "3077560fdab78024": "Hantera schemalagda uppgifter",
   "307e1b04261c572e": ["Kompilera dagligen för ", ["suite"]],
+  "6b1aca4d9bc9a620": ["Tillämpa automatiskt för ", ["suite"]],
   "3086508951da85a5": "Checka ut filer",
   "3086b6040d9dca6a": "Vad får appen göra?",
   "308e55392bd026ba": [
@@ -7242,6 +7245,8 @@
   "4af9ddcb8e34d86e": "Tematillägget är för stort för att importeras säkert.",
   "4afab85ec995a8cb": "Aktuell träff",
   "4afd8160a8fd8615": "En gång om dagen kompilerar KCode nytt minne och nya artefakter till föreslagna wikiändringar och väntar på din granskning. Använder modellanrop.",
+  "dd019b12c9275539": "Tillämpa automatiskt",
+  "80412333a894faca": "Dagliga körningar tillämpar sidorna som klarar alla kontroller. En sida som berör ett av dina beslut, har källor som är oeniga eller misslyckas med en kontroll väntar på din granskning. Du kan ångra vilken körning som helst.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -11632,7 +11637,6 @@
   "7695b309fcb3dad0": "Videon är inte tillgänglig",
   "769900ef67f85f5f": "Det gick inte att pausa bakgrundsarbetet för den här Suiten.",
   "769c0da063acca07": "Tryck på Enter för att skapa den här mappen och lägga till den som ett projekt.",
-  "769d0caac461d7c9": "KCode kompilerar en citerad wiki från det här projektets minne och artefakter och använder modellen från projektets nyaste tråd om du inte har fäst en wikimodell i Inställningar → Wiki; inget ändras förrän du granskar.",
   "76a2280b1b70b042": "Eller använd dina egna autentiseringsuppgifter",
   "76a265aaea458a65": "Automatisk fångst är inte tillgänglig",
   "76a47af86c88471b": "Den här arbetsboken överskrider förhandsvisningsgränsen: 2 miljoner celler eller 8 miljoner rutnätspositioner.",
@@ -12313,6 +12317,7 @@
     " öppen"
   ],
   "7c72f9ef33578246": ["Kompilera dagligen för ", ["project"]],
+  "183e65b02b3c0aa9": ["Tillämpa automatiskt för ", ["project"]],
   "7c77c69eb7aa0d05": "Anslut en miljö för att se användning.",
   "7c785ec68fc205f5": "Sparar…",
   "7c7b5c33688f7dbc": [
@@ -12616,6 +12621,7 @@
   "7f8baa751c911108": "Detaljer om meddelandet",
   "7f9082282b6178fe": "Varning",
   "7f950e8526e232e5": "Slå av wiki",
+  "5a6326717a20ee5b": "En gång om dagen kompilerar KCode nytt minne och nya artefakter till wikiändringar och tillämpar sidorna som klarar alla kontroller. Använder modellanrop.",
   "7f9ba1635ae9dda1": "Arbetsflödeskörningar",
   "7fa9827113b721e0": "Uppdatera tillägget",
   "7faa182e9651f8ac": [
@@ -15036,6 +15042,7 @@
   "9a12ec418f919ea5": "Sökväg till binärfil",
   "9a1a13a767a542fd": "Länkad från",
   "9a1a91bc2415efcd": "Kompilera dagligen",
+  "8b01c2e2bea116e2": "Tillämpa automatiskt",
   "9a22583e41ed17bc": [
     "KCode cannot install the relay client automatically on ",
     ["platform"],
@@ -16695,7 +16702,6 @@
   "a97964cc6a5c7b10": "Välj färger för tillägg och borttagningar, inklusive antal ändringar.",
   "a97d902d2ae15d65": [["count"], " min"],
   "a98430e73239726f": "Lägg till projekt",
-  "a9863400ed901fe0": "KCode kompilerar en citerad wiki från ett projekts minne och artefakter när du ber om det, eller en gång om dagen när Kompilera dagligen är på. Inget ändras förrän du granskar.",
   "a995ac8a302b6845": "Färger och teman",
   "a9985abc10c7d5b5": "Körbar fil krävs.",
   "a99a4d9b381db58c": "Expo-värden sparades inte överallt",
@@ -19020,6 +19026,12 @@
   "c1e039b61ec84041": "Din organisations Claude-inställningar stänger av autoläget.",
   "c1e21a2592faaa88": "Skriv för att söka i hela projektet.",
   "c1e34dbee6fcc5d3": "Ångrad",
+  "6454e5d76e22158f": "Tillämpad automatiskt",
+  "a2263909be76576d": [["count"], " väntar på granskning"],
+  "b9ec4ef8cef47ae9": "Väntar på granskning",
+  "e2934e26b707d22b": "Den här ändringen berör ett av dina beslut, så den tillämpades inte automatiskt.",
+  "4dbe2495194c59aa": "Källorna är oeniga här, så ändringen tillämpades inte automatiskt.",
+  "03340e4ecac6214b": "En del av den här ändringen misslyckades med en kontroll, så den tillämpades inte automatiskt.",
   "c1e424b1544bf550": "Detaljer",
   "c1f54d3646d691c0": "Söker färdigheter i arbetsytan...",
   "c20dc0afc7217fec": "automatisk pull standardgren aktuell utcheckning fast-forward upstream",
@@ -22734,7 +22746,6 @@
     ],
     "..."
   ],
-  "e6ae0873e6b6c3bf": "KCode kompilerar en citerad wiki från en Suite:s minne, artefakter och avslutade trådrapporter när du ber om det, eller en gång om dagen när Kompilera dagligen är på. Inget ändras förrän du granskar.",
   "e6aeb62f76f62ea7": "Reponamnet är ofullständigt",
   "e6ba20b59a594ac7": "Filtrera efter värd",
   "e6bd6b5bd5f8b71a": "Föräldralösa sidor",
@@ -23982,6 +23993,7 @@
   "f376b78c2218f894": "Öppna leverantörskonfigurationen för att logga in.",
   "f37e463f2a53cc01": "Dina installerade teman ändrades medan paketet laddades ned. Försök igen.",
   "f385e5871956257c": "Det här projektet har ingen wiki än",
+  "8f0b9c768d05e46a": "KCode kompilerar en citerad wiki från det här projektets minne och artefakter och använder modellen från projektets nyaste tråd om du inte har fäst en wikimodell i Inställningar → Wiki; inget ändras förrän du granskar, om inte Tillämpa automatiskt är på.",
   "f3867dc4375508d8": "Sidochattar",
   "f3884f4e29e50718": "Logga in med GitHub",
   "f38cfff76578bff1": "Hitta mina projekt",
