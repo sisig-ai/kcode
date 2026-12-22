@@ -20481,6 +20481,7 @@
   "e2934e26b707d22b": "Ta zmiana dotyczy jednej z twoich decyzji, więc nie została zastosowana automatycznie.",
   "4dbe2495194c59aa": "Źródła się tu różnią, więc zmiana nie została zastosowana automatycznie.",
   "03340e4ecac6214b": "Część tej zmiany nie przeszła kontroli, więc nie została zastosowana automatycznie.",
+  "df8eb389adbfd0d6": "Ta zmiana przywraca zmianę, którą cofnięto, więc nie została zastosowana automatycznie.",
   "c1e424b1544bf550": "Szczegóły",
   "c1f54d3646d691c0": "Przeszukiwanie umiejętności obszaru roboczego...",
   "c20dc0afc7217fec": "automatyczny pull domyślna gałąź bieżący checkout fast forward upstream",

@@ -7,6 +7,7 @@ import {
 import type {
   EnvironmentId,
   ProjectId,
+  WikiPagePlanHeldReason,
   WikiRunDetail,
   WikiRunKind,
   WikiRunSummary,
@@ -50,10 +51,11 @@ const RUN_STATE_LABELS = {
   undone: msg("Undone"),
 };
 
-const HELD_REASON_LABELS = {
+const HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, string | Msg> = {
   owner: msg("Touches one of your decisions."),
   contradiction: msg("Sources disagree."),
   checks: msg("Failed a check."),
+  undone: msg("Brings back a change you undid."),
 };
 
 type RunAction = "apply" | "reject" | "undo";
@@ -543,7 +545,7 @@ function WikiRunSection(props: {
                   {gt`Held for review`}
                 </Text>
                 <Text className="text-xs text-foreground-muted">
-                  {gt`KCode applied the pages that passed every check. These pages wait for you because they touch one of your decisions, have sources that disagree, or failed a check.`}
+                  {gt`KCode applied the pages that passed every check. These pages wait for you because they touch one of your decisions, have sources that disagree, bring back a change you undid, or failed a check.`}
                 </Text>
               </View>
             ) : null}

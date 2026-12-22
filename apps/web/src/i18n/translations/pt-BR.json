@@ -19156,6 +19156,7 @@
   "e2934e26b707d22b": "Esta alteração toca uma de suas decisões, por isso não foi aplicada automaticamente.",
   "4dbe2495194c59aa": "As fontes discordam aqui, por isso não foi aplicada automaticamente.",
   "03340e4ecac6214b": "Parte desta alteração falhou em uma verificação, por isso não foi aplicada automaticamente.",
+  "df8eb389adbfd0d6": "Esta alteração reintroduz uma alteração que você desfez, por isso não foi aplicada automaticamente.",
   "c1e424b1544bf550": "Detalhes",
   "c1f54d3646d691c0": "Pesquisando skills do workspace...",
   "c20dc0afc7217fec": "pull automático branch padrão checkout atual fast forward upstream",

@@ -19032,6 +19032,7 @@
   "e2934e26b707d22b": "Den här ändringen berör ett av dina beslut, så den tillämpades inte automatiskt.",
   "4dbe2495194c59aa": "Källorna är oeniga här, så ändringen tillämpades inte automatiskt.",
   "03340e4ecac6214b": "En del av den här ändringen misslyckades med en kontroll, så den tillämpades inte automatiskt.",
+  "df8eb389adbfd0d6": "Den här ändringen återställer en ändring som du ångrade, så den tillämpades inte automatiskt.",
   "c1e424b1544bf550": "Detaljer",
   "c1f54d3646d691c0": "Söker färdigheter i arbetsytan...",
   "c20dc0afc7217fec": "automatisk pull standardgren aktuell utcheckning fast-forward upstream",

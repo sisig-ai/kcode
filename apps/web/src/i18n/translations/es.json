@@ -19180,6 +19180,7 @@
   "e2934e26b707d22b": "Este cambio toca una de tus decisiones, así que no se aplicó automáticamente.",
   "4dbe2495194c59aa": "Las fuentes no coinciden aquí, así que no se aplicó automáticamente.",
   "03340e4ecac6214b": "Parte de este cambio no superó una comprobación, así que no se aplicó automáticamente.",
+  "df8eb389adbfd0d6": "Este cambio recupera uno que deshiciste, así que no se aplicó automáticamente.",
   "c1e424b1544bf550": "Detalles",
   "c1f54d3646d691c0": "Buscando skills del espacio de trabajo...",
   "c20dc0afc7217fec": "pull automático rama predeterminada checkout actual fast forward upstream",

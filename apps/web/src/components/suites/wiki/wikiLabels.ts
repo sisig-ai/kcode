@@ -61,6 +61,7 @@ export const WIKI_PAGE_HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, Label>
   owner: msg("This change touches one of your decisions, so it was not applied automatically."),
   contradiction: msg("Sources disagree here, so it was not applied automatically."),
   checks: msg("Part of this change failed a check, so it was not applied automatically."),
+  undone: msg("This change brings back one you undid, so it was not applied automatically."),
 };
 
 export const WIKI_FINDING_KIND_LABELS: Record<WikiFindingKind, Label> = {

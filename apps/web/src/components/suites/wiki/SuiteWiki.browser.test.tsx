@@ -746,6 +746,24 @@ it("shows a held page notice and undo for a planned auto run", async () => {
   });
 });
 
+it("shows the undone held reason on a pending page", async () => {
+  const detail: WikiRunDetail = {
+    ...HELD_DETAIL,
+    pages: HELD_DETAIL.pages.map((page) =>
+      page.outcome === "pending" ? { ...page, heldReason: "undone" } : page,
+    ),
+  };
+  await using screen = await mount({ runDetail: detail }, { slug: null, runId: "run-1" });
+
+  await expect
+    .element(
+      screen.getByText(
+        "This change brings back one you undid, so it was not applied automatically.",
+      ),
+    )
+    .toBeVisible();
+});
+
 it("shows the Undone badge and a singular restored summary for an undone run", async () => {
   await using screen = await mount({ undone: true }, { slug: null, runId: "run-1" });
 

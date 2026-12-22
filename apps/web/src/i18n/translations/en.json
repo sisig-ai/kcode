@@ -18929,6 +18929,7 @@
   "e2934e26b707d22b": "This change touches one of your decisions, so it was not applied automatically.",
   "4dbe2495194c59aa": "Sources disagree here, so it was not applied automatically.",
   "03340e4ecac6214b": "Part of this change failed a check, so it was not applied automatically.",
+  "df8eb389adbfd0d6": "This change brings back one you undid, so it was not applied automatically.",
   "c1e424b1544bf550": "Details",
   "c1f54d3646d691c0": "Searching workspace skills...",
   "c20dc0afc7217fec": "auto pull default branch current checkout fast forward upstream",

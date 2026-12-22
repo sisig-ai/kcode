@@ -19228,6 +19228,7 @@
   "e2934e26b707d22b": "Cette modification touche l’une de vos décisions, elle n’a donc pas été appliquée automatiquement.",
   "4dbe2495194c59aa": "Les sources se contredisent ici, la modification n’a donc pas été appliquée automatiquement.",
   "03340e4ecac6214b": "Une partie de cette modification a échoué à une vérification, elle n’a donc pas été appliquée automatiquement.",
+  "df8eb389adbfd0d6": "Cette modification rétablit une modification que vous avez annulée, elle n’a donc pas été appliquée automatiquement.",
   "c1e424b1544bf550": "Détails",
   "c1f54d3646d691c0": "Recherche des skills de l’espace de travail...",
   "c20dc0afc7217fec": "pull automatique branche par défaut extraction actuelle fast forward upstream",

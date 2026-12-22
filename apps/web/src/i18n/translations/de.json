@@ -19193,6 +19193,7 @@
   "e2934e26b707d22b": "Diese Änderung betrifft eine deiner Entscheidungen und wurde daher nicht automatisch angewendet.",
   "4dbe2495194c59aa": "Die Quellen widersprechen sich hier, deshalb wurde die Änderung nicht automatisch angewendet.",
   "03340e4ecac6214b": "Ein Teil dieser Änderung hat eine Prüfung nicht bestanden, deshalb wurde sie nicht automatisch angewendet.",
+  "df8eb389adbfd0d6": "Diese Änderung bringt eine von dir rückgängig gemachte Änderung zurück, deshalb wurde sie nicht automatisch angewendet.",
   "c1e424b1544bf550": "Details",
   "c1f54d3646d691c0": "Skills im Arbeitsbereich werden durchsucht...",
   "c20dc0afc7217fec": "automatisch pullen standard-branch aktueller checkout fast forward upstream",
