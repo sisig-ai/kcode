@@ -21,7 +21,13 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID } from "../../../test/fakeEnvironment";
 import { render, stubGlobal, type Screen } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
+import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { type ChatComposerProps, ChatComposer } from "./ChatComposer";
+
+vi.mock("../../speech/appleSpeech", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../speech/appleSpeech")>()),
+  useAppleSpeechLocales: () => ["en-US"],
+}));
 
 const mocks = vi.hoisted(() => ({
   setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
@@ -333,12 +339,17 @@ it("shows the microphone disabled with an HTTPS reason on an insecure origin", a
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  await using screen = await render(<Composer presentation="page" />);
-  const mic = screen.getByRole("button", { name: "Start voice input" });
-  await expect.element(mic).toBeVisible();
-  expect(mic.element().getAttribute("aria-disabled")).toBe("true");
-  await userEvent.hover(mic);
-  await expect.element(page.getByText("Recording needs HTTPS.")).toBeVisible();
+  chooseAudioDestination({ kind: "device" });
+  try {
+    await using screen = await render(<Composer presentation="page" />);
+    const mic = screen.getByRole("button", { name: "Start voice input" });
+    await expect.element(mic).toBeVisible();
+    expect(mic.element().getAttribute("aria-disabled")).toBe("true");
+    await userEvent.hover(mic);
+    await expect.element(page.getByText("Recording needs HTTPS.")).toBeVisible();
+  } finally {
+    localStorage.removeItem("kcode:voice-audio-grant:v1");
+  }
 });
 
 it("hides the runtime-mode control in the panel presentation", async () => {

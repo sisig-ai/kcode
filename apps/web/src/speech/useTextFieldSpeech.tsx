@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@kcode/contracts";
+import { useGT } from "gt-react";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
@@ -81,14 +82,19 @@ export function TextFieldSpeechControls({
   speech: TextFieldSpeech;
   disabled?: boolean;
 }) {
+  const gt = useGT();
+  const microphoneUnavailableReason = speech.microphoneRequiresHttps
+    ? gt`Recording needs HTTPS.`
+    : undefined;
   return (
     <>
-      {speech.available || speech.state.phase !== "idle" ? (
+      {speech.available || speech.state.phase !== "idle" || speech.microphoneRequiresHttps ? (
         <ComposerSpeechControls
           size="compact"
           state={speech.state}
           shortcutLabel={speech.shortcutLabel}
-          disabled={disabled}
+          disabled={disabled || speech.microphoneRequiresHttps}
+          unavailableReason={microphoneUnavailableReason}
           onStart={() => void speech.start()}
           onPrewarm={speech.prewarm}
           onStop={() => void speech.stop()}

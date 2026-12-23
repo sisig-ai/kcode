@@ -738,7 +738,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof AudioWorkletNode !== "undefined";
   const microphoneRequiresHttps =
-    typeof window !== "undefined" && window.desktopBridge === undefined && !secureContext;
+    typeof window !== "undefined" &&
+    window.desktopBridge === undefined &&
+    !secureContext &&
+    (rawAudio || destinationReady);
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available: (rawAudio || destinationReady) && !busyElsewhere && microphoneSupported,

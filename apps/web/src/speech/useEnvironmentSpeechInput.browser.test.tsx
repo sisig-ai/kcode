@@ -296,12 +296,14 @@ function Probe(props: {
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
+  readonly offerSetup?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
+    offerSetup: props.offerSetup,
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
@@ -425,6 +427,13 @@ it("marks recording unavailable with an HTTPS reason on an insecure browser orig
   await using _screen = await render(<Probe />);
   expect(mocks.voice.available).toBe(false);
   expect(mocks.voice.microphoneRequiresHttps).toBe(true);
+});
+
+it("does not ask for HTTPS when speech is not set up", async () => {
+  setup();
+  using _insecure = stubGlobal("isSecureContext", false);
+  await using _screen = await render(<Probe offerSetup={false} />);
+  expect(mocks.voice.microphoneRequiresHttps).toBe(false);
 });
 
 it.each([true])(
