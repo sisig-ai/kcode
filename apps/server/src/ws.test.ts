@@ -2302,7 +2302,7 @@ it.effect.each([
       _tag: "Request",
       id: requestId,
       tag: WS_METHODS.subscribeServerConfig,
-      payload: {},
+      payload: { desktopViewSettings: true },
       headers: Headers.empty,
     });
     const snapshot = yield* Queue.take(responses);
@@ -2344,7 +2344,7 @@ it.live("pushes desktop view settings changes to config subscribers", () =>
       _tag: "Request",
       id: requestId,
       tag: WS_METHODS.subscribeServerConfig,
-      payload: {},
+      payload: { desktopViewSettings: true },
       headers: Headers.empty,
     });
     const snapshot = yield* Queue.take(responses);

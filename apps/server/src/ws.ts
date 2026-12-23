@@ -154,10 +154,6 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
-import {
-  desktopViewSettingsFromClientSettings,
-  readDesktopClientSettings,
-} from "./desktopClientSettings.ts";
 import * as DesktopClientSettings from "./desktopClientSettings.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -2372,7 +2368,7 @@ export const layerServerConfigWsRpc = (options: {
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
-            desktopClientSettings: readDesktopClientSettings(config),
+            desktopClientSettings: DesktopClientSettings.readDesktopClientSettings(config),
           },
           { concurrency: "unbounded" },
         );
@@ -2433,7 +2429,10 @@ export const layerServerConfigWsRpc = (options: {
           ...(desktopClientSettings === undefined
             ? {}
             : {
-                desktopViewSettings: desktopViewSettingsFromClientSettings(desktopClientSettings),
+                desktopViewSettings:
+                  DesktopClientSettings.desktopViewSettingsFromClientSettings(
+                    desktopClientSettings,
+                  ),
               }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
@@ -2667,7 +2666,9 @@ export const layerServerConfigWsRpc = (options: {
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
               const desktopViewSettingsChanges =
-                yield* DesktopClientSettings.watchDesktopViewSettings(config);
+                input.desktopViewSettings === true
+                  ? yield* DesktopClientSettings.watchDesktopViewSettings(config)
+                  : Stream.empty;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });

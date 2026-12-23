@@ -32,6 +32,7 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
   environmentThemes: shouldSubscribeEnvironmentThemes,
   usageLimitSources: true,
   hostPressure: true,
+  desktopViewSettings: !isElectron,
   usageLimitsCommand: true,
   providerCatalogsOnDemand: true,
   providerCatalogDigests: true,
