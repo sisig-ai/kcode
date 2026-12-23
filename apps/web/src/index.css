@@ -2629,6 +2629,60 @@ code {
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
 }
 
+/* Reading documents in a panel render through ChatMarkdown with `knowledge-prose`. */
+.knowledge-prose {
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+.chat-markdown.knowledge-prose :is(h1, h2, h3, h4, h5, h6) {
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.chat-markdown.knowledge-prose h1 {
+  font-size: 1.25rem;
+}
+
+.chat-markdown.knowledge-prose h2 {
+  margin-top: 1.75rem;
+  font-size: 1.0625rem;
+}
+
+.chat-markdown.knowledge-prose h3 {
+  font-size: 0.9375rem;
+}
+
+.chat-markdown.knowledge-prose h4,
+.chat-markdown.knowledge-prose h5,
+.chat-markdown.knowledge-prose h6 {
+  font-size: 0.875rem;
+}
+
+.chat-markdown.knowledge-prose p,
+.chat-markdown.knowledge-prose li {
+  text-wrap: pretty;
+}
+
+.chat-markdown.knowledge-prose table {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-markdown.knowledge-prose :is(th, td) {
+  white-space: normal;
+}
+
+.chat-markdown.knowledge-prose pre code {
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.chat-markdown.knowledge-prose > :first-child {
+  margin-top: 0;
+}
+
 :root {
   --diff-addition: var(--success);
   --diff-deletion: var(--destructive);

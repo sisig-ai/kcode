@@ -8,6 +8,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ArtifactsPanel, type KnowledgeArtifactsSource } from "./ArtifactsPanel";
+import { InlineProse } from "./InlineProse";
 import { MemoriesPanel, type KnowledgeMemoriesSource } from "./MemoriesPanel";
 
 const environmentId = EnvironmentId.make("environment-knowledge");
@@ -179,4 +180,16 @@ it("renders and mutates artifacts through a source", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Delete" }));
   expect(deleteArtifact).toHaveBeenCalledWith({ name: "plan.md" });
   await expect.element(screen.getByRole("button", { name: /plan\.md/ })).toBeVisible();
+});
+
+it("renders inline code and bold and keeps other markers literal", async () => {
+  await using screen = await render(
+    <InlineProse text="Run `vp check` for **`PK-030`** and **all** *cards*, 2 ** 3" />,
+  );
+  const code = screen.container.querySelector("code");
+  expect(code?.textContent).toBe("vp check");
+  const strong = screen.container.querySelector("strong");
+  expect(strong?.querySelector("code")?.textContent).toBe("PK-030");
+  expect(screen.container.textContent).toContain("*cards*");
+  expect(screen.container.textContent).toContain("2 ** 3");
 });

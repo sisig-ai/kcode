@@ -1,8 +1,9 @@
 import { T, useGT } from "gt-react";
+import { SearchIcon } from "lucide-react";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 
 /** The first ancestor that scrolls its own content, which is what the sentinel should watch. */
 function nearestScrollContainer(node: Element): Element | null {
@@ -68,14 +69,19 @@ export function SuiteListFilter({
   readonly placeholder: string;
 }) {
   return (
-    <div className="px-3 py-1.5">
-      <Input
-        size="sm"
-        value={value}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(event) => onValueChange(event.target.value)}
-      />
+    <div className="px-3 py-2">
+      <InputGroup>
+        <InputGroupAddon>
+          <SearchIcon aria-hidden />
+        </InputGroupAddon>
+        <InputGroupInput
+          size="sm"
+          value={value}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          onChange={(event) => onValueChange(event.target.value)}
+        />
+      </InputGroup>
     </div>
   );
 }

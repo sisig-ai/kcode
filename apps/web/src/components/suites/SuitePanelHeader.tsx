@@ -7,13 +7,20 @@ import type { ReactNode } from "react";
 export function SuitePanelHeader({
   title,
   action,
+  count,
 }: {
   readonly title: ReactNode;
   readonly action?: ReactNode;
+  readonly count?: number;
 }) {
   return (
     <div className="flex min-h-13 shrink-0 items-center justify-between gap-2 border-b border-border/60 py-2 pr-14 pl-3">
-      <h2 className="min-w-0 truncate font-medium text-foreground text-sm">{title}</h2>
+      <div className="flex min-w-0 items-baseline gap-1.5">
+        <h2 className="min-w-0 truncate font-medium text-foreground text-sm">{title}</h2>
+        {count === undefined ? null : (
+          <span className="font-normal text-muted-foreground tabular-nums">{count}</span>
+        )}
+      </div>
       {action}
     </div>
   );
