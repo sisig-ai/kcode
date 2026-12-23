@@ -33,7 +33,7 @@ export const zh: Messages = {
     downloadForAndroid: "下载 Android 版",
     sourceLink: "来偷我们的代码（合法地）",
     alsoOnPhone: "手机上也能用：",
-    screenshotAlt: "KCode 在同一个线程中运行 Claude、Codex、Muse 和 Gemini 子智能体",
+    screenshotAlt: "KCode 的侧边栏中有 Suites 和项目，以及一个编程线程及其 diff",
     endorsementsTitle: "超过 {users} 名开发者觉得还行",
     endorsementsSub: "有些人甚至发推夸了它。",
     endorsementsLabel: "开发者评价",

@@ -33,7 +33,7 @@ export const sv: Messages = {
     downloadForAndroid: "Ladda ned för Android",
     sourceLink: "Sno koden (lagligt)",
     alsoOnPhone: "På mobilen:",
-    screenshotAlt: "KCode kör subagenter från Claude, Codex, Muse och Gemini i samma tråd",
+    screenshotAlt: "KCode med Suites och projekt i sidopanelen, en kodtråd och dess diff",
     endorsementsTitle: "Tolererat av över {users} utvecklare",
     endorsementsSub: "Några har till och med tweetat om det.",
     endorsementsLabel: "Omdömen från utvecklare",

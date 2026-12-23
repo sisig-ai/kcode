@@ -34,7 +34,7 @@ export const ja: Messages = {
     sourceLink: "コードを盗もう（合法的に）",
     alsoOnPhone: "スマホでも使えます：",
     screenshotAlt:
-      "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす KCode",
+      "サイドバーに Suites とプロジェクト、コーディングのスレッドとその diff を表示する KCode",
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
     endorsementsSub: "温かいツイートまでいただいています。",
     endorsementsLabel: "開発者の声",

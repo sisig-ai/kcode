@@ -33,7 +33,8 @@ export const fr: Messages = {
     downloadForAndroid: "Télécharger pour Android",
     sourceLink: "Volez notre code (légalement)",
     alsoOnPhone: "Aussi sur votre téléphone :",
-    screenshotAlt: "KCode exécutant des sous-agents Claude, Codex, Muse et Gemini dans un même fil",
+    screenshotAlt:
+      "KCode avec Suites et projets dans la barre latérale, un fil de programmation et son diff",
     endorsementsTitle: "Toléré par plus de {users} devs",
     endorsementsSub: "Certains en ont même dit du bien sur X.",
     endorsementsLabel: "Avis de développeurs",

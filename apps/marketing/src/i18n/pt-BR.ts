@@ -34,7 +34,7 @@ export const ptBR: Messages = {
     sourceLink: "Roube nosso código (legalmente)",
     alsoOnPhone: "Também no seu celular:",
     screenshotAlt:
-      "KCode executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
+      "KCode com Suites e projetos na barra lateral, uma thread de programação e seu diff",
     endorsementsTitle: "Tolerado por mais de {users} devs",
     endorsementsSub: "Alguns até tuitaram sobre isso.",
     endorsementsLabel: "Depoimentos de desenvolvedores",

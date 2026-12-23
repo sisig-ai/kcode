@@ -33,7 +33,8 @@ export const ru: Messages = {
     downloadForAndroid: "Скачать для Android",
     sourceLink: "Украдите наш код (легально)",
     alsoOnPhone: "Есть и для телефона:",
-    screenshotAlt: "KCode запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
+    screenshotAlt:
+      "KCode с Suites и проектами на боковой панели, тредом программирования и его диффом",
     endorsementsTitle: "Более {users} разработчиков не против",
     endorsementsSub: "Некоторые даже написали об этом в X.",
     endorsementsLabel: "Отзывы разработчиков",

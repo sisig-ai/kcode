@@ -33,7 +33,7 @@ export const en = {
     downloadForAndroid: "Download for Android",
     sourceLink: "Steal our code (legally)",
     alsoOnPhone: "Also on your phone:",
-    screenshotAlt: "KCode running Claude, Codex, Muse, and Gemini subagents in one thread",
+    screenshotAlt: "KCode with Suites and projects in the sidebar, a coding thread, and its diff",
     endorsementsTitle: "Tolerated by over {users} devs",
     endorsementsSub: "Some of them even tweeted about it.",
     endorsementsLabel: "Developer endorsements",
