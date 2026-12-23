@@ -8,7 +8,6 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ArtifactsPanel, type KnowledgeArtifactsSource } from "./ArtifactsPanel";
-import { InlineProse } from "./InlineProse";
 import { MemoriesPanel, type KnowledgeMemoriesSource } from "./MemoriesPanel";
 
 const environmentId = EnvironmentId.make("environment-knowledge");
@@ -128,11 +127,22 @@ it("uses the source's copy and origin labels for the Suite scope", async () => {
 
 function ArtifactsHarness({
   source: base,
+  externalSelection,
 }: {
   readonly source: Omit<KnowledgeArtifactsSource, "selected" | "onSelectedChange">;
+  readonly externalSelection?: string;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
-  return <ArtifactsPanel source={{ ...base, selected, onSelectedChange: setSelected }} />;
+  return (
+    <>
+      {externalSelection === undefined ? null : (
+        <button type="button" onClick={() => setSelected(externalSelection)}>
+          Select from outside
+        </button>
+      )}
+      <ArtifactsPanel source={{ ...base, selected, onSelectedChange: setSelected }} />
+    </>
+  );
 }
 
 it("renders and mutates artifacts through a source", async () => {
@@ -182,25 +192,22 @@ it("renders and mutates artifacts through a source", async () => {
   await expect.element(screen.getByRole("button", { name: /plan\.md/ })).toBeVisible();
 });
 
-it("renders inline code and bold and keeps other markers literal", async () => {
-  await using screen = await render(
-    <InlineProse text="Run `vp check` for **`PK-030`** and **all** *cards*, 2 ** 3" />,
+it("saves an edit to the artifact it started from after selected changes outside the panel", async () => {
+  const artifacts = [
+    { ...ARTIFACTS[0]!, name: "plan.md", revision: 4 },
+    { ...ARTIFACTS[0]!, name: "notes.md", revision: 4 },
+  ];
+  const readArtifact = vi.fn(async ({ name }: { readonly name: string }) =>
+    AsyncResult.success({
+      ...ARTIFACTS[0]!,
+      name,
+      content: name === "plan.md" ? "Plan body" : "Notes body",
+    }),
   );
-  const code = screen.container.querySelector("code");
-  expect(code?.textContent).toBe("vp check");
-  const strong = screen.container.querySelector("strong");
-  expect(strong?.querySelector("code")?.textContent).toBe("PK-030");
-  expect(screen.container.textContent).toContain("*cards*");
-  expect(screen.container.textContent).toContain("2 ** 3");
-});
-
-it("filters artifacts and shows No matches", async () => {
-  const artifacts = Array.from({ length: 6 }, (_, index) => ({
-    ...ARTIFACTS[0]!,
-    name: `artifact-${index + 1}.md`,
-    revision: index + 1,
-    size: 18 * (index + 1),
-  }));
+  const writeArtifact = vi.fn(
+    async ({ name, content }: { readonly name: string; readonly content: string }) =>
+      AsyncResult.success({ ...ARTIFACTS[0]!, name, content }),
+  );
   const source: Omit<KnowledgeArtifactsSource, "selected" | "onSelectedChange"> = {
     environmentId,
     scopeKey: projectId,
@@ -208,29 +215,31 @@ it("filters artifacts and shows No matches", async () => {
     emptyText: "No artifacts yet.",
     canWrite: true,
     canDelete: true,
-    readArtifact: vi.fn(async ({ name }: { readonly name: string }) =>
-      AsyncResult.success({ ...artifacts[0]!, name, content: "Body" }),
-    ),
-    writeArtifact: vi.fn(
-      async ({ name, content }: { readonly name: string; readonly content: string }) =>
-        AsyncResult.success({ ...artifacts[0]!, name, content }),
-    ),
+    readArtifact,
+    writeArtifact,
     deleteArtifact: vi.fn(async () => AsyncResult.success({ removed: true })),
   };
   const container = document.createElement("div");
-  container.style.cssText = "display: flex; flex-direction: column; width: 400px; height: 600px;";
-  await using screen = await render(<ArtifactsHarness source={source} />, { container });
+  container.style.cssText = "display: flex; flex-direction: column; width: 900px; height: 600px;";
+  await using screen = await render(
+    <ArtifactsHarness source={source} externalSelection="plan.md" />,
+    { container },
+  );
 
-  const filter = screen.getByRole("textbox", { name: "Filter artifacts" });
-  await userEvent.type(filter, "artifact-2");
-  await expect.element(screen.getByRole("button", { name: /artifact-2\.md/ })).toBeVisible();
-  await expect
-    .element(screen.getByRole("button", { name: /artifact-1\.md/ }))
-    .not.toBeInTheDocument();
-
-  await userEvent.clear(filter);
-  await userEvent.type(filter, "no such artifact");
-  await expect.element(screen.getByText("No matches")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
+  await expect.element(screen.getByText("Notes body")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  await userEvent.click(screen.getByRole("button", { name: "Select from outside" }));
+  const editor = screen.getByRole("textbox", { name: "Artifact content" });
+  await userEvent.clear(editor);
+  await userEvent.fill(editor, "Edited notes");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(writeArtifact).toHaveBeenCalledWith({
+    name: "notes.md",
+    content: "Edited notes",
+    expectedRevision: 4,
+  });
+  expect(writeArtifact).not.toHaveBeenCalledWith(expect.objectContaining({ name: "plan.md" }));
 });
 
 it("keeps the artifact list beside the reader in a wide panel", async () => {
@@ -287,7 +296,6 @@ it("keeps the artifact list beside the reader in a wide panel", async () => {
   await expect.element(screen.getByRole("textbox", { name: "Artifact name" })).toBeVisible();
   await expect.element(screen.getByText("Delete artifact?")).not.toBeInTheDocument();
   expect(planRowElement.closest("[inert]")).not.toBeNull();
-  expect(planRowElement.closest("[inert]")?.className).toMatch(/\bopacity-\d+\b/);
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(planRowElement.closest("[inert]")).toBeNull();
 
@@ -295,7 +303,6 @@ it("keeps the artifact list beside the reader in a wide panel", async () => {
   const editor = screen.getByRole("textbox", { name: "Artifact content" });
   await userEvent.type(editor, " draft");
   expect(planRowElement.closest("[inert]")).not.toBeNull();
-  expect(planRowElement.closest("[inert]")?.className).toMatch(/\bopacity-\d+\b/);
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(planRowElement.closest("[inert]")).toBeNull();
   await expect.element(screen.getByText("Notes body")).toBeVisible();

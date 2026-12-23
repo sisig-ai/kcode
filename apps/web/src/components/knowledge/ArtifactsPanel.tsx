@@ -12,7 +12,7 @@ import {
 } from "@kcode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { formatBytes } from "../../lib/formatBytes";
@@ -68,13 +68,20 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [filter, setFilter] = useState("");
   const selected = source.selected;
   const { readArtifact, scopeKey } = source;
-  const summary = selected === null ? undefined : source.artifacts.find((a) => a.name === selected);
+  const summaryName = editing ? draft.name : selected;
+  const summary =
+    summaryName === null || summaryName.length === 0
+      ? undefined
+      : source.artifacts.find((artifact) => artifact.name === summaryName);
   const summaryRevision = summary?.revision ?? null;
+  const shownLoad: ArtifactLoad =
+    loaded.status === "ready" && loaded.artifact.name !== selected ? { status: "loading" } : loaded;
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- reads the open artifact from the server, and again when the snapshot reports a newer revision
   useEffect(
@@ -107,7 +114,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setFailure(null);
     setEditing(false);
     setCreating(false);
-    setConfirmingDelete(false);
+    setDeleteTarget(null);
     source.onSelectedChange(name);
     setLoaded({ status: "loading" });
   };
@@ -116,7 +123,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setFailure(null);
     setEditing(false);
     setCreating(false);
-    setConfirmingDelete(false);
+    setDeleteTarget(null);
     source.onSelectedChange(null);
   };
 
@@ -129,7 +136,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setDraft(EMPTY_DRAFT);
     setFailure(null);
     setEditing(false);
-    setConfirmingDelete(false);
+    setDeleteTarget(null);
     setCreating(true);
   };
 
@@ -137,6 +144,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     if (loaded.status !== "ready") return;
     setDraft({ name: loaded.artifact.name, content: loaded.artifact.content });
     setFailure(null);
+    setDeleteTarget(null);
     setEditing(true);
   };
 
@@ -153,9 +161,9 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
   };
 
   const saveEdit = async () => {
-    if (selected === null || loaded.status !== "ready") return;
+    if (loaded.status !== "ready" || draft.name.length === 0) return;
     const result = await source.writeArtifact({
-      name: selected,
+      name: draft.name,
       content: draft.content,
       expectedRevision: loaded.artifact.revision,
     });
@@ -194,10 +202,19 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setLoaded({ status: "ready", artifact: result.value });
   };
 
+  const finishDelete = useEffectEvent((name: string) => {
+    if (source.selected === name && !editing) {
+      backToList();
+    }
+  });
+
   const confirmDelete = async () => {
-    if (selected === null) return;
-    const result = await source.deleteArtifact({ name: selected });
-    setConfirmingDelete(false);
+    if (deleteTarget === null) return;
+    const name = deleteTarget;
+    setDeleting(true);
+    const result = await source.deleteArtifact({ name });
+    setDeleting(false);
+    setDeleteTarget(null);
     if (result._tag === "Failure") {
       setFailure(
         thrownErrorMessage(squashAtomCommandFailure(result), m) ??
@@ -205,7 +222,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
       );
       return;
     }
-    backToList();
+    finishDelete(name);
   };
 
   const sortedArtifacts = [...source.artifacts].sort((left, right) =>
@@ -219,7 +236,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
           artifact.name.toLowerCase().includes(normalizedFilter),
         );
   const listVisible = selected === null && !creating && !editing;
-  const listLocked = creating || editing;
+  const listLocked = creating || editing || deleting;
   const readerVisible = selected !== null || creating || editing;
 
   return (
@@ -248,7 +265,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
             <p className="px-3 py-4 text-muted-foreground text-xs">{source.emptyText}</p>
           ) : (
             <>
-              {source.artifacts.length > 5 ? (
+              {source.artifacts.length > 5 || filter.length > 0 ? (
                 <SuiteListFilter
                   value={filter}
                   onValueChange={setFilter}
@@ -309,7 +326,14 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
             />
           ) : editing ? (
             <ArtifactEditor
-              heading={<T>Edit artifact</T>}
+              heading={
+                <SharedTooltipTrigger
+                  render={<span className="min-w-0 truncate" />}
+                  label={draft.name}
+                >
+                  <T>Edit artifact</T> {draft.name}
+                </SharedTooltipTrigger>
+              }
               name={draft.name}
               content={draft.content}
               failure={failure}
@@ -346,11 +370,11 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
                   <SharedTooltipTrigger render={<Knowledge.RowTitle />} label={selected}>
                     {selected}
                   </SharedTooltipTrigger>
-                  {loaded.status === "ready" ? (
+                  {shownLoad.status === "ready" ? (
                     <Knowledge.Meta>
-                      <span>{gt`rev ${{ revision: loaded.artifact.revision }}`}</span>
-                      <span>{formatBytes(loaded.artifact.size)}</span>
-                      <Knowledge.Time timestamp={loaded.artifact.updatedAt} />
+                      <span>{gt`rev ${{ revision: shownLoad.artifact.revision }}`}</span>
+                      <span>{formatBytes(shownLoad.artifact.size)}</span>
+                      <Knowledge.Time timestamp={shownLoad.artifact.updatedAt} />
                     </Knowledge.Meta>
                   ) : null}
                 </div>
@@ -361,7 +385,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
                         size="icon-xs"
                         variant="ghost"
                         aria-label={gt`Edit`}
-                        disabled={!source.canWrite || loaded.status !== "ready"}
+                        disabled={!source.canWrite || shownLoad.status !== "ready" || deleting}
                         onClick={startEditing}
                       />
                     }
@@ -375,8 +399,8 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
                         size="icon-xs"
                         variant="ghost"
                         aria-label={gt`Delete artifact`}
-                        disabled={!source.canDelete}
-                        onClick={() => setConfirmingDelete(true)}
+                        disabled={!source.canDelete || deleting}
+                        onClick={() => setDeleteTarget(selected)}
                       />
                     }
                     label={gt`Delete artifact`}
@@ -385,15 +409,25 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
                   </SharedTooltipTrigger>
                 </div>
               </div>
-              {confirmingDelete ? (
+              {deleteTarget === selected ? (
                 <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
                   <p className="min-w-0 flex-1 text-foreground text-xs">
                     <T>Delete artifact?</T>
                   </p>
-                  <Button size="xs" variant="ghost" onClick={() => setConfirmingDelete(false)}>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={deleting}
+                    onClick={() => setDeleteTarget(null)}
+                  >
                     <T>Cancel</T>
                   </Button>
-                  <Button size="xs" variant="destructive" onClick={() => void confirmDelete()}>
+                  <Button
+                    size="xs"
+                    variant="destructive"
+                    disabled={deleting}
+                    onClick={() => void confirmDelete()}
+                  >
                     <T>Delete</T>
                   </Button>
                 </div>
@@ -406,25 +440,25 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
                   </Button>
                 </div>
               ) : null}
-              {loaded.status === "loading" ? (
+              {shownLoad.status === "loading" ? (
                 <div className="flex items-center gap-2 px-3 py-4 text-muted-foreground text-xs">
                   <Spinner size="sm" />
                   <T>Loading</T>
                 </div>
-              ) : loaded.status === "error" ? (
+              ) : shownLoad.status === "error" ? (
                 <div className="flex flex-wrap items-center gap-2 px-3 py-4">
-                  <p className="min-w-0 flex-1 text-destructive text-xs">{loaded.message}</p>
+                  <p className="min-w-0 flex-1 text-destructive text-xs">{shownLoad.message}</p>
                   <Button size="xs" variant="outline" onClick={reload}>
                     <T>Reload</T>
                   </Button>
                 </div>
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col">
-                  {source.renderArtifactExtras?.(loaded.artifact)}
+                  {source.renderArtifactExtras?.(shownLoad.artifact)}
                   <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4 py-4">
                     <ChatMarkdown
-                      key={`${loaded.artifact.name}:${loaded.artifact.revision}`}
-                      text={loaded.artifact.content}
+                      key={`${shownLoad.artifact.name}:${shownLoad.artifact.revision}`}
+                      text={shownLoad.artifact.content}
                       cwd={undefined}
                       className="knowledge-prose mx-auto max-w-[72ch]"
                     />
