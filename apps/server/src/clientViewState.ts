@@ -95,31 +95,33 @@ const make = Effect.gen(function* () {
 
   const set = Effect.fn("ClientViewState.set")(function* (input: ClientViewStateSetInput) {
     return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const entries = yield* Ref.get(entriesRef);
-        const existing = entries.get(input.key);
-        if (
-          existing !== undefined &&
-          (input.onlyIfMissing === true || existing.value === input.value)
-        ) {
-          return { entry: existing };
-        }
-        let highestRev = 0;
-        for (const entry of entries.values()) {
-          if (entry.rev > highestRev) highestRev = entry.rev;
-        }
-        const entry: ClientViewStateEntry = {
-          key: input.key,
-          value: input.value,
-          rev: highestRev + 1,
-        };
-        const next = new Map(entries);
-        next.set(input.key, entry);
-        yield* persist(next);
-        yield* Ref.set(entriesRef, next);
-        yield* PubSub.publish(changes, entry);
-        return { entry };
-      }),
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const entries = yield* Ref.get(entriesRef);
+          const existing = entries.get(input.key);
+          if (
+            existing !== undefined &&
+            (input.onlyIfMissing === true || existing.value === input.value)
+          ) {
+            return { entry: existing };
+          }
+          let highestRev = 0;
+          for (const entry of entries.values()) {
+            if (entry.rev > highestRev) highestRev = entry.rev;
+          }
+          const entry: ClientViewStateEntry = {
+            key: input.key,
+            value: input.value,
+            rev: highestRev + 1,
+          };
+          const next = new Map(entries);
+          next.set(input.key, entry);
+          yield* persist(next);
+          yield* Ref.set(entriesRef, next);
+          yield* PubSub.publish(changes, entry);
+          return { entry };
+        }),
+      ),
     );
   });
 
