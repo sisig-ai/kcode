@@ -139,11 +139,12 @@ interface CurrentSourceInfo {
 }
 
 interface LoadedSourceUnits {
-  readonly memoryUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
-  readonly artifactUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
-  readonly kanbanUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
-  readonly reportUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
   readonly allUnitEntries: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
+  readonly ownerEntries: ReadonlyArray<{
+    readonly key: string;
+    readonly text: string;
+    readonly updatedAt: string;
+  }>;
   readonly sourcesRead: number;
   readonly currentSources: ReadonlyMap<string, CurrentSourceInfo>;
   readonly expectedHashes: ReadonlyMap<string, ReadonlySet<string>>;
@@ -180,13 +181,17 @@ const parseStoredUnits = (json: string | null): StoredUnitHash[] => {
 
 const parseSourceState = (state: WikiStore.WikiSourceStateRow): ParsedSourceState => {
   const entries = parseStoredUnits(state.unitsJson);
-  const originValue = entries.find((entry) => entry.origin !== undefined)?.origin;
+  const firstOrigin = entries[0]?.origin;
+  const uniformOrigin =
+    entries.length > 0 && entries.every((entry) => entry.origin === firstOrigin)
+      ? firstOrigin
+      : undefined;
   const fingerprint = entries.find((entry) => entry.fingerprint !== undefined)?.fingerprint;
   return {
     state,
     entries,
     hashes: new Set(entries.map((entry) => entry.hash)),
-    origin: originValue,
+    origin: uniformOrigin,
     fingerprint,
   };
 };
@@ -194,21 +199,20 @@ const parseSourceState = (state: WikiStore.WikiSourceStateRow): ParsedSourceStat
 const stateIsComplete = (entries: ReadonlyArray<StoredUnitHash>): boolean =>
   entries.length > 0 && entries.every((entry) => entry.complete === true);
 
+const sameOriginAuthority = (left: string, right: string): boolean =>
+  left === right || (left !== "owner" && right !== "owner");
+
+const entryMatchesOrigin = (entry: StoredUnitHash, origin: string): boolean =>
+  entry.origin === undefined || sameOriginAuthority(entry.origin, origin);
+
+const entriesMatchOrigin = (entries: ReadonlyArray<StoredUnitHash>, origin: string): boolean =>
+  entries.every((entry) => entryMatchesOrigin(entry, origin));
+
 const unitIsChanged = (unit: Unit, state: ParsedSourceState | undefined): boolean => {
   if (state === undefined) return true;
-  const legacy = state.state.unitsJson === null;
-  if (unit.sourceKind === "artifact" || unit.sourceKind === "kanban") {
-    return (
-      legacy ||
-      !state.hashes.has(unit.hash) ||
-      (state.origin !== undefined && state.origin !== unit.sourceOrigin)
-    );
-  }
-  if (legacy) return state.state.version !== unit.sourceVersion;
-  return (
-    !state.hashes.has(unit.hash) ||
-    state.state.version !== unit.sourceVersion ||
-    (state.origin !== undefined && state.origin !== unit.sourceOrigin)
+  if (state.state.unitsJson === null) return state.state.version !== unit.sourceVersion;
+  return !state.entries.some(
+    (entry) => entry.hash === unit.hash && entryMatchesOrigin(entry, unit.sourceOrigin),
   );
 };
 
@@ -218,7 +222,7 @@ const isCurrentClaim = (
 ): boolean => {
   const source = currentSources.get(`${claim.sourceKind}:${claim.sourceRef}`);
   if (source === undefined) return false;
-  if (source.origin !== claim.sourceOrigin) return false;
+  if (!sameOriginAuthority(source.origin, claim.sourceOrigin)) return false;
   return (
     source.hashes.has(claim.unitHash) ||
     (source.legacyHash !== null && source.legacyHash === claim.unitHash)
@@ -766,8 +770,11 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       readonly sourceRef: string;
       readonly version: string;
     }> = [];
+    const allUnitEntries: Array<{ unit: Unit; changed: boolean }> = [];
+    const ownerEntries = memories
+      .filter((memory) => memory.origin === "owner")
+      .map((memory) => ({ key: memory.key, text: memory.text, updatedAt: memory.updatedAt }));
 
-    const memoryUnits: Array<{ unit: Unit; changed: boolean }> = [];
     for (const memory of memories) {
       const meta = {
         sourceKind: "memory" as const,
@@ -791,11 +798,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       });
       expectedHashes.set(key, hashes);
       for (const unit of units) {
-        memoryUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
+        allUnitEntries.push({ unit, changed: unitIsChanged(unit, parsed) });
       }
     }
 
-    const artifactUnits: Array<{ unit: Unit; changed: boolean }> = [];
     for (const artifact of artifacts) {
       const meta = {
         sourceKind: "artifact" as const,
@@ -812,6 +818,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         parsed !== undefined &&
         parsed.state.version === meta.sourceVersion &&
         parsed.fingerprint === fingerprint &&
+        parsed.origin === meta.sourceOrigin &&
         stateIsComplete(parsed.entries)
       ) {
         currentSources.set(key, {
@@ -838,8 +845,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       if (
         parsed !== undefined &&
         parsed.state.unitsJson !== null &&
+        entriesMatchOrigin(parsed.entries, meta.sourceOrigin) &&
         (parsed.state.version !== meta.sourceVersion ||
           parsed.fingerprint !== fingerprint ||
+          parsed.origin !== meta.sourceOrigin ||
           !stateIsComplete(parsed.entries)) &&
         units.every((unit) => parsed.hashes.has(unit.hash))
       ) {
@@ -850,12 +859,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         });
       }
       for (const unit of units) {
-        artifactUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
+        allUnitEntries.push({ unit, changed: unitIsChanged(unit, parsed) });
       }
     }
 
-    const kanbanUnits: Array<{ unit: Unit; changed: boolean }> = [];
-    const reportUnits: Array<{ unit: Unit; changed: boolean }> = [];
     let kanbanCount = 0;
     let reportCount = 0;
     for (const source of extraSources) {
@@ -876,6 +883,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           parsed !== undefined &&
           parsed.state.version === meta.sourceVersion &&
           parsed.fingerprint === fingerprint &&
+          parsed.origin === meta.sourceOrigin &&
           stateIsComplete(parsed.entries)
         ) {
           currentSources.set(key, {
@@ -902,8 +910,10 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         if (
           parsed !== undefined &&
           parsed.state.unitsJson !== null &&
+          entriesMatchOrigin(parsed.entries, meta.sourceOrigin) &&
           (parsed.state.version !== meta.sourceVersion ||
             parsed.fingerprint !== fingerprint ||
+            parsed.origin !== meta.sourceOrigin ||
             !stateIsComplete(parsed.entries)) &&
           units.every((unit) => parsed.hashes.has(unit.hash))
         ) {
@@ -914,7 +924,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           });
         }
         for (const unit of units) {
-          kanbanUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
+          allUnitEntries.push({ unit, changed: unitIsChanged(unit, parsed) });
         }
       } else {
         reportCount += 1;
@@ -931,18 +941,14 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         });
         expectedHashes.set(key, hashes);
         for (const unit of units) {
-          reportUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
+          allUnitEntries.push({ unit, changed: unitIsChanged(unit, parsed) });
         }
       }
     }
 
-    const allUnitEntries = [...memoryUnits, ...artifactUnits, ...kanbanUnits, ...reportUnits];
     return {
-      memoryUnits,
-      artifactUnits,
-      kanbanUnits,
-      reportUnits,
       allUnitEntries,
+      ownerEntries,
       sourcesRead: memories.length + artifacts.length + kanbanCount + reportCount,
       currentSources,
       expectedHashes,
@@ -1347,21 +1353,33 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       return { runId: liveClaimed.runId, started: false };
     }
     const staleBefore = DateTime.formatIso(DateTime.makeUnsafe(Date.parse(now) - STALE_CLAIM_MS));
-    yield* WikiStore.failStaleClaims({
-      scope: scopeOf(scopeId),
-      before: staleBefore,
-      now,
-    }).pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })));
     const runId = yield* randomUuidV4;
-    const claimed = yield* WikiStore.claimRun({
-      scope: scopeOf(scopeId),
-      runId,
-      trigger,
-      localDate,
-      epoch,
-      modelJson: encodeJson(modelSelection),
-      now,
-    }).pipe(Effect.as(true), Effect.catchTags({ SqlError: () => Effect.succeed(false) }));
+    const claimOutcome = yield* adapter
+      .fence(
+        scopeId,
+        epoch,
+        Effect.gen(function* () {
+          yield* WikiStore.failStaleClaims({
+            scope: scopeOf(scopeId),
+            before: staleBefore,
+            now,
+          });
+          return yield* WikiStore.claimRun({
+            scope: scopeOf(scopeId),
+            runId,
+            trigger,
+            localDate,
+            epoch,
+            modelJson: encodeJson(modelSelection),
+            now,
+          }).pipe(Effect.as(true), Effect.catchTags({ SqlError: () => Effect.succeed(false) }));
+        }),
+      )
+      .pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })));
+    if (!claimOutcome.owned) {
+      return yield* new SuiteWikiError({ reason: adapter.movedAwayReason });
+    }
+    const claimed = claimOutcome.value;
     if (!claimed) {
       const existing = yield* WikiStore.claimedRun(scopeOf(scopeId)).pipe(
         Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
@@ -1389,7 +1407,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         (error) =>
           error.wikiRunAbort === "moved" ? adapter.markMovedAway(scopeId, runId) : Effect.void,
       ),
-      Effect.catchCause((cause) => failRunFromCause({ scopeId, runId, cause })),
+      Effect.catchCause((cause) => failRunFromCause({ scopeId, runId, epoch, cause })),
       Effect.ensuring(
         Effect.sync(() => {
           liveRunIds.delete(runId);
@@ -1426,6 +1444,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
   const failRunFromCause = Effect.fnUntraced(function* (input: {
     readonly scopeId: string;
     readonly runId: string;
+    readonly epoch: number;
     readonly cause: Cause.Cause<unknown>;
   }) {
     const summary = Option.match(Cause.findErrorOption(input.cause), {
@@ -1438,8 +1457,9 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       cause: input.cause,
     });
     const written = yield* adapter
-      .fenceWritable(
+      .fence(
         input.scopeId,
+        input.epoch,
         WikiStore.failRun({ scope: scopeOf(input.scopeId), runId: input.runId, summary }),
       )
       .pipe(Effect.catchCause(() => Effect.succeed({ owned: false as const })));
@@ -1504,21 +1524,22 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const run = yield* WikiStore.readRun(scopeOf(scopeId), input.runId).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki run." })),
     );
-    if (run === null) return;
+    if (run === null || run.state !== "claimed") return;
     const localDate = run.localDate;
     const settings = yield* readSettings;
     const wiki = settings.wiki;
     const cwd = yield* adapter.resolveCwd(scopeId, input.info);
     const nowAtStart = yield* nowIso;
     const loaded = input.preloaded ?? (yield* loadSourceUnits(scopeId, input.info));
-    const pages = yield* listPagesOrFail(scopeId);
-    const ownerRows = yield* ownerEntries(scopeId);
-    const promptOwnerEntries = ownerRows.map((entry) => ({ key: entry.key, text: entry.text }));
-    const context: PromptContext = {
-      pages,
-      ownerEntries: promptOwnerEntries,
-      customInstructions: wiki.customInstructions,
-    };
+    const promptOwnerEntries = loaded.ownerEntries.map((entry) => ({
+      key: entry.key,
+      text: entry.text,
+    }));
+    let pagesCache: ReadonlyArray<WikiStore.WikiPageRow> | null = null;
+    const loadPages = Effect.fnUntraced(function* () {
+      if (pagesCache === null) pagesCache = yield* listPagesOrFail(scopeId);
+      return pagesCache;
+    });
 
     const progressLock = yield* Semaphore.make(1);
     let progressStage = "";
@@ -1575,6 +1596,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           scopeId,
           input.epoch,
           Effect.gen(function* () {
+            if (!(yield* WikiStore.isRunClaimed(scopeOf(scopeId), input.runId))) return false;
             const now = yield* nowIso;
             for (const mark of loaded.completionMarks) {
               const row = yield* WikiStore.readSourceState(
@@ -1588,7 +1610,9 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
               const current = loaded.currentSources.get(sourceKey);
               const fingerprint = loaded.fingerprints.get(sourceKey);
               const scoped = parseStoredUnits(row.unitsJson).filter(
-                (entry) => expected === undefined || expected.has(entry.hash),
+                (entry) =>
+                  (expected === undefined || expected.has(entry.hash)) &&
+                  (current === undefined || entryMatchesOrigin(entry, current.origin)),
               );
               if (
                 expected === undefined ||
@@ -1613,12 +1637,14 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                 now,
               });
             }
+            return true;
           }),
         )
         .pipe(
           Effect.mapError(() => new SuiteWikiError({ reason: "Could not store the wiki state." })),
         );
       if (!marked.owned) return yield* Effect.fail(abortRun("moved"));
+      if (!marked.value) return yield* Effect.fail(abortRun("stopped"));
     }
 
     const changedUnits = loaded.allUnitEntries
@@ -1722,7 +1748,14 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       return { kind: "failed" as const, problem: "The model call failed." };
     });
 
-    const extractBatchesList = extractBatches(changedUnits, wiki.extractBatchMaxChars, context);
+    const extractBatchesList =
+      changedUnits.length === 0
+        ? []
+        : extractBatches(changedUnits, wiki.extractBatchMaxChars, {
+            pages: yield* loadPages(),
+            ownerEntries: promptOwnerEntries,
+            customInstructions: wiki.customInstructions,
+          });
     const extractTotal = extractBatchesList.length;
     if (extractTotal > 0) yield* reportProgress("Extracting", 0, extractTotal);
     const extractCompletedRef = yield* Ref.make(0);
@@ -1777,6 +1810,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                   ? ([] as Array<{ quote: string | null; reason: string }>)
                   : [{ quote: null, reason: `extract_reply: ${diagnostic}` }],
               claimsExtracted: 0,
+              uncommittedUnits: batch.units.length,
             };
           }
           const unitById = new Map(labelled.map(({ id, unit }) => [id, unit]));
@@ -1861,6 +1895,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
               scopeId,
               input.epoch,
               Effect.gen(function* () {
+                if (!(yield* WikiStore.isRunClaimed(scopeOf(scopeId), input.runId))) return false;
                 for (const claim of claimsToInsert) {
                   yield* WikiStore.insertClaim(scopeOf(scopeId), claim);
                 }
@@ -1876,6 +1911,9 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                   const fingerprint = loaded.fingerprints.get(sourceKey);
                   const existing = parseStoredUnits(row?.unitsJson ?? null)
                     .filter((entry) => expected === undefined || expected.has(entry.hash))
+                    .filter(
+                      (entry) => current === undefined || entryMatchesOrigin(entry, current.origin),
+                    )
                     .map((entry) => ({
                       ...entry,
                       ...(current === undefined ? {} : { origin: current.origin }),
@@ -1907,6 +1945,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                     now: createdAt,
                   });
                 }
+                return true;
               }),
             )
             .pipe(
@@ -1915,31 +1954,51 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
               ),
             );
           if (!committed.owned) return yield* Effect.fail(abortRun("moved"));
-          return { dropped: droppedLocal, claimsExtracted: claimsToInsert.length };
+          if (!committed.value) return yield* Effect.fail(abortRun("stopped"));
+          const committedUnits = batch.units.filter((unit) => {
+            const expected = loaded.expectedHashes.get(`${unit.sourceKind}:${unit.sourceRef}`);
+            return expected === undefined || expected.has(unit.hash);
+          }).length;
+          return {
+            dropped: droppedLocal,
+            claimsExtracted: claimsToInsert.length,
+            uncommittedUnits: batch.units.length - committedUnits,
+          };
         }),
       { concurrency: MAX_MODEL_CONCURRENCY },
     );
     const dropped: Array<{ quote: string | null; reason: string }> = [];
     let claimsExtracted = 0;
+    let pendingUnits = 0;
     for (const result of batchResults) {
       dropped.push(...result.dropped);
       claimsExtracted += result.claimsExtracted;
+      pendingUnits += result.uncommittedUnits;
     }
 
     const pendingClaims = yield* WikiStore.listPendingClaims(scopeOf(scopeId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
-    const plannedRuns = yield* WikiStore.listPlannedRuns(scopeOf(scopeId)).pipe(
-      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
-    );
-    const currentPages = yield* listPagesOrFail(scopeId);
-    const work = pendingWorkBySlug({
-      loaded,
-      pendingClaims,
-      plannedRuns,
-      pages: currentPages,
-      epoch: input.epoch,
-    });
+    const plannedRuns =
+      pendingClaims.length === 0
+        ? []
+        : yield* WikiStore.listPlannedRuns(scopeOf(scopeId)).pipe(
+            Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
+          );
+    const currentPages = pendingClaims.length === 0 ? [] : yield* loadPages();
+    const work =
+      pendingClaims.length === 0
+        ? {
+            bySlug: new Map<string, WikiStore.WikiClaimRow[]>(),
+            pageBySlug: new Map<string, WikiStore.WikiPageRow>(),
+          }
+        : pendingWorkBySlug({
+            loaded,
+            pendingClaims,
+            plannedRuns,
+            pages: currentPages,
+            epoch: input.epoch,
+          });
     const ranked = [...work.bySlug.entries()].sort(
       ([leftSlug, leftClaims], [rightSlug, rightClaims]) => {
         if (rightClaims.length !== leftClaims.length) return rightClaims.length - leftClaims.length;
@@ -1972,6 +2031,8 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const weaveTotal = candidates.length;
     if (weaveTotal > 0) yield* reportProgress("Weaving", 0, weaveTotal);
     const weaveCompletedRef = yield* Ref.make(0);
+    const weaveFailureCountRef = yield* Ref.make(0);
+    const weaveFailureProblemRef = yield* Ref.make<string | null>(null);
     const pageResults = yield* Effect.forEach(
       candidates,
       (candidate) =>
@@ -2019,6 +2080,11 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           const done = yield* Ref.updateAndGet(weaveCompletedRef, (count) => count + 1);
           yield* reportProgress("Weaving", done, weaveTotal);
           if (pageAsk.failureProblem !== null) {
+            yield* Ref.update(weaveFailureCountRef, (count) => count + 1);
+            yield* Ref.update(
+              weaveFailureProblemRef,
+              (problem) => problem ?? pageAsk.failureProblem,
+            );
             if (record.outcome === "pending") {
               record.problems = [...record.problems, pageAsk.failureProblem];
               return record;
@@ -2039,31 +2105,25 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     );
     const plans = pageResults.filter((plan): plan is PagePlanRecord => plan !== null);
     const findings: Finding[] = plans.flatMap((plan) => plan.findings);
-    const freshStates = yield* WikiStore.listSourceStates(scopeOf(scopeId)).pipe(
-      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki state." })),
-    );
-    const freshByKey = new Map(
-      freshStates.map((state) => [
-        `${state.sourceKind}:${state.sourceRef}`,
-        parseSourceState(state),
-      ]),
-    );
-    const pendingUnits = loaded.allUnitEntries.filter((entry) =>
-      unitIsChanged(entry.unit, freshByKey.get(`${entry.unit.sourceKind}:${entry.unit.sourceRef}`)),
-    ).length;
+    const weaveFailureCount = yield* Ref.get(weaveFailureCountRef);
+    const weaveFailureProblem = yield* Ref.get(weaveFailureProblemRef);
     const pendingAfter = yield* WikiStore.countPendingClaims(scopeOf(scopeId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
-    const failedSummary =
-      modelReplies === 0 && modelFailureProblem !== null
-        ? modelFailureProblem
-        : extractTotal > 0 &&
-            failedExtractBatches === extractTotal &&
-            lastExtractParseProblem !== null &&
-            modelFailureProblem === null
-          ? lastExtractParseProblem
-          : null;
     const pendingPlans = plans.filter((plan) => plan.outcome === "pending");
+    const failedSummary =
+      pendingPlans.length > 0
+        ? null
+        : modelReplies === 0 && modelFailureProblem !== null
+          ? modelFailureProblem
+          : extractTotal > 0 &&
+              failedExtractBatches === extractTotal &&
+              lastExtractParseProblem !== null &&
+              modelFailureProblem === null
+            ? lastExtractParseProblem
+            : weaveTotal > 0 && weaveFailureCount === weaveTotal && weaveFailureProblem !== null
+              ? weaveFailureProblem
+              : null;
     const state: WikiRunState =
       failedSummary !== null ? "failed" : pendingPlans.length > 0 ? "planned" : "noop";
     const summary =
@@ -2085,6 +2145,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         scopeId,
         input.epoch,
         Effect.gen(function* () {
+          if (!(yield* WikiStore.isRunClaimed(scopeOf(scopeId), input.runId))) return false;
           yield* WikiStore.updateRunPlan({
             scope: scopeOf(scopeId),
             runId: input.runId,
@@ -2098,10 +2159,12 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             summary,
             appliedAt: null,
           });
+          return true;
         }),
       )
       .pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not store the wiki run." })));
     if (!committed.owned) return yield* Effect.fail(abortRun("moved"));
+    if (!committed.value) return yield* Effect.fail(abortRun("stopped"));
     yield* adapter.refresh(scopeId);
     yield* Effect.logInfo(`${adapter.name} run finished`, {
       scopeId,

@@ -415,18 +415,17 @@ export const claimedRun = Effect.fn("WikiStore.claimedRun")(function* (scope: Wi
   return rows[0] ?? null;
 });
 
-export const readLatestIngestRun = Effect.fn("WikiStore.readLatestIngestRun")(function* (
+export const isRunClaimed = Effect.fn("WikiStore.isRunClaimed")(function* (
   scope: WikiScope,
+  runId: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<WikiRunRow>`
-      SELECT ${sql.literal(runColumnsOf(scope))}
-      FROM ${sql.literal(scope.tables.runs)}
-      WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id} AND kind = 'ingest'
-      ORDER BY created_at DESC, rowid DESC
+  const rows = yield* sql<{ readonly state: string }>`
+      SELECT state FROM ${sql.literal(scope.tables.runs)}
+      WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id} AND run_id = ${runId}
       LIMIT 1
     `;
-  return rows[0] ?? null;
+  return rows[0]?.state === "claimed";
 });
 
 export const listPlannedRuns = Effect.fn("WikiStore.listPlannedRuns")(function* (scope: WikiScope) {
@@ -566,55 +565,6 @@ export const claimRun = Effect.fn("WikiStore.claimRun")(function* (input: {
         ${input.runId}, ${input.scope.id}, 'ingest', ${input.trigger}, ${input.localDate},
         'claimed', ${input.epoch}, ${input.now}, ${input.modelJson}, 0, ${input.now}
       )
-    `;
-});
-
-export const reserveCall = Effect.fn("WikiStore.reserveCall")(function* (
-  scope: WikiScope,
-  input: {
-    readonly runId: string;
-    readonly localDate: string;
-    readonly cap: number;
-    readonly scope: "run" | "day";
-  },
-) {
-  const sql = yield* SqlClient.SqlClient;
-  return yield* sql.withTransaction(
-    Effect.gen(function* () {
-      const rows =
-        input.scope === "run"
-          ? yield* sql<{ readonly calls: number }>`
-              SELECT calls FROM ${sql.literal(scope.tables.runs)}
-              WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
-                AND run_id = ${input.runId}
-            `
-          : yield* sql<{ readonly calls: number }>`
-              SELECT COALESCE(SUM(calls), 0) AS "calls"
-              FROM ${sql.literal(scope.tables.runs)}
-              WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
-                AND local_date = ${input.localDate}
-            `;
-      if ((rows[0]?.calls ?? 0) >= input.cap) return false;
-      yield* sql`
-          UPDATE ${sql.literal(scope.tables.runs)} SET calls = calls + 1
-          WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
-            AND run_id = ${input.runId}
-        `;
-      return true;
-    }),
-  );
-});
-
-export const addRunInputChars = Effect.fn("WikiStore.addRunInputChars")(function* (input: {
-  readonly scope: WikiScope;
-  readonly runId: string;
-  readonly chars: number;
-}) {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`
-      UPDATE ${sql.literal(input.scope.tables.runs)} SET input_chars = input_chars + ${input.chars}
-      WHERE ${sql.literal(input.scope.tables.scopeColumn)} = ${input.scope.id}
-        AND run_id = ${input.runId} AND state = 'claimed'
     `;
 });
 
