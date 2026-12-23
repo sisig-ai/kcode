@@ -86,7 +86,7 @@ export function startThreadNotifications(
     {
       environmentId: EnvironmentId;
       threadId: ThreadId;
-      notification: Notification;
+      notification: Notification | null;
       visitedAtMs: number;
     }
   >();
@@ -101,10 +101,10 @@ export function startThreadNotifications(
   const trackNotification = (
     environmentId: EnvironmentId,
     thread: EnvironmentThreadShell,
-    notification: Notification,
+    notification: Notification | null,
   ) => {
     const tag = threadNotificationTag(environmentId, thread.id);
-    pending.get(tag)?.notification.close();
+    pending.get(tag)?.notification?.close();
     pending.set(tag, {
       environmentId,
       threadId: thread.id,
@@ -118,7 +118,7 @@ export function startThreadNotifications(
     const tag = threadNotificationTag(environmentId, thread.id);
     const entry = pending.get(tag);
     if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
-    entry.notification.close();
+    entry.notification?.close();
     pending.delete(tag);
     setNotificationBadge(pending.size);
   };
@@ -167,13 +167,13 @@ export function startThreadNotifications(
     const count = pending.size;
     for (const [tag, entry] of pending) {
       if (!shouldClose(threadKey(entry))) continue;
-      entry.notification.close();
+      entry.notification?.close();
       pending.delete(tag);
     }
     if (count !== pending.size) setNotificationBadge(pending.size);
   };
   const clearPending = () => {
-    for (const { notification } of pending.values()) notification.close();
+    for (const { notification } of pending.values()) notification?.close();
     pending.clear();
     setNotificationBadge(0);
   };
@@ -273,37 +273,41 @@ export function startThreadNotifications(
     }
     if (
       !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
-      typeof Notification === "undefined" ||
-      Notification.permission !== "granted"
+      (document.visibilityState === "visible" && document.hasFocus())
     )
       return;
     const windows = isWindowsPlatform(navigator.platform);
     const tag = threadNotificationTag(environmentId, thread.id);
-    try {
-      const notification = new Notification(title, {
-        body: thread.title,
-        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
-        // trackNotification closes the thread's previous one instead.
-        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
-        silent: true,
-        // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && windows,
-      });
-      trackNotification(environmentId, thread, notification);
-      notification.addEventListener("click", () => {
-        notification.close();
-        if (revealThreadPopout(threadRef)) return;
-        window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
-        void router.navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: thread.id },
+    let notification: Notification | null = null;
+    if (typeof Notification !== "undefined") {
+      if (Notification.permission !== "granted") return;
+      try {
+        notification = new Notification(title, {
+          body: thread.title,
+          // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+          // trackNotification closes the thread's previous one instead.
+          tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
+          silent: true,
+          // Windows drops clicks after a toast moves into Notification Center.
+          requireInteraction: kind === "completion" && windows,
         });
-      });
-    } catch {
-      // Some browsers expose Notification but reject desktop presentation.
+      } catch {
+        // Some browsers expose Notification but reject desktop presentation.
+      }
     }
+    trackNotification(environmentId, thread, notification);
+    if (notification === null) return;
+    const shown = notification;
+    shown.addEventListener("click", () => {
+      shown.close();
+      if (revealThreadPopout(threadRef)) return;
+      window.focus();
+      void window.desktopBridge?.revealWindow().catch(() => undefined);
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: thread.id },
+      });
+    });
   };
 
   const observeThreads = (
@@ -474,7 +478,7 @@ export function startThreadNotifications(
     const count = pending.size;
     for (const [tag, entry] of pending) {
       if (activeIds.has(entry.environmentId)) continue;
-      entry.notification.close();
+      entry.notification?.close();
       pending.delete(tag);
     }
     if (count !== pending.size) setNotificationBadge(pending.size);

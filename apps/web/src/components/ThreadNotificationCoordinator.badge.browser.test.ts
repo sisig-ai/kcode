@@ -532,3 +532,13 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
+
+it("keeps the unread badge without Notification and clears it when the window gains focus", async () => {
+  await using app = setup();
+  using _noNotification = stubGlobal("Notification", undefined);
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  window.dispatchEvent(new Event("focus"));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
