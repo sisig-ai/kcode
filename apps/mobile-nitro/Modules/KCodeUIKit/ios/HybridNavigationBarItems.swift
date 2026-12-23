@@ -1067,7 +1067,7 @@ private final class BrandTitleView: UIView {
     mark.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
       mark.heightAnchor.constraint(equalToConstant: 15),
-      mark.widthAnchor.constraint(equalToConstant: 15 * 80 / 64),
+      mark.widthAnchor.constraint(equalToConstant: 15 * 54 / 64),
     ])
 
     let suffix = UILabel()

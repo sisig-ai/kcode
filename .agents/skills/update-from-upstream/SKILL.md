@@ -17,10 +17,11 @@ upstream merge:
    `docs/kcode/telemetry-removal.md` for the exact inventory.
 2. **KCode rebrand**: every "T3 Code" naming becomes KCode, applied by
    `scripts/kcode-rebrand.mjs` (deterministic and idempotent).
-3. **KCode visuals**: the blue/black pixel-K-and-cursor mark lives in the Icon Composer
-   layers (`assets/*/app-icon.icon/Assets/text.svg`, mirrored by
-   `assets/prod/logo.svg`) and the vector logo components; rasters are
-   regenerated from them with the repo's icon exporters.
+3. **KCode visuals**: the KCode mark (one bar and two quarter-discs) lives in
+   `assets/brand/*.svg`, the source of truth; the vector logo components and
+   hand-written consumers mirror its geometry. Rasters and vectors regenerate
+   from the brand SVGs with `vp run icons:export`, and `vp run icons:check`
+   verifies that the generated assets match their sources.
 
 Reasons, the migration rule, and owner decisions live in
 `docs/kcode/upstream-sync.md`.
@@ -193,11 +194,13 @@ still draws the old glyph: `git grep 33.4509` must stay empty), then run:
 
 ```sh
 vp run icons:export
-vp run icons:export:android
+vp run icons:check
 ```
 
-`icons:export` does not touch the macOS PNGs; follow `assets/README.md` to
-re-export them.
+`assets/brand/*.svg` is the source of truth for the mark. `vp run icons:export`
+regenerates every raster and vector asset, including the macOS icons and the
+Android launcher artwork; `vp run icons:check` fails if any generated file drifts
+from its source.
 
 Before the branch is shared, collapse the work into one merge commit whose
 parents are `main` and the renamed target. History then shows one clean merge

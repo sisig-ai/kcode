@@ -16,7 +16,7 @@ export function MaestroMonogram({ className }: { readonly className?: string }) 
         className,
       )}
     >
-      <KCodeWordmark className="h-auto w-[62%] text-white/85" />
+      <KCodeWordmark className="h-1/2 w-auto text-white/85" />
     </span>
   );
 }

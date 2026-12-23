@@ -310,7 +310,7 @@ private constructor(
         setColorFilter(palette.headerFg)
         scaleType = ImageView.ScaleType.FIT_CENTER
       }
-      row.addView(mark, LinearLayout.LayoutParams(dp(context, 25f), dp(context, 15f)))
+      row.addView(mark, LinearLayout.LayoutParams(dp(context, 15f * 54f / 64f), dp(context, 15f)))
     }
     val codeLabel = TextView(context).apply {
       text = "Code"

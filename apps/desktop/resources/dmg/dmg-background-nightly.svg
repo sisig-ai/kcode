@@ -23,8 +23,8 @@
   <path d="M-60 306C113 252 223 298 367 272S553 242 707 280" stroke="url(#silk)" stroke-width="86" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M-60 266C113 212 223 258 367 232S553 202 707 240" stroke="#C7F2F1" stroke-width="0.8" fill="none" opacity="0.42" stroke-linecap="round" stroke-linejoin="round"/>
   <!-- Official mark from apps/web/src/components/KCodeWordmark.tsx. -->
-  <svg x="32" y="23" width="22.5" height="18" viewBox="24 32 80 64" fill="#edf0ff">
-    <path d="M24 32H32V40H24ZM56 32H64V40H56ZM24 40H32V48H24ZM48 40H56V48H48ZM24 48H32V56H24ZM40 48H48V56H40ZM24 56H32V64H24ZM32 56H40V64H32ZM24 64H32V72H24ZM32 64H40V72H32ZM24 72H32V80H24ZM40 72H48V80H40ZM24 80H32V88H24ZM48 80H56V88H48ZM24 88H32V96H24ZM56 88H64V96H56ZM72 32H104V96H72Z"/>
+  <svg x="32" y="23" width="15.1875" height="18" viewBox="0 0 54 64" fill="#edf0ff">
+    <path d="M0 0H20V64H0ZM24 0H54A30 30 0 0 1 24 30ZM24 64H54A30 30 0 0 0 24 34Z"/>
   </svg>
   <text x="608" y="38" fill="#C3C8E5" font-family="Helvetica" font-size="9" font-weight="400" text-anchor="end">NIGHTLY</text>
   <text x="320" y="104" fill="#edf0ff" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag KCode into Applications.</text>

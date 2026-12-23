@@ -1,8 +1,10 @@
-<p align="center">
-  <img src="./assets/prod/kcode-black-web-icon-192x192.png" width="80" height="80" alt="KCode logo" />
-</p>
-
-<h1 align="center">KCode</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/lockup-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/brand/lockup-light.svg" />
+    <img src="./assets/brand/lockup-light.svg" height="56" alt="KCode" />
+  </picture>
+</h1>
 
 <p align="center">A minimal GUI for the coding agents on your machine, with no telemetry.</p>
 
@@ -13,7 +15,11 @@
 </p>
 
 <p align="center">
-  <img src="./.github/readme/hero.webp" width="100%" alt="The KCode app with a finished Claude Code thread, its diff, and the thread list" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/hero-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./.github/readme/hero-light.webp" />
+    <img src="./.github/readme/hero-light.webp" width="100%" alt="KCode with a Suite, projects, and a finished coding thread beside its diff" />
+  </picture>
 </p>
 
 KCode is a fork of [T3 Code](https://github.com/pingdotgg/t3code), a minimal GUI for coding agents. It tracks upstream closely and carries the changes listed below. KCode is an independent fork and is not affiliated with or endorsed by the upstream project.
