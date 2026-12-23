@@ -125,6 +125,19 @@ export function createSharedViewStateSession(
     deps.emitChange();
   };
 
+  const settlePendingAfterWrite = (key: ClientViewStateKey, value: string | null): void => {
+    if (!Object.hasOwn(state.pending, key)) return;
+    const pendingValue = state.pending[key] ?? null;
+    if (sameSharedValue(key, pendingValue, value)) {
+      cancelTimer(key);
+      const pending = { ...state.pending };
+      delete pending[key];
+      state = { ...state, pending };
+    } else if (!timers.has(key)) {
+      scheduleWrite(key, WRITE_DEBOUNCE_MS);
+    }
+  };
+
   const settleRejectedPending = (key: ClientViewStateKey, sentValue: string | null): void => {
     if (!Object.hasOwn(state.pending, key)) return;
     if (state.pending[key] !== sentValue) {
@@ -149,22 +162,16 @@ export function createSharedViewStateSession(
       return;
     }
     inFlight.set(key, value);
-    const result = await deps.write({ key, value });
+    let result: AtomCommandResult<ClientViewStateSetResult, unknown>;
+    try {
+      result = await deps.write({ key, value });
+    } finally {
+      if (inFlight.get(key) === value) inFlight.delete(key);
+    }
     if (disposed) return;
-    if (inFlight.get(key) === value) inFlight.delete(key);
     if (result._tag === "Success") {
       applyOwnWriteResult(key, value, result.value.entry);
-      if (Object.hasOwn(state.pending, key)) {
-        const pendingValue = state.pending[key] ?? null;
-        if (sameSharedValue(key, pendingValue, result.value.entry.value)) {
-          cancelTimer(key);
-          const pending = { ...state.pending };
-          delete pending[key];
-          state = { ...state, pending };
-        } else if (!timers.has(key)) {
-          scheduleWrite(key, WRITE_DEBOUNCE_MS);
-        }
-      }
+      settlePendingAfterWrite(key, result.value.entry.value);
       return;
     }
     if (deps.isConnectionFailure(result)) {
@@ -176,10 +183,18 @@ export function createSharedViewStateSession(
   };
 
   const sendSeed = async (key: ClientViewStateKey, value: string | null): Promise<void> => {
-    const result = await deps.write({ key, value, onlyIfMissing: true });
+    if (disposed || inFlight.has(key)) return;
+    inFlight.set(key, value);
+    let result: AtomCommandResult<ClientViewStateSetResult, unknown>;
+    try {
+      result = await deps.write({ key, value, onlyIfMissing: true });
+    } finally {
+      if (inFlight.get(key) === value) inFlight.delete(key);
+    }
     if (disposed) return;
     if (result._tag === "Success") {
-      applyOwnWriteResult(key, null, result.value.entry);
+      applyOwnWriteResult(key, value, result.value.entry);
+      settlePendingAfterWrite(key, result.value.entry.value);
     } else if (!deps.isConnectionFailure(result)) {
       deps.onWriteFailure(key, "seed");
     }

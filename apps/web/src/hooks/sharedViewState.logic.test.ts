@@ -178,6 +178,7 @@ describe("shared view state session", () => {
     const replies: Array<(result: WriteResult) => void> = [];
     let emitCount = 0;
     let themeChanges = 0;
+    let writeFailures = 0;
     const session = createSharedViewStateSession({
       envId: EnvironmentId.make("env-1"),
       initialState: initialSharedViewState(),
@@ -204,7 +205,9 @@ describe("shared view state session", () => {
       scheduleTimer: (callback, delayMs) => setTimeout(callback, delayMs) as unknown as number,
       clearTimer: (handle) => clearTimeout(handle),
       isConnectionFailure: () => false,
-      onWriteFailure: () => {},
+      onWriteFailure: () => {
+        writeFailures += 1;
+      },
       onRejectedWrite: () => {},
     });
     try {
@@ -300,6 +303,68 @@ describe("shared view state session", () => {
       expect(
         writes.filter((write) => write.key === ENTRY_KEY && write.value === "third"),
       ).toHaveLength(1);
+
+      const seeded = JSON.stringify(["local:suite"]);
+      local.suitesExpanded = seeded;
+      session.handleEvent({
+        type: "snapshot",
+        entries: [
+          { key: ENTRY_KEY, value: "third", rev: 6 },
+          { key: THEME_KEY, value: "grove", rev: 4 },
+        ],
+      });
+      expect(writes.at(-1)).toEqual({
+        key: "suitesExpanded",
+        value: seeded,
+        onlyIfMissing: true,
+      });
+      local.suitesExpanded = null;
+      session.recordLocalChange("suitesExpanded");
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: "suitesExpanded", value: seeded, rev: 7 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(local.suitesExpanded).toBeNull();
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes.at(-1)).toEqual({ key: "suitesExpanded", value: null });
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: "suitesExpanded", value: null, rev: 8 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.state.pending).toEqual({});
+
+      local.projectOrder = '["p"]';
+      session.handleEvent({
+        type: "snapshot",
+        entries: [
+          { key: ENTRY_KEY, value: "third", rev: 6 },
+          { key: THEME_KEY, value: "grove", rev: 4 },
+          { key: "suitesExpanded", value: null, rev: 8 },
+        ],
+      });
+      expect(writes.at(-1)).toEqual({
+        key: "projectOrder",
+        value: '["p"]',
+        onlyIfMissing: true,
+      });
+      replies.shift()!(AsyncResult.failure(Cause.fail(new Error("seed failed"))));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(writeFailures).toBe(1);
+      local.projectOrder = '["q"]';
+      session.recordLocalChange("projectOrder");
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes.at(-1)).toEqual({ key: "projectOrder", value: '["q"]' });
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: "projectOrder", value: '["q"]', rev: 9 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.state.pending).toEqual({});
     } finally {
       session.dispose();
     }
