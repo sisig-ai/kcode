@@ -1,5 +1,5 @@
-<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="128" height="128" rx="28" fill="#05070D"/>
-  <path d="M24 32H32V40H24ZM56 32H64V40H56ZM24 40H32V48H24ZM48 40H56V48H48ZM24 48H32V56H24ZM40 48H48V56H40ZM24 56H32V64H24ZM32 56H40V64H32ZM24 64H32V72H24ZM32 64H40V72H32ZM24 72H32V80H24ZM40 72H48V80H40ZM24 80H32V88H24ZM48 80H56V88H48ZM24 88H32V96H24ZM56 88H64V96H56Z" fill="#9CC3FF"/>
-  <path d="M72 32H104V96H72Z" fill="#2F74FF"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs><clipPath id="squircle"><path d="M0 44.026C0 31.349 0 25.01 1.886 19.294L2.157 18.187C4.869 10.737 10.737 4.869 18.187 2.157C25.01 0 31.349 0 44.026 0L83.974 0C96.651 0 102.99 0 108.706 1.886L109.813 2.157C117.263 4.869 123.131 10.737 125.843 18.187C128 25.01 128 31.349 128 44.026L128 83.974C128 96.651 128 102.99 126.114 108.706L125.843 109.813C123.131 117.263 117.263 123.131 109.813 125.843C102.99 128 96.651 128 83.974 128L44.026 128C31.349 128 25.01 128 19.294 126.114L18.187 125.843C10.737 123.131 4.869 117.263 2.157 109.813C0 102.99 0 96.651 0 83.974Z"/></clipPath></defs><g clip-path="url(#squircle)"><defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#121A2C"/><stop offset="1" stop-color="#060911"/></linearGradient></defs>
+  <rect width="128" height="128" fill="url(#fill)"/>
+<g transform="translate(33.625 28) scale(1.125)"><path id="bar" d="M0 0H20V64H0Z" fill="#EEF4FF"/>
+<path id="top" d="M24 0H54A30 30 0 0 1 24 30Z" fill="#8DB4FF"/>
+<path id="base" d="M24 64H54A30 30 0 0 0 24 34Z" fill="#3D6BFF"/></g></g></svg>

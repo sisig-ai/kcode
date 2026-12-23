@@ -1,66 +1,45 @@
-# Brand icons
+# Brand assets
 
-The three Icon Composer projects are the source of truth for full application icons:
+`assets/brand/` holds the source SVGs for the KCode brand:
 
-- `dev/app-icon.icon`
-- `nightly/app-icon.icon`
-- `prod/app-icon.icon`
+- `mark.svg` (54x64) and `mark-small.svg` (16x16 grid for 16, 32, and 48 px tiles)
+- `mark-mono.svg` (single-colour template mark)
+- `squircle.svg` (128x128 mac/iOS shape)
+- `tile-prod.svg`, `tile-dev.svg`, `tile-nightly.svg` (128x128 channel backgrounds)
+- `lockup-dark.svg`, `lockup-light.svg` (horizontal lockups)
+- `social-card.svg` (1280x672 social preview)
+- `box-stable.svg`, `box-nightly.svg` (960x1200 marketing box art)
 
-Each project uses `text.svg` for the KCode mark (a pixel-font K followed by a block cursor: light-blue K and blue cursor in production, all white on the dev and nightly backgrounds; `prod/logo.svg` is the same mark on its tile) and `background.svg` when the background is a vector layer. Additional layers use semantic names that describe their role and placement.
+Do not edit the generated PNG, ICNS, ICO, WebP, or static SVG outputs by hand.
 
-Run `vp run icons:export` from the repository root to regenerate the tracked iOS, Linux, Windows, and web assets. The development web exports are also copied to `apps/web/public` for the browser favicon, web app manifest icons, and splash screen. Run `vp run icons:check` to verify that the generated assets and public copies match their sources without changing files.
+## Generating
 
-Exporting requires Icon Composer 2 or newer on macOS. The script selects the newest compatible exporter from Xcode or a standalone Icon Composer installation and pins design generation 26. Set `ICON_COMPOSER_TOOL` to the full path of `Icon Composer.app/Contents/Executables/ictool` to override automatic discovery.
+Run `vp run icons:export` from the repository root to regenerate every tracked brand asset. Run `vp run icons:check` to render in memory and fail when a tracked output is stale. The check also fails when a tracked text file outside `.repos` still contains the retired pixel-mark path fragment.
 
-## macOS exports
+The generator is `scripts/export-brand-icons.ts`. It uses Node and `sharp` only, with no system image tools. A second run with no source changes produces identical bytes.
 
-Icon Composer's command-line exporter does not expose the `macOS pre-Tahoe` preset. A plain command-line `macOS` export is full bleed and is not suitable for the desktop app, so the export script intentionally leaves the tracked macOS PNGs unchanged and prints a reminder after every run.
+Channel colours for the `bar`, `top`, and `base` mark paths:
 
-After changing an Icon Composer project, open it in Icon Composer and export the macOS PNG with exactly these settings:
+| Channel     | bar       | top       | base      |
+| ----------- | --------- | --------- | --------- |
+| Production  | `#EEF4FF` | `#8DB4FF` | `#3D6BFF` |
+| Development | `#FFFFFF` | `#FFFFFF` | `#7FE9F2` |
+| Nightly     | `#ECEBFF` | `#B9ADFF` | `#7F69FF` |
 
-- Platform: `macOS pre-Tahoe`
-- Appearance: `Default`
-- Size: `1024pt`
-- Scale: `1×`
+## Outputs
 
-Save the three exports to:
+Each channel (`prod`, `dev`, `nightly`) produces:
 
-- `dev/app-icon.icon` -> `dev/blueprint-macos-1024.png`
-- `nightly/app-icon.icon` -> `nightly/nightly-macos-1024.png`
-- `prod/app-icon.icon` -> `prod/black-macos-1024.png`
+- iOS 1024 square `*-ios-1024.png`: full bleed, RGB with no alpha channel. The App Store rejects icons with alpha, so these files must stay colour type 2.
+- Universal 1024 `*-universal-1024.png`: squircle with transparent corners.
+- macOS `*-macos-1024.png` and `.icns` (16, 32, 64, 128, 256, 512, and 1024 px entries): squircle body at 824x824 with a soft shadow in the transparent margin.
+- Windows `.ico` (16, 24, 32, 48, 64, 128, 256) and web icons, favicons, apple-touch icon, and maskable 512 square. Development web icons copy to `apps/web/public`; production favicon and apple-touch copies go to `apps/docs/public` and `apps/marketing/public`.
+- `app-icon.icon/Assets/text.svg`, plus `background.svg` for dev and nightly.
 
-The result must be a 1024×1024 PNG with the classic macOS safe area: the opaque icon body is 824×824, inset 100 pixels on every side, with only the native Icon Composer shadow extending into the surrounding transparent canvas.
+Other outputs:
 
-To have Codex perform the native exports, paste this prompt into a task opened at the repository root:
-
-```text
-Use [@Computer](plugin://computer-use@openai-bundled) and the Icon Composer app to export the three macOS app icons in this repository.
-
-For each project below, use Platform: macOS pre-Tahoe, Appearance: Default, Size: 1024pt, and Scale: 1×, then save the PNG to the exact destination:
-
-- assets/dev/app-icon.icon -> assets/dev/blueprint-macos-1024.png
-- assets/nightly/app-icon.icon -> assets/nightly/nightly-macos-1024.png
-- assets/prod/app-icon.icon -> assets/prod/black-macos-1024.png
-
-Do not resize, composite, or otherwise post-process the exported PNGs.
-
-Verify every result is 1024×1024 and has the classic macOS safe area: an 824×824 opaque body inset 100px on every side, with only Icon Composer's native shadow extending beyond it.
-```
-
-Do not edit the generated PNG or ICO files directly.
-
-## Android launcher artwork
-
-Android masks the central 72dp of a 108dp adaptive canvas, so the Icon Composer exports cannot be
-used directly: their rounded-square silhouette gets framed again and the wordmark is cropped. The
-Android artwork is instead rendered from the same Icon Composer SVG sources by
-`vp run icons:export:android`:
-
-- `apps/mobile/assets/android-icon-foreground.png` (production) and
-  `android-icon-foreground-{dev,nightly}.png`: each variant's transparent mark, sized to stay inside
-  the safe zone. `android-icon-mark.png` is the single-colour mark for Android's monochrome themed
-  icon. The Nitro client's `ic_launcher_foreground.png` is a copy of the production foreground.
-- `apps/mobile/assets/android-icon-background-dev.png` and `-nightly.png`: full-bleed variant
-  artwork (blueprint grid and annotations; night sky and clouds). Production uses a solid color.
-
-Rerun the export after changing a layer SVG.
+- `assets/prod/logo.svg` and the mono marks in `apps/docs/public/logo.svg`, `apps/mobile/assets/widget/KCodeMark.svg`, and the Nitro asset catalogs.
+- Android foreground, background, monochrome, and notification PNGs in `apps/mobile/assets/`, plus the Nitro launcher foreground and the three Android vector XMLs.
+- `apps/marketing/src/assets/icon.webp`, `icon-nightly.webp`, and `social-card.webp`; the six box art WebPs in `apps/marketing/public/95/kcode-concepts/`; and `assets/brand/social-card.png` (1280x640).
+- The three `app-icon.icon` projects are compiled by Xcode itself, which applies Apple's icon material, so the store icon does not come from these PNGs. Keep `icon.json` in each project aligned with the generated `text.svg` and `background.svg` layers.
+- The desktop app has no tray icon today. `mark-mono.svg` is the template mark to use if one is added.

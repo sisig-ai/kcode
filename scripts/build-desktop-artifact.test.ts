@@ -27,6 +27,7 @@ import {
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
+  resolveDesktopBuildIconAssets,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
@@ -236,6 +237,21 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
 );
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+  it("resolves production and nightly desktop icon assets including mac .icns", () => {
+    assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.1.32"), {
+      macIconPng: "assets/prod/black-macos-1024.png",
+      macIconIcns: "assets/prod/black-macos.icns",
+      linuxIconPng: "assets/prod/black-universal-1024.png",
+      windowsIconIco: "assets/prod/kcode-black-windows.ico",
+    });
+    assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.1.33-nightly.20261223.1"), {
+      macIconPng: "assets/nightly/nightly-macos-1024.png",
+      macIconIcns: "assets/nightly/nightly-macos.icns",
+      linuxIconPng: "assets/nightly/nightly-universal-1024.png",
+      windowsIconIco: "assets/nightly/nightly-windows.ico",
+    });
+  });
+
   it.effect(
     "builds web, server and desktop with the resolved version, restores changed manifests and preserves edits to matching ones",
     () =>
