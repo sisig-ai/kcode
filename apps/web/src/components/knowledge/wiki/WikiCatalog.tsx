@@ -160,7 +160,11 @@ export function WikiCatalog({
           value={query}
           placeholder={gt`Search the wiki`}
           aria-label={gt`Search the wiki`}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setQuery(value);
+            if (value.trim().length === 0) setAnswer(null);
+          }}
         />
       </div>
       {searchHits ?? (

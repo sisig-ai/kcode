@@ -1,4 +1,3 @@
-import type { LucideIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
@@ -113,9 +112,9 @@ function Meta({
   className,
   separated = true,
   ...props
-}: ComponentProps<"div"> & { readonly separated?: boolean }) {
+}: ComponentProps<"span"> & { readonly separated?: boolean }) {
   return (
-    <div
+    <span
       className={cn(
         "flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums",
         separated ? "[&>*+*]:before:me-1.5 [&>*+*]:before:content-['·']" : "flex-wrap",
@@ -148,12 +147,7 @@ function Time({
   /* oxlint-enable kcode/no-native-title-tooltip */
 }
 
-function Note({
-  icon: Icon,
-  children,
-  className,
-  ...props
-}: ComponentProps<"div"> & { readonly icon?: LucideIcon }) {
+function Note({ children, className, ...props }: ComponentProps<"div">) {
   return (
     <div
       className={cn(
@@ -162,7 +156,6 @@ function Note({
       )}
       {...props}
     >
-      {Icon ? <Icon aria-hidden className="size-5 opacity-60" /> : null}
       <p className="max-w-64 text-pretty">{children}</p>
     </div>
   );

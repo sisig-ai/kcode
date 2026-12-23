@@ -10,6 +10,7 @@ import { PencilIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useQuietThreadShell } from "../../state/entities";
+import { splitInlineProse, type InlineProsePart } from "./InlineProse";
 import { Knowledge } from "./KnowledgeSlots";
 import { MemoryKindBadge, MemoryOriginBadge } from "./memoryBadges";
 import { Badge } from "../ui/badge";
@@ -22,97 +23,48 @@ import { SuitePanelHeader } from "../suites/SuitePanelHeader";
 
 const PROPOSAL_KEY_SUFFIX = "-proposal";
 const PREVIEW_TEXT_LIMIT = 280;
+const PREVIEW_WORD_LOOKBACK = 40;
 const WHITESPACE = /\s/;
 
-function isWhitespace(character: string | undefined): boolean {
-  return character === undefined || WHITESPACE.test(character);
-}
-
-function findCodeSpanClose(text: string, open: number): number {
-  const close = text.indexOf("`", open + 1);
-  return close === open + 1 ? -1 : close;
-}
-
-function findBoldClose(text: string, contentStart: number): number {
-  let index = contentStart;
-  while (index < text.length - 1) {
-    if (text[index] === "`") {
-      let runEnd = index + 1;
-      while (text[runEnd] === "`") runEnd += 1;
-      if (runEnd - index > 1) {
-        index = runEnd;
-        continue;
-      }
-      const close = findCodeSpanClose(text, index);
-      if (close !== -1) {
-        index = close + 1;
-        continue;
-      }
-    }
-    if (text[index] === "*" && text[index + 1] === "*") {
-      if (index > contentStart && !isWhitespace(text[index - 1])) return index;
-      index += 2;
-      continue;
-    }
-    index += 1;
-  }
-  return -1;
-}
-
-function findDanglingMarker(
-  text: string,
-): { readonly index: number; readonly length: number } | null {
-  let index = 0;
-  while (index < text.length) {
-    if (text[index] === "`") {
-      let runEnd = index + 1;
-      while (text[runEnd] === "`") runEnd += 1;
-      if (runEnd - index > 1) {
-        index = runEnd;
-        continue;
-      }
-      const close = findCodeSpanClose(text, index);
-      if (close === -1) return { index, length: 1 };
-      index = close + 1;
-      continue;
-    }
-    if (text[index] === "*" && text[index + 1] === "*") {
-      const after = text[index + 2];
-      if (after !== undefined && isWhitespace(after)) {
-        index += 1;
-        continue;
-      }
-      const close = findBoldClose(text, index + 2);
-      if (close === -1) return { index, length: 2 };
-      index = close + 2;
-      continue;
-    }
-    index += 1;
-  }
-  return null;
-}
-
-function clampPreview(text: string, limit = PREVIEW_TEXT_LIMIT): string {
+function previewCut(text: string, limit: number): number {
   let cut = Math.min(limit, text.length);
-  if (cut > 0 && cut < text.length) {
+  if (cut < text.length) {
     const previous = text.charCodeAt(cut - 1);
     const next = text.charCodeAt(cut);
     if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
       cut -= 1;
     }
   }
-  let wordStart = cut;
-  while (wordStart > 0 && !isWhitespace(text[wordStart - 1])) wordStart -= 1;
-  if (wordStart > 1) cut = wordStart - 1;
-
-  let preview = text.slice(0, cut).trimEnd();
-  for (;;) {
-    const dangling = findDanglingMarker(preview);
-    if (dangling === null) break;
-    preview =
-      `${preview.slice(0, dangling.index)}${preview.slice(dangling.index + dangling.length)}`.trimEnd();
+  const floor = Math.max(1, cut - PREVIEW_WORD_LOOKBACK);
+  for (let index = cut - 1; index >= floor; index -= 1) {
+    if (WHITESPACE.test(text[index]!)) return index;
   }
-  return `${preview}…`;
+  return cut;
+}
+
+function collectOpenMarkers(
+  parts: ReadonlyArray<InlineProsePart>,
+  cut: number,
+  markers: Array<{ readonly start: number; readonly length: number }>,
+): void {
+  for (const part of parts) {
+    if (part.kind === "text") continue;
+    if (part.start < cut && part.end > cut) {
+      markers.push({ start: part.start, length: part.kind === "bold" ? 2 : 1 });
+    }
+    if (part.kind === "bold") collectOpenMarkers(part.children, cut, markers);
+  }
+}
+
+function clampPreview(text: string, limit = PREVIEW_TEXT_LIMIT): string {
+  const cut = previewCut(text, limit);
+  const markers: Array<{ readonly start: number; readonly length: number }> = [];
+  collectOpenMarkers(splitInlineProse(text), cut, markers);
+  let preview = text.slice(0, cut);
+  for (const marker of markers.sort((a, b) => b.start - a.start)) {
+    preview = preview.slice(0, marker.start) + preview.slice(marker.start + marker.length);
+  }
+  return `${preview.trimEnd()}…`;
 }
 
 /** The first page the Memories tab asks for, and how many more each later request adds. */

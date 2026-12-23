@@ -1,11 +1,12 @@
 import { Fragment, type ReactNode } from "react";
 
-type InlineProsePart =
+export type InlineProsePart =
   | { readonly kind: "text"; readonly start: number; readonly text: string }
-  | { readonly kind: "code"; readonly start: number; readonly text: string }
+  | { readonly kind: "code"; readonly start: number; readonly end: number; readonly text: string }
   | {
       readonly kind: "bold";
       readonly start: number;
+      readonly end: number;
       readonly children: ReadonlyArray<InlineProsePart>;
     };
 
@@ -49,7 +50,7 @@ function findBoldEnd(text: string, contentStart: number): number {
   return -1;
 }
 
-function splitInlineProse(text: string, baseOffset = 0): Array<InlineProsePart> {
+export function splitInlineProse(text: string, baseOffset = 0): Array<InlineProsePart> {
   const parts: Array<InlineProsePart> = [];
   let textStart = 0;
   let index = 0;
@@ -76,6 +77,7 @@ function splitInlineProse(text: string, baseOffset = 0): Array<InlineProsePart> 
         parts.push({
           kind: "code",
           start: baseOffset + index,
+          end: baseOffset + close + 1,
           text: text.slice(index + 1, close),
         });
         index = close + 1;
@@ -96,6 +98,7 @@ function splitInlineProse(text: string, baseOffset = 0): Array<InlineProsePart> 
         parts.push({
           kind: "bold",
           start: baseOffset + index,
+          end: baseOffset + close + 2,
           children: splitInlineProse(text.slice(index + 2, close), baseOffset + index + 2),
         });
         index = close + 2;

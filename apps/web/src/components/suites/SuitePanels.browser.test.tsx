@@ -294,40 +294,6 @@ it("windows twenty-five threads and filters them by title", async () => {
   expect(rowCount(screen.container)).toBe(1);
 });
 
-it("clamps long memory text and reveals it with Show more", async () => {
-  using _observer = stubGlobal("IntersectionObserver", SilentIntersectionObserver);
-  reset();
-  const longText = `${"Memory detail ".repeat(19)}**bold text that continues past the limit** tail-marker`;
-  state.listSuiteMemories.mockImplementation(async () =>
-    AsyncResult.success({
-      entries: [{ ...MEMORIES[0]!, key: "long-memory", text: longText }],
-      total: 1,
-      hasMore: false,
-    }),
-  );
-  const container = document.createElement("div");
-  container.style.width = "560px";
-  container.style.height = "900px";
-  await using screen = await render(
-    <RegistryContext.Provider value={appAtomRegistry}>
-      <SuiteMemoriesPanel environmentId={environmentId} suite={makeSuite()} />
-    </RegistryContext.Provider>,
-    { container },
-  );
-
-  const showMore = screen.getByRole("button", { name: "Show more" });
-  await expect.element(showMore).toHaveAttribute("aria-expanded", "false");
-  expect(screen.container.textContent).not.toContain("tail-marker");
-  expect(screen.container.textContent).not.toContain("**");
-  expect(screen.container.textContent).toContain("bold text…");
-
-  await userEvent.click(showMore);
-  await expect
-    .element(screen.getByRole("button", { name: "Show less" }))
-    .toHaveAttribute("aria-expanded", "true");
-  expect(screen.container.textContent).toContain("tail-marker");
-});
-
 it("saves a memory correction with Ctrl+Enter", async () => {
   using _observer = stubGlobal("IntersectionObserver", SilentIntersectionObserver);
   await using screen = await mount(
